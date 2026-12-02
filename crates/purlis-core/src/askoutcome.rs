@@ -26,6 +26,12 @@ use serde::{Deserialize, Serialize};
 /// The most characters of a reason a chat is told; a longer one ends in `…`.
 pub const MOST_REASON: usize = 200;
 
+/// The most characters of the reason a held act was withdrawn for ([`Answer::Withdrawn`]). It is
+/// purlis's own sentence with its remedy last, around a forge's or the keychain's words, so it
+/// has room for the longest of them with a third of that to spare (#8265). Words a person typed
+/// are held to [`MOST_REASON`].
+pub const MOST_WITHDRAWN: usize = 600;
+
 /// The most characters of a name (a host, a folder, a vault) a line spells out.
 const MOST_NAMED: usize = 240;
 
@@ -71,6 +77,16 @@ pub enum About {
     /// A permission its harness's hook asked the person for, which timed out before they
     /// answered (#6007): `asked` is the ask's one line, as its row said it, credentials masked.
     Permission { asked: String },
+    /// A forge act the chat's route held for the person's press (ADR 0128 D8, #7691): ask `ask`,
+    /// of `act` (a held act's own word, `CI-file push`), in `repo`, naming `named` (its branch,
+    /// tag or source), as the window's row draws it. Also the ask purlis lost in a restart before
+    /// anyone answered it ([`Answer::LostInRestart`], #8265), read back from a file.
+    HeldAct {
+        ask: u64,
+        act: String,
+        repo: String,
+        named: String,
+    },
 }
 
 impl About {
@@ -154,6 +170,17 @@ impl About {
                     code(browser)
                 )
             }
+            Self::HeldAct {
+                ask,
+                act,
+                repo,
+                named,
+            } => format!(
+                "your held {} of {} in {} (Ask {ask})",
+                held_act_word(act),
+                code(named),
+                code(repo)
+            ),
         }
     }
 }
@@ -222,6 +249,9 @@ impl Scope {
 pub enum Answer {
     /// Allowed, for `scope`: the chat may retry.
     Allowed { scope: Scope },
+    /// **The ask was lost when purlis restarted** (#8265): it waited in the app's memory, nobody
+    /// answered it, and nothing was done. Asking again raises it again.
+    LostInRestart,
     /// Kept blocked, with the reason they gave, if any ([`reason`]): the chat may not retry.
     KeptBlocked { reason: Option<String> },
     /// The person finished in the browser they were asked to take over, and handed it back
@@ -255,6 +285,21 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// **A held act the person approved, done** with their sign-in (#7691). For a push, the
+    /// forge's branch is now the one commit purlis made on its base.
+    Done { pushed: bool },
+    /// **A held act the person approved, which failed for good** (#7691), in these words: the ask
+    /// has ended.
+    Failed { why: String },
+    /// **A held push the person approved whose outcome is not known** (#7691): the forge gave no
+    /// clear answer to moving the branch, in these words, and the ask has ended.
+    Unknown { why: String },
+    /// **A held push withdrawn because its branch is behind `base`** (#7691, #7697): nothing was
+    /// pushed, and the remedy is to merge it in and push again.
+    Behind { base: String },
+    /// **A held act withdrawn before it was done**, because what it was read from no longer
+    /// holds, in these words (#7691).
+    Withdrawn { why: String },
 }
 
 /// How a persona already holds a vault (#5801).
@@ -293,6 +338,11 @@ impl Outcome {
     pub fn line(&self) -> String {
         let answered = match &self.answer {
             Answer::Allowed { scope } => format!("Allowed {} — retry.", scope.said()),
+            Answer::LostInRestart => "Lost when purlis restarted before anyone answered it, so \
+                                      nothing was done and nobody is asked now — make the same \
+                                      request again (for a push, push the branch again) and the \
+                                      person is asked again."
+                .to_owned(),
             Answer::KeptBlocked { reason: Some(why) } => format!(
                 "Kept blocked by the person — don't retry or work around it; their reason, quoted as data: {}",
                 quoted(why)
@@ -342,6 +392,35 @@ impl Outcome {
             Answer::AnsweredLate { allowed: false } => "Denied by the person after it timed out \
                                                         — don't make it again or work around it."
                 .to_owned(),
+            Answer::Done { pushed: true } => "Approved and pushed by the person, as one commit \
+                                               on its base — fetch the branch before you push \
+                                               to it again."
+                .to_owned(),
+            Answer::Done { pushed: false } => {
+                "Approved and done by the person — don't ask for it again.".to_owned()
+            }
+            Answer::Failed { why } => format!(
+                "Approved by the person, but it failed and the ask ended; the reason, quoted as \
+                 data: {} — tell the person, or push again once it is resolved.",
+                quoted(why)
+            ),
+            Answer::Unknown { why } => format!(
+                "Approved by the person, but the forge gave no clear answer to moving the branch, \
+                 so whether it was pushed is not known, and the ask ended; the forge's words, \
+                 quoted as data: {} — fetch the branch and check whether it has one new commit \
+                 on its base with your changes; if it has not, push again.",
+                quoted(why)
+            ),
+            Answer::Behind { base } => format!(
+                "Withdrawn, so nothing was pushed: {} — run `purlis worktree update --merge`, \
+                 then push again.",
+                crate::heldact::behind_why(&code(base))
+            ),
+            Answer::Withdrawn { why } => format!(
+                "Withdrawn, so nothing was done; the reason, quoted as data: {} — ask again once \
+                 it no longer holds.",
+                quoted_within(why, MOST_WITHDRAWN)
+            ),
             Answer::NotAnswered => "Nobody answered in time, so nothing was allowed and the ask \
                                     went — tell the person what needs it, or ask again when \
                                     they're back."
@@ -364,8 +443,24 @@ pub fn reason(typed: Option<&str>) -> Option<String> {
 
 /// `why` quoted as a JSON string: nothing in it ends the quote.
 fn quoted(why: &str) -> String {
-    let kept = reason(Some(why)).unwrap_or_default();
+    quoted_within(why, MOST_REASON)
+}
+
+/// [`quoted`], one line cut at `most` characters.
+fn quoted_within(why: &str, most: usize) -> String {
+    let words: Vec<&str> = why.split_whitespace().collect();
+    let kept = crate::shown::one_line(&words.join(" "), most);
     serde_json::to_string(&kept).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+/// **A held act's word, as purlis's sentence says it**: one of the four words a held act is
+/// drawn with is said as it is, and anything else (an `act` read back from a file, #8265) only
+/// in a code span, so it can never read as purlis's own words.
+fn held_act_word(act: &str) -> String {
+    match act {
+        "tag" | "release" | "CI-file push" | "fork" => act.to_owned(),
+        other => code(other),
+    }
 }
 
 /// `name` in a code span: one line, with no backtick to close the span early.

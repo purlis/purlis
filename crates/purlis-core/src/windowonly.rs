@@ -20,6 +20,16 @@
 //! ([`look_at_clones`]) and no chat's, never one per clone and never trusted automatically. Each
 //! clone the person trusts ([`trust_this_clone`]) leaves it, and it goes with the last.
 //!
+//! **A chat's push to a branch it has no record of** is the second ([`Control::LetChatPush`],
+//! ADR 0128, amended 2026-11-23): an update to an existing, unprotected branch that no chat owns
+//! in the app's record, or another does (pushed before the route existed, by the person, a
+//! watcher or an ended chat), raises **Let this chat push it**. The person's **Allow** records
+//! the chat as the branch's owner at the tip the forge holds *when they press*, read as the
+//! person ([`let_chat_push`]), and from then on the tip rule applies as to any branch the chat
+//! made. **Keep blocked** ([`keep_push_blocked`]) leaves it refused for the chat's life, and the
+//! chat is not asked again. Never a protected, default, deploy or pages branch: those raise no
+//! ask. No chat, and not the CLI, can record an owner: only this press does.
+//!
 //! The refusals and the clones' ask are kept in memory alone, by project, as the tokens they
 //! stand in for are ([`crate::forge::apptoken`]): they are this run's, a chat's go when it ends
 //! ([`forget`]), and a project's when it ends ([`project_ended`]).
@@ -82,6 +92,20 @@ pub enum Control {
         /// The address origin names when the row was raised, `<host>/<owner>/<repo>`.
         place: String,
     },
+    /// **Let this chat push a branch it has no record of** (ADR 0128, amended 2026-11-23): what
+    /// [`let_chat_push`] records, keyed as the created-branch record is
+    /// ([`crate::forge::createdbranches`]), by the chat's id, the forge's id of the repo and the
+    /// branch. The project is the ask's own, never part of what is pressed.
+    LetChatPush {
+        /// The id the route records the chat's pushes under.
+        chat: String,
+        host: String,
+        /// The lower-case repo path, for the person reading the ask.
+        repo: String,
+        /// The forge's numeric id of the repo.
+        repo_id: u64,
+        branch: String,
+    },
 }
 
 impl Control {
@@ -92,23 +116,27 @@ impl Control {
             Self::OneAddress { .. } => USE_ONE_ADDRESS,
             Self::CloneWithSignIn { .. } => CLONE_IT,
             Self::RecordRepo { .. } => RECORD_THIS_REPO,
+            Self::LetChatPush { .. } => ALLOW,
         }
     }
 
     /// What identifies the ask a chat's newer one of the same kind replaces: the folder of a
     /// clone's asks (its remote may have changed since), the workspace and repo of a clone-it.
-    fn slot(&self) -> (&'static str, &str) {
+    /// `None` for a Let this chat push ask, which no newer one replaces: one waits per branch.
+    fn slot(&self) -> Option<(&'static str, &str)> {
         match self {
             Self::TrustClone { folder, .. } | Self::OneAddress { folder, .. } => {
-                (self.label(), folder)
+                Some((self.label(), folder))
             }
-            Self::CloneWithSignIn { repo, .. } => (self.label(), repo),
-            Self::RecordRepo { clone, .. } => (self.label(), clone),
+            Self::CloneWithSignIn { repo, .. } => Some((self.label(), repo)),
+            Self::RecordRepo { clone, .. } => Some((self.label(), clone)),
+            Self::LetChatPush { .. } => None,
         }
     }
 
-    /// What the ask says, in purlis's words.
-    pub fn says(&self) -> String {
+    /// What the ask says, in purlis's words. `owner` is the other chat the record names as the
+    /// owner of a branch, when there is one ([`Refusal::owner`]).
+    pub fn says(&self, owner: Option<&str>) -> String {
         match self {
             Self::TrustClone { folder, place } => format!(
                 "{TRUST_SO_CHATS_CAN_USE_GITHUB}: {folder} was not cloned by purlis, and its \
@@ -145,6 +173,20 @@ impl Control {
                  set a clone's origin, so record it only if this is the repo you mean. Pressing \
                  records that one repo, as `purlis discover` does for it, and nothing else."
             ),
+            Self::LetChatPush {
+                host, repo, branch, ..
+            } => {
+                let whose = match owner {
+                    None => "Nobody owns it in purlis's record".to_owned(),
+                    Some(chat) => format!("Chat {chat} owns it in purlis's record, not this chat"),
+                };
+                format!(
+                    "{branch} in {repo} on {host} is not a branch this chat made through purlis. \
+                     {whose}. Allow records this chat as its owner at the commit the forge has \
+                     on it when you press, and then it can add to the branch's history. Keep \
+                     blocked leaves the push refused."
+                )
+            }
         }
     }
 }
@@ -157,6 +199,12 @@ pub const USE_ONE_ADDRESS: &str = "Use one address";
 
 /// The label of the control that clones a repo for a chat with the person's sign-in.
 pub const CLONE_IT: &str = "Clone it";
+
+/// The label of the control that lets a chat push a branch it has no record of.
+pub const ALLOW: &str = "Allow";
+
+/// The label of the answer that leaves such a push refused.
+pub const KEEP_BLOCKED: &str = "Keep blocked";
 
 /// The label of the control that trusts a clone made outside purlis.
 pub const TRUST_THIS_CLONE: &str = "Trust this clone";
@@ -172,6 +220,16 @@ pub struct Refusal {
     pub session: u32,
     pub control: Control,
     pub since: u64,
+    /// For a Let this chat push ask: the other chat the record names as the branch's owner,
+    /// `None` where nobody owns it. Said in the ask; never part of what an ask is (its key).
+    pub owner: Option<String>,
+}
+
+impl Refusal {
+    /// What the ask says, in purlis's words.
+    pub fn says(&self) -> String {
+        self.control.says(self.owner.as_deref())
+    }
 }
 
 /// Told that a project's asks moved, so the window reads them again.
@@ -179,6 +237,10 @@ type Told = Arc<dyn Fn() + Send + Sync>;
 
 /// Every refusal raised, over every project.
 static RAISED: Mutex<Vec<Refusal>> = Mutex::new(Vec::new());
+
+/// What the person **kept blocked**, by project and chat ([`keep_push_blocked`]): in memory, for
+/// the chat's life, so a chat refused again is not asked again.
+static KEPT: Mutex<Vec<(PathBuf, u32, Control)>> = Mutex::new(Vec::new());
 
 /// Who is told, by project, that its refusals moved ([`telling`]).
 static TOLD: Mutex<Vec<(PathBuf, Told)>> = Mutex::new(Vec::new());
@@ -208,6 +270,11 @@ fn tell(root: &Path) {
 /// not, and one line says it would have been; under `off` it is not. The control stays the
 /// window's in every mode: a press here releases a credential or makes a change only the
 /// person makes, and which of them a chat may make needs a ruling of its own.
+///
+/// **The forge route's NotYourBranch refusal is not asked here: its Let this chat push it is
+/// raised in every `consents` mode** ([`PushAsks`]; ADR 0125, amended 2026-11-27, §10; #7749).
+/// The push stays refused in every mode until the person's press, so turning the family down
+/// would only leave it with no way out.
 pub fn asks(root: &Path) -> bool {
     crate::enforcement::judged(
         root,
@@ -317,14 +384,21 @@ pub fn told_of(root: &Path, session: u32, raised: Raised, then: &str) -> String 
 /// ask replaces it rather than stacking. Answers whether it is new and whether a window listens
 /// ([`Raised`]).
 pub fn raise(root: &Path, session: u32, control: Control) -> Raised {
+    raise_owned(root, session, control, None)
+}
+
+/// [`raise`], for a Let this chat push ask that names the other chat `owner` as the owner.
+pub fn raise_owned(root: &Path, session: u32, control: Control, owner: Option<String>) -> Raised {
     let new = {
         let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
-        raised.retain(|one| {
-            !(one.root == root
-                && one.session == session
-                && one.control.slot() == control.slot()
-                && one.control != control)
-        });
+        if let Some(slot) = control.slot() {
+            raised.retain(|one| {
+                !(one.root == root
+                    && one.session == session
+                    && one.control.slot() == Some(slot)
+                    && one.control != control)
+            });
+        }
         let already = raised
             .iter()
             .any(|one| one.root == root && one.session == session && one.control == control);
@@ -334,6 +408,7 @@ pub fn raise(root: &Path, session: u32, control: Control) -> Raised {
                 session,
                 control,
                 since: now(),
+                owner,
             });
         }
         !already
@@ -345,6 +420,48 @@ pub fn raise(root: &Path, session: u32, control: Control) -> Raised {
         new,
         listened: listens(root),
     }
+}
+
+/// **Raises chat `session`'s Let this chat push ask `control` only while fewer than `at_most` of
+/// its push asks wait**, counting and adding under the one lock, so pushes served at once on
+/// several threads cannot each see room and all raise. Answers whether it raised it.
+fn raise_push_capped(
+    root: &Path,
+    session: u32,
+    control: Control,
+    owner: Option<String>,
+    at_most: usize,
+) -> bool {
+    let new = {
+        let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+        let waiting = raised
+            .iter()
+            .filter(|one| {
+                one.root == root
+                    && one.session == session
+                    && matches!(one.control, Control::LetChatPush { .. })
+            })
+            .count();
+        let already = raised
+            .iter()
+            .any(|one| one.root == root && one.session == session && one.control == control);
+        if already || waiting >= at_most {
+            false
+        } else {
+            raised.push(Refusal {
+                root: root.to_path_buf(),
+                session,
+                control,
+                since: now(),
+                owner,
+            });
+            true
+        }
+    };
+    if new {
+        tell(root);
+    }
+    new
 }
 
 /// **Every refusal raised in the project at `root`** and not yet cleared, oldest first.
@@ -378,8 +495,12 @@ fn pressed(root: &Path, control: &Control) {
     }
 }
 
-/// **Chat `session` of the project at `root` ended**: its refusals go with it.
+/// **Chat `session` of the project at `root` ended**: its refusals go with it, and what the
+/// person kept blocked for it.
 pub fn forget(root: &Path, session: u32) {
+    KEPT.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(at, one, _)| !(at == root && *one == session));
     let gone = {
         let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
         let before = raised.len();
@@ -398,6 +519,9 @@ pub fn project_ended(root: &Path) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|one| one.root != root);
+    KEPT.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(at, _, _)| at != root);
     UNRECORDED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -852,6 +976,198 @@ pub fn record_this_repo(
     Ok(place.clone())
 }
 
+/// **Whether the person kept `control` blocked for chat `session`** of the project at `root`: the
+/// route does not raise it again, and tells the chat so.
+pub fn is_kept_blocked(root: &Path, session: u32, control: &Control) -> bool {
+    KEPT.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(at, one, kept)| at == root && *one == session && kept == control)
+}
+
+/// Whether `control` is waiting for `session` of the project at `root`.
+fn is_waiting(root: &Path, session: u32, control: &Control) -> bool {
+    RAISED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|one| one.root == root && one.session == session && one.control == *control)
+}
+
+/// **The person's Keep blocked** on a Let this chat push ask: the ask goes, nothing is recorded,
+/// and it is not raised again for this chat. Refused unless the ask is waiting in this project
+/// for this chat.
+pub fn keep_push_blocked(root: &Path, session: u32, control: &Control) -> Result<(), String> {
+    if !matches!(control, Control::LetChatPush { .. }) || !is_waiting(root, session, control) {
+        return Err("This ask is not waiting any more.".to_owned());
+    }
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).push((
+        root.to_path_buf(),
+        session,
+        control.clone(),
+    ));
+    pressed(root, control);
+    Ok(())
+}
+
+/// **The person's Allow** on a Let this chat push ask (ADR 0128, amended 2026-11-23): records the
+/// chat as the owner of the branch at the tip `read_tip(host, repo, branch)` answers, **read from
+/// the forge as the person now** and never the chat's word, and clears the ask. From then on the
+/// tip rule applies as to a branch the chat made. Answers the tip recorded.
+///
+/// **Refused** (and nothing recorded) unless the ask is waiting for `session` in the project at
+/// `root`: the control is a key to an ask this process raised, so another project's ask, one that
+/// was answered, or one a chat made up grants nothing; unless the project has an id to hold it by
+/// ([`crate::scaffold::planefile::id_to_hold_by`]: its stored one, else one derived from its path);
+/// and unless the forge answers a full commit id. The project in the record is `root`'s own. Like
+/// every provisioning act it takes the person's scope ([`HostScope`]), which no chat's process
+/// tree can claim.
+pub fn let_chat_push(
+    _host: &HostScope,
+    config_root: &Path,
+    root: &Path,
+    session: u32,
+    control: &Control,
+    read_tip: &dyn Fn(&str, &str, &str) -> Result<String, String>,
+) -> Result<String, String> {
+    let Control::LetChatPush {
+        chat,
+        host,
+        repo,
+        repo_id,
+        branch,
+    } = control
+    else {
+        return Err("This ask does not let a chat push.".to_owned());
+    };
+    if !is_waiting(root, session, control) {
+        return Err("This ask is not waiting any more.".to_owned());
+    }
+    // The id the route reads the record by ([`crate::scaffold::planefile::id_to_hold_by`]).
+    let project_id = crate::scaffold::planefile::id_to_hold_by(root)
+        .map_err(|why| format!("This project has no id to record a branch under ({why})."))?;
+    let tip = read_tip(host, repo, branch)?;
+    if !crate::forge::createdbranches::is_commit_id(&tip) {
+        return Err(format!("The forge did not give a commit for {branch}."));
+    }
+    crate::forge::createdbranches::record_via(
+        config_root,
+        &project_id,
+        chat,
+        &[crate::forge::createdbranches::CreatedBranch {
+            host: host.clone(),
+            repo: repo.clone(),
+            repo_id: Some(*repo_id),
+            branch: branch.clone(),
+            tip: tip.clone(),
+            fast_forward_only: false,
+        }],
+        Some(crate::forge::createdbranches::Via::Allow),
+    )
+    .map_err(|why| format!("purlis could not record the branch: {why}"))?;
+    pressed(root, control);
+    Ok(tip)
+}
+
+/// How many Let this chat push asks may wait for one chat at once: past it a push raises no
+/// new ask, and git's reason says asks are already waiting.
+pub const MAX_PUSH_ASKS_WAITING: usize = 3;
+
+/// How many new asks one push may raise.
+pub const MAX_PUSH_ASKS_PER_PUSH: usize = 1;
+
+/// Who the record names as the owner of `(host, repo id, branch)`.
+pub type OwnerOf = Box<dyn Fn(&str, u64, &str) -> Option<String> + Send + Sync>;
+
+/// **The route's ask to let a chat push a branch it has no record of**
+/// ([`crate::forge::proxy::BranchAsk`]) for one chat of one project: raises an ask for a branch
+/// ([`Control::LetChatPush`], one per chat and branch however often it is refused), and says
+/// in git's output that it is waiting in the window, **in every `[policy] consents` mode** (ADR
+/// 0125, amended 2026-11-27, §10). **At most [`MAX_PUSH_ASKS_PER_PUSH`] new ask
+/// for a push and [`MAX_PUSH_ASKS_WAITING`] waiting for the chat**: past either, nothing new is
+/// raised and the chat is told asks are already waiting. **Nothing here answers it**: only the
+/// person's press does ([`let_chat_push`], [`keep_push_blocked`]).
+pub struct PushAsks {
+    /// The project's folder.
+    pub root: PathBuf,
+    /// The id the route records this chat's pushes under.
+    pub chat: String,
+    /// The chat's session while it is open, read at each ask: a chat that has ended asks nothing.
+    pub session: Box<dyn Fn() -> Option<u32> + Send + Sync>,
+    /// Who the record names as the owner of `(host, repo_id, branch)`, for the ask to say: a
+    /// chat's name, or `None` where nobody owns it.
+    pub owner_of: OwnerOf,
+}
+
+impl crate::forge::proxy::BranchAsk for PushAsks {
+    fn ask(
+        &self,
+        _: &crate::forge::proxy::ChatId,
+        branches: &[crate::forge::proxy::NotYours],
+    ) -> Option<String> {
+        // Raised in every `[policy] consents` mode, unlike the other window-only refusals
+        // ([`asks`]): the refusal stands whatever the mode, and the press is its only way out.
+        let session = (self.session)()?;
+        let mut waiting: Vec<&crate::forge::proxy::NotYours> = Vec::new();
+        let mut kept: Vec<&crate::forge::proxy::NotYours> = Vec::new();
+        let mut raised_now = 0;
+        let mut held_back = false;
+        for branch in branches {
+            let control = Control::LetChatPush {
+                chat: self.chat.clone(),
+                host: branch.host.clone(),
+                repo: branch.repo.clone(),
+                repo_id: branch.repo_id,
+                branch: branch.branch.clone(),
+            };
+            if is_kept_blocked(&self.root, session, &control) {
+                kept.push(branch);
+            } else if is_waiting(&self.root, session, &control) {
+                waiting.push(branch);
+            } else {
+                if raised_now >= MAX_PUSH_ASKS_PER_PUSH {
+                    held_back = true;
+                    continue;
+                }
+                // The owner is read before the lock: it reads a file.
+                let owner = (self.owner_of)(&branch.host, branch.repo_id, &branch.branch)
+                    .filter(|chat| *chat != self.chat);
+                if !raise_push_capped(&self.root, session, control, owner, MAX_PUSH_ASKS_WAITING) {
+                    held_back = true;
+                    continue;
+                }
+                raised_now += 1;
+                waiting.push(branch);
+            }
+        }
+        let names = |of: &[&crate::forge::proxy::NotYours]| match of {
+            [one] => format!("{} in {}", one.branch, one.repo),
+            _ => format!("{} branches", of.len()),
+        };
+        Some(if !waiting.is_empty() {
+            format!(
+                "purlis: the ask Let this chat push it is waiting in the window for {}; push \
+                 again once the person has pressed Allow{}",
+                names(&waiting),
+                if held_back {
+                    ". No ask was raised for the other branches: asks are already waiting"
+                } else {
+                    ""
+                }
+            )
+        } else if !kept.is_empty() {
+            format!(
+                "purlis: the person kept {} blocked for this chat; ask the person to push it",
+                names(&kept)
+            )
+        } else {
+            "purlis: asks to let this chat push a branch are already waiting in the window, so \
+             no new one was raised; push again once the person has answered them"
+                .to_owned()
+        })
+    }
+}
+
 /// The label of the one ask for the project's clones purlis has no record of (R-336).
 pub const TRUST_THESE_CLONES: &str = "Trust these clones";
 
@@ -875,8 +1191,9 @@ static UNRECORDED: Mutex<Vec<TrustTheseClones>> = Mutex::new(Vec::new());
 /// **Reads the clones of the project at `root` that purlis has no record of in the config home
 /// at `config_root`, and raises or settles its one ask for them** (R-336): one ask however many
 /// there are and however often they are read, changed only where they changed, and gone once
-/// there is none. Nothing is recorded: a clone is trusted only on the person's answer
-/// ([`trust_this_clone`]). Answers the clones, for the Notice that lists each.
+/// there is none. Nothing new is recorded: a clone is trusted only on the person's answer
+/// ([`trust_this_clone`]), and what moves first is only a clone's own record from before its key
+/// named the volume by UUID ([`crate::rekey`]). Answers the clones, for the Notice that lists each.
 ///
 /// **The ask lists only the clones a press can trust and a mint would count** (Q257, Q249): not
 /// one whose git directory is inside `writes`, the folders the project's live chats may write,
@@ -889,6 +1206,9 @@ pub fn look_at_clones(
     config_root: &Path,
     writes: &[PathBuf],
 ) -> Vec<crate::forge::gitcredential::vouch::Unvouched> {
+    // A clone's records from before its key named the volume by UUID move to it first (#8359),
+    // so a reboot that dealt the volume a new device number never reads as a clone untrusted.
+    crate::rekey::project(root, config_root);
     let clones = crate::forge::gitcredential::vouch::unvouched_clones(root, config_root);
     if settle_clones(root, to_ask(root, &clones, writes)) {
         tell(root);

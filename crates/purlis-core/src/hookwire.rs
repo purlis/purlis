@@ -150,6 +150,7 @@ pub const NOT_INHERITED: &[&str] = &[
     PROMPT_KEY_ENV,
     crate::sandbox::tools::POOL_IMAGE_VAR,
     HARNESS_INTERNAL_ENV,
+    crate::shellguard::SHELL_TAB_ENV,
 ];
 
 /// A harness's internal variable. It stays out of a chat's environment: never inherited
@@ -327,15 +328,24 @@ impl Report {
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
+                // The folder it works in now (#6367), read by its own harness's adapter alone:
+                // where a relative path in its pane starts, and nothing more.
+                folder: chat_harness(env)
+                    .as_deref()
+                    .and_then(crate::harness::Harness::of_registry_or_kind)
+                    .and_then(|harness| harness.adapter().reported_folder(field("cwd").as_deref())),
             },
         })
     }
 
     /// The report as it may be kept on disk: the same report without its prompt's marks, which
-    /// are digests of what the person typed and matter only to a host that hears it live.
+    /// are digests of what the person typed and matter only to a host that hears it live, and
+    /// without the folder the chat works in (#6367), which matters only live too.
     pub(crate) fn at_rest(&self) -> Report {
         let mut kept = self.clone();
         kept.detail.prompt_marks = crate::skillspan::PromptMarks::default();
+        // Where the chat is now matters only live, and a folder's name is the person's.
+        kept.detail.folder = None;
         kept
     }
 }
@@ -1726,6 +1736,48 @@ pub enum Ask {
     /// cannot. No ticket: the line can only name the chat whose token it carries, and what it
     /// hands over is what the forge says the repository's branches and tags are at.
     RemoteRefs(RemoteRefsAsk),
+    /// **What the asking chat's project needs from the person** (ADR 0130 §2): its whole list
+    /// of prerequisites, as the app holds it, which `purlis` in a chat says and never computes.
+    /// The app answers [`Answer::Prerequisites`] with the list of the project it holds the chat
+    /// in, never one a line names. It waits on nothing. No ticket, for a record's reason: it
+    /// reads.
+    Prerequisites(PrerequisitesAsk),
+    /// **Where one of this machine's pools' link stands** (#7865, the person's ruling Q8 of
+    /// 2026-11-27): what `purlis pool status` asks in a chat, which reaches no pool's machine and
+    /// reads no pool's file. The app answers [`Answer::PoolStatus`] from the link it keeps to the
+    /// pool, with no host, user, path or key ([`crate::poolstatus`]), or [`Answer::No`] for a
+    /// pool it has not. No ticket, for a record's reason: it reads.
+    PoolStatus(PoolStatusAsk),
+    /// **Where every one of this machine's pools' link stands** (#7865): what `purlis report
+    /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
+    /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
+    PoolStandings(PoolStandingsAsk),
+}
+
+/// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStandingsAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+}
+
+/// **A chat's ask for a pool's standing** ([`Ask::PoolStatus`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStatusAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The pool, by its name.
+    pub pool: String,
+}
+
+/// **A chat's ask for its project's prerequisites** ([`Ask::Prerequisites`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrerequisitesAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
 }
 
 /// **A hook's ask for a remote's ref tips** ([`Ask::RemoteRefs`]).
@@ -2160,6 +2212,11 @@ pub struct DispatchAsk {
     /// pool's runner that asks for anything is held for the person as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<String>,
+    /// **Its start token** (#8264, [`crate::dispatchstart::token`]): the same for the same
+    /// dispatch from the same chat, so an ask the app did not answer in time is asked again and
+    /// the task starts once. `None` from a command older than it, which is started as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// What a task's report says beside its text, as `purlis dispatch report` hands it over
@@ -2355,6 +2412,19 @@ pub enum GitWork {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_branches: bool,
     },
+    /// `purlis worktree done` (#8357): the branch folder `<repo>/<piece>` of the ask's
+    /// workspace, which the chat stands in or above, declared finished in the workspace's piece
+    /// log, which a sandboxed chat may not write. Held to the folder's claim: a folder another
+    /// live chat holds is refused, and only the holder's declaration lets its claim go. A kind
+    /// of its own, so an app that does not know it answers nothing and declares nothing.
+    WorktreeDone { repo: String, piece: String },
+    /// `purlis worktree abandon "<reason>"` (#8357): [`GitWork::WorktreeDone`]'s twin, the
+    /// folder declared given up, with why.
+    WorktreeAbandon {
+        repo: String,
+        piece: String,
+        reason: String,
+    },
     /// **The guard's question before plain git writes a branch folder** (#3931): may this chat
     /// `act` in the folder `<repo>/<piece>` of the ask's workspace? The app runs no git: it
     /// judges the folder's claim against the chats it has, and takes the folder for the chat
@@ -2412,7 +2482,9 @@ impl ClaimAct {
             crate::piececlaim::Act::Commit => Some(Self::Commit),
             crate::piececlaim::Act::Update => Some(Self::Update),
             crate::piececlaim::Act::Push => Some(Self::Push),
-            crate::piececlaim::Act::Remove | crate::piececlaim::Act::Write => None,
+            crate::piececlaim::Act::Remove
+            | crate::piececlaim::Act::Write
+            | crate::piececlaim::Act::Declare => None,
         }
     }
 }
@@ -2620,8 +2692,16 @@ pub enum Answer {
     /// would stand once it heard the asking line. `false` for a chat the app holds no fact for.
     Attended { attended: bool },
     /// **How each family runs for the asking chat** ([`Ask::Policy`], Q308): `family=mode` pairs,
-    /// as [`crate::enforcement::Resolved::spelled`] writes them.
-    Policy { spelled: String },
+    /// as [`crate::enforcement::Resolved::spelled`] writes them, and **the families of those
+    /// enforced only because this machine's acceptance of the project's policy is Broken or
+    /// Waiting** ([`crate::enforcement::Resolved::unaccepted`], ADR 0130 §7), by their keys: a
+    /// refusal by one names the unaccepted policy as its cause. Absent from an older app, which
+    /// leaves every refusal its own words.
+    Policy {
+        spelled: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unaccepted: Vec<String>,
+    },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.
     RemoteRefs { tips: Vec<String> },
@@ -2695,6 +2775,13 @@ pub enum Answer {
     /// The chats of the asking chat's workspace ([`Ask::Chats`], #6235): the `purlis.chats`
     /// answer's data, names, states and times only.
     Chats { data: serde_json::Value },
+    /// The asking chat's project's whole list of prerequisites ([`Ask::Prerequisites`]): the
+    /// app's `Prerequisites`, the same payload its window's event carries.
+    Prerequisites { data: serde_json::Value },
+    /// Where a pool's link stands ([`Ask::PoolStatus`]): typed words and numbers only.
+    PoolStatus(Box<crate::poolstatus::Standing>),
+    /// Where every pool's link stands ([`Ask::PoolStandings`]), in Pool setup's order.
+    PoolStandings(Vec<crate::poolstatus::Standing>),
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -2967,6 +3054,9 @@ impl Ask {
             Self::Policy(asked) => asked.chat,
             Self::PolicyLog(line) => line.chat,
             Self::RemoteRefs(asked) => asked.chat,
+            Self::Prerequisites(asked) => asked.chat,
+            Self::PoolStatus(asked) => asked.chat,
+            Self::PoolStandings(asked) => asked.chat,
         }
     }
 }
@@ -3944,10 +4034,11 @@ pub fn deliver_armed<L: SpoolLine>(
     let delivered = with_delivery(line, delivery.as_ref())?;
     let bytes = line_armed(token, armed.map(armed::ArmedKey::expose), &delivered)?;
     let to = path.to_path_buf();
-    let answered = within(A_NOTICE_TAKES_AT_MOST, move || {
+    let taken_within = a_line_is_taken_within();
+    let answered = within(taken_within, move || {
         let socket = std::os::unix::net::UnixStream::connect(&to)?;
-        socket.set_write_timeout(Some(A_NOTICE_TAKES_AT_MOST))?;
-        socket.set_read_timeout(Some(A_NOTICE_TAKES_AT_MOST))?;
+        socket.set_write_timeout(Some(taken_within))?;
+        socket.set_read_timeout(Some(taken_within))?;
         (&socket).write_all(&bytes)?;
         let mut said = String::new();
         std::io::BufReader::new(&socket)
@@ -4074,6 +4165,33 @@ fn one_line_with_a_deadline(
 /// process: [`crate::sandbox::timings::OUT_OF_PROCESS`] names it, unscaled.
 pub(crate) const A_NOTICE_TAKES_AT_MOST: std::time::Duration =
     std::time::Duration::from_millis(250);
+
+/// What sets [`A_NOTICE_TAKES_AT_MOST`] for a line's delivery ([`deliver_armed`]) in
+/// milliseconds instead, in a debug build, for the tests that read what the app was told.
+///
+/// A tool line the app does not take in a quarter of a second is spooled, not sent, which is
+/// right for a hook and wrong for a test that waits on the app's own record of it: on a loaded
+/// runner the connect, the write and the receipt can take longer, and the test's line goes to
+/// a spool nobody there reads (#7436, #7452). The knob lifts the bound for those tests; a
+/// release build never reads it.
+#[cfg(all(unix, debug_assertions))]
+pub const A_LINE_DEADLINE_ON_PURPOSE_ENV: &str = "PURLIS_TEST_HOOK_LINE_DEADLINE_MS";
+
+/// How long a line's delivery waits for the app to take it: [`A_NOTICE_TAKES_AT_MOST`], or in
+/// a debug build what [`A_LINE_DEADLINE_ON_PURPOSE_ENV`] says (a number of milliseconds above
+/// zero; anything else reads as unset). [`A_TOOL_HOOK_TELLS_WITHIN`] is computed from the
+/// constant, so a hook run with the knob set is outside that bound, on purpose.
+#[cfg(unix)]
+fn a_line_is_taken_within() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = crate::envvar::var(A_LINE_DEADLINE_ON_PURPOSE_ENV)
+        .and_then(|ms| ms.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    A_NOTICE_TAKES_AT_MOST
+}
 
 /// How long a notice's sender stays, all told, for the app to look at who sent it and let the
 /// connection go (D-1407-10). Spent in full only on an app that has stopped reading. Out of
@@ -4516,9 +4634,14 @@ impl Listener {
                 let serving_turns = std::sync::Arc::clone(&turns);
                 dealt += 1;
                 let this = dealt;
-                let started = serving.run(
+                let started = serving.run_with_slot(
                     slot,
-                    Box::new(move || {
+                    Box::new(move |slot| {
+                        // Locals drop in reverse: the place is given back first, and the
+                        // duplicate closes the connection last, so a hook that reconnects on
+                        // seeing it end finds the place free (#7608).
+                        let _hold = connection.try_clone().ok();
+                        let _slot = slot;
                         serve(connection, pid, this, &tokens, &hearing, &serving_turns);
                     }),
                 );
@@ -5590,16 +5713,30 @@ impl Serving {
 
     /// Serves `job` in `slot`'s place on a thread of the pool, starting one if none is free.
     /// An error is a thread that would not start: `job` is dropped unrun.
+    #[cfg(test)]
     fn run(
         self: &std::sync::Arc<Self>,
         slot: Slot,
         job: Box<dyn FnOnce() + Send>,
     ) -> io::Result<()> {
+        self.run_with_slot(
+            slot,
+            Box::new(move |slot| {
+                let _slot = slot;
+                job();
+            }),
+        )
+    }
+
+    /// [`Self::run`], handing `job` the place, so it can give it back before its connection
+    /// closes (#7608).
+    fn run_with_slot(
+        self: &std::sync::Arc<Self>,
+        slot: Slot,
+        job: Box<dyn FnOnce(Slot) + Send>,
+    ) -> io::Result<()> {
         let mut state = self.lock();
-        state.waiting.push_back(Box::new(move || {
-            let _slot = slot;
-            job();
-        }));
+        state.waiting.push_back(Box::new(move || job(slot)));
         // Every admitted connection has a thread, so none waits behind a held one: the
         // admitted count is bounded by `at_most`, and so is this.
         if state.waiting.len() > state.idle && state.threads < self.at_most {

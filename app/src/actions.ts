@@ -418,6 +418,9 @@ export type Does =
   | { verb: "startFresh"; session: number }
   /** Restarts a chat on its conversation (#1462): by its number, with a tab or without. */
   | { verb: "restartChat"; session: number }
+  /** Hibernates a chat by hand (SC-4a, #7630): its program ends at a turn boundary and its
+   *  conversation is kept. Its Resume is Restart chat's. */
+  | { verb: "hibernateChat"; session: number }
   /** Moves a chat to pool `to`'s runner, or here for `null` (#2048): prepared now, it moves at
    *  the chat's next pause. */
   | { verb: "moveChat"; session: number; to: string | null }
@@ -862,6 +865,12 @@ export type Offer = {
    */
   menuOnly?: true;
   /**
+   * **The window's key for this row works here now** (#6488): set on a pane's *Links in this
+   * pane…* row while that pane is the focused one of the tab in front, the only terminal
+   * ⇧⌘L reaches. A menu draws the key on this row alone (`menuModel.ts`).
+   */
+  keyHere?: true;
+  /**
    * **A row about the chat in front, though its id names it** (#4851): the palette ranks it
    * with the rows that name nothing ({@link aboutWhatIsInFront}). A chat's Branch rows used to
    * be `worktree.merge` and `worktree.remove`, about the chat in front alone, and at fifty
@@ -1087,6 +1096,17 @@ export type Now = {
   /** Whether a chat can be restarted on its conversation: it has a Restart chat row. A shell
    *  has no conversation, and no row. */
   restartable?: (session: number) => boolean;
+  /** Whether a chat has a conversation at all, so a Start fresh row (NO-3): not a shell. Unlike
+   *  {@link restartable}, true for a chat whose conversation went with its runner (#8486), since
+   *  a fresh start needs none. Where not given, {@link restartable} answers. */
+  conversational?: (session: number) => boolean;
+  /** Whether a chat has a Hibernate row (SC-4a, #7630): not a shell, which has no conversation
+   *  to pick up. Whether it may be hibernated now is the core's answer, in words, when pressed. */
+  hibernatable?: (session: number) => boolean;
+  /** Why a chat's Hibernate row is greyed, in the window's words, where it is (#7877): a chat
+   *  that may never be hibernated where it runs, such as a runner's, whose link refuses the act.
+   *  Nothing for a chat offered Hibernate, or offered no row. */
+  hibernateGreyed?: (session: number) => string | undefined;
   /** Where a chat can move (#2048): each pool it may move to, or `null` for this machine, for a
    *  chat on a pool's runner. Nothing for a chat that does not move. */
   movesTo?: (session: number) => readonly (string | null)[];
@@ -1199,6 +1219,8 @@ export type Doing = {
   startFresh: (session: number) => void;
   /** Restarts the chat on its conversation, once its turn has ended. A task is asked first. */
   restartChat: (session: number) => void;
+  /** Hibernates the chat (SC-4a, #7630): the core refuses, in a sentence, where it may not. */
+  hibernateChat?: (session: number) => void;
   /** Asks for the chat to move to pool `to`'s runner, or here (#2048). */
   moveChat: (session: number, to: string | null) => void;
   /** Opens the dialog that asks `persona` for something from the chat. */
@@ -1828,6 +1850,13 @@ const RESTART_KEEPS =
  * is in the note, so the palette, which shows a row's plain title, says it as a menu does.
  */
 export const RESTART_NOTE = `${RESTART_KEEPS} Mid-turn, it restarts when the turn ends.`;
+
+/**
+ * The note on Hibernate chat (SC-4a, #7630): what it ends, what it keeps, and what brings the
+ * chat back. Only a chat at a turn's end, on a harness that resumes by itself, is hibernated.
+ */
+export const HIBERNATE_NOTE =
+  "Ends its program and keeps its conversation. Resume starts it again where it left off.";
 
 /**
  * The note for a chat that reports no state (docs/ui-copy.md, "Uncertainty is stated, not
@@ -3809,6 +3838,9 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "restartChat":
       doing.restartChat(does.session);
       return DID;
+    case "hibernateChat":
+      doing.hibernateChat?.(does.session);
+      return DID;
     case "moveChat":
       doing.moveChat(does.session, does.to);
       return DID;
@@ -4714,6 +4746,11 @@ export function restartId(session: number): string {
   return `chat.restart:${session}`;
 }
 
+/** The catalogue's id for Hibernate chat on a chat's row (SC-4a, #7630). */
+export function hibernateId(session: number): string {
+  return `chat.hibernate:${session}`;
+}
+
 /** One open chat the catalogue offers a chat's rows for (#4753), by its number. */
 export type ChatHere = { session: number; name: string };
 
@@ -4773,12 +4810,28 @@ function chatRows(now: Now): Offer[] {
   const drawn = new Set(
     now.tabs.order.flatMap((tab) => panesOf(now.tabs, tab).map((one) => one.session)),
   );
+  const focused = focusedChat(now.tabs);
+  /**
+   * **Links in this pane…** (#6332, spec #6208 D10): the links on its pane's screen, to pick
+   * from by the keyboard, on its list's Open ▸ and in the palette, as Use skill… is (#4753). A
+   * chat no pane draws has no screen to list. ⇧⌘L is said on the focused pane's row alone.
+   */
+  const linksRow = (session: number, name: string): Offer[] =>
+    drawn.has(session)
+      ? [
+          {
+            ...can(chatLinksId(session), `Links in ${name}…`, { verb: "listLinks", session }, name),
+            ...(session === focused ? { keyHere: true as const } : {}),
+          },
+        ]
+      : [];
   for (const { session, name } of chatsHere(now)) {
     // **A chat ended on purpose that its pane still shows** (#5019): the core has closed it, so
-    // only what reads it is left, its Activity and its Network. The ended band's Resume and
-    // Clear pane are its ways out, and no End… is offered a second time.
+    // only what reads it is left, its Activity and its Network, and its pane's links (#6488).
+    // The ended band's Resume and Clear pane are its ways out, and no End… is offered a second
+    // time.
     if (endedHere.has(session)) {
-      offers.push(...readingRows(session, name));
+      offers.push(...linksRow(session, name), ...readingRows(session, name));
       continue;
     }
     // A shell runs no harness: no tool with skills, no profile to ask a persona on.
@@ -4804,13 +4857,7 @@ function chatRows(now: Now): Offer[] {
       can(renameId(session), `Rename chat ${name}…`, { verb: "renameChat", session }, name),
     );
 
-    // **Links in this pane…** (#6332, spec #6208 D10): the links on its pane's screen, to pick
-    // from by the keyboard, on its list's Open ▸ and in the palette, as Use skill… is (#4753). A
-    // chat no pane draws has no screen to list.
-    if (drawn.has(session))
-      offers.push(
-        can(chatLinksId(session), `Links in ${name}…`, { verb: "listLinks", session }, name),
-      );
+    offers.push(...linksRow(session, name));
 
     // **Move…** (#4764): the keyboard's drag of the chat, as its row's drag is the pointer's.
     // Every chat's, as Rename is; ⌘⇧M on its row or its pane does the same.
@@ -4906,11 +4953,29 @@ function chatRows(now: Now): Offer[] {
         noState: { session, note: restartNoteNoState(name) },
       });
 
+    // **Hibernate** (SC-4a, #7630): the chat's program ends at a turn boundary and its
+    // conversation is kept; Restart chat is its Resume. Where it may not be hibernated the core
+    // says why, in words, when it is pressed. A chat that may never be hibernated where it runs
+    // has the row greyed, with the core's reason (#7877).
+    const hibernateGreyed = now.hibernateGreyed?.(session);
+    if (now.hibernatable?.(session) ?? false)
+      offers.push({
+        ...can(
+          hibernateId(session),
+          `Hibernate chat ${name}`,
+          { verb: "hibernateChat", session },
+          name,
+        ),
+        note: HIBERNATE_NOTE,
+      });
+    else if (hibernateGreyed !== undefined)
+      offers.push(cannot(hibernateId(session), `Hibernate chat ${name}`, hibernateGreyed, name));
+
     // **Start fresh** (NO-3, charter#369): for a chat the project's instructions changed under
     // since it started, and greyed with its reason for any other chat with a conversation. It
     // ends the chat's program, so it is asked about first and drawn in the danger colour.
     const files = now.planeUpdated?.[session] ?? [];
-    if (files.length > 0 || restartable) {
+    if (files.length > 0 || (now.conversational?.(session) ?? restartable)) {
       const title = `Start chat ${name} fresh`;
       if (files.length === 0) offers.push(cannot(freshId(session), title, FRESH_UNCHANGED, name));
       // **A task** (#1489, #1609): a fresh start is a new conversation, and a task's brief is
@@ -6067,6 +6132,10 @@ export function menuOn(what: MenuOn): { above: string[]; below: string[] } {
         below: [
           restartId(at),
           freshId(at),
+          // **Hibernate** (#7630): the first of the ways to stop it, under Stop ▸ as `menuModel`
+          // dresses it, which keeps the list ten rows at most (#7877); greyed with its reason on
+          // a chat that may never be hibernated where it runs.
+          hibernateId(at),
           stopId(at),
           stopBelowId(at),
           stopAllId(at),
@@ -6385,6 +6454,29 @@ export type Catalogued = ReadonlyMap<string, Offer>;
 export function catalogued(offers: readonly Offer[]): Catalogued {
   return new Map(offers.map((offer) => [offer.id, offer]));
 }
+
+/**
+ * **Whether a row says which tab or pane is in front** (FS-W2, #7910): the tab strip's and the
+ * panes' own rows, a chat's *Links in this pane…* (its key works in the pane in front alone,
+ * #6488), a chat's Branch rows (about the chat in front, #4851), the tab's Tasks and Focus mode.
+ * A press on a tab moves these rows, and no other (`actions.test.ts` holds it).
+ *
+ * A view that draws none of them, such as the Changes view, the panels and the explorer, reads
+ * the catalogue without them (`besideRows`, `PlaneView.tsx`) and is not drawn again for a tab.
+ */
+function ofTheFront(id: string): boolean {
+  return (
+    id.startsWith("tab.") ||
+    id.startsWith("pane.") ||
+    id.startsWith("chat.links:") ||
+    id.startsWith("chat.branch.") ||
+    id === TAB_TASKS_ID ||
+    id === FOCUS_MODE_ID
+  );
+}
+
+/** Every row but the ones {@link ofTheFront}: what a view beside the tabs reads. */
+export const besideTheFront = (id: string): boolean => !ofTheFront(id);
 
 /**
  * The rows a context menu on that item draws: the catalogue's own offers, in menu order.

@@ -630,8 +630,12 @@ impl crate::chatbrowsers::Driver for Acting {
         self.browsers.note(root, program, note);
     }
 
-    fn taken_back(&self, root: &Path, program: &str) {
-        self.browsers.taken_back(root, program);
+    fn taken_back(&self, root: &Path, pool: Option<&str>, runner: Option<&str>, program: &str) {
+        self.browsers.taken_back(root, pool, runner, program);
+    }
+
+    fn end_left(&self, root: &Path, pool: Option<&str>, runner: Option<&str>, program: &str) {
+        self.browsers.end_left(root, pool, runner, program);
     }
 }
 

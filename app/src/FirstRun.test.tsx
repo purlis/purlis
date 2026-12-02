@@ -10,7 +10,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import { type Interrupts, countInterrupts, withinTheBudget } from "./interruptBudget";
 import { findStripNamed, stripNamed } from "./test-strips";
-import { findResult } from "./actionResult.testkit";
+import { findResult, theResult } from "./actionResult.testkit";
 
 /**
  * The first run (FR-4, #603), now the welcome's Create a project page (#1812): a new machine
@@ -182,6 +182,12 @@ async function skipTheHarnessStep(person: ReturnType<typeof userEvent.setup>) {
   await person.click(screen.getByRole("button", { name: "Skip for now" }));
 }
 
+/** The words of every result the status bar's card draws, its card opened as a person opens it. */
+function keptResultWords(): string[] {
+  theResult();
+  return [...document.querySelectorAll(".action-result")].map((one) => one.textContent ?? "");
+}
+
 async function openRepoByPath(path: string) {
   const person = userEvent.setup();
   await person.type(await screen.findByLabelText("Or type the repo's path"), path);
@@ -312,6 +318,35 @@ describe("the first run", () => {
     await openRepoByPath(REPO);
 
     expect(await findResult("GitLab was added to this project's forges.")).toBeInTheDocument();
+  });
+
+  it("keeps the forges' line when the Protection row is said in the same breath (#8500)", async () => {
+    core((cmd) =>
+      cmd === "open_repo"
+        ? {
+            opened: {
+              opened: { plane: LOCAL, ask: null },
+              workspace: "widget",
+              cwd: CLONE,
+              harness: null,
+              instructions: 0,
+              forge_said: "GitLab was added to this project's forges.",
+              protection_said: "The local project keeps the level it has.",
+            },
+            asks_forge: null,
+          }
+        : undefined,
+    );
+    await renderCreate();
+    await openRepoByPath(REPO);
+
+    // The newer sentence is the line's; the forges' is kept under Results, not lost.
+    expect(await findResult("The local project keeps the level it has.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        keptResultWords().some((words) => words.includes("GitLab was added to this project")),
+      ).toBe(true),
+    );
   });
 
   it("costs three prompts at most, on its longest way to a chat (W10)", async () => {
@@ -555,6 +590,10 @@ describe("the first run", () => {
       profile: "claude",
     });
     expect(screen.queryByRole("dialog", { name: "Start a chat" })).not.toBeInTheDocument();
+    // A Start of its own (#7865), never one a picker's press made before it.
+    expect(calls("start_chat")[0].args).toMatchObject({
+      boxes: { start: expect.stringMatching(/^[0-9A-Z]{26}$/) },
+    });
   });
 
   it("starts the first chat on a branch of its own and says which (GL-1)", async () => {

@@ -103,6 +103,10 @@ pub enum Refused {
     },
     /// The worktree was not cut, and why, in the words of what refused it.
     Cut(String),
+    /// The clone has a remote, and neither it nor what the clone last fetched of it says which
+    /// branch is its default, so no branch was cut (#7870): a task is never started from the
+    /// commit the clone happens to be on. `why` is what stopped each.
+    NoRemoteDefault { repo: String, why: String },
     /// A chat nobody is at asked to start a chat in another workspace, and no grant that
     /// already stands covers the pair (D-1453-16).
     NobodyToAsk {
@@ -187,6 +191,14 @@ impl Refused {
                     .collect::<Vec<_>>()
                     .join(" ")
                     .trim_end_matches('.')
+            ),
+            Self::NoRemoteDefault { repo, why } => format!(
+                "purlis could not tell which branch {}'s remote names its default ({}), so it \
+                 cut no branch for this task: it never starts one from the commit the clone is \
+                 on. Check that the remote answers (`purlis sync` fetches it), then dispatch the \
+                 task again.",
+                crate::shown::short(repo),
+                why.trim_end_matches('.')
             ),
             Self::NobodyToAsk {
                 workspace,
@@ -276,6 +288,12 @@ impl Refused {
                     .collect::<Vec<_>>()
                     .join(" ")
                     .trim_end_matches('.')
+            ),
+            Self::NoRemoteDefault { repo, why } => format!(
+                "purlis could not tell which branch {}'s remote names its default ({}), so no \
+                 branch was cut. Check that the remote answers, then try again.",
+                crate::shown::short(repo),
+                why.trim_end_matches('.')
             ),
             // The person at a chat's tab is at it: this is never theirs to read.
             Self::NobodyToAsk { .. } => self.say(),
@@ -392,7 +410,8 @@ pub struct Repo {
     /// a chat standing in the clone itself.
     pub piece: Option<String>,
     /// Whether it is cut as `purlis worktree add` cuts one (#3903): from the branch the remote
-    /// names its default, moved up to the clone's last sync of it, else from its HEAD. Set where
+    /// names its default, moved up to the clone's last sync of it; from its HEAD only where the
+    /// clone has no remote, and refused where its remote does not say (#7870). Set where
     /// the asking chat does not stand in this clone: in its workspace's own folder, or in
     /// another clone of it. A chat that stands in the clone is cut from where it stands.
     pub from_default: bool,
@@ -677,31 +696,72 @@ pub fn cut(
     } else {
         None
     };
+    let refused = |refusal: worktree::Refusal| Refused::Cut(refusal.in_window());
     crate::gitbroker::in_a_checked_clone(root, &repo.workspace, &repo.repo, isolation, || {
         let (ws, name) = (&repo.workspace, &repo.repo);
         if !repo.from_default {
             let from = start_of(root, repo);
-            return chatpiece::cut_vetted(root, ws, name, &piece, from.as_ref(), &judged);
+            return chatpiece::cut_vetted(root, ws, name, &piece, from.as_ref(), &judged)
+                .map_err(refused);
         }
-        // **As `purlis worktree add` cuts** (#3903): the same base, the same call.
-        match crate::piececmd::default_base(root, ws, name, hosts.as_deref()) {
-            Some(base) => chatpiece::cut_based(root, ws, name, &piece, &base, &judged).map(
-                |(mut cut, fresh)| {
+        // **As `purlis worktree add` cuts** (#3903): the same base, the same call. The remote is
+        // asked before the clone's cut lock is taken, so a slow answer holds up no other cut.
+        let clone = worktree::clone_dir(root, ws, name).map_err(refused)?;
+        let has_origin = has_origin(&clone).map_err(|why| {
+            Refused::Cut(format!(
+                "purlis could not read whether {name} has a remote ({why}), so it cut no branch \
+                 for this task"
+            ))
+        })?;
+        if !has_origin {
+            // A clone with no remote has no default to read: its own commit is all there is,
+            // and that is said, never silent.
+            return chatpiece::cut_vetted(root, ws, name, &piece, None, &judged)
+                .map(|mut cut| {
                     cut.notes
-                        .extend(fresh.notes.into_iter().map(worktree::Note::Fresh));
+                        .push(worktree::Note::FromHead { repo: name.clone() });
                     cut
-                },
-            ),
-            // Said, never silent: the task does not start where the asking chat may expect.
-            None => chatpiece::cut_vetted(root, ws, name, &piece, None, &judged).map(|mut cut| {
-                cut.notes
-                    .push(worktree::Note::FromHead { repo: name.clone() });
-                cut
-            }),
+                })
+                .map_err(refused);
         }
+        // **Never the clone's HEAD where it has a remote** (#7870): a clone left on someone's
+        // branch, or weeks behind, is not where a task starts. The remote's default, fetched
+        // now, or as last fetched, saying how long ago; refused, saying why, where neither is.
+        let base = worktree::fresh::dispatch_base(root, &clone, "origin", hosts.as_deref())
+            .map_err(|why| Refused::NoRemoteDefault {
+                repo: name.clone(),
+                why,
+            })?;
+        chatpiece::cut_based(root, ws, name, &piece, &base.branch, &judged)
+            .map(|(mut cut, fresh)| {
+                cut.notes.extend(
+                    base.notes
+                        .into_iter()
+                        .chain(fresh.notes)
+                        .map(worktree::Note::Fresh),
+                );
+                cut
+            })
+            .map_err(refused)
     })
     .map_err(Refused::Cut)?
-    .map_err(|refusal| Refused::Cut(refusal.in_window()))
+}
+
+/// Whether the clone at `clone` names a remote `origin`, the one a dispatch asks for its
+/// default branch (#7870). **Fails closed**: git that cannot read the clone's config is not "no
+/// remote", which would cut the task from the clone's HEAD, but the reason the cut is refused.
+fn has_origin(clone: &Path) -> Result<bool, String> {
+    let read = git::run(clone, &["config", "--get", "remote.origin.url"], git::READ)
+        .map_err(|why| why.to_string())?;
+    match read.code {
+        Some(0) => Ok(!read.line().trim().is_empty()),
+        // `git config --get` says a key it does not have with 1, and nothing else.
+        Some(1) if read.err.trim().is_empty() => Ok(false),
+        _ => Err(format!(
+            "git could not read its config: {}",
+            read.err.lines().next().unwrap_or("").trim()
+        )),
+    }
 }
 
 /// **Where a task's worktree is cut from** (#1472): the branch the asking chat's own worktree
@@ -1091,7 +1151,7 @@ pub fn kept_from_removal(
                 .unwrap_or(record.worker.chat.name.clone());
             let tab = "Changes tab in the purlis window";
             match finished_for_its_task(root, workspace, repo, piece, &record, force, forge) {
-                Some(Ok(())) => return None,
+                Some(Ok(_)) => return None,
                 Some(Err(why)) if !goes => return Some(not_finished(&task, piece, &why, tab)),
                 _ => {}
             }
@@ -1142,7 +1202,7 @@ fn finished_for_its_task(
     record: &Record,
     force: bool,
     forge: crate::finished::Forge<'_>,
-) -> Option<Result<(), String>> {
+) -> Option<Result<crate::finished::Commits, String>> {
     let there = worktree::path_for(root, workspace, repo, piece)
         .is_ok_and(|folder| folder.symlink_metadata().is_ok());
     if force || !there {
@@ -1152,9 +1212,7 @@ fn finished_for_its_task(
         return Some(Err("its task has not ended".to_owned()));
     }
     Some(
-        crate::finished::as_it_stands(root, workspace, repo, piece, forge)
-            .map(|_| ())
-            .map_err(|why| why.why()),
+        crate::finished::as_it_stands(root, workspace, repo, piece, forge).map_err(|why| why.why()),
     )
 }
 
@@ -1191,10 +1249,40 @@ pub fn kept_from_the_explorer(
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
 ) -> Option<String> {
-    let (held, goes) = if merging {
-        (held_in_folder(root, workspace, repo, piece)?, false)
+    let at = worktree::Located {
+        workspace: workspace.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    explorer_reads(root, &at, merging, force, no_discard_there, forge).err()
+}
+
+/// What [`kept_from_the_explorer`] reads of `piece`, where it does not keep it.
+enum ExplorerRead {
+    /// A task's folder that is finished, and how its commits stand.
+    Finished(crate::finished::Commits),
+    /// A folder the dispatch store does not hold: git's guard and the finished test say.
+    NotATask,
+    /// A task's folder a removal goes on with all the same ([`holding`]).
+    Goes,
+}
+
+fn explorer_reads(
+    root: &Path,
+    at: &worktree::Located,
+    merging: bool,
+    force: bool,
+    no_discard_there: impl FnOnce() -> bool,
+    forge: crate::finished::Forge<'_>,
+) -> Result<ExplorerRead, String> {
+    let (workspace, repo, piece) = (&*at.workspace, &*at.repo, &*at.piece);
+    let held = if merging {
+        held_in_folder(root, workspace, repo, piece).map(|held| (held, false))
     } else {
-        holding(root, workspace, repo, piece, no_discard_there)?
+        holding(root, workspace, repo, piece, no_discard_there)
+    };
+    let Some((held, goes)) = held else {
+        return Ok(ExplorerRead::NotATask);
     };
     if let InFolder::Task(record) = &held
         && !merging
@@ -1204,17 +1292,17 @@ pub fn kept_from_the_explorer(
             .clone()
             .unwrap_or(record.worker.chat.name.clone());
         match finished_for_its_task(root, workspace, repo, piece, record, force, forge) {
-            Some(Ok(())) => return None,
+            Some(Ok(commits)) => return Ok(ExplorerRead::Finished(commits)),
             Some(Err(why)) if !goes => {
-                return Some(not_finished(&task, piece, &why, "Changes tab"));
+                return Err(not_finished(&task, piece, &why, "Changes tab"));
             }
             _ => {}
         }
     }
     if goes {
-        return None;
+        return Ok(ExplorerRead::Goes);
     }
-    Some(match held {
+    Err(match held {
         InFolder::Unread(id) => unread_holds(root, &id, piece, "try again", merging),
         InFolder::Task(record) => left_to_its_task(
             &record.task.unwrap_or(record.worker.chat.name),
@@ -1222,6 +1310,49 @@ pub fn kept_from_the_explorer(
             merging,
         ),
     })
+}
+
+/// **The explorer's Remove of `piece`** (#5476, ADR 0110 as amended 2026-11-28): what
+/// [`kept_from_the_explorer`] keeps is refused in its words. A finished folder, a task's or a
+/// plain one, goes past git's guard where [`crate::finished`] reads its commits as safe and git
+/// does not (carried, found in history, inside a request's head), as `purlis worktree remove`
+/// takes it. Anything else is removed as git removes it, `force` only where the person said so.
+/// The window never deletes a branch.
+pub fn remove_from_the_explorer(
+    root: &Path,
+    workspace: &str,
+    repo: &str,
+    piece: &str,
+    force: bool,
+    no_discard_there: impl FnOnce() -> bool,
+    forge: crate::finished::Forge<'_>,
+) -> Result<(), String> {
+    let at = worktree::Located {
+        workspace: workspace.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    let commits = match explorer_reads(root, &at, false, force, no_discard_there, forge)? {
+        ExplorerRead::Finished(commits) => Some(commits),
+        // A plain folder goes past git's guard only where nothing else keeps it: a chat that
+        // holds it (asked as a terminal asks, with no word of which chats are open) or a
+        // folder that links into it leaves it to git's guard, as before.
+        ExplorerRead::NotATask if !force => {
+            if crate::piececlaim::held_open(root, &at, None, None).is_some() {
+                None
+            } else {
+                crate::finished::as_it_stands(root, workspace, repo, piece, forge).ok()
+            }
+        }
+        ExplorerRead::NotATask | ExplorerRead::Goes => None,
+    };
+    let removed = match commits {
+        Some(commits) if !commits.git_sees_it_safe() => {
+            worktree::remove_keeping_branch(root, workspace, repo, piece)
+        }
+        _ => worktree::remove(root, workspace, repo, piece, force, false),
+    };
+    removed.map(|_| ()).map_err(|refusal| refusal.in_window())
 }
 
 /// What [`held_in_folder`] finds in `piece`, and whether a removal of it goes on all the same:
@@ -1325,10 +1456,18 @@ impl Standing {
 /// How the worktree of `record` stands, or `None` for a dispatch that had none.
 pub fn standing(root: &Path, record: &Record) -> Option<Standing> {
     let recorded = record.place.worktree.as_ref()?;
-    Some(match recorded.removed {
+    Some(match &recorded.removed {
         Some(Removed::Merged) => Standing::Merged,
         Some(Removed::MergedBranchKept) => Standing::MergedBranchKept,
         Some(Removed::Discarded) => Standing::Discarded,
+        // Its folder went, by a way this build has no word for: it is gone.
+        // (A request merged into another base is not merged into the branch it was cut from.)
+        Some(
+            Removed::PutAway
+            | Removed::ClosedBranchKept
+            | Removed::MergedElsewhere
+            | Removed::Unknown(_),
+        ) => Standing::Gone,
         None if Tree::of(record).is_some_and(|tree| tree.there(root)) => Standing::Kept,
         None => Standing::Gone,
     })
@@ -1699,6 +1838,11 @@ pub fn discard_as_shown(
         if !as_shown(&risk, &seal) {
             return Err(NotDone::Changed);
         }
+        // Read before the judge, so a commit made after it keeps the branch (#8048).
+        let tip = tree
+            .branch
+            .as_deref()
+            .and_then(|branch| standing::tip(root, ws, repo, branch));
         // Read while its folder is there, which the reading needs (ADR 0110).
         let carried = tree.branch.as_deref().is_some_and(|branch| {
             matches!(
@@ -1712,7 +1856,9 @@ pub fn discard_as_shown(
                 let gone = tree.branch.as_deref().is_some_and(|branch| {
                     standing::drop_if_merged(root, &tree.workspace, &tree.repo, branch)
                         || (carried
-                            && standing::drop_carried(root, &tree.workspace, &tree.repo, branch))
+                            && tip.as_deref().is_some_and(|tip| {
+                                standing::drop_at(root, &tree.workspace, &tree.repo, branch, tip)
+                            }))
                 });
                 if gone {
                     Discarded::BranchGone
@@ -1766,8 +1912,9 @@ pub struct BranchLeft {
     pub ahead: u32,
     /// Whether the clone has it checked out: git deletes no such branch.
     pub checked_out: bool,
-    /// Whether git's own `branch -d` would delete it: the branch the clone is on holds every
-    /// commit of it, and the clone is not on it. The one case purlis offers to.
+    /// Whether purlis may delete it: every commit of it is on the branch it was cut from, as
+    /// recorded (the clone's HEAD only where none is recorded, D9.1), and the clone is not on
+    /// it. The one case purlis offers to.
     pub deletable: bool,
 }
 
@@ -1880,7 +2027,17 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
     };
     let on = answered(clone, &["symbolic-ref", "--quiet", "HEAD"]);
     let checked_out = on.as_deref() == Some(named.as_str());
-    let base = worktree::recorded_base(clone, branch);
+    // The recorded base alone where one is (D9.1); the clone's HEAD only where none is. One
+    // that cannot be read is no reading at all.
+    let base = match worktree::recorded_base_of(clone, branch) {
+        worktree::RecordedBase::Base(base) => Some(base),
+        worktree::RecordedBase::None => None,
+        worktree::RecordedBase::Unread => {
+            return Err(NotDone::Git(format!(
+                "purlis could not read which branch '{branch}' was cut from."
+            )));
+        }
+    };
     let against = base
         .as_deref()
         .map_or_else(|| "HEAD".to_owned(), name::as_ref);
@@ -1900,14 +2057,13 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
     )
     .and_then(|count| count.parse().ok())
     .ok_or_else(unread)?;
-    let in_head = is_in(clone, &named, "HEAD").ok_or_else(unread)?;
     Ok(Some(BranchLeft {
         tip,
         base,
         landed,
         ahead,
         checked_out,
-        deletable: in_head && !checked_out,
+        deletable: landed == LeftIn::Merged && !checked_out,
     }))
 }
 
@@ -1935,8 +2091,9 @@ pub fn branch_left(
 
 /// **Deletes `tree`'s branch, whose folder is gone, where git finds it merged and it is still
 /// at `seen`**, the commit the person was shown. The person's own act, from the window, and
-/// nothing else in purlis calls it. By git's own `branch -d` and nothing stronger: a branch
-/// that holds work stays (ADR 0072 §4), whatever the window asked.
+/// nothing else in purlis calls it. Only where git finds it merged, then by the one delete
+/// function at `seen`, which keeps its commit under a hidden ref: a branch that holds work
+/// stays (ADR 0072 §4), whatever the window asked.
 ///
 /// Every question is asked again inside the pinned call, the folder's absence too. git's record
 /// of the gone folder is cleared first, and only where git itself finds that folder gone
@@ -1976,20 +2133,23 @@ pub fn delete_left_branch(
         }
         worktree::clear_gone(root, ws, repo, piece)
             .map_err(|refusal| NotDeleted::Tidy(refusal.in_window()))?;
-        let deleted = git::run(&clone, &["branch", "-d", "--", branch], git::READ)
-            .map_err(|_| NotDeleted::Git("git did not answer".to_owned()))?;
-        if deleted.ok() {
-            Ok(())
-        } else {
-            let said = deleted.err.lines().next().unwrap_or_default();
-            // git's words stay in the log, where the person who reads them has the terminal.
-            tracing::warn!(
-                "purlis: git would not delete the branch {} in {repo}: {said}",
-                crate::shown::short(branch)
-            );
-            Err(NotDeleted::Git(
-                said.trim_start_matches("error: ").to_owned(),
-            ))
+        // By the one delete function (design §3.1), at the tip the person was shown.
+        let id = standing::removal_id()
+            .ok_or_else(|| NotDeleted::Git("no id could be made for its hidden ref".to_owned()))?;
+        match standing::drop_in_clone(&clone, branch, seen, id, &mut standing::patiently()) {
+            standing::Dropped::Deleted => Ok(()),
+            standing::Dropped::Gone => Err(NotDeleted::Gone),
+            standing::Dropped::Pending => Err(NotDeleted::Git(
+                "git's lock on the branch is held, so it was not deleted yet".to_owned(),
+            )),
+            standing::Dropped::Kept(said) => {
+                // The words stay in the log, where the person who reads them has the terminal.
+                tracing::warn!(
+                    "purlis: the branch {} in {repo} was not deleted: {said}",
+                    crate::shown::short(branch)
+                );
+                Err(NotDeleted::Git(said))
+            }
         }
     })
     .map_err(|why| NotDeleted::Route(NotDone::Repo(why)))?
@@ -2168,98 +2328,307 @@ pub fn merge(
 /// What a look at a finished worktree did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tidied {
-    /// Its branch had landed where it was cut from, and its folder and branch are gone.
+    /// Its folder was finished and its branch on its base: `git branch -d` deleted the branch,
+    /// and the folder and the branch are gone.
     Removed,
-    /// Its branch had landed and its folder is gone; git would not delete the branch (the
-    /// clone is not on the branch it landed in, or it was squashed in), so the branch stays.
+    /// Its folder was finished and is gone, and its branch stays: `git branch -d` would not
+    /// delete it, as it was carried, inside a request's head, or on a base the clone is not on.
     FolderRemoved,
-    /// It stays: not merged, not readable, or holding something that is not committed.
+    /// The folder stays: it is not finished, its task still runs, an open chat stands in it or
+    /// holds it by its claim, or what would say otherwise could not be read.
     Kept,
 }
 
-/// **Takes `tree` away where its branch is merged and its folder holds nothing else**, and
-/// only then:
+/// **Takes `tree` away where its folder is finished** (ADR 0110, amended 2026-11-28), by the
+/// one test every cleanup reads ([`crate::finished::own`] and the links into it,
+/// [`crate::finished::linking_into`]), and only then:
 ///
-/// - every commit of the branch purlis cut is in the branch it was cut from
-///   ([`standing::landed`]), or every file it changed reads there as it has it, as a squash
-///   merge leaves it: then the folder goes and the branch stays, since git does not find it
-///   merged and it is the one place those commits are (#1472); and
-/// - the folder holds no uncommitted path **and no ignored one that is not purlis's own
-///   layer** (D-1453-10 as amended in review, M4). git's safe removal does not count ignored
-///   files and deletes them, and what a task leaves there may be all it produced: a results
-///   folder, a database file, a `.env` it wrote to run tests; and
+/// - the folder is still on the branch purlis cut; and
+/// - it is finished by its files, commits and links: nothing uncommitted, every commit on its
+///   base, carried there, found in its history or inside a request's head the forge names
+///   (`forges`), no ignored path but what a build or the harness writes and purlis's own layer,
+///   and no other folder links into it; and
 /// - the folder holds no git state of its own ([`standing::OwnGit`], #1472): a ref only it has,
 ///   its own `config.worktree`, a commit only its HEAD's reflog holds. git deletes them with
 ///   the folder, and nothing else counts them.
 ///
+/// A folder on its base goes with its branch where `git branch -d` deletes it. Any other goes
+/// and its branch stays: git does not find it merged, and `purlis worktree prune` deletes it
+/// later where that loses nothing. Its task's end and the chats that hold it are the caller's
+/// to read ([`tidy_recorded`], [`tidy_all`]).
+///
 /// Anything else leaves it exactly as it is, listed with Discard, where the person is shown
-/// what is in it. A branch nothing was committed on has landed by the first rule, so a task
-/// that left nothing at all leaves no folder behind once its chat is closed.
-pub fn tidy(root: &Path, tree: &Tree, isolation: &git::Isolated) -> Tidied {
-    let (Some(branch), Some(folder)) = (tree.branch.as_deref(), tree.folder(root)) else {
-        return Tidied::Kept;
+/// what is in it. A branch nothing was committed on is on its base, so a task that left nothing
+/// at all leaves no folder behind once its chat is closed.
+pub fn tidy(
+    root: &Path,
+    tree: &Tree,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+) -> Tidied {
+    let links = links_of(root, &tree.workspace, isolation);
+    tidy_linked(root, tree, isolation, forges, &links)
+}
+
+/// Every link between the branch folders of `ws` ([`crate::finished::links`]), read as the
+/// project's own git reads, outside any one folder's check: each folder is read in its own.
+fn links_of(root: &Path, ws: &str, isolation: &git::Isolated) -> crate::finished::Links {
+    git::isolated(isolation, || crate::finished::links(root, ws))
+}
+
+/// [`tidy`], with the links of `tree`'s workspace already read: [`tidy_all`] reads them once
+/// for each workspace, not once for each folder. A link made after that read is missed: a
+/// folder another starts linking into after it is judged as though nothing did (#8004).
+fn tidy_linked(
+    root: &Path,
+    tree: &Tree,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+    links: &crate::finished::Links,
+) -> Tidied {
+    tidy_linked_why(root, tree, isolation, forges, links).unwrap_or(Tidied::Kept)
+}
+
+/// [`tidy_linked`], saying why a folder is kept: each reason once, or none where there is no
+/// folder of a branch to look at.
+fn tidy_linked_why(
+    root: &Path,
+    tree: &Tree,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+    links: &crate::finished::Links,
+) -> Result<Tidied, Vec<dispatchrecord::Kept>> {
+    use dispatchrecord::Kept;
+    // A folder that could not be read may link into this one.
+    let Ok(links) = links else {
+        return Err(vec![Kept::Unread]);
     };
+    let Some(branch) = tree.branch.as_deref() else {
+        return Err(Vec::new());
+    };
+    if tree.folder(root).is_none() {
+        return Err(Vec::new());
+    }
     let (ws, repo, piece) = (&tree.workspace, &tree.repo, &tree.piece);
+    let ask = |repo: &str, branch: &str| forges.ask(ws, repo, branch);
+    let forge = crate::finished::Forge::asking(&ask);
     crate::gitbroker::in_a_checked_folder(root, ws, repo, piece, isolation, || {
-        let carried = match standing::landed(root, ws, repo, piece, branch) {
-            standing::Landed::Yes { .. } => false,
-            // Squashed or rebased in (#1472): the folder goes, the branch stays.
-            standing::Landed::Carried { .. } => true,
-            _ => return Tidied::Kept,
+        // A folder its chat switched to another branch is not the branch purlis cut.
+        let listed = worktree::list(root, ws, repo).map_err(|why| why.to_string());
+        let on_its_branch = listed.as_ref().is_ok_and(|found| {
+            found
+                .iter()
+                .any(|p| &p.piece == piece && p.branch.as_deref() == Some(branch))
+        });
+        if !on_its_branch {
+            return Err(vec![Kept::OtherBranch]);
+        }
+        let commits = match crate::finished::own(
+            root,
+            ws,
+            repo,
+            piece,
+            listed.as_deref().map_err(String::as_str),
+            forge,
+        ) {
+            Ok(commits) => commits,
+            Err(not) => {
+                let mut why = Vec::new();
+                kept_for(&not, &mut why);
+                return Err(why);
+            }
         };
-        let Ok(Some(risk)) = standing::at_risk(root, ws, repo, piece) else {
-            return Tidied::Kept;
+        let folder = crate::finished::Folder {
+            repo: repo.clone(),
+            piece: piece.clone(),
         };
-        let risk = without_purlis_own(&folder, risk);
-        let clean = |paths: &Option<Vec<String>>| paths.as_ref().is_some_and(Vec::is_empty);
+        if !crate::finished::linking_into(links, &folder).is_empty() {
+            return Err(vec![Kept::LinkedInto]);
+        }
         // Nor git state of the folder's own (#1472): a ref only it has, its own settings, a
         // commit only its HEAD's history holds. The person is asked, by Discard.
-        let own_kept = risk.own.as_ref().is_none_or(|own| !own.is_empty());
-        if !clean(&risk.changes) || !clean(&risk.ignored) || own_kept {
-            return Tidied::Kept;
+        let own_kept = standing::at_risk(root, ws, repo, piece)
+            .ok()
+            .flatten()
+            .is_none_or(|risk| risk.own.as_ref().is_none_or(|own| !own.is_empty()));
+        if own_kept {
+            return Err(vec![Kept::OwnGitState]);
         }
-        let removed = if carried {
-            worktree::remove_keeping_branch(root, ws, repo, piece)
-        } else {
+        let removed = if commits.git_sees_it_safe() {
             worktree::remove(root, ws, repo, piece, false, true)
+        } else {
+            worktree::remove_keeping_branch(root, ws, repo, piece)
         };
         match removed {
-            Ok(removed) if removed.branch_deleted => Tidied::Removed,
-            Ok(_) => Tidied::FolderRemoved,
-            Err(_) => Tidied::Kept,
+            Ok(removed) if removed.branch_deleted => Ok(Tidied::Removed),
+            Ok(_) => Ok(Tidied::FolderRemoved),
+            Err(_) => Err(vec![Kept::Unread]),
         }
     })
-    .unwrap_or(Tidied::Kept)
+    .unwrap_or_else(|_| Err(vec![Kept::Unread]))
+}
+
+/// **The chats open as a tidy looks**: what a finished folder is still held by. What cannot be
+/// read of them keeps a folder (fail closed): a tidy takes a folder only where every chat open
+/// is known not to hold it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenChats {
+    /// Each live chat a branch folder's claim is judged against
+    /// ([`crate::piececlaim::held_open`]), by its id. `None` where no app said which chats are
+    /// open: a claimed folder is then kept.
+    pub live: Option<Vec<crate::piececlaim::Live>>,
+    /// The folder each open chat stands in, its working directory: a folder holding one of
+    /// these is kept, whatever the chat's claim says, an ended chat's still open included.
+    pub stand_at: Vec<PathBuf>,
+    /// Whether an open chat has no id, so that no claim could be matched to it: every folder is
+    /// then kept.
+    pub unnamed: bool,
+    /// Whether who is open is not known yet: whoever runs the chats has not answered, or its
+    /// answer could not be read (R-069, D0.17). Read as `unnamed` is: every folder is then kept.
+    pub unknown: bool,
+    /// Why the session host's answer is not known, where it is the host's that is not (H1.1,
+    /// R-630): `None` while who is open is known, and while the window, not the host, does not
+    /// know it yet. The host's next answer clears it.
+    pub unknown_why: Option<HostUnknown>,
+}
+
+/// **Why the session host did not say who is open** (H1.1, R-630, D24.12): each reads
+/// [`OpenChats::unknown`], so every folder is kept, and none stops the sweeper's thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostUnknown {
+    /// It did not answer within `sweep::Limits.host_answer_within`.
+    NotAnswered,
+    /// The link to it is gone, or closed during the call: the host restarted, or the project
+    /// is not held on a link to it yet.
+    LinkLost,
+    /// It is older than the call and refused it as a command it does not know.
+    HostTooOld,
+}
+
+impl OpenChats {
+    /// No chat open: nothing holds a folder but its files, commits and links.
+    pub fn nobody() -> Self {
+        Self {
+            live: Some(Vec::new()),
+            stand_at: Vec::new(),
+            unnamed: false,
+            unknown: false,
+            unknown_why: None,
+        }
+    }
+
+    /// Whether an open chat stands in the folder of `tree`, or holds it by its claim, or what
+    /// would say so cannot be read.
+    fn holds(&self, root: &Path, tree: &Tree) -> bool {
+        let at = worktree::Located {
+            workspace: tree.workspace.clone(),
+            repo: tree.repo.clone(),
+            piece: tree.piece.clone(),
+        };
+        // The one reading every cleanup asks (R-026).
+        crate::finished::held::held(root, &at, tree.folder(root).as_deref(), self, None).is_some()
+    }
 }
 
 /// [`tidy`] for the dispatch `record`, and its record marked where the worktree went. Only for
-/// a dispatch that has ended: a running chat's folder is never looked at.
-pub fn tidy_recorded(root: &Path, record: &Record, isolation: &git::Isolated) -> Tidied {
+/// a dispatch that has ended, and a folder no chat `open` stands in or holds: a running or a
+/// live chat's folder is never taken (decision #7992).
+pub fn tidy_recorded(
+    root: &Path,
+    record: &Record,
+    open: &OpenChats,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+) -> Tidied {
+    tidy_recorded_with(root, record, open, isolation, forges, &mut |ws| {
+        links_of(root, ws, isolation)
+    })
+}
+
+/// [`tidy_recorded`], reading the links of a workspace by `links`.
+fn tidy_recorded_with(
+    root: &Path,
+    record: &Record,
+    open: &OpenChats,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+    links: &mut dyn FnMut(&str) -> crate::finished::Links,
+) -> Tidied {
     if record.running() || standing(root, record) != Some(Standing::Kept) {
         return Tidied::Kept;
     }
     let Some(tree) = Tree::of(record) else {
         return Tidied::Kept;
     };
-    let tidied = tidy(root, &tree, isolation);
-    let how = match tidied {
-        Tidied::Removed => Some(Removed::Merged),
-        Tidied::FolderRemoved => Some(Removed::MergedBranchKept),
-        Tidied::Kept => None,
+    // Why it is kept goes on the record (#8021, D26.7): the merge's answer no longer says it.
+    let kept = |why: &[dispatchrecord::Kept]| {
+        let _ = dispatchrecord::worktree_kept(root, &record.id, why);
+        Tidied::Kept
     };
-    if let Some(how) = how {
-        let _ = dispatchrecord::worktree_removed(root, &record.id, how);
+    if open.holds(root, &tree) {
+        return kept(&[dispatchrecord::Kept::ChatOpen]);
     }
-    tidied
+    match tidy_linked_why(root, &tree, isolation, forges, &links(&tree.workspace)) {
+        Ok(tidied) => {
+            let how = match tidied {
+                Tidied::Removed => Removed::Merged,
+                _ => Removed::MergedBranchKept,
+            };
+            let _ = dispatchrecord::worktree_removed(root, &record.id, how);
+            tidied
+        }
+        Err(why) if why.is_empty() => Tidied::Kept,
+        Err(why) => kept(&why),
+    }
+}
+
+/// The kinds of [`crate::finished::NotFinished`], each once, as a record keeps them.
+fn kept_for(not: &crate::finished::NotFinished, into: &mut Vec<dispatchrecord::Kept>) {
+    use crate::finished::NotFinished as Not;
+    use dispatchrecord::Kept;
+    let kind = match not {
+        Not::Several(each) => {
+            for one in each {
+                kept_for(one, into);
+            }
+            return;
+        }
+        Not::Unread(_) => Kept::Unread,
+        Not::Uncommitted(_) => Kept::Uncommitted,
+        Not::Ahead => Kept::Ahead,
+        Not::AheadUnasked(_) => Kept::Unasked,
+        Not::ClosedNotOnOrigin(_) => Kept::ClosedNotOnOrigin,
+        Not::Ignored(_) => Kept::Ignored,
+        Not::LinkedInto(_) => Kept::LinkedInto,
+        Not::OwnState(_) => Kept::OwnGitState,
+    };
+    if !into.contains(&kind) {
+        into.push(kind);
+    }
 }
 
 /// [`tidy_recorded`] for every ended dispatch of the project whose worktree `in_use` does not
 /// answer for: what the app runs when it opens a project. How many went.
-pub fn tidy_all(root: &Path, in_use: impl Fn(&Record) -> bool, isolation: &git::Isolated) -> usize {
+pub fn tidy_all(
+    root: &Path,
+    in_use: impl Fn(&Record) -> bool,
+    open: &OpenChats,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+) -> usize {
+    // Each workspace's links, read once (on review): a `git status` of every folder in it.
+    let mut read: std::collections::HashMap<String, crate::finished::Links> =
+        std::collections::HashMap::new();
     dispatchrecord::list(root)
         .iter()
         .filter(|record| record.place.worktree.is_some() && !in_use(record))
-        .filter(|record| tidy_recorded(root, record, isolation) != Tidied::Kept)
+        .filter(|record| {
+            tidy_recorded_with(root, record, open, isolation, forges, &mut |ws| {
+                read.entry(ws.to_owned())
+                    .or_insert_with(|| links_of(root, ws, isolation))
+                    .clone()
+            }) != Tidied::Kept
+        })
         .count()
 }
 
@@ -2295,15 +2664,41 @@ pub fn at_open(root: &Path) -> Option<AtOpen> {
 /// [`tidy_all`] as the app runs it once a project is opened, against the chats `at_open`
 /// brought back. A worktree is in use where one of them is its dispatch's persona chat, as
 /// [`dispatchrecord::settle_on_open`] reads it, or stands in its folder.
-pub fn tidy_at_open(root: &Path, at_open: &AtOpen, isolation: &git::Isolated) -> usize {
+pub fn tidy_at_open(
+    root: &Path,
+    at_open: &AtOpen,
+    isolation: &git::Isolated,
+    forges: crate::finished::Forges<'_>,
+) -> usize {
+    // The chats it brings back hold what they claimed, as the live chats do at a close: none
+    // has come back yet, so none is read as running.
+    // One with no id could hold any folder, so every folder is kept.
+    let open = OpenChats {
+        live: Some(
+            at_open
+                .live
+                .iter()
+                .filter_map(|chat| {
+                    Some(crate::piececlaim::Live {
+                        id: chat.id.clone()?,
+                        chat: chat.number,
+                        back: false,
+                        title: None,
+                    })
+                })
+                .collect(),
+        ),
+        stand_at: at_open.stand_at.clone(),
+        unnamed: at_open.live.iter().any(|chat| chat.id.is_none()),
+        unknown: false,
+        unknown_why: None,
+    };
     tidy_all(
         root,
-        |record| {
-            at_open.live.iter().any(|chat| chat.is(&record.worker.chat))
-                || Tree::of(record)
-                    .is_some_and(|tree| at_open.stand_at.iter().any(|cwd| tree.holds(root, cwd)))
-        },
+        |record| at_open.live.iter().any(|chat| chat.is(&record.worker.chat)),
+        &open,
         isolation,
+        forges,
     )
 }
 

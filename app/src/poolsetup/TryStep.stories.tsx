@@ -15,13 +15,16 @@ import { TryStep } from "./TryStep";
 
 /** A line of Try it, said of what its title names, as the core tags it. */
 const check = (verdict: string, title: string, more: string | null = null): PoolSetupCheck => ({
-  about: /identity|\bgh\b/.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
+  took_ms: null,
+  waiting_on: null,
+  about: /forge|\bgh\b/i.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
   verdict,
   title,
   more,
 });
 
 const READY: PoolSetupStep = {
+  took_ms: null,
   id: "try",
   name: "Try it",
   state: "current",
@@ -40,6 +43,7 @@ const READY: PoolSetupStep = {
   admin: null,
   undo: null,
   prefill: null,
+  forge: null,
   see: null,
   other: null,
   machine: null,
@@ -47,11 +51,7 @@ const READY: PoolSetupStep = {
   checks: [
     check("todo", "A chat starts on dev-box"),
     check("ok", "work is signed in"),
-    check(
-      "todo",
-      "The agent's identity is set",
-      "The agent identity step sets it, for gh and git push in these chats.",
-    ),
+    check("todo", "You're signed in to your forge", "Forge sign-in signs you in."),
   ],
 };
 
@@ -177,7 +177,7 @@ export const EverythingPassed: Story = {
       checks: [
         check("ok", "A chat started on dev-box"),
         check("ok", "work is signed in"),
-        check("ok", "The agent's identity is set: gh through steward"),
+        check("ok", "You're signed in to your forge: octocat on github.com"),
       ],
     },
   },
@@ -193,11 +193,7 @@ export const WorksExceptForThis: Story = {
       checks: [
         check("ok", "A chat started on dev-box"),
         check("ok", "work is signed in"),
-        check(
-          "skip",
-          "gh and git push weren't checked: agent identity was skipped",
-          "In these chats, gh and git push say they have no identity.",
-        ),
+        check("skip", "Forge sign-in was skipped", "Try it doesn't check gh or git push."),
       ],
     },
   },
@@ -223,7 +219,6 @@ export const LinkRoundTrip: Story = {
     failed: null,
     cancelled: false,
     workspace: "web",
-    identity: null,
     link: {
       about: "link",
       verdict: "ok",

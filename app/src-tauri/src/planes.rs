@@ -35,7 +35,9 @@ use purlis_core::reopen::Choice;
 use crate::chats::Chats;
 use crate::hooks::{self, Hooks, Moved};
 use crate::host::{ChatBoard, SessionHost};
-use crate::sessions::{Reporting, Sessions};
+use crate::sessions::Reporting;
+#[cfg(test)]
+use crate::sessions::Sessions;
 
 /// Which plane something is acting for.
 ///
@@ -96,6 +98,11 @@ pub const WAITS_ON_A_PERMISSION_PROMPT: &str =
 /// Why a restart waits while the person is stopping the chat (#1448).
 pub const WAITS_WHILE_YOU_STOP_IT: &str =
     "You are stopping this chat, so it is not restarted while that runs.";
+
+/// Why a restart at a pause that waited on the person's answer to what the project needs is
+/// not made yet (#7950): the chat ran on meanwhile, so it restarts at its next pause.
+pub const WAITS_FOR_ITS_NEXT_PAUSE: &str =
+    "It kept working while the project waited on your answer, so it restarts at its next pause.";
 
 /// Why a restart at a pause waits while the chat waits on its own work (#5753).
 pub const WAITS_ON_ITS_OWN_WORK: &str = "It has work of its own running in the background. It restarts once that work is done and \
@@ -307,6 +314,16 @@ impl Drop for RunAnswering<'_> {
     }
 }
 
+/// **The window's reads of one plane that a burst of plane changes asks again and again**, each
+/// answered by [`purlis_core::burst::Burst`] (felt speed round 5, H15): the asks that come while
+/// a read runs share the one read that starts after them, so fifty asks cost two reads, not fifty
+/// beside each other, and no answer predates its ask. In memory only (ADR 0069).
+#[derive(Default)]
+pub struct ReadBursts {
+    pub sandbox_state: purlis_core::burst::Burst<crate::sandboxing::SandboxState>,
+    pub asks_waiting: purlis_core::burst::Burst<crate::asking::Asking>,
+}
+
 /// What the app holds for one open plane: its board, its chats, and where it is.
 pub struct Held {
     id: PlaneId,
@@ -317,6 +334,8 @@ pub struct Held {
     /// The window, for a move no hook reports: a chat closed, or a request ignored.
     tell: Teller,
     chats: Chats,
+    /// Reads the window asks again on every burst of moves, each read once per burst (H15).
+    bursts: ReadBursts,
     records: Arc<Records>,
     /// The project's reopen record on its way to disk (#1949): written behind the window where
     /// the registry says so ([`Planes::recording_behind_the_window`]), and every write of it
@@ -354,10 +373,17 @@ pub struct Held {
     lanes: crate::inputlanes::Lanes,
     /// The chats the person is stopping (#1448).
     stopping: crate::stopping::Stopping,
+    /// What each start token a chat's dispatch carried was answered (#8264): a dispatch asked
+    /// again starts its task once ([`purlis_core::dispatchstart`]).
+    starts: purlis_core::dispatchstart::Starts<purlis_core::hookwire::Answer>,
     /// The window, for each step of a stop.
     stops: crate::stopping::Teller,
     /// The window, for a change in how a chat stands that no file and no hook says (#1484).
     changes: crate::planewatch::Changed,
+    /// How a merge's tidy sets up the forges it asks ([`Planes::setting_up_forges_with`]).
+    forges: crate::dispatches::SetsUpForges,
+    /// How a merge's tidy is given its thread ([`Planes::starting_tidies_with`]).
+    tidies: crate::dispatches::StartsTidies,
     /// The window, for each line of a dispatch as it is recorded (#1495).
     activity: crate::activity::Teller,
     /// Told each task's quiet Notice as it comes or goes (#1981).
@@ -421,6 +447,21 @@ pub struct Held {
     /// The chats whose program ended with their session host, until the person answers
     /// (#2007).
     lost_with_the_host: Arc<crate::hostlost::Lost>,
+    /// The chats the person hibernated, until they are woken or ended another way (SC-4a,
+    /// #7630). In memory: SC-4e makes it durable.
+    hibernated: Arc<crate::hibernation::Hibernated>,
+    /// The lines purlis typed into its chats whose turn has not begun (#7677).
+    lines_typed: crate::hibernation::LinesTyped,
+    /// The window, each time a hibernated chat's unsent text changes (SC-4d, #7633).
+    hibernation_told: crate::hibernation::Teller,
+    /// When each chat was last looked at or typed in (SC-4g, #7636).
+    looked: crate::autohibernate::LookedAt,
+    /// How long its chats rest before the app may hibernate one: its `[chats]
+    /// hibernate_after` (SC-4h, #7637).
+    rests_for: purlis_core::hibernateafter::Kept,
+    /// The device's gate of automatic hibernation, told what may change what it reads (SC-4g,
+    /// #7636).
+    gate: Arc<crate::autohibernate::Gate>,
     /// The dispatches waiting on the person, and the dispatch grants made for one chat
     /// (#1437).
     dispatch_grants: crate::dispatchgrants::Store,
@@ -445,8 +486,30 @@ pub struct Held {
     /// What each chat's browser-site count is read from, kept until the policy or the sites
     /// kept here change (#4739).
     kept_sites: crate::network::KeptSites,
+    /// Its prerequisites, as the core last evaluated them (ADR 0130 §2). In memory only.
+    prerequisites: Arc<purlis_core::prerequisites::Kept>,
+    /// What evaluates them again when a file they are evaluated from changes; dropped with the
+    /// plane. None where the platform would not watch: they are then evaluated on its open, at
+    /// each ask and after every answer.
+    _prerequisites_watch: Option<crate::prerequisites::Watch>,
     /// This plane, once it is in its `Arc`: what a program's end writes the record through.
     me: Arc<std::sync::OnceLock<std::sync::Weak<Held>>>,
+    /// Its sweeper (V2.3, design §3.2): reads its folders on a thread of its own and works out
+    /// which are finished, where the registry was told to start one
+    /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
+    sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
+    /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
+    /// sweeper's steps of each thing they hear, and by a cut or a claim. Started with the
+    /// sweeper, where the registry was told where events go; stopped before it.
+    repos_events: Mutex<Option<Arc<crate::reposevents::Emitter>>>,
+    /// Its telling of the folders a cut or a claim moved (D28.15), while it has a sweeper.
+    folders_told: Mutex<Option<purlis_core::foldermoved::Telling>>,
+    /// Its Repos view's count of events, the registry's for this project (R-304).
+    repos_generation: Arc<std::sync::atomic::AtomicU64>,
+    /// How many folders a cut or a claim had its sweeper read again: for a test to see the
+    /// refresh was handed before it waits for the run.
+    #[cfg(test)]
+    read_again: std::sync::atomic::AtomicUsize,
 }
 
 /// `tell`, after each change has been applied to `model`, and `start_answers` dropped where it
@@ -535,6 +598,23 @@ fn lock_put_back(held: &Held) -> MutexGuard<'_, PutBack> {
     held.put_back.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How far `held`'s put back still going has got, of the `wanted` its record held (#8409): every
+/// chat still to start, or found not to, is not back yet.
+///
+/// **Nothing while it knows of no chat to put back**: before its record's chats are registered,
+/// while a Retry reads its record again, or for a record with none. The row then says it is
+/// loading, never "Still restoring: 0 of 0 chats back".
+fn still_restoring(held: &Held, wanted: u32) -> Option<StillRestoring> {
+    let chats = held.chats();
+    let left = chats.still_coming() + chats.would_not_start().len();
+    let left = u32::try_from(left).unwrap_or(u32::MAX);
+    let wanted = wanted.max(left);
+    (wanted > 0).then_some(StillRestoring {
+        back: wanted - left,
+        wanted,
+    })
+}
+
 /// A project's reopen between its two halves ([`Held::begin_reopen`], [`Held::finish_reopen`]).
 pub(crate) struct Reopening {
     begun: crate::restored::Begun,
@@ -557,10 +637,9 @@ pub(crate) struct Reopening {
 enum PutBack {
     /// Nothing has been asked to put it back: a plane the launch has yet to.
     NotAsked,
-    /// Its chats are being started: it says how it came out when that is over.
-    Going,
-    /// The launch's gate refused (#2004): its chats are registered, and these start them.
-    Refused(Box<Reopening>),
+    /// Its chats are being started, of this many its record held: it says how it came out
+    /// when that is over, and a Retry meanwhile joins it ([`StillRestoring`], #8409).
+    Going { wanted: u32 },
     /// Its record could not be read, so nothing was registered: it is read again.
     Unread,
     /// Every chat was tried, of this many its record held.
@@ -575,6 +654,18 @@ pub struct RetriedProject {
     /// The chats that started on this press, by id and session. Empty where the chats start
     /// behind the window: each is told to it as it does.
     pub started: Vec<(String, u32)>,
+    /// How far the put back this press joined has got, where one was still going (#8409).
+    pub restoring: Option<StillRestoring>,
+}
+
+/// **How far a project's put back still going has got** (#8409): what its row says to a Retry
+/// that joined it, as "Still restoring: 3 of 12 chats back".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct StillRestoring {
+    /// How many of its chats are back so far.
+    pub back: u32,
+    /// How many its record held.
+    pub wanted: u32,
 }
 
 /// Whether a plane let go of still has its finished tasks' screens to keep (#6305).
@@ -617,22 +708,43 @@ impl Held {
     /// watch that was partial and is whole again has `model` read again whole first, since a
     /// change between the folder's last look and its watch was told to nobody.
     fn trusted(&self, model: &mut Model) -> bool {
-        let standing = self
-            .watch
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(crate::planewatch::Watch::standing);
-        match standing {
+        match self.watch_standing() {
             None => false,
             Some(crate::planewatch::Standing::WholeAgain) => {
                 model.apply(&self.root, None);
                 // A change in the gap was told to nobody: the chats' skill stamps too (#4738).
                 self.chats.skills_now().forget();
-                self.start_answers.moved();
                 true
             }
             Some(crate::planewatch::Standing::Whole | crate::planewatch::Standing::Partial) => true,
+        }
+    }
+
+    /// The watch's standing ([`crate::planewatch::Watch::standing`]), `None` for a plane not
+    /// watched, its `WholeAgain` said to the one reader that reads the model again.
+    ///
+    /// **A `WholeAgain` drops the picker's answers under the watch's lock** (h19): the picker
+    /// does not wait on the model's lock, and once `WholeAgain` is said it sees `Whole`, so an
+    /// answer kept over the gap would be served all through the re-read that follows.
+    pub(crate) fn watch_standing(&self) -> Option<crate::planewatch::Standing> {
+        let watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        let standing = watch.as_ref().map(crate::planewatch::Watch::standing);
+        if standing == Some(crate::planewatch::Standing::WholeAgain) {
+            self.start_answers.moved();
+        }
+        standing
+    }
+
+    /// As if the plane's watch lapsed and is whole again ([`crate::planewatch::Watch::lapse`]).
+    #[cfg(test)]
+    pub(crate) fn watch_lapsed(&self) {
+        if let Some(watch) = self
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            watch.lapse();
         }
     }
 
@@ -674,8 +786,20 @@ impl Held {
         &self,
         read: impl FnOnce() -> Result<(crate::StartOptions, purlis_core::pickerstamp::Stamp), String>,
     ) -> Result<crate::StartOptions, String> {
-        let trusted = self.start_answers_trusted();
+        let trusted = purlis_core::opening::phase("watch", || self.start_answers_trusted());
         self.start_answers.first.served(trusted, read)
+    }
+
+    /// Whether the picker's first answer is kept, so the next open is served it (h19).
+    #[cfg(test)]
+    pub(crate) fn start_first_is_kept(&self) -> bool {
+        self.start_answers.first.is_kept()
+    }
+
+    /// The sidebar's model, held as a long re-read holds it: for a test of what waits on it.
+    #[cfg(test)]
+    pub(crate) fn model_held(&self) -> MutexGuard<'_, Model> {
+        self.model.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// **The new-chat picker's second answer** (#4737), each row's details, kept as
@@ -690,9 +814,45 @@ impl Held {
 
     /// Whether the picker's answers may be kept: the plane is watched wholly, as the sidebar's
     /// model must be ([`Self::trusted`]), which drops them where the watch lapsed meanwhile.
+    ///
+    /// **Without the model's lock unless the watch lapsed** (h19): the watch's re-read of the
+    /// plane, a restore's changes applied and a panel served each hold it, and the picker's
+    /// first open after a restart waited on them before it looked at what it kept. Only a watch
+    /// whole again reads the model again, under its lock, as [`Self::trusted`] does.
     fn start_answers_trusted(&self) -> bool {
-        let mut model = self.model.lock().unwrap_or_else(PoisonError::into_inner);
-        self.trusted(&mut model)
+        let standing = self
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(crate::planewatch::Watch::standing_seen);
+        match standing {
+            None => false,
+            Some(crate::planewatch::Standing::Whole | crate::planewatch::Standing::Partial) => true,
+            Some(crate::planewatch::Standing::WholeAgain) => {
+                let mut model = self.model.lock().unwrap_or_else(PoisonError::into_inner);
+                self.trusted(&mut model)
+            }
+        }
+    }
+
+    /// **Reads the picker's first answer ahead of the picker** (h19), where it is not kept: the
+    /// first open after a restart is then served kept, and never reads it behind the restore of
+    /// every chat. Called once the plane is held and again once its chats are put back.
+    pub(crate) fn read_start_first_ahead(&self) {
+        let began = std::time::Instant::now();
+        if self
+            .kept_start_first(|| {
+                crate::start_first_stamped(&self.root, purlis_core::profiles::for_launch)
+            })
+            .is_ok()
+        {
+            tracing::debug!(
+                "purlis: {}: the picker's first answer is ready, in {} ms",
+                self.root.display(),
+                began.elapsed().as_millis()
+            );
+        }
     }
 
     /// The window moved the plane's workspaces itself — made, renamed or removed one, or set
@@ -714,6 +874,16 @@ impl Held {
         &self.dispatches
     }
 
+    /// The forges a tidy of this project asks, set up afresh ([`crate::dispatches::forges_of`]).
+    pub(crate) fn forges(&self) -> crate::dispatches::ForgeAsk {
+        (self.forges)(&self.root)
+    }
+
+    /// Runs `tidy` on a thread of its own ([`crate::dispatches::StartsTidies`]).
+    pub(crate) fn start_tidy(&self, tidy: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+        (self.tidies)(tidy)
+    }
+
     /// The files each task's file tools named while this app has run (#1511).
     pub(crate) fn touched_files(&self) -> &crate::taskchanges::Touched {
         &self.touched_files
@@ -733,6 +903,11 @@ impl Held {
 
     pub fn chats(&self) -> &Chats {
         &self.chats
+    }
+
+    /// The reads this plane answers once per burst of asks.
+    pub fn bursts(&self) -> &ReadBursts {
+        &self.bursts
     }
 
     /// The curation prompts waiting for their chats to start.
@@ -875,6 +1050,12 @@ impl Held {
             .now(|| crate::network::SitesInForce::read(&self.root))
     }
 
+    /// Its prerequisites as the app holds them (ADR 0130 §2): every answer is made through
+    /// them, so the list is evaluated again after it.
+    pub fn prerequisites(&self) -> Arc<purlis_core::prerequisites::Kept> {
+        Arc::clone(&self.prerequisites)
+    }
+
     /// This machine's policy changed, or a browser site was kept or removed for every chat
     /// here: [`Self::browser_sites_in_force`] reads again at its next ask (#4739).
     pub fn browser_sites_moved(&self) {
@@ -960,6 +1141,85 @@ impl Held {
         &self.lost_with_the_host
     }
 
+    /// The chats the person hibernated (SC-4a, #7630).
+    pub fn hibernated(&self) -> &crate::hibernation::Hibernated {
+        &self.hibernated
+    }
+
+    /// The lines purlis typed into its chats whose turn has not begun (#7677).
+    pub fn lines_typed(&self) -> &crate::hibernation::LinesTyped {
+        &self.lines_typed
+    }
+
+    /// When each chat was last looked at or typed in (SC-4g, #7636).
+    pub fn looked(&self) -> &crate::autohibernate::LookedAt {
+        &self.looked
+    }
+
+    /// **How long a chat of this project nobody looks at rests before the app may hibernate it**:
+    /// its `[chats] hibernate_after`, `None` where it is `off` (SC-4h, #7637).
+    pub fn rests_for(&self) -> Option<std::time::Duration> {
+        self.rests_for.at(&self.root)
+    }
+
+    /// **Sets `[chats] hibernate_after` to `text`** (SC-4h, #7637), and answers what is in
+    /// force then. The gate reads it again at once, so its one deadline is armed anew.
+    pub fn set_rests_for(&self, text: &str) -> Result<Option<std::time::Duration>, String> {
+        let set = purlis_core::hibernateafter::set(&self.root, text);
+        self.local_settings_written();
+        set
+    }
+
+    /// **This machine's settings file of the project was just written** (SC-4h, #7637): its
+    /// `[chats] hibernate_after` is read again at the gate's next read, which a poke starts.
+    pub fn local_settings_written(&self) {
+        self.rests_for.forget();
+        self.gate.poke();
+    }
+
+    /// **What is on screen may have changed** (SC-4g, #7636): the looked-at clock is told the
+    /// chats open now, which starts the clock of one it has not seen, and the chats on screen,
+    /// each with the window showing it; the gate is poked where a look changed.
+    pub fn look_again(&self, now: std::time::Instant) {
+        self.looked.open(now, &self.chats.sessions_open());
+        let on_screen = self
+            .chats
+            .looked_at()
+            .into_iter()
+            .map(|chat| (chat, self.chats.window_showing(chat).unwrap_or(0)));
+        let on_screen: Vec<_> = on_screen.collect();
+        if self.looked.on_screen(now, on_screen) {
+            self.gate.poke();
+        }
+    }
+
+    /// Window `window` of this project gained or lost the focus (SC-4g, #7636).
+    pub fn window_focused(&self, window: u32, focused: bool) {
+        self.looked.focused(window, focused);
+        self.look_again(self.gate.now());
+    }
+
+    /// The time on the looked-at clock (SC-4g, #7636): never a wall clock's.
+    pub fn looked_now(&self) -> std::time::Instant {
+        self.gate.now()
+    }
+
+    /// The gate of automatic hibernation: something it reads may have changed (SC-4g, #7636).
+    pub fn poke_the_gate(&self) {
+        self.gate.poke();
+    }
+
+    /// The window is told chat `session` is hibernated.
+    pub fn tell_hibernated(&self, session: u32) {
+        (self.hibernation_told)(crate::hibernation::Changed {
+            plane: self.id.clone(),
+            session,
+            hibernated: true,
+            woken: None,
+            handed_back: None,
+        });
+    }
+
     /// The dispatches waiting on the person, and the grants made for one chat (#1437).
     pub fn dispatch_grants(&self) -> &crate::dispatchgrants::Store {
         &self.dispatch_grants
@@ -978,6 +1238,11 @@ impl Held {
     /// The chats the person is stopping (#1448).
     pub fn stopping(&self) -> &crate::stopping::Stopping {
         &self.stopping
+    }
+
+    /// What each dispatch's start token was answered (#8264).
+    pub fn starts(&self) -> &purlis_core::dispatchstart::Starts<purlis_core::hookwire::Answer> {
+        &self.starts
     }
 
     /// **Tells the window that what a chat's row says has changed** (#1484), where the change
@@ -1101,10 +1366,43 @@ impl Held {
     pub fn queue_operator_input(self: &Arc<Self>, session: u32, bytes: Vec<u8>) {
         self.operator_typing(session, &bytes);
         let held = Arc::clone(self);
-        self.lanes.send(session, move || {
+        // The terminal's own answer (a focus report, a cursor or device reply, a mouse report)
+        // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633).
+        let answering = crate::curation::only_the_terminal_answering(&bytes);
+        let work = move || {
+            use crate::hibernation::Typed;
+            // **Held, never lost** (SC-4d, #7633): a chat being hibernated past its intent, or
+            // hibernated, has no program to read it. Kept as its unsent text; the terminal's
+            // answer to that program is dropped with it.
+            match held.hibernated.takes_input(session, &bytes, answering) {
+                Typed::Send => {}
+                // **And typing in a hibernated chat wakes it** (SC-4j, #7639): what it held is
+                // typed into the woken run once that run is heard from. A wake that is refused
+                // leaves it held, and its pane says why.
+                // Once refused, only a line sent asks again: not every key while the cause of the
+                // refusal likely still holds (the person's Resume is there besides).
+                Typed::Held { shown: true } => {
+                    if held.hibernated.why_not_woken(session).is_none() || bytes.contains(&b'\r') {
+                        held.wake_on_its_own(session);
+                    }
+                    return Ok(());
+                }
+                Typed::Held { shown: false } | Typed::Dropped => return Ok(()),
+                Typed::Full => return Err(crate::hibernation::HOLDS_NO_MORE.to_owned()),
+                // A pane still showing the hibernated run: its keys are the woken run's.
+                Typed::Woken(woken) => {
+                    held.queue_operator_input(woken, bytes);
+                    return Ok(());
+                }
+            }
             held.linked(session)?;
             held.chats.sessions().input(session, &bytes)
-        });
+        };
+        if answering {
+            self.lanes.send_answer(session, work);
+        } else {
+            self.lanes.send(session, work);
+        }
     }
 
     /// A pane's new size, sent in the chat's lane: this answers at once (#4734). A size the host
@@ -1164,6 +1462,12 @@ impl Held {
             self.lanes
                 .in_turn_within(session, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
                     let sent = std::time::Instant::now();
+                    // A line begins a turn the board does not show yet: no hibernation, which
+                    // takes its turn in this lane, ends the program under it (#7677).
+                    if submits_a_line(bytes) {
+                        // On the gate's clock, which arms for the line's bound (#8235).
+                        self.lines_typed.typed(session, self.gate.now());
+                    }
                     let typed = self.chats.sessions().input(session, bytes);
                     host = Some(sent.elapsed());
                     typed
@@ -1187,6 +1491,11 @@ impl Held {
     fn operator_typing(&self, session: u32, bytes: &[u8]) {
         if !crate::curation::only_the_terminal_answering(bytes) {
             self.typed.operator_sent(session);
+            // A key the person typed is a look at it (SC-4g, #7636): the gate is poked only where
+            // that changed what it reads, not for each key typed in a chat being looked at.
+            if self.looked.typed(session, self.gate.now()) {
+                self.gate.poke();
+            }
         }
         if self
             .closing
@@ -1375,6 +1684,21 @@ impl Held {
         // are now**: a conversion of those records (#1519) runs when the project is opened
         // (`Planes::open`), before this, and must stay there.
         let begun = crate::restored::begin(self, &record);
+        // **A chat its record marks hibernated comes back hibernated** (SC-4e, #7634): put back
+        // with no program by the first half, it is hibernated as the act would have left it,
+        // with what its hibernation ended of its own work for its wake line, and the window is
+        // told.
+        for (session, by) in self.chats.marked_hibernated() {
+            self.hibernated
+                .asleep(session, by.into(), self.chats.own_now(session));
+            (self.hibernation_told)(crate::hibernation::Changed {
+                plane: self.id.clone(),
+                session,
+                hibernated: true,
+                woken: None,
+                handed_back: None,
+            });
+        }
         Reopening {
             begun,
             arrived,
@@ -1417,6 +1741,14 @@ impl Held {
             self.chats.start_keeping_screens_left(&finished)
         };
         let back = crate::restored::finish(self, begun, size, read).len();
+        // Each chat put back whose held act the last run left waiting is told it was lost, and
+        // that asking again asks the person again (#8265).
+        for (session, lost) in self
+            .held_acts()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            self.chats.tell_outcome(session, lost.outcome());
+        }
         self.chats.close_finished_left(screens);
         // What the session host still runs of this project from before this window and no
         // chat put back reattached ends now, so nothing runs with no tab (#2006).
@@ -1489,6 +1821,11 @@ impl Held {
         // a line it is typed one now, the lock let go; and it is looked at as a chat that may
         // have nothing left to wait on (#1491). Nothing where nothing waits for it.
         self.told_of_a_close(above);
+        // Its clock goes with it, and there is one hot chat fewer (SC-4g, #7636).
+        if closed.is_ok() {
+            self.looked.forget(session);
+            self.gate.poke();
+        }
         closed
     }
 
@@ -1597,6 +1934,13 @@ impl Held {
         // nothing to end. What letting go asks for (the chat above beginning its own stop) is
         // carried out by whoever holds the lock this runs under, once it is let go.
         crate::stopping::closed(self, session);
+        // Its folder is measured again once it is quiet (D2, R-252): asked while the chat is
+        // still on the board, so its folder is known.
+        crate::measure::chat_moved(
+            self,
+            session,
+            purlis_core::measure::worker::Cause::ChatEnded,
+        );
         // Before it is off the board, while its conversation is still known: a dispatch it
         // was working on ends with it (#1452), unless a chat started in its place carries it.
         crate::dispatches::ended(self, session);
@@ -1673,6 +2017,43 @@ impl Held {
         self.runner_dispatches.forget(session);
         self.mcp_failures.forget(session);
         self.lost_with_the_host.forget(session);
+        // **A hibernated chat ended by the person** (#7630, ADR 0076 as amended 2026-11-25):
+        // its run, `hibernated` since its program ended, ends `completed | superseded` now. Its
+        // program is gone, so no end of it is heard to write that. A wake forgot it before
+        // ending it here, and wrote its own.
+        // **And so does one whose hibernation is still in flight** (#7677), once its intent is
+        // recorded: its program's end is the hibernation's, which writes no `run.ended`, and
+        // this close, queued behind the hibernation on the same link, reaches the host once
+        // the program is forgotten and ends nothing there.
+        // **Where its program may still run** (#8235), it is ended so after the close,
+        // whatever the close answered: the client answers a close in that window as soon as
+        // it has let go of the chat, and the host's refusal of the queued close is only
+        // logged, so the answer says nothing of the program. Where the close reached the host
+        // first (the act aborted, or had not asked the host), the host ends the program and
+        // writes `stopped | closed`, and the one end the log keeps of a run is whichever came
+        // first. Which of the two causes is recorded is best-effort; what is ruled out is a run
+        // left with no `run.ended`.
+        // Its kept screen goes with it (SC-4b, #7631): a hibernated chat closed or killed, or a
+        // woken one closed before its new run drew.
+        let hibernated = self.hibernated.intended(session);
+        let gone_as_one = self.hibernated.ended_as_one(session);
+        if gone_as_one {
+            self.chats.superseded(session);
+        }
+        if (hibernated || self.hibernated.drawn(session).is_some())
+            && let Some(id) = self
+                .chats
+                .recorded_chat(session)
+                .and_then(|chat| chat.identity.id)
+        {
+            purlis_core::hibernatedscreens::forget(self.root(), &id);
+        }
+        // A woken run that ends before it is heard from never read what its pane held: that is
+        // handed back to the person (SC-4j, #7639).
+        if let Some(back) = self.hibernated.forget(session) {
+            self.tell_handed_back(back);
+        }
+        self.lines_typed.forget(session);
         // Its id, read before it goes: its dispatch grant for "this chat" ends where its
         // sandbox grants do, when no session of the chat is left open (#1437, D-1348-1).
         let id = self
@@ -1697,6 +2078,9 @@ impl Held {
             .recorded_chat(session)
             .and_then(|chat| chat.identity.resumed_from);
         let closed = self.chats.close(session);
+        if hibernated && !gone_as_one {
+            self.chats.superseded(session);
+        }
         let ended = id.filter(|id| !self.chats.id_is_open(id));
         self.dispatch_grants.chat_closed(session, ended.as_deref());
         // What it asked for and waited on goes with it, and so does how it was taken to run:
@@ -1741,10 +2125,13 @@ impl Held {
         // A worktree whose branch is merged goes with its chat (#1453). On a thread of its
         // own, which holds no lock of this app's: it reads the dispatch's record and runs git,
         // and neither a close nor the thread that hears a program end waits for it.
+        // The chats still open are read here, after this one has gone: one that stands in the
+        // folder or holds it keeps it (decision #7992).
         if let Some(id) = worktree {
             let root = self.root.clone();
+            let open = crate::dispatches::tidy_open_chats(self);
             std::thread::spawn(move || {
-                crate::dispatches::tidy_closed(&root, &id);
+                crate::dispatches::tidy_closed(&root, &id, &open);
             });
         }
         closed
@@ -1764,8 +2151,13 @@ impl Held {
     /// one that no longer passes a first message's checks), it is refused as before
     /// ([`A_TASK_IS_NOT_STARTED_FRESH`]): nothing is started and nothing ends, from whichever
     /// surface it was asked.
+    ///
+    /// **Nor while it is being hibernated** (#7677): its program is ending, and a fresh start
+    /// would begin a second beside it. A chat hibernated already starts fresh, as a new
+    /// conversation, and its run ends `superseded`.
     pub fn start_chat_fresh(&self, session: u32, size: Size) -> Result<u32, String> {
         self.not_while_stopping(session)?;
+        self.not_while_hibernating(session)?;
         let task = self
             .chats
             .handed_from(session)
@@ -1806,6 +2198,17 @@ impl Held {
         if self.stopping.is_stopping(session) {
             return Ok(Restarted::NotYet(WAITS_WHILE_YOU_STOP_IT));
         }
+        // **Resume on a hibernated chat** (#7630): it has no program to restart, so it is woken,
+        // a new `wake` run on its conversation, in the old one's place. Not while it is still
+        // being hibernated: that would start a second program beside the one ending.
+        if self.hibernated.in_flight(session) {
+            return Err(crate::hibernation::STILL_HIBERNATING.to_owned());
+        }
+        // A Resume just after purlis woke it on its own (a key, a tell) is answered the run it
+        // woke as, never a restart of the run it woke from (SC-4j, #7639).
+        if self.hibernated.of(session).is_some() || self.hibernated.woken_as(session).is_some() {
+            return self.wake(session, Some(size)).map(Restarted::Started);
+        }
         if when == When::AtAPause && self.board().glance(session).own_work {
             return Ok(Restarted::NotYet(WAITS_ON_ITS_OWN_WORK));
         }
@@ -1814,11 +2217,392 @@ impl Held {
         Ok(Restarted::Started(started))
     }
 
+    /// Hibernates chat `session` by the person's hand (SC-4a, #7630): refused with the core's
+    /// typed reason where [`purlis_core::rested::by_hand`] says it may not be (SC-4c, #7632);
+    /// otherwise its program is ended at its turn boundary and its engine dropped by the
+    /// session host.
+    ///
+    /// **Decided and done in the chat's turn in its lane** (ADR 0108), under its hibernating
+    /// latch (SC-4d, #7633; spec #1391, *The act, and its latch*): a second caller finds the
+    /// latch taken and does nothing. The screen is kept, then the intent is written, so the exit
+    /// that follows is read as a hibernation and no run ends `failed | exited`. **What arrived
+    /// before the intent aborts the act**, read once more after it: a key the pane typed (sent
+    /// on to the program still there), a hook saying a turn began or an ask, a quit, or the
+    /// program ending by itself, whose run takes its own cause. An aborted act leaves no kept
+    /// screen. **What the pane types after the intent is held** as the chat's unsent text, and
+    /// never sent to the program that is going ([`crate::hibernation::Hibernated::unsent`]).
+    /// The host ends the program, killing it after a bound where it ignores its signals; a
+    /// hook of the ending run is dropped with its number. It is hibernated, and Resume
+    /// offered, only once the host has answered. Where the act fails the latch goes again,
+    /// unless the program's end was already heard as the hibernation.
+    pub fn hibernate_chat(&self, session: u32) -> Result<(), crate::hibernation::Refused> {
+        self.lanes.in_turn(session, || {
+            self.hibernate_in_its_turn(session, Asked::Operator(None))
+        })
+    }
+
+    /// **Hibernates rested chat `session` by the app's own hand** (SC-4g, #7636), with cause
+    /// `idle`: [`Self::hibernate_chat`]'s act, latch and all, but refused where
+    /// [`purlis_core::rested::rested`] says it is not rested by the looked-at clock or any
+    /// other fact, where the act by hand would refuse it ([`purlis_core::rested::by_hand`]),
+    /// or where `over` says the device is no longer over its hot target. All three are read
+    /// before the latch and again after the intent.
+    pub fn hibernate_chat_idle(
+        &self,
+        session: u32,
+        over: &dyn Fn() -> bool,
+    ) -> Result<(), crate::hibernation::Refused> {
+        self.lanes.in_turn(session, || {
+            self.hibernate_in_its_turn(session, Asked::Idle(over))
+        })
+    }
+
+    /// [`Self::hibernate_chat`], once its caller has asked the person about the chat's own work,
+    /// naming each piece by its id in `named` (SC-4d, #7633, ruling 2; the Ask is SC-4i's,
+    /// #7638). Own work alone no longer refuses it, **so long as every piece it has now was
+    /// named**: one the ask did not name refuses it, as own work does. What it ends is what its
+    /// record held at the intent, and the chat is told that as it wakes.
+    pub fn hibernate_chat_ending_its_own_work(
+        &self,
+        session: u32,
+        named: &[String],
+    ) -> Result<(), crate::hibernation::Refused> {
+        self.lanes.in_turn(session, || {
+            self.hibernate_in_its_turn(session, Asked::Operator(Some(named)))
+        })
+    }
+
+    /// [`Self::hibernate_chat`] with no turn in the chat's lane: for a test of what the latch
+    /// alone holds, two callers at once.
+    #[cfg(test)]
+    pub(crate) fn hibernate_chat_outside_its_lane(
+        &self,
+        session: u32,
+    ) -> Result<(), crate::hibernation::Refused> {
+        self.hibernate_in_its_turn(session, Asked::Operator(None))
+    }
+
+    fn hibernate_in_its_turn(
+        &self,
+        session: u32,
+        asked: Asked<'_>,
+    ) -> Result<(), crate::hibernation::Refused> {
+        use crate::hibernation::Refused;
+        if self.stopping.is_stopping(session) {
+            return Err("Not hibernated: you are stopping this chat."
+                .to_owned()
+                .into());
+        }
+        self.may_hibernate(session, asked)?;
+        // Step 1: the latch. A second caller finds it taken and does nothing.
+        if !self.hibernated.latch(session, asked.by()) {
+            return Err(crate::hibernation::ALREADY_HIBERNATING.to_owned().into());
+        }
+        let id = self
+            .chats
+            .recorded_chat(session)
+            .and_then(|chat| chat.identity.id);
+        // **Whatever ends the act but its settling backs out of it**, a panic too: the latch,
+        // or the intent, goes, unless its program's end was already heard as the hibernation,
+        // and the screen it kept goes with it. Without this a panic would leave the chat in
+        // flight for good: no Resume, no second Hibernate.
+        let mut act = Latched {
+            held: self,
+            session,
+            id: id.as_deref(),
+            settled: false,
+        };
+        // Step 3: what it shows is kept while its program is still there to show it (SC-4b,
+        // #7631); nothing that goes wrong there stops the hibernation.
+        if let Some(id) = &id {
+            crate::hibernation::keep_screen(self.root(), self.chats.sessions(), session, id);
+        }
+        // Step 4: the intent, recorded before the program ends, so its exit is read as the
+        // hibernation, with the own work it ends as the record holds it now: what the wake
+        // line names. Its program ended by itself while its screen was taken: the act aborts,
+        // and its run has taken its own cause.
+        if !self.hibernated.intend(session, self.chats.own_now(session)) {
+            act.back_out();
+            return Err(crate::hibernation::ENDED_ANOTHER_WAY.to_owned().into());
+        }
+        // **With the intent, the mark, on disk before the program ends** (SC-4e, #7634): the
+        // durable carrier, which a restart reads. A crash from here finds it: with the program
+        // still running under the surviving host it is stale and the chat hot, and with the
+        // program gone the chat hibernated. Backing out takes it back.
+        self.chats.mark_hibernated(
+            session,
+            Some(crate::hibernation::mark_of(
+                crate::hibernation::By::Operator,
+            )),
+        );
+        self.recorded.flush();
+        // **What arrived before the intent aborts the act** (SC-4d, #7633): read once more now
+        // that it is recorded, so nothing slips between. A key the pane typed waits in its
+        // lane and is sent to the program still there (the terminal's own answers are no
+        // typing); a hook saying a turn began, or an ask, moved the board; a quit takes ADR
+        // 0076 §3's path, not this one.
+        let arrived = if self.chats.ending() {
+            Some(Refused::Said(QUIT_AS_IT_HIBERNATED.to_owned()))
+        } else if self.lanes.typed_waiting(session) {
+            Some(Refused::Not(purlis_core::rested::NotRested::LookedAt))
+        } else {
+            self.may_hibernate(session, asked).err()
+        };
+        if let Some(why) = arrived {
+            // Its program's end was already heard as the hibernation: it is one.
+            return if act.back_out() { Ok(()) } else { Err(why) };
+        }
+        if let Err(why) = self.chats.sessions().hibernate(session) {
+            return if act.back_out() {
+                Ok(())
+            } else {
+                Err(why.into())
+            };
+        }
+        if !self.hibernated.settle(session) {
+            // Another end won while it ended (a close, a quit, a stop, the kill switch).
+            act.back_out();
+            return Err(crate::hibernation::ENDED_ANOTHER_WAY.to_owned().into());
+        }
+        act.settled = true;
+        // **Its project settings are watched no more** (#8235): no program of it runs on them,
+        // and its wake is a start, which watches them again. A chat put back hibernated by a
+        // restart is never watched, its start being its wake.
+        self.chats.forget_project_settings_of(session);
+        Ok(())
+    }
+
+    /// Whether the person may hibernate chat `session` now, by the core's reasons. Where the
+    /// caller `named` the pieces of its own work it asked them about, own work no longer
+    /// refuses it ([`purlis_core::rested::by_hand_ending_its_own_work`]), unless a piece it has
+    /// now is not among them.
+    fn may_hibernate(
+        &self,
+        session: u32,
+        asked: Asked<'_>,
+    ) -> Result<(), crate::hibernation::Refused> {
+        let named = match asked {
+            Asked::Operator(named) => named,
+            Asked::Idle(over) => return self.may_hibernate_idle(session, over),
+        };
+        // The looked-at clock holds back only the app's own hibernation.
+        let facts = crate::hibernation::facts_of(self, session, false);
+        let may = match named {
+            None => purlis_core::rested::by_hand(&facts),
+            Some(named) if !self.chats.own_now(session).all_named(named) => {
+                Err(purlis_core::rested::NotRested::OwnWork)
+            }
+            Some(_) => purlis_core::rested::by_hand_ending_its_own_work(&facts),
+        };
+        may.map_err(crate::hibernation::Refused::Not)
+    }
+
+    /// **Wakes hibernated chat `session`, whoever asks** (SC-4j, #7639): the person's Resume, a
+    /// message typed in its pane, or a parent's tell. **One `wake` run however many ask**: taken
+    /// in the chat's lane, so a caller behind an act of hibernation waits for it, and a caller
+    /// behind a wake is answered the run that wake began. `size` is the pane's, where the
+    /// caller has one; otherwise the chat's last.
+    pub fn wake(&self, session: u32, size: Option<Size>) -> Result<u32, String> {
+        self.lanes.in_turn(session, || {
+            if let Some(woken) = self.hibernated.woken_as(session) {
+                return Ok(woken);
+            }
+            let size = size.unwrap_or_else(|| self.chats.last_size(session));
+            self.wake_chat(session, size)
+        })
+    }
+
+    /// [`Self::wake`] by purlis on its own, for a message typed in the chat's pane or a
+    /// parent's tell (SC-4j, #7639): the window is told the run it woke as, to draw in its
+    /// place. A wake that is refused (the kill switch, a start that fails) leaves it hibernated
+    /// with what it holds, and its pane says why. Answers the run it woke as.
+    pub(crate) fn wake_on_its_own(&self, session: u32) -> Option<u32> {
+        match self.wake(session, None) {
+            Ok(woken) => {
+                (self.hibernation_told)(crate::hibernation::Changed {
+                    plane: self.id.clone(),
+                    session,
+                    hibernated: false,
+                    woken: Some(woken),
+                    handed_back: None,
+                });
+                Some(woken)
+            }
+            Err(why) => {
+                tracing::info!("purlis: hibernated chat {session} was not woken ({why})");
+                self.hibernated.not_woken(session, &why);
+                (self.hibernation_told)(crate::hibernation::Changed {
+                    plane: self.id.clone(),
+                    session,
+                    hibernated: self.hibernated.of(session).is_some(),
+                    woken: None,
+                    handed_back: None,
+                });
+                None
+            }
+        }
+    }
+
+    /// **Woken run `woken` is handed what its pane typed while it was hibernated, and after**
+    /// (SC-4j, #7639): taken and typed in one turn in its lane, so a key queued before this
+    /// joins it and one queued after follows it. Typing it in that is refused, or a lane too busy
+    /// to take it, hands it back to the person with why ([`crate::hibernation::Hibernated::hand_back`]):
+    /// never only a log line.
+    pub(crate) fn deliver_held(&self, woken: u32) {
+        let typed =
+            self.lanes
+                .in_turn_within(woken, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
+                    let bytes = self.hibernated.heard_from(woken)?;
+                    let typed = self.chats.sessions().input(woken, &bytes);
+                    typed.err().map(|why| (bytes, why))
+                });
+        let (bytes, why) = match typed {
+            Ok(None) => return,
+            Ok(Some(failed)) => failed,
+            // Its lane stayed busy past a turn's wait. Not left for the next hook: a woken
+            // program waiting on the person sends none, and what they type meanwhile would wait
+            // behind it unseen. Handed back, so what follows is sent and the person sees what was
+            // not; nothing queued in the lane came from the pane, whose keys were held.
+            Err(busy) => match self.hibernated.heard_from(woken) {
+                Some(bytes) => (bytes, busy),
+                None => return,
+            },
+        };
+        tracing::warn!("purlis: woken chat {woken} was not typed what its pane held ({why})");
+        let why = format!(
+            "purlis could not type it in: {}.",
+            why.trim_end_matches('.')
+        );
+        if let Some(back) = self.hibernated.hand_back(woken, bytes, &why) {
+            self.tell_handed_back(back);
+        }
+    }
+
+    /// The window is told what a woken run never read, `back`, in the event itself
+    /// ([`crate::hibernation::Changed::handed_back`]): told for the pane of each session it
+    /// names, the woken run's and the hibernated run's, whichever the window still draws, each
+    /// as hibernated as it is now.
+    fn tell_handed_back(&self, back: crate::hibernation::HandedBack) {
+        for &session in &back.sessions {
+            (self.hibernation_told)(crate::hibernation::Changed {
+                plane: self.id.clone(),
+                session,
+                hibernated: self.hibernated.of(session).is_some(),
+                woken: None,
+                handed_back: Some(back.clone()),
+            });
+        }
+    }
+
+    /// Whether the app may hibernate chat `session` by itself now (SC-4g, #7636): rested, by
+    /// the looked-at clock too; one the act by hand accepts; and the device over its target.
+    fn may_hibernate_idle(
+        &self,
+        session: u32,
+        over: &dyn Fn() -> bool,
+    ) -> Result<(), crate::hibernation::Refused> {
+        let Some(after) = self.rests_for() else {
+            return Err(crate::hibernation::OFF_HERE.to_owned().into());
+        };
+        let looked_at = self
+            .looked
+            .looked_at_within(session, self.gate.now(), after);
+        let facts = crate::hibernation::facts_of(self, session, looked_at);
+        purlis_core::rested::rested(&facts)
+            .and_then(|()| purlis_core::rested::by_hand(&facts))
+            .map_err(crate::hibernation::Refused::Not)?;
+        if !over() {
+            return Err(crate::hibernation::AT_THE_TARGET.to_owned().into());
+        }
+        Ok(())
+    }
+
+    /// Wakes hibernated chat `session` (SC-4a, #7630): a new `wake` run on its conversation,
+    /// in the old one's place, the hibernated run ending `completed | superseded` as it begins
+    /// (ADR 0076 as amended 2026-11-25). Refused for a chat that is not hibernated, or is still
+    /// being hibernated. Every caller holds the chat's lane, coming through [`Self::wake`], which
+    /// answers a caller after the first the run that one woke it as: one wake however many
+    /// presses, keys and tells (SC-4j, #7639).
+    pub fn wake_chat(&self, session: u32, size: Size) -> Result<u32, String> {
+        if self.hibernated.in_flight(session) {
+            return Err(crate::hibernation::STILL_HIBERNATING.to_owned());
+        }
+        if self.hibernated.of(session).is_none() {
+            return Err(format!(
+                "purlis did not resume chat {session}: it is not hibernated."
+            ));
+        }
+        let id = self
+            .chats
+            .recorded_chat(session)
+            .and_then(|chat| chat.identity.id);
+        // Told what its hibernation ended as that stood at the intent, not as its record reads
+        // now (SC-4d, #7633).
+        let ended = self.hibernated.ended_of_its_own(session);
+        let started = self.chats.wake(session, size, &ended)?;
+        // The woken run's number is known only once its start returns, so what is held for it
+        // is filled now. A hook it sends before then finds nothing to deliver and the next one
+        // delivers it; a run whose program ends before then never read it, and it is lost with
+        // that run (SC-4j review, left open: the start would have to take the held text).
+        // Forgotten before its end here, which would otherwise end its run a second time. What
+        // its pane typed while it was hibernated is typed into the woken run once that run is
+        // heard from (SC-4j, #7639), and handed back to the person if it never is.
+        self.hibernated.awake(session, started);
+        // A woken chat is not rested again for the full time (SC-4g, #7636): its new number's
+        // clock starts now.
+        self.looked.forget(session);
+        self.looked
+            .open(self.gate.now(), &self.chats.sessions_open());
+        self.gate.poke();
+        // Its kept screen stays until the new run has drawn (SC-4b, #7631).
+        if let Some(id) = id {
+            self.hibernated.woke(started, id);
+        }
+        self.in_its_place(session, started);
+        Ok(started)
+    }
+
+    /// **The pane showing chat `session` drew `pieces` of what it was handed** (#4733): told to
+    /// the session host, and, where it is a woken chat's new run, its kept screen is no longer
+    /// needed and goes (SC-4b, #7631).
+    pub fn session_drawn(&self, session: u32, view: u32, pieces: u32) -> Result<(), String> {
+        if pieces > 0
+            && let Some(id) = self.hibernated.drawn(session)
+        {
+            purlis_core::hibernatedscreens::forget(self.root(), &id);
+        }
+        self.chats.sessions().drawn(session, view, pieces)
+    }
+
+    /// **A workspace was removed** (SC-4b, #7631): every hibernated chat's kept screen that no
+    /// hibernated chat of this window names goes.
+    pub fn hibernated_screens_swept(&self) {
+        let named: std::collections::HashSet<String> = self
+            .hibernated
+            .now()
+            .into_iter()
+            .filter_map(|session| self.chats.recorded_chat(session)?.identity.id)
+            .collect();
+        purlis_core::hibernatedscreens::sweep(
+            self.root(),
+            |id| named.contains(id),
+            std::time::SystemTime::now(),
+        );
+    }
+
     /// **Starts chat `session` again without the sandbox** (#1342): the person's own choice on a
     /// block's Notice that purlis grants nothing for, for this chat's next run only, and audited
     /// as any opt-out is. In the old one's place, as [`Self::restart_chat`]'s is.
+    ///
+    /// **Not for a chat being hibernated, or hibernated** (#7677): the first would start a
+    /// second program beside the one ending, and the second is woken only by Resume, a message the
+    /// person types or a parent's `dispatch_tell`, as a `wake` run.
     pub fn restart_chat_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
         self.not_while_stopping(session)?;
+        self.not_while_hibernating(session)?;
+        if self.hibernated.of(session).is_some() {
+            return Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned());
+        }
         let started = self.chats.restart_without_sandbox(session, size)?;
         self.in_its_place(session, started);
         Ok(started)
@@ -1830,7 +2614,23 @@ impl Held {
     /// run starts on the person's settings and purlis's. Where it cannot be started again (no
     /// conversation to resume, a start refused), the old run is ended all the same, and why is
     /// answered for its tab.
-    pub fn contain_project_settings(&self, session: u32) -> Result<u32, String> {
+    ///
+    /// **In the chat's turn in its lane** (#7677), which a hibernation holds from its latch to
+    /// its end: one in flight is waited for, so no second program starts beside the one ending.
+    /// **A chat hibernated sleeps on** (#8235; ADR 0076 as amended 2026-11-25): only Resume, a
+    /// message the person types and a parent's `dispatch_tell` wake a chat, no program of it
+    /// runs on the old settings, and its wake starts on the new ones. Nothing is restarted, so
+    /// the answer is `Ok(None)` and the window is told nothing.
+    pub fn contain_project_settings(&self, session: u32) -> Result<Option<u32>, String> {
+        self.lanes.in_turn(session, || {
+            if self.hibernated.of(session).is_some() {
+                return Ok(None);
+            }
+            self.contain_project_settings_in_its_turn(session).map(Some)
+        })
+    }
+
+    fn contain_project_settings_in_its_turn(&self, session: u32) -> Result<u32, String> {
         // A chat the person is stopping is not started again (#1448): it is ended, as the stop
         // would have ended it.
         if self.stopping.is_stopping(session) {
@@ -1882,6 +2682,15 @@ impl Held {
     fn not_while_stopping(&self, session: u32) -> Result<(), String> {
         if self.stopping.is_stopping(session) {
             return Err(crate::stopping::NOT_STARTED_AGAIN.to_owned());
+        }
+        Ok(())
+    }
+
+    /// **A chat being hibernated is not started again** (#7677): its program is ending, and a
+    /// restart would start a second beside it.
+    fn not_while_hibernating(&self, session: u32) -> Result<(), String> {
+        if self.hibernated.in_flight(session) {
+            return Err(crate::hibernation::STILL_HIBERNATING_NOT_RESTARTED.to_owned());
         }
         Ok(())
     }
@@ -2186,6 +2995,32 @@ impl Held {
     fn let_go(&self, to_update: bool, screens: TaskScreens) {
         // Nobody is told of its standing any more (H6c).
         purlis_core::planegit::tell_when_standing_moves(&self.root, None);
+        // No folder of it is read again for a cut or a claim past here.
+        drop(
+            self.folders_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        // Its Repos view's events stop: nothing assembles the model past here. Its thread is
+        // joined by whoever lets go of the emitter last.
+        let events = self
+            .repos_events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(events) = &events {
+            events.stop();
+        }
+        drop(events);
+        // Its sweeper stops, and is waited for: no run reads the plane past here. Taken out
+        // first, so the join holds no lock of the plane's.
+        let sweeper = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(sweeper);
         // Auto-save first: ending the chats below tells the worker each one ended, and a plane
         // being let go of is saved once, at quit, not by a worker racing that save.
         drop(
@@ -2195,11 +3030,24 @@ impl Held {
                 .take(),
         );
         // The last record, after any written behind the window, and the writer ends with it.
+        // **A chat whose hibernation is still in flight is not marked** (SC-4e, #7634): its act
+        // wrote the mark, and the quit's end of every program ends its act before it can settle
+        // or back out, whose unmark would come after this last write. A chat that quit is not
+        // marked (spec #1391, ruling 3): it comes back hot.
         self.chats.write_last(|record| {
-            self.recorded.write_last(reopen::Record {
+            let mut record = reopen::Record {
                 relaunch_after_update: to_update,
                 ..record.clone()
-            });
+            };
+            for chat in &mut record.chats {
+                if chat
+                    .number
+                    .is_some_and(|number| self.hibernated.in_flight(number))
+                {
+                    chat.hibernated = None;
+                }
+            }
+            self.recorded.write_last(record);
         });
         // A task that had finished is left out of the next launch's put back, so its screen is
         // kept now, while its session still shows it (#6305).
@@ -2259,6 +3107,203 @@ impl Held {
             })
             .filter(|(_, busy)| !busy.is_empty())
             .collect()
+    }
+
+    /// **Whether its chats are back**: its record has been put back, every chat tried. Until
+    /// then who is open is not known (R-069).
+    pub(crate) fn chats_are_back(&self) -> bool {
+        matches!(*lock_put_back(self), PutBack::Done { .. })
+    }
+
+    /// Tells its sweeper to stop, without waiting for it ([`Self::let_go`] waits).
+    fn stop_sweeper(&self) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.stop();
+        }
+    }
+
+    /// **Its chats are back, so who is open is known** (D28.9): its sweeper reads every folder
+    /// again, cache only, since its open sweep ran while who was open was not known. Phase 3's
+    /// B2 (R-077) replaces this full re-read with a re-judge of the readings held.
+    fn who_is_open_is_known(&self) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.hand(
+                purlis_core::sweep::Trigger::ProjectOpened,
+                purlis_core::sweep::sweeper::every_folder(&self.root),
+            );
+        }
+    }
+
+    /// What its sweeper has seen so far; `None` where it has none. `repos_model` assembles the
+    /// Repos view's model from it (V2.4).
+    pub fn sweeper_seen(&self) -> Option<purlis_core::sweep::sweeper::Seen> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(purlis_core::sweep::sweeper::Sweeper::seen)
+    }
+
+    /// **`folder` moved: a cut made it, or a chat claimed it** (D28.15): its sweeper reads it
+    /// again, at once. This is a refresh, not a project open: it is handed as
+    /// `Trigger::ProjectOpened` only because that is the trigger that runs at once and cache
+    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. Phase 1's
+    /// sweeper only proposes, so the run writes no Removed line; and a folder its chat stands
+    /// in or claims is read as held, never proposed (D28.6). Its measure worker hears of it from
+    /// that reading (D2): a folder read for the first time is marked.
+    fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.hand(
+                purlis_core::sweep::Trigger::ProjectOpened,
+                purlis_core::sweep::Scope::Folders(vec![folder.clone()]),
+            );
+            #[cfg(test)]
+            self.read_again
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// How many folders a cut or a claim had its sweeper read again.
+    #[cfg(test)]
+    pub(crate) fn folders_read_again(&self) -> usize {
+        self.read_again.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Starts following its Repos view's model with `events` (V2.5).
+    pub(crate) fn follow_repos_model(&self, events: crate::reposevents::Emitter) {
+        *self
+            .repos_events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(events));
+    }
+
+    /// Its emitter, taken out of the lock: nothing it is asked runs under the plane's lock.
+    /// Its Repos view's count of events, which its emitter numbers from (R-304).
+    pub(crate) fn repos_generation(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.repos_generation)
+    }
+
+    fn repos_events(&self) -> Option<Arc<crate::reposevents::Emitter>> {
+        self.repos_events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// **Its Repos view's model may have changed** (R-301): an event follows, coalesced, where
+    /// it did. Nothing where nothing follows it.
+    pub(crate) fn repos_model_moved(&self) {
+        if let Some(events) = self.repos_events() {
+            events.changed();
+        }
+    }
+
+    /// **`read`'s answer, and the generation of the last Repos view event sent** (R-304), with
+    /// no event between them; 0 where nothing follows the model.
+    pub fn repos_answered<T>(&self, read: impl FnOnce() -> T) -> (u64, T) {
+        match self.repos_events() {
+            Some(events) => events.answering(read),
+            None => (0, read()),
+        }
+    }
+
+    /// Its emitter, for a test to drive and wait on, outside the plane's lock.
+    #[cfg(test)]
+    pub(crate) fn with_repos_events<T>(
+        &self,
+        then: impl FnOnce(&crate::reposevents::Emitter) -> T,
+    ) -> Option<T> {
+        self.repos_events().map(|events| then(&events))
+    }
+
+    /// **Something moved in `folder`**, for `cause` (D2, R-252): its measure worker measures it
+    /// again after 30 s of quiet. Nothing where the project has no worker.
+    pub fn measure_dirtied(
+        &self,
+        folder: purlis_core::sweep::Folder,
+        cause: purlis_core::measure::worker::Cause,
+    ) {
+        if let Some(worker) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(purlis_core::sweep::sweeper::Sweeper::measure)
+        {
+            worker.dirtied(folder, cause);
+        }
+    }
+
+    /// **Each folder's size, as its measure worker knows it** (D2); none where it has none.
+    pub fn measure_sizes(
+        &self,
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::Size> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(purlis_core::sweep::sweeper::Sweeper::measure)
+            .map(|worker| worker.sizes())
+            .unwrap_or_default()
+    }
+
+    /// **The branch folders a chat is mid-turn in** (design §7.1's `can_go_build_outputs`), read
+    /// as [`Self::mid_turn_in`] reads who is in a turn: each open chat in its turn, at the folder
+    /// its harness last said it works in, else where it was started. A chat in its turn that is
+    /// in no branch folder, or whose folder is not known, may be writing in any of them:
+    /// [`crate::reposmodel::MidTurn::everywhere`].
+    pub fn mid_turn_folders(&self) -> crate::reposmodel::MidTurn {
+        let mut mid_turn = crate::reposmodel::MidTurn::default();
+        for open in self.chats.open_now() {
+            if !self.board().glance(open.session).in_its_turn() {
+                continue;
+            }
+            let at = self.chats.folder_now(open.session).or(open.cwd);
+            let folder = at
+                .as_deref()
+                .and_then(|at| purlis_core::worktree::locate(&self.root, at))
+                .filter(|at| !at.piece.is_empty())
+                .and_then(|at| {
+                    purlis_core::worktree::path_for(&self.root, &at.workspace, &at.repo, &at.piece)
+                        .ok()
+                });
+            match folder {
+                Some(folder) => mid_turn.folders.push(folder),
+                None => mid_turn.everywhere = true,
+            }
+        }
+        mid_turn
+    }
+
+    /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
+    /// has none.
+    // V2.4 reads it in the window; until then its tests do.
+    #[cfg(test)]
+    pub fn hand_to_sweeper(
+        &self,
+        trigger: purlis_core::sweep::Trigger,
+        scope: purlis_core::sweep::Scope,
+    ) -> Option<purlis_core::sweep::sweeper::Accepted> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|sweeper| sweeper.hand(trigger, scope))
     }
 
     /// The plane's auto-save, taken from it: the quit stops it ([`Planes::let_go_of_all`]).
@@ -2586,7 +3631,15 @@ impl Closing {
     /// and every window drawing it told. Only then may it be opened again.
     pub(crate) fn finish(self) {
         let _one_at_a_time = self.one_at_a_time.enter(LETTING_GO_WAITS);
+        let logged: Vec<String> = self
+            .held
+            .chats()
+            .logged_names()
+            .into_iter()
+            .map(|(chat, _)| chat)
+            .collect();
         self.held.let_go(false, TaskScreens::KeepNow);
+        crate::finishedturns::project_closed(&logged);
         crate::chatlisting::project_closed(&self.plane);
         (self.released)(&self.held.root);
         (self.closed)(&self.plane);
@@ -2687,11 +3740,25 @@ pub struct Planes {
     /// ([`Self::recording_behind_the_window`]). The app's own registry does; one a test makes
     /// writes it as each change is made, so what it reads next is on disk.
     records_behind: bool,
-    open: Mutex<HashMap<PlaneId, Arc<Held>>>,
+    open: Arc<Mutex<HashMap<PlaneId, Arc<Held>>>>,
+    /// The device's gate of automatic hibernation (SC-4g, #7636): it reads every project held.
+    hibernate_gate: Arc<crate::autohibernate::Gate>,
     /// Told when a handoff has opened a chat in any plane (charter-app#204).
     arrivals: crate::handoff::Arrivals,
     /// Told when any plane changes on disk (charter-app#264).
     changes: crate::planewatch::Changed,
+    /// How a merge's tidy sets up the forges it asks: [`crate::dispatches::forges_of`], or a
+    /// test's own.
+    forges: crate::dispatches::SetsUpForges,
+    /// How a merge's tidy is given its thread: [`crate::dispatches::a_thread_for_the_tidy`],
+    /// or a test's own.
+    tidies: crate::dispatches::StartsTidies,
+    /// How each project held is given its sweeper; none where the registry was not told to
+    /// ([`Self::telling_sweeper`]), so a test's project starts no thread that runs git.
+    sweepers: Option<crate::sweeper::Starts>,
+    /// Each project's count of Repos view events, kept across its holds (R-304): a window
+    /// holding the view is never sent a generation it has seen.
+    repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
     /// Told when auto-save saved a plane (charter-app#343).
     saves: crate::autosave::Saved,
     /// Ends the session host, for a quit it did not answer in time (#2002).
@@ -2737,6 +3804,8 @@ pub struct Planes {
     mcp_failed: crate::mcpfailed::Teller,
     /// Told each send of a pane's that its chat was not sent (#4734).
     input_refused: crate::inputlanes::Teller,
+    /// Told each hibernated chat whose unsent text changed (SC-4d, #7633).
+    hibernation_told: crate::hibernation::Teller,
     /// Told each chat whose browsers ended because the person narrowed its reach (#2013).
     browsers_ended: crate::chatbrowsers::Teller,
     /// Told each project whose chats' browsers were added to or taken from (#2024).
@@ -2751,6 +3820,8 @@ pub struct Planes {
     reconnecting: crate::reconnecting::Teller,
     /// Told each plane's fresh runners kept since their work is not all here (#4569).
     fresh_kept: crate::freshkept::Teller,
+    /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
+    prerequisites_told: crate::prerequisites::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
     ready: crate::projectready::Teller,
     /// Told each step of a smart close in any plane (ADR 0064).
@@ -2770,8 +3841,8 @@ pub struct Planes {
     /// The kill switch (OV-1): one for every plane this process holds, so a plane opened after
     /// a stop starts nothing either.
     kill_switch: Arc<crate::killswitch::KillSwitch>,
-    /// Makes each plane's session host (FD-3): [`Sessions`] in the app, told where its chats
-    /// report.
+    /// Makes each plane's session host (FD-3): the session host the launch hands it
+    /// (`crate::hostedsessions::chats_in_the_host`), else one that refuses every start (#2005).
     hosting: Hosting,
     /// Whether the session host owns each plane's hook channel, where the window would bind
     /// it (#2000): the window then hears what the host hands on.
@@ -2786,6 +3857,9 @@ pub struct Planes {
     /// make one project's opening slow.
     #[cfg(test)]
     building: Sweep,
+    /// Warms the pools a plane's workspaces run on as it opens, with the config root its pools
+    /// are kept in (#7866): [`crate::poolwarm::warm_on_open`], or a test's stand-in.
+    warm: Warm,
     /// The projects an open is between its sweep and holding them (#1027), or a close between
     /// taking them out and having let go of them (#1949), so an open of one waits for it: see
     /// [`Planes::opening`].
@@ -2805,8 +3879,6 @@ pub struct Planes {
     /// This machine's config home, where its pools are kept (#2679): `None` in a test, where
     /// no workspace runs on a pool.
     pools_in: Option<PathBuf>,
-    /// What putting back a project's chats waits on, if anything (#2004).
-    gate: Option<Gate>,
 }
 
 /// The projects an open or a close is under way for, one at a time each ([`OpenTurn`]).
@@ -2927,6 +3999,9 @@ const QUIT_WAITS_FOR_TURNS: std::time::Duration = std::time::Duration::from_secs
 /// What collects a plane's month-old per-session files as [`Planes::open`] opens it.
 type Sweep = Arc<dyn Fn(&Path) + Send + Sync>;
 
+/// What warms a plane's pools as it opens: the config root they are kept in, and the plane.
+type Warm = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
+
 /// Told the root of a plane the app let go of.
 pub type Released = Arc<dyn Fn(&Path) + Send + Sync>;
 
@@ -2945,9 +4020,6 @@ pub struct PlaneClosed {
 
 /// Makes a plane's session host, given where its chats are to report and where the plane is.
 pub type Hosting = Arc<dyn Fn(Option<Reporting>, &Path) -> Box<dyn SessionHost> + Send + Sync>;
-
-/// What putting back a project's chats waits on (#2004): `Ok` to start them, or why not.
-pub type Gate = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 /// Where the launch's question stands (charter-app#250): what it holds back until the
 /// operator answers, and what the answer was.
@@ -2995,10 +4067,30 @@ pub struct Waiting {
     pub views: usize,
 }
 
+/// **What a plane's chats run on until the launch hands it the session host** (#2005): nothing,
+/// every start refused with why ([`crate::host::NoHost`]). No chat runs in the window's own
+/// process (ADR 0068, Ruled 3); `crate::hostedsessions::chats_in_the_host` hands the host.
+#[cfg(not(test))]
+fn no_host_yet() -> Hosting {
+    Arc::new(|_, _: &Path| Box::new(crate::host::NoHost::default()))
+}
+
+/// In a test, a plane's chats run on the in-process stand-in the tests are written against
+/// ([`crate::sessions::Sessions`]), which only a test build has (#2005).
+#[cfg(test)]
+fn no_host_yet() -> Hosting {
+    Arc::new(|reporting, _: &Path| Box::new(Sessions::reporting_to(reporting)))
+}
+
 impl Planes {
     /// A registry holding nothing, which is what the app comes up as before a plane is
     /// opened — and stays as, perfectly happily, when there is no plane to open.
     pub fn telling(tell: Teller, shipped: crate::Shipped, config: Option<PathBuf>) -> Self {
+        let open = Arc::new(Mutex::new(HashMap::new()));
+        let hibernate_gate = Arc::new(crate::autohibernate::Gate::on(Arc::new(
+            crate::autohibernate::Monotonic,
+        )));
+        hibernate_gate.reads_projects(Arc::downgrade(&open));
         Self {
             tell,
             shipped,
@@ -3006,11 +4098,16 @@ impl Planes {
             config,
             restores_behind: false,
             records_behind: false,
-            open: Mutex::new(HashMap::new()),
+            open: Arc::clone(&open),
+            hibernate_gate,
             // Nobody to tell yet. A registry with no window still opens a handed-off chat;
             // it simply has no strip to put it on until one asks what is open.
             arrivals: Arc::new(|_| {}),
             changes: Arc::new(|_, _| {}),
+            forges: Arc::new(crate::dispatches::forges_of),
+            tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
+            sweepers: None,
+            repos_generations: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
             released: Arc::new(|_| {}),
@@ -3032,6 +4129,7 @@ impl Planes {
             run_grants_moved: Arc::new(|_| {}),
             mcp_failed: Arc::new(|_| {}),
             input_refused: Arc::new(|_| {}),
+            hibernation_told: Arc::new(|_| {}),
             browsers_ended: Arc::new(|_| {}),
             browsers_listed: Arc::new(|_| {}),
             browser_timeline: Arc::new(|_, _| {}),
@@ -3039,6 +4137,7 @@ impl Planes {
             lost_with_the_host: Arc::new(|_| {}),
             reconnecting: Arc::new(|_| {}),
             fresh_kept: Arc::new(|_| {}),
+            prerequisites_told: Arc::new(|_| {}),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
             stops: Arc::new(|_| {}),
@@ -3047,7 +4146,7 @@ impl Planes {
             question_updates: Arc::new(|_, _| {}),
             asks: Arc::new(|_| {}),
             relaunching: Mutex::new(Relaunching::default()),
-            hosting: Arc::new(|reporting, _: &Path| Box::new(Sessions::reporting_to(reporting))),
+            hosting: no_host_yet(),
             hooks_in_the_host: false,
             events: None,
             sweep: Arc::new(|root| {
@@ -3055,23 +4154,14 @@ impl Planes {
             }),
             #[cfg(test)]
             building: Arc::new(|_| {}),
+            warm: Arc::new(crate::poolwarm::warm_on_open),
             turns: Arc::default(),
             letting_go: Arc::default(),
             quit_waits: QUIT_WAITS_FOR_TURNS,
             timings: purlis_core::sandbox::timings::Timings::production(),
             network: None,
             pools_in: None,
-            gate: None,
         }
-    }
-
-    /// Puts back no project's chats before `gate` lets it (#2004): what a window whose chats run
-    /// in its own process waits on, so a session host a crashed window left ends the chats it
-    /// kept first ([`crate::sessionhost::SessionHost::before_chats_are_put_back`]). A gate that
-    /// refuses puts nothing back and leaves the record as it is, for the next launch.
-    pub fn putting_back_chats_after(mut self, gate: Gate) -> Self {
-        self.gate = Some(gate);
-        self
     }
 
     /// Starts each project's chats behind the window (`crate::restoring`): an open answers
@@ -3131,6 +4221,14 @@ impl Planes {
         self
     }
 
+    /// Warms the pools of each plane it opens with `warm` in place of reaching their machines: for
+    /// a test of what an open warms (#7866).
+    #[cfg(test)]
+    pub(crate) fn warming_pools_with(mut self, warm: Warm) -> Self {
+        self.warm = warm;
+        self
+    }
+
     /// Calls `building` with each plane it opens as it builds what it holds of it: for a test
     /// that needs one project's opening to be slow (#5320).
     #[cfg(test)]
@@ -3167,7 +4265,7 @@ impl Planes {
     }
 
     /// Runs every plane's sessions on the hosts `hosting` makes, rather than in this process:
-    /// the session host, behind the start-time switch (`crate::hostedsessions`, #1998).
+    /// the session host (`crate::hostedsessions`, #1998, #2005).
     pub fn running_sessions_on(mut self, hosting: Hosting) -> Self {
         self.hosting = hosting;
         self
@@ -3197,6 +4295,29 @@ impl Planes {
     /// it again (`crate::planewatch`).
     pub fn telling_changes(mut self, changes: crate::planewatch::Changed) -> Self {
         self.changes = changes;
+        self
+    }
+
+    /// Sets up the forges a merge's tidy asks with `forges`, in place of each clone's own
+    /// ([`crate::dispatches::forges_of`]): for a test, whose forge is its own.
+    #[cfg(test)]
+    pub fn setting_up_forges_with(mut self, forges: crate::dispatches::SetsUpForges) -> Self {
+        self.forges = forges;
+        self
+    }
+
+    /// Gives a merge's tidy its thread with `tidies`, in place of
+    /// [`crate::dispatches::a_thread_for_the_tidy`]: for a test whose thread is refused.
+    #[cfg(test)]
+    pub fn starting_tidies_with(mut self, tidies: crate::dispatches::StartsTidies) -> Self {
+        self.tidies = tidies;
+        self
+    }
+
+    /// **Starts a sweeper for each project it holds** (V2.3, design §3.2), as `sweepers` builds
+    /// it: [`crate::sweeper::every_held_project`] in the app. A registry not told starts none.
+    pub fn telling_sweeper(mut self, sweepers: crate::sweeper::Starts) -> Self {
+        self.sweepers = Some(sweepers);
         self
     }
 
@@ -3403,6 +4524,13 @@ impl Planes {
         self
     }
 
+    /// Tells `told` each hibernated chat whose unsent text changed, in a plane this registry
+    /// holds, so its pane reads it again (SC-4d, #7633).
+    pub fn telling_hibernation_changes(mut self, told: crate::hibernation::Teller) -> Self {
+        self.hibernation_told = told;
+        self
+    }
+
     /// Tells `lost` each chat whose program ended with its session host, in a plane this
     /// registry holds, so the window can say so on the chat's pane, with Resume (#2007).
     pub fn telling_lost_chats(mut self, lost: crate::hostlost::Teller) -> Self {
@@ -3421,6 +4549,14 @@ impl Planes {
     /// time they change, so the window's Notice offers Fetch again and Discard (#4569).
     pub fn telling_fresh_kept(mut self, fresh_kept: crate::freshkept::Teller) -> Self {
         self.fresh_kept = fresh_kept;
+        self
+    }
+
+    /// Tells `told` each plane's whole list of prerequisites, after it is kept, each time it
+    /// changes (ADR 0130 §2): on its open, on a change to what it is evaluated from, and after
+    /// every answer.
+    pub fn telling_prerequisites(mut self, told: crate::prerequisites::Teller) -> Self {
+        self.prerequisites_told = told;
         self
     }
 
@@ -3561,6 +4697,45 @@ impl Planes {
         }
         let held = Arc::new(self.hold(id.clone(), root));
         let _ = held.me.set(Arc::downgrade(&held));
+        // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).
+        if let Some(starts) = &self.sweepers {
+            *held.sweeper.lock().unwrap_or_else(PoisonError::into_inner) = starts(&held);
+            // A folder its cut made, or a chat claimed, is read again at once (D28.15).
+            let told = Arc::downgrade(&held);
+            *held
+                .folders_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some(purlis_core::foldermoved::tell_when_a_folder_moves(
+                    held.root(),
+                    Arc::new(move |folder| {
+                        if let Some(held) = told.upgrade() {
+                            held.read_folder_again(folder);
+                        }
+                    }),
+                ));
+        }
+        // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
+        // plane closed meanwhile is not kept alive for it.
+        {
+            let ahead = Arc::downgrade(&held);
+            let _ = std::thread::Builder::new()
+                .name("purlis-picker-ahead".into())
+                .spawn(move || {
+                    if let Some(held) = ahead.upgrade() {
+                        held.read_start_first_ahead();
+                    }
+                });
+        }
+        // **Its pools warm as it opens** (#7866, #7186 Q5): each pool over SSH a workspace of it
+        // runs on, unless the person turned that pool's warming off, on a thread of its own so
+        // the open waits for no machine. Only where this registry keeps pools.
+        if let Some(config) = self.pools_in.clone() {
+            let (warm, root) = (Arc::clone(&self.warm), held.root.clone());
+            let _ = std::thread::Builder::new()
+                .name("purlis-pool-warm".into())
+                .spawn(move || warm(&config, &root));
+        }
         // Stuck? and work left behind (#6014): told to the window with the chats' other news.
         held.noticed
             .held_as(Arc::downgrade(&held), Arc::clone(&self.noticed));
@@ -3770,6 +4945,9 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And the folder it works in now, where a relative path in its pane starts
+                    // (#6367): the same report, its own harness's alone.
+                    held.chats().heard_folder(report, now.as_deref());
                     // What an Allow queued for this chat's turn to end is sent then (#1430).
                     crate::vaultroute::reported(&held, report.chat);
                     // A persona chat that has just come to wait on the person's input: its
@@ -3781,6 +4959,13 @@ impl Planes {
                     // ended, off this thread. A helper's end is no end of it.
                     if report.event == purlis_core::state::Event::Stop && report.agent.is_none() {
                         crate::arrived::turn_ended(&held, report.chat);
+                        // Its tool calls have ended: their build outputs are measured again
+                        // (D2, R-252).
+                        crate::measure::chat_moved(
+                            &held,
+                            report.chat,
+                            purlis_core::measure::worker::Cause::ToolCallEnded,
+                        );
                     }
                     // What its own harness said it left running as its turn ended, kept in the
                     // record each time it changes (#5747): a restart that ends the chat tells
@@ -3792,6 +4977,9 @@ impl Planes {
                         && report.agent.is_none()
                     {
                         crate::taskblocks::turn_began(&held, report.chat);
+                        // The line typed before it has begun its turn, which the board now
+                        // shows (#7677).
+                        held.lines_typed.turn_began(report.chat);
                     }
                     // And whatever waited for this chat to move: the line that says its tasks
                     // reported (#1441).
@@ -3803,6 +4991,9 @@ impl Planes {
                     // A chat told to stop trying mid-turn is typed the line once it waits
                     // (Q267 amended). After a stop's: a chat now in its last turn is told nothing.
                     crate::pausing::reported(&held, report.chat);
+                    // A turn began or ended, an ask came or went: what the gate of automatic
+                    // hibernation reads may have moved (SC-4g, #7636).
+                    held.poke_the_gate();
                 }
             })
         });
@@ -4135,7 +5326,9 @@ impl Planes {
             Arc::new(move |session| {
                 if let Some(strong) = weak.upgrade() {
                     let (chat, notices, ended) = match strong.contain_project_settings(session) {
-                        Ok(started) => (
+                        // A hibernated chat sleeps on (#8235): nothing for the window to redraw.
+                        Ok(None) => return,
+                        Ok(Some(started)) => (
                             crate::drawn(&strong, started).ok(),
                             strong.chats().start_notes(started),
                             None,
@@ -4219,6 +5412,17 @@ impl Planes {
                 None => Ok(()),
             })
         });
+        // Which held acts wait, and for which chat, is kept for a restart to tell their chats
+        // they were lost (#8265): written only once the reopen has told the last run's. Weak for
+        // the handoff's reason.
+        held.held_acts()
+            .keep_record_in(Arc::new(crate::heldlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
         // A chat's waiting Allow next time · once that ended, used up by its attempt or put out
         // without one (T1-34, Q278), is audited as the person's grant ending, and recorded, as a
         // removal is. Weak for the handoff's reason.
@@ -4263,6 +5467,16 @@ impl Planes {
             Arc::new(move |session, word| {
                 if let Some(strong) = weak.upgrade() {
                     strong.tasks().ledger().talk.outcome_word(session, word);
+                }
+            })
+        });
+        // How a held forge act of a chat ended (#7691) is told it on the same road. Weak for the
+        // handoff's reason.
+        held.held_acts().tell_endings_to({
+            let weak = Arc::downgrade(&held);
+            Arc::new(move |session, outcome| {
+                if let Some(strong) = weak.upgrade() {
+                    strong.chats().tell_outcome(session, outcome);
                 }
             })
         });
@@ -4329,6 +5543,8 @@ impl Planes {
             return id;
         }
         open.insert(id.clone(), Arc::clone(&held));
+        // A project opened: its chats go on their clocks at the gate's next read (SC-4g, #7636).
+        self.hibernate_gate.poke();
         id
     }
 
@@ -4373,46 +5589,38 @@ impl Planes {
         // asked answers at once, with every chat's tab to draw, and the programs start on a
         // thread of their own. Where no thread can be had, or a test asked for it, in turn.
         //
-        // **Nothing starts before the gate lets it** (#2004), on whichever thread starts them: a
-        // gate that refuses leaves each chat registered and unstarted, and its record as it was.
-        //
         // **And the window is told how it came out, once** (#5322): ready, with how many of its
         // chats came back, or failed, with why none was put back.
-        *lock_put_back(&held) = PutBack::Going;
+        *lock_put_back(&held) = PutBack::Going { wanted: 0 };
         let begun = held.begin_reopen(record, choice);
+        *lock_put_back(&held) = PutBack::Going {
+            wanted: u32::try_from(begun.wanted).unwrap_or(u32::MAX),
+        };
         self.put_back(&held, begun);
     }
 
-    /// Starts the chats `begun` registered once the gate lets it, behind the window where the
-    /// registry says so, and tells the window how that came out.
+    /// Starts the chats `begun` registered, behind the window where the registry says so, and
+    /// tells the window how that came out.
     fn put_back(&self, held: &Arc<Held>, begun: Reopening) {
-        let gate = self.gate.clone();
         let ready = Arc::clone(&self.ready);
         let put_back = move |held: &Held, begun: Reopening| {
-            let outcome = match gate.as_ref().map_or(Ok(()), |gate| gate()) {
-                Ok(()) => {
-                    let outcome = held.finish_reopen(begun, STARTING);
-                    *lock_put_back(held) = match &outcome {
-                        crate::projectready::ProjectOutcome::Ready { wanted, .. } => {
-                            PutBack::Done { wanted: *wanted }
-                        }
-                        crate::projectready::ProjectOutcome::Failed { .. } => PutBack::Unread,
-                    };
-                    outcome
+            let outcome = held.finish_reopen(begun, STARTING);
+            *lock_put_back(held) = match &outcome {
+                crate::projectready::ProjectOutcome::Ready { wanted, .. } => {
+                    PutBack::Done { wanted: *wanted }
                 }
-                Err(why) => {
-                    tracing::warn!(
-                        "purlis: plane {}: its chats are not put back: {why}",
-                        held.root().display()
-                    );
-                    *lock_put_back(held) = PutBack::Refused(Box::new(begun));
-                    crate::projectready::ProjectOutcome::Failed { error: why }
-                }
+                crate::projectready::ProjectOutcome::Failed { .. } => PutBack::Unread,
             };
+            if held.chats_are_back() {
+                held.who_is_open_is_known();
+            }
             ready(crate::projectready::ProjectReady {
                 plane: held.id.clone(),
                 outcome,
             });
+            // Read again where what the chats wrote as they came back dropped it (h19): served
+            // kept, at no cost, where it did not.
+            held.read_start_first_ahead();
         };
         if !self.restores_behind {
             put_back(held, begun);
@@ -4443,14 +5651,13 @@ impl Planes {
     /// project, its chats with it, whichever way it fell short. It is the one action behind the
     /// project's row and a waiting task's row in the sidebar.
     ///
-    /// - **Its chats are still starting**: nothing more. That put back says how it came out, and
-    ///   no chat starts twice.
-    /// - **The gate refused**: the chats it registered start, if it lets them now.
+    /// - **Its chats are still starting**: it joins that put back, which says how it came out,
+    ///   and answers how far it has got (#8409). No chat starts twice.
     /// - **Its record could not be read**: it is read again, through the trust gate an open goes
     ///   through: what it now says to run is asked about before it runs, and Retry after the
     ///   yes puts it back. The chats opened since stay, so no task is ended for not being in it.
     /// - **Its chats were all tried**: each one waiting to start is started again, the way Retry
-    ///   now starts one.
+    ///   now starts one, through the gate a launch's chats start through (#8409).
     ///
     /// Told on `project-ready` once it is over, as an opening is. **Call it off the window's
     /// thread**: it starts programs.
@@ -4459,27 +5666,42 @@ impl Planes {
         let nothing = || RetriedProject {
             ask: None,
             started: Vec::new(),
+            restoring: None,
         };
-        let was = std::mem::replace(&mut *lock_put_back(&held), PutBack::Going);
-        match was {
-            PutBack::Going => Ok(nothing()),
-            PutBack::Refused(begun) => {
-                self.put_back(&held, *begun);
-                Ok(nothing())
+        // Read and moved under one lock: a put back that ends meanwhile is never undone.
+        let was = {
+            let mut put_back = lock_put_back(&held);
+            if let PutBack::Going { wanted } = *put_back {
+                drop(put_back);
+                return Ok(RetriedProject {
+                    restoring: still_restoring(&held, wanted),
+                    ..nothing()
+                });
             }
+            let going = match *put_back {
+                PutBack::Done { wanted } => wanted,
+                _ => 0,
+            };
+            std::mem::replace(&mut *put_back, PutBack::Going { wanted: going })
+        };
+        match was {
+            PutBack::Going { .. } => Ok(nothing()),
             PutBack::Unread => {
                 let reading = machine::Contribution::read(held.root());
                 if let Some(asking) = self.asking(held.root(), reading.contributes) {
                     *lock_put_back(&held) = PutBack::Unread;
                     return Ok(RetriedProject {
                         ask: Some(asking),
-                        started: Vec::new(),
+                        ..nothing()
                     });
                 }
                 let mut begun = held.begin_reopen(reading.record, Choice::ReopenAll);
                 // It held chats of its own before this: none of those is gone for not being in
                 // the record, so a task among them is not ended (#1513).
                 begun.read = false;
+                *lock_put_back(&held) = PutBack::Going {
+                    wanted: u32::try_from(begun.wanted).unwrap_or(u32::MAX),
+                };
                 self.put_back(&held, begun);
                 Ok(nothing())
             }
@@ -4490,28 +5712,67 @@ impl Planes {
 
     /// Starts again each chat of `held` waiting to start, of the `wanted` its record held, tells
     /// the window each that did, and says how many are back now.
+    ///
+    /// **Through the gate a launch's chats start through** (#8409), a few at a time and with
+    /// every other project's, as the launch started them: never one after another beside it.
     fn retry_waiting(&self, held: &Held, wanted: u32) -> RetriedProject {
-        let mut started = Vec::new();
-        for waiting in held.chats().would_not_start() {
-            let id = waiting.id;
-            // Refused, it stays among the ones waiting, with the new reason (`Chats::retry`).
-            if let Ok(session) =
-                crate::restored::retrying(held, &id, || held.chats().retry(&id, STARTING))
-            {
+        let waiting: Mutex<std::collections::VecDeque<String>> = Mutex::new(
+            held.chats()
+                .would_not_start()
+                .into_iter()
+                .map(|one| one.id)
+                .collect(),
+        );
+        let started = Mutex::new(Vec::new());
+        let hand = || {
+            loop {
+                let next = waiting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pop_front();
+                let Some(id) = next else { break };
+                // Refused, it stays among the ones waiting, with the new reason (`Chats::retry`).
+                let Ok(session) = crate::restored::retrying(held, &id, || {
+                    held.chats()
+                        .through_the_gate(|| held.chats().retry(&id, STARTING))
+                }) else {
+                    continue;
+                };
                 crate::restoring::tell(crate::restoring::Moved {
                     root: held.root().to_path_buf(),
                     number: session,
                     session: Some(session),
                     left: 0,
                 });
-                started.push((id, session));
+                started
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((id, session));
             }
+        };
+        // As a launch's: twice the starts the gate lets through at once, so one that hangs
+        // holds up no other.
+        let count = waiting.lock().unwrap_or_else(PoisonError::into_inner).len();
+        let hands = count.min(crate::restoring::at_once() * 2);
+        if hands <= 1 {
+            hand();
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 0..hands {
+                    scope.spawn(hand);
+                }
+            });
         }
         // A task drawn under the chat that asked reads from the same list (#1497).
         held.rows_changed();
         *lock_put_back(held) = PutBack::Done { wanted };
+        held.who_is_open_is_known();
         self.tell_back(held, wanted);
-        RetriedProject { ask: None, started }
+        RetriedProject {
+            ask: None,
+            started: started.into_inner().unwrap_or_else(PoisonError::into_inner),
+            restoring: None,
+        }
     }
 
     /// **The count a project said has moved** (#5324): a chat that did not start was retried or
@@ -5231,6 +6492,8 @@ impl Planes {
         let mcp_failures: Arc<crate::mcpfailed::Failures> = Arc::default();
         // The chats whose program ends with their session host (#2007).
         let lost_with_the_host: Arc<crate::hostlost::Lost> = Arc::default();
+        // The chats the person hibernated (#7630).
+        let hibernated: Arc<crate::hibernation::Hibernated> = Arc::default();
         {
             let board = hooks.shared_board();
             chats.when_one_starts(Box::new({
@@ -5333,43 +6596,111 @@ impl Planes {
             let events_root = id.root().to_path_buf();
             // Who hears of a chat whose program ended with its session host (#2007).
             let lost = Arc::clone(&lost_with_the_host);
+            let hibernated = Arc::clone(&hibernated);
             let tell_lost = Arc::clone(&self.lost_with_the_host);
             chats
                 .sessions()
                 .when_one_ends(Arc::new(move |session, exit| {
                     // A curation prompt still waiting is for a chat that is gone: never typed.
                     typed.forget(session);
+                    // **A woken run whose program ended before it was heard from** (SC-4j,
+                    // #7639) never read what its pane held: that is handed back to the person.
+                    if let Some(back) = hibernated.ended_unheard(session)
+                        && let Some(held) = me.get().and_then(std::sync::Weak::upgrade)
+                    {
+                        held.tell_handed_back(back);
+                    }
                     // **Its runner went, after its program had ended with its host** (#4421):
                     // nothing ended now, so only this is new. No Resume now, and a task that
                     // waited to be resumed reports, whatever stopped it reporting as it ended.
-                    // Only the window says this: a host's word for it never gets here.
-                    if matches!(&exit, purlis_core::session::Exit::Signal(said)
-                        if said == crate::hostedsessions::ITS_RUNNER_WENT)
-                    {
+                    // Only the window says this: a host's word for it never gets here. A runner
+                    // purlis left behind on another engine is said so, and not as gone (#8473).
+                    let off_its_runner = match &exit {
+                        purlis_core::session::Exit::Signal(said)
+                            if said == crate::hostedsessions::ITS_RUNNER_WENT =>
+                        {
+                            Some(false)
+                        }
+                        purlis_core::session::Exit::Signal(said)
+                            if said == crate::hostedsessions::ITS_RUNNER_LEFT_BEHIND =>
+                        {
+                            Some(true)
+                        }
+                        _ => None,
+                    };
+                    if let Some(left_behind) = off_its_runner {
+                        // The home it was left in, as the host that marked it says (#8473).
+                        let left_behind_in = me
+                            .get()
+                            .and_then(std::sync::Weak::upgrade)
+                            .filter(|_| left_behind)
+                            .and_then(|held| held.chats.sessions().lost_left_behind(session));
                         if let Some(was) = lost.of(session) {
                             let now = crate::hostlost::LostRun {
                                 resumable: false,
-                                with_the_runner: true,
+                                with_the_runner: !left_behind,
+                                pool_forgotten: false,
+                                left_behind_in: left_behind_in.clone(),
                                 ..was
                             };
-                            lost.note(session, now);
+                            lost.note(session, now.clone());
                             tell_lost(crate::hostlost::LostChat {
                                 plane: plane.clone(),
                                 session,
                                 left_in: now.left_in,
                                 resumable: false,
-                                with_the_runner: true,
-                                // Said as the chat ending with its runner, with nothing to resume.
+                                with_the_runner: !left_behind,
+                                pool_forgotten: false,
+                                left_behind_in,
+                                // Said as the chat ending off its runner, with nothing to resume.
                                 ended: None,
                             });
                         }
                         if let Some(held) = me.get().and_then(std::sync::Weak::upgrade)
                             && !held.stopping().is_stopping(session)
                         {
-                            crate::handoff::its_runner_went(&held, session);
+                            if left_behind {
+                                crate::handoff::its_runner_left_behind(&held, session);
+                            } else {
+                                crate::handoff::its_runner_went(&held, session);
+                            }
                             crate::dispatched::moved(&held, session);
                         }
                         return;
+                    }
+                    // **Its program ended as a hibernation the person asked for** (#7630, ADR
+                    // 0076 as amended 2026-11-25): the host's own lowest act, so any other end
+                    // racing it (the kill switch, a quit, the person's stop, a close) wins and
+                    // is handled below. It is not an end of the chat: the board keeps what it
+                    // said, no run ends `failed | exited` and no task is told it failed. Its run
+                    // moves to `hibernated | operator`, and ends when it is woken or ended.
+                    if hibernated.ends_as_one(session) {
+                        let held = me.get().and_then(std::sync::Weak::upgrade);
+                        let by = the_host_s_stop(
+                            every_agent.is_stopped(),
+                            held.as_ref().is_some_and(|held| held.chats.ending()),
+                            held.as_ref()
+                                .is_some_and(|held| held.stopping().is_stopping(session)),
+                            held.as_ref()
+                                .is_some_and(|held| held.chats.recorded_chat(session).is_none()),
+                        );
+                        if by.is_none() {
+                            // Its run moves to `hibernated` for its cause, `operator` or
+                            // `idle` (SC-4g, #7636), where the window writes the log: the host
+                            // writes it where the host does.
+                            if let Some(log) = events.as_ref().and_then(hooks::Events::held) {
+                                let cause = match hibernated.latched_by(session) {
+                                    Some(crate::hibernation::By::Idle) => {
+                                        purlis_core::state::run::Cause::Idle
+                                    }
+                                    _ => purlis_core::state::run::Cause::Operator,
+                                };
+                                its_run_hibernates(log, &events_root, session, cause);
+                            }
+                            return;
+                        }
+                        // Another end won: the chat is not hibernated.
+                        hibernated.forget(session);
                     }
                     // **Its program ended with its session host** (#2007): what its run is left
                     // in is read from the board as it was, before its end moves it, and said on
@@ -5384,7 +6715,18 @@ impl Planes {
                     let with_the_runner = lost_with
                         .as_ref()
                         .is_some_and(|held| held.chats.sessions().lost_with_its_runner(session));
-                    let with_the_host = lost_with.is_some() && !with_the_runner;
+                    // Its runner was left behind on another engine (#8473): its conversation is
+                    // in that runner's home, which purlis never links to again, so it is not
+                    // resumed from here, and a task on it reports now, as one gone with its runner.
+                    let left_behind_in = lost_with
+                        .as_ref()
+                        .and_then(|held| held.chats.sessions().lost_left_behind(session));
+                    let left_behind = left_behind_in.is_some();
+                    // Its pool was forgotten here (#7187): ended, with nothing to resume from here.
+                    let pool_forgotten = lost_with.as_ref().is_some_and(|held| {
+                        held.chats.sessions().lost_with_its_pool_forgotten(session)
+                    });
+                    let with_the_host = lost_with.is_some() && !with_the_runner && !left_behind;
                     if let Some(held) = lost_with {
                         let resumes_by_id = held
                             .chats
@@ -5402,13 +6744,31 @@ impl Planes {
                         if let Some(left_in) =
                             crate::hostlost::after_the_host(state, asking, resumes_by_id, resumable)
                         {
-                            let resumable = resumable && !with_the_runner;
+                            let resumable =
+                                resumable && !with_the_runner && !pool_forgotten && !left_behind;
+                            // **Hibernated by its host's end, and marked so** (SC-4e, #7634;
+                            // #2278): not failed, and a restart keeps it hibernated, with its
+                            // Resume and no kept screen. Not a chat on a pool, a task owing its
+                            // report or a chat with a task open: those reopen as they did.
+                            if left_in == crate::hostlost::LeftIn::Hibernated
+                                && resumable
+                                && held.chats.takes_a_host_crash_mark(session)
+                            {
+                                held.chats.mark_hibernated(
+                                    session,
+                                    Some(crate::hibernation::mark_of(
+                                        crate::hibernation::By::HostCrash,
+                                    )),
+                                );
+                            }
                             lost.note(
                                 session,
                                 crate::hostlost::LostRun {
                                     left_in,
                                     resumable,
                                     with_the_runner,
+                                    pool_forgotten,
+                                    left_behind_in: left_behind_in.clone(),
                                 },
                             );
                             tell_lost(crate::hostlost::LostChat {
@@ -5417,6 +6777,8 @@ impl Planes {
                                 left_in,
                                 resumable,
                                 with_the_runner,
+                                pool_forgotten,
+                                left_behind_in,
                                 ended: crate::hostlost::ended_with_it(&held.chats, session),
                             });
                         }
@@ -5499,7 +6861,9 @@ impl Planes {
                     // then owed. A chat the person is stopping is told of by its stop, below
                     // (#1448), and is not also said to have failed by itself.
                     if let Some(held) = me.get().and_then(std::sync::Weak::upgrade)
-                        && (with_the_runner || (!held.chats.ending() && !every_agent.is_stopped()))
+                        && (with_the_runner
+                            || left_behind
+                            || (!held.chats.ending() && !every_agent.is_stopped()))
                         && !held.stopping().is_stopping(session)
                         && !with_the_host
                     {
@@ -5526,6 +6890,8 @@ impl Planes {
                         // A chat being stopped whose program ended on its own has ended: the
                         // chat that asked is told, and its tab goes (#1448).
                         crate::stopping::exited(&held, session);
+                        // One hot chat fewer (SC-4g, #7636).
+                        held.poke_the_gate();
                     }
                 }));
         }
@@ -5640,6 +7006,53 @@ impl Planes {
         // restart, as a task's open question is (#5079).
         let secret_asks = Arc::new(purlis_core::secrets::ask::Asks::kept(&root));
         chats.ask_secrets_in(Arc::clone(&secret_asks));
+        // Its prerequisites, each change told whole to every window (ADR 0130 §2), evaluated
+        // first by their watch, off this thread: the project's open.
+        let prerequisites = Arc::new(purlis_core::prerequisites::Kept::new({
+            let (told, plane) = (Arc::clone(&self.prerequisites_told), id.clone());
+            Arc::new(move |list: &purlis_core::prerequisites::List| {
+                told(crate::prerequisites::Prerequisites::of(plane.clone(), list));
+            })
+        }));
+        let prerequisites_watch = {
+            let (kept, at) = (Arc::clone(&prerequisites), root.clone());
+            let evaluate = Arc::new(move || {
+                kept.evaluate(&at);
+            });
+            crate::prerequisites::Watch::start(
+                &root,
+                {
+                    let evaluate = Arc::clone(&evaluate);
+                    move || evaluate()
+                },
+                {
+                    let kept = Arc::clone(&prerequisites);
+                    move |lapsed| kept.lapsed(lapsed)
+                },
+            )
+            .map_err(|why| {
+                tracing::warn!(
+                    "purlis: what {} needs from you is not watched ({why}); it is read on its \
+                     open, at each ask and after every answer",
+                    root.display()
+                );
+                // Nothing hears a change, so each read evaluates it again; and it is still
+                // evaluated on its open, off this thread.
+                prerequisites.lapsed(true);
+                let _ = std::thread::Builder::new()
+                    .name("purlis-prerequisites-open".into())
+                    .spawn(move || evaluate());
+            })
+            .ok()
+        };
+        // Its count goes on from its last hold's (R-304).
+        let repos_generation = Arc::clone(
+            self.repos_generations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id.clone())
+                .or_default(),
+        );
         Held {
             id,
             root,
@@ -5647,12 +7060,19 @@ impl Planes {
             hooks,
             tell: Arc::clone(&tell),
             chats,
+            bursts: ReadBursts::default(),
             records,
             recorded,
             watch: Mutex::new(watch),
             model,
             start_answers,
             autosave: Mutex::new(Some(autosave)),
+            sweeper: Mutex::new(None),
+            repos_events: Mutex::new(None),
+            folders_told: Mutex::new(None),
+            repos_generation,
+            #[cfg(test)]
+            read_again: std::sync::atomic::AtomicUsize::new(0),
             started_on,
             typed,
             closing,
@@ -5661,8 +7081,11 @@ impl Planes {
             smart: Arc::clone(&self.smart),
             lanes,
             stopping: crate::stopping::Stopping::default(),
+            starts: purlis_core::dispatchstart::Starts::default(),
             stops: Arc::clone(&self.stops),
             changes: Arc::clone(&self.changes),
+            forges: Arc::clone(&self.forges),
+            tidies: Arc::clone(&self.tidies),
             activity: Arc::clone(&self.activity),
             quiet: Arc::clone(&self.quiet),
             question_updates: Arc::clone(&self.question_updates),
@@ -5692,6 +7115,12 @@ impl Planes {
             moves,
             mcp_failures,
             lost_with_the_host,
+            hibernated,
+            lines_typed: crate::hibernation::LinesTyped::default(),
+            hibernation_told: Arc::clone(&self.hibernation_told),
+            looked: crate::autohibernate::LookedAt::default(),
+            rests_for: purlis_core::hibernateafter::Kept::default(),
+            gate: Arc::clone(&self.hibernate_gate),
             dispatch_grants: crate::dispatchgrants::Store::default(),
             held_dispatches: crate::handoff::HeldDispatches::default(),
             at_limits: crate::atlimit::AtLimits::default(),
@@ -5701,6 +7130,8 @@ impl Planes {
             touched_files: crate::taskchanges::Touched::default(),
             talk_sweep,
             kept_sites: crate::network::KeptSites::default(),
+            prerequisites,
+            _prerequisites_watch: prerequisites_watch,
             me,
             noticed,
             pauses: crate::pausing::Pauses::default(),
@@ -5790,6 +7221,23 @@ impl Planes {
     }
 
     /// Every project this registry holds, the registry's lock let go of.
+    /// The device's gate of automatic hibernation (SC-4g, #7636).
+    pub fn gate(&self) -> &Arc<crate::autohibernate::Gate> {
+        &self.hibernate_gate
+    }
+
+    /// A gate reading `clock` and a hot target of `target`, in place of the app's: a test's,
+    /// set before a project is opened, and started on a thread of its own only where the test
+    /// starts it.
+    #[cfg(test)]
+    pub fn gating_on(mut self, clock: Arc<dyn crate::autohibernate::Clock>, target: u32) -> Self {
+        let gate = crate::autohibernate::Gate::on(clock);
+        gate.reads_projects(Arc::downgrade(&self.open));
+        gate.reads_its_target(Arc::new(move || Some(target)));
+        self.hibernate_gate = Arc::new(gate);
+        self
+    }
+
     pub fn every_held(&self) -> Vec<Arc<Held>> {
         self.map().values().map(Arc::clone).collect()
     }
@@ -5903,6 +7351,11 @@ impl Planes {
         // Every plane's saving stops at once, against one short deadline, so a save at quit
         // never overlaps the session host's; a host that does not answer is ended first
         // (#2002).
+        // Every plane's sweeper is told to stop at once, so each one's run ends beside the
+        // others' and no plane's let-go below waits out another's.
+        for held in &all {
+            held.stop_sweeper();
+        }
         let roots: Vec<_> = all.iter().map(|held| held.root.clone()).collect();
         crate::autosave::stop_every_saver_by(
             all.iter().filter_map(|held| held.take_saver()).collect(),
@@ -5966,8 +7419,27 @@ impl Planes {
         }
     }
 
+    #[track_caller]
     fn map(&self) -> MutexGuard<'_, HashMap<PlaneId, Arc<Held>>> {
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::mainwatch::lock(&self.open)
+    }
+}
+
+/// **Who asks for a chat's hibernation** (SC-4g, #7636): the person, having been asked about
+/// the pieces of its own work `named` where they were, or the app's gate, while `over` says
+/// the device is over its hot target.
+#[derive(Clone, Copy)]
+enum Asked<'a> {
+    Operator(Option<&'a [String]>),
+    Idle(&'a dyn Fn() -> bool),
+}
+
+impl Asked<'_> {
+    fn by(self) -> crate::hibernation::By {
+        match self {
+            Self::Operator(_) => crate::hibernation::By::Operator,
+            Self::Idle(_) => crate::hibernation::By::Idle,
+        }
     }
 }
 
@@ -6725,7 +8197,52 @@ fn the_host_s_stop(
 
 /// What a chat's end leaves in the event log, read and written as both binaries' session hosts
 /// do (#2494).
-pub(crate) use purlis_core::hookchannel::{how_its_run_ended, its_run_ends};
+pub(crate) use purlis_core::hookchannel::{how_its_run_ended, its_run_ends, its_run_hibernates};
+
+/// **A hibernate act holding its chat's latch** (SC-4d, #7633): until it has settled, whatever
+/// ends it, an early return or a panic, backs out of it.
+struct Latched<'a> {
+    held: &'a Held,
+    session: u32,
+    /// The chat's id, under which the act kept its screen.
+    id: Option<&'a str>,
+    /// The host answered and the chat is hibernated: nothing to back out of.
+    settled: bool,
+}
+
+impl Latched<'_> {
+    /// **Backs out of the act**, once: its latch or its intent goes. True where its program's
+    /// end was already heard as the hibernation, which it then is, screen and all; otherwise the
+    /// chat is not hibernated, and the screen the act kept goes (nothing would remove it).
+    fn back_out(&mut self) -> bool {
+        if self.settled {
+            return true;
+        }
+        self.settled = true;
+        if self.held.hibernated.failed(self.session) {
+            return true;
+        }
+        // Hot after all: its mark goes, on disk now as it came, so a crash from here does not
+        // bring it back hibernated (SC-4e).
+        self.held.chats.mark_hibernated(self.session, None);
+        self.held.recorded.flush();
+        if let Some(id) = self.id {
+            purlis_core::hibernatedscreens::forget(self.held.root(), id);
+        }
+        false
+    }
+}
+
+impl Drop for Latched<'_> {
+    fn drop(&mut self) {
+        self.back_out();
+    }
+}
+
+/// Why a hibernation did not take when purlis began to quit as it acted (SC-4d, #7633): the
+/// quit ends the chat as it ends every chat.
+pub(crate) const QUIT_AS_IT_HIBERNATED: &str =
+    "Not hibernated: purlis is quitting, and keeps this chat as it keeps the rest.";
 
 #[path = "planes/tab_windows.rs"]
 mod tab_windows;
@@ -6733,6 +8250,13 @@ pub use tab_windows::TabWindow;
 
 /// A line typed into a chat's pane past this is said in the log, with where the time went.
 const TYPING_IS_SLOW_PAST: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// **Whether `bytes` typed into a chat submit a line**, which begins a turn of it (#7677): every
+/// line purlis types ends with Enter, a carriage return (`vaultroute::sent_as`, a smart close's
+/// prompt, a stop's line), and a key such as an interrupt does not.
+fn submits_a_line(bytes: &[u8]) -> bool {
+    bytes.ends_with(b"\r")
+}
 
 /// **A slow line typed into chat `session`'s pane, said with where the time went** (#5772):
 /// waiting for the chat's input lane, or for the session host to take the bytes. `host` is how

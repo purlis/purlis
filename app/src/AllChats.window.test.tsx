@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { AllChats, type FleetDoes } from "./AllChats";
@@ -130,6 +130,20 @@ describe("several chats at once (#6013)", () => {
 
     expect(does.stop).toHaveBeenCalledWith([expect.objectContaining({ session: 1 })]);
     await waitFor(() => expect(screen.queryByRole("group", { name: "Chosen chats" })).toBeNull());
+  });
+
+  it("goes to a chat by Enter on its row while other chats are chosen, and keeps them chosen (D13.4)", async () => {
+    const { does } = draw();
+    await userEvent.click(within(row("chat 1")).getByRole("checkbox"));
+    await userEvent.click(within(row("chat 2")).getByRole("checkbox"));
+    const chosen = screen.getByRole("group", { name: "Chosen chats" });
+    await waitFor(() => expect(chosen).toHaveTextContent("2 chats chosen"));
+    act(() => row("chat 4").focus());
+    await waitFor(() => expect(row("chat 4")).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+    expect(does.go).toHaveBeenCalledTimes(1);
+    expect(does.go).toHaveBeenCalledWith(expect.objectContaining({ session: 4 }));
+    expect(chosen).toHaveTextContent("2 chats chosen");
   });
 
   it("snoozes the chosen chats that ask something, until each asks again", async () => {

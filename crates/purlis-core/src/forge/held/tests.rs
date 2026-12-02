@@ -37,6 +37,20 @@ impl Transport for Fake {
         ));
         let (status, body) =
             (self.answer)(method, &path, call).unwrap_or((404, json!({"message": "Not Found"})));
+        // Status 0 stands for a call the forge never answered in time.
+        if status == 0 {
+            return Err(NoAnswer::Timeout(
+                "the forge did not answer in time".to_owned(),
+            ));
+        }
+        // Status 1 stands for a call that got no HTTP answer at all, failing the way the
+        // production transport fails (`Http::send`): a timeout, a reset, a DNS or TLS error,
+        // all as `NoAnswer::Missing` with the transport's words.
+        if status == 1 {
+            return Err(NoAnswer::Missing(format!(
+                "{method} https://api.github.com failed: io: Connection reset by peer (os error 54)"
+            )));
+        }
         let ok = status < 400;
         Ok(Reply {
             code: i32::from(!ok),
@@ -115,6 +129,15 @@ fn build(
     answer: impl Fn(&str, &str, &Call) -> Option<(u16, Value)> + Send + Sync + 'static,
     files: Vec<TipChange>,
 ) -> (Box<dyn HeldForge>, Seen, Arc<Mutex<Vec<String>>>) {
+    build_reading(kind, answer, Arc::new(Files(files)))
+}
+
+/// [`build`], with the push's files read from `files`.
+fn build_reading(
+    kind: Kind,
+    answer: impl Fn(&str, &str, &Call) -> Option<(u16, Value)> + Send + Sync + 'static,
+    files: Arc<dyn TipFiles>,
+) -> (Box<dyn HeldForge>, Seen, Arc<Mutex<Vec<String>>>) {
     let answer: Arc<Handler> = Arc::new(answer);
     let seen: Seen = Arc::default();
     let used = Arc::new(Mutex::new(Vec::new()));
@@ -136,7 +159,7 @@ fn build(
     let held = held_forge(
         forge,
         Arc::new(person),
-        Arc::new(Files(files)),
+        files,
         Arc::new(Second {
             answer,
             seen: seen.clone(),
@@ -325,7 +348,9 @@ fn github_push_forge(branch_exists: bool) -> (Box<dyn HeldForge>, Seen, Arc<Mute
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", p) if branch_exists && p == "repos/acme/app/git/refs/heads/ci" => {
                 Some((200, json!({})))
             }
@@ -426,7 +451,9 @@ fn github_refuses_a_branch_that_moved_and_says_the_forges_words() {
             ("GET", p) if p.contains("git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", _) => Some((422, json!({"message": "Update is not a fast forward"}))),
             _ => None,
         },
@@ -442,8 +469,57 @@ fn github_refuses_a_branch_that_moved_and_says_the_forges_words() {
             false,
             Some(&secret),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(said.contains("not a fast forward"), "{said}");
+}
+
+#[test]
+fn github_says_the_second_sign_in_is_refused_when_the_forge_answers_401_to_it() {
+    // A dead token: GitHub answers 401 to the very first read the push makes.
+    let (forge, seen, _) = build(
+        Kind::GitHub,
+        |_, _, _| Some((401, json!({"message": "Bad credentials"}))),
+        workflow_file(),
+    );
+    let secret = Secret::new("dead".to_owned());
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            Some(&secret),
+        )
+        .unwrap_err();
+    let PushError::SecondSignInRefused(words) = said else {
+        panic!("a 401 on the second token must be said as refused, got {said:?}");
+    };
+    assert!(words.contains("Bad credentials"), "{words}");
+    // Nothing past the first refused read was sent.
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn github_does_not_call_a_refusal_that_is_not_a_401_a_dead_second_sign_in() {
+    let (forge, ..) = build(
+        Kind::GitHub,
+        |_, _, _| Some((403, json!({"message": "Resource not accessible"}))),
+        workflow_file(),
+    );
+    let secret = Secret::new("alive".to_owned());
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            Some(&secret),
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Failed(_)), "{said:?}");
 }
 
 #[test]
@@ -458,7 +534,8 @@ fn github_pushes_nothing_without_the_second_credential() {
             false,
             None,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(said.contains("second sign-in"), "{said}");
     assert!(seen.lock().unwrap().is_empty());
 }
@@ -571,7 +648,7 @@ fn gitlab_push_forge(parent_of_commit: char) -> (Box<dyn HeldForge>, Seen) {
             }
             ("POST", "projects/acme%2Fapp/repository/commits") => Some((
                 201,
-                json!({"id": "new", "parent_ids": [sha(parent_of_commit).as_str()]}),
+                json!({"id": sha('e').as_str(), "parent_ids": [sha(parent_of_commit).as_str()]}),
             )),
             _ => None,
         },
@@ -640,7 +717,8 @@ fn gitlab_pushes_nothing_when_the_branch_is_no_longer_at_the_base() {
             false,
             None,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(said.contains("no longer at"), "{said}");
     assert!(seen.lock().unwrap().iter().all(|(_, m, ..)| m == "GET"));
 }
@@ -657,8 +735,48 @@ fn gitlab_says_so_when_the_branch_moved_between_the_read_and_the_commit() {
             false,
             None,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(said.contains("moved while the push was made"), "{said}");
+}
+
+#[test]
+fn a_gitlab_commit_made_with_an_id_that_does_not_parse_has_failed_and_was_sent() {
+    let (forge, seen, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((
+                201,
+                json!({"id": "not a commit", "parent_ids": [sha('1').as_str()]}),
+            )),
+            _ => None,
+        },
+        vec![TipChange {
+            path: ".gitlab-ci.yml".into(),
+            content: Some("a: 1\n".into()),
+            executable: false,
+            added: true,
+        }],
+    );
+    let why = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    // The forge made the commit: that is never purlis's own refusal to send.
+    assert!(matches!(why, PushError::Failed(_)), "{why:?}");
+    assert!(
+        seen.lock().unwrap().iter().any(|(_, m, ..)| m == "POST"),
+        "the commit was sent"
+    );
 }
 
 #[test]
@@ -727,7 +845,9 @@ fn github_parents_a_new_branch_on_the_shown_base_though_the_default_branch_moved
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("POST", "repos/acme/app/git/refs") => Some((201, json!({}))),
             _ => None,
         },
@@ -776,7 +896,8 @@ fn github_refuses_a_branch_rewound_to_an_ancestor_of_the_base() {
             false,
             Some(&secret),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(said.contains("no longer at"), "{said}");
     assert!(seen.lock().unwrap().iter().all(|(_, m, ..)| m == "GET"));
 }
@@ -790,9 +911,10 @@ fn gitlab_starts_a_new_branch_at_the_shown_base_though_the_default_branch_moved(
             ("GET", "projects/acme%2Fapp/repository/branches/main") => {
                 Some((200, json!({"commit": {"id": sha('5').as_str()}})))
             }
-            ("POST", "projects/acme%2Fapp/repository/commits") => {
-                Some((201, json!({"id": "new", "parent_ids": [sha('1').as_str()]})))
-            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((
+                201,
+                json!({"id": sha('e').as_str(), "parent_ids": [sha('1').as_str()]}),
+            )),
             _ => None,
         },
         vec![TipChange {
@@ -840,4 +962,413 @@ fn github_forks_nothing_when_the_repo_is_not_the_one_the_ask_showed() {
     );
     assert!(forge.make_fork(&repo("acme/app"), "4242").is_err());
     assert!(seen.lock().unwrap().iter().all(|(_, m, ..)| m == "GET"));
+}
+
+// A tip behind its base (#7690) -----------------------------------------------------------
+
+/// A repository whose `main` gained a release (CODEOWNERS deleted, a deploy file added) after
+/// `work` was cut from it to change both CI files, read through a quarantine as a push is.
+struct Behind {
+    dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+}
+
+/// The forge, as the repository on this machine: every branch of it is fetched.
+struct Local<'a>(&'a std::path::Path);
+
+impl crate::heldact::BaseObjects for Local<'_> {
+    fn fetch(&self, into: &std::path::Path, _: &HeadSha) -> Result<(), String> {
+        let forge = self.0.to_string_lossy();
+        let argv = [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            &forge,
+            "+refs/heads/*:refs/forge/*",
+        ];
+        let run = crate::testgit::run(into, &argv);
+        if run.ok() { Ok(()) } else { Err(run.err) }
+    }
+}
+
+impl Behind {
+    fn new() -> Behind {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap().join("forge");
+        std::fs::create_dir_all(&root).unwrap();
+        let s = Behind { dir, root };
+        s.git(&["init", "-q", "-b", "main", "."]);
+        s.write(".github/workflows/ci.yml", "on: push\n");
+        s.write(".gitlab-ci.yml", "stages: [build]\n");
+        s.write("CODEOWNERS", "* @owners\n");
+        s.commit("one");
+        s.git(&["checkout", "-q", "-b", "work"]);
+        s.write(".github/workflows/ci.yml", "on: [push]\n");
+        s.write(".gitlab-ci.yml", "stages: [build, test]\n");
+        s.commit("the chat's change");
+        s.git(&["checkout", "-q", "main"]);
+        std::fs::remove_file(s.root.join("CODEOWNERS")).unwrap();
+        s.write("deploy/other-app.txt", "replicas: 3\n");
+        s.commit("release");
+        s
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let mut argv = vec!["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        argv.extend_from_slice(args);
+        let run = crate::testgit::run(&self.root, &argv);
+        assert!(run.ok(), "git {args:?}: {}", run.err);
+        run.out.trim().to_owned()
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let at = self.root.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+
+    fn commit(&self, message: &str) {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", message]);
+    }
+
+    fn sha(&self, rev: &str) -> HeadSha {
+        HeadSha::try_from(self.git(&["rev-parse", rev])).unwrap()
+    }
+
+    /// A quarantine holding the forge's commits, the one store a push's files are read from.
+    fn quarantine(&self) -> crate::heldact::Quarantine {
+        let parent = self.dir.path().join("quarantines");
+        crate::heldact::Quarantine::open(&parent, &self.sha("main"), &Local(&self.root)).unwrap()
+    }
+}
+
+/// A forge that answers every call of a push to a branch `work` it does not have yet, its commit
+/// parented on `base`.
+fn answers_every_push(
+    base: &HeadSha,
+) -> impl Fn(&str, &str, &Call) -> Option<(u16, Value)> + Send + Sync + 'static {
+    let base = base.as_str().to_owned();
+    move |method, path, _| match (method, path) {
+        ("GET", p) if p.contains("/git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
+        ("POST", p) if p.ends_with("git/blobs") => Some((201, json!({"sha": "b1"}))),
+        ("POST", p) if p.ends_with("git/trees") => Some((201, json!({"sha": "t1"}))),
+        ("POST", p) if p.ends_with("git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
+        ("POST", p) if p.ends_with("git/refs") => Some((201, json!({}))),
+        ("POST", p) if p.ends_with("repository/commits") => Some((
+            201,
+            json!({"id": sha('e').as_str(), "parent_ids": [base.as_str()]}),
+        )),
+        _ => None,
+    }
+}
+
+/// Every call that was not a read.
+fn writes(seen: &Seen) -> Vec<(String, String, String)> {
+    calls(seen)
+        .into_iter()
+        .filter(|(_, method, _)| method != "GET")
+        .collect()
+}
+
+#[test]
+fn neither_adapter_sends_anything_for_a_tip_that_does_not_contain_the_base() {
+    let s = Behind::new();
+    let (main, tip) = (s.sha("main"), s.sha("work"));
+    for kind in [Kind::GitHub, Kind::GitLab] {
+        let quarantine = s.quarantine();
+        let files = Arc::new(quarantine.trees());
+        let (forge, seen, _) = build_reading(kind, answers_every_push(&main), files);
+        let secret = Secret::new("wf".to_owned());
+        let said = forge
+            .push_tip(
+                &repo("acme/app"),
+                &Base::try_from("work").unwrap(),
+                &tip,
+                &main,
+                true,
+                Some(&secret),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("the branch is behind"), "{kind:?}: {said}");
+        assert!(
+            said.contains("purlis worktree update --merge"),
+            "{kind:?}: {said}"
+        );
+        assert_eq!(writes(&seen), [], "{kind:?}");
+    }
+}
+
+#[test]
+fn both_adapters_send_only_the_branchs_own_files_once_it_contains_the_base() {
+    let s = Behind::new();
+    s.git(&["checkout", "-q", "work"]);
+    s.git(&["merge", "-q", "--no-edit", "main"]);
+    let (main, tip) = (s.sha("main"), s.sha("work"));
+    for kind in [Kind::GitHub, Kind::GitLab] {
+        let quarantine = s.quarantine();
+        let files = Arc::new(quarantine.trees());
+        let (forge, seen, _) = build_reading(kind, answers_every_push(&main), files);
+        let secret = Secret::new("wf".to_owned());
+        forge
+            .push_tip(
+                &repo("acme/app"),
+                &Base::try_from("work").unwrap(),
+                &tip,
+                &main,
+                true,
+                Some(&secret),
+            )
+            .unwrap();
+        let log = seen.lock().unwrap();
+        let (paths, parent) = match kind {
+            Kind::GitHub => {
+                let tree = log
+                    .iter()
+                    .find(|(_, _, p, _)| p.ends_with("git/trees"))
+                    .unwrap();
+                let commit = log
+                    .iter()
+                    .find(|(_, m, p, _)| m == "POST" && p.ends_with("git/commits"))
+                    .unwrap();
+                (all(&tree.3, "tree[][path]"), all(&commit.3, "parents[]"))
+            }
+            Kind::GitLab => {
+                let commit = log
+                    .iter()
+                    .find(|(_, _, p, _)| p.ends_with("repository/commits"))
+                    .unwrap();
+                (
+                    all(&commit.3, "actions[][file_path]"),
+                    all(&commit.3, "start_sha"),
+                )
+            }
+        };
+        // The chat changed both CI files; main's CODEOWNERS and deploy file are not in the commit.
+        assert_eq!(
+            paths,
+            [".github/workflows/ci.yml", ".gitlab-ci.yml"],
+            "{kind:?}"
+        );
+        assert_eq!(parent, [main.as_str()], "{kind:?}");
+    }
+}
+
+// A push that fails says whether pressing again may work (#7691) --------------------------
+
+/// GitHub's push forge, with the call of `method` to `path` answered `status` instead: `0` for
+/// one never answered in time, `1` for one that got no HTTP answer at all, as `Http` fails.
+fn github_push_failing_at(
+    method: &'static str,
+    path: &'static str,
+    status: u16,
+) -> Box<dyn HeldForge> {
+    let (forge, ..) = build(
+        Kind::GitHub,
+        move |m, p, c| {
+            if m == method && p == path {
+                return Some((status, json!({"message": "Server Error"})));
+            }
+            github_push_answers(m, p, c)
+        },
+        workflow_file(),
+    );
+    forge
+}
+
+fn github_push_answers(method: &str, path: &str, _: &Call) -> Option<(u16, Value)> {
+    match (method, path) {
+        ("GET", "repos/acme/app/git/ref/heads/ci") => Some((
+            200,
+            json!({"object": {"type": "commit", "sha": sha('1').as_str()}}),
+        )),
+        ("GET", p) if p == format!("repos/acme/app/git/commits/{}", sha('1').as_str()) => {
+            Some((200, json!({"tree": {"sha": "t0"}})))
+        }
+        ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
+        ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
+        ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
+        ("PATCH", "repos/acme/app/git/refs/heads/ci") => Some((200, json!({}))),
+        _ => None,
+    }
+}
+
+fn push_to_ci(forge: &dyn HeldForge) -> PushError {
+    let secret = Secret::new("wf".to_owned());
+    forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            Some(&secret),
+        )
+        .unwrap_err()
+}
+
+#[test]
+fn a_github_push_the_forge_answers_with_a_server_error_before_the_branch_moves_may_be_pressed_again()
+ {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/trees",
+        502,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_the_forge_rate_limits_may_be_pressed_again() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/blobs",
+        429,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_that_times_out_before_the_branch_moves_may_be_pressed_again() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        0,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_that_times_out_moving_the_branch_cannot_say_whether_it_was_pushed() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        0,
+    ));
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_connection_fails_before_the_branch_moves_may_be_pressed_again() {
+    // The production transport says a timeout or a reset as `Missing`, not `Timeout` (#8254).
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        1,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_connection_fails_moving_the_branch_cannot_say_whether_it_was_pushed() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        1,
+    ));
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_branch_update_the_forge_refuses_has_failed() {
+    // A push rule or a protected branch: a definite answer, which pressing again cannot change.
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        422,
+    ));
+    assert!(matches!(said, PushError::Failed(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_commit_times_out_cannot_say_whether_it_was_pushed() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((0, json!({}))),
+            _ => None,
+        },
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_commit_connection_fails_cannot_say_whether_it_was_pushed() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((1, json!({}))),
+            _ => None,
+        },
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_branch_read_connection_fails_may_be_pressed_again() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |_, _, _| Some((1, json!({}))),
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_branch_read_fails_with_a_server_error_may_be_pressed_again() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |_, _, _| Some((503, json!({"message": "Service Unavailable"}))),
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
 }

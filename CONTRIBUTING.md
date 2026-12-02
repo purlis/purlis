@@ -81,6 +81,9 @@ npm ci
 npm run typecheck && npm run lint && npm run format:check && npm test
 ```
 
+On macOS, a local build is signed with one stable identity so the Keychain does not ask for
+your password after every rebuild: [Local macOS signing](docs/development.md#local-macos-signing-no-keychain-prompts).
+
 A change to recorded behaviour or the command line also runs
 `cargo test -p purlis-cli --test recorded_behaviour`. The website and docs are checked with
 `cd site && npm ci && npm test && npm run build`.
@@ -253,10 +256,10 @@ We value maintainable solutions over unnecessary complexity. Please aim for:
 A Tauri command declared as a plain `fn` runs on the app's main thread, the one that draws the
 window: while it works, nothing is drawn. So a command that touches a file, runs a process
 (`git` included) or waits on a lock another purlis may hold is `async` and does its work in
-`crate::off_the_window` (`app/src-tauri/src/off_the_main_thread.rs`). A synchronous command is
-allowed only for what the app holds in memory, or where the window relies on the order its
-asks land in (a terminal's input, a tab moved); each is listed with its reason, and a test fails
-on a new one that is not. A command made `async` answers when it is done: where the window both
+`crate::answer("<command>", …)`, under its own name (`app/src-tauri/src/off_the_main_thread.rs`).
+A synchronous command is allowed only for what the app holds in memory, or where the window
+relies on the order its asks land in (a terminal's input, a tab moved); each is listed with its
+reason, and a test fails on a new one that is not. A command made `async` answers when it is done: where the window both
 reads and changes the same thing, put the commands in one lane of `app/src/commandOrder.ts`. A
 new call that writes a file a lane reads fails a test until `app/src/writeSites.json` names it,
 with the commands that reach it, which then go in that file's lane or out of it with a reason.

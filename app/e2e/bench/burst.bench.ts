@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { nextLoad, scrollingLines, synchronizedFrame } from "../load.js";
+import { roomForTwoPanes } from "../paneRoom.js";
 import {
   CORPUS_BYTES,
   closeEverything,
@@ -72,6 +73,11 @@ describe("bursts and switches", () => {
     });
   }
 
+  // L3's "other panes responsive": a pane on screen beside the burst, typed into while it lands.
+  // The typing pane is opened in a tab of its own and moved beside the bursting one (placement
+  // mode, #4764), as the pane switch below has it: this plane declares no harness, so Split
+  // right asks for one and opens no pane (#8367). What is measured is the pane beside, not how
+  // it got there.
   it("13 MB in one pane: typing in the pane beside it, and the longest frame", async () => {
     nextLoad(
       ["--corpus", corpus, "--loops", "99", "--wait-for-input"].concat([
@@ -80,13 +86,12 @@ describe("bursts and switches", () => {
         "--interactive",
       ]),
     );
-    const { session: bursting } = await openTab();
+    const { session: bursting, tab } = await openTab();
     nextLoad(["--synthetic", "4096", "--sentinel", "BESIDE-READY", "--interactive"]);
-    const { session: typing } = await job<{ session: number }>({
-      kind: "split",
-      direction: "Split right",
-      sentinel: "BESIDE-READY",
-    });
+    const { session: typing } = await openTab();
+    // Two panes side by side need the room a split does, or the drop beside is refused.
+    await roomForTwoPanes();
+    await job({ kind: "move beside", session: typing, tab });
     await frame(bursting);
     await sleep(500);
 
@@ -209,7 +214,52 @@ describe("bursts and switches", () => {
     };
   });
 
-  it("split: pressed until the new pane has painted", async () => {
+  // L2's other half (#8012): the keyboard moved between two panes of one tab, both on screen,
+  // one light and one with its whole history, as the tab switch above has them. The pane with
+  // the history is opened first, in a tab of its own, and given it; the light one is opened in
+  // a tab of its own too and moved beside it (placement mode, #4764), so each switch is to one
+  // from the other. Not split: this plane declares no harness, so Split right asks for one and
+  // opens no pane (run 46358494406).
+  it("pane switch: to a light pane, and to one with its whole history, in one tab", async () => {
+    const history = scrollingLines(6000);
+    nextLoad(
+      ["--corpus", history.path, "--wait-for-input", "--sentinel", "HEAVY-PANE"].concat([
+        "--interactive",
+      ]),
+    );
+    const heavy = await openTab();
+    await frame(heavy.session);
+    await sleep(500);
+    await job({ kind: "painted", sentinel: "HEAVY-PANE", bytes: history.bytes, type: "\r" });
+
+    nextLoad(["--synthetic", "4096", "--sentinel", "LIGHT-PANE", "--interactive"]);
+    const light = await openTab();
+    // Two panes side by side need the room a split does, or the drop beside is refused.
+    await roomForTwoPanes();
+    await job({ kind: "move beside", session: light.session, tab: heavy.tab });
+
+    const toLight: number[] = [];
+    const toHeavy: number[] = [];
+    for (let n = 0; n < 10; n++) {
+      const h = await job<{ ms: number }>({ kind: "pane switch", session: heavy.session });
+      toHeavy.push(h.ms);
+      const l = await job<{ ms: number }>({ kind: "pane switch", session: light.session });
+      toLight.push(l.ms);
+    }
+    results["pane switch to a light pane"] = summary(toLight);
+    results["pane switch to a pane with 5000 lines of history"] = {
+      ...summary(toHeavy),
+      historyLinesWritten: 6000,
+    };
+  });
+
+  // **Not measured** (#8367): the split command itself, which no budget names. A split asks for a
+  // harness, always (`PlaneView`'s `ask`): in this plane, which declares none, the harness setup
+  // tab (FR-29c, D-963-2), which opens no pane; in one that declares a harness, the picker, which
+  // waits for a Start. No plane config makes a split open a pane without one of them, and timing
+  // the picker's Start too would be another case (L14 times the picker's open). Until a split
+  // can open a pane by itself, this has nothing of its own to time.
+  it.skip("split: pressed until the new pane has painted", async () => {
     nextLoad(["--synthetic", "4096", "--sentinel", "SPLIT-FIRST", "--interactive"]);
     await openTab();
 

@@ -115,15 +115,18 @@ fn the_lock_s_config_pair_goes_after_a_profile_s_a_passed_one_and_the_hooks() {
             .find(|(set, _)| set == name)
             .map(|(_, value)| value.to_string_lossy().into_owned())
     };
-    // The profile's pair replaced the passed one by name, as before; hooks then the lock follow.
+    // The profile's pair replaced the passed one by name, as before; the no-gc pairs (#7531),
+    // hooks, then the lock follow, so the lock's is still the last.
     assert_eq!(get("GIT_CONFIG_KEY_0").as_deref(), Some("profile.one"));
-    assert_eq!(get("GIT_CONFIG_KEY_1").as_deref(), Some("core.hooksPath"));
+    assert_eq!(get("GIT_CONFIG_KEY_1").as_deref(), Some("gc.auto"));
+    assert_eq!(get("GIT_CONFIG_KEY_2").as_deref(), Some("maintenance.auto"));
+    assert_eq!(get("GIT_CONFIG_KEY_3").as_deref(), Some("core.hooksPath"));
     assert_eq!(
-        get("GIT_CONFIG_KEY_2").as_deref(),
+        get("GIT_CONFIG_KEY_4").as_deref(),
         Some("credential.helper")
     );
-    assert_eq!(get("GIT_CONFIG_VALUE_2").as_deref(), Some(""));
-    assert_eq!(get("GIT_CONFIG_COUNT").as_deref(), Some("3"));
+    assert_eq!(get("GIT_CONFIG_VALUE_4").as_deref(), Some(""));
+    assert_eq!(get("GIT_CONFIG_COUNT").as_deref(), Some("5"));
     assert_eq!(get(MARKER), None, "the marker is not the chat's");
 }
 
@@ -361,5 +364,105 @@ fn claude_code_is_denied_a_forge_s_plugin_server_and_its_case_variants() {
         "mcp__github",
     ] {
         assert!(denied.iter().any(|rule| rule == name), "{name}");
+    }
+}
+
+/// **The cause a chat with no route is told is the first that holds** (#8359): with no sign-in
+/// no trust helps, and a clone is confirmed only once it is trusted.
+#[test]
+fn a_chat_with_no_route_is_told_the_first_cause_that_holds() {
+    assert_eq!(NoRoute::of(false, 3, 2), NoRoute::NotSignedIn);
+    assert_eq!(NoRoute::of(true, 3, 2), NoRoute::Untrusted(3));
+    assert_eq!(NoRoute::of(true, 0, 2), NoRoute::Unconfirmed(2));
+    assert_eq!(NoRoute::of(true, 0, 0), NoRoute::Unknown);
+}
+
+/// **Each cause names the person's fix and the restart, and never a login** (#8359): a chat
+/// cannot sign in to a forge, so what it is told is what to ask the person for.
+#[test]
+fn each_cause_names_the_fix_and_the_restart_and_never_a_login() {
+    for (cause, fix) in [
+        (
+            NoRoute::NotSignedIn,
+            "sign in under Settings › You › Accounts",
+        ),
+        (
+            NoRoute::Untrusted(4),
+            "press Trust these clones in the window's Asks",
+        ),
+        (
+            NoRoute::Unconfirmed(1),
+            "confirm them under Settings › You › Accounts",
+        ),
+        (NoRoute::Unknown, "run purlis doctor"),
+    ] {
+        let said = cause.said();
+        assert!(said.contains(fix), "{cause:?}: {said}");
+        assert!(
+            said.contains("then start the chat again"),
+            "{cause:?}: {said}"
+        );
+        assert!(
+            said.contains("cannot sign in to the forge itself"),
+            "{cause:?}: {said}"
+        );
+        assert!(!said.contains("auth login"), "{cause:?}: {said}");
+        assert!(said.ends_with(&cause.remedy()), "{cause:?}: {said}");
+    }
+    assert!(
+        NoRoute::Untrusted(4)
+            .remedy()
+            .starts_with("4 clones of this project are not trusted."),
+        "{}",
+        NoRoute::Untrusted(4).remedy()
+    );
+    assert!(
+        NoRoute::Untrusted(1)
+            .remedy()
+            .starts_with("1 clone of this project is not trusted."),
+        "{}",
+        NoRoute::Untrusted(1).remedy()
+    );
+}
+
+/// **The cause is read from the records the window keeps** (#8359): a config home with no
+/// account names the sign-in, whatever the clones say.
+#[test]
+fn a_config_home_with_no_account_reads_as_not_signed_in() {
+    let root = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    assert_eq!(
+        no_route_in(root.path(), config.path()),
+        NoRoute::NotSignedIn
+    );
+}
+
+/// #8359: a chat's line carries the cause as a short ASCII code, read back whole, and nothing
+/// else reads as a cause.
+#[test]
+fn a_no_route_cause_goes_through_a_chats_line_as_a_code_and_back() {
+    use crate::forgelock::NoRoute;
+    for cause in [
+        NoRoute::NotSignedIn,
+        NoRoute::Untrusted(1),
+        NoRoute::Untrusted(12),
+        NoRoute::Unconfirmed(3),
+        NoRoute::Unknown,
+    ] {
+        let code = cause.code();
+        assert!(
+            code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+            "{code}"
+        );
+        assert_eq!(NoRoute::from_code(&code), Some(cause), "{code}");
+    }
+    for other in [
+        "",
+        "untrusted-0",
+        "untrusted-x",
+        "Untrusted-2",
+        "a sentence with spaces",
+    ] {
+        assert_eq!(NoRoute::from_code(other), None, "{other}");
     }
 }

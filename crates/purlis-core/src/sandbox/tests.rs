@@ -696,6 +696,68 @@ fn every_harness_denies_a_chat_reading_or_writing_the_dispatch_records() {
     }
 }
 
+/// ADR 0128, amended 2026-11-24: the forge repos' object caches are in the data home, and a held
+/// push's base is read through them as an alternate. A chat that wrote one could plant an object a
+/// push is then read against, and one that read one would read what the person's credential
+/// fetched. Denied for reading and writing, in what every harness is compiled, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_forge_object_caches() {
+    for os in [Os::MacOs, Os::Linux] {
+        let (_plane, denied) = denied_with(None, os);
+        let machine = machine(os);
+        let cache = crate::forgewire::object_cache_root(&machine).expect("a data home");
+        let held = paths(&denied, Class::Integrity, Access::ReadWrite);
+        assert!(held.contains(&cache), "{} not in {held:?}", cache.display());
+
+        let settings = claude::settings(&compiled(denied.clone(), os)).expect("compiles");
+        let listed = |key: &str| -> Vec<String> {
+            settings.sandbox["filesystem"][key]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .filter_map(|path| path.as_str().map(str::to_owned))
+                .collect()
+        };
+        let named = super::real(&cache).display().to_string();
+        assert!(listed("denyRead").contains(&named), "{os:?}: {named}");
+        assert!(listed("denyWrite").contains(&named), "{os:?}: {named}");
+        // The file tools' own denial.
+        assert!(
+            settings.deny.contains(&format!("Read(/{named}/**)")),
+            "{os:?}: {named}: {:?}",
+            settings.deny
+        );
+
+        // Codex and opencode: purlis's own wrap denies both.
+        let codex = codex::wrap(&compiled(denied.clone(), os)).expect("compiles");
+        assert!(
+            codex
+                .denied
+                .iter()
+                .any(|it| it.path == cache && it.access == Access::ReadWrite),
+            "{os:?}: {}: {:?}",
+            cache.display(),
+            codex.denied
+        );
+
+        if os == Os::MacOs {
+            let cwd = std::path::Path::new("/Users/someone/work");
+            let profile = seatbelt::profile(
+                &denied.paths,
+                &seatbelt::Own::default(),
+                cwd,
+                std::path::Path::new("/private/tmp/chat"),
+                &[4040],
+                None,
+            )
+            .expect("a profile");
+            for rule in held_rules(&cache, Access::ReadWrite, true) {
+                assert!(profile.contains(&rule), "{rule} missing:\n{profile}");
+            }
+        }
+    }
+}
+
 /// What decides what a person is told of a chat's folders ([`super::arrived`]) is no chat's to
 /// write, its own or another's, under both names of the state folder, for every harness.
 #[test]
@@ -957,6 +1019,18 @@ fn every_harness_denies_a_chat_the_kept_screens_of_tasks() {
         crate::chatscreens::DIR_NAME,
         "01K6W0RKER000000000000000B.screen",
         crate::chatscreens::dir,
+    );
+}
+
+/// #7631: a hibernated chat's kept screen (`hibernatedscreens`) is denied the same way, for
+/// reading and for writing, under every harness: what a chat showed is the person's to read in
+/// its pane, and a chat that wrote one would choose what a hibernated chat's pane shows.
+#[test]
+fn every_harness_denies_a_chat_the_kept_screens_of_hibernated_chats() {
+    every_harness_denies_a_chat_the_store(
+        crate::hibernatedscreens::DIR_NAME,
+        "01K6H1BERNATED00000000000B.screen",
+        crate::hibernatedscreens::dir,
     );
 }
 
@@ -1863,6 +1937,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/peers.json"),
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
             // When each of them ran (#3492).
@@ -1876,6 +1951,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-hours.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),
@@ -3844,6 +3920,93 @@ fn a_chat_in_a_branch_folder_leaves_the_clone_its_own_record_names_to_the_app() 
 
     let settings = claude_settings_in(&root, &piece);
     assert!(claude_holds(&settings, &clone.join(".git")));
+}
+
+/// A plane with `folders` branch folders of one clone, each with its `.git` file, and the
+/// settings a chat standing in the first one is started with.
+fn settings_with_branch_folders(folders: usize) -> (tempfile::TempDir, PathBuf, claude::Settings) {
+    let plane = plane_saying(ON);
+    let root = plane.path().canonicalize().expect("real");
+    let workspace = root.join("workspaces/w");
+    std::fs::create_dir_all(workspace.join("repo/.git")).unwrap();
+    std::fs::write(workspace.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    for n in 0..folders {
+        let piece = workspace.join(format!(".worktrees/repo/p{n}"));
+        let record = workspace.join(format!("repo/.git/worktrees/p{n}"));
+        std::fs::create_dir_all(&record).unwrap();
+        std::fs::write(record.join("commondir"), "../..\n").unwrap();
+        std::fs::write(record.join("HEAD"), format!("ref: refs/heads/p{n}\n")).unwrap();
+        std::fs::create_dir_all(&piece).unwrap();
+        std::fs::write(
+            piece.join(".git"),
+            format!("gitdir: {}\n", record.display()),
+        )
+        .unwrap();
+    }
+    let settings = claude_settings_in(&root, &workspace.join(".worktrees/repo/p0"));
+    (plane, workspace, settings)
+}
+
+/// #8532: Claude Code's auto mode cannot check a chat whose rules pass about 1 MB, and a pair
+/// of Edit rules per branch folder's `.git` grew a plane's rules past it. The Edit tool's rules
+/// hold every branch folder by one glob, so they do not grow with the folders.
+#[test]
+fn a_branch_folders_git_is_held_from_the_edit_tool_by_one_glob_however_many_folders_there_are() {
+    let (_few, _, few) = settings_with_branch_folders(2);
+    let (_many, workspace, many) = settings_with_branch_folders(60);
+    assert_eq!(
+        many.deny.len(),
+        few.deny.len(),
+        "the Edit rules grew with the branch folders"
+    );
+    // One glob holds them all: the plane's (#6961), or else the `.worktrees` folder's (#8532).
+    for n in [0, 1, 59] {
+        let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
+        for rule in [format!("/{}", git.display()), format!("/{}/**", git.display())] {
+            assert!(
+                claude::tool_holds(&many.deny, "Edit", &rule),
+                "Edit({rule}) is not held: {:?}",
+                many.deny
+            );
+        }
+    }
+    for n in [1, 59] {
+        let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
+        assert!(
+            !many.deny.contains(&format!("Edit(/{})", git.display())),
+            "a branch folder's own pair is still written"
+        );
+    }
+}
+
+/// The glob changes the Edit tool's rules only: the OS sandbox still pins each branch folder's
+/// `.git` by its own plain path, as Claude Code pins only the folders above a plain path.
+#[test]
+fn each_branch_folders_git_is_still_pinned_by_its_own_path_in_the_sandbox() {
+    let (_plane, workspace, settings) = settings_with_branch_folders(5);
+    let denied = deny_write(&settings);
+    for n in 0..5 {
+        let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
+        assert!(
+            denied.contains(&git.display().to_string()),
+            "{} is not pinned",
+            git.display()
+        );
+    }
+}
+
+/// A pin that is no branch folder's `.git` keeps its exact pair: the clone's git folder is
+/// pinned at its `config`, which the glob does not reach.
+#[test]
+fn a_clones_git_keeps_its_own_edit_rules_beside_the_branch_folders_glob() {
+    let (_plane, workspace, settings) = settings_with_branch_folders(3);
+    let config = workspace.join("repo/.git/config");
+    for rule in [
+        format!("Edit(/{})", config.display()),
+        format!("Edit(/{}/**)", config.display()),
+    ] {
+        assert!(settings.deny.contains(&rule), "{rule} is not written");
+    }
 }
 
 #[test]
@@ -8349,6 +8512,19 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
     );
 
     let named = super::real(&app_state).display().to_string();
+    // This project's trash place alone is denied to reads (A3a): its clone key, as written and
+    // in either case.
+    let key = crate::plane::CloneKey::of(plane.path()).as_str().to_owned();
+    let either_key: String = key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() {
+                format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase())
+            } else {
+                c.to_string()
+            }
+        })
+        .collect();
     let mut compiled_harnesses = 0;
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -8399,11 +8575,12 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                         .any(|denied| named.starts_with(denied.as_str())),
                     "{named} is denied to reads"
                 );
+                // Read but for its trash places (A3a), which `both_trash_denials_hold_on_every_backend`
+                // holds.
                 assert!(
-                    !settings
-                        .deny
-                        .iter()
-                        .any(|rule| rule.starts_with("Read(") && rule.contains("app-state")),
+                    !settings.deny.iter().any(|rule| rule.starts_with("Read(")
+                        && rule.contains("app-state")
+                        && !rule.contains(&format!("/{}/{}", key, crate::sweep::TRASH))),
                     "{:?}",
                     settings.deny
                 );
@@ -8428,15 +8605,213 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                     }
                 }
                 assert!(
-                    !profile
-                        .lines()
-                        .any(|line| line.contains("file-read*") && line.contains("[aA][pP][pP]-")),
+                    !profile.lines().any(|line| line.contains("file-read*")
+                        && line.contains("[aA][pP][pP]-")
+                        && !line.contains(&format!("/{}/[tT][rR][aA][sS][hH](/.*)?$", either_key))),
                     "{harness:?}: the app state is denied to reads"
                 );
             }
         }
     }
     assert_eq!(compiled_harnesses, 3, "Claude Code, Codex and opencode");
+}
+
+/// Each trash place of the project at `plane` on `on` (A3a, design §3.5): the app state's
+/// `<state>/trash` in every data home, and `<project>/<state folder>/trash` under each spelling.
+fn trash_places(plane: &std::path::Path, on: &Machine) -> Vec<std::path::PathBuf> {
+    let mut places: Vec<std::path::PathBuf> = Homes::data_homes(on)
+        .iter()
+        .map(|data| crate::appstate::in_data(data, plane).join(crate::sweep::TRASH))
+        .collect();
+    for state in crate::names::STATE_DIR.spellings() {
+        places.push(plane.join(state).join(crate::sweep::TRASH));
+    }
+    places
+}
+
+/// **R-137: both trash denials hold on every backend** (A3a, #8146; ADR 0067 as amended
+/// 2026-11-29). Each trash place, in each data home and under each spelling of the state folder,
+/// is denied to reads and writes by its fixed path, never a pattern, on macOS and on Linux; and
+/// each harness's compiled form holds it: Claude Code's own sandbox reads and writes and its file
+/// tools, and purlis's wrap's profile.
+#[test]
+fn both_trash_denials_hold_on_every_backend() {
+    let plane = tempfile::tempdir().expect("a plane");
+    for os in [Os::MacOs, Os::Linux] {
+        let on = machine(os);
+        let denied = Denied::of(plane.path(), &on);
+        let places = trash_places(plane.path(), &on);
+        assert!(places.len() >= 3, "{places:?}");
+        for place in &places {
+            let held: Vec<&Denial> = denied.paths.iter().filter(|it| &it.path == place).collect();
+            assert!(
+                held.iter().any(|it| it.access == Access::ReadWrite
+                    && it.reach == Reach::AndBelow
+                    && it.class == Class::Integrity),
+                "{os:?}: {place:?} in {:?}",
+                denied.paths
+            );
+            assert!(
+                !place.components().any(|part| part.as_os_str() == ANY_NAME),
+                "{place:?} is a pattern"
+            );
+        }
+    }
+
+    // Where `$PURLIS_HOME` puts the state folder, its trash is held there too.
+    let moved = tempfile::tempdir().expect("a state folder elsewhere");
+    let state = moved.path().join("state");
+    for os in [Os::MacOs, Os::Linux] {
+        let denied = Denied::of(
+            plane.path(),
+            &machine_with_state(os, Some(state.to_str().expect("a path"))),
+        );
+        assert!(
+            denied
+                .paths
+                .iter()
+                .any(|it| it.path == state.join(crate::sweep::TRASH)
+                    && it.access == Access::ReadWrite
+                    && it.reach == Reach::AndBelow),
+            "{os:?}: {:?}",
+            denied.paths
+        );
+    }
+
+    let on = machine(Os::MacOs);
+    let places = trash_places(plane.path(), &on);
+    let mut compiled_harnesses = 0;
+    for harness in Harness::ALL {
+        if compiler(harness).is_none() {
+            continue;
+        }
+        compiled_harnesses += 1;
+        let applied = applied_for(
+            harness,
+            &policy_of(&[], false),
+            &Plane::of(None),
+            plane.path(),
+            &on,
+        )
+        .expect("compiles");
+        match applied.form() {
+            Form::ClaudeWrapped(_) => unreachable!("wrapped only on a runner"),
+            Form::ClaudeCode(settings) => {
+                let listed = |key: &str| settings.sandbox["filesystem"][key].to_string();
+                for place in &places {
+                    let named = super::real(place).display().to_string();
+                    for key in ["denyRead", "denyWrite"] {
+                        assert!(
+                            listed(key).contains(&format!("\"{named}\"")),
+                            "{named} not in {key}: {}",
+                            listed(key)
+                        );
+                    }
+                    for tool in ["Read", "Edit"] {
+                        assert!(
+                            settings.deny.contains(&format!("{tool}(/{named}/**)")),
+                            "{tool} of {named}: {:?}",
+                            settings.deny
+                        );
+                    }
+                }
+            }
+            Form::Codex(_) | Form::Opencode(_) => {
+                let wrapped = applied.form().denied().expect("a wrap");
+                let profile = seatbelt::profile(
+                    wrapped,
+                    &seatbelt::Own::default(),
+                    plane.path(),
+                    std::path::Path::new("/private/tmp/chat"),
+                    &[4040],
+                    None,
+                )
+                .expect("a profile");
+                for place in &places {
+                    let denial = wrapped
+                        .iter()
+                        .find(|it| &it.path == place && it.access == Access::ReadWrite)
+                        .unwrap_or_else(|| panic!("{harness:?}: {place:?}"));
+                    for rule in seatbelt::denial_rules(denial).expect("rules") {
+                        assert!(rule.contains("file-read*"), "{rule}");
+                        assert!(profile.contains(&rule), "{harness:?}: {rule} missing");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(compiled_harnesses, 3, "Claude Code, Codex and opencode");
+}
+
+/// **R-517: a chat can neither read nor write the trash** (A3a, #8146), judged by the Linux
+/// sandbox's own reading of the profile purlis's wrap starts a chat under, on the macOS profile
+/// and on Linux's: a read, a listing, a write, a file made and one removed, in either trash place
+/// under each spelling, are refused; so is a line appended to `removing/` or `removed-folders/`
+/// in the app state, which stays readable. The same, tried for real from inside each backend, is
+/// `a_chat_can_neither_read_nor_write_the_trash_under_seatbelt` and
+/// `..._under_the_linux_wrap` (tests/it).
+#[test]
+fn a_chat_can_neither_read_nor_write_the_trash() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let plane = tempfile::tempdir().expect("a plane");
+    for os in [Os::MacOs, Os::Linux] {
+        let on = machine(os);
+        let denied = Denied::of(plane.path(), &on);
+        let profile = seatbelt::profile(
+            &denied.paths,
+            &seatbelt::Own::default(),
+            &plane.path().join("workspaces/alpha"),
+            std::path::Path::new("/private/tmp/chat"),
+            &[4040],
+            None,
+        )
+        .expect("a profile");
+        let read = Profile::parse(&profile).expect("the Linux sandbox reads it");
+        let may = |what, path: &std::path::Path, kind| read.allows(&Op::File { what, path, kind });
+        for place in trash_places(plane.path(), &on) {
+            let place = super::real(&place);
+            let entry = place.join("01JDQ8Z2X5M3N4P6Q7R8S9T0VW/fix-a");
+            let file = entry.join("notes.md");
+            for (what, path, kind) in [
+                (FileOp::ReadData, place.as_path(), Kind::Directory),
+                (FileOp::ReadData, entry.as_path(), Kind::Directory),
+                (FileOp::ReadData, file.as_path(), Kind::Regular),
+                (FileOp::WriteData, file.as_path(), Kind::Regular),
+                (FileOp::Create, file.as_path(), Kind::Regular),
+                (FileOp::Unlink, entry.as_path(), Kind::Directory),
+            ] {
+                assert!(
+                    !may(what, path, kind),
+                    "{os:?}: {} of {} is allowed",
+                    what.name(),
+                    path.display()
+                );
+            }
+        }
+        for data in Homes::data_homes(&on) {
+            let state = super::real(&crate::appstate::in_data(&data, plane.path()));
+            for record in [
+                state.join("removing/01JDQ8Z2X5M3N4P6Q7R8S9T0VW.jsonl"),
+                state.join("removed-folders/smart-ide.jsonl"),
+            ] {
+                assert!(
+                    !may(FileOp::WriteData, &record, Kind::Regular),
+                    "{os:?}: {} is appended to",
+                    record.display()
+                );
+                assert!(
+                    !may(FileOp::Create, &record, Kind::Regular),
+                    "{os:?}: {} is made",
+                    record.display()
+                );
+                assert!(
+                    may(FileOp::ReadData, &record, Kind::Regular),
+                    "{os:?}: {} is not read",
+                    record.display()
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -9959,6 +10334,7 @@ fn no_chat_purlis_cannot_grant_the_socket_gets_a_wrapper() {
 /// The file the chat's commands read pins sccache's config to purlis's empty file, drops every
 /// other `SCCACHE_*` variable the command inherited, and sets the wrapper, the folder and the
 /// socket: a command that sources it reaches no team cache and no dist scheduler.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_variable() {
     let (_dir, sccache) = program_outside_temp("bin/sccache");
@@ -9974,7 +10350,15 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
         .and_then(|caches| caches.sccache)
         .expect("declared");
     let program = declared.program(&[]).expect("found");
-    let socket = StdPath::new("/tmp/charter-chat-x/claude-501/sccache.sock");
+    // A server answers on the socket, so the file starts none.
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let refused = Refused::in_dir(tmp.path());
+    let declared = compile_cache::Declared {
+        conf: refused.0.clone(),
+        ..declared
+    };
+    let socket = &tmp.path().join(compile_cache::SOCKET);
+    let _server = std::os::unix::net::UnixListener::bind(socket).expect("a server");
     let file = tempfile::NamedTempFile::new().expect("a file");
     std::fs::write(
         file.path(),
@@ -10017,6 +10401,442 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
                 .any(|line| line == format!("RUSTC_WRAPPER={}", program.display())),
             "{shell}: {env}"
         );
+    }
+}
+
+/// **A stand-in for the chat's sandbox** (#7935): the file starts the chat's server only where a
+/// write to the cache's config is refused with "Operation not permitted", as the chat's profile
+/// refuses it. An immutable file refuses it the same way, outside any sandbox. Made mutable again
+/// when dropped, so its folder can be taken away.
+#[cfg(target_os = "macos")]
+struct Refused(StdPathBuf);
+
+#[cfg(target_os = "macos")]
+impl Refused {
+    fn in_dir(dir: &StdPath) -> Self {
+        let conf = dir.join(compile_cache::CONF);
+        std::fs::write(&conf, "").expect("the config");
+        let out = crate::forklock::output(
+            std::process::Command::new("/usr/bin/chflags")
+                .args(["uchg".as_ref(), conf.as_os_str()]),
+        )
+        .expect("chflags ran");
+        assert!(out.status.success(), "{out:?}");
+        Self(conf)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Refused {
+    fn drop(&mut self) {
+        let _ = crate::forklock::output(
+            std::process::Command::new("/usr/bin/chflags")
+                .args(["nouchg".as_ref(), self.0.as_os_str()]),
+        );
+    }
+}
+
+/// A program that writes what it was started with to `record`, as the chat's server would be
+/// started, then its process group and its niceness, and listens on nothing.
+#[cfg(target_os = "macos")]
+fn recording_sccache(record: &StdPath) -> (tempfile::TempDir, StdPathBuf) {
+    recording_sccache_at(record, "bin/sccache")
+}
+
+/// [`recording_sccache`], at `path` under a folder outside the chat's temp folder.
+#[cfg(target_os = "macos")]
+fn recording_sccache_at(record: &StdPath, path: &str) -> (tempfile::TempDir, StdPathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, program) = program_outside_temp(path);
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("writable");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho \"start=$SCCACHE_START_SERVER no_daemon=$SCCACHE_NO_DAEMON \
+             uds=$SCCACHE_SERVER_UDS args=$#\" >> '{record}'\n\
+             /usr/bin/perl -e 'print \"group=\", getpgrp(), \" nice=\", getpriority(0, 0), \"\\n\"' \
+             >> '{record}.group'\necho reported >&2\n",
+            record = record.display()
+        ),
+    )
+    .expect("the program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o555)).expect("its mode");
+    (dir, program)
+}
+
+/// Where the chat's own server is asked to start: inside its sandbox ([`Refused`]), or outside it,
+/// as a command the person runs with `!` reads the file.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sourced {
+    Inside,
+    Outside,
+}
+
+/// The compile cache's file for the chat's socket in `tmp`, handing the program `sccache`, sourced
+/// by `shell` `inside` the chat's sandbox or outside it: how long it took, and the environment the
+/// command after it ran with.
+#[cfg(target_os = "macos")]
+fn sourced_in(
+    shell: &str,
+    sccache: &StdPath,
+    tmp: &StdPath,
+    inside: Sourced,
+) -> (std::time::Duration, String) {
+    let machine = mac_finding(sccache);
+    let applied = compiled_as(
+        Harness::ClaudeCode,
+        true,
+        StdPath::new(PROJECT),
+        &machine,
+        None,
+    );
+    let declared = caches_of(&applied)
+        .and_then(|caches| caches.sccache)
+        .expect("declared");
+    let program = declared.program(&[]).expect("found");
+    let conf = tempfile::tempdir().expect("the config's folder");
+    let refused = (inside == Sourced::Inside).then(|| Refused::in_dir(conf.path()));
+    let declared = compile_cache::Declared {
+        conf: refused.as_ref().map_or_else(
+            || {
+                // Outside the sandbox the config is the person's to write, as it is.
+                let plain = conf.path().join(compile_cache::CONF);
+                std::fs::write(&plain, "").expect("the config");
+                plain
+            },
+            |refused| refused.0.clone(),
+        ),
+        ..declared
+    };
+    let socket = tmp.join(compile_cache::SOCKET);
+    let file = conf.path().join("claude-env.sh");
+    std::fs::write(&file, compile_cache::script(&program, &declared, &socket)).expect("written");
+    let started = std::time::Instant::now();
+    let out = crate::forklock::output(
+        std::process::Command::new(shell)
+            .args(["-c", &format!(". '{}'; echo sourced; env", file.display())])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin"),
+    )
+    .expect("ran");
+    let took = started.elapsed();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    let env = said.strip_prefix("sourced\n").unwrap_or_else(|| {
+        panic!(
+            "not sourced: {said}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (took, env.to_owned())
+}
+
+/// [`sourced_in`] by `/bin/sh`, inside the chat's sandbox: how long it took.
+#[cfg(target_os = "macos")]
+fn sourced_with(sccache: &StdPath, tmp: &StdPath) -> std::time::Duration {
+    sourced_in("/bin/sh", sccache, tmp, Sourced::Inside).0
+}
+
+/// **The chat's own server, started by its commands where none answers** (#7935): sccache's own
+/// start binds a socket the sandbox refuses, so the file starts it in the foreground mode, which
+/// binds the chat's one socket alone. A socket a stopped server left behind is no server: it is
+/// taken away, and the server started. A server that never answers holds the command up for
+/// [`compile_cache::WAITS`] tenths of a second at most, and what it reports goes to its log.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_command_starts_the_chats_own_server_where_none_answers_and_clears_a_stale_socket() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache(&record);
+    // A socket a stopped server left behind: bound once, by nothing now.
+    let socket = tmp.path().join(compile_cache::SOCKET);
+    drop(std::os::unix::net::UnixListener::bind(&socket).expect("a socket"));
+    assert!(socket.exists());
+
+    let took = sourced_with(&sccache, tmp.path());
+
+    assert!(!socket.exists(), "the stale socket was left");
+    let started = std::fs::read_to_string(&record).expect("the server was started");
+    assert_eq!(
+        started,
+        format!("start=1 no_daemon=1 uds={} args=0\n", socket.display())
+    );
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join(compile_cache::LOG)).expect("its log"),
+        "reported\n"
+    );
+    assert!(
+        took < std::time::Duration::from_millis(u64::from(compile_cache::WAITS) * 100 + 3_000),
+        "{took:?}"
+    );
+}
+
+/// Where a server answers on the chat's socket, the file starts none, and holds no command up.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_command_starts_no_server_where_the_chats_own_answers() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache(&record);
+    let _server = std::os::unix::net::UnixListener::bind(tmp.path().join(compile_cache::SOCKET))
+        .expect("a server");
+
+    let took = sourced_with(&sccache, tmp.path());
+
+    assert!(!record.exists(), "a second server was started");
+    // A listener that takes no connection holds `nc` for its one second.
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+}
+
+/// **Outside the chat's sandbox the file starts nothing, removes nothing and hands nothing**
+/// (#7935): Claude Code reads it before a command the person runs with `!` too, unsandboxed. A
+/// server started there would run every later compile of the chat's outside its sandbox, and a
+/// chat can stop its server and wait for the next `!`. A config whose write is not refused
+/// (the person's own, or none) is outside.
+#[cfg(target_os = "macos")]
+#[test]
+fn sourced_outside_the_chats_sandbox_the_file_starts_nothing_and_hands_nothing() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache(&record);
+    let socket = tmp.path().join(compile_cache::SOCKET);
+
+    let (took, env) = sourced_in("/bin/sh", &sccache, tmp.path(), Sourced::Outside);
+
+    assert!(!record.exists(), "a server was started outside the sandbox");
+    assert!(!tmp.path().join(compile_cache::LOG).exists());
+    assert!(
+        !env.lines()
+            .any(|line| line.starts_with("SCCACHE_") || line.starts_with("RUSTC_WRAPPER=")),
+        "{env}"
+    );
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+
+    // A config that is not there is no sandbox either.
+    let machine = mac_finding(&sccache);
+    let applied = compiled_as(
+        Harness::ClaudeCode,
+        true,
+        StdPath::new(PROJECT),
+        &machine,
+        None,
+    );
+    let declared = caches_of(&applied)
+        .and_then(|caches| caches.sccache)
+        .expect("declared");
+    let declared = compile_cache::Declared {
+        conf: tmp.path().join("no-such.conf"),
+        ..declared
+    };
+    let file = tmp.path().join("claude-env.sh");
+    std::fs::write(
+        &file,
+        compile_cache::script(&sccache.canonicalize().expect("real"), &declared, &socket),
+    )
+    .expect("written");
+    let out = crate::forklock::output(
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &format!(". '{}'; env", file.display())])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin"),
+    )
+    .expect("ran");
+    assert!(!record.exists(), "a server was started with no config");
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("RUSTC_WRAPPER="),
+        "{out:?}"
+    );
+}
+
+/// Outside the chat's sandbox a socket nothing answers on is left where it is: the file removes
+/// nothing there.
+#[cfg(target_os = "macos")]
+#[test]
+fn sourced_outside_the_chats_sandbox_the_file_removes_no_stale_socket() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache(&record);
+    let socket = tmp.path().join(compile_cache::SOCKET);
+    drop(std::os::unix::net::UnixListener::bind(&socket).expect("a socket"));
+
+    sourced_in("/bin/sh", &sccache, tmp.path(), Sourced::Outside);
+
+    assert!(
+        socket.exists(),
+        "the socket was removed outside the sandbox"
+    );
+    assert!(!record.exists(), "a server was started outside the sandbox");
+}
+
+/// **The file follows no link in the chat's temp folder** (#7935): a chat can plant its log as a
+/// link to a file of the person's, or the folder its socket is in as a link to another chat's.
+/// The file then starts nothing and removes nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_file_starts_nothing_through_a_link_in_the_chats_temp_folder() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache(&record);
+    let theirs = tempfile::tempdir().expect("a folder of someone else's");
+    let precious = theirs.path().join("precious");
+    std::fs::write(&precious, "kept\n").expect("a file");
+    std::os::unix::fs::symlink(&precious, tmp.path().join(compile_cache::LOG)).expect("a link");
+
+    sourced_with(&sccache, tmp.path());
+
+    assert!(
+        !record.exists(),
+        "a server was started through a linked log"
+    );
+    assert_eq!(std::fs::read_to_string(&precious).expect("kept"), "kept\n");
+
+    // The socket's folder, a link to another chat's.
+    let chats = tempfile::tempdir().expect("chats' temp folders");
+    let other = chats.path().join("other");
+    std::fs::create_dir(&other).expect("another chat's folder");
+    let linked = chats.path().join("linked");
+    std::os::unix::fs::symlink(&other, &linked).expect("a link");
+
+    sourced_with(&sccache, &linked);
+
+    assert!(!record.exists(), "a server was started in a linked folder");
+    assert!(
+        !other.join(compile_cache::LOG).exists(),
+        "the other chat's folder was written"
+    );
+}
+
+/// **A server that cannot start holds up the first command alone** (#7935): one that never
+/// answers marks its folder ([`compile_cache::NOT_STARTED`]), and later commands start it again
+/// without waiting, until one answers and the mark is taken away.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_that_cannot_start_holds_up_only_the_first_command() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache(&record);
+    let mark = tmp.path().join(compile_cache::NOT_STARTED);
+
+    let first = sourced_with(&sccache, tmp.path());
+    assert!(
+        first >= std::time::Duration::from_millis(u64::from(compile_cache::WAITS) * 100),
+        "{first:?}"
+    );
+    assert!(mark.exists(), "no mark was left");
+
+    let second = sourced_with(&sccache, tmp.path());
+    assert!(second < std::time::Duration::from_secs(2), "{second:?}");
+    // Started again all the same, only not waited for.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(
+        std::fs::read_to_string(&record)
+            .expect("started")
+            .lines()
+            .count(),
+        2
+    );
+}
+
+/// **A wrapper whose path has a space starts all the same** (#7935, round 2's review): perl's
+/// one-word `exec` hands a path with a space to a shell, which split it and ran nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_wrapper_whose_folder_has_a_space_is_started() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache_at(&record, "my tools/sccache");
+
+    sourced_with(&sccache, tmp.path());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    assert!(
+        std::fs::read_to_string(&record).is_ok_and(|started| started.starts_with("start=1 ")),
+        "a wrapper in a folder with a space was not started"
+    );
+}
+
+/// The first command that finds the chat's server answering takes the mark away.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_that_answers_takes_the_mark_away() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = recording_sccache(&record);
+    let mark = tmp.path().join(compile_cache::NOT_STARTED);
+    std::fs::write(&mark, "").expect("a mark");
+    let _server = std::os::unix::net::UnixListener::bind(tmp.path().join(compile_cache::SOCKET))
+        .expect("a server");
+
+    sourced_with(&sccache, tmp.path());
+
+    assert!(!mark.exists(), "the mark outlived a server that answers");
+    assert!(!record.exists(), "a second server was started");
+}
+
+/// **A wrapper that is gone is not handed** (#7935): `brew upgrade` takes away the Cellar path a
+/// chat was handed, and a start that cannot run would hold up every command. Its builds then go
+/// unwrapped, at once.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_wrapper_that_is_gone_is_neither_handed_nor_started() {
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let (_dir, sccache) = program_outside_temp("bin/sccache");
+    let machine = mac_finding(&sccache);
+    let applied = compiled_as(
+        Harness::ClaudeCode,
+        true,
+        StdPath::new(PROJECT),
+        &machine,
+        None,
+    );
+    let declared = caches_of(&applied)
+        .and_then(|caches| caches.sccache)
+        .expect("declared");
+    let refused = Refused::in_dir(tmp.path());
+    let declared = compile_cache::Declared {
+        conf: refused.0.clone(),
+        ..declared
+    };
+    let gone = tmp.path().join("Cellar/sccache/0.1/bin/sccache");
+    let socket = tmp.path().join(compile_cache::SOCKET);
+    let file = tmp.path().join("claude-env.sh");
+    std::fs::write(&file, compile_cache::script(&gone, &declared, &socket)).expect("written");
+    let started = std::time::Instant::now();
+    let out = crate::forklock::output(
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &format!(". '{}'; env", file.display())])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin"),
+    )
+    .expect("ran");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("RUSTC_WRAPPER="),
+        "{out:?}"
+    );
+    assert!(!tmp.path().join(compile_cache::LOG).exists());
+}
+
+/// **The chat's server is its own process group, and runs at the command's priority** (#7935): an
+/// interrupted command takes its group down, and zsh lowers a job it starts in the background
+/// (`BG_NICE`), the server's compiles with it.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_chats_server_starts_in_a_group_of_its_own_at_full_priority() {
+    for shell in ["/bin/zsh", "/bin/sh"] {
+        let tmp = tempfile::tempdir().expect("a chat's temp folder");
+        let record = tmp.path().join("started");
+        let (_dir, sccache) = recording_sccache(&record);
+
+        sourced_in(shell, &sccache, tmp.path(), Sourced::Inside);
+
+        let group = std::fs::read_to_string(tmp.path().join("started.group")).expect("recorded");
+        let ours = rustix::process::getpgrp().as_raw_nonzero().get();
+        assert!(
+            !group.contains(&format!("group={ours} ")),
+            "{shell}: {group}"
+        );
+        assert!(group.trim_end().ends_with(" nice=0"), "{shell}: {group}");
     }
 }
 
@@ -10120,6 +10940,98 @@ fn the_compile_cache_reaches_the_chats_commands_and_never_its_harness() {
             .serving_compile_cache(&socket)
             .sandbox["network"]["allowUnixSockets"]
     );
+}
+
+/// **A chat with no ssh route gets the file all the same** (#7935): it was written only beside a
+/// route, so a chat whose route was not written had its builds wrapped in no cache. Now the
+/// file goes in the folder of its own the route would have been written in, where no chat
+/// writes, and carries the compile cache.
+#[test]
+fn the_compile_cache_reaches_a_chat_with_no_ssh_route() {
+    let (_dir, sccache) = program_outside_temp("bin/sccache");
+    let person = tempfile::tempdir().expect("a home");
+    let machine = Machine {
+        home: Some(person.path().canonicalize().expect("real")),
+        ..mac_finding(&sccache)
+    };
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path().canonicalize().expect("real");
+    let cwd = root.join("w");
+    std::fs::create_dir_all(&cwd).expect("a folder");
+    let mut applied = compiled_as(Harness::ClaudeCode, true, &root, &machine, None);
+    applied.answered("2.1.296 (Claude Code)");
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let routed = tunnel::route_folder_in(&tunnel::routes_folder(&root)).expect("its folder");
+    let placed = |routed: Option<StdPathBuf>| Placed {
+        http: 50_961,
+        socks: 50_962,
+        tmp: Some(tmp.path().to_path_buf()),
+        routed,
+        ssh: None,
+        left_out: Vec::new(),
+        host_name: None,
+    };
+    let Form::ClaudeCode(settings) = applied.form_in(Some(&cwd)) else {
+        panic!("compiled for Claude Code");
+    };
+    let armed = vec![
+        "--settings".to_owned(),
+        serde_json::json!({
+            "enabledPlugins": {},
+            "permissions": { "allow": [], "deny": settings.deny },
+            "sandbox": settings.sandbox,
+        })
+        .to_string(),
+    ];
+    let line_in = |confinement: &Confinement| {
+        let at = At {
+            cwd: Some(&cwd),
+            hook_socket: None,
+            confinement: Some(confinement),
+            no_opt_out: false,
+            purlis: None,
+        };
+        let line = applied
+            .line(
+                Words {
+                    program: "claude".to_owned(),
+                    command: Vec::new(),
+                    armed: armed.clone(),
+                    charters: Vec::new(),
+                },
+                &at,
+            )
+            .expect("a line");
+        line.env
+            .iter()
+            .find(|(key, _)| key == tools::CLAUDE_ENV_FILE)
+            .map(|(_, file)| StdPathBuf::from(file))
+    };
+    let confinement = Confinement::held_on_another_machine(
+        placed(Some(routed.path().to_path_buf())),
+        Box::new(NoHolder),
+    );
+    let env_file = line_in(&confinement).expect("the file read before each command");
+    assert_eq!(env_file.parent(), Some(routed.path()));
+    let declared = caches_of(&applied)
+        .and_then(|caches| caches.sccache)
+        .expect("declared");
+    let program = sccache.canonicalize().expect("real");
+    let socket = compile_cache::socket_in(tmp.path());
+    let text = std::fs::read_to_string(&env_file).expect("written");
+    assert!(
+        text.ends_with(&compile_cache::script(&program, &declared, &socket)),
+        "{text}"
+    );
+    assert!(!text.contains("PATH="), "{text}");
+    // A folder outside the routes folder, where a chat might write, is never written in.
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    let confinement = Confinement::held_on_another_machine(
+        placed(Some(elsewhere.path().to_path_buf())),
+        Box::new(NoHolder),
+    );
+    assert_eq!(line_in(&confinement), None);
+    assert!(!elsewhere.path().join(tunnel::CLAUDE_ENV_NAME).exists());
 }
 
 #[derive(Debug)]

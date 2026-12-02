@@ -8,13 +8,34 @@
 #
 # The base is the runner image's (runner-image/Dockerfile): the C library the binary was linked
 # against, pinned by the digest of its multi-architecture index, moved by Dependabot.
-FROM ubuntu:26.04@sha256:065aa8626841f16057b78b027b464cd59c4fac36c204c72dcbf48d66f5fa8a96
+#
+# **Its certificates, two ways** (ADR 0078 as amended 2026-11-30). The operator talks to the
+# cluster's API server, over TLS with the cluster's own certificate authority, and to GitHub for a
+# Pool opted in to minting (#4206), which needs the public ones: the CA bundle at
+# /etc/ssl/certs/ca-certificates.crt, where rustls's native roots look for it.
+#   - `CERTIFICATES=archive`, the default, installs `ca-certificates` from Ubuntu's archive. The
+#     published image is built so, and carries the bundle of the day it was built (D-8248-4).
+#   - `CERTIFICATES=pinned` with `RUNNER_BASE=<the pin of runner-image/base.json>` copies the
+#     bundle out of that runner base, pulled by digest, and asks the archive for nothing. Every CI
+#     build is built so (`operator/build-here.sh`, and operator-image.yml's run of a pull
+#     request), so a mirror that does not answer cannot fail one (run 46421240189).
+# BuildKit builds only the stages the last one needs, so neither way builds the other's.
+ARG CERTIFICATES=archive
+ARG RUNNER_BASE=scratch
 
-# The operator talks to the cluster's API server, over TLS with the cluster's own certificate
-# authority, and to GitHub for a Pool opted in to minting (#4206), which needs the public ones.
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS os
+
+FROM os AS archive
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
+
+FROM ${RUNNER_BASE} AS runner-base
+
+FROM os AS pinned
+COPY --from=runner-base /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+FROM ${CERTIFICATES}
 
 COPY --chmod=0755 purlis-cluster-operator /usr/local/bin/purlis-cluster-operator
 

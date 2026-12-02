@@ -64,9 +64,11 @@ pub async fn fetch_fresh_runner_again(
     chat: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("fetching a task's runner again", move || {
-        held.chats().fetches_fresh_runner_again(&chat)
-    })
+    crate::answer(
+        "fetch_fresh_runner_again",
+        "fetching a task's runner again",
+        move || held.chats().fetches_fresh_runner_again(&chat),
+    )
     .await
 }
 
@@ -80,8 +82,10 @@ pub async fn discard_fresh_runner(
     chat: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("discarding a task's runner", move || {
-        held.chats().discards_fresh_runner(&chat)
-    })
+    crate::answer(
+        "discard_fresh_runner",
+        "discarding a task's runner",
+        move || held.chats().discards_fresh_runner(&chat),
+    )
     .await
 }

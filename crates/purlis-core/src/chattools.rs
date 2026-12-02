@@ -168,6 +168,25 @@ pub fn worktree_remove_args(args: &Map<String, Value>) -> Result<(String, String
     Ok((name("repo")?, name("piece")?, delete_branch))
 }
 
+/// The branch folder [`WORKTREE_UPDATE`] is asked to update by name (#8356), `repo` and
+/// `piece` both, or `None` where neither is given: the tool then updates the folder the chat
+/// started in. The tool's server runs where the chat started, so a chat that cut a folder from
+/// its workspace and moved into it names it here.
+pub fn worktree_update_folder(
+    args: &Map<String, Value>,
+) -> Result<Option<(String, String)>, String> {
+    let name = |key: &str| match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) if !name.trim().is_empty() => Ok(Some(name.trim().to_owned())),
+        _ => Err(format!("{key} is the name of the branch folder's {key}")),
+    };
+    match (name("repo")?, name("piece")?) {
+        (Some(repo), Some(piece)) => Ok(Some((repo, piece))),
+        (None, None) => Ok(None),
+        _ => Err("name the branch folder with both repo and piece, or neither".to_owned()),
+    }
+}
+
 /// What [`WORKTREE_UPDATE`] is asked to do: `start` (the default), `merge`, `continue` or
 /// `abort`; for a branch folder's start or merge, the `base` branch; and for a merge, whether a
 /// conflicted screenshot baseline takes the base's copy.
@@ -821,7 +840,8 @@ pub static TOOLS: [Tool; 33] = [
                       is not committed. A conflict stops it and names the files: resolve them, \
                       then call it with step continue, or abort. Step merge merges the base into \
                       a branch folder instead of rebasing onto it, so no commit is rewritten and \
-                      a plain push follows.",
+                      a plain push follows. A chat that started outside the branch folder it \
+                      works in names it with repo and piece.",
         schema: || {
             json!({
                 "type": "object",
@@ -843,6 +863,18 @@ pub static TOOLS: [Tool; 33] = [
                         "type": "boolean",
                         "description": "At merge only: a conflicted .png under a __screenshots__ \
                                         folder takes the base's copy. Nothing else does.",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "With piece: the repo of the branch folder of this \
+                                        chat's workspace to update, where the chat started \
+                                        outside it (this tool runs where the chat started, not \
+                                        where it has moved to since).",
+                    },
+                    "piece": {
+                        "type": "string",
+                        "description": "With repo: that branch folder's name, as `purlis \
+                                        worktree list` shows it.",
                     },
                 },
                 "additionalProperties": false,

@@ -85,6 +85,18 @@ npm run e2e:relaunch          # in app/, with the app already built with the `e2
 CI also runs clippy on the app crate (`--workspace`), after creating an empty `app/dist` so it
 compiles without a frontend build.
 
+CI also runs the app's whole lib suite with the `e2e` feature on, in a job of its own
+(`rust-app-e2e`, #7872). That covers a test only the `e2e` build compiles
+(`#[cfg(feature = "e2e")]`, or a module gated so), and a test of code whose `e2e` branch
+differs. To run it yourself, first building the binaries its host tests start, as the job does
+(a test builds a missing one itself, but then waits out its host's 20 s over that build):
+
+```bash
+cargo build -p purlis-app --features e2e --bin purlis-app
+cargo build -p purlis-cli --bin purlis
+cargo test -p purlis-app --lib --features e2e
+```
+
 On Linux, CI also holds the built app's cold start to the spec's 2 s limit on the desktops
 purlis#24 is about. Each case launches the debug build once, discarded, then five times on
 a fresh HOME and XDG profile each. The median of the five must be inside the limit and no one
@@ -189,6 +201,59 @@ purlis secret exec <vault> --env ANTHROPIC_API_KEY=<key> -- \
 On Codex or opencode, add `--harness` and `--proposer "$(command -v claude)"`; Codex also needs
 `--env OPENAI_API_KEY=<key>`.
 
+### Real-infrastructure tests and the remote fault suite
+
+A test that needs a rig (an sshd, a dind, a systemd machine: `tests/remote-docker/up.sh`,
+`tests/remote-podman/up.sh`, `tests/ssh-runner/up.sh` and `up-systemd.sh`) finds it through
+`crates/purlis-core/tests/support/real_infra.rs` (#7188). On a laptop without the rig it prints
+`SKIP real-infra: …` and passes; with `PURLIS_PARITY=1`, which the `parity` and `remote-parity`
+jobs set, a missing fixture fails the test. Never write `let Some(fixture) = fixture() else { return }`
+around an `std::env::var(...).ok()?`: put the lookup behind `fixture_or_skip`.
+
+The rigs' machine images are pulled by digest, not built in the job (#7983):
+`tests/parity/fixture-images.json` pins each one beside the source it was built from, and
+`node tools/fixture-images.mjs prepare-all` pulls them (or builds one whose files your change moved
+past its pin, with a warning) before any `up.sh` runs. A change to a fixture's Dockerfile or the
+files it copies is published by `.github/workflows/parity-fixture-images.yml` once it is on main,
+which then pushes the new pins to the branch `parity-fixture-images/pins` and names its compare
+link in the run's notices: open its pull request from there, so its checks run, and merge it. Never write a digest into the manifest by hand: `fixture-images.mjs pin` records the source
+with it.
+
+The runner image's OS and apt layer is pinned the same way (#8248): `runner-image/base.json`
+pins `ghcr.io/purlis/purlis-runner-base`, the `base` stage of `runner-image/Dockerfile`, and every
+CI build of the image (`runner-image/build-here.sh`, and `runner-image.yml`'s build of a pull
+request) adds only purlis's own layers to it. A release does not use the pin: it builds the base
+from Ubuntu's archive, with that day's packages. A change to the Dockerfile up to and including
+its `base` stage, comments included, makes the pin stale, and your pull
+request's builds then make the base themselves, from the archive, with a warning. Once it is on
+main, `.github/workflows/runner-image-base.yml` builds the base, attests it, and pushes the new pin
+to the branch `runner-image-base/pins`; it does so each Monday too. Open that branch's pull
+request from the compare link in the run's notices, so its checks run, and merge it: until then
+CI stays on the old pin, or builds the base itself. `fixture-images.mjs --manifest
+runner-image/base.json pin runner-base <ref>` is what writes the pin, never a hand edit.
+
+The cluster operator's image takes its CA bundle from the same pin (ADR 0078 as amended
+2026-11-30). `operator/Dockerfile`'s `CERTIFICATES` names the stage the image is built on:
+`archive`, the default and what a publish builds, installs `ca-certificates` from Ubuntu's archive;
+`pinned`, with `RUNNER_BASE` set to the pin, copies only `/etc/ssl/certs/ca-certificates.crt` out of
+it and asks the archive for nothing. Every CI build is pinned: `operator.yml`'s kind run and Pool
+setup's (through `tests/kind-cluster/up.sh`) build with `operator/build-here.sh <context> <tag>`,
+which you can run on your own machine too, and `operator-image.yml`'s run of a pull request takes
+the pin once its provenance verifies. A pinned image lists no `ca-certificates` package in its
+SBOM, so only an archive build is asked for one. With a stale or missing pin, a build installs from
+the archive and warns that it did.
+
+The fault suite is `crates/purlis-core/tests/it/a_live_remote_chat_survives_the_faults_that_define_trust.rs`:
+fifteen cases, one test each, each putting a fault under a live chat with
+`tests/remote-faults/faults.sh` (`drop`, `blackhole`, `slow`, `restart-sshd`, `rotate-hostkey`,
+`kill-runner`, `break-registry`, and `restore`, which undoes them all; every verb can be said twice)
+and checking the outage rules. It runs in `remote-parity`, which is a required check, and nightly,
+where a red run files the issue "the remote fault suite nightly is not clean". There are no retries.
+A case that waits on an unmerged train is `#[ignore = "needs #7187 train A"]` (or `#7190 train D`);
+list them with `cargo nextest list -p purlis-core --test it --run-ignored only -E 'test(/^a_live_remote_chat/)'`.
+Run the script's argument handling anywhere with `node --test tools/remote-faults.test.mjs`
+(`FAULTS_DRY_RUN=1` prints what it would send to a container).
+
 ### A built-in skill's description: the house style
 
 A harness picks a skill by its description alone, among every other skill the person has, so a
@@ -226,6 +291,40 @@ events busy chats send the window) is `npm run e2e:scale` in `app/`, on a releas
 `app/e2e/wdio.scale.conf.ts` says what it needs. A missed budget fails nothing: the nightly run
 keeps one issue labelled `scale-regression` open while any is missed.
 
+## Local macOS signing (no Keychain prompts)
+
+The linker signs every local build ad hoc, so its Keychain identity is its cdhash, and that
+changes on every build. A Keychain item's access list then sees each rebuild as a new app and asks
+for your login password again. `.cargo/config.toml` therefore points every macOS target's runner
+at `tools/macos-dev-sign-run.sh`, which signs the binary with one stable identity and the
+identifier `dev.purlis.local.<binary name>` before it runs (never `dev.purlis.app`, the released
+app's). It covers `cargo run`, `cargo test`, `cargo nextest run` and the app `npm run tauri dev`
+starts, which runs `cargo run`. A binary already signed that way is left alone, so a run costs one
+`codesign -dv`. On CI, or with no identity, it does nothing.
+
+It picks the first of:
+
+1. `PURLIS_DEV_SIGN_IDENTITY`, a certificate's name or SHA-1, if set.
+2. The first valid `Apple Development:` identity in `security find-identity -v -p codesigning`.
+3. A certificate named `purlis dev`.
+4. None: the binary runs unsigned, and one hint a day says so.
+
+To get an identity, either:
+
+- **An Apple Development certificate.** Sign into Xcode → Settings → Accounts → the Purlis, Inc
+  team → Manage Certificates → **+** → Apple Development.
+- **A self-signed one.** Keychain Access → Certificate Assistant → Create a Certificate, named
+  `purlis dev`, identity type Self Signed Root, certificate type Code Signing.
+
+With several Apple Development certificates, the first listed wins, and the order can change when
+one is added or renewed (a new identity asks once more): set `PURLIS_DEV_SIGN_IDENTITY` to pin one.
+
+The first signature may ask once for access to the certificate's key: choose Always Allow.
+
+**One prompt per identity.** The installed app and a local build are different apps to the
+Keychain (the first is signed by the release, the second by your identity), so each asks once, and
+then not again after a rebuild.
+
 ## CI's caches
 
 The repository may hold 10 GB of Actions cache. Past that, GitHub evicts the least recently used
@@ -250,7 +349,7 @@ What `main` keeps, measured on 2026-11-08 (#5858):
 | rust-cache `app` (Linux, macOS) | 0.90 + 0.67 GB | `app` |
 | rust-cache `lint` | 0.73 GB | `lint` |
 | rust-cache `scenario` (macOS) | 0.49 GB | the macOS scenario legs, `stress` |
-| rust-cache `dev-release` (outcome bars) | 0.76 GB a platform | `outcome-bars`, `outcome-bars-linux` |
+| rust-cache `dev-release` (outcome bars) | 0.76 GB a platform | `outcome-bars.yml`'s `outcome-bars`, `outcome-bars-linux` |
 | rust-cache `bench` | 0.21 GB | `bench` |
 | sccache (macOS) | about 1 GB, new entries every merge | the macOS builds |
 | npm (`npm-ci`) | 0.1 GB a lockfile and OS | the web, app, scenario, stories and docs jobs |
@@ -272,8 +371,10 @@ prints what to type to install each one. A build started by hand uses the stable
 with ([ADR 0092](adr/0092-the-channels-differ-in-optimisation-profile-and-bundle-set-and-in-nothing-else.md)).
 
 The app updates itself from those channels, and `purlis update --channel dev|stable` picks
-one. Published builds are updater-signed (minisign) and Developer ID signed, **not notarized**,
-so a first install from a browser meets Gatekeeper once and updates do not. How that works, and
+one. Published builds are updater-signed (minisign) and, when the Apple secrets are set, Developer
+ID signed on a GitHub-hosted runner (`build` never holds that key; the `sign-macos` job does). A
+stable build is also notarized; a dev build is not, so a first install of one from a browser meets
+Gatekeeper once and updates do not. How that works, and
 the keys and secrets only the operator can set up, are in [`docs/updating.md`](updating.md)
 and [ADR 0042](adr/0042-charter-updates-itself-and-nothing-it-cannot-verify-reaches-it.md).
 
@@ -281,4 +382,10 @@ The bundles carry the `purlis` binary beside the app's own executable, because t
 that one for hooks and deliberately does not look at `PATH`. It is staged as a Tauri sidecar by
 the workflow and declared in `app/src-tauri/tauri.release.conf.json`, which exists only so that
 a plain checkout — where the sidecar has not been built — still builds in CI.
+
+**A build with Web Inspector** (FS-W9, #7899): `cd app && npx tauri build --no-bundle --features
+inspect` turns on Tauri's `devtools`, so Safari's Develop menu can record a timeline of the window
+for `tools/stall-causes.mjs`. It is for a build measured on your own machine and never ships: on
+macOS it uses a private API, and `no_release_build_turns_on_the_test_fence` and
+`tools/release-features.mjs` fail a release build that carries it.
 

@@ -43,6 +43,7 @@ import {
   type DispatchWhen,
 } from "./dispatches";
 import { useWhileShown } from "./whileShown";
+import { useRowsChanged } from "./planeChanged";
 import { Button } from "./ui/button/Button";
 import { SigningRefusal, useSigningWaiting } from "./SigningRefusal";
 import { Twist } from "./ui/disclosure/Disclosure";
@@ -171,6 +172,9 @@ export function DispatchesTab({
     setDiscarding(undefined);
     setAgain((was) => was + 1);
   };
+  // A record's own change, which no file of the project announces: the folder a merge's tidy
+  // took away or kept, once it has run (#8021).
+  const rowsChanged = useRowsChanged([plane]);
   useEffect(() => {
     let gone = false;
     void commands
@@ -185,7 +189,7 @@ export function DispatchesTab({
     return () => {
       gone = true;
     };
-  }, [plane, changed, again]);
+  }, [plane, changed, again, rowsChanged]);
   // A running dispatch's time, its needs-you count and its end are the app's own writes, which
   // no change in the project's files announces: read again while one is running. So is a
   // dispatch waiting on memory starting by itself (#1467).

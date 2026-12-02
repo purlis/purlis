@@ -7,13 +7,21 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { freemem, homedir, hostname, loadavg } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import {
+  type Machine,
+  type RunnerSample,
+  parseSwapUsedMb,
+  rank,
+  referenceBasis,
+} from "./openTimes.js";
 import {
   HARNESS,
   PROGRAM_COLUMNS,
@@ -85,6 +93,88 @@ function processes(): ProcessRow[] {
  */
 export function harnessesRunning(): number {
   return processes().filter((row) => runs(row.program, HARNESS)).length;
+}
+
+/**
+ * How many fake harnesses run, by the cheapest answer: one `ps` of the program column alone,
+ * with no command lines to carry (a sandboxed chat's is hundreds of KiB) and no second listing
+ * to join. It is what the fifty opens are timed with (#7523 diagnosis): the full
+ * {@link harnessesRunning} grew with the process table and was part of every measured open.
+ */
+export function harnessesRunningCheaply(): number {
+  return ps(["-A", "-o", "comm="])
+    .split("\n")
+    .filter((line) => {
+      const path = line.trimEnd();
+      return runs(path.slice(path.lastIndexOf("/") + 1), HARNESS);
+    }).length;
+}
+
+/** The runner now: free memory, swap in use (macOS `sysctl`, Linux `/proc/meminfo`) and load. */
+export function runnerNow(): RunnerSample {
+  let swapMb: number | null = null;
+  try {
+    if (process.platform === "darwin") {
+      swapMb = parseSwapUsedMb(
+        execFileSync("sysctl", ["vm.swapusage"], { encoding: "utf8", timeout: 2_000 }),
+      );
+    } else if (process.platform === "linux") {
+      const info = readFileSync("/proc/meminfo", "utf8");
+      const kb = (key: string) => Number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(info)?.[1]);
+      swapMb = Math.round((kb("SwapTotal") - kb("SwapFree")) / 1024);
+      if (!Number.isFinite(swapMb)) swapMb = null;
+    }
+  } catch {
+    swapMb = null;
+  }
+  return {
+    swapMb,
+    freeMb: Math.round(freemem() / 1_048_576),
+    load: Math.round(loadavg()[0] * 100) / 100,
+  };
+}
+
+/**
+ * **The machine's reference** (#8516): a fixed piece of work, a Node process that hashes a
+ * fixed 1 MiB buffer forty times, timed seven times on this machine and its median taken. It
+ * starts a process, loads a runtime and spends CPU, as an open does, and none of it is the app:
+ * a runner slower at everything runs it slower, a slower start of the app does not. Timed
+ * before the first of the fifty opens and again after the last, and the machine is read by
+ * the quicker of the two (`referenceMs` in `openTimes.ts`): a start that leaves the app busy
+ * slows only the second, so it cannot excuse itself, and a runner stalled during one of them
+ * does not stretch the limits. `null` when it could not be run.
+ */
+export function machineReferenceMs(): number | null {
+  const work =
+    "const c=require('node:crypto');let h=Buffer.alloc(1<<20);" +
+    "for(let i=0;i<40;i++)h=c.createHash('sha256').update(h).digest().toString('hex')" +
+    ".repeat(16384).slice(0,1<<20);";
+  const times: number[] = [];
+  for (let round = 0; round < 7; round++) {
+    const started = process.hrtime.bigint();
+    const ran = spawnSync(process.execPath, ["-e", work], { timeout: 10_000 });
+    if (ran.status !== 0) return null;
+    times.push(Number(process.hrtime.bigint() - started) / 1e6);
+  }
+  return Math.round(rank(times, 0.5));
+}
+
+/**
+ * This machine, as a verdict on the open times names it, with its reference timed now, before
+ * the first open; the spec times it again after the last ({@link machineReferenceMs}).
+ */
+export function machineNow(): Machine {
+  const image = [process.env.ImageOS, process.env.ImageVersion].filter(Boolean).join(" ");
+  return {
+    name: process.env.RUNNER_NAME ?? hostname(),
+    image:
+      image === ""
+        ? `none named (RUNNER_ENVIRONMENT ${process.env.RUNNER_ENVIRONMENT ?? "unset"})`
+        : image,
+    referenceBeforeMs: machineReferenceMs(),
+    referenceAfterMs: null,
+    basis: referenceBasis(process.platform, process.env.RUNNER_ENVIRONMENT),
+  };
 }
 
 /**

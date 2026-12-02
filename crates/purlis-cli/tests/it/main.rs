@@ -28,8 +28,10 @@
 mod support;
 
 mod a_brokered_run_is_held_on_linux;
+mod a_chat_cannot_write_under_the_clone_s_app_state;
 mod a_chat_proposes_a_pin_and_pins_nothing;
 mod a_chat_reporting_bypass_outside_its_armed_hook_is_attended;
+mod a_chat_s_prune_without_the_app_keeps_every_branch_and_says_so;
 mod a_chat_s_unrecorded_clone_raises_record_this_repo;
 mod a_chats_git_is_answered_with_the_sentinel_for_recorded_hosts_and_reaches_no_login_of_the_persons;
 mod a_chats_ssh_reaches_a_listed_host_through_its_route;
@@ -109,6 +111,7 @@ mod plane_resolution;
 mod plane_root;
 mod plugin_install;
 mod pool_setup;
+mod pool_status_in_a_chat;
 mod profile_create;
 mod profile_list;
 mod profile_sign_in;
@@ -136,6 +139,7 @@ mod purlis_skill_revert_asks_before_a_version_that_widens;
 mod purlis_skill_runs_lists_runs_with_their_signals;
 mod repo_commands;
 mod report;
+mod report_diagnostics;
 mod runners_left_behind_at_the_command_line;
 mod save_pull;
 mod secrets;

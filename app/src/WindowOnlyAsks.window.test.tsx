@@ -73,7 +73,7 @@ function core({
     asked.push({ cmd, args });
     if (cmd === "asks_waiting")
       return { plane: PLANE, asks, with_asking_chat: [], on_finish_rows: onFinishRows };
-    if (cmd === "finished_turns") return turns;
+    if (cmd === "finished_turns") return { turns, locks: "0" };
     if (cmd === "use_one_address" || cmd === "clone_with_sign_in" || cmd === "record_repo")
       return "done";
     if (cmd === "vouch_clone") {

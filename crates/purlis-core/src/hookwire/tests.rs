@@ -594,6 +594,15 @@ fn a_git_ask_is_read_back_whole_and_names_the_chat_its_token_must_be() {
             piece: "p1".to_owned(),
             delete_branch: true,
         },
+        GitWork::WorktreeDone {
+            repo: "widget".to_owned(),
+            piece: "p1".to_owned(),
+        },
+        GitWork::WorktreeAbandon {
+            repo: "widget".to_owned(),
+            piece: "p1".to_owned(),
+            reason: "the base moved under it".to_owned(),
+        },
         GitWork::WorktreeClaim {
             repo: "widget".to_owned(),
             piece: "p1".to_owned(),
@@ -767,6 +776,7 @@ fn a_dispatch(chat: u32) -> Ask {
         ticket: "t".repeat(64),
         long: false,
         runs_on: None,
+        start: None,
     }))
 }
 
@@ -824,6 +834,7 @@ fn a_dispatch_has_no_field_that_says_who_asks_but_the_chats_number() {
             ticket: "t".to_owned(),
             long: false,
             runs_on: None,
+            start: None,
         }
     );
 }
@@ -853,6 +864,7 @@ fn a_dispatch_says_where_in_one_word_and_has_no_field_for_a_folder_or_a_branch()
             ticket: "t".to_owned(),
             long: false,
             runs_on: None,
+            start: None,
         }
     );
     // And it is written back as that one word.
@@ -1573,6 +1585,9 @@ fn the_variables_a_session_must_not_inherit_are_the_ones_that_name_a_harness() {
     assert!(NOT_INHERITED.contains(&CHAT_ID_ENV));
     // Nor the launcher's chat's proxy: whether a chat's web tools are judged is its own level's.
     assert!(NOT_INHERITED.contains(&PROXY_ENV));
+    // Nor a shell tab's mark (#7694): an app started from a shell tab hands no chat the
+    // person's terminal.
+    assert!(NOT_INHERITED.contains(&crate::shellguard::SHELL_TAB_ENV));
     // charter's own two are set per session, after these are removed, so they are not
     // here — removing them would remove what the app just put in.
     assert!(!NOT_INHERITED.contains(&SOCKET_ENV));
@@ -2890,7 +2905,10 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::Attendance(_)
                 | Ask::Policy(_)
                 | Ask::PolicyLog(_)
-                | Ask::RemoteRefs(_) => Answer::No {
+                | Ask::RemoteRefs(_)
+                | Ask::Prerequisites(_)
+                | Ask::PoolStatus(_)
+                | Ask::PoolStandings(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
             }
@@ -3022,6 +3040,7 @@ fn a_dispatch_is_taken_only_on_the_connection_that_minted_its_ticket_and_only_on
     the_ticket_is_its_connection_s_alone(|ticket| {
         Ask::Dispatch(Box::new(DispatchAsk {
             runs_on: None,
+            start: None,
             chat: 3,
             to: None,
             name: "check the queue".to_owned(),
@@ -5680,4 +5699,43 @@ fn a_window_only_ask_is_read_as_one_from_the_chat_it_names_and_names_no_workspac
     };
     assert_eq!(read, ask);
     assert!(!text.contains("workspace"), "{text}");
+}
+
+#[test]
+fn the_folder_a_claude_code_chat_works_in_rides_its_reports_and_is_never_kept() {
+    // #6367: where a relative path in its pane starts. Read by its own harness's adapter only.
+    let payload = |cwd: &str| {
+        serde_json::json!({
+            "session_id": "11111111-2222-4333-8444-555555555555",
+            "cwd": cwd,
+        })
+        .to_string()
+    };
+    let on = |harness: &str| {
+        env_of(&[
+            (SOCKET_ENV, "/tmp/s.sock"),
+            (CHAT_ENV, "7"),
+            (HARNESS_ENV, harness),
+        ])
+    };
+    let report = Report::read(Event::Stop, &payload("/work/app"), &on("claude-code")).expect("one");
+    assert_eq!(
+        report.detail.folder,
+        Some(std::path::PathBuf::from("/work/app"))
+    );
+    let back: Report =
+        serde_json::from_str(&serde_json::to_string(&report).expect("json")).expect("reads");
+    assert_eq!(back.detail.folder, report.detail.folder);
+    assert_eq!(report.at_rest().detail.folder, None);
+    // A relative or odd cwd is none, and so is one a harness whose word is not read names.
+    let relative = Report::read(Event::Stop, &payload("app"), &on("claude-code")).expect("one");
+    assert_eq!(relative.detail.folder, None);
+    for other in ["codex", "opencode"] {
+        let report = Report::read(Event::Stop, &payload("/work/app"), &on(other)).expect("one");
+        assert_eq!(report.detail.folder, None, "{other}");
+    }
+    assert!(
+        !serde_json::to_string(&relative).unwrap().contains("folder"),
+        "a report that names no folder writes the line it always wrote"
+    );
 }

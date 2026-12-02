@@ -597,13 +597,14 @@ pub fn derive_with(
             && key != crate::skills::source::TABLE
             && key != crate::skills::grades::cap::TABLE
             && key != crate::chatscreens::TABLE
+            && key != crate::hibernateafter::TABLE
         {
             let name = shown::short(key);
             set.refused.push(Refused {
                 reason: format!(
                     "[{name}] in charter.local.toml is not read — that file carries \
                      [harness], [extensions], [theme], [harness_skills], [plane], [repos], \
-                     [chat_env], [sandbox] hosts, [dispatch] limits, [[skill_sources]], [skill_grades] and [task_screens], and nothing else, because an ignored file must not change plane policy \
+                     [chat_env], [sandbox] hosts, [dispatch] limits, [[skill_sources]], [skill_grades], [task_screens] and [chats], and nothing else, because an ignored file must not change plane policy \
                      with no trace in git. Put [{name}] in charter.toml."
                 ),
                 name,
@@ -1318,8 +1319,6 @@ fn checked_within(root: &Path, git: Option<&Path>, timeout: std::time::Duration)
     if let Some(kept) = kept {
         return kept;
     }
-    #[cfg(test)]
-    GIT_ASKS.with(|asks| asks.set(asks.get() + 1));
     let check = check_of(root, git_path_state(root, git, timeout));
     ASKED_ONCE.with_borrow_mut(|kept| {
         if let Some(kept) = kept {
@@ -1401,13 +1400,6 @@ impl FileStamp {
 /// ([`git_asked_once`]).
 type AskedOnce =
     Option<std::collections::HashMap<(PathBuf, Option<PathBuf>), (Stamp, IgnoreCheck)>>;
-
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread has gone to git about a Local file, for a test of a read that
-    /// must not: each is a `git status`, 150 ms on the macOS runner (#4351).
-    pub(crate) static GIT_ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 thread_local! {
     static ASKED_ONCE: std::cell::RefCell<AskedOnce> = const { std::cell::RefCell::new(None) };

@@ -7,6 +7,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PoolSetupShown, PoolSetupStep } from "../bindings";
 import { ConnectStep, overOf, routeOf, tcpRouteOf, verdictsOf } from "./ConnectStep";
+import { NOTHING_CHOSEN } from "./PoolStep";
 
 const FINGERPRINT = "SHA256:dmeCC9oOb+c7VYVBSUAdgQchZHZQyXKWgKnGQxfh2rA";
 const CA =
@@ -36,6 +37,7 @@ const step = (more: Partial<PoolSetupStep>): PoolSetupStep => ({
   name: "Connect",
   state: "current",
   line: null,
+  took_ms: null,
   findings: [],
   next: {
     id: "connect-machine",
@@ -70,6 +72,7 @@ const step = (more: Partial<PoolSetupStep>): PoolSetupStep => ({
   undo: null,
   admin: null,
   prefill: null,
+  forge: null,
   ...more,
 });
 
@@ -89,6 +92,7 @@ const shown = (one: PoolSetupStep): PoolSetupShown => ({
     joining: false,
     pinned: null,
     key_changed: false,
+    kubeconfig: null,
   },
   steps: [one],
 });
@@ -118,6 +122,27 @@ afterEach(() => {
 });
 
 describe("ConnectStep", () => {
+  it("never says Connected, or ready to run chats, beside a pool whose add was not taken", () => {
+    core();
+    const one = step({ state: "done", next: null });
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    render(
+      <ConnectStep
+        step={one}
+        shown={
+          {
+            ...shown(one),
+            pool_state: { pool: "lab", state: "refused", reason: "no room" },
+          } as PoolSetupShown
+        }
+        plane="p"
+        {...props}
+      />,
+    );
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.queryByText(/is ready to run your chats/)).toBeNull();
+  });
+
   it("contacts the machine only when Connect to it is pressed, and shows what the core read", async () => {
     const met = shown(step({ next: null }));
     const calls = core({ pool_setup_connect: () => met });
@@ -295,6 +320,350 @@ describe("ConnectStep", () => {
         args: { plane: "p", fingerprint: FINGERPRINT },
       }),
     );
+  });
+
+  it("merges Connect and Pool: naming the pool joins the trust, and one press runs every check to a linked runner", async () => {
+    const IMAGE = "ghcr.io/purlis/runner@sha256:" + "a".repeat(64);
+    const made = shown(step({ state: "done" }));
+    const calls = core({
+      runner_image_of_this_version: () => ({ state: "ours", image: IMAGE }),
+      pool_setup_trust_and_create: () => ({ shown: made, breaks: [], refused: null }),
+    });
+    const trusting = step({
+      next: {
+        id: "trust-machine",
+        label: "Trust this machine",
+        does: "Keeps this key for the pool.",
+        command: null,
+        url: null,
+      },
+      machine: {
+        route: "ssh://sam@build-box",
+        identity: null,
+        host: "build-box",
+        key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+        known: null,
+        trusted: null,
+        now: null,
+        engine: null,
+        over: "ssh",
+        tls: null,
+        ca: null,
+        trusted_ca: null,
+        ca_now: null,
+        context: null,
+      },
+    });
+    const typed = vi.fn();
+    const adding = {
+      making: false,
+      set: vi.fn(),
+      typed: "lab",
+      type: typed,
+      chosen: NOTHING_CHOSEN,
+      choose: vi.fn(),
+    };
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    render(
+      <ConnectStep step={trusting} shown={shown(trusting)} plane="p" adding={adding} {...props} />,
+    );
+    expect(screen.getByRole("textbox", { name: "Name the pool" })).toHaveValue("lab");
+    await userEvent.click(screen.getByRole("radio", { name: /Only me/ }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.cmd === "runner_image_of_this_version")).toBe(true),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Trust and create the pool" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "pool_setup_trust_and_create",
+        args: {
+          plane: "p",
+          fingerprint: FINGERPRINT,
+          owned: true,
+          adding: expect.objectContaining({ name: "lab", image: IMAGE }),
+        },
+      }),
+    );
+    await waitFor(() => expect(props.onShown).toHaveBeenCalledWith(made));
+    expect(props.changed).toHaveBeenCalled();
+  });
+
+  it("says why a refused add was refused, and keeps going from the pool the core kept", async () => {
+    const IMAGE = "ghcr.io/purlis/runner@sha256:" + "b".repeat(64);
+    const kept = shown(step({ state: "attention" }));
+    core({
+      runner_image_of_this_version: () => ({ state: "ours", image: IMAGE }),
+      pool_setup_trust_and_create: () => ({
+        shown: kept,
+        breaks: [],
+        refused: "Docker on build-box refused to start the runner.",
+      }),
+    });
+    const trusting = step({
+      next: {
+        id: "trust-machine",
+        label: "Trust this machine",
+        does: "Keeps this key for the pool.",
+        command: null,
+        url: null,
+      },
+      machine: {
+        route: "ssh://sam@build-box",
+        identity: null,
+        host: "build-box",
+        key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+        known: null,
+        trusted: null,
+        now: null,
+        engine: null,
+        over: "ssh",
+        tls: null,
+        ca: null,
+        trusted_ca: null,
+        ca_now: null,
+        context: null,
+      },
+    });
+    const adding = {
+      making: false,
+      set: vi.fn(),
+      typed: undefined,
+      type: vi.fn(),
+      chosen: NOTHING_CHOSEN,
+      choose: vi.fn(),
+    };
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    render(
+      <ConnectStep step={trusting} shown={shown(trusting)} plane="p" adding={adding} {...props} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Trust and create the pool" }));
+    expect(await screen.findByText(/refused to start the runner/)).toBeInTheDocument();
+    expect(props.onShown).toHaveBeenCalledWith(kept);
+    expect(props.changed).not.toHaveBeenCalled();
+  });
+
+  it("waits for the runner image before Trust and create the pool, and never says the build names none while it is still being read (#7871)", async () => {
+    const IMAGE = "ghcr.io/purlis/runner@sha256:" + "c".repeat(64);
+    let offer: (image: unknown) => void = () => {};
+    const calls = core({
+      runner_image_of_this_version: () =>
+        new Promise((resolve) => {
+          offer = resolve;
+        }),
+      pool_setup_trust: () => shown(step({ state: "done" })),
+      pool_setup_trust_and_create: () => ({
+        shown: shown(step({ state: "done" })),
+        breaks: [],
+        refused: null,
+      }),
+    });
+    const trusting = step({
+      next: {
+        id: "trust-machine",
+        label: "Trust this machine",
+        does: "Keeps this key for the pool.",
+        command: null,
+        url: null,
+      },
+      machine: {
+        route: "ssh://sam@build-box",
+        identity: null,
+        host: "build-box",
+        key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+        known: null,
+        trusted: null,
+        now: null,
+        engine: null,
+        over: "ssh",
+        tls: null,
+        ca: null,
+        trusted_ca: null,
+        ca_now: null,
+        context: null,
+      },
+    });
+    const adding = {
+      making: false,
+      set: vi.fn(),
+      typed: "lab",
+      type: vi.fn(),
+      chosen: NOTHING_CHOSEN,
+      choose: vi.fn(),
+    };
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    render(
+      <ConnectStep step={trusting} shown={shown(trusting)} plane="p" adding={adding} {...props} />,
+    );
+    await waitFor(() =>
+      expect(calls.some((call) => call.cmd === "runner_image_of_this_version")).toBe(true),
+    );
+    const create = screen.getByRole("button", { name: "Trust and create the pool" });
+    expect(create).toBeDisabled();
+    expect(screen.getByText(/Reading the runner image this build/)).toBeInTheDocument();
+    await userEvent.click(create);
+    expect(screen.queryByText(/names no runner image/)).not.toBeInTheDocument();
+    expect(calls.some((call) => call.cmd === "pool_setup_trust_and_create")).toBe(false);
+
+    // Trust this machine only needs no image, so it works while the image is read.
+    await userEvent.click(screen.getByRole("button", { name: "Trust this machine only" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "pool_setup_trust",
+        args: { plane: "p", fingerprint: FINGERPRINT },
+      }),
+    );
+
+    offer({ state: "ours", image: IMAGE });
+    await waitFor(() => expect(create).toBeEnabled());
+    expect(screen.queryByText(/Reading the runner image this build/)).not.toBeInTheDocument();
+    await userEvent.click(create);
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "pool_setup_trust_and_create",
+        args: expect.objectContaining({ adding: expect.objectContaining({ image: IMAGE }) }),
+      }),
+    );
+    expect(screen.queryByText(/names no runner image/)).not.toBeInTheDocument();
+  });
+
+  it("says the build names no runner image only once purlis has said it names none (#7871)", async () => {
+    const calls = core({ runner_image_of_this_version: () => ({ state: "none_named" }) });
+    const trusting = step({
+      next: {
+        id: "trust-machine",
+        label: "Trust this machine",
+        does: "Keeps this key for the pool.",
+        command: null,
+        url: null,
+      },
+      machine: {
+        route: "ssh://sam@build-box",
+        identity: null,
+        host: "build-box",
+        key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+        known: null,
+        trusted: null,
+        now: null,
+        engine: null,
+        over: "ssh",
+        tls: null,
+        ca: null,
+        trusted_ca: null,
+        ca_now: null,
+        context: null,
+      },
+    });
+    const adding = {
+      making: false,
+      set: vi.fn(),
+      typed: "lab",
+      type: vi.fn(),
+      chosen: NOTHING_CHOSEN,
+      choose: vi.fn(),
+    };
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    render(
+      <ConnectStep step={trusting} shown={shown(trusting)} plane="p" adding={adding} {...props} />,
+    );
+    const create = screen.getByRole("button", { name: "Trust and create the pool" });
+    await waitFor(() => expect(create).toBeEnabled());
+    await userEvent.click(create);
+    expect(await screen.findByText(/names no runner image/)).toBeInTheDocument();
+    expect(calls.some((call) => call.cmd === "pool_setup_trust_and_create")).toBe(false);
+  });
+
+  it("says why the runner image could not be read, never that the build names none, when reading it failed (#7871)", async () => {
+    const calls = core({
+      runner_image_of_this_version: () => {
+        throw "The release's image list could not be read.";
+      },
+    });
+    const trusting = step({
+      next: {
+        id: "trust-machine",
+        label: "Trust this machine",
+        does: "Keeps this key for the pool.",
+        command: null,
+        url: null,
+      },
+      machine: {
+        route: "ssh://sam@build-box",
+        identity: null,
+        host: "build-box",
+        key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+        known: null,
+        trusted: null,
+        now: null,
+        engine: null,
+        over: "ssh",
+        tls: null,
+        ca: null,
+        trusted_ca: null,
+        ca_now: null,
+        context: null,
+      },
+    });
+    const adding = {
+      making: false,
+      set: vi.fn(),
+      typed: "lab",
+      type: vi.fn(),
+      chosen: NOTHING_CHOSEN,
+      choose: vi.fn(),
+    };
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    render(
+      <ConnectStep step={trusting} shown={shown(trusting)} plane="p" adding={adding} {...props} />,
+    );
+    const create = screen.getByRole("button", { name: "Trust and create the pool" });
+    await waitFor(() => expect(create).toBeEnabled());
+    await userEvent.click(create);
+    expect(await screen.findByText(/image list could not be read/)).toBeInTheDocument();
+    expect(screen.queryByText(/names no runner image/)).not.toBeInTheDocument();
+    expect(calls.some((call) => call.cmd === "pool_setup_trust_and_create")).toBe(false);
+  });
+
+  it("draws each check line's time, and what a slow one waited on", () => {
+    core();
+    draw(
+      step({
+        state: "done",
+        machine: {
+          route: "ssh://sam@build-box",
+          identity: null,
+          host: "build-box",
+          key: null,
+          known: null,
+          trusted: null,
+          now: null,
+          engine: null,
+          over: "ssh",
+          tls: null,
+          ca: null,
+          trusted_ca: null,
+          ca_now: null,
+          context: null,
+          checked: [
+            "unconfined",
+            "unsupported-architecture",
+            "image-unreachable",
+            "kernel-short",
+            "disk-full",
+          ],
+          took: [
+            { cause: "unconfined", took_ms: 120, waiting_on: null },
+            {
+              cause: "image-unreachable",
+              took_ms: 41000,
+              waiting_on: "Waiting on build-box to download the runner image from its registry.",
+            },
+          ],
+        },
+      }),
+    );
+    expect(screen.getByText("0.1 s")).toBeInTheDocument();
+    expect(screen.getByText("41 s")).toBeInTheDocument();
+    expect(screen.getByText(/to download the runner image from its registry/)).toBeInTheDocument();
   });
 
   it("checks a made pool's machine again now when Check again is pressed, and shows what it read", async () => {

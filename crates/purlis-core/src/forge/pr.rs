@@ -177,14 +177,19 @@ pub(super) fn is_object_name(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// How `charter change land` has its own landing commit made: a merge commit or a squash, with
-/// the subject and body charter writes, which carry the `Charter-Change:` trailer where the
-/// forge lets charter write the message (ADR 0060 §4).
+/// How a landing commit is made: a merge commit or a squash, and its subject and body.
+///
+/// `purlis change land` writes both, carrying the `Charter-Change:` trailer where the forge lets
+/// it write the message (ADR 0060 §4). A merge on the person's press writes neither (#8559): a
+/// `None` is left out of the forge's request, so the forge writes its own default text or the
+/// project's template, as its own Merge button would.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeAs {
     pub squash: bool,
-    pub title: String,
-    pub message: String,
+    /// The commit's subject, or `None` for the forge's own.
+    pub title: Option<String>,
+    /// The commit's body, or `None` for the forge's own.
+    pub message: Option<String>,
 }
 
 /// **Where an open request stands, as a merge ask needs it** ([`super::backend::Requests::head`]):
@@ -475,6 +480,31 @@ pub struct Request {
     /// The commit the request's branch is at, as the forge says. Checks are read at exactly
     /// this commit and at no other.
     pub head: String,
+    /// The branch it asks to merge into, or merged into: GitHub's `base.ref`, GitLab's
+    /// `target_branch` (R-065). `None` where the forge did not name one.
+    pub base: Option<String>,
+}
+
+/// **What a conditional read answered** (R-211; design §4.1, C21): the list, changed since the
+/// last read, or `Unchanged`, the forge's `304`. A `304` is seen only at the transport, which
+/// hands back the stored answer under `status: Some(304)`, so `Unchanged` is read from the
+/// status and never from the body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Polled<T> {
+    Changed(T),
+    Unchanged,
+}
+
+/// **A request that closed lately**, as a repo's closed list names it (R-211; design §4.1, C21):
+/// merged or closed unmerged, which it does not say, since only `by_head` and the ancestry check
+/// decide a merge (C3.1). `own` is whether its branch is in the repo itself; a fork's request,
+/// and a deleted fork's, is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closed {
+    pub number: u64,
+    pub head_ref: String,
+    pub own: bool,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// GitHub's methods in charter's order of preference: `(setting, GraphQL enum)`. Rebase keeps

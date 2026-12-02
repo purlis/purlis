@@ -88,6 +88,21 @@ fn an_orphan_is_marked_orphaned_by_restart_explicitly() {
     assert!(live.is_orphaned());
 }
 
+/// #8371: a task whose chat never started is no orphan of a restart, and is never said to
+/// be one when there was none: it says its chat never started, and that a cancel ends it.
+#[test]
+fn a_task_whose_chat_never_started_is_not_said_to_be_orphaned_by_restart() {
+    let live = Liveness::not_started();
+    assert!(!live.running);
+    assert!(live.is_orphaned(), "nothing here can reach it");
+    assert!(!live.said().contains("restart"), "{}", live.said());
+    assert_eq!(
+        live.said(),
+        "its chat never started: no program of it runs under this app, and cancelling it ends \
+         its dispatch and frees its folder"
+    );
+}
+
 #[test]
 fn a_heard_time_after_now_reads_as_just_now() {
     // A clock that stepped back is no age in the future.

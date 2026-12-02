@@ -173,14 +173,27 @@ folded it in) is refused by `SignedIn` itself, and the window draws a Notice fro
 **Unknown scopes fail closed**: a token whose scopes the forge never said (a fine-grained token has no
 scopes header), and an everyday token whose read-back after a second grant failed or said nothing,
 may hold `workflow`, so the account is served to no chat and a Notice says why, until a read-back
-says what it holds.
+says what it holds. **A second sign-in's code stays approvable on GitHub after the person cancels or
+purlis quits**, so the account records each code issued (`ci_flows`, in `forge-accounts.json`, one
+entry per code with the time it lapses) and a sign-in made while any code is unexpired records its
+scopes as not known too (a record that cannot be read counts as unexpired). A code GitHub says is
+dead (it expired, was refused, or was used) ends **its own entry only**: while another is live, a
+second token's clean read-back, a refusal or a sign-in leaves the scopes unknown, and the words say
+to wait for the earlier code to expire (about how long, from the record) and then sign in again.
+Once none is live, the scopes stay unknown until a retry or a new sign-in reads them.
+
+**A chat's sandbox keeps a forge's addresses from the chat** (`sandbox::forgedeny`): a name it resolves
+to, and the ranges a forge publishes (GitHub's, vendored). **A forge with no published ranges** (GitLab,
+a GitHub Enterprise Server host) **is not held by address while its lookups fail and nothing is live**:
+only its names are refused, until a lookup answers. A lookup waits at most three seconds, and a
+timeout is a failed lookup.
 
 **The second token** (`forge::accounts::workflow`, D1.1 and D8.3) is the only credential that may
 push a CI file on GitHub. The everyday sign-in never asks for `workflow`. On the person's press, the
 first time a held CI-file push needs it, a second device sign-in asks for what the account holds and
 `workflow`, and the result is its own keyring item (`purlis/@forge/<host>/<id>`, account
 `workflow`). It is read only by `workflow::for_ci_push`, for a push the person approved, in the
-app's own process; no chat's route reads it. **Its caller is slice F2's held push** (the seam is the
+app's own process; no chat's route reads it. It is kept as the pair GitHub's reply gives, and renewed before a held push when it is about to expire, as the everyday sign-in is (#8543); a renewal GitHub refuses ends it, and the ask says so. **Its caller is slice F2's held push** (the seam is the
 ask's approval, which is not built yet): `for_ci_push` has no caller until then, and a scan
 (`tests/it/provisioning_is_the_persons_press_in_the_window_only.rs`) fails if any source but the app
 names it. If GitHub folds the scope into the everyday token, the

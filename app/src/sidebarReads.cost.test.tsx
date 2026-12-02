@@ -6,9 +6,12 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, rootOf, settled, windowCommits, type Asked } from "./projectSwitch.testkit";
 import { keepTheirOrder } from "./commandOrder";
+import { followTheLanes } from "./reads";
 import { askToEnd } from "./menus.testkit";
 
+// As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
 keepTheirOrder();
+followTheLanes();
 
 /**
  * **The sidebar is read again only when what it answers can have changed** (#4729).

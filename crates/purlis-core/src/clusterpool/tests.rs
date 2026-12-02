@@ -1215,6 +1215,33 @@ fn a_kubectl_run_never_inherits_a_kubeconfig_and_finds_plugins_beside_it_or_syst
 
 #[cfg(unix)]
 #[test]
+fn only_the_plugin_folder_named_joins_a_runs_path_and_never_a_relative_or_repeated_one() {
+    let cluster = FakeCluster::new();
+    let sdk = cluster.dir.path().join("google-cloud-sdk/bin");
+    let kubectl = cluster
+        .kubectl()
+        .with_plugin_folder(&sdk)
+        .with_plugin_folder(&sdk)
+        .with_plugin_folder(std::path::Path::new("relative/bin"))
+        .pointed_at(std::path::Path::new("/home/ada/.kube/config"), "team");
+    kubectl.whoami().unwrap();
+    let env = cluster.environments();
+    let (kubeconfig, path) = env.trim().split_once('|').unwrap();
+    assert_eq!(kubeconfig, "unset");
+    let folders: Vec<&str> = path.split(':').collect();
+    let sdk = sdk.display().to_string();
+    assert_eq!(
+        folders.iter().filter(|dir| **dir == sdk).count(),
+        1,
+        "{path}"
+    );
+    assert!(!folders.contains(&"relative/bin"), "{path}");
+    // The shell's own folders are still not the run's.
+    assert!(!path.contains(".local/bin"), "{path}");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_kubeconfigs_contexts_and_its_contexts_namespace_are_read() {
     let cluster = FakeCluster::new();
     let kubectl = cluster.kubectl();
@@ -1714,4 +1741,26 @@ fn no_runner_is_told_of_a_port_once_the_sign_in_replaces_the_app_even_on_a_pool_
     assert!(tell_again(&kubectl, "ns", "pod", &told).unwrap());
     let ran = std::fs::read_to_string(dir.path().join("args")).unwrap_or_default();
     assert!(!ran.contains("--mint-port"), "{ran}");
+}
+
+/// **#8485**: whether a Claim's runner is idle is read from its `Idle` condition, and nothing is
+/// written: a restart asks it before it links to a runner no chat came back on, never waking it.
+#[cfg(unix)]
+#[test]
+fn whether_a_claims_runner_is_idle_is_read_and_nothing_is_written() {
+    for (status, idle) in [("True", true), ("False", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let claim = serde_json::json!({
+            "status": { "conditions": [{
+                "type": "Idle",
+                "status": status,
+                "lastTransitionTime": "2026-12-01T03:00:00Z",
+            }] },
+        });
+        let kubectl = kubectl_answering(dir.path(), &claim.to_string());
+
+        assert_eq!(kubectl.is_idle("purlis-runners", "builds").unwrap(), idle);
+        let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+        assert!(!args.lines().any(|arg| arg == "patch"), "{args}");
+    }
 }

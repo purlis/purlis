@@ -36,6 +36,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::Relaxed;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -48,7 +50,7 @@ use super::accounts::{self, ForgeAccount, Method, Reach, State};
 use super::http::TokenSource;
 use super::registration;
 use super::route::HostScope;
-use super::transport::Call;
+use super::transport::{Call, Transport};
 use super::{Forge, ForgeError, Kind, host_of, host_ok, namespace_of};
 use crate::secrets::keyring::Store;
 
@@ -143,9 +145,75 @@ pub struct RepoRead {
     pub node_id: Option<String>,
 }
 
+/// The most repos one [`AsThePerson::read_all`] reads side by side (#8407): a start with a
+/// person's usual handful of repos takes about one read, and one start asks no more than 8 at
+/// once. Starts running together each have their own 8; a limit across the process is #8432.
+pub const READS_AT_ONCE: usize = 8;
+
 impl AsThePerson<'_> {
     /// The repo at `path`, as `account` is shown it by its forge.
     pub fn read(&self, account: &ForgeAccount, path: &str) -> Result<RepoRead, String> {
+        read_over(self.reach_as(account)?.as_ref(), account, path)
+    }
+
+    /// Each of `wanted`, answered as [`Self::read`] answers it and in the same order, for one
+    /// start of a chat's route (#8407). Each account's token is read once and one transport is
+    /// built for it, and the repos are read side by side, at most [`READS_AT_ONCE`] at a time, so
+    /// a start takes about its slowest read, not their sum. Nothing is kept past the call: every
+    /// answer is read now.
+    pub fn read_all(&self, wanted: &[(&ForgeAccount, &str)]) -> Vec<Result<RepoRead, String>> {
+        type Reached<'w> = (&'w ForgeAccount, Result<Arc<dyn Transport>, String>);
+        let mut reached: Vec<Reached> = Vec::new();
+        let over: Vec<usize> = wanted
+            .iter()
+            .map(|(account, _)| {
+                if let Some(at) = reached.iter().position(|(have, _)| have == account) {
+                    return at;
+                }
+                reached.push((account, self.reach_as(account)));
+                reached.len() - 1
+            })
+            .collect();
+        let next = AtomicUsize::new(0);
+        // What each read starts counts where this thread's does (#7892).
+        let counting = crate::forklock::counting::carried();
+        let mut answers: Vec<(usize, Result<RepoRead, String>)> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..wanted.len().min(READS_AT_ONCE))
+                .map(|_| {
+                    scope.spawn(|| {
+                        counting.within(|| {
+                            let mut read = Vec::new();
+                            loop {
+                                let at = next.fetch_add(1, Relaxed);
+                                let Some((account, path)) = wanted.get(at) else {
+                                    break read;
+                                };
+                                let answer = match &reached[over[at]].1 {
+                                    Ok(transport) => read_over(transport.as_ref(), account, path),
+                                    Err(why) => Err(why.clone()),
+                                };
+                                read.push((at, answer));
+                            }
+                        })
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+        answers.sort_by_key(|(at, _)| *at);
+        answers.into_iter().map(|(_, answer)| answer).collect()
+    }
+
+    /// The transport to `account`'s forge, sending its own token: what each of its reads goes
+    /// over.
+    fn reach_as(&self, account: &ForgeAccount) -> Result<Arc<dyn Transport>, String> {
         let token = accounts::token(self.keyring, account)?.ok_or_else(|| {
             format!(
                 "{} on {} is signed out. Sign in first, then trust the clone.",
@@ -156,53 +224,65 @@ impl AsThePerson<'_> {
             kind: account.kind,
             host: account.host.clone(),
         };
-        let transport = (self.reach)(&forge, Arc::new(Fixed(token))).map_err(|e| e.to_string())?;
-        let at = match account.kind {
-            Kind::GitHub => format!("repos/{path}"),
-            Kind::GitLab => format!("projects/{}", path.replace('/', "%2F")),
-        };
-        let not_found = || {
-            format!(
-                "{} did not show {path} to {}. Check that this account can see the repo, then \
-                 try again.",
-                account.host, account.login
-            )
-        };
-        let reply = transport
-            .send(&forge, &Call::get(at, super::STATUS_TIMEOUT))
-            .map_err(|no| {
-                format!(
-                    "purlis could not reach {}: {}. Check the host and your connection.",
-                    account.host,
-                    no.said()
-                )
-            })?;
-        if !reply.ok() {
-            return Err(not_found());
-        }
-        let body = serde_json::from_str::<Value>(&reply.out).ok();
-        let text = |key: &str| {
-            body.as_ref()
-                .and_then(|body| body.get(key))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        let id = body
-            .as_ref()
-            .and_then(|body| body.get("id").and_then(Value::as_u64))
-            .filter(|id| *id != 0)
-            .ok_or_else(|| {
-                format!(
-                    "{} answered without saying which repo {path} is, so nothing was recorded.",
-                    account.host
-                )
-            })?;
-        Ok(RepoRead {
-            id,
-            default_branch: text("default_branch").unwrap_or_default(),
-            node_id: text("node_id"),
-        })
+        (self.reach)(&forge, Arc::new(Fixed(token))).map_err(|e| e.to_string())
     }
+}
+
+/// The repo at `path`, as `account` is shown it by its forge over `transport`.
+fn read_over(
+    transport: &dyn Transport,
+    account: &ForgeAccount,
+    path: &str,
+) -> Result<RepoRead, String> {
+    let forge = Forge {
+        kind: account.kind,
+        host: account.host.clone(),
+    };
+    let at = match account.kind {
+        Kind::GitHub => format!("repos/{path}"),
+        Kind::GitLab => format!("projects/{}", path.replace('/', "%2F")),
+    };
+    let not_found = || {
+        format!(
+            "{} did not show {path} to {}. Check that this account can see the repo, then \
+             try again.",
+            account.host, account.login
+        )
+    };
+    let reply = transport
+        .send(&forge, &Call::get(at, super::STATUS_TIMEOUT))
+        .map_err(|no| {
+            format!(
+                "purlis could not reach {}: {}. Check the host and your connection.",
+                account.host,
+                no.said()
+            )
+        })?;
+    if !reply.ok() {
+        return Err(not_found());
+    }
+    let body = serde_json::from_str::<Value>(&reply.out).ok();
+    let text = |key: &str| {
+        body.as_ref()
+            .and_then(|body| body.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let id = body
+        .as_ref()
+        .and_then(|body| body.get("id").and_then(Value::as_u64))
+        .filter(|id| *id != 0)
+        .ok_or_else(|| {
+            format!(
+                "{} answered without saying which repo {path} is, so nothing was recorded.",
+                account.host
+            )
+        })?;
+    Ok(RepoRead {
+        id,
+        default_branch: text("default_branch").unwrap_or_default(),
+        node_id: text("node_id"),
+    })
 }
 
 impl RepoLookup for AsThePerson<'_> {
@@ -608,6 +688,15 @@ pub fn admission(
     })
 }
 
+/// Whether the address the person trusted a clone at (`<host>/<owner>/<repo>`, as the trust list
+/// holds it) is the `host` and `path` of a confirmed repo. The one comparison [`serves`] and the
+/// list of unconfirmed clones both make.
+pub(crate) fn trusted_address_is(place: &str, host: &str, path: &str) -> bool {
+    let place = place.trim_end_matches('/').to_ascii_lowercase();
+    let place = place.strip_suffix(".git").unwrap_or(&place);
+    place == format!("{host}/{path}")
+}
+
 /// **Whether the proxy may serve a request for `path` on `host`** from `clone`: the person trusts
 /// the clone (a clone from the window, or *Trust this clone*: [`super::gitcredential::vouch`]) **and**
 /// this list holds the repo by numeric id ([`admission`]). Either alone is not enough: a trusted
@@ -632,11 +721,9 @@ pub fn serves(
     // recorded again or moved since (`remote::record`, `remote::moved`) is another repo's address,
     // and what was read from the forge for the old one says nothing of it.
     let recorded = super::gitcredential::vouch::recorded_remote(config_root, clone);
-    let same = recorded.as_deref().is_some_and(|place| {
-        let place = place.trim_end_matches('/').to_ascii_lowercase();
-        let place = place.strip_suffix(".git").unwrap_or(&place);
-        place == format!("{}/{}", repo.host, repo.path)
-    });
+    let same = recorded
+        .as_deref()
+        .is_some_and(|place| trusted_address_is(place, &repo.host, &repo.path));
     if !same {
         return Ok(Admission::NotConfirmed);
     }
@@ -763,6 +850,50 @@ pub fn confirm_trusted(
 /// [`forget_by_key`] with the key taken before it was removed ([`key_of_clone`]).
 pub fn forget_clone(host: &HostScope, config_root: &Path, clone: &Path) -> Result<(), String> {
     forget_by_key(host, config_root, &clone_key(clone))
+}
+
+/// **The repos confirmed under one of `from`, a clone's keys from before #8359, named by `to`, its
+/// key now** ([`crate::rekey`]): each entry keeps everything else it holds. An entry that names a
+/// repo already confirmed under `to` is dropped as the same one, never kept twice. The number of
+/// entries that moved. Nothing is written where none did; a file that cannot be read is an error,
+/// and nothing is moved.
+pub(crate) fn rekey(config_root: &Path, from: &[String], to: &str) -> Result<usize, String> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = read(config_root)?;
+    let held: Vec<(Kind, String, String, u64)> = file
+        .repos
+        .iter()
+        .filter_map(repo_of)
+        .filter(|repo| repo.clone_key == to)
+        .map(|repo| (repo.kind, repo.host, repo.path, repo.repo_id))
+        .collect();
+    let mut moved = 0;
+    let mut kept = Vec::with_capacity(file.repos.len());
+    for mut value in std::mem::take(&mut file.repos) {
+        let old = value
+            .get("clone_key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| from.iter().any(|one| one == key));
+        if !old {
+            kept.push(value);
+            continue;
+        }
+        moved += 1;
+        let same = repo_of(&value)
+            .is_some_and(|repo| held.contains(&(repo.kind, repo.host, repo.path, repo.repo_id)));
+        if same {
+            continue;
+        }
+        if let Value::Object(fields) = &mut value {
+            fields.insert("clone_key".to_owned(), Value::String(to.to_owned()));
+        }
+        kept.push(value);
+    }
+    file.repos = kept;
+    if moved > 0 {
+        write(config_root, file)?;
+    }
+    Ok(moved)
 }
 
 /// [`forget_clone`] for the clone named by `key` ([`key_of_clone`]).

@@ -38,6 +38,7 @@ fn a_named_open(chat: u32, ticket: &str, message: String, name: Option<&str>) ->
 fn a_task_into_alpha(chat: u32, ticket: &str, name: Option<&str>) -> Ask {
     Ask::Dispatch(Box::new(DispatchAsk {
         runs_on: None,
+        start: None,
         chat,
         to: None,
         name: name.unwrap_or("ship it").to_owned(),
@@ -2484,6 +2485,8 @@ fn a_task_whose_program_ends_with_its_session_host_is_not_failed_and_its_pane_sa
             left_in: crate::hostlost::LeftIn::Failed,
             resumable: true,
             with_the_runner: false,
+            pool_forgotten: false,
+            left_behind_in: None,
         }),
         "failed: it never said its turn ended; it has its conversation to resume"
     );
@@ -2601,6 +2604,8 @@ fn a_chat_that_ended_with_a_gone_runner_is_not_resumable() {
             left_in: crate::hostlost::LeftIn::Hibernated,
             resumable: false,
             with_the_runner: true,
+            pool_forgotten: false,
+            left_behind_in: None,
         })
     );
 }
@@ -2629,6 +2634,8 @@ fn a_chat_idle_when_its_session_host_ends_is_hibernated_and_resume_starts_it_on_
             left_in: crate::hostlost::LeftIn::Hibernated,
             resumable: true,
             with_the_runner: false,
+            pool_forgotten: false,
+            left_behind_in: None,
         })
     );
     held.chats().ask_restart(steward).expect("Resume asks");
@@ -3309,7 +3316,10 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::Policy(_) => 26,
             Ask::PolicyLog(_) => 27,
             Ask::RemoteRefs(_) => 28,
-            Ask::WindowOnly(_) => 29,
+            Ask::Prerequisites(_) => 29,
+            Ask::PoolStatus(_) => 30,
+            Ask::PoolStandings(_) => 31,
+            Ask::WindowOnly(_) => 32,
         }
     }
     let asks = vec![
@@ -3466,6 +3476,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             request: purlis_core::mergehold::Request {
                 repo: None,
                 number: 12,
+                act: Default::default(),
             },
             cwd: "/nowhere".to_owned(),
         }),
@@ -3492,6 +3503,14 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             url: "https://github.com/acme/app.git".to_owned(),
         }),
+        // What the asking chat's project needs from the person (ADR 0130 §2): a read.
+        Ask::Prerequisites(purlis_core::hookwire::PrerequisitesAsk { chat }),
+        // Where a pool's link stands (#7865): a read.
+        Ask::PoolStatus(purlis_core::hookwire::PoolStatusAsk {
+            chat,
+            pool: "builds".to_owned(),
+        }),
+        Ask::PoolStandings(purlis_core::hookwire::PoolStandingsAsk { chat }),
         Ask::WindowOnly(purlis_core::hookwire::WindowOnlyAsk {
             chat,
             refused: purlis_core::hookwire::WindowOnlyRefusal::RecordRepo {
@@ -3501,7 +3520,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=29).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=32).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
@@ -4142,6 +4161,7 @@ fn its_harness_reports(held: &Held, chat: u32, prompts_off: bool) {
 fn a_dispatch(chat: u32, ticket: &str, to: Option<&str>, name: &str) -> Ask {
     Ask::Dispatch(Box::new(DispatchAsk {
         runs_on: None,
+        start: None,
         chat,
         to: to.map(str::to_owned),
         name: name.to_owned(),
@@ -4174,6 +4194,24 @@ fn dispatch(
         &|arrived| *told.lock().unwrap() = Some(arrived),
     );
     (said, told.into_inner().unwrap())
+}
+
+/// [`dispatch`] with start token `start`, as `purlis dispatch` asks each of its tries (#8264).
+fn dispatch_with_its_token(
+    held: &Held,
+    id: &PlaneId,
+    tickets: &Tickets,
+    asking: u32,
+    to: Option<&str>,
+    name: &str,
+    start: &str,
+) -> Answer {
+    let ticket = ticket(held, id, tickets, asking);
+    let Ask::Dispatch(mut ask) = a_dispatch(asking, &ticket, to, name) else {
+        unreachable!("a dispatch");
+    };
+    ask.start = Some(start.to_owned());
+    answer(held, id, tickets, 1, Ask::Dispatch(ask), &nobody)
 }
 
 /// The first message a task was started on, once the stand-in has written its argv whole.
@@ -4362,6 +4400,78 @@ fn a_dispatch_to_another_persona_needs_a_grant_and_starts_nothing() {
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].target, "devops");
     assert!(!waiting[0].task.handoff, "a task is held as a task (#1471)");
+}
+
+/// #8339 round 2: a dispatch held for a grant and asked again with its start token, as a
+/// try the app answered late is, hears the same hold and is held once: never "not held",
+/// since its own first try's hold stands.
+#[test]
+fn a_dispatch_held_for_a_grant_asked_again_with_its_token_hears_the_same_hold_and_is_held_once() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let held_for = Answer::NeedsGrant {
+        from: Some("steward".to_owned()),
+        to: "devops".to_owned(),
+        waiting: None,
+        held_by: None,
+    };
+
+    for _try in 0..2 {
+        let said = dispatch_with_its_token(
+            &held,
+            &id,
+            &tickets,
+            asking,
+            Some("devops"),
+            "check the cluster",
+            token,
+        );
+        assert_eq!(said, held_for);
+    }
+    assert_eq!(held.dispatch_grants().waiting(asking).len(), 1);
+}
+
+/// #8412: a dispatch held for a grant that the person kept blocked is no longer answered
+/// "held" for its start token: run again within the minute a hold is answered again, it is
+/// decided afresh, and the person's no holds for it. Before, it was told it was held while
+/// nothing was, and waited on an answer that never came.
+#[test]
+fn a_held_dispatch_the_person_kept_blocked_run_again_with_its_token_is_decided_afresh() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let run = || {
+        dispatch_with_its_token(
+            &held,
+            &id,
+            &tickets,
+            asking,
+            Some("devops"),
+            "check the cluster",
+            token,
+        )
+    };
+    assert!(matches!(run(), Answer::NeedsGrant { .. }));
+    let pending = held.dispatch_grants().waiting(asking)[0].id;
+    assert!(held.dispatch_grants().keep_blocked(pending));
+    eventually(|| (!told_on_its_next_turn(&held, asking).is_empty()).then_some(()))
+        .expect("the asking chat is told");
+
+    assert_eq!(
+        run(),
+        Answer::No {
+            why: crate::dispatchgrants::kept_blocked_said("devops")
+        }
+    );
 }
 
 #[test]
@@ -4625,6 +4735,7 @@ fn many_dispatches_at_once_from_one_chat_start_no_more_than_its_limit() {
     let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
     let ask = |n: usize| Wanted {
         runs_on: None,
+        start: None,
         chat: asking,
         to: None,
         name: format!("task {n}"),
@@ -5047,6 +5158,7 @@ fn dispatch_in(
         1,
         Ask::Dispatch(Box::new(DispatchAsk {
             runs_on: None,
+            start: None,
             chat: asking,
             to: to.map(str::to_owned),
             name: name.to_owned(),
@@ -5762,7 +5874,11 @@ fn a_discard_asks_first_is_refused_while_a_chat_is_open_and_removes_what_was_sho
     // Its chat closed. Its branch is not merged, so purlis leaves it listed.
     let _ = held.close_chat(chat);
     assert_eq!(
-        crate::dispatches::tidy_closed(held.root(), &dispatch),
+        crate::dispatches::tidy_closed(
+            held.root(),
+            &dispatch,
+            &crate::dispatches::tidy_open_chats(&held),
+        ),
         purlis_core::dispatchplace::Tidied::Kept
     );
     let listed = crate::dispatches::worktree_row(
@@ -6156,7 +6272,11 @@ fn closing_a_worktree_task_s_chat_takes_its_worktree_away_once_its_branch_is_mer
 
     // While its chat is open, the app has nothing to look at.
     assert_eq!(
-        crate::dispatches::tidy_closed(held.root(), &dispatch),
+        crate::dispatches::tidy_closed(
+            held.root(),
+            &dispatch,
+            &crate::dispatches::tidy_open_chats(&held),
+        ),
         purlis_core::dispatchplace::Tidied::Kept,
         "a running dispatch's worktree is never looked at"
     );
@@ -6166,29 +6286,39 @@ fn closing_a_worktree_task_s_chat_takes_its_worktree_away_once_its_branch_is_mer
         "and the asking chat's own close looks at no worktree"
     );
 
-    // Its chat closes: its dispatch ends, and the merged worktree goes with it.
-    crate::dispatches::ended(&held, chat);
+    // Its chat closes, for real: its dispatch ends, the chat goes, and only then are the chats
+    // still open read (decision #7992), so its own folder is not held by it. The tidy runs on a
+    // thread of its own, so the folder is waited for, and then its branch, which
+    // `git branch -d` deletes in a git run of its own after the folder has gone.
+    held.close_chat(chat).expect("it closes");
     assert_eq!(
-        crate::dispatches::worktree_to_look_at(&held, chat).as_deref(),
-        Some(dispatch.as_str())
+        eventually(|| folder.symlink_metadata().is_err().then_some(())),
+        Some(()),
+        "its folder is gone"
     );
     assert_eq!(
-        crate::dispatches::tidy_closed(held.root(), &dispatch),
-        purlis_core::dispatchplace::Tidied::Removed
+        eventually(|| git(&clone, &["branch", "--list", &branch])
+            .is_empty()
+            .then_some(())),
+        Some(()),
+        "its branch is gone"
     );
-    assert!(folder.symlink_metadata().is_err(), "its folder is gone");
-    assert_eq!(git(&clone, &["branch", "--list", &branch]), "");
     assert!(
         clone.join("fix.txt").is_file(),
         "the work is where it was merged"
     );
-    let record = purlis_core::dispatchrecord::read(held.root(), &dispatch).expect("kept");
+    let record = eventually(|| {
+        purlis_core::dispatchrecord::read(held.root(), &dispatch).filter(|record| {
+            crate::dispatches::worktree_row(held.root(), record)
+                .is_some_and(|listed| listed.standing == "merged")
+        })
+    })
+    .expect("its record says merged");
     assert_eq!(
         crate::dispatches::worktree_row(held.root(), &record)
             .map(|listed| (listed.standing, listed.discard)),
         Some(("merged".to_owned(), false))
     );
-    let _ = held.close_chat(chat);
 }
 
 // ----- the wiring: limits, grant, profile and lineage (#1436, #1437, #1439) -----
@@ -6213,6 +6343,7 @@ fn dispatch_with(
         1,
         Ask::Dispatch(Box::new(DispatchAsk {
             runs_on: None,
+            start: None,
             chat: asking,
             to: to.map(str::to_owned),
             name: name.to_owned(),
@@ -7029,6 +7160,7 @@ fn the_list_holds_a_handoff_the_person_s_ask_and_the_persona_s_own_profile() {
         let ask = if task {
             Ask::Dispatch(Box::new(DispatchAsk {
                 runs_on: None,
+                start: None,
                 to: Some("devops".to_owned()),
                 ..match a_task_into_alpha(asking, &ticket, None) {
                     Ask::Dispatch(dispatch) => *dispatch,
@@ -10539,6 +10671,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         kind,
         to: to.to_owned(),
         instruction: None,
+        not_woken: None,
     }))
 }
 
@@ -10548,6 +10681,7 @@ fn told(to: &str, number: u32) -> Answer {
         kind: Kind::FollowUp,
         to: to.to_owned(),
         instruction: Some(number),
+        not_woken: None,
     }))
 }
 
@@ -12558,6 +12692,9 @@ mod older_reporting_handoff;
 /// A dispatch waits while the machine is short on memory (#1467).
 mod waits_on_memory;
 
+/// A dispatch whose chat has not started is listed, cancelled and named alike (#8371).
+mod never_started;
+
 /// Tasks across a restart, and a task whose asking chat has gone (#1513).
 mod across_restart;
 
@@ -12583,6 +12720,13 @@ mod needed_you_at_the_hook;
 
 /// No block is ever the source of an ask: Asks holds asks only (R-171, R-240, #6417).
 mod blocks_are_never_asks;
+
+/// A held CI-file push from a dispatched task reaches the person's Asks, and only their press
+/// pushes it (#7685).
+mod held_ci_pushes;
+
+/// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
+mod merge_tidies_after;
 
 /// **A task another chat dispatches starts where its asking chat runs** (#2003, D-2003-7): the
 /// window's answer to the dispatch (`task_dispatched`) starts it through the seam every chat
@@ -12841,6 +12985,7 @@ fn many_dispatches_at_once_under_one_name_start_one_task() {
     let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
     let ask = Wanted {
         runs_on: None,
+        start: None,
         chat: asking,
         to: None,
         name: "check prod".to_owned(),
@@ -16003,6 +16148,50 @@ fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_p
     );
 }
 
+/// ADR 0130 §2: a chat's `purlis` asks the app for its project's prerequisites and never computes
+/// them: the socket answers with the list the app holds for the window, the same payload its
+/// event carries.
+#[test]
+fn the_socket_answers_a_chats_ask_for_its_prerequisites_with_the_list_the_window_holds() {
+    use purlis_core::hookwire::PrerequisitesAsk;
+    let plane = Plane::new();
+    std::fs::write(
+        plane.root.join(purlis_core::plane::MANIFEST),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("looser than watch");
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    // The socket checked the line's token before this: the chat is the app's own.
+    let asking = 1;
+    let held_list = held.prerequisites().current(&plane.root);
+    assert!(
+        !held_list.is_empty(),
+        "nothing kept, looser than watch: Waiting"
+    );
+    let answered = answer(
+        &held,
+        &id,
+        &Tickets::default(),
+        1,
+        Ask::Prerequisites(PrerequisitesAsk { chat: asking }),
+        &nobody,
+    );
+    let Answer::Prerequisites { data } = answered else {
+        panic!("not the list: {answered:?}");
+    };
+    let window = crate::prerequisites::Prerequisites::of(id.clone(), &held_list);
+    assert_eq!(data, serde_json::to_value(&window).expect("JSON"));
+    assert_eq!(data["list"][0]["kind"], "policy", "{data}");
+    assert_eq!(
+        data["list"][0]["reasons"],
+        serde_json::json!(["waiting"]),
+        "{data}"
+    );
+}
+
 /// #7073: the socket's [`Ask::PolicyLog`] reaches the checks: a line for the asking chat is kept
 /// in its own log and answered with its policy, and one the checks refuse is answered No and
 /// kept nowhere.
@@ -16107,5 +16296,95 @@ fn a_window_only_ask_through_the_socket_has_a_budget_of_its_own_and_raises_nothi
         held.brokered()
             .allow(asking, std::time::Instant::now())
             .is_ok()
+    );
+}
+
+/// **A dispatch asked again with its start token starts one task** (#8264, #7593): the app
+/// answers a token it started with the task it started, says nothing more was started, and
+/// starts no second chat; a dispatch with no token is started as before.
+#[test]
+fn a_dispatch_asked_again_with_its_start_token_is_answered_its_task_and_starts_nothing_more() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let dispatched = || {
+        let ticket = ticket(&held, &id, &tickets, asking);
+        let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+            unreachable!("a dispatch");
+        };
+        ask.start = Some(token.to_owned());
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {})
+    };
+
+    let Answer::Dispatched { chat: first, .. } = dispatched() else {
+        panic!("dispatched");
+    };
+    let before = held.chats().record().chats.len();
+    let again = dispatched();
+
+    let Answer::Dispatched {
+        chat,
+        note: Some(note),
+        ..
+    } = &again
+    else {
+        panic!("answered its task: {again:?}");
+    };
+    assert_eq!(*chat, first, "the task the first ask started");
+    assert!(note.contains("nothing more was started"), "{note}");
+    assert_eq!(held.chats().record().chats.len(), before, "no second chat");
+}
+
+/// #8264, #8339: a task that started is kept for its start token for the long while; a hold
+/// and a wait on memory for a minute only, so a try asked just after hears the same hold and a
+/// dispatch run again after the person answered it is decided again; a refusal not at all.
+#[test]
+fn a_started_task_is_kept_for_its_token_a_hold_briefly_and_a_refusal_not_at_all() {
+    use purlis_core::dispatchstart::{ANSWERED_AGAIN_FOR, KEPT_FOR};
+    use std::time::Duration;
+    let kept_for = crate::handoff::kept_for_its_token;
+    assert_eq!(
+        kept_for(&Answer::Dispatched {
+            chat: 9,
+            name: "lint".to_owned(),
+            persona: None,
+            note: None,
+            works: None,
+        }),
+        KEPT_FOR
+    );
+    assert_eq!(
+        kept_for(&Answer::No {
+            why: "no".to_owned()
+        }),
+        Duration::ZERO
+    );
+    assert_eq!(
+        kept_for(&Answer::NeedsGrant {
+            from: None,
+            to: "qa".to_owned(),
+            waiting: None,
+            held_by: None,
+        }),
+        ANSWERED_AGAIN_FOR
+    );
+    // Not held beside another task's hold: nothing of it waits, so it is decided again.
+    assert_eq!(
+        kept_for(&Answer::NeedsGrant {
+            from: None,
+            to: "qa".to_owned(),
+            waiting: Some("another".to_owned()),
+            held_by: None,
+        }),
+        Duration::ZERO
+    );
+    assert_eq!(
+        kept_for(&Answer::WaitingOnMemory { to: None }),
+        ANSWERED_AGAIN_FOR
     );
 }

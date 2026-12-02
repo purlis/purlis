@@ -1365,15 +1365,16 @@ fn a_lock_set_while_a_fill_waits_stops_the_run_the_value_was_for() {
                     asks: &asks,
                     within: Duration::from_secs(60),
                     // Policy comes to lock them once the notice is up, on the run's own thread.
+                    // Told when the ask is raised, so unconditional: the person's thread may have
+                    // answered and closed the ask before this runs, and a check that the ask is
+                    // still open would then skip the lock and let the run go on.
                     moved: &|| {
-                        if !asks.open_runs().is_empty() {
-                            crate::sandbox::policy::set_for_this_test(
-                                crate::sandbox::policy::Locks::parse(
-                                    r#"{"sandbox": {"run-grants": false}}"#,
-                                    Path::new("/etc/purlis/policy.json"),
-                                ),
-                            );
-                        }
+                        crate::sandbox::policy::set_for_this_test(
+                            crate::sandbox::policy::Locks::parse(
+                                r#"{"sandbox": {"run-grants": false}}"#,
+                                Path::new("/etc/purlis/policy.json"),
+                            ),
+                        );
                     },
                     run_gate: None,
                 },
@@ -3044,7 +3045,9 @@ fn a_link_to_an_init_script_is_offered_no_run_grant_whatever_its_name() {
 
 /// A link that reaches an init script's place and points on out of it (#6321), as Ubuntu's
 /// Upstart jobs were laid out (`/etc/init.d/<job> -> /lib/init/upstart-job`): what runs sits
-/// outside `init.d`, under a name no row reads, but the link in `init.d` is the service's script.
+/// outside `init.d`, but the link in `init.d` is the service's script. `upstart-job` itself is now
+/// refused by its first part (#6557), so the file here is named for no row, `job-runner`, and only
+/// the link through `init.d` can refuse it.
 #[cfg(unix)]
 #[test]
 fn a_link_through_an_init_script_that_points_on_out_of_init_d_is_offered_no_run_grant() {
@@ -3061,7 +3064,7 @@ fn a_link_through_an_init_script_that_points_on_out_of_init_d_is_offered_no_run_
     for folder in [&scripts, &lib, &sbin] {
         std::fs::create_dir_all(folder).unwrap();
     }
-    let job = lib.join("upstart-job");
+    let job = lib.join("job-runner");
     std::fs::write(&job, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&job, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::os::unix::fs::symlink(&job, scripts.join("database")).unwrap();
@@ -3342,4 +3345,1592 @@ fn the_client_with_the_server_embedded_loads_what_it_is_told_so_it_is_offered_no
 #[test]
 fn gh_ost_runs_the_hooks_of_a_folder_it_names_so_it_is_offered_no_run_grant() {
     refused_as_running_others("gh-ost");
+}
+
+/// daemontools (#6559): `supervise <folder>` runs the folder's `./run`, and `svscan <folder>`
+/// starts a `supervise` on each folder in the one it is named, as runit's `runsv` and
+/// `runsvdir` and s6's `s6-supervise` and `s6-svscan` do; `multilog`'s `!processor` has a shell
+/// run the processor; and its chain loaders `setuidgid`, `envuidgid`, `softlimit`, `setlock`,
+/// `pgrphack` and `fghack` run the program after them, as its `envdir` does. Their source
+/// (cr.yp.to) was out of reach, so each is refused on what the tool is for, the side that only
+/// takes away an Allow.
+#[test]
+fn daemontools_supervisors_multilog_and_chain_loaders_are_offered_no_run_grant() {
+    for name in [
+        "svscan",
+        "supervise",
+        "multilog",
+        "setuidgid",
+        "envuidgid",
+        "softlimit",
+        "setlock",
+        "pgrphack",
+        "fghack",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The leads round 2 of #6556's review left (#6564): `aptitude` takes any setting with `-o`, and
+/// `Dir::Bin::Methods::<scheme>` names the program a download runs, as `apt-get`'s does;
+/// `run-parts <folder>` runs every program in the folder; `capsh -- -c <cmd>` hands the words
+/// after `--` to a shell; `cpanm ./<folder>`, and every install, runs the distribution's
+/// `Makefile.PL` or `Build.PL`, as `cpan` and `cpm` do, and `carton exec` runs the command it is
+/// handed; and `dnf` and `yum` load the Python plugins of the `pluginpath` a `--setopt` or `-c`
+/// file names. Their source was out of reach, so each is refused on what the tool is for, the
+/// side that only takes away an Allow.
+#[test]
+fn aptitude_run_parts_capsh_the_perl_installers_and_dnf_are_offered_no_run_grant() {
+    for name in [
+        "aptitude",
+        "run-parts",
+        "capsh",
+        "cpanm",
+        "cpan",
+        "cpm",
+        "carton",
+        "dnf",
+        "dnf5",
+        "yum",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// Upstart's `initctl` (#6557): `initctl set-env` copies a value into the init daemon's job
+/// environment, for every job started after it, as the refused `systemctl import-environment`
+/// does, and `initctl start` and `emit` start jobs, of a session's init too with `--session` or
+/// `--user`. Its `start`, `stop`, `restart`, `reload` and `status` are links to it, judged by its
+/// name. Upstart's `init --user --confdir <folder>` runs the jobs of a folder it is named, and
+/// `init` is as often a link to `systemd`, the service manager itself, refused with it.
+/// Upstart's source (git.launchpad.net/upstart) was out of reach, so each is refused on what it
+/// is for, the side that only takes away an Allow.
+#[test]
+fn upstarts_initctl_and_the_init_daemons_are_offered_no_run_grant() {
+    for name in ["initctl", "init", "upstart", "systemd"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The kin round 1 of #7828's review found, refused on what each is for: the programs that run
+/// the command after them, as `setuidgid` and `capsh` do (`runuser`, `gosu`, `prlimit`, `chrt`,
+/// `runcon`, `setarch`, `numactl`, `bwrap`, `proot`, `unbuffer`, `sg`, `run-one` and its kin);
+/// the loggers that run a `!processor` they are handed, on the command line or in a log folder's
+/// `config`, as `multilog` does (`svlogd`, `s6-log`); `anacron`, which runs an anacrontab it is
+/// named; the Perl installers and runners beside `cpanm` (`cpanp`, `carmel`, `plenv`, `prove`,
+/// `dzil`); and the package managers beside `dnf` (`zypper`, `makepkg`, `port`, `microdnf`,
+/// `tdnf`).
+#[test]
+fn the_kin_of_the_chain_loaders_loggers_and_installers_are_offered_no_run_grant() {
+    for name in [
+        "runuser",
+        "gosu",
+        "prlimit",
+        "chrt",
+        "runcon",
+        "setarch",
+        "numactl",
+        "bwrap",
+        "proot",
+        "unbuffer",
+        "sg",
+        "run-one",
+        "run-this-one",
+        "keep-one-running",
+        "svlogd",
+        "s6-log",
+        "anacron",
+        "cpanp",
+        "carmel",
+        "plenv",
+        "prove",
+        "dzil",
+        "zypper",
+        "makepkg",
+        "port",
+        "microdnf",
+        "tdnf",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The other names the refused programs go by reach their rows through `name_forms`:
+/// `aptitude-curses` by its first part, `dnf-3` without its version, and Upstart's
+/// `upstart-local-bridge` and `upstart-event-bridge` by their first part (round 1 of #7828's
+/// review).
+#[test]
+fn the_other_names_of_aptitude_dnf_and_upstart_are_offered_no_run_grant() {
+    for name in [
+        "aptitude-curses",
+        "dnf-3",
+        "upstart-local-bridge",
+        "upstart-event-bridge",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// Upstart's `start` is a link to `initctl` (#6557): the name it is found by is on no row, so it
+/// is refused by the name of the program its links lead to (round 1 of #7828's review).
+#[cfg(unix)]
+#[test]
+fn upstarts_start_a_link_to_initctl_is_offered_no_run_grant() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = project();
+    let asks = Asks::new(project.path());
+    let system = tempfile::tempdir().unwrap();
+    let system = system.path().canonicalize().unwrap();
+    let sbin = system.join("sbin");
+    std::fs::create_dir_all(&sbin).unwrap();
+    let initctl = sbin.join("initctl");
+    std::fs::write(&initctl, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&initctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&initctl, sbin.join("start")).unwrap();
+    let mut want = printenv(project.path(), &["."]);
+    want.command = vec!["start".to_owned(), "database".to_owned()];
+    // Judged as a system folder is, outside the temporary folders.
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = Some(Vec::new()));
+    let frames = run_searching(
+        &the_chat(project.path()),
+        want,
+        &asks,
+        Duration::ZERO,
+        vec![sbin],
+    );
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = None);
+    assert!(asks.open_runs().is_empty(), "{frames:?}");
+    assert!(
+        refusal(&frames).0.contains("runs other programs"),
+        "{frames:?}"
+    );
+}
+
+/// The programs beside the refused `systemd` and `initctl` that run a command they are handed
+/// (round 2 of #7828's review), refused on what each is for: `machinectl shell`, `homectl with
+/// <user> -- <cmd>`, `userdbctl ssh-authorized-keys --chain`, `varlinkctl call exec:<path>` and
+/// `portablectl attach --now` an image the chat wrote; and Upstart's `telinit -e`, which puts a
+/// value into the environment of the jobs its runlevel starts, as `initctl set-env` does.
+#[test]
+fn systemds_command_runners_and_upstarts_telinit_are_offered_no_run_grant() {
+    for name in [
+        "machinectl",
+        "homectl",
+        "userdbctl",
+        "varlinkctl",
+        "portablectl",
+        "telinit",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// s6's programs that run the program after them, which no row reached by a form of their name
+/// (round 2 of #7828's review): `s6-svlisten`, `s6-notifyoncheck`, `s6-ftrig-listen`, the
+/// `s6-ipcserver` family, `s6-ipcclient`, `s6-fdholder-retrieve` and `s6-sudod`, and
+/// `s6-svlisten1` and `s6-ftrig-listen1`, which reach `s6-svlisten`'s and `s6-ftrig-listen`'s
+/// rows without their version.
+#[test]
+fn s6s_programs_that_run_the_program_after_them_are_offered_no_run_grant() {
+    for name in [
+        "s6-svlisten1",
+        "s6-svlisten",
+        "s6-notifyoncheck",
+        "s6-ftrig-listen1",
+        "s6-ftrig-listen",
+        "s6-ipcserver",
+        "s6-ipcserverd",
+        "s6-ipcserver-socketbinder",
+        "s6-ipcclient",
+        "s6-fdholder-retrieve",
+        "s6-sudod",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The kin round 3 of #7828's review found, refused on what each is for: s6's
+/// `s6-ipcserver-access`, `s6-connlimit`, `s6-fdholder-getdump` and `s6-permafailon` run the
+/// program after them; OpenRC's `supervise-daemon` runs the program it is named (its own row is
+/// pinned by a unit test in `sandbox::tools`, since its first part reaches `supervise` too);
+/// `fakeroot`, `fakechroot` and `eatmydata` run the command after them; `debuild`, `dh`,
+/// `pbuilder`, `sbuild` and `gbp` run a package's `debian/rules`, as `dpkg-buildpackage` does;
+/// `yath`, `cover`, `milla`, `minil` and `plackup` run a distribution's tests, hooks or the Perl
+/// they are handed, as `prove` and `dzil` do; `mock` runs its configuration as Python, `portindex`
+/// evaluates every `Portfile`, and `spectool` and `rpmlint` parse a spec whose `%(…)` a shell runs,
+/// as `rpmspec` does; and systemd's `kernel-install`, `ukify` and `mkosi` run the plugins, tools or
+/// scripts of a folder they are named.
+#[test]
+fn s6s_runners_the_debian_perl_and_rpm_builders_and_systemds_image_tools_are_offered_no_run_grant()
+{
+    for name in [
+        "s6-ipcserver-access",
+        "s6-connlimit",
+        "s6-fdholder-getdump",
+        "s6-permafailon",
+        "supervise-daemon",
+        "fakeroot",
+        "fakechroot",
+        "eatmydata",
+        "debuild",
+        "dh",
+        "pbuilder",
+        "sbuild",
+        "gbp",
+        "yath",
+        "cover",
+        "milla",
+        "minil",
+        "plackup",
+        "mock",
+        "portindex",
+        "spectool",
+        "rpmlint",
+        "kernel-install",
+        "ukify",
+        "mkosi",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// More of the same families (round 4 of #7828's review), refused on what each is for: programs
+/// that run the command after them (macOS's `taskpolicy`, util-linux's `choom` and `uclampset`,
+/// moreutils' `chronic`, `ifne`, `lckdo` and `zrun`, `cpulimit`, `nocache`, `schedtool`,
+/// `dbus-run-session`, `xvfb-run`, `faketime`, `torsocks`, `proxychains` (and `proxychains4`, which
+/// reaches it without its version), `trickle`, and s6's `s6-maximumtime`; and s6-networking's
+/// `s6-tcpserver` and the rest, twins of the `s6-ipc*` programs); `rotatelogs -p`, which runs a
+/// program on each new log; Debian's and Fedora's package builders beside `debuild` (`pdebuild`,
+/// `cowbuilder`, `qemubuilder`, `dgit`, `fedpkg`, `centpkg`, `rhpkg`, `tito`), `debconf` and
+/// `deb-systemd-invoke`, which run the command or the unit they are handed (the second by a row of
+/// its own, pinned by a unit test in `sandbox::tools`, as its last part reaches Python's `invoke`
+/// row by chance), and MacPorts' `daemondo --start-cmd`; Perl's servers and runners beside
+/// `plackup` (`starman`, `starlet`, `morbo`, `hypnotoad`, `mojo`, `start_server`, `mbtiny`); and
+/// `s6-svlink` and `s6-rc-update`, which hand a running s6 a service folder or a database a chat
+/// may have written.
+#[test]
+fn more_chain_loaders_loggers_builders_perl_servers_and_s6s_linkers_are_offered_no_run_grant() {
+    for name in [
+        "taskpolicy",
+        "choom",
+        "uclampset",
+        "chronic",
+        "ifne",
+        "lckdo",
+        "zrun",
+        "cpulimit",
+        "nocache",
+        "schedtool",
+        "dbus-run-session",
+        "xvfb-run",
+        "faketime",
+        "torsocks",
+        "proxychains",
+        "proxychains4",
+        "trickle",
+        "s6-maximumtime",
+        "s6-tcpserver",
+        "s6-tcpserver-socketbinder",
+        "s6-tcpserver-access",
+        "s6-tcpclient",
+        "s6-tlsserver",
+        "s6-tlsclient",
+        "s6-tlsd",
+        "s6-tlsc",
+        "rotatelogs",
+        "pdebuild",
+        "cowbuilder",
+        "qemubuilder",
+        "dgit",
+        "debconf",
+        "deb-systemd-invoke",
+        "fedpkg",
+        "centpkg",
+        "rhpkg",
+        "tito",
+        "daemondo",
+        "starman",
+        "starlet",
+        "morbo",
+        "hypnotoad",
+        "mojo",
+        "start_server",
+        "mbtiny",
+        "s6-svlink",
+        "s6-rc-update",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The utilities that ship beside `dnf` and `yum` (dnf-plugins-core, yum-utils) take `-c` and
+/// `--setopt` and load plugins as `dnf` and `yum` do, and no form of their names reaches either;
+/// daemontools' `svscanboot` runs `svscan` (rounds 5 and 6 of #7828's review).
+#[test]
+fn the_dnf_and_yum_utilities_and_svscanboot_are_offered_no_run_grant() {
+    for name in [
+        "yumdownloader",
+        "repoquery",
+        "reposync",
+        "repotrack",
+        "repoclosure",
+        "debuginfo-install",
+        "needs-restarting",
+        "package-cleanup",
+        "repodiff",
+        "repomanage",
+        "repo-graph",
+        "find-repos-of-install",
+        "svscanboot",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The supervisors, init systems, queues and schedulers #7833 names, refused on what each is for:
+/// `tini`, `catatonit`, `daemonize` and libslack's `daemon` run the program after them; `pm2
+/// start` and `supervisord -c` run the scripts and `[program:x]` commands they are handed;
+/// sysvinit's `startpar` the init scripts it is named; runit's `runit` its stage scripts and
+/// `runsvchdir` switches the folder `runsvdir` runs; `dinit`, GNU Shepherd's `shepherd` and
+/// OpenRC's old `runscript` run the services of a folder or file they are named, and `dinitctl`
+/// and `herd` start them; perp's `perpd` and `perpboot` supervise a folder's services, and its
+/// `tinylog` is `multilog`'s twin; s6's `s6-svscanctl` has a running `s6-svscan` start what a
+/// chat wrote into its folder, `s6-instance-create` starts a service, `s6-sudoc` hands
+/// `s6-sudod` a command line, `s6-notifywhenup` runs the program after it, `s6-fdholder-daemon`
+/// runs `s6-fdholderd` under `s6-ipcserver`'s access rules (`s6-fdholderd` kept with it), and
+/// `s6-linux-init-shutdownd` runs the `rc.shutdown` of the folder its `-c` names; the Procfile
+/// runners (`overmind`, `foreman`, `honcho`, `hivemind`, `goreman`), the queues (`pueue`,
+/// `pueued`, `tsp`, `nq`), `ubic-admin`, `reflex`, s6-overlay's `with-contenv` and
+/// `cloud-init-per` run the commands they are handed; `transactional-update run` and `shell`
+/// run a command or a shell; `fcrontab` and `incrontab` hand a daemon a table of commands;
+/// `logrotate` runs a file's `prerotate` and `postrotate` scripts; and `lefthook` and `husky`
+/// run a repository's hooks.
+#[test]
+fn the_supervisors_init_systems_queues_and_schedulers_of_7833_are_offered_no_run_grant() {
+    for name in [
+        "tini",
+        "catatonit",
+        "daemonize",
+        "daemon",
+        "pm2",
+        "supervisord",
+        "startpar",
+        "runit",
+        "runsvchdir",
+        "dinit",
+        "dinitctl",
+        "shepherd",
+        "herd",
+        "runscript",
+        "perpd",
+        "perpboot",
+        "tinylog",
+        "s6-svscanctl",
+        "s6-instance-create",
+        "s6-sudoc",
+        "s6-notifywhenup",
+        "s6-fdholder-daemon",
+        "s6-fdholderd",
+        "s6-linux-init-shutdownd",
+        "overmind",
+        "foreman",
+        "honcho",
+        "hivemind",
+        "goreman",
+        "pueue",
+        "pueued",
+        "tsp",
+        "nq",
+        "ubic-admin",
+        "reflex",
+        "with-contenv",
+        "cloud-init-per",
+        "transactional-update",
+        "fcrontab",
+        "incrontab",
+        "logrotate",
+        "lefthook",
+        "husky",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The chain loaders and command runners #7833 names, each of which runs the command, the
+/// program or the shell after it, or one its settings name: ucspi-tcp's `tcpserver`,
+/// `tcpclient`, `recordio` and `argv0`, busybox's `tcpsvd`, s6-networking's `s6-tcpserverd`,
+/// `s6-ucspitlsc` and `s6-ucspitlsd` and the older `s6-tcpserver4-socketbinder` and
+/// `s6-tcpserver6-socketbinder`; execline's `execlineb` and the programs of its that run the
+/// program after them; perp's `runuid`, `runlimit`, `runlock` and `runenv`; moreutils' `pee`,
+/// `mispipe`, `vipe` and `vidir` (`$EDITOR`), and sensible-utils' `sensible-editor`,
+/// `sensible-pager` and `sensible-browser`; mime-support's `run-mailcap` and its `see`, `edit`,
+/// `print` and `compose` (a mailcap entry's command); the jails, containers and VMs (`nsjail`,
+/// `minijail0`, `cgexec`, `lxc-attach`, `lxc-execute`, `schroot`, `dchroot`, `newgrp`,
+/// SELinux's `newrole` and `sandbox`, `distrobox`, `toolbox`, `snap`, `guix`, `apptainer`,
+/// `singularity`, `runc`, `crun`, `ctr`, `limactl`, `colima`, `ip netns exec`); `setarch`'s other
+/// names; util-linux's `coresched`, `enosys`, `setpgid` and `scriptlive`; `catchsegv`,
+/// `pseudo`, `datefudge`, `limitcpu`, `torify`, `tsocks`, `autoexpect`, `cronic`, `sem`,
+/// `dtach`, `abduco`, `perf`, `gpg-agent --daemon`, `dbus-launch`, `startx`, `xinit`,
+/// `keyctl session`, `opam exec`, `xvfb-maybe` and run-one's other names; and the compiler
+/// wrappers `ccache`, `sccache`, `distcc`, its `pump`, and `icecc`.
+#[test]
+fn the_chain_loaders_and_command_runners_of_7833_are_offered_no_run_grant() {
+    for name in [
+        "tcpserver",
+        "tcpclient",
+        "recordio",
+        "argv0",
+        "tcpsvd",
+        "s6-tcpserverd",
+        "s6-ucspitlsc",
+        "s6-ucspitlsd",
+        "s6-tcpserver4-socketbinder",
+        "s6-tcpserver6-socketbinder",
+        "execlineb",
+        "fdmove",
+        "redirfd",
+        "background",
+        "foreground",
+        "pipeline",
+        "if",
+        "ifelse",
+        "emptyenv",
+        "forx",
+        "runuid",
+        "runlimit",
+        "runlock",
+        "runenv",
+        "pee",
+        "mispipe",
+        "vipe",
+        "vidir",
+        "sensible-editor",
+        "sensible-pager",
+        "sensible-browser",
+        "run-mailcap",
+        "see",
+        "edit",
+        "print",
+        "compose",
+        "nsjail",
+        "minijail0",
+        "cgexec",
+        "lxc-attach",
+        "lxc-execute",
+        "schroot",
+        "dchroot",
+        "newgrp",
+        "newrole",
+        "sandbox",
+        "distrobox",
+        "toolbox",
+        "snap",
+        "guix",
+        "apptainer",
+        "singularity",
+        "runc",
+        "crun",
+        "ctr",
+        "limactl",
+        "colima",
+        "ip",
+        "linux32",
+        "linux64",
+        "i386",
+        "x86_64",
+        "uname26",
+        "coresched",
+        "enosys",
+        "setpgid",
+        "scriptlive",
+        "catchsegv",
+        "pseudo",
+        "datefudge",
+        "limitcpu",
+        "torify",
+        "tsocks",
+        "autoexpect",
+        "cronic",
+        "sem",
+        "dtach",
+        "abduco",
+        "perf",
+        "gpg-agent",
+        "dbus-launch",
+        "startx",
+        "xinit",
+        "keyctl",
+        "opam",
+        "xvfb-maybe",
+        "run-one-constantly",
+        "run-one-until-success",
+        "run-one-until-failure",
+        "ccache",
+        "sccache",
+        "distcc",
+        "pump",
+        "icecc",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The package managers and installers #7833 names, each of which runs a package's install
+/// scripts, a build script or plugins: `pacman -U`, `apk add`, macOS's `installer -pkg`,
+/// Gentoo's `emerge` and `ebuild`, `xbps-install`, `opkg`, FreeBSD's `pkg`, `slackpkg`,
+/// `installpkg`, `yay` and `paru` (`makepkg`), `urpmi`, `pkgin`, `pkg_add`, `pkcon install`,
+/// the apt front-ends `nala`, `gdebi`, `wajig`, `aptdcon` and `tasksel`, `fink`, Raku's `zef`
+/// and `rakubrew`, `unattended-upgrade`, `debi` and `debpkg` (`dpkg -i`), `checkinstall` (the
+/// install command it is handed), `alien --scripts` and `installkernel`; dnf5's
+/// `dnf5daemon-server` and `dnf5daemon-client` and yum-utils' `yumdb`, `repo-rss`,
+/// `verifytree`, `show-installed` and `show-changed-rco`, which load plugins as `dnf` and `yum`
+/// do; the configuration managers `salt-call`, `puppet` and `rex`, which run a state or a
+/// manifest; `needrestart`, whose `-c` file is Perl it evaluates, and `etckeeper`, which runs
+/// its hook folders and `vcs` commands. `debconf-apt-progress` is refused by `debconf`'s row,
+/// its own family's, and stays so.
+#[test]
+fn the_package_managers_and_installers_of_7833_are_offered_no_run_grant() {
+    for name in [
+        "pacman",
+        "apk",
+        "installer",
+        "emerge",
+        "ebuild",
+        "xbps-install",
+        "opkg",
+        "pkg",
+        "slackpkg",
+        "installpkg",
+        "yay",
+        "paru",
+        "urpmi",
+        "pkgin",
+        "pkg_add",
+        "pkcon",
+        "nala",
+        "gdebi",
+        "wajig",
+        "aptdcon",
+        "tasksel",
+        "fink",
+        "zef",
+        "rakubrew",
+        "unattended-upgrade",
+        "debi",
+        "debpkg",
+        "checkinstall",
+        "alien",
+        "installkernel",
+        "dnf5daemon-server",
+        "dnf5daemon-client",
+        "yumdb",
+        "repo-rss",
+        "verifytree",
+        "show-installed",
+        "show-changed-rco",
+        "salt-call",
+        "puppet",
+        "rex",
+        "needrestart",
+        "etckeeper",
+        "debconf-apt-progress",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The build, test and packaging tools #7833 names, each of which runs a package's build system,
+/// tests, maintainer scripts, hooks or the code it is pointed at: Debian's `dh_<name>` helpers,
+/// by their stem, as `dh` is refused; `debootstrap`, `mmdebstrap`, `autopkgtest`, `piuparts`,
+/// `mk-build-deps`, `equivs-build`, `quilt shell`, `debspawn`, `uscan`, `cvs-buildpackage`,
+/// `svn-buildpackage`, `dput` and `dupload` (their hook commands); `rpkg`, `mockchain`,
+/// openSUSE's `osc` and obs-build's `build`, `kiwi` and `kiwi-ng` (an image's `config.sh`) and
+/// `koji` (plugins from the path its settings name); MacPorts' `portmirror`; the Perl builders
+/// `cpan2dist`, `cpan2deb`, `cpanspec`, `cpan2rpm` and `pinto`, PAR's `pp`, whose `-x` runs the
+/// script, `plx`, and the PSGI servers `twiggy` and `corona`; and `meson`, `scons`, `ctest` and
+/// `buck2`, which run a project's build files or tests. `pbuilder-dist` and `cowbuilder-dist`
+/// are refused by `pbuilder`'s and `cowbuilder`'s rows, their own family's, and stay so.
+#[test]
+fn the_build_test_and_packaging_tools_of_7833_are_offered_no_run_grant() {
+    for name in [
+        "dh_auto_build",
+        "dh_auto_test",
+        "dh_install",
+        "dh_strip_nondeterminism",
+        "debootstrap",
+        "mmdebstrap",
+        "autopkgtest",
+        "piuparts",
+        "mk-build-deps",
+        "equivs-build",
+        "quilt",
+        "debspawn",
+        "uscan",
+        "cvs-buildpackage",
+        "svn-buildpackage",
+        "dput",
+        "dupload",
+        "rpkg",
+        "mockchain",
+        "osc",
+        "build",
+        "kiwi",
+        "kiwi-ng",
+        "koji",
+        "portmirror",
+        "cpan2dist",
+        "cpan2deb",
+        "cpanspec",
+        "cpan2rpm",
+        "pinto",
+        "pp",
+        "plx",
+        "twiggy",
+        "corona",
+        "meson",
+        "scons",
+        "ctest",
+        "buck2",
+        "pbuilder-dist",
+        "cowbuilder-dist",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The rest of execline's programs #7964 names, each a chain loader that runs the program after
+/// it once it has set a variable, a descriptor, a signal or a loop up (`backtick`, `withstdinas`,
+/// `export`, `unexport`, `importas`, `elglob`, `forbacktickx`, `forstdin`, `loopwhilex`, `trap`,
+/// `tryexec`, `piperw`, `fdclose`, `fdblock`, `fdswap`, `fdreserve`, `heredoc`,
+/// `multisubstitute`, `multidefine`, `define`, `runblock`, `shift`, `wait`, `case`, `envfile`,
+/// `getpid`, `getcwd`, `posix-cd`, `posix-umask`), with `homeof`, kept with them on the
+/// conservative side; and the chain loaders of #7964's comment: ucspi-tcp's `rblsmtpd` and
+/// `fixcrio`, busybox's `udpsvd`, and s6-networking's `s6-tcpserver4d` and `s6-tcpserver6d`,
+/// each of which runs the program after it.
+#[test]
+fn execlines_other_programs_and_the_chain_loaders_of_7964_are_offered_no_run_grant() {
+    for name in [
+        "backtick",
+        "withstdinas",
+        "export",
+        "unexport",
+        "importas",
+        "elglob",
+        "forbacktickx",
+        "forstdin",
+        "loopwhilex",
+        "trap",
+        "tryexec",
+        "piperw",
+        "fdclose",
+        "fdblock",
+        "fdswap",
+        "fdreserve",
+        "heredoc",
+        "multisubstitute",
+        "multidefine",
+        "define",
+        "runblock",
+        "shift",
+        "wait",
+        "case",
+        "envfile",
+        "getpid",
+        "getcwd",
+        "homeof",
+        "posix-cd",
+        "posix-umask",
+        "rblsmtpd",
+        "fixcrio",
+        "udpsvd",
+        "s6-tcpserver4d",
+        "s6-tcpserver6d",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminals and multiplexers #7964 names, each of which runs the command it is handed in
+/// the window or the pane it opens: `xterm -e`, `kitty`, `alacritty -e`, `wezterm start`,
+/// `gnome-terminal --`, `konsole -e`, `zellij run` and `byobu`, which is `tmux`'s or `screen`'s
+/// front-end.
+#[test]
+fn the_terminals_and_multiplexers_of_7964_are_offered_no_run_grant() {
+    for name in [
+        "xterm",
+        "kitty",
+        "alacritty",
+        "wezterm",
+        "gnome-terminal",
+        "konsole",
+        "zellij",
+        "byobu",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The remote and VM runners and the agents and configuration runners #7964 names, each of
+/// which runs the command, the recipe or the pipeline it is handed: `lima` and `multipass exec`
+/// in a VM, `orbctl run` in OrbStack's, and `pssh`, `pdsh` and `clush` on the hosts they are
+/// named; `chef-client` and `chef-solo` a cookbook's recipes, CFEngine's `cf-agent` (`cfagent`)
+/// a policy's commands, `buildkite-agent` a pipeline's steps, Concourse's `fly execute` a task,
+/// `drone exec` a pipeline, and `garden` a project's actions.
+#[test]
+fn the_remote_runners_agents_and_configuration_runners_of_7964_are_offered_no_run_grant() {
+    for name in [
+        "lima",
+        "multipass",
+        "orbctl",
+        "pssh",
+        "pdsh",
+        "clush",
+        "chef-client",
+        "chef-solo",
+        "cf-agent",
+        "cfagent",
+        "buildkite-agent",
+        "fly",
+        "drone",
+        "garden",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The cron daemons and runners #7964 names, each of which runs the commands of a table it is
+/// handed, or the program after it at a time: `fcron`, `bcron`, `dcron`, cronie's `crond`,
+/// `supercronic`, `ofelia`, `mcron` and `jobber` a table's or a file's commands; `snooze` and
+/// runwhen's `runwhen`, `rw-add`, `rw-match` and `rw-sleep` the program after them, with its
+/// `rw-min` and `rw-max` kept with them on the conservative side; and `cronitor exec` the command
+/// it wraps.
+#[test]
+fn the_cron_daemons_and_runners_of_7964_are_offered_no_run_grant() {
+    for name in [
+        "fcron",
+        "bcron",
+        "dcron",
+        "crond",
+        "supercronic",
+        "ofelia",
+        "mcron",
+        "jobber",
+        "snooze",
+        "runwhen",
+        "rw-add",
+        "rw-match",
+        "rw-sleep",
+        "rw-min",
+        "rw-max",
+        "cronitor",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters and runtimes #7964 names beside REFUSED_NAMES' own, each of which runs the
+/// code, the script or the module it is handed: `kotlin`, `scala`, `groovy`, `clojure`, `boot`,
+/// `elixir`, `erl`, `escript`, `ghc -e` (and Template Haskell in any build), `runghc`,
+/// `crystal`, `nim`, `v`, `dart`, `tcc -run`, `mono`, the WebAssembly runtimes `wasmtime`,
+/// `wasmer` and `wasm3`, the JavaScript engines `qjs`, `jsc`, `d8`, `hermes`, `rhino` and
+/// `jjs`, and `frida`, which spawns the program it is named and runs a script in it.
+#[test]
+fn the_interpreters_and_runtimes_of_7964_are_offered_no_run_grant() {
+    for name in [
+        "kotlin", "scala", "groovy", "clojure", "boot", "elixir", "erl", "escript", "ghc",
+        "runghc", "crystal", "nim", "v", "dart", "tcc", "mono", "wasmtime", "wasmer", "wasm3",
+        "qjs", "jsc", "d8", "hermes", "rhino", "jjs", "frida",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The tracers #7964 names, each of which runs the command after it to trace it, as `strace`
+/// and `ltrace` do: `bpftrace -c` (whose programs can also run `system()`), `trace-cmd record`,
+/// `uftrace`, `sysdig` (its chisels are Lua) and `cset proc --exec`.
+#[test]
+fn the_tracers_of_7964_are_offered_no_run_grant() {
+    for name in ["bpftrace", "trace-cmd", "uftrace", "sysdig", "cset"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The build and version managers, builders and compiler wrappers #7964 and its comment name,
+/// each of which runs a project's build files, the command it wraps or what its triggers name:
+/// `rebar3`, SDKMAN's `sdk`, `nvm exec`, `bundler` (macOS's, Bundler 1.17.2, evaluates the
+/// Gemfile as Ruby and `exec`s the command `bundler exec` names), `esy`, `ocamlfind`, the
+/// reloaders `air` and `modd`, `watchman` (its triggers); CMake's `ccmake` and `cpack`, Buck
+/// 1's `buck`, `muon` and `samu`; and icecream's `icerun` and `iceccd` and `distccd`, which run
+/// the compiler commands they are handed.
+#[test]
+fn the_build_and_version_managers_and_compiler_wrappers_of_7964_are_offered_no_run_grant() {
+    for name in [
+        "rebar3",
+        "sdk",
+        "nvm",
+        "bundler",
+        "esy",
+        "ocamlfind",
+        "air",
+        "modd",
+        "watchman",
+        "ccmake",
+        "cpack",
+        "buck",
+        "muon",
+        "samu",
+        "icerun",
+        "iceccd",
+        "distccd",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The package managers and installers #7964's comment names, each of which runs a package's
+/// scripts or a build's: Slackware's `upgradepkg`, `xbps-reconfigure` (a package's `INSTALL`
+/// script), the AUR helpers `pikaur`, `trizen`, `aura`, `pamac` and `yaourt` (a `PKGBUILD`),
+/// and Arch's `pacstrap`, which runs `pacman` into a new root, and `arch-chroot`, which runs
+/// the command after it in one.
+#[test]
+fn the_package_managers_and_installers_of_7964_are_offered_no_run_grant() {
+    for name in [
+        "upgradepkg",
+        "xbps-reconfigure",
+        "pikaur",
+        "trizen",
+        "aura",
+        "pamac",
+        "yaourt",
+        "pacstrap",
+        "arch-chroot",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminals #7988 names beside #7964's, each of which runs the command it is handed in the
+/// window it opens (`xfce4-terminal`, `mate-terminal`, `terminator`, `tilix`, `foot`, `urxvt`,
+/// `rxvt`, `st`, `ghostty`, `lxterminal`, `qterminal`, `terminology`, `kgx`, `ptyxis`), or has one
+/// open it (`footclient`, kitty's `kitten`, Debian's `x-terminal-emulator`); and the tmux session
+/// runners `tmuxinator` and `tmuxp`, which run a YAML file's commands, and `tmate`, tmux's fork.
+#[test]
+fn the_terminals_and_tmux_session_runners_of_7988_are_offered_no_run_grant() {
+    for name in [
+        "kitten",
+        "xfce4-terminal",
+        "mate-terminal",
+        "terminator",
+        "tilix",
+        "foot",
+        "footclient",
+        "urxvt",
+        "rxvt",
+        "st",
+        "ghostty",
+        "x-terminal-emulator",
+        "lxterminal",
+        "qterminal",
+        "terminology",
+        "kgx",
+        "ptyxis",
+        "tmuxinator",
+        "tmuxp",
+        "tmate",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The VM and container runners #7988 names, each of which runs a command in a machine or a
+/// container it reaches: OrbStack's `orb`, Parallels' `prlctl exec`, UTM's `utmctl exec`, `tart
+/// exec`, VirtualBox's `VBoxManage guestcontrol run` (by either spelling), `lxc exec`, `incus
+/// exec`, `virsh`, every `qemu-system-*` by its first part, and `wsl`.
+#[test]
+fn the_vm_and_container_runners_of_7988_are_offered_no_run_grant() {
+    for name in [
+        "orb",
+        "prlctl",
+        "utmctl",
+        "tart",
+        "VBoxManage",
+        "vboxmanage",
+        "lxc",
+        "incus",
+        "virsh",
+        "qemu",
+        "qemu-system-x86_64",
+        "qemu-system-aarch64",
+        "wsl",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The compilers and shells #7988 names, siblings of #7964's runtimes, each of which runs code it
+/// is handed or a project's code as it compiles: `runhaskell`, `ghci`, `kotlinc` (`-script`),
+/// `scalac` (macros), `groovysh`, `clj`, Elixir's `iex`, `erlc` (parse transforms) and `jbang`; and
+/// QuickJS's `qjsc`, kept with them on the conservative side.
+#[test]
+fn the_compilers_and_shells_of_7988_that_run_code_are_offered_no_run_grant() {
+    for name in [
+        "runhaskell",
+        "ghci",
+        "kotlinc",
+        "scalac",
+        "groovysh",
+        "clj",
+        "iex",
+        "erlc",
+        "qjsc",
+        "jbang",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters and runtimes of #7988's comment, each of which runs the code or the script it
+/// is handed: the Clojure and Lisp family (`bb`, `nbb`, `janet`, `fennel`, `moon`, `chez`,
+/// `scheme`, `petite`, `csi`, `gsi`, `chibi-scheme`, `ecl`, `ccl`, `abcl`, `kawa`, `lfe`), the
+/// JVM's, GraalVM's and the others' (`jython`, `jruby`, `truffleruby`, `graalpy`, `mruby`,
+/// `ocamlrun`, `utop`, `tclkit`, `expectk`, `fsi`, `scriptcs`, `planck`, `lumo`), and the compilers
+/// whose `run` runs a program (`gleam`, `roc`, `odin`, `hare`).
+#[test]
+fn the_interpreters_and_runtimes_of_7988_are_offered_no_run_grant() {
+    for name in [
+        "bb",
+        "nbb",
+        "janet",
+        "fennel",
+        "moon",
+        "chez",
+        "scheme",
+        "petite",
+        "csi",
+        "gsi",
+        "chibi-scheme",
+        "ecl",
+        "ccl",
+        "abcl",
+        "kawa",
+        "lfe",
+        "jython",
+        "jruby",
+        "truffleruby",
+        "graalpy",
+        "mruby",
+        "ocamlrun",
+        "utop",
+        "tclkit",
+        "expectk",
+        "fsi",
+        "scriptcs",
+        "planck",
+        "lumo",
+        "gleam",
+        "roc",
+        "odin",
+        "hare",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The tracers of #7988's comment, each of which runs the command after it to trace it: SystemTap's
+/// `stap -c` (whose `-g` embeds C in the kernel) and `heaptrack`.
+#[test]
+fn the_tracers_of_7988_are_offered_no_run_grant() {
+    for name in ["stap", "heaptrack"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The build and version managers and the cron siblings #7988 names, each of which runs a project's
+/// hooks, a build's code, a table's commands or the command it is handed: rebar 2's `rebar`,
+/// `nimble`, `shards`, `dub`, `flutter`, `mill`, `ghcup`, tj's `n`, jobber's `jobberrunner` and
+/// bcron's `bcrontab`.
+#[test]
+fn the_build_and_version_managers_and_cron_siblings_of_7988_are_offered_no_run_grant() {
+    for name in [
+        "rebar",
+        "nimble",
+        "shards",
+        "dub",
+        "flutter",
+        "mill",
+        "ghcup",
+        "n",
+        "jobberrunner",
+        "bcrontab",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The configuration, proxy and notifier runners #7988 names, each of which runs code or a command
+/// it is handed: `pyinfra` (a deploy file's Python), `mitmproxy`, `mitmdump` and `mitmweb` (the
+/// script `-s` names), and `terminal-notifier` (`-execute`).
+#[test]
+fn the_configuration_proxy_and_notifier_runners_of_7988_are_offered_no_run_grant() {
+    for name in [
+        "pyinfra",
+        "mitmproxy",
+        "mitmdump",
+        "mitmweb",
+        "terminal-notifier",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminals #8017 names beside #7964's and #7988's, each of which runs the command it is
+/// handed, or the shell its settings name, in the window it opens: `rio`, `contour`,
+/// `cool-retro-term`, `sakura`, the drop-down terminals `guake`, `tilda` and `yakuake`, Eterm's
+/// `eterm`, `aterm`, `mlterm`, `roxterm`, COSMIC's `cosmic-term`, `blackbox-terminal`,
+/// `deepin-terminal`, `hyper`, `tabby` and `warp-terminal`.
+#[test]
+fn the_terminals_of_8017_are_offered_no_run_grant() {
+    for name in [
+        "rio",
+        "contour",
+        "cool-retro-term",
+        "sakura",
+        "guake",
+        "tilda",
+        "yakuake",
+        "Eterm",
+        "aterm",
+        "mlterm",
+        "roxterm",
+        "cosmic-term",
+        "blackbox-terminal",
+        "deepin-terminal",
+        "hyper",
+        "tabby",
+        "warp-terminal",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The tmux session managers #8017 names beside `tmuxinator` and `tmuxp`, each of which runs the
+/// commands of a layout file in the panes it opens: `teamocil`, `smug`, `sesh` and `tmuxifier`,
+/// and `mux`, a name `tmuxinator` is often installed or aliased as.
+#[test]
+fn the_tmux_session_managers_of_8017_are_offered_no_run_grant() {
+    for name in ["teamocil", "smug", "sesh", "tmuxifier", "mux"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The VM and container runners #8017 names beside #7964's and #7988's, each of which runs a
+/// command or boots a guest: libguestfs's `virt-customize --run-command`, `virt-sysprep` and
+/// `guestfish` in a guest's disk image, `virt-install`, `crictl exec`, the runtime `youki`,
+/// `firecracker`, `vfkit`, `krunvm`, `hyperkit`, `xhyve`, `lxd`, VirtualBox's `VBoxHeadless`,
+/// and Parallels' `prlsrvctl`, kept with them on the conservative side.
+#[test]
+fn the_vm_and_container_runners_of_8017_are_offered_no_run_grant() {
+    for name in [
+        "virt-customize",
+        "virt-sysprep",
+        "guestfish",
+        "virt-install",
+        "crictl",
+        "youki",
+        "firecracker",
+        "vfkit",
+        "krunvm",
+        "hyperkit",
+        "xhyve",
+        "lxd",
+        "VBoxHeadless",
+        "prlsrvctl",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters #8017 names, each of which runs the code or the script it is handed:
+/// `newlisp`, `picolisp`, Gerbil's `gxi` and `gerbil`, CHICKEN's compiler `csc` (also the C#
+/// compiler's name, whose analyzers and source generators run as it compiles), the shell
+/// `murex`, Ammonite's `amm` and `ammonite`, and coursier's `cs` and `coursier`, whose `launch`
+/// runs what it fetches.
+#[test]
+fn the_interpreters_of_8017_are_offered_no_run_grant() {
+    for name in [
+        "newlisp", "picolisp", "gxi", "gerbil", "csc", "murex", "amm", "ammonite", "cs", "coursier",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The tracer #8017 names: macOS's `ktrace`, which runs the command its `-c` names under
+/// `ktrace trace` and `ktrace artrace`, to trace it.
+#[test]
+fn the_tracer_of_8017_is_offered_no_run_grant() {
+    refused_as_running_others("ktrace");
+}
+
+/// The terminals #8031 names beside #7988's and #8017's, each of which runs the command it is
+/// handed in the window or on the console it opens: xterm's wrappers `uxterm`, `lxterm` and
+/// `koi8rxterm`, which `exec` xterm with what they are handed; PuTTY's `pterm`; `termite`;
+/// `kmscon`, on the kernel's console; `zutty`; `mrxvt`; `wterm`; and `waveterm` and `extraterm`.
+#[test]
+fn the_terminals_of_8031_are_offered_no_run_grant() {
+    for name in [
+        "uxterm",
+        "lxterm",
+        "koi8rxterm",
+        "pterm",
+        "termite",
+        "kmscon",
+        "zutty",
+        "mrxvt",
+        "wterm",
+        "waveterm",
+        "extraterm",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminal sharers and recorders #8031 names, each of which runs a command it is handed:
+/// `ttyd` and `gotty` run the command after them and serve its terminal over HTTP, `asciinema rec
+/// -c` runs the command it records (and, without `-c`, the shell its settings name), and `vhs`
+/// runs a tape file's commands.
+#[test]
+fn the_terminal_sharers_and_recorders_of_8031_are_offered_no_run_grant() {
+    for name in ["ttyd", "gotty", "asciinema", "vhs"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The VM and sandbox runners #8031 names beside #8017's, each of which runs a command in a
+/// guest, a container or a machine it starts: libguestfs's `virt-builder` (`--run-command`) and
+/// `virt-rescue` (a shell in a guest's disk), gVisor's `runsc`, Kata Containers' `kata-runtime`,
+/// `cloud-hypervisor` and FreeBSD's `bhyve`.
+#[test]
+fn the_vm_and_sandbox_runners_of_8031_are_offered_no_run_grant() {
+    for name in [
+        "virt-builder",
+        "virt-rescue",
+        "runsc",
+        "kata-runtime",
+        "cloud-hypervisor",
+        "bhyve",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters and installers #8031 names, each of which runs code it is handed: Gerbil's
+/// compiler `gxc`, whose macros run as it compiles, CHICKEN's `chicken-install`, which runs an
+/// egg's setup as it installs it, and Hy's `hy`, a Lisp that runs as Python.
+#[test]
+fn the_interpreters_and_installers_of_8031_are_offered_no_run_grant() {
+    for name in ["gxc", "chicken-install", "hy"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// Helix, the editor #8031 names, whose `:sh`, `:pipe` and `:insert-output` run a shell command:
+/// `hx`, and `helix`, the name some systems install it as.
+#[test]
+fn helix_the_editor_with_a_shell_of_8031_is_offered_no_run_grant() {
+    for name in ["hx", "helix"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The editors #8037 names beside `vim`, `emacs` and Helix, each of which runs a shell command,
+/// a task or a plugin's code it is handed, or starts an editor that does: Kakoune's `kak`,
+/// `micro`, `vis`, `mg`, `jed`, `joe`, `lite-xl` and `pulsar`, the front-ends `neovide` and
+/// `mvim`, and the editors with an integrated terminal and tasks, `code`, `codium`, `subl`, `zed`
+/// and `lapce`.
+#[test]
+fn the_editors_with_a_shell_or_tasks_of_8037_are_offered_no_run_grant() {
+    for name in [
+        "kak", "micro", "vis", "mg", "jed", "joe", "lite-xl", "pulsar", "neovide", "mvim", "code",
+        "codium", "subl", "zed", "lapce",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminal sharers #8037 names, each of which runs a shell or the command it is handed and
+/// shares its terminal: `upterm`, `sshx`, `tty-share`, `teleconsole` and `wetty`; and the
+/// terminal recorders, each of which runs the shell or the command it records: `ttyrec`,
+/// `termtosvg`, `terminalizer` and `t-rec`.
+#[test]
+fn the_terminal_sharers_and_recorders_of_8037_are_offered_no_run_grant() {
+    for name in [
+        "upterm",
+        "sshx",
+        "tty-share",
+        "teleconsole",
+        "wetty",
+        "ttyrec",
+        "termtosvg",
+        "terminalizer",
+        "t-rec",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The guest's converter #8037 names: libguestfs's `virt-v2v`, whose `--run` runs a script in
+/// the guest it converts.
+#[test]
+fn the_guests_converter_of_8037_is_offered_no_run_grant() {
+    refused_as_running_others("virt-v2v");
+}
+
+/// The interpreters and shells #8037 names, each of which runs the code or the script it is
+/// handed: Gambit's compiler `gsc`, whose `-e` runs code as `gsi`'s does, Hissp's `hissp` and
+/// `lissp`, and the shells `ion` and `oil`.
+#[test]
+fn the_interpreters_and_shells_of_8037_are_offered_no_run_grant() {
+    for name in ["gsc", "hissp", "lissp", "ion", "oil"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The editors #8047 names that run a shell command, a form they are handed or a script of their
+/// own language, or start an editor that does: `emacsclient`, whose `--eval` runs Lisp in the Emacs
+/// it reaches, `nvi`, `elvis`, `zile`, `qemacs`, `ne`, `dte`, JOE's other names `jmacs`, `jstar`,
+/// `jpico` and `rjoe` (JOE's restricted mode, refused on the conservative side), `kakoune` and
+/// `xjed`, the other names of `kak` and `jed`, `jove`, `mle`, `uemacs`, `xemacs`, Plan 9's `acme`
+/// and `sam`, `textadept`, `lite` and `pragtical`, which run plugins in Lua, and the Neovim
+/// front-ends `vimr` and `goneovim`.
+#[test]
+fn the_editors_with_a_shell_or_an_eval_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "emacsclient",
+        "nvi",
+        "elvis",
+        "zile",
+        "qemacs",
+        "ne",
+        "dte",
+        "jmacs",
+        "jstar",
+        "jpico",
+        "rjoe",
+        "kakoune",
+        "xjed",
+        "jove",
+        "mle",
+        "uemacs",
+        "xemacs",
+        "acme",
+        "sam",
+        "textadept",
+        "lite",
+        "pragtical",
+        "vimr",
+        "goneovim",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The editors #8047 names that have an integrated terminal, tasks or build systems, or
+/// extensions that run as they open a folder, and the package managers that run a package's
+/// install scripts: `kate`, `geany`, `ecode`, the VS Code forks `cursor`, `windsurf`, `positron`,
+/// `void`, `trae` and `kiro` and the server `openvscode-server`, JetBrains' `idea` and `fleet`,
+/// Panic's `nova`, `bbedit`, TextMate's `mate`, Zed's CLI by Arch's name `zeditor`, Sublime
+/// Text's `sublime_text` and `sublime`, `atom` and its `apm`, and Pulsar's `ppm`.
+#[test]
+fn the_editors_with_a_terminal_tasks_or_extensions_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "kate",
+        "geany",
+        "ecode",
+        "cursor",
+        "windsurf",
+        "positron",
+        "void",
+        "trae",
+        "kiro",
+        "openvscode-server",
+        "idea",
+        "fleet",
+        "nova",
+        "bbedit",
+        "mate",
+        "zeditor",
+        "sublime_text",
+        "sublime",
+        "atom",
+        "apm",
+        "ppm",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The file managers #8047 names, each of which runs a shell command, a plugin or a command file it
+/// is handed: Midnight Commander's `mc` and its editor `mcedit`, `ranger`, whose `--confdir` names
+/// the folder whose `commands.py` it imports before it looks for a terminal, `nnn`, `lf`, `yazi`
+/// and `vifm`; and yazi's own command line `ya`, whose `emit` and `exec` hand a running yazi an
+/// action to run, its `shell` among them.
+#[test]
+fn the_file_managers_of_8047_are_offered_no_run_grant() {
+    for name in ["mc", "mcedit", "ranger", "nnn", "lf", "yazi", "vifm", "ya"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// ranger's opener `rifle`, beyond #8047's list: its `-w` runs the program it names, and its
+/// `-c` names the file of commands it runs on the files it is handed.
+#[test]
+fn rangers_opener_rifle_is_offered_no_run_grant() {
+    refused_as_running_others("rifle");
+}
+
+/// The shells #8047 names, each of which runs the script or the command it is handed: Oils'
+/// current names `ysh` and `oils-for-unix`, `hilbish`, `ngs`, `loksh`, `posh` and `scsh`.
+#[test]
+fn the_shells_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "ysh",
+        "oils-for-unix",
+        "hilbish",
+        "ngs",
+        "loksh",
+        "posh",
+        "scsh",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters #8047's comment names, each of which runs the code or the script it is
+/// handed: `ipython` and `ipython3`, `jupyter`, which also runs the `jupyter-<command>` it finds
+/// on the search path, `bpython`, `ptpython` and `ptipython`, Ruby's `pry`, `octave`, `sage`,
+/// `maxima`, SWI-Prolog's `swipl`, `gforth`, `pike`, the Rexx interpreter `regina`, and Hy's
+/// compilers `hyc` and `hy2py`, whose macros run as they compile.
+#[test]
+fn the_interpreters_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "ipython",
+        "ipython3",
+        "jupyter",
+        "bpython",
+        "ptpython",
+        "ptipython",
+        "pry",
+        "octave",
+        "sage",
+        "maxima",
+        "swipl",
+        "gforth",
+        "pike",
+        "regina",
+        "hyc",
+        "hy2py",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The terminal sharers and recorders #8047's comment names, each of which runs a shell or the
+/// command it is handed and shares or records its terminal: `shellinaboxd`, `xpra`, `svg-term`,
+/// `byzanz-record` and `ttystudio`.
+#[test]
+fn the_terminal_sharers_and_recorders_of_8047_are_offered_no_run_grant() {
+    for name in [
+        "shellinaboxd",
+        "xpra",
+        "svg-term",
+        "byzanz-record",
+        "ttystudio",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// libguestfs's guest tools #8047 names: `virt-v2v-in-place`, whose `--run` runs a script in the
+/// guest it converts, as `virt-v2v`'s does, and `virt-dib`, which runs the scripts of the
+/// diskimage-builder elements it is handed.
+#[test]
+fn the_guest_tools_of_8047_are_offered_no_run_grant() {
+    for name in ["virt-v2v-in-place", "virt-dib"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// JetBrains' other IDEs #8055 names, each with a terminal, run configurations and plugins that
+/// run as it opens a project, as `idea`'s are: `pycharm`, `goland`, `clion`, `rider`,
+/// `rustrover`, `datagrip`, `webstorm` and Android Studio's `studio`, and the ones its comment
+/// adds: PyCharm's command `charm`, `dataspell`, `aqua` and `gateway`.
+#[test]
+fn the_jetbrains_ides_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "pycharm",
+        "goland",
+        "clion",
+        "rider",
+        "rustrover",
+        "datagrip",
+        "webstorm",
+        "studio",
+        "charm",
+        "dataspell",
+        "aqua",
+        "gateway",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The editors #8055 and its comment name, each of which runs a shell command, a plugin or the
+/// code it is handed, or starts an editor that does: `vscodium`, the agent IDEs `antigravity`,
+/// `qoder` and `pearai`, LunarVim's `lvim`, the Neovim front-ends `fvim` and `nvui`, vim's `evim`,
+/// `vimx`, `eview` and `rvim` by their own names, `vile` and `xvile`, `lem`, `amp`, `howl`,
+/// qemacs's `qe`, and the IDEs `spyder`, `thonny` and `rstudio`.
+#[test]
+fn the_editors_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "vscodium",
+        "antigravity",
+        "qoder",
+        "pearai",
+        "lvim",
+        "fvim",
+        "nvui",
+        "evim",
+        "vimx",
+        "eview",
+        "rvim",
+        "vile",
+        "xvile",
+        "lem",
+        "amp",
+        "howl",
+        "qe",
+        "spyder",
+        "thonny",
+        "rstudio",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The notebook runners #8055 names, each of which runs the cells of the notebook it is handed:
+/// `papermill`, `voila` and `marimo`.
+#[test]
+fn the_notebook_runners_of_8055_are_offered_no_run_grant() {
+    for name in ["papermill", "voila", "marimo"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The query consoles #8055's comment names, each of which runs a shell command or the code it is
+/// handed: `duckdb` by its `.shell` and `.system`, Hive's `beeline` by its `!sh` and `hive` by
+/// its `!`, Pig's `pig` by its `sh`, and Spark's consoles `spark-shell`, `pyspark` and `sparkR`, by
+/// the name it is run by; and Spark's `spark-submit`, which runs the application it is handed.
+#[test]
+fn the_query_consoles_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "duckdb",
+        "beeline",
+        "hive",
+        "pig",
+        "spark-shell",
+        "spark-submit",
+        "pyspark",
+        "sparkR",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The file managers #8055 and its comment name, each of which runs a shell command or opens a
+/// file with a program: Midnight Commander's `mcview` and `mcdiff`, `xplr`, `broot`, whose
+/// `--conf` names the files of the verbs it runs and whose `--cmd` runs verbs, `joshuto`, `clifm`,
+/// `fff`, `far2l` and superfile's `spf`.
+#[test]
+fn the_file_managers_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "mcview", "mcdiff", "xplr", "broot", "joshuto", "clifm", "fff", "far2l", "spf",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The shells #8055 and its comment name, each of which runs the script or the command it is
+/// handed: `sash`, `brush`, `mrsh`, `oh`, `closh`, `rash` and `xs`.
+#[test]
+fn the_shells_of_8055_are_offered_no_run_grant() {
+    for name in ["sash", "brush", "mrsh", "oh", "closh", "rash", "xs"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// plan9port's programs #8055's comment names: `9`, which runs the command it is handed, `9term`,
+/// a terminal that runs a shell, and `win`, which runs one in an `acme` window.
+#[test]
+fn the_plan9port_programs_of_8055_are_offered_no_run_grant() {
+    for name in ["9", "9term", "win"] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The interpreters #8055 and its comment name, each of which runs the code or the script it is
+/// handed: `rexx`, `raku`, `rakudo`, `moar` and `nqp`, Python's `idle` and `idle3`, bpython's
+/// `bpdb`, Maxima's `xmaxima` and `rmaxima`, the JavaScript runtimes `gjs`, `seed`, `cjs`,
+/// txiki.js as `txiki` and `tjs`, and `llrt`, `luvit`, and Mono's `csharp`.
+#[test]
+fn the_interpreters_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "rexx", "raku", "rakudo", "moar", "nqp", "idle", "idle3", "bpdb", "xmaxima", "rmaxima",
+        "gjs", "seed", "cjs", "luvit", "txiki", "tjs", "llrt", "csharp",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The array languages, Prologs and Forth #8055's comment names, each of which runs the code or
+/// the script it is handed: GNU APL as `gnu-apl` and `apl`, `dyalog`, J's `jconsole`, `bqn` and
+/// `cbqn`, kdb+'s `q`, `gprolog`, `yap`, `scryer-prolog`, Trealla as `trealla` and `tpl`, and
+/// `pforth`.
+#[test]
+fn the_array_languages_prologs_and_forth_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "gnu-apl",
+        "apl",
+        "dyalog",
+        "jconsole",
+        "bqn",
+        "cbqn",
+        "q",
+        "gprolog",
+        "yap",
+        "scryer-prolog",
+        "trealla",
+        "tpl",
+        "pforth",
+    ] {
+        refused_as_running_others(name);
+    }
+}
+
+/// The maths systems #8055's comment names, each of which runs the code or the script it is
+/// handed, and a shell command by its own: PARI/GP's `gp`, `gap`, Macaulay2's `M2`, by the name
+/// it is run by, `wolframscript`, `matlab` and `gnuplot`; and `dc`, whose `!` runs one in GNU's
+/// dc.
+#[test]
+fn the_maths_systems_of_8055_are_offered_no_run_grant() {
+    for name in [
+        "gp",
+        "gap",
+        "M2",
+        "wolframscript",
+        "matlab",
+        "gnuplot",
+        "dc",
+    ] {
+        refused_as_running_others(name);
+    }
 }

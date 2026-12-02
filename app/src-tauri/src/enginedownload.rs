@@ -117,6 +117,18 @@ impl Downloads {
         self.told();
     }
 
+    /// The programs whose starts are on their way: sent to their host and not answered yet.
+    /// What B5 watches to see two starts on their way at once (#8396).
+    #[cfg(test)]
+    pub fn under_way(&self) -> Vec<String> {
+        self.under_way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     /// `program`'s start answered: its download, if it had one, is over.
     pub fn finished(&self, program: &str) {
         let was = self
@@ -215,7 +227,10 @@ pub fn telling_the_window(tell: Box<dyn Fn() + Send + Sync>) {
 #[tauri::command]
 #[specta::specta]
 pub async fn engine_downloads() -> Result<Vec<EngineDownloadShown>, String> {
-    crate::off_the_window("reading the engine's downloads", || Ok(here().shown())).await
+    crate::answer("engine_downloads", "reading the engine's downloads", || {
+        Ok(here().shown())
+    })
+    .await
 }
 
 /// **The person cancels the engine's download for browser `program`'s start**: nothing of it
@@ -226,9 +241,11 @@ pub async fn cancel_engine_download(app: tauri::AppHandle, program: String) -> R
     #[cfg(unix)]
     {
         let browsers = crate::browsers::browsers(&app)?;
-        crate::off_the_window("cancelling the engine's download", move || {
-            browsers.cancel_download(&program)
-        })
+        crate::answer(
+            "cancel_engine_download",
+            "cancelling the engine's download",
+            move || browsers.cancel_download(&program),
+        )
         .await
     }
     #[cfg(not(unix))]

@@ -26,7 +26,7 @@ futures = "0.3"
 # `charter news` prints the app's own CHANGELOG.md sections through the same parser the release
 # workflow and About Charter use (#352), so the three cannot disagree about a version.
 changelog.workspace = true
-jiff.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 # The runner image the update manifest names for this version is signed with the updater's own
 # key (#2749), and checked as the updater checks a bundle: the same verifier and version
 # tauri-plugin-updater already brings, so no crate is added.
@@ -199,6 +199,11 @@ unicode-security = "0.1"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+# The core's answers, a histogram of each command's times in memory (FS-M1a, #7893), for the
+# median and 99th percentile the slow log's hourly summary writes. HdrHistogram's Rust port, the
+# standard one (MIT or Apache-2.0); without its default features it brings `byteorder` and
+# `num-traits`, both already in this workspace's lockfile.
+hdrhistogram = { version = "7.5", default-features = false }
 # The native forge clients (ADR 0070 §3, FW-2a). `ureq` is a synchronous HTTP client with no
 # runtime of its own, so a blocking core called from `charterd`'s or the app's async runtime
 # cannot panic the way a blocking `reqwest` does. rustls, with the operating system's own trust
@@ -264,6 +269,10 @@ shell-words = "1"
 # dates an event without a timestamp field. The standard crate for them.
 ulid = { version = "3", features = ["serde"] }
 crypto_box = { version = "0.9", default-features = false, features = ["seal", "std", "getrandom", "salsa20"] }
+# The Repos view's read model (`reposmodel`) and the sweep types it carries, exported to the
+# window's `bindings.ts` from their one definition here (D28.1). Only `purlis-app` turns it on;
+# it is type reflection, never Tauri or the UI.
+specta = { version = "=2.0.0-rc.25", features = ["derive", "jiff"], optional = true }
 # The per-chat certificate authority of the forge proxy's listener (ADR 0128 D3a): made in memory,
 # with a critical `nameConstraints` that permits the chat's recorded forge hosts and nothing else.
 # `rcgen` is the standard crate for making X.509; with `ring` (already here) and no other backend.
@@ -281,7 +290,13 @@ httparse = { version = "1", optional = true }
 fenced = []
 # What a test playing a chat's hook inside the host's own process needs and nothing else may
 # call (`hookwire::permission::ask_permission_of_an_admitted_host`, HP-6). Only tests turn it on.
-test-support = []
+# It implies `e2e-clock`, so every test that reaches in has the test clock too.
+test-support = ["e2e-clock"]
+# The test clock (`forge::budget::VirtualClock`), the time seam's fakes and, later, the disk's
+# `Volume` and `Measure` fakes, and nothing else `test-support` gates (R-605, D25.6): the built
+# app's `e2e` build turns this on, and the policy stand-in, the token hook and the widened
+# artifact gate must stay out of every such build. Never in a release build.
+e2e-clock = []
 # The parsers the fuzz targets reach (`src/sandbox/fuzzing.rs`, `fuzz/`, T1.1-47). Only the fuzz
 # crate turns it on.
 fuzzing = []
@@ -294,6 +309,9 @@ fuzzing = []
 #   has.
 # A build can leave it out with `--no-default-features`; the wiring then does nothing.
 default = ["forge-wiring"]
+# `reposmodel`'s types derive `specta::Type`, so the app exports them to `bindings.ts` from
+# their one definition (D28.1). The app turns it on, and its release build ships it.
+specta = ["dep:specta"]
 forge-wiring = ["dep:rcgen", "dep:httparse"]
 
 [dev-dependencies]

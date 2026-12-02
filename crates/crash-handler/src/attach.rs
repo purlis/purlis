@@ -109,7 +109,7 @@ fn serving(_socket: &Path) -> Result<(), minidumper::Error> {
 /// What the handler does on a crash: ask the companion for a dump of this process.
 ///
 /// The workspace's fifth audited `unsafe` block (the operator's ruling of 2026-11-10, ADR 0083
-/// as amended that day; `crates/purlis-core/tests/it/five_unsafe_blocks.rs`): `crash-handler`
+/// as amended that day; `crates/purlis-core/tests/it/seven_unsafe_blocks.rs`): `crash-handler`
 /// takes its callback only from the `unsafe fn` `make_crash_event`.
 #[allow(
     unsafe_code,

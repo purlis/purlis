@@ -4,7 +4,7 @@
 //! **What doctor asks of an engine on another machine** (#6272, ADR 0123 §7), as the local kind
 //! asks its own: each read from what Docker prints as data, never from its words.
 
-use super::{Docker, Failed, Image, MOST_INSPECTED, Refused, refused};
+use super::{Docker, Failed, Image, Refused, refused};
 
 /// **How the engine confines runners, as doctor reads it** (#6272).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,9 +16,6 @@ pub enum Confinement {
     /// It didn't answer in its time, or didn't say: why.
     Unread(Refused),
 }
-
-/// How long a download of the runner image may take: it is hundreds of megabytes.
-const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 impl Docker {
     /// **Whether the engine confines runners as the local kind's daemon check holds it to**
@@ -107,15 +104,9 @@ impl Docker {
         }
     }
 
-    /// **Downloads `image` by its digest**, as making a runner would.
-    pub fn pull(&self, image: &Image) -> Result<(), Refused> {
-        self.run_prepared(
-            &self.prepared()?,
-            &["pull".into(), "--quiet".into(), image.as_str().into()],
-            None,
-            MOST_INSPECTED,
-            Some(PULL_WITHIN),
-        )
-        .map(|_| ())
+    /// **Downloads `image` by its digest**, as making a runner would ([`Docker::pulled`]),
+    /// saying apart a download that did not finish in its time.
+    pub fn pull(&self, image: &Image) -> Result<(), super::Pulled> {
+        self.pulled_or_late(image)
     }
 }

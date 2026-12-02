@@ -616,9 +616,120 @@ use crate::view::{Limits, Views};
 /// host tells each ([`SandboxTold::Lifted`]) so the window logs it under the chat. A host
 /// before 1.94 reads no families, and enforces both, as before; a runner applies its own locks over
 /// them.
+///
+/// 1.95 tells a window that a runner's host answers and refuses (#7187): `link_down` may say
+/// `refused` where the machine a pool reaches it through answers but its sign-in, Docker or
+/// forwarding fails, which the relaying host does not retry on its own, and `host_key_changed`
+/// where the machine presents another host key, CA or engine than the pinned one, a security stop
+/// that is never retried on its own. A window before 1.95 ignores both fields and reads the link
+/// as any link that is down, so its Reconnecting notice and Try now go on as they did; nothing is
+/// sent to a host of any version for either.
+///
+/// 1.96 has a host end a chat's program as a hibernation ([`Command::Hibernate`], #7630, SC-4a,
+/// ADR 0076 as amended 2026-11-25): the program is stopped, its engine dropped and its hosted
+/// entry forgotten, and its end is kept as the host's own lowest act ([`Command::Hibernate`]), so a
+/// close, a quit, a stop or the kill switch racing it wins. The window's alone. An older host
+/// refuses it `unknown_command`, so the window does not offer Hibernate on a chat it runs.
+///
+/// 1.97 has a host say which file it keeps from its window ([`FileRead::Kept`], #7064): its
+/// own purlis folders, a harness's sign-in and what no chat on it reads are never read, whatever
+/// the reach, and says [`FileRead::Unsure`] where it could not tell; a file with several names is kept where one of its other names is in such a
+/// folder (#7077). It reads only what is asked (#7078): a look reads a file's first 8 KiB to
+/// tell text, and a piece its own bytes alone. A window before 1.97 is answered
+/// [`FileRead::NotThere`] for a kept file, and a window asks a host to read a file
+/// only from this version ([`KNOWS_KEPT_FILES`]).
+///
+/// 1.98 has a window name the Start a start is for ([`StartProgram::start`], #7864): a ULID-shaped
+/// id the window made as the person pressed Start, which the host writes on its
+/// `harness_spawn` line in its own diagnostic log, so the window's lines and the runner's join
+/// up. A host before 1.98 ignores the field, and its line names no start; nothing else changes on
+/// either side.
+///
+/// 1.99 has a chat's start on a runner name the settings its profile was last kept with
+/// ([`StartProgram::profile_held`], #7863, ADR 0078 as amended 2026-11-27): the runner reads what
+/// it holds of that profile for the desktop its link proved off its disk then, and starts the chat
+/// only where that comes to the digest named; else it refuses [`PROFILE_CHANGED`] and starts
+/// nothing, so the desktop keeps the profile again and starts it after. Named only by the window
+/// or its host's relay. A host before 1.99 ignores the field, so a desktop names it, and skips the
+/// keep before a start, only to a runner of 1.99 or later ([`KNOWS_PROFILE_HELD`]).
+///
+/// 1.100 has a host name the branches and snapshots it holds of one repository of a project it
+/// keeps (`heads_held`, #7866, ADR 0078 as amended 2026-11-29), answered as a send's take is: a
+/// window asks it once after the project is held again, and leaves out of its next send of that
+/// repository every commit the runner named, rather than sending it whole. A wrong claim fails
+/// safe, as a bundle's prerequisites are checked by hash: a send the runner refuses is made again
+/// whole. A window does not ask a host before 1.100, and sends each repository whole once after
+/// a hold again, as before.
+///
+/// 1.101 has a relaying host refuse a command it sent on and had no answer to as
+/// [`NOT_ANSWERED`] (#3833), where it said [`NOT_STARTED`] before: the link to the other host
+/// ended first, what came was no answer to it, or a start ran past its limit once handed to the
+/// link, so it may have reached that host. Any relayed command may be refused so; one the relay
+/// never handed to a link is still [`NOT_STARTED`]. A
+/// window before 1.101 reads it as any code it does not know, a refusal whose `why` it shows; one
+/// of 1.49 or later (#3702) also counts such a start as one that may have run, as it does every
+/// code but those that say nothing started. A relay before 1.101 still says [`NOT_STARTED`], which
+/// a window takes at its word, as before.
+///
+/// 1.102 has a relaying host keep the window's note of each program it relays (#3380), so a
+/// window that comes back after a crash takes a runner's browsers back as it takes its own host's
+/// (1.39, #2025). The relay answers a `local-ui` client's `note_program` itself, never sends it
+/// on (a link between hosts still keeps no note), and puts each note into what the other host
+/// answers a link of the same window to `programs_of`: notes come only from the relay the window
+/// wrote them to, so a note in the other host's answer is replaced by the relay's, or none. A window sends a note of a browser on a
+/// runner only to a host of 1.102 or later, so a relay before it, which sends one on to be
+/// refused, is sent none; a window before 1.102 sends none, as before. Nothing changes on the
+/// runner.
+///
+/// 1.103 has a client name its bundle's exact length in a send it holds ([`CodeHeld::bytes`],
+/// #3070), and a host take nothing from a code stream that ends short of it: a send the window
+/// gave up on resets its stream, which Yamux reads as its end. A host before 1.103 ignores the
+/// field and relies on git's check of the pack, as before; a window before names none.
+///
+/// 1.104 has a host say who is open in a project it holds ([`Command::OpenChatsOf`], H1.1): each
+/// chat program no client has closed, its chat's own id where its start named it, its number and
+/// its folder, so the window's sweeper knows who is open without waiting for its own chats to come
+/// back. A host before 1.104 refuses it `unknown_command`, and the window reads who is open as not
+/// known, keeping every branch folder, as it did.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 94,
+    minor: 104,
+};
+
+/// The version that first keeps the window's notes of the programs it relays to another host
+/// (#3380): no note of a runner's browser is sent to a host before.
+pub const KNOWS_RELAYED_NOTES: Version = Version {
+    major: 1,
+    minor: 102,
+};
+
+/// The version that first names the heads it holds of a repository (`heads_held`, #7866): a
+/// window asks none of a host before.
+pub const KNOWS_HEADS_HELD: Version = Version {
+    major: 1,
+    minor: 100,
+};
+
+/// The version that first starts a chat only where its profile's settings are as they were kept
+/// ([`StartProgram::profile_held`], #7863): a desktop skips no keep before a start on a host
+/// before.
+pub const KNOWS_PROFILE_HELD: Version = Version {
+    major: 1,
+    minor: 99,
+};
+
+/// The version that first hibernates a chat's program ([`Command::Hibernate`], #7630): none is
+/// asked of a host before.
+pub const KNOWS_HIBERNATE: Version = Version {
+    major: 1,
+    minor: 96,
+};
+
+/// The version that first hears [`FileRead::Kept`] (#7064): a window before it hears
+/// [`FileRead::NotThere`] for such a file.
+pub const KNOWS_KEPT_FILES: Version = Version {
+    major: 1,
+    minor: 97,
 };
 
 /// The version that first lists a browser's pages and downloads to its views and takes the
@@ -640,13 +751,6 @@ pub const KNOWS_LINK_NOW: Version = Version {
 pub const KNOWS_PAGES_SHOWN: Version = Version {
     major: 1,
     minor: 90,
-};
-
-/// The version that first reads a file for its window ([`Command::ReadFile`], #6387): none is
-/// asked of a host before.
-pub const KNOWS_READ_FILE: Version = Version {
-    major: 1,
-    minor: 93,
 };
 
 /// The largest file [`Command::ReadFile`] reads (1.93): what the light editor draws.
@@ -1013,6 +1117,20 @@ pub const NO_LOGIN_FORM_ON_CLEAN_LOAD: &str = "no_login_form_on_clean_load";
 /// browser, and what it held is as it was. Its `why` says why, and what to do.
 pub const LOGIN_NOT_RUN: &str = "login_not_run";
 
+/// What a runner holds of the profile a start names is not what the start says it was last kept
+/// with (1.99, #7863, [`StartProgram::profile_held`]): a settings file there changed, came or went
+/// since. Nothing was started. Its desktop keeps the profile again, which puts its settings back,
+/// and starts the chat after.
+pub const PROFILE_CHANGED: &str = "profile_changed";
+
+/// A host that relays a command to another host has no answer to it (1.101, #3833): the link to
+/// that host ended before the answer came, what came was no answer to it, or a start handed to
+/// the link ran past its limit unanswered. The command may have reached that host and been
+/// carried out there: a start refused so may have run, which the window counts as one that did,
+/// never as [`NOT_STARTED`]. Its `why` says what the relay saw. Only a relay says it, of a command
+/// it handed on, whatever the command; the other host's own refusal is passed on as it said it.
+pub const NOT_ANSWERED: &str = "not_answered";
+
 /// Every refusal code this version says. A later minor may add one; a client treats one it
 /// does not know as a refusal and shows its `why`.
 pub const REFUSALS: &[&str] = &[
@@ -1035,6 +1153,8 @@ pub const REFUSALS: &[&str] = &[
     KEY_CHANGED,
     NO_ENGINE_SANDBOX,
     PROGRAMS_NOT_KNOWN,
+    PROFILE_CHANGED,
+    NOT_ANSWERED,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
@@ -1220,6 +1340,13 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
+    /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
+    /// that no client has closed, ended or not, with its chat's own id where its start named it,
+    /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
+    /// window's sweeper, which judges no branch folder an open chat stands in or holds; the
+    /// window's, as `programs_of` is ([`crate::grants::Power::ProgramsOf`]). A host before 1.104
+    /// refuses it `unknown_command`, which the window reads as who is open not known.
+    OpenChatsOf { project: String },
     /// The window is quitting (1.13, ADR 0068 §2): the host ends every program it runs as a quit
     /// would, answers once they are gone, and stops. A window's link that ends without it is a
     /// crash, after which the host keeps its programs for the grace period. The window's alone
@@ -1488,6 +1615,15 @@ pub enum Command {
     /// **Every repository in the projects the host keeps** (1.69, #4569): answered
     /// [`Answer::ReposHeld`]. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
     ReposHeld,
+    /// **The branches and snapshots the host holds of repository `repo` of `project`** (1.100,
+    /// #7866): answered [`Answer::Code`], with what a [`Command::TakeCode`] there would answer
+    /// after it, and none where the host holds no such repository yet. Only of a project the host
+    /// keeps itself. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
+    HeadsHeld {
+        project: String,
+        #[serde(default)]
+        repo: String,
+    },
     /// **Undo a turn of a chat this host runs** (1.78, #5427; ADR 0081 as amended 2026-11-05):
     /// every file turn `number` of chat `chat` changed in `workspace`'s clone `repo` (its branch
     /// folder `piece`, where one is named) of `project` is put back as the turn's start had it,
@@ -1544,6 +1680,14 @@ pub enum Command {
     /// refused [`NO_SUCH_CHAT`] for a program the host does not hold. The window's alone
     /// ([`crate::grants::Power::Reattach`]).
     Hold { program: String, still: bool },
+    /// **End `program` as a hibernation** (1.96, #7630, ADR 0076 as amended 2026-11-25): the
+    /// host records that the end is its own lowest act, stops the program and everything it
+    /// started, and **drops its engine** and forgets it, so its memory is returned, which
+    /// [`Command::Stop`] (keeps it until closed) does not. Its end is told as a hibernation: it
+    /// writes no `run.ended`. Answered [`Answer::Done`] once it has ended; refused
+    /// [`NO_SUCH_CHAT`] for a program the host does not hold. The window's alone
+    /// ([`crate::grants::Power::Reattach`]).
+    Hibernate { program: String },
     /// **Where the host's own event log ends now** (1.41, #3393): its device and the `seq` of
     /// its last line, 0 for none, answered [`Answer::LogEnd`]: the cursor a client that holds
     /// none of it subscribes from, so it is pushed what is written from now on. Refused
@@ -1612,6 +1756,12 @@ pub enum SkillAct {
 pub struct CodeHeld {
     pub most_bytes: u64,
     pub within_secs: u64,
+    /// **The bundle's exact length** (1.103, #3070), where the client sends one: a host of 1.103
+    /// or later takes nothing from a stream that ends short of it, which a send given up on
+    /// leaves, its stream reset (Yamux reads a reset as the end). A host before reads no such
+    /// field and still relies on git's own check of the pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
 }
 
 /// One ref of a repository and the commit it is at (1.34): what `take_code` names and `code`
@@ -2260,6 +2410,13 @@ pub struct StartProgram {
     /// The profile it runs on, or none (1.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The digest of the settings that profile was last kept with on the runner that starts it,
+    /// their contents ([`whole_settings_digest`]) with their modes (1.99, #7863): the runner
+    /// starts it only where what it holds of the profile, read off its disk then, comes to this,
+    /// and refuses [`PROFILE_CHANGED`] otherwise. None where the desktop kept the profile for
+    /// this start, and the runner holds it to nothing more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_held: Option<String>,
     /// The size its terminal starts at, in columns and rows (1.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cols: Option<u16>,
@@ -2324,6 +2481,14 @@ pub struct StartProgram {
     /// whose `link_frames` are out of bounds is refused `malformed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_frames: Option<crate::browsing::LinkFrames>,
+    /// The id of the Start the person pressed (1.98, #7864): the window makes one as the start
+    /// begins and names it on each step of it in its own diagnostic log, and the host names it on
+    /// its `harness_spawn` line, so the two logs' lines join up. A ULID's shape alone
+    /// ([`crate::steps::StartId::parse`]): a host writes one of any other shape nowhere. A host
+    /// before 1.98 ignores it, as it ignores any field it does not know, and a start without one
+    /// starts as before. Never read to decide anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 impl StartProgram {
@@ -2339,6 +2504,7 @@ impl StartProgram {
             number: None,
             persona: None,
             profile: None,
+            profile_held: None,
             cols: None,
             rows: None,
             resume: None,
@@ -2354,6 +2520,7 @@ impl StartProgram {
             note: None,
             ends_with_its_window: false,
             link_frames: None,
+            start: None,
         }
     }
 }
@@ -2643,7 +2810,9 @@ pub enum FileRead {
     /// A plain file of text, `size` bytes long. `from_workspace` is its path from the chat's
     /// workspace, `/` between its parts, for one in it, and `home` that workspace, for an ask
     /// to name; `version` names it as it is now, so a read in pieces is of one file. With an
-    /// `at`, the piece from there.
+    /// `at`, the piece from there. From 1.97 a look (no `at`) reads only the file's first 8 KiB
+    /// to tell it is text, and a piece only its own bytes, judged as text but for a character
+    /// cut at its edges.
     Plain {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2660,12 +2829,22 @@ pub enum FileRead {
     /// Something is there that is not a plain file: a folder, a device, a pipe, a socket, or a
     /// file of the host's own system (`/proc`, `/sys`, `/dev`).
     NotPlain { path: String },
-    /// A file that is not text, `size` bytes long.
+    /// A file that is not text, `size` bytes long: from 1.97, one whose first 8 KiB (a look)
+    /// or whose piece holds a NUL byte or is not UTF-8 but for a character cut at its edges. A
+    /// file with a NUL byte only later is linked, and its pieces joined are said to be binary.
     Binary { path: String, size: u64 },
     /// A file past [`MOST_FILE_READ`], `size` bytes long.
     TooLarge { path: String, size: u64 },
     /// A file outside the chat's workspace, asked with [`FileReach::Workspace`]: not read.
     Outside { path: String },
+    /// A file the host keeps from its window (1.97, #7064), whatever the reach and whatever
+    /// the person answered: in one of purlis's own folders there, a harness's sign-in, or one
+    /// no chat there reads. Not read.
+    Kept { path: String },
+    /// A file the host could not tell whether it keeps from its window (1.97, #7064, #7077):
+    /// the list of what it keeps could not be read whole, or a file with several names has
+    /// more places to look through than it looks in. Not read, as a kept file is not.
+    Unsure { path: String },
 }
 
 /// **What a chat counts as its own on the host** (1.93, [`FileRead::Plain`]): its workspace,
@@ -2779,6 +2958,8 @@ pub enum Answer {
     Board(serde_json::Value),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
+    OpenChats(Vec<OpenChat>),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -2796,7 +2977,7 @@ pub enum Answer {
     /// The confinements named to the link again, by id: [`Command::TakeBack`] (1.22).
     TakenBack { confinements: Vec<String> },
     /// The refs a transfer of code left (1.34): [`Command::TakeCode`] and
-    /// [`Command::GiveCode`].
+    /// [`Command::GiveCode`]; and those a repository holds (1.100): [`Command::HeadsHeld`].
     Code { heads: Vec<CodeRef> },
     /// Where a conversation is kept, as its harness's declaration says it (1.44):
     /// [`Command::GiveConversation`].
@@ -2897,6 +3078,23 @@ pub enum SignInBy {
 pub struct SignInEnded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<i32>,
+}
+
+/// **One chat open in a held project**, as [`Command::OpenChatsOf`] answers it (1.104, H1.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenChat {
+    /// Its chat's own id (ADR 0066), where its start named it; none where the host minted one,
+    /// so no claim could be matched to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// Its number in its project.
+    pub number: u32,
+    /// The folder it stands in: where it started, where its start said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Whether its program has ended: its tab is still open, and it holds no claim any more.
+    #[serde(default)]
+    pub ended: bool,
 }
 
 /// One program a held project still has, as [`Command::ProgramsOf`] answers it (1.13): what a
@@ -3206,6 +3404,18 @@ pub enum Pushed {
         /// refused.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         gone: bool,
+        /// The other host answers, but refuses (1.95, #7187): its sign-in, Docker or forwarding
+        /// fails. The relaying host does not link to it again on its own; until something asks
+        /// again, each command that needs it tries once and is refused. A window before 1.95
+        /// ignores the field and reads it as any link that is down, which it waits on.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refused: bool,
+        /// The machine the other host is reached through presents another host key, CA or
+        /// engine than the pinned one (1.95, #7187): a security stop, never linked again on
+        /// its own; the person says it is all right in the pool's settings. A window before
+        /// 1.95 ignores the field and reads it as any link that is down.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        host_key_changed: bool,
     },
     /// The link a relaying host reaches the other host over is back (1.17, #2496), with what the
     /// client's link stands on carried over to it: its views draw again, each from a snapshot.
@@ -3408,6 +3618,7 @@ wire_words!(Command {
     Record => "record",
     Browse => "browse",
     ProgramsOf => "programs_of",
+    OpenChatsOf => "open_chats_of",
     Quit => "quit",
     TakeOver => "take_over",
     HandBack => "hand_back",
@@ -3438,12 +3649,14 @@ wire_words!(Command {
     GiveConversation => "give_conversation",
     ClonesOf => "clones_of",
     ReposHeld => "repos_held",
+    HeadsHeld => "heads_held",
     UndoTurn => "undo_turn",
     ReadFile => "read_file",
     CancelEngineDownload => "cancel_engine_download",
     NoteProgram => "note_program",
     NoteStrays => "note_strays",
     Hold => "hold",
+    Hibernate => "hibernate",
     LogEnd => "log_end",
     AskGrade => "ask_grade",
     AnswerGrade => "answer_grade",
@@ -3492,10 +3705,11 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } => Power::ProgramsOf,
-            Command::NoteProgram { .. } | Command::NoteStrays { .. } | Command::Hold { .. } => {
-                Power::Reattach
-            }
+            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } => Power::ProgramsOf,
+            Command::NoteProgram { .. }
+            | Command::NoteStrays { .. }
+            | Command::Hold { .. }
+            | Command::Hibernate { .. } => Power::Reattach,
             Command::Quit => Power::Quit,
             Command::TakeBack { .. } => Power::TakeBack,
             Command::NameWindow { .. } => Power::NameWindow,
@@ -3518,6 +3732,7 @@ impl Command {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::HeadsHeld { .. }
             | Command::UndoTurn { .. }
             | Command::ReadFile { .. } => Power::Code,
             Command::LogEnd => Power::EventLog,
@@ -3583,6 +3798,7 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     Programs => "programs",
+    OpenChats => "open_chats",
     Confined => "confined",
     ReachChanged => "reach_changed",
     Reach => "reach",
@@ -4056,6 +4272,8 @@ impl Lane {
             | Command::Rearm
             | Command::KillSwitch
             | Command::MidTurn { .. }
+            // A read of what the host already holds, which waits for no move (H1.1).
+            | Command::OpenChatsOf { .. }
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -4077,6 +4295,7 @@ impl Lane {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::HeadsHeld { .. }
             | Command::UndoTurn { .. }
             // A read, which holds up nothing else.
             | Command::ReadFile { .. }
@@ -4100,7 +4319,9 @@ impl Lane {
             | Command::NoteProgram { program, .. }
             | Command::NoteStrays { program }
             // A hold keeps its order with the stop that may follow it.
-            | Command::Hold { program, .. } => Some(Lane::Program(program.clone())),
+            | Command::Hold { program, .. }
+            // A hibernation keeps its order with the close or stop that may follow it.
+            | Command::Hibernate { program } => Some(Lane::Program(program.clone())),
             // A confinement's own commands keep their order: an Allow, then what it holds.
             Command::Confine(confine) => Some(Lane::Confinement(confine.confinement.clone())),
             Command::LetGoOfConfinement { confinement }
@@ -4337,6 +4558,18 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
             why: format!(
                 "what the person allowed of a persona's tools is named by purlis's window, or \
                  its host's relay, only, and this link is `{scope}`"
+            ),
+        });
+    }
+    if let Command::StartProgram(start) = command
+        && start.profile_held.is_some()
+        && !scope.may(Power::Confine)
+    {
+        return Some(Refusal {
+            code: NOT_ALLOWED.into(),
+            why: format!(
+                "the settings a chat's profile was last kept with are named by purlis's window, \
+                 or its host's relay, only, and this link is `{scope}`"
             ),
         });
     }
@@ -4749,6 +4982,14 @@ impl Client {
         .await
     }
 
+    /// Ends `program` as a hibernation, dropping its engine (1.96, #7630).
+    pub async fn hibernate(&self, program: &str) -> Result<(), CallError> {
+        self.done(Command::Hibernate {
+            program: program.into(),
+        })
+        .await
+    }
+
     /// Every program `project` still has, running or ended, as a window that comes back takes
     /// them back (1.13).
     pub async fn programs_of(&self, project: &str) -> Result<Vec<HeldProgram>, CallError> {
@@ -4759,6 +5000,19 @@ impl Client {
             .await?
         {
             Answer::Programs(programs) => Ok(programs),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Who is open in `project` (1.104, H1.1).
+    pub async fn open_chats_of(&self, project: &str) -> Result<Vec<OpenChat>, CallError> {
+        match self
+            .call(Command::OpenChatsOf {
+                project: project.into(),
+            })
+            .await?
+        {
+            Answer::OpenChats(chats) => Ok(chats),
             other => Err(unexpected(&other)),
         }
     }
@@ -5064,6 +5318,21 @@ impl Client {
             .await?
         {
             Answer::Conversation { file } => Ok(file),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **The branches and snapshots the host holds of `repo` in `project`** (1.100, #7866): none
+    /// where it holds no such repository yet.
+    pub async fn heads_held(&self, project: &str, repo: &str) -> Result<Vec<CodeRef>, CallError> {
+        match self
+            .call(Command::HeadsHeld {
+                project: project.to_owned(),
+                repo: repo.to_owned(),
+            })
+            .await?
+        {
+            Answer::Code { heads } => Ok(heads),
             other => Err(unexpected(&other)),
         }
     }

@@ -209,11 +209,17 @@ pub async fn save_project_settings(
     change: SettingsChange,
 ) -> Result<SettingsSaved, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        save(held.root(), held.hooks(), which, base.as_deref(), change)
+    let saving = std::sync::Arc::clone(&held);
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        save(saving.root(), saving.hooks(), which, base.as_deref(), change)
     })
     .await
-    .map_err(|err| format!("saving the settings did not finish: {err}"))?
+    .map_err(|err| format!("saving the settings did not finish: {err}"))??;
+    // This machine's file may hold `[chats] hibernate_after`: the gate reads it again at once.
+    if which == SettingsWhich::Local && matches!(saved, SettingsSaved::Saved { .. }) {
+        held.local_settings_written();
+    }
+    Ok(saved)
 }
 
 /// Runs `change`, which may move the project's level, and records the move (`trust.sandbox.level`,

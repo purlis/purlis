@@ -61,6 +61,11 @@ pub struct PoolRow {
     /// which is refused where the machine was trusted again since.
     #[specta(optional)]
     pub pin: Option<String>,
+    /// **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): its forward opened
+    /// and its engine's pin checked, so the first start skips both. Only a pool reached over SSH
+    /// has it; left out for the rest, which have no forward to open.
+    #[specta(optional)]
+    pub warms_on_open: Option<bool>,
 }
 
 /// What the Pools group draws: the pools, and the limits a new pool gets by default.
@@ -168,6 +173,13 @@ pub enum PoolLink {
     OperatorKeyChanged,
     /// It did not answer, and why.
     Down { why: String },
+    /// **Its machine answers, but refuses** (#7187, Refused): its sign-in, Docker or forwarding
+    /// fails, and why. purlis stopped trying on its own; Check pool says what changed.
+    Refused { why: String },
+    /// **Its machine presents another host key, CA or engine than the pinned one** (#7187, Host
+    /// key changed), and why, as a link says it: a security stop, never tried again on its own;
+    /// the person says it is all right in the pool's settings.
+    HostKeyChanged { why: String },
     /// It suspended itself, a day without a link (#2051): its container is stopped, its home
     /// kept, and the window's next chat there starts it again. A check never wakes it.
     Suspended,
@@ -422,6 +434,7 @@ fn row(pool: &Pool) -> PoolRow {
         pin: pool
             .remote_engine()
             .map(|remote| remote.pin_json().to_string()),
+        warms_on_open: pool.over_ssh().then(|| pool.warms_on_open()),
     }
 }
 
@@ -441,7 +454,7 @@ pub async fn set_remote_pool_owned(
     #[cfg(unix)]
     {
         let held = planes.every_held();
-        crate::off_the_window("keeping your answer", move || {
+        crate::answer("set_remote_pool_owned", "keeping your answer", move || {
             let shown = crate::poolsetuptab::shown_pin(&pin);
             purlis_core::runners::set_remote_owned(&config_root()?, &name, owned, &shown)
                 .map_err(|why| why.to_string())?;
@@ -455,6 +468,31 @@ pub async fn set_remote_pool_owned(
     #[cfg(not(unix))]
     {
         let _ = (planes, name, owned, pin);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **The person turns pool `name`'s warming on open on or off** (#7866, #7186 Q5): on, a project
+/// that uses it opening opens its forward and checks its engine's pin; off, nothing reaches its
+/// machine until a chat needs it. The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_warms_on_open(name: String, on: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "set_pool_warms_on_open",
+            "keeping your setting",
+            move || {
+                purlis_core::runners::set_pool_warms_on_open(&config_root()?, &name, on)
+                    .map_err(|why| why.to_string())
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (name, on);
         Err(NOT_HERE.to_owned())
     }
 }
@@ -508,7 +546,10 @@ pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
 pub async fn docker_pools() -> Result<PoolsShown, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading this machine's pools", || pools_on(&config_root()?)).await
+        crate::answer("docker_pools", "reading this machine's pools", || {
+            pools_on(&config_root()?)
+        })
+        .await
     }
     #[cfg(not(unix))]
     {
@@ -523,7 +564,7 @@ pub async fn docker_pools() -> Result<PoolsShown, String> {
 pub async fn add_docker_pool(adding: PoolAdding) -> Result<PoolRow, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("adding a pool", move || {
+        crate::answer("add_docker_pool", "adding a pool", move || {
             let pool = pool_of(&adding)?;
             let machine = Machine::here(&config_root()?)?;
             add_on(&machine, &pool)
@@ -556,8 +597,14 @@ pub fn add_on(machine: &Machine, pool: &Pool) -> Result<PoolRow, String> {
 pub enum PoolRemoval {
     /// It is gone, or what of it stays is said in `left`.
     Removed { left: Option<String> },
-    /// Its machine, `host`, doesn't answer, `why`: nothing was removed, and nothing was sent.
+    /// Its machine, `host`, doesn't answer, or presents another key or engine, `why`: nothing
+    /// was removed, and nothing was sent. Such a machine is never contacted (#7187, Unreachable,
+    /// Host key changed).
     Unreachable { why: String, host: String },
+    /// Its machine, `host`, answers and refuses, `why` (#7187, Refused): nothing was removed.
+    /// Remove, which cleans the machine, stays offered beside Forget it here, and goes on where
+    /// it is asked again.
+    Refused { why: String, host: String },
 }
 
 /// **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
@@ -570,7 +617,8 @@ pub enum PoolRemoval {
 /// `discarding` names the held runners whose conversations the person was asked about, and agreed
 /// to discard with the pool (#4860): a runner held now that it does not name removes nothing.
 /// A pool on another machine that doesn't answer is removed not at all: the answer says so, and
-/// the window offers to forget it here.
+/// the window offers to forget it here. One that answers and refuses is offered Remove as well,
+/// which goes on where `despite_its_check` says it was asked again (#7187).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_docker_pool(
@@ -579,11 +627,12 @@ pub async fn remove_docker_pool(
     name: String,
     elsewhere: bool,
     discarding: Vec<String>,
+    despite_its_check: bool,
 ) -> Result<PoolRemoval, String> {
     #[cfg(unix)]
     {
         let held = planes.every_held();
-        crate::off_the_window("removing a pool", move || {
+        crate::answer("remove_docker_pool", "removing a pool", move || {
             let config = config_root()?;
             // A cluster pool's runner is its claim, deleted through kubectl (#3292).
             let removed = if is_a_cluster_pool(&config, &name)? {
@@ -604,7 +653,7 @@ pub async fn remove_docker_pool(
                     });
                 }
                 let machine = Machine::here(&config)?;
-                if let Some(unreachable) = unreachable_of(&machine, &name) {
+                if let Some(unreachable) = unreachable_of(&machine, &name, despite_its_check) {
                     return Ok(unreachable);
                 }
                 as_the_person_was_told(&machine, &name, elsewhere)?;
@@ -612,7 +661,7 @@ pub async fn remove_docker_pool(
                 remove_on(&machine, &name, &discarding)
             };
             if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app) {
-                links_end_once_gone(&host.connection(), &config, &name);
+                links_end_once_gone(&host.connection(), &config, &name, false);
             }
             // A removed pool keeps no login opt-in, which is kept on disk now (#7190): a store
             // that could not take one out is said with what stays, and it no longer applies.
@@ -632,7 +681,7 @@ pub async fn remove_docker_pool(
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, planes, name, elsewhere, discarding);
+        let _ = (app, planes, name, elsewhere, discarding, despite_its_check);
         Err(NOT_HERE.to_owned())
     }
 }
@@ -651,10 +700,17 @@ pub async fn forget_docker_pool(
     #[cfg(unix)]
     {
         let held = planes.every_held();
-        crate::off_the_window("forgetting a pool", move || {
+        crate::answer("forget_docker_pool", "forgetting a pool", move || {
             let config = config_root()?;
-            let left = forgotten_here(&config, &name)?;
-            Ok(gone_from_here(&app, &held, &config, &name, &left))
+            let host = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                .map(|host| host.connection());
+            forget_on(
+                &config,
+                &name,
+                &held,
+                crate::browsers::browsers(&app).as_deref(),
+                host.as_deref(),
+            )
         })
         .await
     }
@@ -665,10 +721,29 @@ pub async fn forget_docker_pool(
     }
 }
 
+/// **[`forget_docker_pool`] under `config`, as the window does it**: pool `name` forgotten here,
+/// and let go of by the window, its `browsers` first and then `connection`'s links to it. What
+/// stays, as the window says it; `None` where nothing does. The behaviour suite forgets a pool
+/// through here (#7816).
+#[cfg(unix)]
+pub(crate) fn forget_on(
+    config: &std::path::Path,
+    name: &str,
+    held: &[std::sync::Arc<crate::planes::Held>],
+    browsers: Result<&crate::browsers::WindowBrowsers, &String>,
+    connection: Option<&crate::hostedsessions::Connection>,
+) -> Result<Option<String>, String> {
+    let left = forgotten_here(config, name)?;
+    Ok(let_go_here(held, browsers, connection, config, name, &left))
+}
+
 /// [`forget_docker_pool`] under `config`, before the window lets go of the pool: forgotten, and
 /// [`let_go_of`]. What stays on its machine, as the core says it.
 #[cfg(unix)]
-fn forgotten_here(config: &std::path::Path, name: &str) -> Result<String, String> {
+fn forgotten_here(
+    config: &std::path::Path,
+    name: &str,
+) -> Result<Vec<purlis_core::pools::LeftThere>, String> {
     let left = purlis_core::pools::forget_untrusted(config, name)
         .map_err(|why| refused_said(&why.to_string()))?;
     let_go_of(config, name);
@@ -693,25 +768,71 @@ fn gone_from_here(
     held: &[std::sync::Arc<crate::planes::Held>],
     config: &std::path::Path,
     name: &str,
-    left: &str,
+    left: &[purlis_core::pools::LeftThere],
+) -> Option<String> {
+    let host = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(app)
+        .map(|host| host.connection());
+    let_go_here(
+        held,
+        crate::browsers::browsers(app).as_deref(),
+        host.as_deref(),
+        config,
+        name,
+        left,
+    )
+}
+
+/// [`gone_from_here`], given the window's `browsers` and the `connection` to its host.
+#[cfg(unix)]
+fn let_go_here(
+    held: &[std::sync::Arc<crate::planes::Held>],
+    browsers: Result<&crate::browsers::WindowBrowsers, &String>,
+    connection: Option<&crate::hostedsessions::Connection>,
+    config: &std::path::Path,
+    name: &str,
+    left: &[purlis_core::pools::LeftThere],
 ) -> Option<String> {
     let logins_kept = crate::chatbrowsers::forget_pool_logins_in(held, name).err();
     // Its browsers first, while their links stand: each is stopped on its machine where that
     // answers, and one it did not answer for is listed as left there (#7187 item 6).
-    let browsers_left = match crate::browsers::browsers(app) {
+    let browsers_left = match browsers {
         Ok(browsers) => crate::browsers::left_on_the_machine(browsers.end_on_forgotten(name).left),
         Err(why) => {
             tracing::warn!("purlis: the browsers on forgotten pool {name} were not ended: {why}");
             None
         }
     };
-    if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(app) {
-        links_end_once_gone(&host.connection(), config, name);
+    if let Some(connection) = connection {
+        links_end_once_gone(connection, config, name, true);
     }
-    let said = (!left.is_empty()).then(|| crate::devices::shown_safely(left));
     // What stays, said together: a login opt-in the store could not take out is one of them.
-    said_together([said, browsers_left, logins_kept])
+    said_together([stays_said(left), browsers_left, logins_kept])
 }
+
+/// **What stays on the machine of a pool forgotten here, as the window says it** (#7873); `None`
+/// where nothing does. Each part from elsewhere (the machine's name, the runner's, its container
+/// and volume) is shown safely on its own, up to [`MOST_PART_SHOWN`]
+/// ([`crate::devices::shown_safely_within`]), and the sentence is made of the parts so shown: it
+/// is never cut as a whole, and no part purlis keeps is long enough to be cut, so the machine's
+/// name and the commands that remove what stays there are always whole in it.
+fn stays_said(left: &[purlis_core::pools::LeftThere]) -> Option<String> {
+    let safe = |text: &str| crate::devices::shown_safely_within(text, MOST_PART_SHOWN);
+    let shown: Vec<purlis_core::pools::LeftThere> = left
+        .iter()
+        .map(|one| purlis_core::pools::LeftThere {
+            runner: safe(&one.runner),
+            container: safe(&one.container),
+            volume: safe(&one.volume),
+            host: safe(&one.host),
+        })
+        .collect();
+    (!shown.is_empty()).then(|| purlis_core::pools::LeftThere::all_said(&shown))
+}
+
+/// The most characters of one part of Forget's answer the window is shown ([`stays_said`]): a
+/// machine's name, the longest part, is at most 253 characters, as a route holds it (a DNS name's
+/// limit); a container's id is 64, and a runner's name and its volume's fewer than this.
+const MOST_PART_SHOWN: usize = 253;
 
 /// What stays after a pool is removed or forgotten, said as one: each line there is, one after
 /// the other; none where there is none.
@@ -725,24 +846,35 @@ fn said_together(lines: impl IntoIterator<Item = Option<String>>) -> Option<Stri
 /// **Remove of pool `name` where its machine doesn't answer**: nothing is removed, and the window
 /// offers to forget it here. `None` for a pool on this machine, or one whose machine answers.
 #[cfg(unix)]
-fn unreachable_of(machine: &Machine, name: &str) -> Option<PoolRemoval> {
+fn unreachable_of(machine: &Machine, name: &str, despite_its_check: bool) -> Option<PoolRemoval> {
     let pools = purlis_core::runners::pools(&machine.config).ok()?;
     let pool = pools.iter().find(|pool| pool.name() == name)?;
     let host = pool.remote_engine()?.host().to_owned();
     let finding = purlis_core::sshroute::pool::docker_of(&machine.docker, pool).err()?;
-    unreachable_said(&host, &finding)
+    let said = unreachable_said(&host, &finding);
+    // Asked again by the person after it said the machine answers: Remove goes on as it did
+    // before (#7122, #7139). A machine that does not answer is never gone on to.
+    if despite_its_check && matches!(said, PoolRemoval::Refused { .. }) {
+        return None;
+    }
+    Some(said)
 }
 
-/// [`unreachable_of`], once the machine `host` was found: only one that can't be reached.
+/// [`unreachable_of`], once the machine `host` was found: whatever it found, for Remove can
+/// reach nothing of a pool that is not reachable, whether the machine doesn't answer, refuses
+/// the sign-in, Docker or forwarding, or presents another key or engine (#7187: Forget works in
+/// every state).
 #[cfg(unix)]
-fn unreachable_said(
-    host: &str,
-    finding: &purlis_core::sshroute::connect::Finding,
-) -> Option<PoolRemoval> {
-    purlis_core::poolsetup::connecting::unreachable(finding).then(|| PoolRemoval::Unreachable {
-        why: crate::devices::shown_safely(&purlis_core::poolsetup::connect_said(finding)),
-        host: host.to_owned(),
-    })
+fn unreachable_said(host: &str, finding: &purlis_core::sshroute::connect::Finding) -> PoolRemoval {
+    let why = crate::devices::shown_safely(&purlis_core::poolsetup::connect_said(finding));
+    let host = host.to_owned();
+    // Refused is a machine that answers and says no: not one that is silent, and not one whose
+    // key or engine changed, which nothing is sent to.
+    if finding.remote_state() == purlis_core::sshroute::connect::RemoteState::Refused {
+        PoolRemoval::Refused { why, host }
+    } else {
+        PoolRemoval::Unreachable { why, host }
+    }
 }
 
 /// Refused, with nothing done, where what Remove would do to pool `name` is no longer what the
@@ -787,6 +919,7 @@ fn links_end_once_gone(
     connection: &crate::hostedsessions::Connection,
     config: &std::path::Path,
     name: &str,
+    forgotten: bool,
 ) {
     let read = purlis_core::runners::pools(config)
         .map(|pools| pools.iter().any(|pool| pool.name() == name))
@@ -796,7 +929,10 @@ fn links_end_once_gone(
         });
     match read {
         Ok(true) => {}
-        Ok(false) => connection.pool_removed(name),
+        Ok(false) => {
+            crate::poolstatus::kept().forget(name);
+            connection.pool_removed(name, forgotten);
+        }
         Err(why) => {
             tracing::warn!("purlis: what this machine keeps of its pools was not read: {why}");
             connection.links_to_pool_end(name);
@@ -839,7 +975,7 @@ pub fn remove_on(
 pub async fn docker_pool_link(name: String) -> Result<PoolLink, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("asking a pool's runner", move || {
+        crate::answer("docker_pool_link", "asking a pool's runner", move || {
             let config = config_root()?;
             if is_a_cluster_pool(&config, &name)? {
                 return crate::clusterpools::link_on(&config, &name);
@@ -900,9 +1036,11 @@ pub async fn docker_pool_link(name: String) -> Result<PoolLink, String> {
 pub async fn docker_pools_removed() -> Result<Vec<PoolRemoved>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("asking which pools' runners were removed", move || {
-            removed_on(&Machine::here(&config_root()?)?)
-        })
+        crate::answer(
+            "docker_pools_removed",
+            "asking which pools' runners were removed",
+            move || removed_on(&Machine::here(&config_root()?)?),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -949,14 +1087,20 @@ pub async fn docker_pool_make_again(
 ) -> Result<MadeAgain, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("making a pool's runner again", move || {
-            let config = config_root()?;
-            let made = make_again_on(&Machine::here(&config)?, &name)?;
-            if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app) {
-                host.connection().links_to_gone_runners_end(&config);
-            }
-            Ok(made)
-        })
+        crate::answer(
+            "docker_pool_make_again",
+            "making a pool's runner again",
+            move || {
+                let config = config_root()?;
+                let made = make_again_on(&Machine::here(&config)?, &name)?;
+                if let Some(host) =
+                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                {
+                    host.connection().links_to_gone_runners_end(&config);
+                }
+                Ok(made)
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -993,14 +1137,18 @@ pub fn make_again_on(machine: &Machine, name: &str) -> Result<MadeAgain, String>
 pub async fn docker_pool_replace_runner(name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("replacing a pool's runner", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let desktop = machine.desktop()?.pinned();
-            let docker = machine.for_pool(&name)?.docker;
-            purlis_core::pools::replace(&machine.config, &docker, &name, &desktop)
-                .map(drop)
-                .map_err(|why| refused_said(&why.to_string()))
-        })
+        crate::answer(
+            "docker_pool_replace_runner",
+            "replacing a pool's runner",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let desktop = machine.desktop()?.pinned();
+                let docker = machine.for_pool(&name)?.docker;
+                purlis_core::pools::replace(&machine.config, &docker, &name, &desktop)
+                    .map(drop)
+                    .map_err(|why| refused_said(&why.to_string()))
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1022,27 +1170,35 @@ pub async fn docker_pool_remove_held_runner(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("removing a held runner", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let kept = purlis_core::runners::named(&machine.config, &runner)
-                .map_err(|why| refused_said(&why.to_string()))?
-                .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
-            let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
-            let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
-            let docker = machine.for_pool(kept.pool())?.docker;
-            let removed =
-                purlis_core::pools::remove_held(&machine.config, &docker, &runner, Some(&unpair))
-                    .map_err(|why| refused_said(&why.to_string()))?;
-            if removed.forgotten {
-                crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
-                if let Some(host) =
-                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
-                {
-                    host.connection().links_to_gone_runners_end(&machine.config);
+        crate::answer(
+            "docker_pool_remove_held_runner",
+            "removing a held runner",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let kept = purlis_core::runners::named(&machine.config, &runner)
+                    .map_err(|why| refused_said(&why.to_string()))?
+                    .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
+                let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
+                let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
+                let docker = machine.for_pool(kept.pool())?.docker;
+                let removed = purlis_core::pools::remove_held(
+                    &machine.config,
+                    &docker,
+                    &runner,
+                    Some(&unpair),
+                )
+                .map_err(|why| refused_said(&why.to_string()))?;
+                if removed.forgotten {
+                    crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
+                    if let Some(host) =
+                        tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                    {
+                        host.connection().links_to_gone_runners_end(&machine.config);
+                    }
                 }
-            }
-            removed.left().map_or(Ok(()), Err)
-        })
+                removed.left().map_or(Ok(()), Err)
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1066,20 +1222,26 @@ pub async fn docker_pool_let_runner_go(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("letting an older runner go", move || {
-            let machine = Machine::here(&config_root()?)?;
-            crate::poolfollow::let_go(
-                &machine,
-                &runner,
-                &shown,
-                &|to| crate::runnerlinks::chats_on(to),
-                &|to| crate::runnerlinks::left_on(to, &machine.config),
-            )?;
-            if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app) {
-                host.connection().links_to_gone_runners_end(&machine.config);
-            }
-            Ok(())
-        })
+        crate::answer(
+            "docker_pool_let_runner_go",
+            "letting an older runner go",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                crate::poolfollow::let_go(
+                    &machine,
+                    &runner,
+                    &shown,
+                    &|to| crate::runnerlinks::chats_on(to),
+                    &|to| crate::runnerlinks::left_on(to, &machine.config),
+                )?;
+                if let Some(host) =
+                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                {
+                    host.connection().links_to_gone_runners_end(&machine.config);
+                }
+                Ok(())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1101,35 +1263,43 @@ pub async fn docker_pool_bring_back_held_runner(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("bringing back a held runner's conversations", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let kept = purlis_core::runners::named(&machine.config, &runner)
-                .map_err(|why| refused_said(&why.to_string()))?
-                .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
-            let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
-            let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
-            let docker = machine.for_pool(kept.pool())?.docker;
-            let brought =
-                purlis_core::pools::bring_back(&machine.config, &docker, &runner, Some(&unpair))
-                    .map_err(|why| refused_said(&why.to_string()))?;
-            let Some(removed) = brought.removed else {
-                return Err(left_behind_said(
+        crate::answer(
+            "docker_pool_bring_back_held_runner",
+            "bringing back a held runner's conversations",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let kept = purlis_core::runners::named(&machine.config, &runner)
+                    .map_err(|why| refused_said(&why.to_string()))?
+                    .ok_or_else(|| format!("No runner {runner} is on this machine."))?;
+                let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
+                let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
+                let docker = machine.for_pool(kept.pool())?.docker;
+                let brought = purlis_core::pools::bring_back(
+                    &machine.config,
+                    &docker,
                     &runner,
-                    brought.found,
-                    brought.left,
-                    brought.seen,
-                ));
-            };
-            if removed.forgotten {
-                crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
-                if let Some(host) =
-                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
-                {
-                    host.connection().links_to_gone_runners_end(&machine.config);
+                    Some(&unpair),
+                )
+                .map_err(|why| refused_said(&why.to_string()))?;
+                let Some(removed) = brought.removed else {
+                    return Err(left_behind_said(
+                        &runner,
+                        brought.found,
+                        brought.left,
+                        brought.seen,
+                    ));
+                };
+                if removed.forgotten {
+                    crate::poolfollow::forget_waiting_on(&machine.config, kept.pool(), &runner);
+                    if let Some(host) =
+                        tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                    {
+                        host.connection().links_to_gone_runners_end(&machine.config);
+                    }
                 }
-            }
-            removed.left().map_or(Ok(()), Err)
-        })
+                removed.left().map_or(Ok(()), Err)
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1177,9 +1347,11 @@ pub async fn docker_pool_version(
     #[cfg(unix)]
     {
         let open = planes.roots_open();
-        crate::off_the_window("asking a pool's runner its version", move || {
-            version_on(&Machine::here(&config_root()?)?, &name, &open)
-        })
+        crate::answer(
+            "docker_pool_version",
+            "asking a pool's runner its version",
+            move || version_on(&Machine::here(&config_root()?)?, &name, &open),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1409,9 +1581,11 @@ pub async fn start_runs_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("reading where a new chat would run", move || {
-            start_runs_on_at(&config_root()?, &root, workspace.as_deref())
-        })
+        crate::answer(
+            "start_runs_on",
+            "reading where a new chat would run",
+            move || start_runs_on_at(&config_root()?, &root, workspace.as_deref()),
+        )
         .await
     }
     // No pool runs here: every chat runs on this machine.
@@ -1614,9 +1788,11 @@ pub async fn chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("reading where the workspace's chats run", move || {
-            chats_run_on_at(&config_root()?, &root, &workspace)
-        })
+        crate::answer(
+            "chats_run_on",
+            "reading where the workspace's chats run",
+            move || chats_run_on_at(&config_root()?, &root, &workspace),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1637,9 +1813,11 @@ pub async fn send_leaves_out(
     workspace: String,
 ) -> Result<Vec<String>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading what the workspace's sends leave out", move || {
-        purlis_core::settings::workspace::send_leaves_out(&root, &workspace)
-    })
+    crate::answer(
+        "send_leaves_out",
+        "reading what the workspace's sends leave out",
+        move || purlis_core::settings::workspace::send_leaves_out(&root, &workspace),
+    )
     .await
 }
 
@@ -1654,9 +1832,11 @@ pub async fn set_send_leaves_out(
     entries: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("setting what the workspace's sends leave out", move || {
-        purlis_core::settings::workspace::set_send_leaves_out(&root, &workspace, &entries)
-    })
+    crate::answer(
+        "set_send_leaves_out",
+        "setting what the workspace's sends leave out",
+        move || purlis_core::settings::workspace::set_send_leaves_out(&root, &workspace, &entries),
+    )
     .await
 }
 
@@ -1671,9 +1851,11 @@ pub async fn follow_project_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("setting where the workspace's chats run", move || {
-            follow_project_chats_run_on_at(&config_root()?, &root, &workspace)
-        })
+        crate::answer(
+            "follow_project_chats_run_on",
+            "setting where the workspace's chats run",
+            move || follow_project_chats_run_on_at(&config_root()?, &root, &workspace),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1693,9 +1875,11 @@ pub async fn project_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("reading where the project's chats run", move || {
-            project_chats_run_on_at(&config_root()?, &root)
-        })
+        crate::answer(
+            "project_chats_run_on",
+            "reading where the project's chats run",
+            move || project_chats_run_on_at(&config_root()?, &root),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1716,9 +1900,11 @@ pub async fn set_project_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("setting where the project's chats run", move || {
-            set_project_chats_run_on_at(&config_root()?, &root, pool.as_deref())
-        })
+        crate::answer(
+            "set_project_chats_run_on",
+            "setting where the project's chats run",
+            move || set_project_chats_run_on_at(&config_root()?, &root, pool.as_deref()),
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1766,7 +1952,7 @@ pub fn pool_named_by_on(config: &std::path::Path, name: &str) -> Result<Vec<Pool
 pub async fn pool_named_by(name: String) -> Result<Vec<PoolNamedBy>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading what names the pool", move || {
+        crate::answer("pool_named_by", "reading what names the pool", move || {
             pool_named_by_on(&config_root()?, &name)
         })
         .await
@@ -1787,12 +1973,16 @@ pub async fn pool_named_by(name: String) -> Result<Vec<PoolNamedBy>, String> {
 pub async fn pool_held_runners(name: String) -> Result<Vec<String>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading a pool's held runners", move || {
-            let machine = Machine::here(&config_root()?)?;
-            let docker = machine.for_pool(&name)?.docker;
-            purlis_core::pools::held_of(&machine.config, &docker, &name)
-                .map_err(|why| refused_said(&why.to_string()))
-        })
+        crate::answer(
+            "pool_held_runners",
+            "reading a pool's held runners",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let docker = machine.for_pool(&name)?.docker;
+                purlis_core::pools::held_of(&machine.config, &docker, &name)
+                    .map_err(|why| refused_said(&why.to_string()))
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1814,9 +2004,11 @@ pub async fn set_chats_run_on(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("setting where the workspace's chats run", move || {
-            set_chats_run_on_at(&config_root()?, &root, &workspace, pool.as_deref())
-        })
+        crate::answer(
+            "set_chats_run_on",
+            "setting where the workspace's chats run",
+            move || set_chats_run_on_at(&config_root()?, &root, &workspace, pool.as_deref()),
+        )
         .await
     }
     #[cfg(not(unix))]

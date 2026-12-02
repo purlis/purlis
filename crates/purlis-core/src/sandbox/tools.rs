@@ -2234,6 +2234,9 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "supervisorctl",
     "openrc",
     "openrc-run",
+    // OpenRC's `supervise-daemon` runs the program it is named; its first part reaches the
+    // `supervise` row too, but it is refused on a row of its own (round 3 of #7828's review).
+    "supervise-daemon",
     "chkconfig",
     "deb-systemd-helper",
     // and their kin the review of #6556 found: systemd's `systemd-cat`, `systemd-inhibit`,
@@ -2250,6 +2253,62 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "s6-supervise",
     "s6-svscan",
     "runsvdir",
+    // Upstart's `initctl` (#6557), whose source was out of reach, refused on what it is for:
+    // `set-env` copies a value into the init daemon's job environment, as `import-environment`
+    // does, and `start` and `emit` start jobs (its `start`, `stop` and the rest are links to it,
+    // judged by its name). Upstart's `init --user --confdir <folder>` runs a folder's jobs, and
+    // `init` is as often a link to `systemd`, the service manager itself, refused with it on the
+    // conservative side (every `systemd-<name>` goes with it, by its first part).
+    "initctl",
+    "init",
+    "upstart",
+    "systemd",
+    // (`systemd` reaches the `systemd-<name>` and `<name>-systemd` rows above and elsewhere by
+    // their forms too, which keep their own rows all the same: a unit test pins them.)
+    // and the kin of `initctl` and `systemd` round 2 of #7828's review found: Upstart's `telinit
+    // -e` puts a value into the environment of the jobs its runlevel starts; systemd's `machinectl
+    // shell`, `homectl with`, `userdbctl --chain`, `varlinkctl call exec:` and `portablectl attach
+    // --now` run a command or an image they are handed, and are no `systemd-<name>`.
+    "telinit",
+    "machinectl",
+    "homectl",
+    "userdbctl",
+    "varlinkctl",
+    "portablectl",
+    // s6's programs that run the program after them and reach no row by a form of their name
+    // (rounds 2 and 3 of #7828's review): `s6-svlisten1` and `s6-ftrig-listen1` reach these
+    // rows without their version. `s6-svc`, `s6-svok` and `s6-svstat` run nothing.
+    "s6-svlisten",
+    "s6-notifyoncheck",
+    "s6-ftrig-listen",
+    "s6-ipcserver",
+    "s6-ipcserverd",
+    "s6-ipcserver-socketbinder",
+    "s6-ipcclient",
+    "s6-fdholder-retrieve",
+    "s6-sudod",
+    "s6-ipcserver-access",
+    "s6-connlimit",
+    "s6-fdholder-getdump",
+    "s6-permafailon",
+    // daemontools (#6559), whose source (cr.yp.to) was out of reach, refused on what each is for:
+    // `supervise` runs a folder's `./run` and `svscan` starts one on each folder in the one it is
+    // named, as `runsv` and `runsvdir` do; `multilog`'s `!processor` has a shell run the processor;
+    // `setuidgid`, `envuidgid`, `softlimit`, `setlock`, `pgrphack` and `fghack` run the program
+    // after them, as `envdir` does; and `svscanboot` runs `svscan` (round 5 of #7828's review).
+    // `supervise`, `svscan`, `setuidgid` and `softlimit` reach the `s6-` rows that were there
+    // before by their forms too, and `envuidgid`, `fghack` and `setlock` reach the `s6-` rows
+    // below; each keeps a row of its own all the same (unit tests pin them).
+    "svscan",
+    "svscanboot",
+    "supervise",
+    "multilog",
+    "setuidgid",
+    "envuidgid",
+    "softlimit",
+    "setlock",
+    "pgrphack",
+    "fghack",
     // Homebrew (#6325): `brew ruby -e` runs the Ruby it is handed, `brew sh --cmd` a shell
     // command, and `brew <name>` the `brew-<name>` its search path finds.
     "brew",
@@ -2278,6 +2337,1330 @@ const NOT_FOR_A_RUN_GRANT: &[&str] = &[
     "s6-softlimit",
     "s6-applyuidgid",
     "coredumpctl",
+    // and the leads round 2 of #6556's review left (#6564), whose source was out of reach, refused
+    // on what each is for: `aptitude -o Dir::Bin::Methods::<scheme>=` names the program a download
+    // runs, as `apt-get`'s does; `run-parts` runs every program in the folder it is named; `capsh
+    // --` hands what follows to a shell; `cpanm`, `cpan` and `cpm` run a distribution's
+    // `Makefile.PL` or `Build.PL`, and `carton exec` the command it is handed; and `dnf` and `yum`
+    // load the Python plugins of the `pluginpath` a `--setopt` or a `-c` file names.
+    "aptitude",
+    "run-parts",
+    "capsh",
+    "cpanm",
+    "cpan",
+    "cpm",
+    "carton",
+    "dnf",
+    "yum",
+    // and the utilities beside them (dnf-plugins-core, yum-utils), which take `-c` and `--setopt`
+    // and load plugins as they do, and reach neither by a form of their names (rounds 5 and 6
+    // of #7828's review)
+    "yumdownloader",
+    "repoquery",
+    "reposync",
+    "repotrack",
+    "repoclosure",
+    "debuginfo-install",
+    "needs-restarting",
+    "package-cleanup",
+    "repodiff",
+    "repomanage",
+    "repo-graph",
+    // reached by its first part, `find`, too, but by chance
+    "find-repos-of-install",
+    // The kin of the #6559 and #6564 tools above that round 1 of #7828's review found, refused on
+    // what each is for: programs that run the command after them, as `setuidgid` and `capsh` do;
+    // the loggers that run a `!processor` they are handed, on the command line or in a log folder's
+    // `config`, as `multilog` does; `anacron`, which runs an anacrontab it is named; the Perl
+    // installers and runners beside `cpanm` (`cpanp`'s `!` evaluates Perl, `plenv exec` and `carmel
+    // exec` run a command, `prove` and `dzil` a distribution's code); and the package managers
+    // beside `dnf`: `zypper <name>` runs the `zypper-<name>` its search path finds, `makepkg` a
+    // `PKGBUILD`, MacPorts' `port` a `Portfile`, and `microdnf` and `tdnf` take settings as `dnf`
+    // does.
+    "runuser",
+    "gosu",
+    "prlimit",
+    "chrt",
+    "runcon",
+    "setarch",
+    "numactl",
+    "bwrap",
+    "proot",
+    "unbuffer",
+    "sg",
+    "run-one",
+    "run-this-one",
+    "keep-one-running",
+    "svlogd",
+    "s6-log",
+    "anacron",
+    "cpanp",
+    "carmel",
+    "plenv",
+    "prove",
+    "dzil",
+    "zypper",
+    "makepkg",
+    "port",
+    "microdnf",
+    "tdnf",
+    // and the kin round 3 of that review found: `fakeroot`, `fakechroot` and `eatmydata` run the
+    // command after them; `debuild`, `dh`, `pbuilder`, `sbuild` and `gbp` run a package's
+    // `debian/rules`, as `dpkg-buildpackage` does; `yath`, `cover`, `milla`, `minil` and
+    // `plackup` run a distribution's tests or hooks, or the Perl they are handed; `mock` runs its
+    // configuration as Python, `portindex` evaluates every `Portfile`, and `spectool` and
+    // `rpmlint` parse a spec whose `%(…)` a shell runs; and systemd's `kernel-install`, `ukify`
+    // and `mkosi` run the plugins, tools or scripts of a folder they are named.
+    "fakeroot",
+    "fakechroot",
+    "eatmydata",
+    "debuild",
+    "dh",
+    "pbuilder",
+    "sbuild",
+    "gbp",
+    "yath",
+    "cover",
+    "milla",
+    "minil",
+    "plackup",
+    "mock",
+    "portindex",
+    "spectool",
+    "rpmlint",
+    "kernel-install",
+    "ukify",
+    "mkosi",
+    // and round 4's: more programs that run the command after them (macOS's `taskpolicy`,
+    // util-linux's `choom` and `uclampset`, moreutils' `chronic`, `ifne`, `lckdo` and `zrun`,
+    // `cpulimit`, `nocache`, `schedtool`, `dbus-run-session`, `xvfb-run`, `faketime`, `torsocks`,
+    // `proxychains` (and `proxychains4`, which reaches it without its version), `trickle`, and s6's
+    // `s6-maximumtime`; and s6-networking's `s6-tcpserver` and the rest, twins of the `s6-ipc*`
+    // programs); `rotatelogs -p`, which runs a program on each new log; the package builders beside
+    // `debuild` (`pdebuild`, `cowbuilder`, `qemubuilder`, `dgit`, `fedpkg`, `centpkg`, `rhpkg`,
+    // `tito`), `debconf`, which runs the command it is handed, `deb-systemd-invoke`, which has
+    // `systemctl` act on a unit (its last part reaches Python's `invoke` row only by chance, so it
+    // has a row of its own), and MacPorts' `daemondo --start-cmd`; Perl's servers and runners
+    // beside `plackup`; and `s6-svlink` and `s6-rc-update`, which hand a running s6 a folder or a
+    // database a chat may have written.
+    "taskpolicy",
+    "choom",
+    "uclampset",
+    "chronic",
+    "ifne",
+    "lckdo",
+    "zrun",
+    "cpulimit",
+    "nocache",
+    "schedtool",
+    "dbus-run-session",
+    "xvfb-run",
+    "faketime",
+    "torsocks",
+    "proxychains",
+    "trickle",
+    "s6-maximumtime",
+    "s6-tcpserver",
+    "s6-tcpserver-socketbinder",
+    "s6-tcpserver-access",
+    "s6-tcpclient",
+    "s6-tlsserver",
+    "s6-tlsclient",
+    "s6-tlsd",
+    "s6-tlsc",
+    "rotatelogs",
+    "pdebuild",
+    "cowbuilder",
+    "qemubuilder",
+    "dgit",
+    "debconf",
+    "deb-systemd-invoke",
+    "fedpkg",
+    "centpkg",
+    "rhpkg",
+    "tito",
+    "daemondo",
+    "starman",
+    "starlet",
+    "morbo",
+    "hypnotoad",
+    "mojo",
+    "start_server",
+    "mbtiny",
+    "s6-svlink",
+    "s6-rc-update",
+    // Programs of other families that the rows #7828 added above reach by their last part, but only
+    // by chance, so each has a row of its own (a unit test pins them): s6's `s6-envuidgid`,
+    // `s6-fghack` and `s6-setlock`, which run the program after them, and `s6-rc-init`, which hands
+    // a running s6 the service folders of a compiled database a chat may have written, as
+    // `s6-rc-update` does (round 13 of its review); and `cloud-init`, which runs the `bootcmd` and
+    // `runcmd` of the file it is handed, Yelp's `dumb-init` and LXC's `lxc-init`, which run the
+    // command after them, and s6's `s6-linux-init`, its stage 1, which runs the `rc.init` of the
+    // folder its `-c` names, and `s6-linux-init-telinit`, its `telinit`, kept on the conservative
+    // side, which the `init` and `telinit` rows reach (round 14).
+    "s6-envuidgid",
+    "s6-fghack",
+    "s6-setlock",
+    "s6-rc-init",
+    "cloud-init",
+    "dumb-init",
+    "lxc-init",
+    "s6-linux-init",
+    "s6-linux-init-telinit",
+    // and, from round 20, Raku's `prove6`, which runs the test files it is pointed at and reaches
+    // `prove` without its version, `fakeroot-ng`, a project of its own that runs the command
+    // after it and reaches `fakeroot` by its first part, and `grunt-init`, which runs a
+    // template's code and reaches `init` by its last part.
+    "prove6",
+    "fakeroot-ng",
+    "grunt-init",
+    // The supervisors, init systems, queues and schedulers #7833 names (rounds 2 to 22 of #7828's
+    // review), whose source was out of reach, refused on what each is for: `tini`, `catatonit`,
+    // `daemonize` and libslack's `daemon` run the program after them; `pm2 start` and
+    // `supervisord -c` the scripts and `[program:x]` commands they are handed; sysvinit's
+    // `startpar` the init scripts it is named; runit's `runit` its stage scripts, and
+    // `runsvchdir` switches the folder `runsvdir` runs; `dinit`, GNU Shepherd's `shepherd` and
+    // OpenRC's old `runscript` run the services of a folder or a file they are named, and
+    // `dinitctl` and `herd` start them; perp's `perpd` and `perpboot` supervise a folder's
+    // services, and its `tinylog` is `multilog`'s twin; s6's `s6-svscanctl -a` has a running
+    // `s6-svscan` start what a chat wrote into its folder, `s6-instance-create` starts a service,
+    // `s6-sudoc` hands `s6-sudod` a command line, `s6-notifywhenup` runs the program after it,
+    // `s6-fdholder-daemon` runs `s6-fdholderd` under `s6-ipcserver`'s access rules
+    // (`s6-fdholderd` kept with it on the conservative side), and `s6-linux-init-shutdownd` runs
+    // the `rc.shutdown` of the folder its `-c` names; the Procfile runners, the command queues,
+    // `ubic-admin`, `reflex`, s6-overlay's `with-contenv` and `cloud-init-per` run the commands
+    // they are handed; `transactional-update run` and `shell` a command or a shell; `fcrontab`
+    // and `incrontab` hand a daemon a table of commands; `logrotate` runs a file's `prerotate`
+    // and `postrotate` scripts; and `lefthook` and `husky` a repository's hooks. (`daemon`
+    // reaches `start-stop-daemon` and `supervise-daemon` by their last part too, and `tcpserver`
+    // and `tcpclient` below reach `s6-tcpserver` and `s6-tcpclient`: each keeps a row of its own,
+    // and a unit test pins them.)
+    "tini",
+    "catatonit",
+    "daemonize",
+    "daemon",
+    "pm2",
+    "supervisord",
+    "startpar",
+    "runit",
+    "runsvchdir",
+    "dinit",
+    "dinitctl",
+    "shepherd",
+    "herd",
+    "runscript",
+    "perpd",
+    "perpboot",
+    "tinylog",
+    "s6-svscanctl",
+    "s6-instance-create",
+    "s6-sudoc",
+    "s6-notifywhenup",
+    "s6-fdholder-daemon",
+    "s6-fdholderd",
+    "s6-linux-init-shutdownd",
+    "overmind",
+    "foreman",
+    "honcho",
+    "hivemind",
+    "goreman",
+    "pueue",
+    "pueued",
+    "tsp",
+    "nq",
+    "ubic-admin",
+    "reflex",
+    "with-contenv",
+    "cloud-init-per",
+    "transactional-update",
+    "fcrontab",
+    "incrontab",
+    "logrotate",
+    "lefthook",
+    "husky",
+    // The chain loaders and command runners #7833 names, refused on what each is for, as the
+    // `setuidgid` and `capsh` rows are: each runs the command, the program or the shell after
+    // it, or one its settings name. ucspi-tcp's `tcpserver`, `tcpclient`, `recordio` and
+    // `argv0`, busybox's `tcpsvd` and s6-networking's `s6-tcpserverd`, `s6-ucspitlsc`,
+    // `s6-ucspitlsd` and the older socketbinders, which no form of `s6-tcpserver` reaches;
+    // execline's `execlineb` and the programs of its #7833 names; perp's chain loaders;
+    // moreutils' `pee`, `mispipe`, `vipe` and `vidir` (`$EDITOR`) and sensible-utils'
+    // `sensible-*`; mime-support's `run-mailcap` and its `see`, `edit`, `print` and `compose`,
+    // which run a mailcap entry's command (Debian's are links to `run-mailcap`, judged by it, and
+    // `view` already has a row); the jails, containers and VMs that run a command inside; the
+    // names `setarch` goes by where they are files of their own; util-linux's `coresched new`,
+    // `enosys`, `setpgid` and `scriptlive`; `catchsegv`, Yocto's `pseudo`, `datefudge`,
+    // `limitcpu`, `torify`, `tsocks`, `autoexpect`, `cronic`, `sem`, `dtach -c`, `abduco -c`,
+    // `perf record` and `stat` (refused whole, as more of its subcommands run a command or a
+    // script), `gpg-agent --daemon`, `dbus-launch`, `startx`, `xinit`, `keyctl session`, `opam
+    // exec`, `xvfb-maybe`, iproute2's `ip netns exec` and run-one's other names where they are
+    // files of their own; and the compiler wrappers `ccache`, `sccache`, `distcc`, its `pump`,
+    // and `icecc`, which run the compiler command after them.
+    "tcpserver",
+    "tcpclient",
+    "recordio",
+    "argv0",
+    "tcpsvd",
+    "s6-tcpserverd",
+    "s6-ucspitlsc",
+    "s6-ucspitlsd",
+    "s6-tcpserver4-socketbinder",
+    "s6-tcpserver6-socketbinder",
+    "execlineb",
+    "fdmove",
+    "redirfd",
+    "background",
+    "foreground",
+    "pipeline",
+    "if",
+    "ifelse",
+    "emptyenv",
+    "forx",
+    "runuid",
+    "runlimit",
+    "runlock",
+    "runenv",
+    "pee",
+    "mispipe",
+    "vipe",
+    "vidir",
+    "sensible-editor",
+    "sensible-pager",
+    "sensible-browser",
+    "run-mailcap",
+    "see",
+    "edit",
+    "print",
+    "compose",
+    "nsjail",
+    "minijail0",
+    "cgexec",
+    "lxc-attach",
+    "lxc-execute",
+    "schroot",
+    "dchroot",
+    "newgrp",
+    "newrole",
+    "sandbox",
+    "distrobox",
+    "toolbox",
+    "snap",
+    "guix",
+    "apptainer",
+    "singularity",
+    "runc",
+    "crun",
+    "ctr",
+    "limactl",
+    "colima",
+    "ip",
+    "linux32",
+    "linux64",
+    "i386",
+    "x86_64",
+    "uname26",
+    "coresched",
+    "enosys",
+    "setpgid",
+    "scriptlive",
+    "catchsegv",
+    "pseudo",
+    "datefudge",
+    "limitcpu",
+    "torify",
+    "tsocks",
+    "autoexpect",
+    "cronic",
+    "sem",
+    "dtach",
+    "abduco",
+    "perf",
+    "gpg-agent",
+    "dbus-launch",
+    "startx",
+    "xinit",
+    "keyctl",
+    "opam",
+    "xvfb-maybe",
+    "run-one-constantly",
+    "run-one-until-success",
+    "run-one-until-failure",
+    "ccache",
+    "sccache",
+    "distcc",
+    "pump",
+    "icecc",
+    // The package managers and installers #7833 names, each of which runs a package's install
+    // scripts, a build script or plugins: `pacman -U`, `apk add`, macOS's `installer -pkg`
+    // (compiled, so judged by its manual), Gentoo's `emerge` and `ebuild`, `xbps-install`,
+    // `opkg`, FreeBSD's `pkg`, `slackpkg`, `installpkg`, `yay` and `paru` (which run
+    // `makepkg`), `urpmi`, `pkgin`, `pkg_add`, `pkcon install` (refused whole, as `update` and
+    // `install-local` install too), the apt front-ends `nala`, `gdebi`, `wajig`, `aptdcon` and
+    // `tasksel`, `fink`, Raku's `zef` and `rakubrew`, `unattended-upgrade`, `debi` and `debpkg`
+    // (`dpkg -i`), `checkinstall` (the install command it is handed), `alien --scripts`, and
+    // `installkernel`, which hands over to `kernel-install` or `run-parts`; dnf5's
+    // `dnf5daemon-server` and `-client` (no form of theirs is `dnf`) and yum-utils' `yumdb`,
+    // `repo-rss`, `verifytree`, `show-installed` and `show-changed-rco`, which load plugins as
+    // `yum` does; `salt-call`, `puppet apply` and `rex`, which run a state or a manifest; and
+    // `needrestart`, whose `-c` file is Perl it evaluates, and `etckeeper`, which runs its hook
+    // folders and the `vcs` command it is handed.
+    "pacman",
+    "apk",
+    "installer",
+    "emerge",
+    "ebuild",
+    "xbps-install",
+    "opkg",
+    "pkg",
+    "slackpkg",
+    "installpkg",
+    "yay",
+    "paru",
+    "urpmi",
+    "pkgin",
+    "pkg_add",
+    "pkcon",
+    "nala",
+    "gdebi",
+    "wajig",
+    "aptdcon",
+    "tasksel",
+    "fink",
+    "zef",
+    "rakubrew",
+    "unattended-upgrade",
+    "debi",
+    "debpkg",
+    "checkinstall",
+    "alien",
+    "installkernel",
+    "dnf5daemon-server",
+    "dnf5daemon-client",
+    "yumdb",
+    "repo-rss",
+    "verifytree",
+    "show-installed",
+    "show-changed-rco",
+    "salt-call",
+    "puppet",
+    "rex",
+    "needrestart",
+    "etckeeper",
+    // The build, test and packaging tools #7833 names (the `dh_<name>` helpers go by their stem,
+    // in `not_for_a_run_grant`), each of which runs a package's build system, tests, maintainer
+    // scripts, hooks or the code it is pointed at: `debootstrap` and `mmdebstrap` (their scripts
+    // and `--customize-hook`), `autopkgtest`, `piuparts`, `mk-build-deps`, `equivs-build`,
+    // `quilt shell`, `debspawn`, `uscan` (a `debian/watch` file's action), `cvs-buildpackage` and
+    // `svn-buildpackage` (`debian/rules`), `dput` and `dupload` (their hook commands); `rpkg`,
+    // `mockchain` (`mock`), openSUSE's `osc build`, obs-build's `build`, `kiwi` and `kiwi-ng` (an
+    // image description's `config.sh`), and `koji`, which loads the plugins of the path its
+    // settings name; MacPorts' `portmirror`, which evaluates Portfiles as `portindex` does;
+    // the Perl builders `cpan2dist`, `cpan2deb`, `cpanspec`, `cpan2rpm` and `pinto`, which run a
+    // distribution's `Makefile.PL`; PAR's `pp`, whose `-x` runs the script it packs (read in
+    // macOS's copy: PAR/Packer.pm 1.050:760-774 hands it to Module::ScanDeps, which runs it,
+    // ScanDeps.pm:114-118); `plx`, and the PSGI servers `twiggy` and `corona`, which run an
+    // `app.psgi`; and `meson`, `scons`, `ctest` and `buck2`, which run a project's build files
+    // or tests.
+    "debootstrap",
+    "mmdebstrap",
+    "autopkgtest",
+    "piuparts",
+    "mk-build-deps",
+    "equivs-build",
+    "quilt",
+    "debspawn",
+    "uscan",
+    "cvs-buildpackage",
+    "svn-buildpackage",
+    "dput",
+    "dupload",
+    "rpkg",
+    "mockchain",
+    "osc",
+    "build",
+    "kiwi",
+    "kiwi-ng",
+    "koji",
+    "portmirror",
+    "cpan2dist",
+    "cpan2deb",
+    "cpanspec",
+    "cpan2rpm",
+    "pinto",
+    "pp",
+    "plx",
+    "twiggy",
+    "corona",
+    "meson",
+    "scons",
+    "ctest",
+    "buck2",
+    // Programs #7833 names that another family's row reaches by a form only by chance, so each
+    // has a row of its own (a unit test pins them): REFUSED_NAMES' `rc` reaches s6's `s6-rc`,
+    // which brings a compiled database's services up, `update-rc.d`, which links an init script
+    // into the runlevels, `invoke-rc.d`, which runs one, and OpenRC's `rc-service`, which runs
+    // one, and `rc-status`, kept with it on the conservative side; the `service` row reaches
+    // daemontools' `update-service --add`, which hands a running `svscan` a folder as
+    // `s6-svlink` does; `envdir`, `setsid` and `svscanboot` reach `s6-envdir` and `s6-setsid`,
+    // which run the program after them, and `s6-svscanboot`, which runs `s6-svscan`; and the
+    // `node` prefix reaches `nodemon`, which runs the command its `--exec` names.
+    "s6-rc",
+    "update-rc.d",
+    "invoke-rc.d",
+    "rc-service",
+    "rc-status",
+    "update-service",
+    "s6-envdir",
+    "s6-setsid",
+    "s6-svscanboot",
+    "nodemon",
+    // The rest of execline's programs #7964 names, whose source was out of reach, refused on what
+    // each is for, as `execlineb` and the rest of #7833's are: each runs the program after it once
+    // it has set a variable, a descriptor, a signal or a loop up (`backtick`, `withstdinas`,
+    // `export`, `unexport`, `importas`, `elglob`, `forbacktickx`, `forstdin`, `loopwhilex`,
+    // `trap`, `tryexec`, `piperw`, `fdclose`, `fdblock`, `fdswap`, `fdreserve`, `heredoc`,
+    // `multisubstitute`, `multidefine`, `define`, `runblock`, `shift`, `wait`, `case`, `envfile`,
+    // `getpid`, `getcwd`, `posix-cd` and `posix-umask`), and `homeof`, which prints a home
+    // folder, is kept with them on the conservative side. (macOS's own `/usr/bin/wait` runs only
+    // the shell's `wait` builtin, read in source, and loses its Allow with execline's.) Then the
+    // chain loaders of #7964's comment: ucspi-tcp's `rblsmtpd` and `fixcrio`, busybox's `udpsvd`,
+    // and s6-networking's `s6-tcpserver4d` and `s6-tcpserver6d`, each of which runs the program
+    // after it.
+    "backtick",
+    "withstdinas",
+    "export",
+    "unexport",
+    "importas",
+    "elglob",
+    "forbacktickx",
+    "forstdin",
+    "loopwhilex",
+    "trap",
+    "tryexec",
+    "piperw",
+    "fdclose",
+    "fdblock",
+    "fdswap",
+    "fdreserve",
+    "heredoc",
+    "multisubstitute",
+    "multidefine",
+    "define",
+    "runblock",
+    "shift",
+    "wait",
+    "case",
+    "envfile",
+    "getpid",
+    "getcwd",
+    "homeof",
+    "posix-cd",
+    "posix-umask",
+    "rblsmtpd",
+    "fixcrio",
+    "udpsvd",
+    "s6-tcpserver4d",
+    "s6-tcpserver6d",
+    // The terminals and multiplexers #7964 names, refused whole on what each is for, as
+    // `screen` and `tmux` are: each runs the command it is handed in the window or the pane
+    // it opens (`xterm -e`, `kitty`, `alacritty -e`, `wezterm start`, `gnome-terminal --`,
+    // `konsole -e`, `zellij run`), and `byobu` is `tmux`'s or `screen`'s front-end.
+    "xterm",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "gnome-terminal",
+    "konsole",
+    "zellij",
+    "byobu",
+    // The remote and VM runners and the agents and configuration runners #7964 names,
+    // refused whole on what each is for: `lima` and `multipass exec` run a command in a VM
+    // and `orbctl run` in OrbStack's; `pssh`, `pdsh` and `clush` run one on the hosts they
+    // are named; `chef-client` and `chef-solo` run a cookbook's recipes, CFEngine's
+    // `cf-agent` (`cfagent`) a policy's commands, `buildkite-agent` a pipeline's steps,
+    // Concourse's `fly execute` a task (fly.io's `fly` loses its Allow with it), `drone
+    // exec` a pipeline and `garden` a project's actions.
+    "lima",
+    "multipass",
+    "orbctl",
+    "pssh",
+    "pdsh",
+    "clush",
+    "chef-client",
+    "chef-solo",
+    "cf-agent",
+    "cfagent",
+    "buildkite-agent",
+    "fly",
+    "drone",
+    "garden",
+    // The cron daemons and runners #7964 names, refused whole on what each is for, as
+    // `crontab` and `anacron` are: `fcron`, `bcron`, `dcron`, cronie's `crond`,
+    // `supercronic`, `ofelia`, `mcron` and `jobber` run the commands of a table or a file
+    // they are handed; `snooze` and runwhen's programs (`runwhen` itself, `rw-add`,
+    // `rw-match` and `rw-sleep`, by the names its documentation gives) run the program after
+    // them at a time, and its `rw-min` and `rw-max`, given nothing to run by its manual, are
+    // kept with them on the conservative side; and `cronitor exec` runs the command it wraps.
+    "fcron",
+    "bcron",
+    "dcron",
+    "crond",
+    "supercronic",
+    "ofelia",
+    "mcron",
+    "jobber",
+    "snooze",
+    "runwhen",
+    "rw-add",
+    "rw-match",
+    "rw-sleep",
+    "rw-min",
+    "rw-max",
+    "cronitor",
+    // The interpreters and runtimes #7964 names beside REFUSED_NAMES' own, refused on this
+    // list and not on that one, so a persona may still declare one in a reviewed line (ADR 0112's
+    // amendment for #7964): each runs the code, the script or the module it is handed.
+    // `kotlin`, `scala`, `groovy`, `clojure`, `boot`, `elixir`, `erl`, `escript`, `ghc`
+    // (`-e`, and Template Haskell in any build), `runghc`, `crystal`, `nim`, `v`, `dart`,
+    // `tcc` (`-run`), `mono`, the WebAssembly runtimes `wasmtime`, `wasmer` and `wasm3`,
+    // the JavaScript engines `qjs`, `jsc`, `d8`, `hermes`, `rhino` and `jjs`, and `frida`,
+    // which spawns the program it is named and runs a script in it.
+    "kotlin",
+    "scala",
+    "groovy",
+    "clojure",
+    "boot",
+    "elixir",
+    "erl",
+    "escript",
+    "ghc",
+    "runghc",
+    "crystal",
+    "nim",
+    "v",
+    "dart",
+    "tcc",
+    "mono",
+    "wasmtime",
+    "wasmer",
+    "wasm3",
+    "qjs",
+    "jsc",
+    "d8",
+    "hermes",
+    "rhino",
+    "jjs",
+    "frida",
+    // The tracers #7964 names, refused whole on what each is for, as `strace` and `ltrace`
+    // are: each runs the command after it to trace it, `bpftrace -c` (whose programs can
+    // also call `system()`), `trace-cmd record`, `uftrace`, `sysdig` (whose chisels are Lua
+    // it runs) and `cset proc --exec`.
+    "bpftrace",
+    "trace-cmd",
+    "uftrace",
+    "sysdig",
+    "cset",
+    // The build and version managers, builders and compiler wrappers #7964 and its comment name,
+    // refused whole: `rebar3` runs a project's `rebar.config` hooks, `nvm exec` the command after
+    // it, and SDKMAN's `sdk` the install hooks it downloads and the editor its `config` opens, each
+    // where it is a file of its own, `bundler` (where it is a file of its own beside `bundle`:
+    // macOS's, Bundler 1.17.2, evaluates the Gemfile as Ruby at `bundler/dsl.rb:47` and `exec`s the
+    // command `bundler exec` names at `bundler/cli/exec.rb:50-53`), `esy` and `ocamlfind` the build
+    // commands they are handed, the reloaders `air` and `modd` the commands their settings name,
+    // and `watchman` those its triggers name; CMake's `ccmake` and `cpack` (`ctest` and `cmake` are
+    // refused), Buck 1's `buck`, `muon` (meson's twin) and `samu` (ninja's) run a project's build
+    // files; and icecream's `icerun` and `iceccd` and `distccd` run the compiler commands they are
+    // handed. (`buck` reaches #7833's `buck2` by its unversioned form too: `buck2` keeps a row of
+    // its own, and a unit test pins it.)
+    "rebar3",
+    "sdk",
+    "nvm",
+    "bundler",
+    "esy",
+    "ocamlfind",
+    "air",
+    "modd",
+    "watchman",
+    "ccmake",
+    "cpack",
+    "buck",
+    "muon",
+    "samu",
+    "icerun",
+    "iceccd",
+    "distccd",
+    // The package managers and installers #7964's comment names, refused whole, as
+    // `pacman`, `installpkg` and `xbps-install` are: Slackware's `upgradepkg` runs a
+    // package's `doinst.sh`, `xbps-reconfigure` its `INSTALL` script, the AUR helpers
+    // `pikaur`, `trizen`, `aura`, `pamac` and `yaourt` build a `PKGBUILD`, and Arch's
+    // `pacstrap` runs `pacman` into a new root. `arch-chroot`, which runs the command after
+    // it in one, is refused already by REFUSED_NAMES' `arch` and `chroot` meeting its forms
+    // by chance, so it has a row of its own (a unit test pins it).
+    "upgradepkg",
+    "xbps-reconfigure",
+    "pikaur",
+    "trizen",
+    "aura",
+    "pamac",
+    "yaourt",
+    "pacstrap",
+    "arch-chroot",
+    // The terminals #7988 names beside #7964's, refused whole on what each is for, as `xterm` and
+    // `kitty` are: `xfce4-terminal`, `mate-terminal`, `terminator`, `tilix`, `foot`, `urxvt` and
+    // `rxvt`, suckless `st`, `ghostty`, `lxterminal`, `qterminal`, `terminology`, GNOME
+    // Console's `kgx`, and `ptyxis` each run the command they are handed in the window they open,
+    // most of them by `-e` as `xterm` does; `footclient` has a `foot` server open one, kitty's
+    // `kitten` has the running kitty launch one (`kitten @ launch`), and Debian's
+    // `x-terminal-emulator` is whichever terminal the system names. Then the tmux session runners
+    // `tmuxinator` and `tmuxp`, which run the commands of a YAML file in the panes they open
+    // (`tmux` is refused), and `tmate`, tmux's fork (#7988's comment).
+    "kitten",
+    "xfce4-terminal",
+    "mate-terminal",
+    "terminator",
+    "tilix",
+    "foot",
+    "footclient",
+    "urxvt",
+    "rxvt",
+    "st",
+    "ghostty",
+    "x-terminal-emulator",
+    "lxterminal",
+    "qterminal",
+    "terminology",
+    "kgx",
+    "ptyxis",
+    "tmuxinator",
+    "tmuxp",
+    "tmate",
+    // The VM and container runners #7988 names, refused whole on what each is for, as `lima`,
+    // `multipass` and `orbctl` are: OrbStack's `orb`, `orbctl`'s other name, runs a command in its
+    // Linux machine; Parallels' `prlctl exec`, UTM's `utmctl exec`, `tart exec` and VirtualBox's
+    // `VBoxManage guestcontrol run` run one in a VM's guest; `lxc exec` and `incus exec` in a
+    // container; `virsh` drives libvirt's guests, its QEMU agent's commands among them; `qemu`
+    // reaches every `qemu-system-*` by its first part, and the user-mode `qemu-<arch>`, which runs
+    // a program built for another CPU; and `wsl` runs a command in a WSL distribution. The `lxc`
+    // row also reaches the rows `lxc-attach`, `lxc-execute` and `lxc-init` by their first part, so
+    // each keeps a row of its own (a unit test pins them).
+    "orb",
+    "prlctl",
+    "utmctl",
+    "tart",
+    "vboxmanage",
+    "lxc",
+    "incus",
+    "virsh",
+    "qemu",
+    "wsl",
+    // The compilers and shells #7988 names that run code, siblings of the runtimes #7964 refuses,
+    // refused on this list and not on REFUSED_NAMES, as those are (ADR 0112's amendment for #7964):
+    // `runhaskell`, `runghc`'s twin, runs a Haskell file and `ghci` (`-e`) code; `kotlinc -script`
+    // runs a Kotlin script; `scalac`'s macros and compiler plugins run as it compiles; `groovysh`
+    // and Elixir's `iex` are shells; `clj` is `clojure`'s REPL front-end; `erlc` runs a module's
+    // parse transforms; and `jbang` runs the Java file it is handed. QuickJS's `qjsc`, `qjs`'s
+    // compiler, runs the C compiler to build what it makes, and is kept with them on the
+    // conservative side.
+    "runhaskell",
+    "ghci",
+    "kotlinc",
+    "scalac",
+    "groovysh",
+    "clj",
+    "iex",
+    "erlc",
+    "qjsc",
+    "jbang",
+    // The interpreters and runtimes of #7988's comment, refused on this list and not on
+    // REFUSED_NAMES, as #7964's are: each runs the code or the script it is handed. The Clojure and
+    // Lisp family: babashka's `bb` and `nbb`, `janet`, `fennel`, MoonScript's `moon`, Chez Scheme's
+    // `chez`, `scheme` and `petite`, CHICKEN's `csi` (the C# REPL's name too, which runs C#),
+    // Gambit's `gsi`, `chibi-scheme`, `ecl`, `ccl`, `abcl`, `kawa` and `lfe`. Then `jython`,
+    // `jruby`, `truffleruby`, `graalpy`, `mruby`, `ocamlrun` (OCaml's bytecode), `utop`, `tclkit`,
+    // `expectk` (`expect` is refused), F#'s `fsi`, `scriptcs`, the ClojureScript runners `planck`
+    // and `lumo`, and the compilers whose `run` builds and runs a program: `gleam`, `roc`, `odin`
+    // and `hare`.
+    "bb",
+    "nbb",
+    "janet",
+    "fennel",
+    "moon",
+    "chez",
+    "scheme",
+    "petite",
+    "csi",
+    "gsi",
+    "chibi-scheme",
+    "ecl",
+    "ccl",
+    "abcl",
+    "kawa",
+    "lfe",
+    "jython",
+    "jruby",
+    "truffleruby",
+    "graalpy",
+    "mruby",
+    "ocamlrun",
+    "utop",
+    "tclkit",
+    "expectk",
+    "fsi",
+    "scriptcs",
+    "planck",
+    "lumo",
+    "gleam",
+    "roc",
+    "odin",
+    "hare",
+    // The tracers of #7988's comment, refused whole, as `strace` and `bpftrace` are: SystemTap's
+    // `stap -c` runs the command it traces, and its `-g` embeds C in the kernel; `heaptrack` runs
+    // the program after it to trace its heap.
+    "stap",
+    "heaptrack",
+    // The build and version managers and the cron siblings #7988 names, refused whole on what each
+    // is for: rebar 2's `rebar` runs a project's hooks and plugins, as `rebar3` does (and reaches
+    // the `rebar3` row by its unversioned form, so `rebar3` keeps a row of its own, which a unit
+    // test pins); `nimble` runs a package's NimScript tasks, Crystal's `shards` its `postinstall`,
+    // D's `dub` its build's commands, `flutter` a project's build and the app `flutter run` starts,
+    // `mill` a build's Scala, `ghcup run` the command after it, and tj's `n` the command its `exec`
+    // and `run` are handed under a Node version (#7988's comment); then jobber's `jobberrunner`,
+    // which runs a jobfile's commands, and bcron's `bcrontab`, which installs the table `bcron`
+    // runs, as `crontab` does.
+    "rebar",
+    "nimble",
+    "shards",
+    "dub",
+    "flutter",
+    "mill",
+    "ghcup",
+    "n",
+    "jobberrunner",
+    "bcrontab",
+    // The configuration, proxy and notifier runners #7988 names, refused whole on what each is for:
+    // `pyinfra` runs a deploy file's Python and the commands it names on the hosts it is handed;
+    // `mitmproxy`, `mitmdump` and `mitmweb` load the Python script their `-s` names; and, from
+    // #7988's comment, `terminal-notifier -execute` runs a shell command when its notification is
+    // clicked.
+    "pyinfra",
+    "mitmproxy",
+    "mitmdump",
+    "mitmweb",
+    "terminal-notifier",
+    // The terminals #8017 names beside #7964's and #7988's, refused whole on what each is for, as
+    // `xterm` and `kitty` are: `rio`, `contour`, `cool-retro-term`, `sakura`, the drop-down
+    // terminals `guake`, `tilda` and `yakuake`, Eterm's `eterm` (its program is `Eterm`, and every
+    // form is lowercased), `aterm`, `mlterm`, `roxterm`, COSMIC's `cosmic-term`,
+    // `blackbox-terminal`, `deepin-terminal`, `hyper`, `tabby` and `warp-terminal` each run the
+    // command they are handed, or the shell their settings name, in the window they open.
+    "rio",
+    "contour",
+    "cool-retro-term",
+    "sakura",
+    "guake",
+    "tilda",
+    "yakuake",
+    "eterm",
+    "aterm",
+    "mlterm",
+    "roxterm",
+    "cosmic-term",
+    "blackbox-terminal",
+    "deepin-terminal",
+    "hyper",
+    "tabby",
+    "warp-terminal",
+    // The tmux session managers #8017 names beside `tmuxinator` and `tmuxp`, refused whole on
+    // what each is for: `teamocil`, `smug`, `sesh` and `tmuxifier` run the commands of a layout
+    // file in the panes they open, and `mux`, a name `tmuxinator` is often installed or aliased
+    // as, by #8017's account, is kept with them on the conservative side.
+    "teamocil",
+    "smug",
+    "sesh",
+    "tmuxifier",
+    "mux",
+    // The VM and container runners #8017 names beside #7964's and #7988's, refused whole on what
+    // each is for, as `lima`, `lxc` and `virsh` are: libguestfs's `virt-customize`
+    // (`--run-command`) and `virt-sysprep` run a command in a guest's disk image and `guestfish`
+    // runs one there by its `command` and `sh`; `virt-install` installs and boots a guest;
+    // `crictl exec` runs a command in a container, and the runtime `youki` runs one, as `runc`
+    // and `crun` do; `firecracker`, `vfkit`, `hyperkit` and `xhyve` boot the guest they are
+    // handed, and `krunvm` runs a command in a micro-VM; `lxd` is the daemon `lxc` drives;
+    // VirtualBox's `VBoxHeadless` (its row is `vboxheadless`, as every form is lowercased) starts
+    // a VM; and Parallels' `prlsrvctl`, which sets up the server `prlctl` drives, is kept with
+    // them on the conservative side.
+    "virt-customize",
+    "virt-sysprep",
+    "guestfish",
+    "virt-install",
+    "crictl",
+    "youki",
+    "firecracker",
+    "vfkit",
+    "krunvm",
+    "hyperkit",
+    "xhyve",
+    "lxd",
+    "vboxheadless",
+    "prlsrvctl",
+    // The interpreters #8017 names, refused on this list and not on REFUSED_NAMES, as #7964's and
+    // #7988's are: each runs the code or the script it is handed. `newlisp`, `picolisp`, Gerbil's
+    // `gxi` and `gerbil`, CHICKEN's compiler `csc` (`csi` is refused; `csc` is also the C#
+    // compiler's name, whose analyzers and source generators run as it compiles), the shell
+    // `murex`, Ammonite's `amm` and `ammonite`, and coursier's `cs` and `coursier` (`cs launch`
+    // runs what it fetches).
+    "newlisp",
+    "picolisp",
+    "gxi",
+    "gerbil",
+    "csc",
+    "murex",
+    "amm",
+    "ammonite",
+    "cs",
+    "coursier",
+    // The tracer #8017 names, refused whole, as `strace` and `bpftrace` are: macOS's own `ktrace`
+    // runs the command its `-c` names under `ktrace trace` and `ktrace artrace`, by its manual,
+    // and stops tracing when it exits; the copy on macOS is a binary, with no source to read.
+    "ktrace",
+    // The terminals #8031 names beside #7988's and #8017's, refused whole on what each is for, as
+    // `xterm` and `kitty` are: xterm's wrappers `uxterm`, `lxterm` and `koi8rxterm` `exec` xterm
+    // with what they are handed (none of them is reached by the `xterm` row, as no form splits a
+    // name that has no `-` in it); PuTTY's `pterm`, `termite`, `zutty`, `mrxvt` and `wterm` run
+    // the command they are handed in the window they open, most of them by `-e`; `kmscon`, a
+    // terminal on the kernel's console, runs the one after its `-l` on the console it takes; and
+    // `waveterm` and `extraterm` run the commands their blocks and sessions are handed.
+    "uxterm",
+    "lxterm",
+    "koi8rxterm",
+    "pterm",
+    "termite",
+    "kmscon",
+    "zutty",
+    "mrxvt",
+    "wterm",
+    "waveterm",
+    "extraterm",
+    // The terminal sharers and recorders #8031 names, refused whole on what each is for: `ttyd`
+    // and `gotty` run the command after them and serve its terminal over HTTP, and, with `-W`
+    // (`ttyd`) or `-w` (`gotty`), let whoever opens the page type into it; `asciinema rec -c`
+    // runs the command it records (and, without `-c`, the shell its settings name); and `vhs`
+    // runs the commands of the tape file it is handed in a terminal of its own.
+    "ttyd",
+    "gotty",
+    "asciinema",
+    "vhs",
+    // The VM and sandbox runners #8031 names beside #8017's, refused whole on what each is for, as
+    // `lima` and `multipass` are: libguestfs's `virt-builder` runs the command its
+    // `--run-command` names in the disk image it builds, and `virt-rescue` opens a shell in a
+    // guest's disk; gVisor's `runsc` is an OCI runtime, which runs a container's process as
+    // `runc` does (`runsc do` runs the command after it); Kata Containers' `kata-runtime` runs a
+    // container in a VM, and its `exec` opens a shell in the guest; and `cloud-hypervisor` and
+    // FreeBSD's `bhyve` boot the guest they are handed.
+    "virt-builder",
+    "virt-rescue",
+    "runsc",
+    "kata-runtime",
+    "cloud-hypervisor",
+    "bhyve",
+    // The interpreters and installers #8031 names, refused on this list and not on REFUSED_NAMES,
+    // as #7964's runtimes are: Gerbil's compiler `gxc` runs a module's macros as it compiles it,
+    // as `gsi` runs Gambit's; CHICKEN's `chicken-install` runs an egg's setup as it installs it,
+    // as `csi` runs Scheme; and Hy's `hy` runs the Lisp it is handed as Python. `hy` is a short
+    // row, so it reaches every `hy-<word>`, `<word>-hy` and `ghy` as well.
+    "gxc",
+    "chicken-install",
+    "hy",
+    // Helix, the editor #8031 names, refused whole, as `vim` and `emacs` are: its `:sh`, `:pipe`
+    // and `:insert-output` run a shell command. `hx` is its program, and `helix` the name some
+    // systems install it as. `hx` is a short row, so it reaches every `hx-<word>`, `<word>-hx`
+    // and `ghx` as well, and a hex viewer that is also called `hx`.
+    "hx",
+    "helix",
+    // The editors #8037 names beside `vim`, `emacs` and Helix, refused whole on what each is for:
+    // Kakoune's `kak` runs the shell of its `%sh{}` blocks and the commands its `-e` names;
+    // `micro` runs a shell command by its `run` and plugins in Lua; `vis` runs one by its `:!`
+    // and filters through one by `:|`; `mg` runs one by its `shell-command` and, by its manual,
+    // the mg commands of a file its `-b` names; `jed` and `joe` run shell commands of their own;
+    // `lite-xl` and `pulsar` run plugins in Lua and JavaScript; `neovide` and MacVim's `mvim`
+    // start `nvim` and `vim`; and `code`, VSCodium's `codium`, Sublime Text's `subl`, `zed` and
+    // `lapce` each have an integrated terminal, tasks or build systems, and extensions that run as
+    // they open a folder. `zed`'s `--zed` also names the program it starts, by its `--help`.
+    // `code`, `mg`, `micro`, `vis` and `zed` are common words, and `kak`, `jed` and `joe` short
+    // rows; what each costs is in ADR 0112's amendment for #8037. macOS's own `vis` is a filter
+    // that runs nothing, and loses its Allow with the editor's row.
+    "kak",
+    "micro",
+    "vis",
+    "mg",
+    "jed",
+    "joe",
+    "lite-xl",
+    "pulsar",
+    "neovide",
+    "mvim",
+    "code",
+    "codium",
+    "subl",
+    "zed",
+    "lapce",
+    // The terminal sharers #8037 names, refused whole on what each is for: `upterm`, `sshx`,
+    // `tty-share`, `teleconsole` and `wetty` each run a shell or the command they are handed and
+    // share its terminal with whoever joins. And the terminal recorders, as `asciinema` is:
+    // `ttyrec`, `termtosvg`, `terminalizer` and `t-rec` each run the shell or the command they
+    // record.
+    "upterm",
+    "sshx",
+    "tty-share",
+    "teleconsole",
+    "wetty",
+    "ttyrec",
+    "termtosvg",
+    "terminalizer",
+    "t-rec",
+    // The guest's converter #8037 names, refused whole, as libguestfs's `virt-customize` is:
+    // `virt-v2v`'s `--run` runs a script in the guest it converts.
+    "virt-v2v",
+    // The interpreters and shells #8037 names, refused on this list and not on REFUSED_NAMES, as
+    // #7964's, #7988's and #8017's are: each runs the code or the script it is handed. Gambit's
+    // compiler `gsc` (its `-e` runs code, as `gsi`'s does), Hissp's `hissp` and `lissp`, the
+    // name its documentation gives its command line, and the shells `ion` and `oil`. `gsc`, `ion`
+    // and `oil` are short rows; what each costs is in ADR 0112's amendment for #8037.
+    "gsc",
+    "hissp",
+    "lissp",
+    "ion",
+    "oil",
+    // The editors #8047 names with a shell or an eval, refused whole on what each is for, as `vim`,
+    // `emacs` and `kak` are: `emacsclient`'s `--eval` runs Lisp in the Emacs it reaches, and no
+    // form of it reaches the `emacs` row; `nvi` and `elvis` run a shell command by `:!` and the ex
+    // commands their `-c` names; `zile`, `qemacs`, `jove`, `uemacs` and `xemacs` run one by their
+    // own commands (`shell-command`), and `xemacs`'s `-eval` runs Lisp; `ne` pipes a block through
+    // one by its `Through`; `dte` runs one by commands of its own and runs the dte commands its
+    // `-c` names; JOE's other names, `jmacs`, `jstar`, `jpico` and `rjoe`, were refused before this
+    // row only where each is a link to `joe`, and `rjoe`, JOE's restricted mode, is refused on the
+    // conservative side; `kakoune` and `xjed` are other names of `kak` and `jed`; `mle`'s `-x` runs
+    // a script of its own; Plan 9's `acme` and `sam` run the commands their text names;
+    // `textadept`'s `-e` runs Lua, and `lite` and `pragtical` run plugins in Lua; and the Neovim
+    // front-ends `vimr` and `goneovim` start `nvim`. `acme`, `sam` and `lite` are common words, and
+    // `ne`, `dte`, `mle` and `nvi` short rows; what each costs is in ADR 0112's amendment for
+    // #8047. `lite` reaches `lite-xl` by its first part, which keeps a row of its own (a unit test
+    // pins it).
+    "emacsclient",
+    "nvi",
+    "elvis",
+    "zile",
+    "qemacs",
+    "ne",
+    "dte",
+    "jmacs",
+    "jstar",
+    "jpico",
+    "rjoe",
+    "kakoune",
+    "xjed",
+    "jove",
+    "mle",
+    "uemacs",
+    "xemacs",
+    "acme",
+    "sam",
+    "textadept",
+    "lite",
+    "pragtical",
+    "vimr",
+    "goneovim",
+    // The editors #8047 names with an integrated terminal, tasks or build systems, or extensions
+    // that run as they open a folder, refused whole on what each is for, as `code` and `subl` are:
+    // `kate`, `geany` and `ecode`; the VS Code forks `cursor`, `windsurf`, `positron`, `void`,
+    // `trae` and `kiro`, and `openvscode-server`, which serves VS Code with its terminal in a
+    // browser; JetBrains' `idea` and `fleet`; Panic's `nova`; `bbedit`, whose `#!` menu runs the
+    // script it is editing; TextMate's `mate`, whose bundles run shell commands; Zed's CLI by
+    // Arch's name, `zeditor`; Sublime Text's `sublime_text` and `sublime`; and `atom`. And the
+    // package managers of `atom` and `pulsar`, `apm` and `ppm`, which run a package's install
+    // scripts. `cursor`, `idea`, `fleet`, `nova`, `mate`, `void` and `atom` are common words, and
+    // `apm` and `ppm` short rows; what each costs is in ADR 0112's amendment for #8047. `mate`
+    // reaches MATE's `mate-terminal` by its first part, which keeps a row of its own (a unit test
+    // pins it).
+    "kate",
+    "geany",
+    "ecode",
+    "cursor",
+    "windsurf",
+    "positron",
+    "void",
+    "trae",
+    "kiro",
+    "openvscode-server",
+    "idea",
+    "fleet",
+    "nova",
+    "bbedit",
+    "mate",
+    "zeditor",
+    "sublime_text",
+    "sublime",
+    "atom",
+    "apm",
+    "ppm",
+    // The file managers #8047 names, refused whole on what each is for: Midnight Commander's `mc`
+    // and its editor `mcedit` run a shell command by their subshell and user menu; `ranger`'s
+    // `--confdir` names the folder whose `commands.py` and plugins it imports, and it imports them
+    // before it looks for a terminal, so it runs Python with no stdin (`load_settings`, in
+    // `ranger/core/main.py` of the 1.9.4 on the machine that did this), and its `--cmd` runs a
+    // ranger command, `shell` among them; `nnn` runs plugins and a shell; `lf`'s `-command` runs an
+    // lf command, a shell command among them, and its `-remote` hands one to a running lf; `yazi`
+    // runs Lua plugins and a shell command by its `shell`; and `vifm` runs one by `:!` and the
+    // commands its `-c` names. And yazi's own command line `ya`, beyond #8047's list: its `emit`,
+    // `emit-to` and `exec` hand a running yazi an action to run, its `shell` among them, and its
+    // `pkg` fetches plugins, by its `--help` on that machine. `mc` is also MinIO's client, and `lf`
+    // and `ya` are short rows; what each costs is in ADR 0112's amendment for #8047.
+    "mc",
+    "mcedit",
+    "ranger",
+    "nnn",
+    "lf",
+    "yazi",
+    "vifm",
+    "ya",
+    // ranger's opener `rifle`, beyond #8047's list and on the machine that did this: its `-w` runs
+    // the program it names on the files it is handed, and its `-c` names the file of the commands
+    // it runs on them (`main`, in `ranger/ext/rifle.py` of ranger 1.9.4). `rifle` is a common
+    // word; what it costs is in ADR 0112's amendment for #8047.
+    "rifle",
+    // The shells #8047 names, refused on this list and not on REFUSED_NAMES, as #8037's `ion` and
+    // `oil` are: each runs the script or the command it is handed. Oils' current names `ysh` and
+    // `oils-for-unix` (its `osh` is on REFUSED_NAMES), `hilbish`, which runs Lua, `ngs`, `loksh`,
+    // OpenBSD's ksh, `posh`, Debian's Policy-compliant Ordinary SHell, and `scsh`, the Scheme
+    // shell. `ngs` and `posh` are short rows; what each costs is in ADR 0112's amendment for
+    // #8047.
+    "ysh",
+    "oils-for-unix",
+    "hilbish",
+    "ngs",
+    "loksh",
+    "posh",
+    "scsh",
+    // The interpreters #8047's comment names, refused on this list and not on REFUSED_NAMES, as
+    // #8037's are: each runs the code or the script it is handed. `ipython`, and `ipython3`, which
+    // the `ipython` row reaches as its version and which keeps a row of its own (a unit test pins
+    // it); `jupyter`, which runs a kernel's code and the `jupyter-<command>` it finds on the search
+    // path, and whose row reaches every `jupyter-<command>` by its first part; `bpython`,
+    // `ptpython` and `ptipython`; Ruby's `pry`; `octave`, whose `--eval` runs code; `sage`, whose
+    // `-c` does; `maxima`; SWI-Prolog's `swipl`; `gforth`; `pike`; `regina`, a Rexx interpreter;
+    // and Hy's compilers `hyc` and `hy2py`, whose macros run as they compile (#8038 refuses `hy`).
+    // `ipython` and `jupyter` are common programs, `pike`, `sage` and `pry` common words, and `hyc`
+    // a short row; what each costs is in ADR 0112's amendment for #8047.
+    "ipython",
+    "ipython3",
+    "jupyter",
+    "bpython",
+    "ptpython",
+    "ptipython",
+    "pry",
+    "octave",
+    "sage",
+    "maxima",
+    "swipl",
+    "gforth",
+    "pike",
+    "regina",
+    "hyc",
+    "hy2py",
+    // The terminal sharers and recorders #8047's comment names, refused whole on what each is
+    // for, as `ttyd` and `asciinema` are: `shellinaboxd` serves the command its `-s` names in a
+    // browser; `xpra` runs the commands its `--start` and `--start-child` name and shares their
+    // windows; and `svg-term`, `byzanz-record` and `ttystudio` run the shell or the command they
+    // record, by `svg-term`'s `--command` and `byzanz-record`'s `--exec`.
+    "shellinaboxd",
+    "xpra",
+    "svg-term",
+    "byzanz-record",
+    "ttystudio",
+    // libguestfs's guest tools #8047 names, refused whole, as `virt-customize` and `virt-v2v`
+    // are: `virt-v2v-in-place`'s `--run` runs a script in the guest it converts, as `virt-v2v`'s
+    // does, and no form of it reaches that row (its forms are `virt` and `place`); and `virt-dib`
+    // runs the scripts of the diskimage-builder elements it is handed.
+    "virt-v2v-in-place",
+    "virt-dib",
+    // JetBrains' other IDEs #8055 names, refused whole on what each is for, as `idea` is: each has
+    // a terminal, run configurations and plugins that run as it opens a project. `pycharm`,
+    // `goland`, `clion`, `rider`, `rustrover`, `datagrip`, `webstorm` and Android Studio's
+    // `studio`; and, from #8055's comment, PyCharm's command `charm`, DataSpell's `dataspell`,
+    // Aqua's `aqua` and `gateway`, which starts an IDE's backend on a remote host. `studio`,
+    // `rider`, `charm`, `aqua` and `gateway` are common words; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "pycharm",
+    "goland",
+    "clion",
+    "rider",
+    "rustrover",
+    "datagrip",
+    "webstorm",
+    "studio",
+    "charm",
+    "dataspell",
+    "aqua",
+    "gateway",
+    // The editors #8055 and its comment name, refused whole on what each is for, as `vim`, `code`
+    // and `subl` are: `vscodium`, the name Flatpak and the AUR give VSCodium, which no form of the
+    // `codium` row reaches; the agent IDEs `antigravity`, `qoder` and `pearai`, which are VS Code
+    // forks with its terminal and extensions; LunarVim's `lvim` and the Neovim front-ends `fvim`
+    // and `nvui`, which start `nvim`; vim's `evim`, `vimx`, `eview` and `rvim`, refused before this
+    // row only where each is a link to `vim` (`rvim`, vim's restricted mode, is refused on the
+    // conservative side); `vile` and `xvile`, which run a shell command by `:!` and filter through
+    // one; `lem`, which runs Common Lisp; `howl`, which runs Lua and MoonScript; qemacs's own
+    // binary `qe`, which runs a shell command by its `shell-command`, as `qemacs` does; `amp`, on
+    // #8055's reading of its documentation and on the conservative side; and the IDEs `spyder`,
+    // `thonny` and `rstudio`, each with a console that runs the code it is handed. `lem`, `amp`
+    // and `howl` are common words, and `qe` a short row; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "vscodium",
+    "antigravity",
+    "qoder",
+    "pearai",
+    "lvim",
+    "fvim",
+    "nvui",
+    "evim",
+    "vimx",
+    "eview",
+    "rvim",
+    "vile",
+    "xvile",
+    "lem",
+    "amp",
+    "howl",
+    "qe",
+    "spyder",
+    "thonny",
+    "rstudio",
+    // The notebook runners #8055 names, refused whole on what each is for, as `jupyter` is:
+    // `papermill` runs every cell of the notebook it is handed, `voila` serves one with a kernel
+    // that runs its cells, and `marimo` runs its notebooks, as apps among them.
+    "papermill",
+    "voila",
+    "marimo",
+    // The query consoles #8055's comment names, refused whole on what each is for, as `sqlite3` is:
+    // each runs a shell command or the code it is handed. `duckdb` runs one by its `.shell` and
+    // `.system`, in the SQL its `-c`, `-f` and `-init` name; Hive's `beeline` runs one by its
+    // `!sh` and `hive` by its `!`; Pig's `pig` runs one by its Grunt shell's `sh`, and the script
+    // it is handed; and Spark's `spark-shell`, `pyspark` and `sparkR` (lowercased here, as every
+    // row is) are Scala, Python and R consoles. And, beyond #8055's comment, Spark's
+    // `spark-submit`, which runs the application it is handed. `hive` and `pig` are common words;
+    // what each costs is in ADR 0112's amendment for #8055.
+    "duckdb",
+    "beeline",
+    "hive",
+    "pig",
+    "spark-shell",
+    "spark-submit",
+    "pyspark",
+    "sparkr",
+    // The file managers #8055 and its comment name, refused whole on what each is for, as `mc` and
+    // `ranger` are: Midnight Commander's `mcview` and `mcdiff`, which no form of the `mc` row
+    // reaches, as the forms split a name only at a `-`, and which start Midnight Commander with
+    // its subshell and user menu; `xplr`, which runs Lua and the shell commands its keys name;
+    // `broot`, whose `--conf` names the files of the verbs it runs, shell commands among them,
+    // and whose `--cmd` runs verbs (by its `--help`, on the machine that did this); `joshuto`,
+    // `clifm`, `fff`, `far2l` and superfile's `spf`, each of which runs a shell command or opens
+    // a file with the program its settings name. `fff` and `spf` are short rows; what each costs
+    // is in ADR 0112's amendment for #8055.
+    "mcview",
+    "mcdiff",
+    "xplr",
+    "broot",
+    "joshuto",
+    "clifm",
+    "fff",
+    "far2l",
+    "spf",
+    // The shells #8055 and its comment name, refused on this list and not on REFUSED_NAMES, as
+    // #8047's are: each runs the script or the command it is handed. `sash`, the stand-alone
+    // shell, `brush`, `mrsh`, `oh`, Clojure's `closh`, Racket's `rash`, and `xs`. `oh` and `xs`
+    // are two-letter rows, and `brush` and `rash` common words; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "sash",
+    "brush",
+    "mrsh",
+    "oh",
+    "closh",
+    "rash",
+    "xs",
+    // plan9port's programs #8055's comment names, refused whole on what each is for, as Plan 9's
+    // `acme` and `sam` are: `9` runs the command it is handed with plan9port's programs first on
+    // its search path, as `env` runs one; `9term` is a terminal that runs a shell; and `win` runs
+    // a shell in an `acme` window. `9` is a one-letter row and `win` a common word; what each
+    // costs is in ADR 0112's amendment for #8055.
+    "9",
+    "9term",
+    "win",
+    // The interpreters #8055 and its comment name, refused on this list and not on REFUSED_NAMES,
+    // as #8047's are: each runs the code or the script it is handed. `rexx`, Regina's and ooRexx's
+    // other name; Raku's `raku` and `rakudo`, its virtual machine `moar` and its compiler `nqp`;
+    // Python's `idle`, whose `-c` runs the command it is handed and whose `-r` runs a script
+    // (`main`, in `idlelib/pyshell.py` of the Python 3.14 on the machine that did this), and
+    // `idle3`, which the `idle` row reaches as its version and which keeps a row of its own (a unit
+    // test pins it); bpython's debugger `bpdb`; Maxima's front-ends `xmaxima` and `rmaxima`; the
+    // JavaScript runtimes `gjs`, `seed`, `cjs`, txiki.js by its name `txiki` and by its program
+    // `tjs`, beyond #8055's list, and `llrt`; `luvit`, which runs Lua; and Mono's `csharp`. `seed`
+    // and `idle` are common words, and `tjs` a short row; what each costs is in ADR 0112's
+    // amendment for #8055.
+    "rexx",
+    "raku",
+    "rakudo",
+    "moar",
+    "nqp",
+    "idle",
+    "idle3",
+    "bpdb",
+    "xmaxima",
+    "rmaxima",
+    "gjs",
+    "seed",
+    "cjs",
+    "luvit",
+    "txiki",
+    "tjs",
+    "llrt",
+    "csharp",
+    // The array languages, Prologs and Forth #8055's comment names, refused on this list and not
+    // on REFUSED_NAMES, as #8047's `swipl` and `gforth` are: each runs the code or the script it
+    // is handed. GNU APL by its name `gnu-apl` and by its program `apl`, beyond #8055's comment,
+    // which reaches `gnu-apl` by its last part and which keeps that row (a unit test pins it);
+    // `dyalog`; J's `jconsole`, also the name of Java's JMX console, whose `-pluginpath` loads
+    // Java code; `bqn` and `cbqn`; kdb+'s `q`; `gprolog`, `yap`, `scryer-prolog`, and Trealla by
+    // its name `trealla` and by its program `tpl`, beyond #8055's comment; and `pforth`. `q` is a
+    // one-letter row, `yap` a common word, and `apl` and `tpl` short rows; what each costs is in
+    // ADR 0112's amendment for #8055.
+    "gnu-apl",
+    "apl",
+    "dyalog",
+    "jconsole",
+    "bqn",
+    "cbqn",
+    "q",
+    "gprolog",
+    "yap",
+    "scryer-prolog",
+    "trealla",
+    "tpl",
+    "pforth",
+    // The maths systems #8055's comment names, refused on this list and not on REFUSED_NAMES, as
+    // #8047's `octave` and `maxima` are: each runs the code or the script it is handed, and a
+    // shell command by its own. PARI/GP's `gp`, `gap`, Macaulay2's `M2` (lowercased here, as every
+    // row is), `wolframscript`, `matlab`, and `gnuplot`, whose `system` and `!` run a shell
+    // command. And `dc`, whose `!` runs the rest of its line as a shell command in GNU's dc, by its
+    // manual; macOS's dc (Gavin Howard's 7.0.3 on the machine that did this) refuses the `!` and
+    // loses its Allow with the row. `gp` and `dc` are two-letter rows, `gap` and `m2` short rows;
+    // what each costs is in ADR 0112's amendment for #8055.
+    "gp",
+    "gap",
+    "m2",
+    "wolframscript",
+    "matlab",
+    "gnuplot",
+    "dc",
     // Kept offered, Allow once on the exact command alone (#5799, D-5619-7): `ssh`, `scp`,
     // `sftp`, `rsync`, `kubectl`, `psql`, `zip` and `wget` are the usual reason a chat is handed a
     // key at all. Only their forms that name a command, or a file that can, are refused
@@ -2503,9 +3886,9 @@ const MOST_VARIABLE_SHOWN: usize = 64;
 /// as itself or by a form its builds are named by (#5424): `vim.basic`, a version (`gcc-13`,
 /// `clang-17`, `gcc13`), a GNU build (`gm4`, `genv`, `gnumake`), a target's
 /// (`x86_64-linux-gnu-gcc`), a flavour (`emacs-nox`, `sudo-rs`), and by its prefix one of git's
-/// own programs (`git-shell`), a state transfer script (`wsrep_sst_rsync`) or a Percona Toolkit
-/// tool (`pt-kill`). Each form only takes away an Allow, so a name it catches by chance loses a
-/// notice and nothing more.
+/// own programs (`git-shell`), a state transfer script (`wsrep_sst_rsync`), a Percona Toolkit
+/// tool (`pt-kill`) or a debhelper helper (`dh_auto_build`). Each form only takes away an Allow,
+/// so a name it catches by chance loses a notice and nothing more.
 fn not_for_a_run_grant(name: &str) -> bool {
     let refused = |one: &str| {
         !one.is_empty() && (NOT_FOR_A_RUN_GRANT.contains(&one) || runs_what_it_is_told(one))
@@ -2515,7 +3898,13 @@ fn not_for_a_run_grant(name: &str) -> bool {
     // (#5931), and so do Percona Toolkit's tools, each release adding some (#5994).
     let lower = name.to_ascii_lowercase();
     let stem = lower.split('.').next().unwrap_or_default();
-    if stem.starts_with("git-") || stem.starts_with("wsrep_sst_") || stem.starts_with("pt-") {
+    // Debian's `dh_<name>` helpers run a package's build system or `debian/rules`, as `dh` does
+    // (#7833), and no form reaches them, as `name_forms` splits on `-` and not on `_`.
+    if stem.starts_with("git-")
+        || stem.starts_with("wsrep_sst_")
+        || stem.starts_with("pt-")
+        || stem.starts_with("dh_")
+    {
         return true;
     }
     name_forms(name).iter().any(|one| refused(one))
@@ -3053,10 +4442,12 @@ pub fn declared_glab_not_running_said(persona: &str) -> String {
 }
 
 /// What a guarded `glab` says once the sign-in replaces the tokens a chat was handed (ADR 0128):
-/// the way on is the person's own sign-in, which a chat acts through, never a token of its own.
-const SIGN_IN_SAID: &str = "glab has no token in this chat, and a chat never uses the person's own \
-     glab login. Chats act through your sign-in: sign in to the host under Settings › Forges, \
-     then restart the chat.";
+/// this chat has no sign-in route to a GitLab host, so `glab` has nothing to act through. The shim
+/// is only written for such a chat: one with a route that covers a GitLab host runs the real `glab`
+/// ([`without_guard`]). Signing in is Settings › Accounts (Forges is where hosts are added).
+const SIGN_IN_SAID: &str = "glab has no token in this chat: this chat has no route to a GitLab \
+     host. A chat acts only through your purlis sign-in, never your own glab login. Sign in \
+     under Settings › Accounts, then restart the chat.";
 
 /// **The forge programs a chat under the credentials class is guarded from running bare**
 /// (#1349): [`guard_forges`] writes a shim for each that no tool of the chat declares.
@@ -3124,6 +4515,82 @@ pub fn guard_forges(
         &into.ready,
     );
     Some(into)
+}
+
+/// **`resolved`, with a shim of `gh` that says `said`** (#8359): a chat with no forge route has
+/// an empty `gh` config ([`crate::forgelock::env`]), so the real `gh` would tell it to log in,
+/// which a chat can never do. Its `gh` says why it has no route and the person's fix instead
+/// ([`crate::forgelock::NoRoute::said`]), and exits 1. A `gh` tool of the chat's own keeps its
+/// shim, and a chat whose route is composed has the guard taken out ([`without_guard`]).
+pub fn guard_gh(
+    resolved: Option<Resolved>,
+    root: &Path,
+    persona: &str,
+    said: &str,
+) -> Option<Resolved> {
+    let own = resolved.as_ref().is_some_and(|one| {
+        one.ready.iter().any(|ready| ready.tool.name == "gh")
+            || one.refusing.iter().any(|(tool, _)| tool == "gh")
+    });
+    if own {
+        return resolved;
+    }
+    let mut into = resolved.unwrap_or_else(|| Resolved {
+        persona: persona.to_owned(),
+        folder: folder(root, persona),
+        ready: Vec::new(),
+        left: Vec::new(),
+        absent: Vec::new(),
+        unallowed: Vec::new(),
+        refusing: Vec::new(),
+        guards: Vec::new(),
+        only_refuses: true,
+    });
+    into.guards.retain(|(name, _)| name != "gh");
+    into.guards.push(("gh".to_owned(), said.to_owned()));
+    into.folder = refusals_folder(
+        &folder(root, persona),
+        &into.refusing,
+        &into.unallowed,
+        &into.guards,
+        &into.ready,
+    );
+    Some(into)
+}
+
+/// **`resolved` without the guard of `name`** ([`guard_forges`]), for a chat whose forge route
+/// runs that program for real (ADR 0128): the shim would sit first on its `PATH` and keep the
+/// program from ever reaching the route. The shims' folder is named again by what is left in it:
+/// a chat that only refuses keeps a folder of its own ([`refusals_folder`]), and one with ready
+/// tools goes back to the persona's. Nothing is returned where nothing is left to arm or to say:
+/// a `left` or `absent` tool still is, since arming them is what warns that they run nothing.
+pub fn without_guard(mut resolved: Resolved, root: &Path, name: &str) -> Option<Resolved> {
+    let before = resolved.guards.len();
+    resolved.guards.retain(|(guarded, _)| guarded != name);
+    if resolved.guards.len() == before {
+        return Some(resolved);
+    }
+    if resolved.ready.is_empty()
+        && resolved.refusing.is_empty()
+        && resolved.guards.is_empty()
+        && resolved.left.is_empty()
+        && resolved.absent.is_empty()
+    {
+        return None;
+    }
+    let persona_folder = folder(root, &resolved.persona);
+    resolved.folder = if resolved.only_refuses {
+        refusals_folder(
+            &persona_folder,
+            &resolved.refusing,
+            &resolved.unallowed,
+            &resolved.guards,
+            &resolved.ready,
+        )
+    } else {
+        persona_folder
+    };
+    Some(resolved)
 }
 
 /// The shim of a guarded forge program ([`guard_forges`]): the sentence, and exit 1. It never

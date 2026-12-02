@@ -85,9 +85,11 @@ pub async fn project_harness_declarations(
 ) -> Result<ProjectHarnesses, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1949): the project's declarations are read from the disk.
-    crate::off_the_window("reading the project's harnesses", move || {
-        Ok(listed(&harness_declaration::read(&root)))
-    })
+    crate::answer(
+        "project_harness_declarations",
+        "reading the project's harnesses",
+        move || Ok(listed(&harness_declaration::read(&root))),
+    )
     .await
 }
 

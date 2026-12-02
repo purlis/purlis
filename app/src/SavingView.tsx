@@ -32,7 +32,7 @@ import {
 } from "./saving";
 import { Choice, Field, SettingActions, SettingRow, type Option } from "./settings/components";
 import { useReadOnlySaid } from "./ReadOnlyLine";
-import { capitalised } from "./chatEnded";
+import { capitalised } from "./textCase";
 import { askSettingsLink, type SettingsLink } from "./settings/links";
 import { Notice } from "./Notice";
 import { RemoteQuestionNotice } from "./RemoteQuestion";
@@ -43,6 +43,7 @@ import { SaveConflict } from "./SavingResolve";
 import { Button, IconButton } from "./ui/button/Button";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
+import { clockNow } from "./rowClock";
 
 /** Settings › Saving › Mode: where a project's save mode is changed (SE-22's address). */
 const SAVING_MODE: SettingsLink = { group: "project.saving", setting: "project.saving.plane.mode" };
@@ -911,7 +912,7 @@ export function furthestBack(
 
 /** Since when, and why, a project could not be fetched while its request is open (#5824 F8):
  *  the time alone today, the day with it before. */
-export function staleSaid(stale: SaveStale, now: Date = new Date()): string {
+export function staleSaid(stale: SaveStale, now: Date = new Date(clockNow())): string {
   const since = new Date(stale.since * 1000);
   const time = since.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const when =

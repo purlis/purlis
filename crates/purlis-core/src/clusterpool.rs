@@ -1067,6 +1067,22 @@ impl Kubectl {
         )
     }
 
+    /// **This kubectl, with `folder` added to the `PATH` of its runs** (#7192): the one folder a
+    /// kubeconfig's credential plugin was found in, never the person's whole shell `PATH`. An
+    /// absolute folder only, and not twice; a kubectl held by its path alone is left as it is.
+    #[must_use]
+    pub fn with_plugin_folder(mut self, folder: &std::path::Path) -> Kubectl {
+        let Some(path) = self.path.take() else {
+            return self;
+        };
+        let mut folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        if folder.is_absolute() && !folders.iter().any(|one| one == folder) {
+            folders.push(folder.to_path_buf());
+        }
+        self.path = std::env::join_paths(folders).ok().or(Some(path));
+        self
+    }
+
     /// This kubectl, reading the kubeconfig at `path`.
     #[must_use]
     pub fn with_kubeconfig(mut self, path: impl Into<PathBuf>) -> Kubectl {
@@ -1730,6 +1746,15 @@ impl Kubectl {
             MOST_PRINTED,
         )
         .map(|_| ())
+    }
+
+    /// **Whether the Claim `namespace`/`name`'s runner is idle now** (#8485), as its `Idle`
+    /// condition says, read and nothing written: what a restart asks before it links to a runner
+    /// no chat came back on, which it never wakes. `false` for a Claim that is not there.
+    pub fn is_idle(&self, namespace: &str, name: &str) -> Result<bool, Refused> {
+        Ok(self
+            .claim_json(namespace, name)?
+            .is_some_and(|held| idle_since(&held).is_some()))
     }
 
     /// **Asks the operator to run the Claim `namespace`/`name`'s idle runner again** (#3980), where

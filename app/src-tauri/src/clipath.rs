@@ -19,7 +19,7 @@ use purlis_core::clipath::{self, Linked};
 pub async fn install_cli_on_path() -> Result<String, String> {
     // Off the window's thread (#1949): it may wait on macOS's password dialog for as long as the
     // person takes to answer it.
-    crate::off_the_window("putting purlis on PATH", || {
+    crate::answer("install_cli_on_path", "putting purlis on PATH", || {
         if !cfg!(target_os = "macos") {
             return Err(
                 "purlis puts itself on PATH from here on macOS only. On Linux the .deb \

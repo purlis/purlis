@@ -59,6 +59,7 @@ const RUNNER: Image = Image {
         "runner-image/**",
         "tools/runner-image-*",
         "tools/image-registry*",
+        "tools/fixture-images*",
         ".github/workflows/runner-image.yml",
     ],
     package: "purlis-runner",
@@ -78,6 +79,8 @@ const OPERATOR: Image = Image {
         ".github/actions/rust-toolchain/**",
         "tools/operator-image-*",
         "tools/image-registry*",
+        "runner-image/base.json",
+        "tools/fixture-images*",
         ".github/workflows/operator-image.yml",
     ],
     package: "purlis-cluster-operator",
@@ -148,9 +151,11 @@ fn triggers(text: &str) -> Vec<&str> {
 #[test]
 fn only_a_green_gate_on_a_push_to_this_repositorys_main_publishes() {
     let release = workflow::release_jobs();
+    // `plan` is not behind the gate (R2, #7381); the job that calls the image is.
+    assert_eq!(job_named(&release, "plan", "release.yml").condition(), None);
     assert_eq!(
-        job_named(&release, "plan", "release.yml").condition(),
-        Some("needs.gate.outputs.green == 'true'")
+        job_named(&release, "runner-image", "release.yml").condition(),
+        Some("needs.keys.outputs.publish == 'true' && needs.gate.outputs.green == 'true'")
     );
     for image in IMAGES.iter().filter(|image| !image.released) {
         let (text, jobs) = workflow(image);
@@ -224,7 +229,7 @@ fn the_runner_image_is_published_only_by_the_release_it_belongs_to() {
     let call = job_named(&release, "runner-image", RUNNER.gate);
     assert_eq!(
         call.condition(),
-        Some("needs.plan.outputs.publish == 'true'")
+        Some("needs.keys.outputs.publish == 'true' && needs.gate.outputs.green == 'true'")
     );
     assert!(
         call.body
@@ -342,9 +347,17 @@ fn the_workflow_grants_nothing_and_each_job_only_what_it_needs() {
             Some(pairs(&[("contents", "read")])),
             "{file}: the compile runs dependencies' build scripts and holds no write permission"
         );
+        // The runner image is built on a base another workflow attests, and the operator image
+        // of a pull request takes its CA bundle from that base: each checks that provenance
+        // before anything is built on it (#8248, ADR 0078 as amended 2026-11-30).
         assert_eq!(
             job_named(&jobs, "image", file).permissions(),
-            Some(pairs(&[("contents", "read"), ("packages", "write")]))
+            Some(pairs(&[
+                ("attestations", "read"),
+                ("contents", "read"),
+                ("packages", "write"),
+            ])),
+            "{file}"
         );
         assert_eq!(
             job_named(&jobs, "index", file).permissions(),
@@ -869,6 +882,27 @@ fn dockerfile(path: &str) -> (Vec<String>, Vec<String>) {
     (words("FROM "), words("USER "))
 }
 
+/// #8248: the base the runner image's builds are handed in place of its `base` stage is named by
+/// digest alone, or not at all.
+#[test]
+fn the_runner_images_pinned_base_is_named_by_digest() {
+    let text = read(&workflows_dir().join("../../runner-image/base.json"));
+    for line in text
+        .lines()
+        .filter(|l| l.trim_start().starts_with("\"ref\":"))
+    {
+        let digest = line
+            .split_once("@sha256:")
+            .map(|(_, d)| d.trim_end_matches(['"', ',']));
+        assert!(
+            line.contains("\"ghcr.io/purlis/purlis-runner-base@sha256:")
+                && digest
+                    .is_some_and(|d| d.len() == 64 && d.chars().all(|c| c.is_ascii_hexdigit())),
+            "runner-image/base.json: {line}"
+        );
+    }
+}
+
 #[test]
 fn each_image_starts_from_a_base_pinned_by_digest_and_runs_as_a_numbered_user() {
     for path in [
@@ -881,10 +915,24 @@ fn each_image_starts_from_a_base_pinned_by_digest_and_runs_as_a_numbered_user() 
         // A stage of nothing, or a stage earlier in this file, brings nothing in. Read in order,
         // as Docker reads them: a name a later stage takes is still a registry's here.
         let mut stages: Vec<String> = Vec::new();
+        let text = read(&workflows_dir().join("../..").join(path));
         for line in &from {
             let (base, alias) = match line.split_once(" AS ") {
                 Some((base, alias)) => (base.trim(), Some(alias.trim())),
                 None => (line.as_str(), None),
+            };
+            // `FROM ${BASE}` (#8248): a stage of this file unless a build hands in the pin, which
+            // `runner-image/base.json` holds by digest and `tools/fixture-images.mjs` refuses
+            // otherwise. Only an `ARG` before the first `FROM` reaches a `FROM`.
+            let base = match base.strip_prefix("${").and_then(|b| b.strip_suffix('}')) {
+                Some(arg) => text
+                    .lines()
+                    .take_while(|l| !l.starts_with("FROM "))
+                    .find_map(|l| l.strip_prefix(&format!("ARG {arg}=")))
+                    .unwrap_or_else(|| {
+                        panic!("{path}: {base} has no default before the first FROM")
+                    }),
+                None => base,
             };
             let of_this_file = base == "scratch"
                 || stages.iter().any(|stage| stage == base)
@@ -897,7 +945,6 @@ fn each_image_starts_from_a_base_pinned_by_digest_and_runs_as_a_numbered_user() 
             if of_this_file {
                 continue;
             }
-            let base = line;
             let digest = base.split_once("@sha256:").map(|(_, d)| d);
             assert!(
                 digest.is_some_and(|d| d.len() == 64 && d.chars().all(|c| c.is_ascii_hexdigit())),
@@ -905,7 +952,6 @@ fn each_image_starts_from_a_base_pinned_by_digest_and_runs_as_a_numbered_user() 
             );
         }
         // What is fetched is checked as it is fetched (#4354).
-        let text = read(&workflows_dir().join("../..").join(path));
         for add in text.lines().filter(|line| line.starts_with("ADD ")) {
             assert!(
                 add.contains("--checksum=sha256:"),
