@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796207211046,
+  "lastUpdate": 1796209312378,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5300,6 +5300,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 42, 35, 42, 42, 42, 44, 41, 47, 39, 43 ms; worst 47 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "23a02fe63788b081b53b886c2f3d66c9d0a0466b",
+          "message": "A clone's extra credential helper no longer stops a chat's commit (#8538) (#8628)\n\n* A clone's extra credential helper no longer stops a chat's commit (#8538)\n\nA commit, and a branch folder's rebase or merge gone on or put back,\nreach no network: they are now checked with Reaches::Local, which\nrefuses no credential helper, and run with credential.helper= reset on\nthe command line, so no helper a clone names ever runs for a chat.\n\nA network operation still refuses a helper that is not the policy's,\nand now names the exact line and its file, and says to remove only that\nline. The real gh or glab by its absolute path (as glab auth setup-git\nwrites it) counts as the policy's helper, only where it is the binary\nfind_cli answers, owned as a program, and outside every folder a chat\ncan write.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S9YVTGGCWMQXP594V96R0W\nPurlis-Persona: steward\n\n* No test runs a real forge CLI as a credential helper (#8575 round 2)\n\nThe local-operation test proved its helper runs with an unreset\n`git credential fill` against a clone that also named\n`!gh auth git-credential`. On a Linux runner that ran the real\n/usr/bin/gh, whose keyring lookup reached the user bus and left a\nsocket-activated session dbus-daemon running past the tests.\n\nThe control step now sees the test's own helper alone, checked by a\nguard that isolated git reads no system or global config and that\nevery helper is the test's own; the forge lines are added only for the\nreset step.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8TPBPBVHTSJPEX5PXQXMM5H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:43:56Z",
+          "tree_id": "47e6e4375bc73d94e3fd2a47b9c8a8edfba2078b",
+          "url": "https://github.com/purlis/purlis/commit/23a02fe63788b081b53b886c2f3d66c9d0a0466b"
+        },
+        "date": 1796209302278,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 43, 41, 41, 42, 38, 41, 43, 42 ms; worst 46 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 45, 42, 45, 43, 43, 44, 43, 43, 43 ms; worst 57 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 50, 48, 49, 51, 58, 51, 50, 52, 47 ms; worst 58 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 46, 51, 46, 51, 66, 49, 51, 49, 50 ms; worst 66 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 42, 39, 37, 38, 39, 38, 37, 43 ms; worst 45 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 40, 37, 39, 39, 42, 40, 41, 40 ms; worst 42 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 44, 41, 41, 43, 43, 42, 42, 49 ms; worst 49 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 36, 39, 44, 39, 43, 41, 38, 40, 44 ms; worst 57 ms; commit 23a02fe63788b081b53b886c2f3d66c9d0a0466b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
