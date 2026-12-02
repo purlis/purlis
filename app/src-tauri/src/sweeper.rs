@@ -11,6 +11,9 @@
 //!   isolation read and every folder read on the sweeper's own thread.
 //! - **It carries no command's scope** (R-627, D25.3): the app hands it none; a test hands it its
 //!   own through [`counted`], and never through the opening thread's `carried()`.
+//! - **Its measure worker starts beside it** (D2, R-243): one per held project, sharing the
+//!   sweeper's limiter, reached through [`Sweeper::measure`]. A test's sweeper has one only
+//!   where it asks ([`counted_measuring`]), so the sweeper's own tests count one thread's waits.
 //!
 //! No file here sleeps or reads the real clock but through the shared one (R-606).
 
@@ -18,6 +21,8 @@ use std::sync::{Arc, Weak};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::Time;
+use purlis_core::measure::worker::{self, Shown, Worker};
+use purlis_core::measure::{Measure, Volume};
 use purlis_core::sweep::sweeper::{AskTheHost, Built, Real, Status, Steps, Sweeper, WhoIsOpen};
 
 use crate::planes::Held;
@@ -29,10 +34,32 @@ pub(crate) type Starts = Arc<dyn Fn(&Arc<Held>) -> Option<Sweeper> + Send + Sync
 /// wraps nothing.
 pub(crate) type Wraps = Arc<dyn Fn(Box<dyn Steps>) -> Box<dyn Steps> + Send + Sync>;
 
+/// **What a project's measure worker measures with**: the `du`, the disk, the windows' signal,
+/// and where its sizes file is kept (`None`: the project's data home).
+#[derive(Clone)]
+pub(crate) struct Measuring {
+    pub(crate) measure: Arc<dyn Measure>,
+    pub(crate) volume: Arc<dyn Volume>,
+    pub(crate) shown: Arc<Shown>,
+    pub(crate) data: Option<std::path::PathBuf>,
+}
+
+impl Measuring {
+    /// The app's: the real `du` and disk, and the app's one signal.
+    fn real() -> Measuring {
+        Measuring {
+            measure: Arc::new(crate::measure::Du::default()),
+            volume: Arc::new(crate::measure::FreeSpace),
+            shown: Arc::clone(crate::measure::shown()),
+            data: None,
+        }
+    }
+}
+
 /// **The app's**: every project's sweeper on the one system clock this makes, reading who is
-/// open from the window, keeping its readings in the data home, and asking the app's one
-/// StateCache while a window holds the Repos view open. Each project's Repos view's model
-/// follows to the window through `sends` (V2.5).
+/// open from the window, each with its measure worker, keeping its readings in the data home,
+/// and asking the app's one StateCache while a window holds the Repos view open. Each project's
+/// Repos view's model follows to the window through `sends` (V2.5).
 pub(crate) fn every_held_project(sends: crate::reposevents::Sends) -> Starts {
     starting(
         Arc::new(purlis_core::forge::budget::SystemClock::new()),
@@ -43,6 +70,7 @@ pub(crate) fn every_held_project(sends: crate::reposevents::Sends) -> Starts {
             status: Some(Arc::new(Asks(crate::worktrees::states().clone()))),
             data: Data::Home,
             sends: Some(sends),
+            measuring: Some(Measuring::real()),
             ..Hands::default()
         },
     )
@@ -91,6 +119,8 @@ pub(crate) struct Hands {
     pub(crate) data: Data,
     /// Where its Repos view's model follows to the window (V2.5).
     pub(crate) sends: Option<crate::reposevents::Sends>,
+    /// What its measure worker measures with (D2); `None` starts none.
+    pub(crate) measuring: Option<Measuring>,
 }
 
 /// **A test's**: on `time`, counting its work in `counts`, with its app state in `state`, and
@@ -122,6 +152,30 @@ pub(crate) fn counted_telling(
         Some(state),
         Hands {
             sends: Some(sends),
+            ..Hands::default()
+        },
+    )
+}
+
+/// **[`counted`], with a measure worker** measuring with `measuring`, counting in `counts` too;
+/// its model following through `sends` where it is given.
+#[cfg(test)]
+pub(crate) fn counted_measuring(
+    time: Arc<dyn Time>,
+    counts: purlis_core::forklock::counting::Carried,
+    state: std::path::PathBuf,
+    open: Option<Arc<dyn WhoIsOpen>>,
+    measuring: Measuring,
+    sends: Option<crate::reposevents::Sends>,
+) -> Starts {
+    starting(
+        time,
+        Some(counts),
+        open,
+        Some(state),
+        Hands {
+            sends,
+            measuring: Some(measuring),
             ..Hands::default()
         },
     )
@@ -170,14 +224,16 @@ fn starting(
 ) -> Starts {
     Arc::new(move |held: &Arc<Held>| {
         // Its Repos view's model follows, on the same clock (V2.5): assembled from what this
-        // sweeper hears, each time its steps tell what they heard.
+        // sweeper hears and what its measure worker measures, each time either tells.
         if let Some(sends) = &hands.sends {
             let reads: crate::reposevents::Reads = {
                 let held = Arc::downgrade(held);
-                Box::new(move || {
-                    crate::reposmodel::assembled(
-                        held.upgrade().and_then(|held| held.sweeper_seen()).as_ref(),
-                    )
+                Box::new(move || match held.upgrade() {
+                    Some(held) => crate::reposmodel::of_held(&held),
+                    None => crate::reposmodel::assembled_with(
+                        None,
+                        &crate::reposmodel::Measured::default(),
+                    ),
                 })
             };
             match crate::reposevents::Emitter::start(
@@ -197,11 +253,16 @@ fn starting(
             }
         }
         let told = Arc::downgrade(held);
+        let measure = hands
+            .measuring
+            .as_ref()
+            .and_then(|measuring| measure_worker(held, &time, counts.as_ref(), measuring));
         let open = open.clone().unwrap_or_else(|| who_is_open(held, &time));
         let root = held.root().to_path_buf();
         let plane = root.clone();
         let state = state.clone();
         let wrap = hands.wrap.clone();
+        let real_measure = measure.clone();
         let data = match &hands.data {
             Data::None => None,
             Data::Home => purlis_core::appstate::data_home(&root),
@@ -229,6 +290,7 @@ fn starting(
                     open: Arc::clone(&open),
                     isolation: crate::gitbroker::isolation(),
                     state,
+                    measure: real_measure.clone(),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),
@@ -241,6 +303,7 @@ fn starting(
                 }) as Box<dyn Steps>
             }),
             limits: purlis_core::sweep::Limits::default(),
+            measure,
             data,
             status,
         };
@@ -285,6 +348,59 @@ impl Status for TellingStatus {
             held.repos_model_moved();
         }
     }
+}
+
+/// **`held`'s measure worker**, on `time`, counting in `counts` where a test hands one; `None`
+/// where its thread did not start, and the sweeper then runs without one.
+fn measure_worker(
+    held: &Arc<Held>,
+    time: &Arc<dyn Time>,
+    counts: Option<&purlis_core::forklock::counting::Carried>,
+    measuring: &Measuring,
+) -> Option<Arc<Worker>> {
+    let root = held.root().to_path_buf();
+    let built = worker::Built {
+        data: measuring
+            .data
+            .clone()
+            .or_else(|| purlis_core::appstate::data_home(&root)),
+        plane: root,
+        time: Arc::clone(time),
+        measure: Arc::clone(&measuring.measure),
+        volume: Arc::clone(&measuring.volume),
+        shown: Arc::clone(&measuring.shown),
+        limits: purlis_core::sweep::Limits::default(),
+        // Sizes moved: the Repos view's event follows, coalesced (R-540, V2.5).
+        changed: Some({
+            let held = Arc::downgrade(held);
+            Arc::new(move || {
+                if let Some(held) = held.upgrade() {
+                    held.repos_model_moved();
+                }
+            })
+        }),
+        // Linux's watch covers only the folders git knows (`branchwatch.rs`): the timer too.
+        timer_fallback: cfg!(target_os = "linux"),
+    };
+    #[cfg(test)]
+    let started = match counts.cloned() {
+        Some(counts) => Worker::start_counted(built, counts),
+        None => Worker::start(built),
+    };
+    #[cfg(not(test))]
+    let started = {
+        let _ = counts;
+        Worker::start(built)
+    };
+    started
+        .map(Arc::new)
+        .inspect(crate::measure::started)
+        .map_err(|why| {
+            tracing::warn!(
+                "purlis: a project's measure worker did not start ({why}); no size is measured"
+            )
+        })
+        .ok()
 }
 
 /// **Who is open in `held`, as the sweeper reads it** (R-069): from the session host where the
@@ -371,8 +487,13 @@ impl Steps for Telling {
         })
     }
 
-    fn measure(&self, limiter: &purlis_core::sweep::sweeper::Limiter) {
-        self.inner.measure(limiter);
+    fn measure(
+        &self,
+        pending: &purlis_core::sweep::Pending,
+        swept: &purlis_core::sweep::Swept,
+        limiter: &purlis_core::sweep::sweeper::Limiter,
+    ) {
+        self.inner.measure(pending, swept, limiter);
     }
 }
 

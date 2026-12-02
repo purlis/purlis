@@ -749,6 +749,86 @@ fn a_sweep_run_a_claim_and_a_cut_each_emit_one_repos_model_changed() {
     drop(project.dir);
 }
 
+/// A `Measure` that answers 4 KiB a path and walks nothing.
+struct FourKib;
+
+impl purlis_core::measure::Measure for FourKib {
+    fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        vec![Some(4); paths.len()]
+    }
+}
+
+#[test]
+fn the_measure_workers_batch_emits_one_repos_model_changed_carrying_its_sizes() {
+    // R-540, R-301 (D2 wired to V2.5's emitter): the open sweep's event, then the measure
+    // worker's launch pass. It is held back while every window is hidden, so the two are apart.
+    // Its batch tells the model once, and one event follows, with the measured size.
+    let project = model::a_project_of(&[("api", &["on-base"])]);
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let shown = purlis_core::measure::worker::Shown::new();
+    shown.set_every_hidden(true);
+    let data = tempfile::tempdir().expect("a data home");
+    let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .telling_sweeper(crate::sweeper::counted_measuring(
+            Arc::clone(&clock) as _,
+            model::a_scope(),
+            project.state.clone(),
+            Some(Arc::new(Open(Arc::new(Mutex::new(OpenChats::nobody()))))),
+            crate::sweeper::Measuring {
+                measure: Arc::new(FourKib),
+                volume: Arc::new(purlis_core::measure::FixedVolume::new(1, 2)),
+                shown: Arc::clone(&shown),
+                data: Some(data.path().to_owned()),
+            },
+            Some(sent.sends()),
+        ));
+    let plane = planes.open(&project.root);
+    after_the_run(&planes, &plane, &clock, 2);
+    let events = sent.of(&plane);
+    assert_eq!(events.len(), 1, "the open sweep's: {events:#?}");
+    assert!(
+        matches!(
+            row_of(
+                &crate::reposmodel::of_held(&planes.held(&plane).expect("held")),
+                "on-base"
+            )
+            .map(|row| row.size.clone()),
+            Some(Size::NotMeasured)
+        ),
+        "not measured while every window is hidden"
+    );
+
+    // Shown: the worker measures and tells, then waits again (its next wait, or the emitter's
+    // window, begins only after the tell).
+    let begun = clock.waits_begun();
+    shown.set_every_hidden(false);
+    clock.until_waiting(begun + 1);
+    let held = planes.held(&plane).expect("held");
+    assert_eq!(
+        held.with_repos_events(Emitter::told),
+        Some(3),
+        "the batch told the model once"
+    );
+    after_the_run(&planes, &plane, &clock, 3);
+
+    let events = sent.of(&plane);
+    assert_eq!(events.len(), 2, "one event for the batch: {events:#?}");
+    let upserted: Vec<_> = events[1]
+        .rows_upserted
+        .iter()
+        .map(|up| (up.row.piece.as_deref(), &up.row.size))
+        .collect();
+    assert!(
+        matches!(
+            upserted[..],
+            [(Some("on-base"), Size::Known { total, stale: false, .. })] if *total == 4096.0
+        ),
+        "{upserted:?}"
+    );
+    drop(planes);
+    drop(project.dir);
+}
+
 #[test]
 fn a_measure_batch_emits_one() {
     // R-301's measure batch, by a stand-in: phase 2's D2 measures; here a row's size moves.

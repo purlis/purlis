@@ -1925,6 +1925,13 @@ impl Held {
         // nothing to end. What letting go asks for (the chat above beginning its own stop) is
         // carried out by whoever holds the lock this runs under, once it is let go.
         crate::stopping::closed(self, session);
+        // Its folder is measured again once it is quiet (D2, R-252): asked while the chat is
+        // still on the board, so its folder is known.
+        crate::measure::chat_moved(
+            self,
+            session,
+            purlis_core::measure::worker::Cause::ChatEnded,
+        );
         // Before it is off the board, while its conversation is still known: a dispatch it
         // was working on ends with it (#1452), unless a chat started in its place carries it.
         crate::dispatches::ended(self, session);
@@ -3158,7 +3165,8 @@ impl Held {
     /// `Trigger::ProjectOpened` only because that is the trigger that runs at once and cache
     /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. Phase 1's
     /// sweeper only proposes, so the run writes no Removed line; and a folder its chat stands
-    /// in or claims is read as held, never proposed (D28.6).
+    /// in or claims is read as held, never proposed (D28.6). Its measure worker hears of it from
+    /// that reading (D2): a folder read for the first time is marked.
     fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
         if let Some(sweeper) = self
             .sweeper
@@ -3227,6 +3235,65 @@ impl Held {
         then: impl FnOnce(&crate::reposevents::Emitter) -> T,
     ) -> Option<T> {
         self.repos_events().map(|events| then(&events))
+    }
+
+    /// **Something moved in `folder`**, for `cause` (D2, R-252): its measure worker measures it
+    /// again after 30 s of quiet. Nothing where the project has no worker.
+    pub fn measure_dirtied(
+        &self,
+        folder: purlis_core::sweep::Folder,
+        cause: purlis_core::measure::worker::Cause,
+    ) {
+        if let Some(worker) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(purlis_core::sweep::sweeper::Sweeper::measure)
+        {
+            worker.dirtied(folder, cause);
+        }
+    }
+
+    /// **Each folder's size, as its measure worker knows it** (D2); none where it has none.
+    pub fn measure_sizes(
+        &self,
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::Size> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(purlis_core::sweep::sweeper::Sweeper::measure)
+            .map(|worker| worker.sizes())
+            .unwrap_or_default()
+    }
+
+    /// **The branch folders a chat is mid-turn in** (design §7.1's `can_go_build_outputs`), read
+    /// as [`Self::mid_turn_in`] reads who is in a turn: each open chat in its turn, at the folder
+    /// its harness last said it works in, else where it was started. A chat in its turn that is
+    /// in no branch folder, or whose folder is not known, may be writing in any of them:
+    /// [`crate::reposmodel::MidTurn::everywhere`].
+    pub fn mid_turn_folders(&self) -> crate::reposmodel::MidTurn {
+        let mut mid_turn = crate::reposmodel::MidTurn::default();
+        for open in self.chats.open_now() {
+            if !self.board().glance(open.session).in_its_turn() {
+                continue;
+            }
+            let at = self.chats.folder_now(open.session).or(open.cwd);
+            let folder = at
+                .as_deref()
+                .and_then(|at| purlis_core::worktree::locate(&self.root, at))
+                .filter(|at| !at.piece.is_empty())
+                .and_then(|at| {
+                    purlis_core::worktree::path_for(&self.root, &at.workspace, &at.repo, &at.piece)
+                        .ok()
+                });
+            match folder {
+                Some(folder) => mid_turn.folders.push(folder),
+                None => mid_turn.everywhere = true,
+            }
+        }
+        mid_turn
     }
 
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
@@ -4886,6 +4953,13 @@ impl Planes {
                     // ended, off this thread. A helper's end is no end of it.
                     if report.event == purlis_core::state::Event::Stop && report.agent.is_none() {
                         crate::arrived::turn_ended(&held, report.chat);
+                        // Its tool calls have ended: their build outputs are measured again
+                        // (D2, R-252).
+                        crate::measure::chat_moved(
+                            &held,
+                            report.chat,
+                            purlis_core::measure::worker::Cause::ToolCallEnded,
+                        );
                     }
                     // What its own harness said it left running as its turn ended, kept in the
                     // record each time it changes (#5747): a restart that ends the chat tells

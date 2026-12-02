@@ -16,8 +16,9 @@
 //!   ([`Sweeper::start_counted`]) and never takes [`counting::carried`] from the thread that
 //!   builds it, so the opening thread counts none of its work (D25.3).
 //! - **One thread, in order** (R-072): `recover`, the sweep, the measure pass, on one
-//!   [`Limiter`] of [`Limits::readers`]. In phase 1 `recover` and the measure pass are empty
-//!   (phase 2's A4 and D2).
+//!   [`Limiter`] of [`Limits::readers`]. `recover` is empty until phase 2's A4; the measure pass
+//!   hands the project's measure worker the sweep's readings (D2), and the worker's `du` takes
+//!   its places from the same limiter.
 //! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
 //!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
@@ -388,6 +389,7 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
+        sizes: None,
     };
     super::run_heard(
         with.plane,
@@ -399,10 +401,78 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
 }
 
 /// **The one limiter** of the sweeper's thread (R-072): at most [`Limits::readers`] folders read
-/// at once, shared by the readings and, from phase 2's D2, `du`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// at once, shared by the readings and the measure worker's `du` (D2). A reading takes every
+/// place free ([`Limiter::take_free`]) and reads that many folders at once; each `du` takes one
+/// ([`Limiter::take`]); so readers and `du` together never pass its width.
+#[derive(Debug, Clone)]
 pub struct Limiter {
     pub width: usize,
+    free: Arc<(Mutex<usize>, std::sync::Condvar)>,
+}
+
+impl PartialEq for Limiter {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width
+    }
+}
+
+impl Eq for Limiter {}
+
+impl Limiter {
+    /// A limiter of `width` places, all free. A width of 0 is one place.
+    pub fn new(width: usize) -> Limiter {
+        let width = width.max(1);
+        Limiter {
+            width,
+            free: Arc::new((Mutex::new(width), std::sync::Condvar::new())),
+        }
+    }
+
+    /// **One place**, waiting for one to be free.
+    pub fn take(&self) -> Permit {
+        self.taking(|_| 1)
+    }
+
+    /// **Every place free**, waiting for at least one.
+    pub fn take_free(&self) -> Permit {
+        self.taking(|free| free)
+    }
+
+    fn taking(&self, how_many: impl Fn(usize) -> usize) -> Permit {
+        let (free, freed) = &*self.free;
+        let mut places = lock(free);
+        while *places == 0 {
+            places = freed.wait(places).unwrap_or_else(PoisonError::into_inner);
+        }
+        let n = how_many(*places).clamp(1, *places);
+        *places -= n;
+        Permit {
+            limiter: self.clone(),
+            n,
+        }
+    }
+}
+
+/// **Places taken from a [`Limiter`]**, given back when dropped.
+#[derive(Debug)]
+pub struct Permit {
+    limiter: Limiter,
+    n: usize,
+}
+
+impl Permit {
+    /// How many places it holds.
+    pub fn count(&self) -> usize {
+        self.n
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        let (free, freed) = &*self.limiter.free;
+        *lock(free) += self.n;
+        freed.notify_all();
+    }
 }
 
 /// **What the sweeper's thread runs, in order** (R-072): `recover`, the sweep, the measure pass.
@@ -420,9 +490,10 @@ pub trait Steps: Send + Sync {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept;
-    /// Phase 2's D2: measures folders through the same limiter. Empty in phase 1.
-    fn measure(&self, limiter: &Limiter) {
-        let _ = limiter;
+    /// **The measure pass** (D2): hands the measure worker what the sweep read of each folder,
+    /// its `--ignored` reading, so its `du` runs through the same limiter and starts no git.
+    fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
+        let _ = (pending, swept, limiter);
     }
 }
 
@@ -432,6 +503,8 @@ pub struct Real {
     pub open: Arc<dyn WhoIsOpen>,
     pub isolation: git::Isolated,
     pub state: PathBuf,
+    /// The project's measure worker (D2); none where it did not start.
+    pub measure: Option<Arc<crate::measure::worker::Worker>>,
 }
 
 impl Steps for Real {
@@ -442,8 +515,10 @@ impl Steps for Real {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept {
+        // Every place free: the measure worker's `du` holds the others (R-072).
+        let places = limiter.take_free();
         let limits = Limits {
-            readers: limiter.width,
+            readers: places.count(),
             ..Limits::default()
         };
         run_once_heard(
@@ -458,6 +533,17 @@ impl Steps for Real {
             },
             heard,
         )
+    }
+
+    fn measure(&self, pending: &Pending, swept: &Swept, _: &Limiter) {
+        if let Some(worker) = &self.measure {
+            // A run of every folder read each of its workspaces whole.
+            let whole: Vec<String> = match &pending.scope {
+                Scope::Every { ws } => ws.clone(),
+                Scope::Folders(_) => Vec::new(),
+            };
+            worker.swept(&swept.ignored, &whole);
+        }
     }
 }
 
@@ -614,6 +700,9 @@ pub struct Built {
     /// The steps it runs, given the app state, once it holds the lock.
     pub steps: Box<dyn Fn(PathBuf) -> Box<dyn Steps> + Send>,
     pub limits: Limits,
+    /// The project's measure worker (D2), whose limiter the sweeper's thread shares; none where
+    /// it did not start, and the sweeper's thread then has a limiter of its own.
+    pub measure: Option<Arc<crate::measure::worker::Worker>>,
     /// The data home the kept readings are in ([`super::kept`]); `None` keeps none.
     pub data: Option<PathBuf>,
     /// The StateCache the model asks while the view is open; `None` asks none.
@@ -624,6 +713,7 @@ pub struct Built {
 pub struct Sweeper {
     shared: Arc<Shared>,
     time: Arc<dyn Time>,
+    measure: Option<Arc<crate::measure::worker::Worker>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -649,6 +739,7 @@ impl Sweeper {
             seen: Mutex::default(),
         });
         let time = Arc::clone(&built.time);
+        let measure = built.measure.clone();
         let thread = {
             let shared = Arc::clone(&shared);
             std::thread::Builder::new()
@@ -658,6 +749,7 @@ impl Sweeper {
         Ok(Sweeper {
             shared,
             time,
+            measure,
             thread: Some(thread),
         })
     }
@@ -691,6 +783,11 @@ impl Sweeper {
     /// What it has seen so far.
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
+    }
+
+    /// The project's measure worker, beside it (D2); none where it did not start.
+    pub fn measure(&self) -> Option<&Arc<crate::measure::worker::Worker>> {
+        self.measure.as_ref()
     }
 }
 
@@ -872,9 +969,10 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let mut state = (built.state)();
     let mut held = Lock::try_in(state.as_deref().map_err(String::as_str));
     let mut steps = None;
-    let limiter = Limiter {
-        width: built.limits.readers,
-    };
+    let limiter = built.measure.as_ref().map_or_else(
+        || Limiter::new(built.limits.readers),
+        |worker| worker.limiter().clone(),
+    );
     let time = &*built.time;
     let mut every = every_folder(&built.plane);
     lock(&shared.seen).workspaces = every.workspaces().into_iter().map(str::to_owned).collect();
@@ -942,7 +1040,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
-                steps.measure(&limiter);
+                steps.measure(&pending, &swept, &limiter);
                 swept
             });
             schedule.ran(&swept, Timestamp::read(time));

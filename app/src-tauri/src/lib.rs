@@ -3403,6 +3403,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
     let _ = window.hide();
+    crate::measure::windows_changed(window.app_handle());
 }
 
 /// Whether the window is on screen. The scenario tests ask; nothing in the UI does.
@@ -4819,7 +4820,10 @@ pub fn run() {
                 branchwatch::BranchWatch::new(
                     {
                         let app = app.handle().clone();
-                        std::sync::Arc::new(move |window: &str, branches| {
+                        std::sync::Arc::new(move |window: &str, branches: Vec<_>| {
+                            // The one watch per repo tells the measure workers too: no second
+                            // recursive watch (D2, R-252, C27).
+                            measure::branches_moved(&branches);
                             let _ = app.emit_to(
                                 window,
                                 branchwatch::CHANGED,

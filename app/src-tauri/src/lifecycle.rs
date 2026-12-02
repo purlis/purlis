@@ -216,6 +216,7 @@ pub fn to_the_background<R: Runtime>(app: &AppHandle<R>, kept_for: String) {
             let _ = window.hide();
         }
     }
+    crate::measure::windows_changed(app);
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     if let Some(lifetime) = app.try_state::<Lifetime>() {
@@ -413,6 +414,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+    crate::measure::windows_changed(app);
 }
 
 /// Asks the window to quit, or quits.

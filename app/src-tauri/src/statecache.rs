@@ -193,14 +193,18 @@ impl Shared {
         }
     }
 
-    fn moved(&mut self, path: &Path) {
+    /// Moves each folder a change at `path` may change, and answers which they are.
+    fn moved(&mut self, path: &Path) -> Vec<PathBuf> {
+        let mut moved = Vec::new();
         for (folder, entry) in &mut self.entries {
             if entry.moved_by(folder, path) {
                 entry.heard += 1;
                 entry.kept = None;
                 entry.once = None;
+                moved.push(folder.clone());
             }
         }
+        moved
     }
 
     /// The round an ask belongs to, when it began, and whether it is new: the one it names, or
@@ -869,6 +873,7 @@ fn hear(events: &Receiver<notify::Event>, shared: &(Mutex<Shared>, Condvar)) {
             event.kind,
             EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
         );
+        let mut moved = Vec::new();
         for path in &event.paths {
             let marker = path
                 .file_name()
@@ -879,13 +884,19 @@ fn hear(events: &Receiver<notify::Event>, shared: &(Mutex<Shared>, Condvar)) {
                     state.flushed.insert(path.clone());
                 }
             } else if !(own_time && (state.dirs.contains(path) || state.homes.contains(path))) {
-                state.moved(path);
+                moved.extend(state.moved(path));
                 if gone {
                     state.lose(path);
                 }
             }
         }
         shared.1.notify_all();
+        drop(state);
+        // The one watch there is tells the measure worker too: no second recursive watch (D2,
+        // R-252, C27).
+        if !moved.is_empty() {
+            crate::measure::watch_moved(&moved);
+        }
     }
 }
 
