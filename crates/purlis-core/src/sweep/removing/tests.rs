@@ -286,6 +286,7 @@ fn each_branch_outcome_is_recorded_and_a_restore_ends_a_pending_delete() {
         records: &records,
         limits: &limits,
         trigger: Trigger::Timer,
+        sizes: None,
     };
     settle_owned(
         &plane,
@@ -386,6 +387,7 @@ fn a_sweep_leaves_a_pending_delete_whose_mark_another_process_holds() {
         records: &records,
         limits: &limits,
         trigger: Trigger::Timer,
+        sizes: None,
     };
     let elsewhere = records.lock_mark(&mark).unwrap().expect("its lock");
     settle_owned(
@@ -451,4 +453,178 @@ fn a_sweep_leaves_a_pending_delete_whose_restore_record_cannot_be_read() {
         &mut |_| {},
     );
     assert_eq!(commit_of(&clone, "refs/heads/kept"), Some(first));
+}
+
+#[test]
+fn a_failed_step_twelve_keeps_the_branch_and_records_the_removal() {
+    // The folder is gone however step 12 goes: a registration it cannot clear (locked for
+    // another reason) keeps the branch, saying why, and the removal is recorded all the same.
+    let (_dir, plane, clone) = a_plane();
+    let theirs = plain(&plane, "theirs");
+    let first = commit_of(&clone, "refs/heads/theirs").unwrap();
+    let path = theirs.display().to_string();
+    assert!(testgit::run(&clone, &["worktree", "lock", "--reason", "mine", &path]).ok());
+    std::fs::remove_dir_all(&theirs).unwrap();
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let the_mark = marked("theirs", "theirs", &first);
+    let mark = marking(&records, 1, &the_mark);
+    let line = finish(
+        &plane,
+        &records,
+        &mark,
+        &the_mark,
+        &who,
+        at(),
+        &mut || false,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(line.branch, BranchFate::Kept);
+    let why: Vec<Option<String>> = records
+        .steps()
+        .into_iter()
+        .filter_map(|(_, step)| match step {
+            Step::Branch { why, .. } => Some(why),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(
+            why.as_slice(),
+            [Some(why)] if why.starts_with("git's record of its folder could not be cleared")
+        ),
+        "{why:?}"
+    );
+    assert_eq!(commit_of(&clone, "refs/heads/theirs"), Some(first));
+    assert!(registered(&plane, "theirs"), "its lock is not this mark's");
+    assert_eq!(records.lines().len(), 1);
+}
+
+#[test]
+fn a_mark_another_process_left_after_its_branch_line_is_finished() {
+    // Liveness is the mark's lock alone: a mark whose writer was another process, stopped after
+    // its `branch` line, is finished by the next run that takes its lock.
+    let (_dir, plane, clone) = a_plane();
+    let first = commit_of(&clone, "HEAD").unwrap();
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let mut the_mark = marked("gone", "", &first);
+    the_mark.fate = BranchFate::Kept;
+    the_mark.writer = Writer { pid: 1 };
+    let mark = marking(&records, 1, &the_mark);
+    records
+        .step(
+            &mark,
+            Step::Branch {
+                fate: BranchOutcome::Kept,
+                why: None,
+            },
+        )
+        .unwrap();
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let asked = Asked {
+        scope: Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        mode: Mode::Auto,
+        branches: BranchPolicy::DeleteReached,
+        open: &OpenChats::nobody,
+        asker: Asker {
+            who: &who,
+            live: Some(&[]),
+            brokered: false,
+            stands_in: None,
+        },
+        who: &who,
+        isolation: &isolation,
+        forge: Forges::none(),
+        records: &records,
+        limits: &limits,
+        trigger: Trigger::Timer,
+        sizes: None,
+    };
+    settle_owned(
+        &plane,
+        "alpha",
+        &asked,
+        at(),
+        &|| Box::new(|| false),
+        &mut |_| {},
+    );
+    assert_eq!(records.lines().len(), 1);
+    assert!(records.markers().is_empty());
+    // And once: a second run writes nothing more.
+    settle_owned(
+        &plane,
+        "alpha",
+        &asked,
+        at(),
+        &|| Box::new(|| false),
+        &mut |_| {},
+    );
+    assert_eq!(records.lines().len(), 1);
+    assert_eq!(
+        records
+            .steps()
+            .iter()
+            .filter(|(_, s)| matches!(s, Step::Removed { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_chat_s_removal_claims_its_folder_and_lets_it_go() {
+    // A chat's brokered removal claims the folder under the claims lock, as any write does, so
+    // no second chat writes there while it goes (#3901, #8024); the folder gone, the claim goes.
+    let (_dir, plane, _clone) = a_plane();
+    plain(&plane, "done");
+    let chat = Who::here(None, None, None).for_chat(Some("chat-4".to_owned()));
+    let records = Memory::new().unwrap();
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let live = [crate::piececlaim::Live {
+        id: "chat-4".to_owned(),
+        chat: Some(4),
+        back: true,
+        title: None,
+    }];
+    let asked = Asked {
+        scope: Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        mode: Mode::You {
+            judge: crate::sweep::Judge::Finished,
+        },
+        branches: BranchPolicy::DeleteReached,
+        open: &OpenChats::nobody,
+        asker: Asker {
+            who: &chat,
+            live: Some(&live),
+            brokered: true,
+            stands_in: None,
+        },
+        who: &chat,
+        isolation: &isolation,
+        forge: Forges::none(),
+        records: &records,
+        limits: &limits,
+        trigger: Trigger::You,
+        sizes: None,
+    };
+    let swept = crate::sweep::run(&plane, &asked, at(), &mut |_| {});
+    assert_eq!(swept.removed.len(), 1, "{swept:?}");
+    let events: Vec<String> = crate::pieces::events(&plane, "alpha")
+        .iter()
+        .filter(|e| e.get("piece").and_then(|v| v.as_str()) == Some("done"))
+        .filter_map(|e| e.get("event").and_then(|v| v.as_str()).map(str::to_owned))
+        .collect();
+    let at = |event: &str| events.iter().position(|e| e == event);
+    assert!(
+        at("claimed").is_some() && at("claimed") < at("removed"),
+        "{events:?}"
+    );
+    assert!(at("released") > at("claimed"), "{events:?}");
 }

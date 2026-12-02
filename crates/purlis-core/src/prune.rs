@@ -164,7 +164,9 @@ impl Marking {
 /// **Marks the terminal's removal of `folder`** before it acts (B-11): the records
 /// [`records_for`] picks, the mark's lock taken, and `marked` written with the folder's branch,
 /// tip and recorded base, as the person's own removal (`you`), its branch's fate `deleted`
-/// where the removal `deletes_branch`. `Ok(None)` where nothing is
+/// where the removal `deletes_branch`. The check and the mark are taken under the workspace's
+/// claims lock, as `who`, as the sweep's are (design §3.4's steps 3 and 4): a folder whose open
+/// marker stands is being removed already, and refused. `Ok(None)` where nothing is
 /// recorded (no data home, or a chat's with no app); `Err` with why where the mark cannot be
 /// held or written, and the removal is refused, its folder and branch in place.
 pub fn mark_removal(
@@ -172,6 +174,7 @@ pub fn mark_removal(
     folder: &crate::sweep::Folder,
     deletes_branch: bool,
     a_chat: bool,
+    who: &crate::pieces::Who,
     now: Timestamp,
 ) -> Result<Option<Marking>, String> {
     use crate::sweep::{BranchFate, LastCommit, Mark, Marked, RemovedWhy, Step, Trigger, Writer};
@@ -202,6 +205,16 @@ pub fn mark_removal(
         id: crate::sweep::mark_id_at(now).map_err(|why| why.to_string())?,
         folder: folder.clone(),
     };
+    // Under the claims lock: one small read and the mark, nothing else (R-113).
+    let claims = crate::piececlaim::locked_for(root, ws, who, now)?;
+    if records
+        .being_removed(folder)
+        .map_err(|why| why.to_string())?
+    {
+        return Err(format!(
+            "purlis is already removing {repo} · {piece}, so this removal was not started"
+        ));
+    }
     let held = records
         .lock_mark(&mark)
         .map_err(|why| why.to_string())?
@@ -236,6 +249,7 @@ pub fn mark_removal(
     records
         .step(&mark, Step::Marked(Box::new(marked.clone())))
         .map_err(|why| why.to_string())?;
+    drop(claims);
     Ok(Some(Marking {
         records,
         mark,

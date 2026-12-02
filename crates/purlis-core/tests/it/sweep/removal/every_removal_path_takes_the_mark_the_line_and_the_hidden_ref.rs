@@ -103,9 +103,11 @@ fn terminal() -> (Fixture, String, Left) {
     cut(&f, piece);
     let tip = commit(&f, &format!("refs/heads/{piece}")).expect("its branch");
     let now = at();
-    let marking = purlis_core::prune::mark_removal(&f.plane, &folder(&f, piece), true, false, now)
-        .unwrap()
-        .expect("recorded");
+    let who = purlis_core::pieces::Who::here(None, None, None);
+    let marking =
+        purlis_core::prune::mark_removal(&f.plane, &folder(&f, piece), true, false, &who, now)
+            .unwrap()
+            .expect("recorded");
     let code = marking.removing(|| {
         purlis_core::piececmd::remove(
             &f.plane,

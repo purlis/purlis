@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The claims lock is held over no process** (R-532, R-480): across a Remove of three
-//! folders and the roll-forward of a mark this process left at its `branch` line, the counting
+//! folders and the roll-forward of a mark left at its `branch` line, the counting
 //! seam sees one claims-lock window a mark, no process start and no host call inside any, and
 //! both outside them. The longest wait for the lock is printed as evidence, not gated.
 

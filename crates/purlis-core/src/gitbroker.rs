@@ -337,23 +337,8 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 piece: piece.clone(),
             };
             let held = git::isolation().unwrap_or_default();
-            // Marked before git runs, as the terminal's is (B-11, R-060): a state that will
-            // not take the mark refuses it; its end writes its Removed line.
-            let marking = match crate::prune::mark_removal(
-                root,
-                &crate::sweep::Folder {
-                    ws: ask.workspace.clone(),
-                    repo: repo.clone(),
-                    piece: piece.clone(),
-                },
-                *delete_branch,
-                false,
-                now,
-            ) {
-                Ok(marking) => marking,
-                Err(why) => return no(crate::prune::refused_for_records(&why)),
-            };
             let mut not_run = None;
+            let mut not_marked = None;
             let removed = crate::piececlaim::removing(
                 root,
                 &folder,
@@ -362,6 +347,28 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 now,
                 || {
                     let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {
+                        // Marked before git runs, as the terminal's is (B-11, R-060), inside the
+                        // checked folder so its reads are pinned too: a state that will not take
+                        // the mark, or a folder being removed already, refuses it. Its end
+                        // writes its Removed line.
+                        let marking = match crate::prune::mark_removal(
+                            root,
+                            &crate::sweep::Folder {
+                                ws: ask.workspace.clone(),
+                                repo: repo.clone(),
+                                piece: piece.clone(),
+                            },
+                            *delete_branch,
+                            false,
+                            &who(asker),
+                            now,
+                        ) {
+                            Ok(marking) => marking,
+                            Err(why) => {
+                                not_marked = Some(why);
+                                return 1;
+                            }
+                        };
                         let mut remove = || {
                             crate::piececmd::remove_for_a_chat(
                                 root,
@@ -380,11 +387,20 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                             )
                         };
                         // What git ignores there goes with the folder: refused, named (#3879),
-                        // with every other reason it is kept (#4500).
-                        match &marking {
+                        // with every other reason it is kept (#4500). A branch it deletes is
+                        // kept under the mark's hidden ref.
+                        let code = match &marking {
                             Some(marking) => marking.removing(remove),
                             None => remove(),
+                        };
+                        if let Some(marking) = marking
+                            && let Err(why) = marking.ended(root, code == 0, now)
+                        {
+                            tracing::warn!(
+                                "purlis: the end of a chat's removal was not recorded: {why}"
+                            );
                         }
+                        code
                     });
                     match ran {
                         Ok(code) => code,
@@ -399,18 +415,12 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                     }
                 },
             );
-            let code = match (removed, not_run) {
-                (_, Some(why)) | (Err(why), _) => Err(why),
-                (Ok(code), None) => Ok(code),
-            };
-            if let Some(marking) = marking
-                && let Err(why) = marking.ended(root, code == Ok(0), now)
-            {
-                tracing::warn!("purlis: the end of a chat's removal was not recorded: {why}");
+            if let Some(why) = not_marked {
+                return no(crate::prune::refused_for_records(&why));
             }
-            match code {
-                Err(why) => return no(why),
-                Ok(code) => code,
+            match (removed, not_run) {
+                (_, Some(why)) | (Err(why), _) => return no(why),
+                (Ok(code), None) => code,
             }
         }
         // Never forced: a folder that is not finished is kept, and why is said (ADR 0110). A

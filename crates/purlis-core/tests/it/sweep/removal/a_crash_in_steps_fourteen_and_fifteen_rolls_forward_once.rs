@@ -3,7 +3,7 @@
 
 //! **A crash in steps 14 and 15 rolls forward once** (R-117): the fake records fail at each
 //! write from the `branch` line on (the Removed line, `removed`, the marker), as a process that
-//! died there; the next run of the same process finishes the mark before it reads, and a third
+//! died there; the next run, taking the mark's lock, finishes the mark before it reads, and a third
 //! changes nothing. Each end holds one Removed line, one `removed` in the piece log and in the
 //! intent record, and no marker.
 

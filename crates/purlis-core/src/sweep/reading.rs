@@ -197,7 +197,7 @@ pub(crate) fn run_through(
     };
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
-        // Before it reads: this process's own marks that stopped after their folder went are
+        // Before it reads: the marks this run can take that stopped after their folder went are
         // finished, and a `pending` branch delete retried (R-117, R-583).
         if matches!(act, AfterReading::Remove) && asked.records.unrecorded().is_none() {
             super::removing::settle_owned(

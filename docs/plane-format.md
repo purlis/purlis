@@ -10149,10 +10149,12 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     its folder is set aside as `Unreadable` and nothing automatic touches it. A line of another
     `v` makes the version check answer that a newer purlis manages the project. A `branch`
     line's `fate` is `kept`, `deleted`, `gone` or `pending` (A2.2): `pending` where git's lock
-    on the branch was held through every retry, its delete owed. The next run of the process
-    that wrote the mark retries it while the mark has not expired, and appends the outcome it
-    reaches, or `kept` where a Restore of the mark began. The Removed line says `kept` for a
-    `pending` one.
+    on the branch was held through every retry, its delete owed. The next run that can take the
+    mark's lock retries it while the mark has not expired, and appends the outcome it reaches,
+    or `kept` where a Restore of the mark began. The Removed line says `kept` for a `pending`
+    one. A mark that stopped after its `branch` line is finished by the next run that can take
+    its lock; where a removal's registration could not be cleared, its `branch` line says
+    `kept`, with why.
   - `<mark>.restore.jsonl`, one per mark a Restore has begun on (design §3.7): JSON Lines, each
     `{"v":1,"mark":<id>,"step":<kind>, …}`. A2.2 reads it and writes none: a line whose `step`
     is `restoring` or `restored` ends the mark's `pending` delete as `kept`, a line of another

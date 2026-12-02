@@ -24,9 +24,14 @@
 //! - **Steps 12 to 15** ([`finish`], R-582, R-583, R-117): the registration cleared alone, the
 //!   branch by the one delete function ([`standing::drop_carried`]) with its outcome appended,
 //!   the Removed line, then `removed` in the piece log and the intent record, and the open
-//!   marker. Each reads what is there first, so a roll-forward repeats it safely. The next run
-//!   of this process rolls forward a mark it owns that stopped there, and retries a `pending`
-//!   branch delete unless a Restore began ([`settle_owned`]).
+//!   marker. Each reads what is there first, so a roll-forward repeats it safely; a
+//!   registration that cannot be cleared keeps the branch, saying why, and the removal is still
+//!   recorded. The next run that can take a mark's lock rolls forward one that stopped after its
+//!   `branch` line, and retries a `pending` branch delete unless a Restore began
+//!   ([`settle_owned`]). A brokered run's steps 12 to 15 run in the checked clone.
+//! - **A chat's removal claims its folder** after step 6, its holder judged and its claim
+//!   appended in one window of the claims lock, so no second chat writes there while it goes
+//!   (#3901, #8024); the folder gone, or the removal ended, the claim goes.
 //! - **A run that records nothing** ([`Records::unrecorded`], R-061, R-135) takes today's
 //!   path: no mark, every branch kept, and the terminal told it cannot be restored.
 //!
@@ -245,6 +250,7 @@ fn remove_one(
         piece: folder.piece.clone(),
     };
     let path = real_path(plane, folder);
+    let who = asked.asker.who;
     // Who is open, read again for this folder before its mark (R-070), with no lock held: the
     // claims lock never waits on a host.
     let before = super::who_is_open(asked);
@@ -303,6 +309,17 @@ fn remove_one(
         release(asked.records, &mark, now, Kept::from(kept.clone()).why());
         return Went::Kept(kept);
     }
+    // A chat's removal then claims the folder, as any write does, so no second chat writes
+    // there while it goes (#3901, #8024): its holder judged and its claim appended in one
+    // window of the claims lock, as steps 2 to 5 are, with no process and no host. The
+    // person's own takes nothing.
+    let took = match claim_for_a_chat(plane, asked, &at, now) {
+        Ok(took) => took,
+        Err(kept) => {
+            release(asked.records, &mark, now, Kept::from(kept.clone()).why());
+            return Went::Kept(kept);
+        }
+    };
 
     // Steps 7 to 11 are A3b's: git's registration lock, the manifests, the full judge and the
     // move to the trash. Until then the folder goes by today's guarded removal, in its checked
@@ -319,21 +336,24 @@ fn remove_one(
     if let Err(why) = gone {
         say(Say::Fail(format!("{named}: {why}").into()));
         release(asked.records, &mark, now, why.clone());
+        piececlaim::let_go(plane, &at, who, took, false, now);
         return Went::Failed(failure(StepKind::Moved, FailWhy::Git(why)));
     }
     say(Say::Done(format!("Removed {named}").into()));
 
     // Steps 12 to 15.
-    let went = match finish(
+    let finished = finish_checked(
         plane,
-        asked.records,
+        asked,
         &mark,
         &marked,
-        asked.who,
         now,
         &mut standing::patiently(),
         say,
-    ) {
+    );
+    // The folder is gone: a claim this chat held goes with it.
+    piececlaim::let_go(plane, &at, who, took, true, now);
+    let went = match finished {
         Ok(line) => {
             say_kept_branch(asked, one, &marked, say);
             Went::Removed(Box::new(line))
@@ -346,6 +366,28 @@ fn remove_one(
     // The mark is let go of only once its last line is written.
     drop(held);
     went
+}
+
+/// **A chat's claim on `at` for its removal** ([`piececlaim::take_for_removal`]), under the
+/// claims lock, where a chat asks; [`piececlaim::Took::Nothing`] for the person's own. Why it
+/// is kept where another live chat holds it, or the claim cannot be had or written.
+fn claim_for_a_chat(
+    plane: &Path,
+    asked: &Asked<'_>,
+    at: &Located,
+    now: jiff::Timestamp,
+) -> Result<piececlaim::Took, PruneKept> {
+    let judged = asked.asker.judged();
+    if asked.asker.who.chat.is_none() || !matches!(judged, piececlaim::Judged::ByAChat(_)) {
+        return Ok(piececlaim::Took::Nothing);
+    }
+    let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
+        .map_err(PruneKept::HeldOpen)?;
+    piececlaim::take_for_removal(plane, at, asked.asker.who, judged, now).map_err(|not| match not {
+        piececlaim::NotTaken::Held(why) | piececlaim::NotTaken::Unrecorded(why) => {
+            PruneKept::HeldOpen(why)
+        }
+    })
 }
 
 /// **Step 6** (R-114's step 6, R-070, C53): who is open, the claim holder, the task record and
@@ -430,6 +472,37 @@ fn take_away(plane: &Path, one: &Candidate) -> Result<(), String> {
     .map_err(|why| why.to_string())
 }
 
+/// [`finish`] with the run's `who`, its git inside the checked clone with the run's isolation
+/// where a chat's run is brokered, as a gone folder's branch delete is ([`gone_branches`]).
+fn finish_checked(
+    plane: &Path,
+    asked: &Asked<'_>,
+    mark: &Mark,
+    marked: &Marked,
+    now: jiff::Timestamp,
+    wait: &mut dyn FnMut() -> bool,
+    say: &mut dyn FnMut(Say),
+) -> Result<RemovedLine, (StepKind, String)> {
+    let mut run = || {
+        finish(
+            plane,
+            asked.records,
+            mark,
+            marked,
+            asked.who,
+            now,
+            wait,
+            say,
+        )
+    };
+    if asked.asker.brokered {
+        crate::gitbroker::in_a_checked_clone(plane, &marked.ws, &marked.repo, asked.isolation, run)
+            .map_err(|why| (StepKind::Branch, why))?
+    } else {
+        run()
+    }
+}
+
 /// **Steps 12 to 15** (R-582, R-583, R-117) of `mark`, whose folder is gone: each reads what is
 /// there first, so a roll-forward repeats it safely. `wait` paces step 13's retries of a held
 /// ref lock. The Removed line, or the step that failed and why.
@@ -448,14 +521,24 @@ pub(super) fn finish(
         .steps_of(mark.id)
         .map_err(|why| (StepKind::Branch, why.to_string()))?
         .unwrap_or_default();
-    // Step 12: its registration alone, unlocked first; already cleared is nothing to do.
-    worktree::clear_registration(plane, &marked.ws, &marked.repo, &marked.piece, mark.id)
-        .map_err(|why| (StepKind::Branch, why.to_string()))?;
+    // Step 12: its registration alone, unlocked first; already cleared is nothing to do. Where
+    // it cannot be cleared the folder is gone all the same: its branch is kept, saying why, and
+    // the removal is recorded, so it is never lost (git's record is left for a prune).
+    let cleared =
+        worktree::clear_registration(plane, &marked.ws, &marked.repo, &marked.piece, mark.id);
     // Step 13: the branch, by the one delete function, unless its outcome is written.
     let outcome = match last_branch(&steps) {
         Some(outcome) => outcome,
         None => {
-            let (outcome, why) = branch_outcome(plane, marked, mark, wait, say);
+            let (outcome, why) = match &cleared {
+                Err(why) => (
+                    BranchOutcome::Kept,
+                    Some(format!(
+                        "git's record of its folder could not be cleared: {why}"
+                    )),
+                ),
+                Ok(_) => branch_outcome(plane, marked, mark, wait, say),
+            };
             records
                 .step(mark, Step::Branch { fate: outcome, why })
                 .map_err(|why| (StepKind::Branch, why.to_string()))?;
@@ -616,11 +699,12 @@ fn say_kept_branch(asked: &Asked<'_>, one: &Candidate, marked: &Marked, say: &mu
     }
 }
 
-/// **This process's marks of `ws` that stopped after their folder went** (R-117, R-583): each
-/// open mark this process wrote, not yet expired, whose lock it can take, is read again under
-/// that lock; one that wrote its `branch` line is rolled forward through steps 14 and 15, and a
-/// `pending` delete is retried, unless a Restore of it began, which ends it `kept`. `patience`
-/// paces each retry of a held ref lock. Nothing is done where anything cannot be read.
+/// **The marks of `ws` that stopped after their folder went** (R-117, R-583): each open mark,
+/// not yet expired, whose lock this run can take (the lock alone says no process acts on it;
+/// `writer.pid` is for `purlis doctor`), is read again under that lock; one that wrote its
+/// `branch` line is rolled forward through steps 14 and 15, and a `pending` delete is retried,
+/// unless a Restore of it began, which ends it `kept`. `patience` paces each retry of a held
+/// ref lock. Nothing is done where anything cannot be read.
 pub(super) fn settle_owned(
     plane: &Path,
     ws: &str,
@@ -650,25 +734,26 @@ pub(super) fn settle_owned(
         let Some(Step::Marked(marked)) = steps.first() else {
             continue;
         };
-        // Only marks this process owns.
-        if marked.writer.pid != std::process::id() {
-            continue;
-        }
         let Some(outcome) = last_branch(&steps) else {
             continue;
         };
+        // One whose `removed` is written is not finished again, so a newer removal of a
+        // folder of the same name is never touched; only its own marker is let go of, where
+        // it stands.
         let ended = steps.iter().any(|step| step.kind() == StepKind::Removed);
-        let marker = records.being_removed(&mark.folder).unwrap_or(true);
-        if !ended || marker {
+        let settled = if ended {
+            records.settle_marker(&mark).map_err(|why| why.to_string())
+        } else {
             let mut wait = patience();
-            if let Err((_, why)) = finish(
-                plane, records, &mark, marked, asked.who, now, &mut *wait, say,
-            ) {
-                say(Say::Fail(
-                    format!("{}: {why}", plain(&mark.folder).named()).into(),
-                ));
-                continue;
-            }
+            finish_checked(plane, asked, &mark, marked, now, &mut *wait, say)
+                .map(|_| ())
+                .map_err(|(_, why)| why)
+        };
+        if let Err(why) = settled {
+            say(Say::Fail(
+                format!("{}: {why}", plain(&mark.folder).named()).into(),
+            ));
+            continue;
         }
         if outcome == BranchOutcome::Pending {
             let mut wait = patience();

@@ -425,6 +425,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     },
                     delete_branch,
                     false,
+                    &who,
                     now,
                 ) {
                     Ok(marking) => marking,
