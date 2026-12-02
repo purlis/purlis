@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796201616071,
+  "lastUpdate": 1796203600953,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65646,6 +65646,48 @@ window.BENCHMARK_DATA = {
             "value": 101.59102949999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.194, 101.546, 101.591, 101.631, 103.155 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0f6aff8df32529fdaffd048152ce9548ce90dcc9",
+          "message": "Main fix: a relayed view's end before its last byte (#8594)\n\n* Main fix: a relayed view's end before its last byte (#8488)\n\n#8523's race test asserted the window reads a view's last byte before its\nend, and failed in #8547's merge group. The link keeps no order across its\nstreams: yamux 0.14 gives each stream a queue of its own, drained through a\nSelectAll, and a stream's shutdown returns once its close is queued. A probe\n(a pause after the relay's shutdown) took the red rate under load from 7/24\nto 0/24: the relay hands the end on in order, and the link reorders it.\n\nLooping also found a real loss, about one attach in ten thousand: the relay\nread the attach's answer and the view's end before the view's stream, told\nthe end, and the stream that came after it parked for a view nobody would\nanswer, so the window never got it. An answered view's end now also waits\nfor its stream to come (a host opens it before it answers), for PARKED_FOR\nat most, and for none once the link accepts no more streams.\n\nThe test now asserts what holds: each attach gets the whole last screen and\nits end, in either order. relay::tests pins the new wait. D-8488-5 records\nboth.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SK626DADF08NX82XKEZ60H\nPurlis-Persona: steward\n\n* A link that ended holds no view's end for a stream that never comes (#8488)\n\nFrom the review of #8594: join_views returned when the link's ends closed\nwithout saying no more streams come, so an answered view whose stream\nnever came held its end for PARKED_FOR while its acceptor had not yet\nfailed, and a carry-over meanwhile told it Closed instead of how it ended.\nIt now calls streams_ended() first; a join_views test with the acceptor\nstill open was seen red without it.\n\nAlso: is_of wakes the waiting ends when it lowers the unread count, as\nSettling's drop does, since an end of another view may wait on that alone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SK626DADF08NX82XKEZ60H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T08:18:59Z",
+          "tree_id": "2e5bac9e385a21101f98580ff43ea2f2a3f13209",
+          "url": "https://github.com/purlis/purlis/commit/0f6aff8df32529fdaffd048152ce9548ce90dcc9"
+        },
+        "date": 1796203588089,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5669569999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.565, 0.567, 0.581, 0.589 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2409405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.172, 16.235, 16.241, 16.345, 16.426 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8063915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.396, 100.824, 101.806, 101.820, 104.280 ms"
           }
         ]
       }
