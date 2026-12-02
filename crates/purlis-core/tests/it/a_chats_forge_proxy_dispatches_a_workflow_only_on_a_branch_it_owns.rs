@@ -127,6 +127,34 @@ fn a_workflow_the_project_does_not_list_is_refused_as_not_listed() {
     );
 }
 
+/// Round 3 (#8381): the list is read at each dispatch, never frozen when the chat starts.
+#[test]
+fn a_workflow_the_project_drops_after_the_chat_started_is_refused_on_the_next_dispatch() {
+    purlis_core::unsteered!();
+    let listed = Arc::new(Mutex::new(vec!["stories.yml".to_owned()]));
+    let source = Arc::clone(&listed);
+    let s = Scene::with_dispatchable_workflows(
+        ObjectsWithHeads::default().branch_at("acme/app", "fix", AT),
+        &[("fix", AT)],
+        &[("github.com", ID)],
+        &[],
+        move |proxy| {
+            proxy.with_dispatchable_workflows(Arc::new(move |host, path| {
+                if (host, path) == ("github.com", "acme/app") {
+                    source.lock().unwrap().clone()
+                } else {
+                    Vec::new()
+                }
+            }))
+        },
+    );
+    let first = on(&s, "fix");
+    assert!(matches!(first, Outcome::Forward(_)), "{first:?}");
+    listed.lock().unwrap().clear();
+    let next = on(&s, "fix");
+    assert!(refused_as(&next, DispatchRef::NotListed), "{next:?}");
+}
+
 #[test]
 fn a_project_that_lists_no_workflow_dispatches_none() {
     purlis_core::unsteered!();

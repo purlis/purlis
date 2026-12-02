@@ -208,7 +208,7 @@ impl Scene {
     }
 
     /// As [`Scene::with_github_ids`], with `workflows` (file names) the ones a chat may dispatch
-    /// in chat-a's `Acme/App` (#8381).
+    /// in chat-a's `Acme/App` (#8381). `tune` may give the proxy a list of its own in their place.
     pub fn with_dispatchable_workflows(
         objects: impl ObjectRepo + 'static,
         own: &[(&str, &str)],
@@ -240,6 +240,14 @@ impl Scene {
             }),
             Box::new(objects),
         );
+        let listed: Vec<String> = workflows.iter().map(|w| (*w).to_owned()).collect();
+        let proxy = proxy.with_dispatchable_workflows(Arc::new(move |host, path| {
+            if host == "github.com" && path == "acme/app" {
+                listed.clone()
+            } else {
+                Vec::new()
+            }
+        }));
         let proxy = tune(proxy);
         let a = ChatId::new("chat-a");
         let b = ChatId::new("chat-b");
@@ -254,8 +262,7 @@ impl Scene {
             .unwrap()
             .with_node_id("R_acme_app")
             .with_own_branches(own)
-            .with_protected_branches(&["release"])
-            .with_dispatchable_workflows(workflows);
+            .with_protected_branches(&["release"]);
         let mut a_repos = vec![
             with_id(app, "github.com"),
             AllowedRepo::new(Kind::GitLab, "gitlab.com", 443, "group/proj", "main")

@@ -148,7 +148,7 @@ pub enum DispatchRef {
     /// without asking the forge which file it is.
     ById,
     /// The workflow is not on the project's list of workflows a chat may start in this repo
-    /// (`[forge.dispatchable_workflows]`, as this person accepted it).
+    /// (`[workflow_dispatch]`, as this person accepted it).
     NotListed,
 }
 
@@ -205,7 +205,7 @@ impl DispatchRef {
                 "a chat dispatches a workflow only on a branch this chat owns: one it pushed, at the tip it pushed (push first; if the branch moved since, push again), or one the person pushed for it, held in this chat's own branch folder at that very commit. Another chat's branch, or nobody's, is the person's to run"
             }
             Self::ById => {
-                "a chat names the workflow it dispatches by its file name, never its numeric id: `gh workflow run ci.yml --ref BRANCH`, or `gh api -X POST repos/OWNER/REPO/actions/workflows/ci.yml/dispatches -f ref=BRANCH`"
+                "a chat names the workflow it dispatches by its file name, never its numeric id: `gh workflow run stories.yml --ref BRANCH`, or `gh api -X POST repos/OWNER/REPO/actions/workflows/stories.yml/dispatches -f ref=BRANCH`"
             }
             Self::NotListed => {
                 "this workflow is not on the project's list of workflows a chat may start; the person adds it in settings"
@@ -395,6 +395,9 @@ pub(super) enum HeadWrite {
 /// update-branch and a rebase are asked ([`ChatPolicy::owns_head`]).
 pub(super) type OwnsHead<'a> = &'a dyn Fn(&AllowedRepo, &PullHead, HeadWrite) -> bool;
 
+/// Whether a chat may dispatch the workflow file named in a repo, asked at the dispatch (#8381).
+pub(super) type Dispatches<'a> = &'a dyn Fn(&AllowedRepo, &str) -> bool;
+
 /// The resolver that knows nothing, so every mutation on an object is refused.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoObjects;
@@ -543,6 +546,8 @@ pub struct ChatPolicy {
     /// Where a pull request's head is asked whether this chat holds it in a branch folder of its
     /// own (#8356), when the record names no tip of the chat's on it.
     held: Option<HeldHeads>,
+    /// Where the workflows a chat may dispatch in a repo are read, at each dispatch (#8381).
+    dispatchable: Option<DispatchableWorkflows>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -563,6 +568,12 @@ pub type RecordedBranches = Arc<dyn Fn(&str, u64) -> Vec<String> + Send + Sync>;
 /// chat as the branch's owner: a branch the person pushed from their own terminal for the chat.
 /// `None`, or no, refuses as before.
 pub type HeldHeads = Arc<dyn Fn(&str, u64, &str, &str) -> bool + Send + Sync>;
+
+/// **The workflows a chat may dispatch in a repo** (#8381), `(host, lower-case repo path)`, by
+/// file name (`stories.yml`): asked at **every** dispatch and never kept, so a workflow the
+/// project drops from its list is refused on the very next one. An empty list, or no source at
+/// all, dispatches nothing.
+pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -607,6 +618,7 @@ impl ChatPolicy {
             recorded: None,
             advertised: Mutex::new(HashMap::new()),
             held: None,
+            dispatchable: None,
         }
     }
 
@@ -615,6 +627,14 @@ impl ChatPolicy {
     #[must_use]
     pub fn with_held_heads(mut self, held: HeldHeads) -> Self {
         self.held = Some(held);
+        self
+    }
+
+    /// Read the workflows a chat may dispatch from `dispatchable` at each dispatch (#8381).
+    /// Without it, no workflow is dispatched.
+    #[must_use]
+    pub fn with_dispatchable_workflows(mut self, dispatchable: DispatchableWorkflows) -> Self {
+        self.dispatchable = Some(dispatchable);
         self
     }
 
@@ -1197,6 +1217,7 @@ impl ChatPolicy {
                 repo,
                 objects,
                 &|r, h, w| self.owns_head(r, h, w),
+                &|r, file| self.dispatches(r, file),
                 merging,
             )?;
             let mut parsed = parsed;
@@ -1465,6 +1486,17 @@ impl ChatPolicy {
     /// request's base says, and the head moving since the chat pushed is refused as the push is.
     /// **A head the chat holds by the person's Allow is not written to here**: a rebase replaces
     /// its history, and only a push's own objects show a fast-forward (#7841).
+    /// Whether `file`, a workflow's file name as a dispatch's path names it, is one a chat may
+    /// dispatch in `repo` now: listed, compared exactly (GitHub's file names are case-sensitive),
+    /// as [`DispatchableWorkflows`] answers at this very dispatch (#8381).
+    fn dispatches(&self, repo: &AllowedRepo, file: &str) -> bool {
+        self.dispatchable.as_ref().is_some_and(|listed| {
+            listed(&repo.host, &repo.path.to_ascii_lowercase())
+                .iter()
+                .any(|f| f == file)
+        })
+    }
+
     fn owns_head(&self, repo: &AllowedRepo, head: &PullHead, write: HeadWrite) -> bool {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;

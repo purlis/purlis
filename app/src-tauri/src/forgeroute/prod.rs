@@ -148,9 +148,6 @@ impl Recorded for ConfirmedRecorded {
         // never fewer than the person accepted), read once for the start and only when a repo
         // gets this far.
         let committed = std::cell::OnceCell::new();
-        // The workflows a chat may dispatch (`[workflow_dispatch]`, #8381), read as `[policy]`
-        // is: from `HEAD`, and never more than the person accepted.
-        let dispatchable = std::cell::OnceCell::new();
         let mut out: Vec<AllowedRepo> = Vec::new();
         for ((repo, clone, _), read) in served.iter().zip(reads) {
             let read = match read {
@@ -201,13 +198,9 @@ impl Recorded for ConfirmedRecorded {
             let committed: &Vec<String> = committed
                 .get_or_init(|| purlis_core::askrisk::committed_protected_branches(project));
             let committed: Vec<&str> = committed.iter().map(String::as_str).collect();
-            let dispatchable: &Vec<String> = dispatchable
-                .get_or_init(|| purlis_core::enforcement::dispatchable_workflows_in_force(project));
-            let workflows = purlis_core::enforcement::dispatchable_for(dispatchable, &repo.path);
             let mut allowed = allowed
                 .with_forge_id(repo.forge_id())
-                .with_protected_branches(&committed)
-                .with_dispatchable_workflows(&workflows);
+                .with_protected_branches(&committed);
             if let Some(node) = &read.node_id {
                 allowed = allowed.with_node_id(node);
             }

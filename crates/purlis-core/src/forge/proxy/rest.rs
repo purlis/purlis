@@ -13,7 +13,7 @@
 
 use super::commands::{self, Body};
 use super::policy::{
-    Class, DispatchRef, HeadWrite, ObjectRepo, OwnsHead, PullHead, PullRef, Refusal,
+    Class, DispatchRef, Dispatches, HeadWrite, ObjectRepo, OwnsHead, PullHead, PullRef, Refusal,
 };
 use super::repo::{AllowedRepo, Kind};
 use super::request::{Target, is_read};
@@ -1114,18 +1114,23 @@ fn dispatch_branch(named: &str) -> Result<&str, DispatchRef> {
 }
 
 /// **The workflow a dispatch's path names, if a chat may start it here** (#8381; the person's
-/// ruling of 2026-12-01): by its file name alone, one the project lists for this repo
-/// ([`AllowedRepo::dispatches`]). A numeric id is refused, since purlis cannot tell which file
-/// it names without asking the forge; a segment with a `/`, a `%`, a `\` or a `..` is malformed
-/// (the path parser has refused most already: this holds without it).
-fn check_workflow(repo: &AllowedRepo, workflow: &str) -> Result<(), Refusal> {
+/// ruling of 2026-12-01): by its file name alone, one the project lists for this repo now
+/// ([`super::policy::DispatchableWorkflows`], asked at this very dispatch). A numeric id is
+/// refused, since purlis cannot tell which file it names without asking the forge; a segment with
+/// a `/`, a `%`, a `\` or a `..` is malformed (the path parser has refused most already: this
+/// holds without it).
+fn check_workflow(
+    repo: &AllowedRepo,
+    workflow: &str,
+    listed: Dispatches<'_>,
+) -> Result<(), Refusal> {
     if workflow.is_empty() || workflow.contains(['/', '\\', '%']) || workflow.contains("..") {
         return Err(Refusal::MalformedRequest);
     }
     if workflow.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Refusal::WorkflowDispatch(DispatchRef::ById));
     }
-    if !repo.dispatches(workflow) {
+    if !listed(repo, workflow) {
         return Err(Refusal::WorkflowDispatch(DispatchRef::NotListed));
     }
     Ok(())
@@ -1146,9 +1151,10 @@ fn check_dispatch(
     repo: &AllowedRepo,
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
+    listed: Dispatches<'_>,
 ) -> Result<(), Refusal> {
     let why = |reason| Err(Refusal::WorkflowDispatch(reason));
-    check_workflow(repo, workflow)?;
+    check_workflow(repo, workflow, listed)?;
     if body.is_some_and(|b| !b.form.is_empty()) {
         return Err(Refusal::MalformedRequest);
     }
@@ -1244,6 +1250,7 @@ pub(crate) fn decide(
     repo: &AllowedRepo,
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
+    listed: Dispatches<'_>,
     merging: bool,
 ) -> Result<Class, Refusal> {
     if let Some(refusal) = named_refusal(kind, method, rel, target, merging) {
@@ -1258,7 +1265,7 @@ pub(crate) fn decide(
     }
     if is_workflow_dispatch(kind, method, rel) {
         check_body(kind, method, rel, target, body, repo, merging)?;
-        check_dispatch(kind, &rel[2], body, repo, objects, owns)?;
+        check_dispatch(kind, &rel[2], body, repo, objects, owns, listed)?;
         return Ok(Class::WorkflowDispatch);
     }
     if kind == Kind::GitLab

@@ -68,7 +68,7 @@ pub const LINEAGE_KEY: &str = "lineage";
 
 /// **The table of the committed settings file that lists the workflows a chat may dispatch**
 /// (#8381): each key a GitHub repo's `owner/name`, each value the workflow file names
-/// (`ci.yml`) a chat may start on a branch it owns there.
+/// (`stories.yml`) a chat may start on a branch it owns there.
 pub const DISPATCH_TABLE: &str = "workflow_dispatch";
 
 /// The variable a chat's hooks read what their chat started with from ([`Resolved::spelled`]).

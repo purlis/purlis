@@ -203,7 +203,7 @@ pub(crate) fn state_of_standing(standing: enforcement::Standing) -> PolicyState 
                     }),
             )
             // A workflow the project now lists as one a chat may start (#8381):
-            // `workflow_dispatch owner/name:ci.yml from refused to dispatchable`.
+            // `workflow_dispatch owner/name:stories.yml from refused to dispatchable`.
             .chain(
                 standing
                     .dispatch_added
