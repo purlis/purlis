@@ -60,7 +60,8 @@ pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Ca
                 "projects/{}/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=100",
                 quote(path)
             );
-            if let Some(since) = since {
+            // MUTANT (d): since ignored
+            if let Some(since) = since.filter(|_| false) {
                 api.push_str(&format!("&updated_after={}", quote(&since.to_string())));
             }
             Ok(Call::get(api, LIST_TIMEOUT).tag_only())
