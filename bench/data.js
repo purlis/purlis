@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796250674409,
+  "lastUpdate": 1796251945334,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66360,6 +66360,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3115085,
             "unit": "ms",
             "extra": "median of 5 runs: 100.650, 101.151, 101.312, 102.598, 103.020 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "57d107d8ea33309a72f364ae89aa62d1f2e8ec18",
+          "message": "A tool that isn't armed names the condition that fails, and a vault's Allow no longer says its tools run (#8669) (#8707)\n\n* A persona's tool not armed names the condition that fails, and its fix (#8669)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGHA34FJ2W6EX03M7AN4SH\nPurlis-Persona: steward\n\n* A vault's Allow says which of its persona's tools still wait on their own Allow (#8669)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGHA34FJ2W6EX03M7AN4SH\nPurlis-Persona: steward\n\n* A tool not armed names the folders searched without a command-like phrase; its Allow is held as read by a chat; pin-project-lite 0.2.19\n\n- persona.rs: \"purlis searched\" read as a purlis command by the CLI's command-name check; now \"the folders searched were …\", test updated.\n- windowControls.test.ts: the new not-armed refusal names Allow, read by a chat's secret exec (CHAT), as brokered.rs's Allow.\n- Cargo.lock, operator/Cargo.lock: pin-project-lite 0.2.17 -> 0.2.19 (advisories, as #8698).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8W4K99D2CKWREJ6HGJJJSHQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T21:00:51Z",
+          "tree_id": "596e7e4210976134d1c4228da6d4639c6ce97031",
+          "url": "https://github.com/purlis/purlis/commit/57d107d8ea33309a72f364ae89aa62d1f2e8ec18"
+        },
+        "date": 1796251938091,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33135899999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.327, 0.330, 0.331, 0.335, 0.337 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.0720355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.026, 16.071, 16.072, 16.706, 16.846 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.12909300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.488, 100.671, 101.129, 101.494, 101.651 ms"
           }
         ]
       }
