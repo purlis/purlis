@@ -1,8 +1,12 @@
 ### Security
 
-- The merge guard now treats a command as a merge when the shell would split its words where
-  the guard can't see them. This covers a word joined through `$IFS` (`gh${IFS}pr${IFS}merge`)
-  and a program filled in from a value the same line sets, such as `x="$(echo …)"; $x`, a
-  variable split at an `IFS` the line sets, or an array or positional parameter run as the
-  program. A program filled in from the environment (`$EDITOR notes.md`) is read as before
-  (#7750, #7751).
+- The merge guard now reads a command the way the shell will split its words. A value the same
+  line sets to a literal is read as those words, so `x='gh pr merge 5'; $x` is a merge and
+  `CMD="cargo test"; $CMD` is not. A value it can't read (a substitution, `read`, a decoded
+  `$'…'`, a name the shell sets itself, such as `PWD` after a `cd`) is treated as a merge where
+  the shell splits it into a program or a wrapper's words. It also reads a word inside another
+  expansion (`${nosuch:-$x}`), zsh's splitting forms (`$=x`), a blank carved out of any value
+  (`gh${IFS}pr`, `gh${PS4#?}pr`), and an unquoted heredoc handed to a shell (#7750, #7751).
+- A shell whose script comes from stdin, a process substitution or a file the same line writes
+  is now treated as a possible merge unless the guard can read that script: `echo 'ls' | bash`
+  and a quoted heredoc are read, while `curl … | bash` or `base64 -d | bash` is held (#8595).
