@@ -75,6 +75,15 @@ fn signing_isolation(held: &Held) -> purlis_core::worktree::git::Isolated {
     }
 }
 
+/// **Who is open, as a brokered prune reads it** (A2.4): as the project's sweeper reads it, on
+/// the app's clock; not known while the project has no sweeper.
+pub(crate) fn a_prune_s_reader(held: &Held) -> purlis_core::gitbroker::Open {
+    held.who_is_open().map_or(
+        purlis_core::gitbroker::Open::NotKnown,
+        purlis_core::gitbroker::Open::Reading,
+    )
+}
+
 /// The app's own record of chat `chat`, or the answer where it has none open.
 pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
     let Some(open) = held
@@ -96,12 +105,8 @@ pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         // Started without the sandbox by the record of how its run started (#2692): a run with
         // no record is held as sandboxed here, where a chat with no sandbox is let reach more.
         unsandboxed: held.chats().started_unsandboxed(chat),
-        // Who is open, as the project's sweeper reads it on the app's clock: read only when a
-        // prune asks, again at each of its checks (A2.4).
-        open: held.who_is_open().map_or(
-            purlis_core::gitbroker::Open::NotKnown,
-            purlis_core::gitbroker::Open::Reading,
-        ),
+        // Who is open, read only when a prune asks, again at each of its checks (A2.4).
+        open: a_prune_s_reader(held),
         // The project's git is held whole only where this window compiled the chat's sandbox
         // and the chat runs in it.
         roots_git_held: held.chats().runs_sandboxed(chat)
