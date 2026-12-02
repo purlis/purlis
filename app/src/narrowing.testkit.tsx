@@ -33,7 +33,6 @@ import { DEFAULT_ARRANGEMENT, openView, showing, type Arrangement } from "./regi
 import type { ViewId } from "./regions";
 import type { WorkspaceState } from "./workspaceState";
 import { Button } from "./ui/button/Button";
-import { Panel, PanelTitle } from "./ui/panel/Panel";
 import { aFolder, aModel, aRepo, aWorkspace, FINISHED, UNFINISHED } from "./ReposView.fixtures";
 
 export const STAGE_PLANE = "/Users/dev/charter" as unknown as PlaneId;
@@ -240,7 +239,8 @@ export type StageProps = {
 };
 
 /**
- * **The stage**: a window of one sidebar and one Panel. Relaunch draws it again from nothing, so
+ * **The stage**: a window of one sidebar and one Panel, each a plain landmark, as the window's
+ * own regions are drawn on the window's ground and not on a panel (`theme/grounds.test.ts`). Relaunch draws it again from nothing, so
  * each workspace comes back from what the record kept.
  */
 export function NarrowingStage(props: StageProps) {
@@ -318,11 +318,9 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
   return (
     <div style={{ display: "flex", gap: "0.5rem", blockSize: "26rem" }}>
       {open !== undefined && (
-        <Panel variant="side" role="region" aria-label="Sidebar">
+        <section aria-label="Sidebar">
           <div style={{ inlineSize: "300px", blockSize: "100%", overflow: "auto" }}>
-            <PanelTitle className="side-title">
-              {open === "explorer" ? "Explorer" : "Search"}
-            </PanelTitle>
+            <h2 className="side-title">{open === "explorer" ? "Explorer" : "Search"}</h2>
             {open === "explorer" ? (
               explorer("explorer")
             ) : (
@@ -331,15 +329,15 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
               </p>
             )}
           </div>
-        </Panel>
+        </section>
       )}
-      <Panel variant="side" role="region" aria-label="Panel">
+      <section aria-label="Panel">
         <div style={{ inlineSize: "260px", blockSize: "100%", overflow: "auto" }}>
-          <PanelTitle className="side-title">{front}</PanelTitle>
+          <h2 className="side-title">{front}</h2>
           {explorer("repos")}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
             <Button size="sm" onPress={() => show("search")}>
-              Open Search
+              Show the search view
             </Button>
             <Button
               size="sm"
@@ -362,7 +360,7 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
               ))}
           </div>
         </div>
-      </Panel>
+      </section>
     </div>
   );
 }

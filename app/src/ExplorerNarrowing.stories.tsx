@@ -133,7 +133,9 @@ export const NarrowedWithTheSidebarElsewhere: Story = {
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Focus" }));
     await files_list_only(canvasElement, "site", null);
 
-    await userEvent.click(panel(canvasElement).getByRole("button", { name: "Open Search" }));
+    await userEvent.click(
+      panel(canvasElement).getByRole("button", { name: "Show the search view" }),
+    );
     await waitFor(() =>
       expect(
         within(sidebar(canvasElement) as HTMLElement).getByTestId("search-view"),

@@ -98,8 +98,11 @@ export function commitsSaid(n: number): string {
 function apartSaid(read: AheadBehindRead | undefined): string {
   if (read === undefined) return "Counting…";
   if (read.trouble !== undefined) return read.trouble;
+  // `!apart`, not `=== undefined`: the core always answers one, and the check is for a test's
+  // mocked core that answers every command it was not told about with `null`, which a picked
+  // branch's head now reaches (N1: a pick is the cockpit's narrowing).
   const apart = read.apart;
-  if (apart === undefined || apart.base === null) return "No base recorded";
+  if (!apart || apart.base === null) return "No base recorded";
   return `${commitsSaid(apart.ahead)} ahead, ${commitsSaid(apart.behind)} behind ${apart.base}`;
 }
 
