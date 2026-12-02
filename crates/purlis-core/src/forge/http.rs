@@ -279,7 +279,7 @@ impl Http {
     fn sent_asking(&self, call: &Call, ask: bool) -> Result<Sent, String> {
         let (method, url, body) = self.request_of(call)?;
         let conditional = method == http::Method::GET;
-        let stored = match (&self.etags, conditional /* MUTANT (a): && ask dropped */ || ask && false) {
+        let stored = match (&self.etags, conditional && ask) {
             (Some(store), true) => store.get(&stored_key(call)),
             _ => None,
         };
@@ -400,8 +400,7 @@ impl Http {
             && let (Some(store), Some(etag)) = (&self.etags, reply.header("etag"))
             // An answer wanted whole but too large to keep is not kept at all: a tag alone would
             // cost every later read a `304` and the same request again.
-            // MUTANT (b): the MOST_KEPT clause dropped
-            && (!call.conditional.keep_body || reply.out.len() <= MOST_KEPT || true)
+            && (!call.conditional.keep_body || reply.out.len() <= MOST_KEPT)
         {
             let whole = call.conditional.keep_body;
             store.put(
