@@ -574,7 +574,17 @@ pub fn take_telling(
             who,
             now,
         )
-        .map(|_| ())
+        .map(|_| {
+            // A claim taken: whoever holds the project reads the folder again (R-301, D28.15).
+            crate::foldermoved::moved(
+                plane,
+                &crate::sweep::Folder {
+                    ws: at.workspace.clone(),
+                    repo: at.repo.clone(),
+                    piece: at.piece.clone(),
+                },
+            );
+        })
         .ok_or_else(|| refused("purlis could not record that this chat works there".to_owned())),
     }
 }
