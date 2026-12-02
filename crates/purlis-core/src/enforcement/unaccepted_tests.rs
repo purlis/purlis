@@ -322,6 +322,7 @@ fn a_hook_takes_the_cause_from_the_apps_answer_and_an_older_answer_keeps_todays_
     let Answer::Policy {
         spelled,
         unaccepted,
+        ..
     } = older
     else {
         panic!("a policy answer");
@@ -332,6 +333,7 @@ fn a_hook_takes_the_cause_from_the_apps_answer_and_an_older_answer_keeps_todays_
     let answer = Answer::Policy {
         spelled: Resolved::all(Mode::Log).spelled(),
         unaccepted: vec!["guards.credential".to_owned(), "nonsense".to_owned()],
+        pressed: false,
     };
     let wire = serde_json::to_value(&answer).expect("written");
     let read: Answer = serde_json::from_value(wire).expect("read back");
@@ -339,6 +341,7 @@ fn a_hook_takes_the_cause_from_the_apps_answer_and_an_older_answer_keeps_todays_
     let Answer::Policy {
         spelled,
         unaccepted,
+        ..
     } = read
     else {
         panic!("a policy answer");
@@ -358,6 +361,7 @@ fn a_hook_takes_the_cause_from_the_apps_answer_and_an_older_answer_keeps_todays_
     let none = serde_json::to_value(&Answer::Policy {
         spelled: strict.spelled(),
         unaccepted: Vec::new(),
+        pressed: false,
     })
     .expect("written");
     assert!(!none.to_string().contains("unaccepted"), "{none}");
