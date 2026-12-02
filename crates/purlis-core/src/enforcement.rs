@@ -27,10 +27,18 @@
 //! - The setting is read from the **plane root's committed file** alone. The local file can only
 //!   tighten it ([`Settings::read`]).
 //! - It is **resolved once, at a chat's start** ([`at_start`]), and handed to the chat's hooks in
-//!   [`ENV`], which the app sets after anything a profile set. The app's forge route is held to the
-//!   same rule for `guards.merge` ([`crate::forge::mergestance`]): it reads the policy live, for
-//!   the chat (never looser than its dispatch chain) and never looser than the chat started, so a
-//!   tightening reaches an open chat at once and a loosening press with its next start.
+//!   [`ENV`], which the app sets after anything a profile set. It floors what the chat runs, and
+//!   so does its dispatch chain's policy ([`crate::reopen::chain_floor`]). The app's forge route
+//!   is held to the same rule for `guards.merge` ([`crate::forge::mergestance`]): it reads the
+//!   policy live, for the chat, and never looser than the chat started. So a tightening reaches an
+//!   open chat at once.
+//! - **Only the person's press lifts those floors for a running chat** (ADR 0125 as amended
+//!   2026-11-26, #7729): once they press Accept, each chat of the project running then follows
+//!   the accepted policy from its next step, its hook, its chain and its route alike. The app
+//!   says so in its answer ([`Resolved::pressed`], from its record in memory, [`Presses`]), and
+//!   clears the chain's record where each chat above is open in this project. An answer that does
+//!   not say so, no answer, or an app restart keeps every floor. The sandbox level stays as the
+//!   chat started.
 //! - What a start resolves is never looser than what **this person last accepted**
 //!   ([`crate::sandbox::local::policy_accepted`], in their config home, which no sandboxed chat
 //!   writes). A tightening is accepted as the start reads it; a loosening waits for the person's
@@ -955,6 +963,13 @@ pub struct Resolved {
     /// **The dispatch denies held only because the acceptance is Broken or Waiting**: in
     /// [`Self::denies`], and not in what the committed file denies.
     unaccepted_denies: crate::dispatchgrant::Denied,
+    /// **Whether the person pressed Accept for this project since the asking chat started**, by
+    /// the app's own record of both ([`Presses`], ADR 0125 as amended 2026-11-26): set only from
+    /// the app's answer ([`Self::with_pressed`]), never by [`Self::parse`], so neither [`ENV`] nor
+    /// anything a chat names carries it, and every combination ([`Self::stricter`]) drops it. Only
+    /// it lets [`in_force`] run the answer without the start's floor. A fact about the answer, not
+    /// how anything runs: equality ignores it.
+    pressed: bool,
 }
 
 /// Equal where they run the same: the cause of an enforced family ([`Resolved::unaccepted`]) is
@@ -1020,6 +1035,7 @@ impl Resolved {
             protected: BTreeSet::new(),
             unaccepted: BTreeSet::new(),
             unaccepted_denies: crate::dispatchgrant::Denied::default(),
+            pressed: false,
         }
     }
 
@@ -1163,6 +1179,21 @@ impl Resolved {
             .filter(|family| self.mode(*family) == Mode::Enforce)
             .collect();
         self
+    }
+
+    /// **This answer, saying whether the person pressed Accept for the project since the asking
+    /// chat started** ([`crate::hookwire::Answer::Policy`]'s `pressed`): what an app's answer
+    /// carries alone. An answer without it, from an older app, is no press.
+    #[must_use]
+    pub fn with_pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+
+    /// Whether this is an app's answer that the person pressed Accept since the asking chat
+    /// started ([`Self::with_pressed`]).
+    pub fn pressed(&self) -> bool {
+        self.pressed
     }
 
     /// **The dispatch denies held only because the acceptance is Broken or Waiting**: what the
@@ -1924,16 +1955,32 @@ fn answered() -> Option<Resolved> {
 /// - **Anywhere else** (a hook, a git hook, `purlis secret exec`): what the app answered this
 ///   process ([`answered_by_the_app`]), or **`strict`** where it did not answer. `root` is never
 ///   read there: a process a chat starts can name any folder as its plane, so nothing it names
-///   can loosen anything. [`ENV`], the start's resolution, can only tighten.
+///   can loosen anything. [`ENV`], the start's resolution, only tightens it, **unless the app's
+///   answer says the person pressed Accept since the chat started** ([`Resolved::pressed`]):
+///   then the answer runs as it is, at the sandbox level the chat started at (#7729).
 pub fn in_force(root: &Path) -> Resolved {
     if in_the_app() {
         return resolved_in_the_app(root);
     }
     let asked = answered().unwrap_or_else(|| Resolved::all(Mode::Enforce));
     match started().filter(|said| !said.is_empty()) {
-        Some(started) => asked.stricter(&Resolved::parse(&started)),
+        Some(started) => under_start(asked, &Resolved::parse(&started)),
         None => asked,
     }
+}
+
+/// **What a process that is not the app runs, with `asked` the app's answer and `started` its
+/// start's resolution** ([`ENV`]): the stricter of the two, family by family, **unless the
+/// answer says the person pressed Accept since the chat started** ([`Resolved::pressed`]); then
+/// the answer, which the app made from the accepted policy and the chain as its record holds it
+/// now. **The sandbox level stays as the chat started** either way: the wrap a chat runs in is
+/// made at its start, so the level is never below the start's.
+fn under_start(asked: Resolved, started: &Resolved) -> Resolved {
+    if !asked.pressed() {
+        return asked.stricter(started);
+    }
+    let level = asked.level().max(started.level());
+    asked.at_level(level)
 }
 
 /// **The sandbox level a chat starting in the project at `root` runs at** before a person's own
@@ -2382,8 +2429,14 @@ pub fn this_chat() -> Option<String> {
     crate::envvar::var(crate::hookwire::CHAT_ID_ENV).filter(|chat| !chat.is_empty())
 }
 
+mod presses;
+pub use presses::Presses;
+
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod unaccepted_tests;
+
+#[cfg(test)]
+mod pressed_tests;

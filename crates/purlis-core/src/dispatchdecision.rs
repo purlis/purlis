@@ -472,7 +472,7 @@ pub fn asked_by_a_chat(
     // **How the asking chat runs** (Q308a, Q308b): the project's policy now, never looser than
     // the chain that dispatched it. What the new chat inherits.
     let policy = crate::enforcement::in_force(root)
-        .for_chat(asking.from.as_ref().and_then(|from| from.policy.as_deref()));
+        .for_chat(crate::reopen::chain_floor(asking.from.as_ref()));
     // **Where the task works** (#1505): the workspace the dispatch names or moves into, else
     // the asking chat's own. Said here, from the app's record of both, so a grant limited to
     // one workspace is judged against where the new chat will run whatever the caller read.

@@ -13136,6 +13136,9 @@ mod heard_from_a_pool;
 /// A dispatched chat's vault checks in the window run under its chain's `[policy]` (#7153).
 mod chain_policy_checks;
 
+/// A pressed Accept reaches a running chat's guards, its chain and its forge route (#7729).
+mod pressed_accept_checks;
+
 /// **A dispatch that names where the levels already put it starts at once, and follows them**
 /// (#4536): `--this-machine` in a workspace that runs here asks nobody, and the chat keeps no
 /// choice of its own, so a later change of the levels holds for it. A word purlis can't read is

@@ -506,7 +506,7 @@ pub struct Chat<'a> {
 /// chat runs under ([`Ctx::under_chain`]), so it answers what the chat's brokered read will
 /// (#7153). `None` for a chat no dispatch started.
 pub(crate) fn chain_policy(held: &crate::planes::Held, chat: u32) -> Option<String> {
-    held.chats().handed_from(chat).and_then(|from| from.policy)
+    held.chats().chain_floor(chat)
 }
 
 /// **Lets `chat`'s persona use `vault` in the project at `root` on this machine** (#1430).

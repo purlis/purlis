@@ -689,3 +689,39 @@ fn a_hard_linked_claims_lock_is_refused_and_its_link_s_target_is_untouched() {
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me");
     assert!(!dir_for(&root, "alpha").join("box.jsonl").exists());
 }
+
+#[test]
+fn a_claim_is_let_go_of_only_under_the_claims_lock() {
+    // A `released` line is written under the claims lock or not at all: one written beside
+    // another's check-and-claim could land between its read and its append.
+    let (_dir, root) = a_plane();
+    let me = chat(4, Some(FIRST));
+    let released = |root: &Path| {
+        pieces::events(root, "alpha")
+            .iter()
+            .filter(|e| e.get("event").and_then(Value::as_str) == Some("released"))
+            .count()
+    };
+    let other = hold(&root, "alpha", Some(&person()), Duration::ZERO, now()).unwrap();
+    let_go_within(
+        &root,
+        &folder("forms"),
+        &me,
+        Took::Here,
+        false,
+        now(),
+        Duration::ZERO,
+    );
+    assert_eq!(released(&root), 0, "written without the lock");
+    drop(other);
+    let_go_within(
+        &root,
+        &folder("forms"),
+        &me,
+        Took::Here,
+        false,
+        now(),
+        Duration::ZERO,
+    );
+    assert_eq!(released(&root), 1);
+}
