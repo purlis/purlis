@@ -531,27 +531,57 @@ fn sets_a_name_from_a_value(prog: &str, words: &[&str]) -> bool {
                 && (built(w) || (w.ends_with('v') && args.get(k + 1).is_some_and(|n| built(n))))
         }),
         "read" | "readarray" | "mapfile" | "getopts" | "vared" => {
-            // Every operand is a name, and so is `-a`'s; the other options' values, and a
-            // redirection's target, are not.
+            // Every operand is a name, and so is `read -a`'s; the other options' values, and a
+            // redirection's target, are not. Each option is read by the builtin's own table:
+            // one the table doesn't name leaves the line unreadable.
+            let (bare, valued): (&str, &str) = match prog {
+                "read" => ("rse", "adinNptu"),
+                "readarray" | "mapfile" => ("t", "dnOsuCc"),
+                _ => ("", ""),
+            };
             let mut k = 0;
+            let mut options = true;
             while let Some(w) = args.get(k) {
+                k += 1;
                 if REDIRECTIONS.contains(w) {
-                    k += 2;
+                    k += 1;
                     continue;
                 }
-                if w.starts_with('-') && w.len() > 1 {
-                    let takes =
-                        w.ends_with(['d', 'i', 'n', 'N', 'p', 't', 'u', 'O', 's', 'C', 'c']);
-                    k += if takes { 2 } else { 1 };
-                    if w.ends_with('a') && args.get(k).is_some_and(|n| built(n)) {
+                if options && *w == "--" {
+                    options = false;
+                    continue;
+                }
+                if options && w.starts_with('-') && w.len() > 1 {
+                    if built(w) {
                         return true;
+                    }
+                    for (at, letter) in w.char_indices().skip(1) {
+                        if bare.contains(letter) {
+                            continue;
+                        }
+                        if !valued.contains(letter) {
+                            return true;
+                        }
+                        // The value is the rest of the word, or the next word.
+                        let rest = &w[at + letter.len_utf8()..];
+                        let value = if rest.is_empty() {
+                            k += 1;
+                            args.get(k - 1).copied()
+                        } else {
+                            Some(rest)
+                        };
+                        if letter == 'a' && prog == "read" && value.is_none_or(built) {
+                            return true;
+                        }
+                        break;
                     }
                     continue;
                 }
+                // The first operand ends the options.
+                options = false;
                 if built(w) {
                     return true;
                 }
-                k += 1;
             }
             false
         }

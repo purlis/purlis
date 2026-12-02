@@ -490,6 +490,34 @@ fn a_name_set_through_a_word_the_line_does_not_spell_whole_is_unreadable() {
     ]);
 }
 
+#[test]
+fn an_option_is_read_by_its_builtins_own_table_so_the_name_after_it_is_still_read() {
+    purlis_core::unsteered!();
+    // `f` holds a merge purlis can't read; `-t`, `-s`, `-r` take no value, so the word after
+    // them is the name the shell sets, spelled across a quoting boundary (#8668).
+    all_held(&[
+        "mapfile -t a$'b' < f; ${ab[0]}",
+        "mapfile -t a$'b' < f; \"${ab[@]}\"",
+        "mapfile -t a$'b' < f; $ab",
+        "readarray -t a$'b' < f; ${ab[0]}",
+        "mapfile -t a$\"b\" < f; ${ab[0]}",
+        "read -s a$'b' < f; $ab",
+        "read -rs a$'b' < f; $ab",
+        "read -sr a$\"b\" < f; $ab",
+        // A value bundled into its option's word, or in the next word.
+        "read -t5 a$'b' < f; $ab",
+        "read -rt 5 a$'b' < f; $ab",
+        "read -rp '> ' a$'b' < f; $ab",
+        "read -ra a$'b' < f; ${ab[0]}",
+        "mapfile -tn 1 a$'b' < f; ${ab[0]}",
+        "mapfile -td , a$'b' < f; ${ab[0]}",
+        "mapfile -t -O 0 a$'b' < f; ${ab[0]}",
+        // An option the builtin's table doesn't name leaves the line unreadable.
+        "read -k a < f; $a",
+        "mapfile -x a < f; ${a[0]}",
+    ]);
+}
+
 /// A producer whose output purlis can't read, printing the merge.
 const UNREAD: &str = "echo '{m}' | tr a a |";
 
