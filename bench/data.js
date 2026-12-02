@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796208101652,
+  "lastUpdate": 1796208673978,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65772,6 +65772,48 @@ window.BENCHMARK_DATA = {
             "value": 102.4722955,
             "unit": "ms",
             "extra": "median of 5 runs: 101.073, 101.201, 102.472, 102.543, 102.770 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "26916f81c51c622e9b899068ddf2d8988badff65",
+          "message": "A pressed Accept reaches a running chat, and a re-attached chat keeps its recorded start (#7729) (#8637)\n\n* A pressed Accept reaches a running chat's hook, chain and forge route (part of #7729)\n\nThe app's Policy answer now says whether the person pressed Accept for the\nproject since the asking chat started, from an in-memory record of the chats\na press reached (enforcement::Presses). Only then does a hook run the answer\nwithout PURLIS_POLICY's floor, keeping the sandbox level it started at. An\nolder app's answer, no answer, or an app restart keeps every floor.\n\nAccept clears HandedFrom::policy for each running chat whose every chat above\nis open in this project, and writes the record. A chain through a closed chat\nor another project keeps its floor and record. One function,\nreopen::chain_floor, gives a chat's chain floor; every site takes it, and a\nguard test holds that. The forge route reads the chain and the press on each\nask, so its merge_mode agrees with the hook within one run of the app.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SGS78GQXKYG5W8HTAS0AWM\nPurlis-Persona: steward\n\n* Test a lifted chat's vault check and commit by behaviour, and an app restart through a new app\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SGS78GQXKYG5W8HTAS0AWM\nPurlis-Persona: steward\n\n* Take rust_files from seven_unsafe_blocks, as main renamed it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SGS78GQXKYG5W8HTAS0AWM\nPurlis-Persona: steward\n\n* A re-attached chat's route is held to the start its host recorded (closes #7729, R11)\n\nThe host keeps each chat's start policy, as its launch's PURLIS_POLICY spells\nit, on the program and on its host record line (Started.policy), and hands it\nback in HeldProgram::start_policy (session protocol 1.104). At reattach the app\nkeeps it per chat; the route takes it as its started, so after an app restart\nthe route and the hook read the same start. With no recorded start the route\nreads the policy in force (ruling of 2026-11-27), and Chats::start_recorded\nsays which, for #7719's Notice.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SGS78GQXKYG5W8HTAS0AWM\nPurlis-Persona: steward\n\n* The closed parent in the pressed-Accept fixture has a well-formed ULID, so its record reads back whole (#7729)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* A held program's start policy is session protocol 1.105, as main took 1.104 for open chats (#7729)\n\nMain's H1.1 took 1.104 for Command::OpenChatsOf. The start policy a host\nkeeps and hands back (HeldProgram::start_policy, R11) is now 1.105, in the\nhost, the window and docs/plane-format.md.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TQP2YA7GCS5A9ED1ZND1D2\nPurlis-Persona: steward\n\n* The chain-floor guard sees any read of a dispatch record's policy, and the route says a recorded start carries no opt-in (#7729)\n\nAt the security review's notes: the guard read three literal spellings.\nIt now reads source with whitespace squeezed, so it flags a .policy read\non from, …_from or .from (with .as_ref(), .is_some() and the like after\nit, split by rustfmt or not) and a HandedFrom { policy, .. } pattern,\noutside reopen.rs and Chats::accepted. ChatFloors::started's doc says a\nrecorded start carries no merge opt-in, so after a restart the route\nfollows the opt-in the person accepted.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TQP2YA7GCS5A9ED1ZND1D2\nPurlis-Persona: steward\n\n* Format the chain-floor guard's asserts as rustfmt lays them out (#7729)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TQP2YA7GCS5A9ED1ZND1D2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:43:57Z",
+          "tree_id": "1115fb55b99f9a99049ab7a01cf98e41e7d64aa2",
+          "url": "https://github.com/purlis/purlis/commit/26916f81c51c622e9b899068ddf2d8988badff65"
+        },
+        "date": 1796208663633,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3303545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.324, 0.326, 0.330, 0.331, 0.343 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.740126500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.136, 16.732, 16.740, 16.742, 16.857 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.123029,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.777, 100.935, 101.123, 101.164, 102.910 ms"
           }
         ]
       }
