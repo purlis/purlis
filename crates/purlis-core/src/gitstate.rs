@@ -271,26 +271,33 @@ pub fn stopped(tree: &Path) -> Option<Stopped> {
 /// files. Neither command writes the index, so neither takes `index.lock` from under a save's
 /// `git add -A` (the title bar asks this every ten seconds).
 pub fn unmerged(tree: &Path) -> Vec<String> {
-    crate::worktree::git::run(
+    unmerged_read(tree).unwrap_or_default()
+}
+
+/// [`unmerged`], or what went wrong where git could not answer: for a caller that acts on the
+/// list, where "none" and "not read" must not look alike (`--continue` staging a resolution).
+pub fn unmerged_read(tree: &Path) -> Result<Vec<String>, String> {
+    let run = crate::worktree::git::run(
         tree,
         &["--no-optional-locks", "ls-files", "--unmerged", "-z"],
         crate::worktree::git::READ,
     )
-    .map(|r| {
-        // `<mode> <object> <stage>\t<path>`, one entry a stage, NUL-separated: a path in
-        // conflict is listed once for each side it has.
-        let mut out: Vec<String> = r
-            .out
-            .split('\0')
-            .filter_map(|entry| entry.split_once('\t'))
-            .map(|(_, path)| path.to_string())
-            .filter(|path| !path.is_empty())
-            .collect();
-        out.sort();
-        out.dedup();
-        out
-    })
-    .unwrap_or_default()
+    .map_err(|e| e.to_string())?;
+    if !run.ok() {
+        return Err(said(&run));
+    }
+    // `<mode> <object> <stage>\t<path>`, one entry a stage, NUL-separated: a path in
+    // conflict is listed once for each side it has.
+    let mut out: Vec<String> = run
+        .out
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\t'))
+        .map(|(_, path)| path.to_string())
+        .filter(|path| !path.is_empty())
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// The first line git actually wrote, or `""`.

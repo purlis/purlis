@@ -1504,7 +1504,10 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
         tries.push(have.len());
         Err::<(), _>(NotSent::from("there is no room on this machine".to_owned()))
     });
-    assert_eq!(here, Err("there is no room on this machine".to_owned()));
+    assert_eq!(
+        here.map_err(String::from),
+        Err("there is no room on this machine".to_owned())
+    );
     assert_eq!(tries, [1], "a failure here is not sent again");
 
     let mut tries = Vec::new();
@@ -1526,7 +1529,8 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
             "lacks these prerequisite commits"
         }))
     })
-    .unwrap_err();
+    .unwrap_err()
+    .why;
     assert!(
         twice.starts_with("this runner takes no more code"),
         "{twice}"
@@ -1542,7 +1546,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
         Err::<(), _>(refused("this runner takes no more code"))
     });
     assert_eq!(
-        nothing_left_out,
+        nothing_left_out.map_err(String::from),
         Err("this runner takes no more code".to_owned())
     );
     assert_eq!(tries, 1, "a send that left nothing out is not made again");
@@ -1641,4 +1645,39 @@ fn a_large_first_send_is_measured() {
         world.taken.bytes() >> 20 >= (mib as u64) * 9 / 10,
         "it all went"
     );
+}
+
+/// **A send ahead or a move the runner may have taken is never said as one that did not reach
+/// it** (#8550): its link ended once every byte had gone, so the runner has the whole of it.
+#[test]
+fn a_send_ahead_or_a_move_the_runner_may_have_taken_never_says_it_did_not_reach_it() {
+    use crate::hostedsessions::NotSent;
+    let reached = NotSent {
+        reached: true,
+        ..NotSent::from(
+            "the link is closed, after all of it had gone to the runner, which may have taken it"
+                .to_owned(),
+        )
+    };
+
+    let ahead = crate::runnercode::not_sent_ahead("workspaces/app/web", &reached);
+    let moved = crate::runnercode::not_moved("workspaces/app/web", &reached);
+
+    assert!(!ahead.contains("did not reach"), "{ahead}");
+    assert!(ahead.contains("went to the runner whole"), "{ahead}");
+    assert!(!moved.contains("did not move"), "{moved}");
+    assert!(moved.contains("went to the runner whole"), "{moved}");
+}
+
+/// **A send ahead or a move that came short says it did not reach the runner** (#8550's guard).
+#[test]
+fn a_send_ahead_or_a_move_that_came_short_says_it_did_not_reach_the_runner() {
+    use crate::hostedsessions::NotSent;
+    let short = NotSent::from("the link is closed".to_owned());
+
+    let ahead = crate::runnercode::not_sent_ahead("workspaces/app/web", &short);
+    let moved = crate::runnercode::not_moved("workspaces/app/web", &short);
+
+    assert!(ahead.contains("did not reach the runner"), "{ahead}");
+    assert!(moved.contains("did not move to the runner"), "{moved}");
 }

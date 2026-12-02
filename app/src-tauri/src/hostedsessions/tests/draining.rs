@@ -2576,6 +2576,7 @@ fn a_chat_lost_on_a_forgotten_pool_is_never_said_lost_with_its_runner() {
                 with_the_runner: false,
                 pool_forgotten,
                 left_behind_in: None,
+                left_behind_container: None,
                 on: Some(OLD.to_owned()),
             },
         );
@@ -2967,6 +2968,7 @@ fn a_gone_runner_tells_only_the_chats_lost_on_it_and_only_once() {
                 with_the_runner: false,
                 pool_forgotten: false,
                 left_behind_in: None,
+                left_behind_container: None,
                 on: Some(on.to_owned()),
             },
         );
@@ -3028,6 +3030,7 @@ fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it
             with_the_runner: false,
             pool_forgotten: false,
             left_behind_in: None,
+            left_behind_container: None,
             on: Some(OLD.to_owned()),
         },
     );
@@ -3106,6 +3109,7 @@ fn a_chat_lost_on_a_host_that_named_no_runner_is_marked_as_its_recorded_runner_g
                 with_the_runner: false,
                 pool_forgotten: false,
                 left_behind_in: None,
+                left_behind_container: None,
                 on: None,
             },
         );
@@ -3172,6 +3176,7 @@ fn a_host_let_go_of_marks_a_chat_lost_on_it_whose_host_named_no_runner_by_its_re
             with_the_runner: false,
             pool_forgotten: false,
             left_behind_in: None,
+            left_behind_container: None,
             on: None,
         },
     );
@@ -3458,6 +3463,12 @@ fn a_live_chat_on_a_runner_left_behind_ends_as_left_behind_and_not_with_its_runn
         Some(HOME_LEFT),
         "left behind, in its home"
     );
+    // With the container it was left in, which a home name reused after `--remove` is not
+    // (#8581).
+    assert_eq!(
+        sessions.lost_left_behind_container(on_the_old),
+        Some("a".repeat(64))
+    );
     assert!(
         !sessions.lost_with_its_runner(on_the_old),
         "its conversation did not go with its runner"
@@ -3508,6 +3519,7 @@ fn a_chat_lost_on_a_runner_since_left_behind_is_told_so_and_one_on_a_gone_runner
                 with_the_runner: false,
                 pool_forgotten: false,
                 left_behind_in: None,
+                left_behind_container: None,
                 on: Some(on.to_owned()),
             },
         );
@@ -3536,6 +3548,11 @@ fn a_chat_lost_on_a_runner_since_left_behind_is_told_so_and_one_on_a_gone_runner
         "each once, in its own words"
     );
     assert_eq!(chats.lost_left_behind(1).as_deref(), Some(HOME_LEFT));
+    assert_eq!(
+        chats.lost_left_behind_container(1),
+        Some("a".repeat(64)),
+        "and the container it was left in (#8581)"
+    );
     assert!(!chats.lost_with_its_runner(1));
     assert!(chats.lost_with_its_runner(2) && chats.lost_left_behind(2).is_none());
 }

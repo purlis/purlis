@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use purlis_core::sweep::intent::{MarkFile, recover};
 use purlis_core::sweep::{
-    BranchFate, FailWhy, FullVolume, Judge, Mode, Records, Removal, Step, StepKind,
+    BranchOutcome, FailWhy, FullVolume, Judge, Mode, Records, Removal, Step, StepKind,
 };
 
 use super::super::super::support;
@@ -81,7 +81,7 @@ fn a_full_disk_stops_a_removal_where_recovery_finds_it() {
         .step(
             &one,
             Step::Branch {
-                fate: BranchFate::Deleted,
+                fate: BranchOutcome::Deleted,
                 why: None,
             },
         )
