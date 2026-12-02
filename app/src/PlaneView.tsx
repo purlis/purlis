@@ -704,6 +704,15 @@ import type { SecretAskEnded } from "./StartChat";
 import { useTextSizes } from "./textSize";
 import { focusStands } from "./Cockpit";
 import {
+  narrowingOf,
+  narrowingsKept,
+  narrowingsSaid,
+  renamedIn,
+  samePlace,
+  useNarrowings,
+  widened,
+} from "./narrowing";
+import {
   landing,
   linkToGroup,
   PROFILE_SIGN_IN,
@@ -1807,21 +1816,21 @@ export const PlaneView = memo(function PlaneView({
    */
   const [viewsHeard, setViewsHeard] = useState(false);
   /**
-   * The spot the explorer has picked, and the workspace it was picked in.
-   *
-   * Both together, so that moving to another workspace goes back to that workspace's own
-   * directory rather than leaving the next chat pointed at a piece of the workspace the
-   * operator has just left. Derived below rather than cleared in an effect: a `setState`
-   * from inside an effect is a second render, and the answer is already here.
+   * **Each workspace's narrowing** (R-376, R-377, N1 #8178; design UI.6): the branch folder or the
+   * repo's own folder Files is narrowed to in each workspace, or none for its whole. It sets what
+   * Files lists, where the next chat starts and what the head says. **The window's one narrowing
+   * state**: it is the cockpit `focus` (FM-5, #1108) made per workspace, and the Explorer's pick
+   * that stood beside it retired into it. Moving to another workspace sets a value aside, and
+   * coming back brings it with you; a relaunch brings each back (`window_focus`). Changed only by
+   * `narrow` and `widen` (below), and by a launch, a rename and a gone folder.
    */
-  const [pickedSpot, setPickedSpot] = useState<{ workspace: string; spot: Spot }>();
   /**
-   * The branch the explorer is focused on — its cockpit (FM-5, #1108) — with the workspace it
-   * is in. Kept when the window moves to another workspace, and drawn again on coming back,
-   * as the pick is; remembered with the window's views (`window_focus`), so one window can
-   * stay on one branch across a relaunch.
+   * **The branch a new branch's answer just cut, with its folder** (R-376): narrowed at once, and
+   * standing until the workspace's listing names it, which it is read again for. Without it, the
+   * listing read before the cut would make the new folder read as gone, and the narrowing would
+   * widen before the folder it was cut for was ever listed.
    */
-  const [focusedBranch, setFocusedBranch] = useState<Place>();
+  const [justCut, setJustCut] = useState<{ place: Place; path: string }>();
   /**
    * The panel row whose card is open on the right-hand region, if any, as
    * `<panel key>/<row key>` — `charter/personas/steward`, `charter/todos/<slug>`,
@@ -1850,6 +1859,14 @@ export const PlaneView = memo(function PlaneView({
     show: showSide,
     moveView,
   } = useArrangement(plane);
+  /**
+   * **`narrow(ws, place)` and `widen(ws)`: the one way in and the one way out** (R-376, R-378's
+   * later part; design UI.6) of each workspace's narrowing, described above. `narrow` replaces
+   * the workspace's value, with no stack, and opens the sidebar on Files, from hidden or from
+   * another view, leaving the keyboard on the row that narrowed. Every caller goes through them:
+   * the Explorer's own pick, a new branch's answer, the cockpit's and the repo menu's.
+   */
+  const { narrowings, setNarrowings, narrow, widen } = useNarrowings(showSide);
   /**
    * **What the Search view asks** (#1676): the Search tab's own question, held here because the
    * view is in the side and not in a tab. Nothing until the view is first shown, so a window
@@ -2116,8 +2133,8 @@ export const PlaneView = memo(function PlaneView({
       // view has no program of charter's, and an extension's view is not asked anything until
       // the operator presses for it (`Views.tsx`), so this is a list of tabs and nothing else.
       commands.reopenedViews(plane).catch(() => undefined),
-      // The branch the window's explorer was focused on (FM-5), kept with the views.
-      commands.reopenedFocus(plane).catch(() => undefined),
+      // Each workspace's narrowing (FM-5, R-377), kept with the views.
+      commands.reopenedFocuses(plane).catch(() => undefined),
       // Every tab as the record had it (#4751), or nothing for a record written before tabs
       // were recorded, which is put back the old way below.
       commands.reopenedLayout(plane).catch(() => undefined),
@@ -2203,13 +2220,10 @@ export const PlaneView = memo(function PlaneView({
               }),
           ),
         };
-        const focusedBack = focusAnswer?.status === "ok" ? focusAnswer.data : null;
-        if (focusedBack !== null && focusedBack !== undefined)
-          setFocusedBranch({
-            workspace: focusedBack.workspace,
-            repo: focusedBack.repo,
-            piece: focusedBack.piece,
-          });
+        // Each workspace comes back narrowed where it was (R-377), and nothing is opened for it:
+        // a launch is no caller of `narrow`.
+        if (focusAnswer?.status === "ok" && Array.isArray(focusAnswer.data))
+          setNarrowings(narrowingsKept(focusAnswer.data));
         // **The record's tabs, where it has them** (#4751): each split with its sizes, its views
         // and each strip's front tab, as the window left them. **A launch draws tabs from the
         // stored layout only** (#4758): a chat no pane holds runs on in the sidebar, and never
@@ -2330,17 +2344,6 @@ export const PlaneView = memo(function PlaneView({
     void commands.windowViews(plane, said).catch(() => undefined);
   }, [holdingForward, plane, tabs, viewsHeard]);
 
-  /** The branch the explorer is focused on (FM-5), told to the core when it changes, after the
-   *  record is heard for the views' reason: a focus said first would write over the record's. */
-  const lastFocusSaid = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!viewsHeard) return;
-    const said = focusedBranch ?? null;
-    const text = JSON.stringify(said);
-    if (text === lastFocusSaid.current) return;
-    lastFocusSaid.current = text;
-    void commands.windowFocus(plane, said).catch(() => undefined);
-  }, [focusedBranch, plane, viewsHeard]);
 
   /**
    * The order the chats are in across every strip, told to the core whenever it changes — so
@@ -3480,29 +3483,71 @@ export const PlaneView = memo(function PlaneView({
    */
   const pin = usePin(plane);
 
-  /**
-   * The piece the explorer has picked, when it is still a piece of the workspace on screen.
-   *
-   * Two things can make a pick stop standing, and they are different. Moving to another
-   * workspace only SETS IT ASIDE — coming back brings it with you, the way coming back to a
-   * workspace comes back to the tab that was in front there. A piece that is gone from the
-   * listing is another matter: the worktree was removed while it was picked, and pointing the
-   * next chat at a directory that is not there would make the operator read a refusal charter
-   * could see coming. A listing that has not arrived yet is not evidence of either, so the
-   * pick stands until git has answered.
-   */
+  /** The repos the workspace in front names, once its plane is read. */
   const cloneNames = workspaceState.panels?.repos;
-  const spot = useMemo(() => {
-    if (pickedSpot === undefined || pickedSpot.workspace !== ofWorkspace) return undefined;
-    const { repo, piece } = pickedSpot.spot;
-    // A picked CLONE (charter-app#174) stops standing the same way, one level up: when the
-    // plane is read again and the clone is not in it.
-    if (piece === undefined)
-      return cloneNames !== undefined && !cloneNames.includes(repo) ? undefined : pickedSpot.spot;
-    const listed = workspaceState.pieces[repo];
-    if (listed !== undefined && !listed.some((one) => one.piece === piece)) return undefined;
-    return pickedSpot.spot;
-  }, [cloneNames, ofWorkspace, pickedSpot, workspaceState.pieces]);
+  /** The workspace in front's narrowing, while it stands (`focusStands`), or none. */
+  const narrowing = narrowingOf(narrowings, ofWorkspace);
+  /** Whether `place` is the branch a new branch's answer just cut, not yet listed. */
+  const cutJustNow = (place: Place | undefined) =>
+    place !== undefined && justCut !== undefined && samePlace(justCut.place, place);
+  // The just-cut branch stands aside once its workspace's listing names it: from then on the
+  // listing is what it stands by.
+  if (justCut !== undefined && focusStands(workspaceState, justCut.place)?.piece !== undefined)
+    setJustCut(undefined);
+  /**
+   * The branch or repo's own folder Files is narrowed to in the workspace in front, while the
+   * workspace still lists it (`Explorer`'s own rule) or it was just cut, and else none: what
+   * Files lists, where the next chat starts, and what ⌘P and ⌘⇧F look in first.
+   */
+  const cockpit = useMemo(() => {
+    if (narrowing === undefined) return undefined;
+    if (cutJustNow(narrowing)) return narrowing;
+    return focusStands(workspaceState, narrowing) === undefined ? undefined : narrowing;
+    // `cutJustNow` reads `justCut` alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [narrowing, justCut, workspaceState]);
+  // **A narrowing whose branch was removed is forgotten** (#1152), once the workspace's listing
+  // has answered without it, so the record the window keeps does not put it back at the next
+  // launch. Never while the listing is still being read, never on a refusal, which says nothing
+  // of the branch, and never for the branch just cut. Only for the workspace in front: another
+  // one's listing is not read here.
+  //
+  // Set while rendering, React's way of adjusting state to what a render found: an effect would
+  // draw the gone narrowing once more first, and the answer is already here.
+  if (
+    narrowing !== undefined &&
+    !cutJustNow(narrowing) &&
+    focusGone(workspaceState, narrowing)
+  )
+    setNarrowings((was) => widened(was, narrowing.workspace));
+  /** The narrowed place as the Explorer marks it, with its folder: where the next chat starts. */
+  const spot = useMemo<Spot | undefined>(() => {
+    if (cockpit === undefined) return undefined;
+    const path =
+      cockpit.piece === null
+        ? workspaceState.panels?.paths[cockpit.repo]
+        : (workspaceState.pieces[cockpit.repo]?.find((one) => one.piece === cockpit.piece)?.path ??
+          (cutJustNow(cockpit) ? justCut?.path : undefined));
+    return path === undefined
+      ? undefined
+      : { repo: cockpit.repo, ...(cockpit.piece === null ? {} : { piece: cockpit.piece }), path };
+    // `cutJustNow` reads `justCut` alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cockpit, justCut, workspaceState.panels, workspaceState.pieces]);
+
+  /** Each workspace's narrowing, told to the core when it changes (R-377), after the record is
+   *  heard for the views' reason: a value said first would write over the record's. Only the
+   *  workspace in front's feeds the branch watch (`focus`); `focuses` is every workspace's. */
+  const lastFocusSaid = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!viewsHeard) return;
+    const front = narrowingOf(narrowings, ofWorkspace) ?? null;
+    const each = narrowingsSaid(narrowings);
+    const text = JSON.stringify([front, each]);
+    if (text === lastFocusSaid.current) return;
+    lastFocusSaid.current = text;
+    void commands.windowFocus(plane, front, each).catch(() => undefined);
+  }, [narrowings, ofWorkspace, plane, viewsHeard]);
 
   // Where a chat starts: **the spot the explorer picked**, and the focused workspace's own
   // directory when nothing is picked — so the sidebar can file it under that workspace.
@@ -3520,36 +3565,8 @@ export const PlaneView = memo(function PlaneView({
       : sidebar?.workspaces.find((ws) => ws.name === focused)?.path) ??
     null;
 
-  /**
-   * The branch the explorer is focused on in the workspace in front, while the workspace still
-   * lists it (`Explorer`'s own rule), and else none: what ⌘P and ⌘⇧F look in first.
-   */
-  const cockpit = useMemo(() => {
-    if (focusedBranch === undefined || focusedBranch.workspace !== ofWorkspace) return undefined;
-    return focusStands(workspaceState, focusedBranch) === undefined ? undefined : focusedBranch;
-  }, [focusedBranch, ofWorkspace, workspaceState]);
-  // **A focus whose branch was removed is forgotten** (#1152), once the workspace's listing has
-  // answered without it, so the record the window keeps does not put it back at the next launch.
-  // Never while the listing is still being read, and never on a refusal, which says nothing of
-  // the branch. Only for the workspace in front: another one's listing is not read here.
-  //
-  // Set while rendering, React's way of adjusting state to what a render found: an effect would
-  // draw the gone focus once more first, and the answer is already here.
-  if (
-    focusedBranch !== undefined &&
-    focusedBranch.workspace === ofWorkspace &&
-    focusGone(workspaceState, focusedBranch)
-  )
-    setFocusedBranch(undefined);
-  /** The nearest branch to the operator: the cockpit's, else the one the explorer picked. */
-  const nearBranch = useMemo<Place | undefined>(
-    () =>
-      cockpit ??
-      (ofWorkspace !== undefined && spot !== undefined
-        ? { workspace: ofWorkspace, repo: spot.repo, piece: spot.piece ?? null }
-        : undefined),
-    [cockpit, ofWorkspace, spot],
-  );
+  /** The nearest branch to the operator: the narrowed one. */
+  const nearBranch = cockpit;
   useEffect(() => {
     searchFocus.current = { branch: nearBranch, workspace: ofWorkspace };
   }, [nearBranch, ofWorkspace]);
@@ -3585,13 +3602,24 @@ export const PlaneView = memo(function PlaneView({
   /** How far those clones are behind and ahead, once one is behind: the Repos icon's (#1739). */
   const gap = reposGap(workspaceState);
 
-  /** What the explorer picks, remembered against the workspace it was picked in. */
+  /** What the explorer picks, in the workspace in front: a branch or a clone narrows to it, and
+   *  the workspace itself widens. */
   const pickSpot = useCallback(
     (next: Spot | undefined) => {
       if (ofWorkspace === undefined) return;
-      setPickedSpot(next === undefined ? undefined : { workspace: ofWorkspace, spot: next });
+      if (next === undefined) widen(ofWorkspace);
+      else
+        narrow(ofWorkspace, { workspace: ofWorkspace, repo: next.repo, piece: next.piece ?? null });
     },
-    [ofWorkspace],
+    [narrow, ofWorkspace, widen],
+  );
+  /** The cockpit's own way in and out (FM-5): a place narrows to it, and none widens. */
+  const focusOn = useCallback(
+    (place: Place | undefined) => {
+      if (place !== undefined) narrow(place.workspace, place);
+      else if (ofWorkspace !== undefined) widen(ofWorkspace);
+    },
+    [narrow, ofWorkspace, widen],
   );
 
   /** Every workspace the window can bring forward: **the plane root first, always** (SI-1),
@@ -6461,10 +6489,11 @@ export const PlaneView = memo(function PlaneView({
       }
       setBranching(undefined);
       setBranchTrouble(undefined);
-      setPickedSpot({
-        workspace,
-        spot: { repo, piece: answer.data.piece, path: answer.data.path },
-      });
+      // **The new branch's answer narrows to the folder it cut** (R-376), through `narrow`, and
+      // stands until its workspace's listing names it.
+      const place = { workspace, repo, piece: answer.data.piece };
+      setJustCut({ place, path: answer.data.path });
+      narrow(workspace, place);
       setRereadWorkspace((asked) => asked + 1);
       setReport({
         from: "worktree.add",
@@ -6475,7 +6504,7 @@ export const PlaneView = memo(function PlaneView({
         ].join(" "),
       });
     },
-    [branching, plane],
+    [branching, narrow, plane],
   );
 
   /** Asks for a new workspace. It makes nothing: the dialog is what asks, and
@@ -6871,7 +6900,9 @@ export const PlaneView = memo(function PlaneView({
       // next one, which starts from `now` (#1248).
       change((was) => followRename(was, workspace, name, root));
       setPicked((was) => (was === workspace ? name : was));
-      setPickedSpot((was) => (was?.workspace === workspace ? undefined : was));
+      // The workspace's narrowing is the new name's, with its place (R-377), as the core moved
+      // the record's.
+      setNarrowings((was) => renamedIn(was, workspace, name));
       setReport({
         from: `workspace.rename:${workspace}`,
         refused: false,
@@ -9187,11 +9218,10 @@ export const PlaneView = memo(function PlaneView({
       pickClone: (repo, path) => pickSpot({ repo, path }),
       // The explorer becomes that branch's cockpit (FM-5).
       focusBranch: (cut) =>
-        setFocusedBranch({ workspace: cut.workspace, repo: cut.repo, piece: cut.piece }),
+        narrow(cut.workspace, { workspace: cut.workspace, repo: cut.repo, piece: cut.piece }),
       // A clone's own folder, the same cockpit with no Merge or Done (#1152).
       focusRepo: (repo: string) => {
-        if (ofWorkspace !== undefined)
-          setFocusedBranch({ workspace: ofWorkspace, repo, piece: null });
+        if (ofWorkspace !== undefined) narrow(ofWorkspace, { workspace: ofWorkspace, repo, piece: null });
       },
       newBranch,
       cloneMissing,
@@ -9302,6 +9332,7 @@ export const PlaneView = memo(function PlaneView({
       openBrief,
       openWorkspaceSettings,
       pickSpot,
+      narrow,
       pinTab,
       pinWorkspace,
       moveWorkspacePin,
@@ -12536,7 +12567,7 @@ export const PlaneView = memo(function PlaneView({
                           onPress={pressHeld}
                           onOpenFile={openPieceFile}
                           focus={cockpit}
-                          onFocus={setFocusedBranch}
+                          onFocus={focusOn}
                           cloning={cloning}
                           onReadAgain={rereadPanels}
                           onAddToChat={setAddingToChat}
@@ -12573,7 +12604,7 @@ export const PlaneView = memo(function PlaneView({
                           offers={besideRows}
                           onPress={pressHeld}
                           focus={cockpit}
-                          onFocus={setFocusedBranch}
+                          onFocus={focusOn}
                           cloning={cloning}
                           onReadAgain={rereadPanels}
                         />
