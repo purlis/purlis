@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796215477841,
+  "lastUpdate": 1796219176372,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65982,6 +65982,48 @@ window.BENCHMARK_DATA = {
             "value": 102.00844000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.849, 100.949, 102.008, 102.416, 102.904 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b1335f827d6c3c7f4895f7da7ea027df1657a926",
+          "message": "A chat runs a listed workflow on its own branch; a dropped one is refused at once (#8381) (#8641)\n\n* A chat runs an existing workflow on a branch it owns (#8381)\n\nGitHub's workflow_dispatch (POST actions/workflows/{id|file}/dispatches)\nwas refused as administration. By the person's ruling of 2026-12-01 it is\ncarried only when the body's ref is a branch the chat owns, decided as\nupdate-branch decides a head: the forge's tip now equals the chat's\nowned-tip record, or the chat holds the branch in a folder of its own\n(held-head rule). The default branch, a protected branch, a fork, a tag,\na SHA and a missing ref are each refused, and Refusal::WorkflowDispatch\nnames which. Inputs pass through unchanged. repository_dispatch stays\nadministration; GitLab's pipeline trigger is refused as a separate\nquestion and still counted as a request purlis doesn't carry.\n\nObjectRepo gains branch_tip, answered in the app by GraphQL ref lookup,\nfail closed. Class::WorkflowDispatch is the M81 ci.dispatch operation.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8RJR22YCM2GSVDAGG6496ZJ\nPurlis-Persona: steward\n\n* Only workflows the project lists may be dispatched; send the ref as refs/heads/<branch> (#8381)\n\nA chat's workflow_dispatch is carried only for a workflow named by file in the\nproject's committed [workflow_dispatch] list for that repo, read as [policy] is:\nfrom HEAD, and never more than the person accepted (an addition waits for the\npress). A numeric workflow id, and a name with a slash, an encoded slash or ..,\nare refused. The ref is forwarded as refs/heads/<branch> (review notes N1, N2).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SED2W13PC3QGQPD69FTZ2D\nPurlis-Persona: steward\n\n* fmt, and a test that puts policy = 3 at the top level (#8381)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SED2W13PC3QGQPD69FTZ2D\nPurlis-Persona: steward\n\n* A workflow dropped from the list is refused at the next dispatch, in a running chat too (#8381)\n\nThe route read [workflow_dispatch] once when a chat started and froze it in\nAllowedRepo, so a chat already running could still dispatch a workflow the\nperson had dropped. The proxy now asks a DispatchableWorkflows source at\nevery dispatch, as it asks tips, the pin and the merge stance; the app backs\nit with enforcement::dispatchable_workflows_in_force, which fails closed.\n\nAlso: the table is [workflow_dispatch] in the docs comments; examples use\nstories.yml (ci.yml has no workflow_dispatch trigger); plane-format and the\nADR say inputs pass through and dispatch-only jobs need reading too; Missing\nand GitLab get refusal words of their own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TWWFD9XRD3R7XP6KF6S8QB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T12:29:41Z",
+          "tree_id": "0791a36fc67a5f7c1ef9a031cf71a64ac81cd47d",
+          "url": "https://github.com/purlis/purlis/commit/b1335f827d6c3c7f4895f7da7ea027df1657a926"
+        },
+        "date": 1796219166265,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.564636,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.561, 0.565, 0.568, 0.615 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.278609,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.089, 16.273, 16.279, 16.345, 16.375 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.160226,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.703, 100.295, 101.160, 102.116, 102.754 ms"
           }
         ]
       }
