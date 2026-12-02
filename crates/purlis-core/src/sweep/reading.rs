@@ -769,8 +769,15 @@ fn gone_folder(
     }
     // A gone folder another removal holds is that removal's to clear (R-131): read first, and
     // one that cannot be read is held (fail closed).
-    if !matches!(records.being_removed(folder), Ok(false)) {
-        return Err(PruneKept::BeingRemoved(plain(folder)));
+    match records.being_removed(folder) {
+        Ok(false) => {}
+        Ok(true) => return Err(PruneKept::BeingRemoved(plain(folder), None)),
+        Err(why) => {
+            return Err(PruneKept::BeingRemoved(
+                plain(folder),
+                Some(why.to_string()),
+            ));
+        }
     }
     if let Some(InFolder::Task(record)) =
         dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece)

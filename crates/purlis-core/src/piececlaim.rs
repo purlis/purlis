@@ -544,9 +544,9 @@ fn folder_of(at: &Located) -> crate::sweep::Folder {
 pub enum NotStarted {
     /// purlis is removing the folder.
     BeingRemoved(crate::sweep::BeingRemoved),
-    /// Whether it is being removed cannot be told, as said (fail closed).
+    /// Whether it is being removed cannot be told, for the reason given (fail closed).
     Unread(String),
-    /// The claims lock could not be had, as said.
+    /// The claims lock could not be had, for the reason given.
     NotHeld(String),
 }
 
@@ -555,9 +555,14 @@ impl NotStarted {
     pub fn in_window(&self) -> String {
         match self {
             Self::BeingRemoved(removed) => removed.in_window(),
-            Self::Unread(why) | Self::NotHeld(why) => {
-                format!("purlis did not start the chat here: {why}. Start it on a new branch.")
-            }
+            Self::Unread(why) => format!(
+                "purlis could not tell whether it is removing this folder ({why}), so it did not \
+                 start the chat here. Start it on a new branch."
+            ),
+            Self::NotHeld(why) => format!(
+                "purlis could not hold the branch folder claims ({why}), so it did not start the \
+                 chat here. Try again, or start it on a new branch."
+            ),
         }
     }
 }
@@ -571,16 +576,14 @@ impl NotStarted {
 /// be told, or the lock could not be had (fail closed).
 pub fn starting(plane: &Path, at: &Located, who: &Who, now: Timestamp) -> Result<(), NotStarted> {
     let _one_at_a_time = hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST, now)
-        .map_err(|why| NotStarted::NotHeld(not_held(why)))?;
+        .map_err(|why| NotStarted::NotHeld(why.to_string()))?;
     let folder = folder_of(at);
     match crate::sweep::being_removed(plane, &folder) {
         Ok(false) => Ok(()),
         Ok(true) => Err(NotStarted::BeingRemoved(crate::sweep::BeingRemoved {
             folder,
         })),
-        Err(why) => Err(NotStarted::Unread(format!(
-            "purlis could not tell whether it is removing this folder ({why})"
-        ))),
+        Err(why) => Err(NotStarted::Unread(why.to_string())),
     }
 }
 

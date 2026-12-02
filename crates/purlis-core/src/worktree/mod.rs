@@ -386,9 +386,7 @@ impl Refusal {
         match self {
             Self::BadWorkspace(ws) => format!("'{ws}' does not name a workspace in this project."),
             // UI.8's start sentence: a branch cut at a folder being removed is a start there.
-            Self::BeingRemoved { .. } => {
-                "purlis is removing this folder. Start the chat on a new branch.".to_owned()
-            }
+            Self::BeingRemoved { .. } => crate::sweep::START_ON_A_NEW_BRANCH.to_owned(),
             Self::BeingRemovedUnread { piece, why, .. } => format!(
                 "purlis could not tell whether it is removing the folder '{piece}' ({why}), so \
                  it did nothing there. Start the chat on a new branch."

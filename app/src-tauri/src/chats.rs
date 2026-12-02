@@ -2982,11 +2982,6 @@ impl Chats {
         size: Size,
         why: Why,
     ) -> Result<u32, String> {
-        // A folder purlis is removing starts no chat (A2.3, R-127): refused before anything
-        // runs where its mark is already there.
-        if let Some(refused) = self.held_by_a_removal(chat) {
-            return Err(refused);
-        }
         let session = purlis_core::opening::phase("open_session", || {
             self.open_it(
                 chat,
@@ -3009,15 +3004,6 @@ impl Chats {
                 ready.first_message.as_deref(),
             )
         })?;
-        // And read again now the chat is registered as open, under the lock a mark is taken
-        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
-        // two one always sees the other. Refused here, the session is closed.
-        if let Some(refused) = self.held_by_a_removal(chat) {
-            if let Err(why) = self.close(session) {
-                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
-            }
-            return Err(refused);
-        }
         self.floorless_at(session, ready.floorless.clone());
         Ok(session)
     }
@@ -5347,6 +5333,67 @@ impl Chats {
     /// already ended, and only that run is in the event log and this machine's count (#2250).
     #[allow(clippy::too_many_arguments)]
     fn open_it(
+        &self,
+        chat: &Chat,
+        program: String,
+        command: Vec<String>,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        harness: Option<Harness>,
+        declared: Option<&purlis_core::harness_declaration::Declaration>,
+        conversation: Option<String>,
+        how: purlis_core::reopen::Reopened,
+        plugins: &purlis_core::harness_plugin::Chosen,
+        sandbox: Option<&purlis_core::sandbox::Applied>,
+        unsandboxed: Option<&purlis_core::sandbox::Lifted>,
+        size: Size,
+        operator_shell: bool,
+        why: Why,
+        sign_in: Option<&purlis_core::profilesignin::AtStart>,
+        first_message: Option<&str>,
+    ) -> Result<u32, String> {
+        // A folder purlis is removing starts no chat (A2.3, R-127), on a profile or on none:
+        // refused before anything runs where its mark is already there. The person's own shell
+        // is not held (ADR 0027, amended 2026-11-29).
+        let held = !operator_shell;
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            return Err(refused);
+        }
+        let session = self.open_it_checked(
+            chat,
+            program,
+            command,
+            args,
+            env,
+            harness,
+            declared,
+            conversation,
+            how,
+            plugins,
+            sandbox,
+            unsandboxed,
+            size,
+            operator_shell,
+            why,
+            sign_in,
+            first_message,
+        )?;
+        // And read again now the chat is registered as open, under the lock a mark is taken
+        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
+        // two one always sees the other. Refused here, the session is closed.
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            if let Err(why) = self.close(session) {
+                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
+            }
+            return Err(refused);
+        }
+        Ok(session)
+    }
+
+    /// [`Self::open_it`] without the removal's check: the session, started again once where its
+    /// first run's project settings failed.
+    #[allow(clippy::too_many_arguments)]
+    fn open_it_checked(
         &self,
         chat: &Chat,
         program: String,

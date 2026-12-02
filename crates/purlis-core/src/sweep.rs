@@ -405,9 +405,9 @@ pub enum PruneKept {
     GoneTaskRunning(finished::Folder),
     /// Its folder is gone, and its branch is not finished.
     GoneNotFinished(finished::Folder, NotFinished),
-    /// Its folder is gone, and another removal holds it, or whether one does cannot be told
-    /// (A2.3, R-131): that removal clears it.
-    BeingRemoved(finished::Folder),
+    /// Its folder is gone, and another removal holds it (A2.3, R-131): that removal clears it.
+    /// Where whether one does cannot be told, why (fail closed).
+    BeingRemoved(finished::Folder, Option<String>),
     /// git's registration of it is locked, for a reason that is not purlis's (C45), as git
     /// holds it: raw, until [`Kept`] cleans it.
     Locked(Option<String>),
@@ -434,9 +434,12 @@ impl From<PruneKept> for Kept {
             PruneKept::NotFinished(not) => Self::Not(not),
             PruneKept::GoneTaskRunning(folder) => Self::Task(clears(&folder)),
             PruneKept::GoneRecordAlone(folder) => Self::Not(NotFinished::Unread(clears(&folder))),
-            PruneKept::BeingRemoved(_) => Self::Not(NotFinished::Unread(
-                "purlis is already removing it, or could not tell whether it is".to_owned(),
+            PruneKept::BeingRemoved(_, None) => Self::Not(NotFinished::Unread(
+                "purlis is already removing it".to_owned(),
             )),
+            PruneKept::BeingRemoved(_, Some(why)) => Self::Not(NotFinished::Unread(format!(
+                "purlis could not tell whether it is already removing it ({why})"
+            ))),
             PruneKept::GoneNotFinished(folder, not) => Self::Not(NotFinished::Unread(format!(
                 "{}, and {}",
                 clears(&folder),
@@ -594,6 +597,11 @@ pub struct BeingRemoved {
 /// (R-129): it exits 0, since the removal it asked for is happening.
 pub const ALREADY_REMOVING: &str = "purlis is already removing this folder.";
 
+/// What the window says where a chat's start reaches a folder being removed (R-130, UI.8): no
+/// Repos in it, mounted or not.
+pub const START_ON_A_NEW_BRANCH: &str =
+    "purlis is removing this folder. Start the chat on a new branch.";
+
 impl BeingRemoved {
     /// **What a chat is told** (R-130, D24.4): the clause that sends it to Repos only once the
     /// Repos view is mounted ([`view_is_mounted`]).
@@ -610,7 +618,7 @@ impl BeingRemoved {
     /// **What the window says where a chat's start reaches it** (R-130, UI.8): no Repos in it,
     /// mounted or not.
     pub fn in_window(&self) -> String {
-        "purlis is removing this folder. Start the chat on a new branch.".to_owned()
+        START_ON_A_NEW_BRANCH.to_owned()
     }
 
     /// **A chat's refusal**: the folder, by its repo and name, then [`Self::to_a_chat`]. Both

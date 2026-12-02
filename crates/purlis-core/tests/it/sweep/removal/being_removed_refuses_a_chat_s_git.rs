@@ -37,7 +37,7 @@ fn chat_3(harnessed: bool) -> Asker {
 }
 
 #[test]
-fn the_guard_s_ask_about_a_marked_folder_is_answered_being_removed() {
+fn being_removed_refuses_a_chat_s_git() {
     purlis_core::unsteered!();
     let _unmounted = sweep::view_mounted_for_a_test(false);
     let f = support::plane_with_clone("api");

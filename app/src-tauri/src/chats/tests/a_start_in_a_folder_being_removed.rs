@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **A chat's start in a folder purlis is removing is refused** (A2.3, R-127, UI.8): the
-//! window is told so in its own words, and no session is opened; a start in the folder beside
-//! it, which nobody removes, goes on.
+//! window is told so in its own words, and no session is opened, on a profile or on none; the
+//! person's own shell there, and a start in the folder beside it, go on.
 
 use purlis_core::engine::Size;
 use purlis_core::reopen::Chat;
@@ -84,9 +84,23 @@ fn a_chat_s_start_in_a_folder_being_removed_is_refused_in_the_window_s_words() {
         "purlis is removing this folder. Start the chat on a new branch."
     );
     assert!(host.openings().is_empty(), "a session was opened");
+    // A chat on no profile is refused the same.
+    let refused = chats
+        .start(&chat(&done), SIZE)
+        .expect_err("refused on no profile");
+    assert_eq!(
+        refused,
+        "purlis is removing this folder. Start the chat on a new branch."
+    );
+    assert!(host.openings().is_empty(), "a session was opened");
+    // The person's own shell there is not held (ADR 0027, amended 2026-11-29).
+    chats
+        .start_operator_shell(&chat(&done), SIZE)
+        .expect("the person's shell starts");
+    assert_eq!(host.openings().len(), 1);
 
     chats
         .start_ready(&chat(&other), &a_shell_ready(), SIZE)
         .expect("the folder beside it starts");
-    assert_eq!(host.openings().len(), 1);
+    assert_eq!(host.openings().len(), 2);
 }
