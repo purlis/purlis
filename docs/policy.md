@@ -129,6 +129,9 @@ The window only says the policy; the app resolves it, as below.
 
 ## When a guard is wrong about your case
 
-Set its family to `log` in `[policy]`, commit it, and press Accept in the window; the chat's
-next start runs it that way. Or run the command yourself, in your own terminal: these guards
+Set its family to `log` in `[policy]`, commit it, and press Accept in the window; every chat
+of the project running then follows it from its next step: its hook, the policy a task it
+dispatches starts with, and its forge route's `guards.merge`. Its sandbox stays as it started
+until you restart it. If purlis itself restarts before the chat does, the chat goes back to what
+it started under until its own restart. Or run the command yourself, in your own terminal: these guards
 bound what an agent does with your authority, never what you do.

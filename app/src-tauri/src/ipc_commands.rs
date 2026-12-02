@@ -89,6 +89,7 @@ macro_rules! app_commands {
                 opener::window_holds_planes,
                 readonly::project_read_only,
                 reposmodel::repos_model,
+                mergewatch::merge_watch_focus,
                 reposmodel::repos_view_closed,
                 harnessdecls::project_harness_declarations,
                 harnessdecls::open_harness_declaration,

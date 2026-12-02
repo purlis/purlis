@@ -252,6 +252,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "dispatch_grants_needed",
             "dispatch_standing",
             "grantable_folders",
+            "merge_watch_focus",
             "opened_chats",
             "persona_grants_held",
             "plane_pin",

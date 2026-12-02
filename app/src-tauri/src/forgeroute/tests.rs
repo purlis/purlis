@@ -608,10 +608,12 @@ fn a_chats_merge_stance_is_made_with_the_policy_of_the_chain_that_dispatched_it(
     let scene = Scene::with_seams(
         None,
         Seams::stubs().pin,
-        Arc::new(move |_, chain| {
-            kept.lock().unwrap().push(chain.map(str::to_owned));
-            Arc::new(purlis_core::forge::mergestance::HoldMerges)
-        }),
+        Arc::new(
+            move |_, floors: purlis_core::forge::mergestance::ChatFloors| {
+                kept.lock().unwrap().push((floors.chain)());
+                Arc::new(purlis_core::forge::mergestance::HoldMerges)
+            },
+        ),
     );
 
     let _two = scene
@@ -639,10 +641,12 @@ fn a_runners_chat_is_made_its_merge_stance_with_the_strict_chain() {
     let scene = Scene::with_seams(
         None,
         Seams::stubs().pin,
-        Arc::new(move |_, chain| {
-            kept.lock().unwrap().push(chain.map(str::to_owned));
-            Arc::new(purlis_core::forge::mergestance::HoldMerges)
-        }),
+        Arc::new(
+            move |_, floors: purlis_core::forge::mergestance::ChatFloors| {
+                kept.lock().unwrap().push((floors.chain)());
+                Arc::new(purlis_core::forge::mergestance::HoldMerges)
+            },
+        ),
     );
     scene
         .pairing

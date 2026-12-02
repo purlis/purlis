@@ -217,6 +217,7 @@ async fn every_program_a_held_project_has_is_answered_with_what_takes_it_back() 
                 armed_skills: None,
                 skills_not_there: None,
                 pools_held: None,
+                start_policy: None,
             },
             HeldProgram {
                 program: shell,
@@ -238,6 +239,7 @@ async fn every_program_a_held_project_has_is_answered_with_what_takes_it_back() 
                 armed_skills: None,
                 skills_not_there: None,
                 pools_held: None,
+                start_policy: None,
             },
         ],
         "running and ended, never closed"

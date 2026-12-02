@@ -384,6 +384,13 @@ pub struct Chat {
     /// other chat, and every record written before this field — not a format change, for
     /// [`Self::pinned`]'s reason.
     pub left_behind_in: Option<String>,
+    /// **The id of the container that runner was left behind in**, beside
+    /// [`Self::left_behind_in`] (#8581): `purlis pool left-behind --remove` frees the runner's
+    /// name, so a new runner of the pool, left behind in turn, can have a home of the same name
+    /// holding another conversation, and the mark is judged by this container where it names
+    /// one. `None` is every other chat, and every mark written before this field, which is judged
+    /// by its home alone — not a format change, for [`Self::pinned`]'s reason.
+    pub left_behind_container: Option<String>,
 }
 
 /// **A chat's hibernation as the record keeps it** ([`Chat::hibernated`]): its cause and when.
@@ -593,6 +600,44 @@ pub struct HandedFrom {
     /// asker** ([`crate::enforcement::Resolved::for_chat`]). Written by the app from its record
     /// of the asking chat; `None` for a record written before it, which is the project's alone.
     pub policy: Option<String>,
+}
+
+/// **A chat's chain floor** (#7729): the strictest `[policy]` along the chain that dispatched it
+/// ([`HandedFrom::policy`]), which no judgement made for that chat is looser than
+/// ([`crate::enforcement::Resolved::for_chat`]). `None` for a chat nobody dispatched, and for one
+/// whose chain the person's Accept lifted, which cleared it ([`chain_lifted_by_a_press`]).
+///
+/// **The one place that reads it**: the hook's answer, what a task it dispatches inherits, its
+/// brokered commits, its vault checks, its masking and its forge route each take this, so they
+/// all lift together and never disagree.
+pub fn chain_floor(from: Option<&HandedFrom>) -> Option<&str> {
+    from.and_then(|from| from.policy.as_deref())
+}
+
+/// **Whether the person's Accept lifts the chain of a chat dispatched `from`** (#7729, R10):
+/// each chat above it is found, by its stable id, among this project's open chats, `open`,
+/// which maps each one's id to how it was dispatched (`None` for one nobody dispatched).
+///
+/// **Fails closed**: a chat above that has closed, is not found among this project's open chats
+/// (one of another project), or has no stable id keeps the chain's floor, and so does a chain
+/// that names a chat twice.
+pub fn chain_lifted_by_a_press(
+    from: &HandedFrom,
+    open: &std::collections::HashMap<String, Option<HandedFrom>>,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut above = from.id.as_deref();
+    while let Some(id) = above {
+        if !seen.insert(id) {
+            return false;
+        }
+        match open.get(id) {
+            None => return false,
+            Some(None) => return true,
+            Some(Some(next)) => above = next.id.as_deref(),
+        }
+    }
+    false
 }
 
 /// How one chat started another (the spec's two modes of a dispatch, #1434).
@@ -1983,6 +2028,10 @@ struct ChatOnDisk {
     /// [`Chat::left_behind_in`]. Absent for every other chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left_behind_in: Option<String>,
+    /// The container its runner was left behind in — see [`Chat::left_behind_container`]. Absent
+    /// for every other chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    left_behind_container: Option<String>,
 }
 
 /// The pieces of own work a record holds, each that reads whole and is of its shape, the latest
@@ -2298,6 +2347,7 @@ impl From<&Chat> for ChatOnDisk {
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
             left_behind_in: chat.left_behind_in.clone(),
+            left_behind_container: chat.left_behind_container.clone(),
         }
     }
 }
@@ -2392,9 +2442,78 @@ impl From<ChatOnDisk> for Chat {
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
             left_behind_in: chat.left_behind_in,
+            left_behind_container: chat.left_behind_container,
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod chain_floor_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// How a chat was dispatched by the chat `above`, under a strict chain.
+    fn from(above: Option<&str>) -> HandedFrom {
+        HandedFrom {
+            id: above.map(str::to_owned),
+            chat: 1,
+            name: "steward 1".to_owned(),
+            workspace: crate::active::Place::Workspace("alpha".to_owned()),
+            report: Owed::Due,
+            mode: Mode::Task,
+            depth: 1,
+            root: None,
+            by_person: false,
+            above: None,
+            long: false,
+            policy: Some(crate::enforcement::Resolved::strict().spelled()),
+        }
+    }
+
+    #[test]
+    fn the_chain_floor_is_the_records_policy_and_none_once_cleared() {
+        let mut task = from(Some("p"));
+        assert_eq!(
+            chain_floor(Some(&task)),
+            Some(crate::enforcement::Resolved::strict().spelled().as_str())
+        );
+        task.policy = None;
+        assert_eq!(chain_floor(Some(&task)), None);
+        assert_eq!(chain_floor(None), None);
+    }
+
+    #[test]
+    fn a_press_lifts_a_chain_whose_every_chat_above_is_open_in_this_project() {
+        // p, started by the person; m, dispatched by p; the task, dispatched by m.
+        let open = HashMap::from([
+            ("p".to_owned(), None),
+            ("m".to_owned(), Some(from(Some("p")))),
+        ]);
+        assert!(chain_lifted_by_a_press(&from(Some("m")), &open));
+        assert!(chain_lifted_by_a_press(&from(Some("p")), &open));
+    }
+
+    #[test]
+    fn a_chain_whose_chat_above_closed_or_is_another_projects_keeps_its_floor() {
+        // m is open, but p, which dispatched it, has closed (or is open in another project).
+        let open = HashMap::from([("m".to_owned(), Some(from(Some("p"))))]);
+        assert!(!chain_lifted_by_a_press(&from(Some("m")), &open));
+        assert!(!chain_lifted_by_a_press(&from(Some("elsewhere")), &open));
+        // A chat above with no stable id is not found.
+        assert!(!chain_lifted_by_a_press(&from(None), &open));
+        let unnamed = HashMap::from([("m".to_owned(), Some(from(None)))]);
+        assert!(!chain_lifted_by_a_press(&from(Some("m")), &unnamed));
+    }
+
+    #[test]
+    fn a_chain_that_names_a_chat_twice_keeps_its_floor() {
+        let open = HashMap::from([
+            ("a".to_owned(), Some(from(Some("b")))),
+            ("b".to_owned(), Some(from(Some("a")))),
+        ]);
+        assert!(!chain_lifted_by_a_press(&from(Some("a")), &open));
+    }
+}

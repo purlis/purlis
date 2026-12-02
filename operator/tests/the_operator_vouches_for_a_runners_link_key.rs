@@ -174,6 +174,11 @@ fn pool() -> Pool {
     Pool::new("team", PoolSpec::new(IMAGE))
 }
 
+/// [`pool`] as a pass reads it, saying `status`.
+fn pool_saying(status: Option<PoolStatus>) -> Pool {
+    Pool { status, ..pool() }
+}
+
 /// A pod as upstream makes it from the operator's template for the pool, its first step ended
 /// as `ended` says.
 fn pod(ended: Option<(i32, &str)>) -> Pod {
@@ -979,7 +984,12 @@ fn a_pools_status_names_the_operators_key_and_cluster_and_is_written_until_it_do
         }
     );
     // Written while the pool says anything else, with a next key no longer held taken away.
-    let patch = pool_status_patch(None, &status).expect("written");
+    let patch = pool_status_patch(&pool_saying(None), &status).expect("written");
+    assert_eq!(
+        patch.get("metadata"),
+        None,
+        "a pool read with no version names none"
+    );
     assert_eq!(
         patch["status"]["signingKey"],
         fixture("operator-key.txt").trim()
@@ -994,8 +1004,31 @@ fn a_pools_status_names_the_operators_key_and_cluster_and_is_written_until_it_do
         signing_key: Some("ed25519:00".into()),
         ..PoolStatus::default()
     };
-    assert!(pool_status_patch(Some(&older), &status).is_some());
-    assert_eq!(pool_status_patch(Some(&status), &status), None);
+    assert!(pool_status_patch(&pool_saying(Some(older)), &status).is_some());
+    assert_eq!(
+        pool_status_patch(&pool_saying(Some(status.clone())), &status),
+        None
+    );
+}
+
+/// **A pass writes a Pool's status only over the Pool as it read it** (#8640): its patch names the
+/// `resourceVersion` it read, so the cluster refuses it with a conflict where the Pool changed
+/// since, and the watch brings the Pool as it is to the next pass. A merge patch worked out from an
+/// older read would otherwise replace whatever was written in between.
+#[test]
+fn a_pools_status_is_written_only_over_the_pool_as_it_was_read() {
+    let mut read = pool_saying(None);
+    read.metadata.resource_version = Some("41".into());
+    let next = vouch::pool_status(&keys(), CLUSTER, None, ROLL_NOW);
+    let patch = pool_status_patch(&read, &next).expect("a change");
+    assert_eq!(patch["metadata"]["resourceVersion"], "41");
+    assert_eq!(patch["status"]["cluster"], CLUSTER);
+    read.status = Some(next.clone());
+    assert_eq!(
+        pool_status_patch(&read, &next),
+        None,
+        "nothing written where nothing changes"
+    );
 }
 
 /// **The operator's word for what it does holds ten minutes, and is signed again with five left**
@@ -1008,7 +1041,10 @@ fn a_pools_status_carries_the_operators_word_for_what_it_does_signed_again_near_
     // Kept as it is while more than five minutes are left, so the status is not written again.
     let later = vouch::pool_status(&keys(), CLUSTER, Some(&first), ROLL_NOW + 200);
     assert_eq!(later.capabilities_vouch, Some(word.clone()));
-    assert_eq!(pool_status_patch(Some(&first), &later), None);
+    assert_eq!(
+        pool_status_patch(&pool_saying(Some(first.clone())), &later),
+        None
+    );
     // With five minutes left, signed again for another ten.
     let renewed = vouch::pool_status(&keys(), CLUSTER, Some(&first), ROLL_NOW + 301);
     let again = renewed.capabilities_vouch.expect("its word again");
@@ -1070,7 +1106,10 @@ fn during_a_roll_a_pools_status_names_the_next_key_and_the_current_keys_word_for
         capabilities_vouch: status.capabilities_vouch.clone(),
         ..later.clone()
     };
-    assert_eq!(pool_status_patch(Some(&status), &unchanged), None);
+    assert_eq!(
+        pool_status_patch(&pool_saying(Some(status.clone())), &unchanged),
+        None
+    );
     // In it: signed again, holding seven days from then.
     let renewed = vouch::pool_status(&rolling(), CLUSTER, Some(&status), ROLL_NOW + 6 * DAY + 1);
     assert_eq!(
@@ -1095,7 +1134,7 @@ fn during_a_roll_a_pools_status_names_the_next_key_and_the_current_keys_word_for
     let after = vouch::pool_status(&promoted, CLUSTER, Some(&status), ROLL_NOW + 20);
     assert_eq!(after.signing_key, status.next_signing_key);
     assert_eq!(after.next_signing_key, None);
-    let patch = pool_status_patch(Some(&status), &after).expect("written");
+    let patch = pool_status_patch(&pool_saying(Some(status.clone())), &after).expect("written");
     assert_eq!(patch["status"]["nextSigningKey"], serde_json::Value::Null);
     assert_eq!(
         patch["status"]["nextSigningKeyVouch"],

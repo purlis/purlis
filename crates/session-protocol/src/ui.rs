@@ -1366,6 +1366,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // row alone. A chat never turns off, or shortens, when the app may end another chat.
     "hibernate_after",
     "set_hibernate_after",
+    // What this window shows, told to the merge watches (C2, #8155): the window's own focus sets
+    // how often purlis reads the forge. A link has no window to show, and a chat never paces
+    // the reads.
+    "merge_watch_focus",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on
