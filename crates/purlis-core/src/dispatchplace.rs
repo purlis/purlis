@@ -2038,9 +2038,11 @@ fn left_in(clone: &Path, branch: &str) -> Result<Option<BranchLeft>, NotDone> {
             )));
         }
     };
-    let against = base
-        .as_deref()
-        .map_or_else(|| "HEAD".to_owned(), |base| worktree::base_ref(clone, base));
+    let against = match base.as_deref() {
+        None => "HEAD".to_owned(),
+        // A base the clone has no ref of is no reading at all.
+        Some(base) => worktree::base_ref(clone, base).ok_or_else(unread)?,
+    };
     let landed = if is_in(clone, &named, &against).ok_or_else(unread)? {
         LeftIn::Merged
     } else if base

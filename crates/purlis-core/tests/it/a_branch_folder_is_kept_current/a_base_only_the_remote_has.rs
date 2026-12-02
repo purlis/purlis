@@ -121,3 +121,34 @@ fn a_base_that_is_not_a_branch_name_is_refused_and_nothing_is_recorded() {
     assert_eq!(code, 1, "{said}");
     assert_eq!(purlis_core::worktree::recorded_base(&w.clone, "p1"), before);
 }
+
+/// #8632: a recorded base's ref is looked up by its whole name. A branch made by hand as
+/// `refs/heads/origin/x` (its ref `refs/heads/refs/heads/origin/x`), which git's rules for a
+/// short name find for `refs/heads/origin/x`, answers for the base `origin/x` neither while the
+/// remote-tracking branch is there nor once it is pruned.
+#[test]
+fn a_branch_named_like_the_bases_ref_does_not_answer_for_it() {
+    purlis_core::unsteered!();
+    let w = world();
+    let theirs = they_publish(&w, "x");
+    git(&w.clone, &["branch", "lane", &theirs]);
+    git(&w.clone, &["branch", "refs/heads/origin/x", &theirs]);
+    purlis_core::worktree::record_base(&w.clone, "lane", "origin/x").unwrap();
+
+    assert_eq!(
+        purlis_core::worktree::base_ref(&w.clone, "origin/x").as_deref(),
+        Some("refs/remotes/origin/x")
+    );
+
+    git(&w.clone, &["update-ref", "-d", "refs/remotes/origin/x"]);
+    assert_eq!(
+        purlis_core::worktree::base_ref(&w.clone, "origin/x"),
+        None,
+        "the clone has no ref of origin/x"
+    );
+    assert!(
+        !purlis_core::worktree::standing::drop_if_merged(&w.plane, WS, REPO, "lane"),
+        "the branch reached only the decoy, not its base"
+    );
+    assert_eq!(out(&w.clone, &["branch", "--list", "lane"]), "lane");
+}

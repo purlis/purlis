@@ -254,11 +254,22 @@ pub(super) fn merged(
             first_line(said).trim_end_matches('.')
         ));
     }
-    let conflicted = gitstate::unmerged(&here.folder);
+    // Fail closed (#8632): a list git could not give, read as empty, would commit the merge
+    // with its conflicts in it.
+    let unread = |said: String| {
+        format!(
+            "the merge of {} into {label} stopped, and git could not list the conflicted files: \
+             {}. Resolve them in the folder, then `purlis worktree update --continue`; or \
+             `purlis worktree update --abort` puts the branch back where it was",
+            brought.base,
+            first_line(&said).trim_end_matches('.')
+        )
+    };
+    let conflicted = gitstate::unmerged_read(&here.folder).map_err(unread)?;
     if take_base_baselines {
         take_the_bases_copy(here, &note.onto, &conflicted)?;
     }
-    let left = gitstate::unmerged(&here.folder);
+    let left = gitstate::unmerged_read(&here.folder).map_err(unread)?;
     if left.is_empty() {
         committed(here, &note, None)?;
         return Ok(finished(here, &note, brought, say));

@@ -10,6 +10,7 @@
   that name, which the folder's status, branch clean-up and merged-request checks read as that
   remote-tracking branch (#8365). Cutting a new folder with `purlis worktree add --base
   origin/<branch>` still needs the clone's own branch, and it refuses a new branch named like a
-  remote's (`origin/x`), which would stand in for that remote-tracking branch. A `--continue`
+  remote's (`origin/x`, in any case) or starting with `refs/`, which would stand in for that
+  remote-tracking branch. A `--continue`
   message is checked as a commit's is: purlis's own provenance lines are refused, and one that
   starts with `-` is taken as the message.
