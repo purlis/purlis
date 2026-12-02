@@ -17,6 +17,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::pieces::{Kind, Piece};
 
@@ -81,12 +82,71 @@ pub fn of(piece: &Piece, conversation: &str) -> Last {
 /// **When a background shell's output last changed** (#8623), by its file's time of change,
 /// where that file is the chat's own ([`own_file`]); none for any other kind of piece, or a file
 /// that is gone or not its own. Nothing of what the file holds is read.
-pub fn shell_wrote_at(piece: &Piece, conversation: &str) -> Option<std::time::SystemTime> {
+///
+/// A command whose line sends its output to a file (`cargo test > out.txt 2>&1`) leaves its
+/// harness's file still, so the latest change of such a file counts too, where it is the chat's
+/// own ([`redirected_wrote_at`]).
+pub fn shell_wrote_at(piece: &Piece, conversation: &str) -> Option<SystemTime> {
     if piece.kind != Kind::Shell {
         return None;
     }
     let real = own_file(Path::new(piece.output.as_deref()?), conversation, &piece.id)?;
-    std::fs::metadata(real).ok()?.modified().ok()
+    let own = std::fs::metadata(&real)
+        .ok()
+        .and_then(|meta| meta.modified().ok());
+    own.into_iter()
+        .chain(redirected_wrote_at(&piece.what, &real))
+        .max()
+}
+
+/// **When a file command line `command` sends output to last changed** (#8623), where that file
+/// is the chat's own: in its conversation's `scratchpad`, or in the temporary folder its
+/// confinement made (`charter-chat-…`), both found from `own`, the real path of the piece's own
+/// output file (`<conversation>/tasks/<id>.output`). The line is the harness's record of the
+/// command, read for its redirections alone: a target that is an absolute path, written out
+/// with nothing for the shell to expand, whose real path is a regular file of one name there.
+/// Its time of change is read, and nothing it holds.
+fn redirected_wrote_at(command: &str, own: &Path) -> Option<SystemTime> {
+    let conversation = own.parent()?.parent()?;
+    let mut mine = vec![conversation.join("scratchpad")];
+    mine.extend(
+        own.ancestors()
+            .find(|dir| {
+                dir.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(super::kept::CHAT_FOLDER))
+            })
+            .map(Path::to_path_buf),
+    );
+    redirect_targets(command)
+        .into_iter()
+        .filter_map(|target| {
+            let real = std::fs::canonicalize(target).ok()?;
+            if !mine.iter().any(|dir| real.starts_with(dir) && real != *dir) {
+                return None;
+            }
+            let meta = std::fs::metadata(&real).ok()?;
+            (meta.is_file() && one_name(&meta))
+                .then(|| meta.modified().ok())
+                .flatten()
+        })
+        .max()
+}
+
+/// The files command line `command` sends output to: the word after each unquoted `>`, `>>`,
+/// `&>` and `&>>` (and their `|` forms), where it is an absolute path with nothing to expand.
+fn redirect_targets(command: &str) -> Vec<PathBuf> {
+    const TO_A_FILE: [&str; 7] = [">", ">>", ">|", ">>|", "&>", "&>>", "&>|"];
+    let Ok(toks) = crate::shellseg::lex(command) else {
+        return Vec::new();
+    };
+    crate::shellseg::split_punctuation(toks)
+        .windows(2)
+        .filter(|pair| pair[0].is_op(&TO_A_FILE))
+        .map(|pair| pair[1].text.as_str())
+        .filter(|word| word.starts_with('/') && !word.contains(['$', '`', '*', '?', '~', '[']))
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// **The real path of `path` where it is a file the harness keeps for piece `id` of

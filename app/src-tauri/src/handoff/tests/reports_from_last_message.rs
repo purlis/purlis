@@ -340,48 +340,52 @@ fn said_to_be(held: &Held, task: u32) -> String {
 }
 
 #[test]
-fn a_task_waiting_on_its_background_command_with_no_activity_for_ten_minutes_is_stalled_8623() {
+fn a_task_waiting_on_its_background_command_with_no_output_for_twenty_minutes_is_noted_8623() {
     use std::time::{Duration, Instant};
     let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_waiting_on(&held, task, one_background_command());
     assert_eq!(said_to_be(&held, task), "waiting on its own work");
 
-    // Inside ten minutes: nothing.
-    crate::silence::look(&held, Instant::now() + Duration::from_secs(9 * 60));
+    // Inside twenty minutes, as a healthy build may be: nothing.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(15 * 60));
     assert_eq!(held.tasks().quiet().note_of(task), None);
+    assert_eq!(said_to_be(&held, task), "waiting on its own work");
 
-    // Past them: stalled, on its row and its tab, and in a note to the chat that asked.
-    crate::silence::look(&held, Instant::now() + Duration::from_secs(11 * 60));
-    let said = held.tasks().quiet().note_of(task).expect("noted");
-    assert!(
-        said.starts_with(&format!(
-            "task 'check prod' (chat {task}) is stalled: no activity for 1"
-        )),
-        "{said}"
-    );
-    assert!(said.contains("A tell wakes it"), "{said}");
+    // Past them: on its row, in a note to the chat that asked, and on its tab in plain words.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
     let words = held.tasks().ledger().talk.from_person(steward);
     assert_eq!(words.len(), 1, "{words:?}");
+    let told = purlis_core::dispatchtalk::person_said(&words[0]);
     assert!(
-        purlis_core::dispatchtalk::person_said(&words[0]).contains(&said),
-        "{words:?}"
+        told.contains(&format!(
+            "task 'check prod' (chat {task}) has had no output for 2"
+        )),
+        "{told}"
     );
+    assert!(told.contains("dispatch_tell wakes it"), "{told}");
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
     assert!(
-        said_to_be(&held, task).starts_with("stalled: no activity for "),
+        shown.starts_with("This task has printed nothing for 2"),
+        "{shown}"
+    );
+    assert!(shown.ends_with("Send it a message to wake it."), "{shown}");
+    assert!(!shown.contains("dispatch_tell"), "{shown}");
+    assert!(
+        said_to_be(&held, task).starts_with("no output for "),
         "{}",
         said_to_be(&held, task)
     );
     assert!(open_chats(&held).contains(&task), "it ends nothing");
 
-    // Its command ends and wakes it: no longer stalled, and its tab's note comes down.
+    // Its command ends and wakes it: no longer noted, and its tab's note comes down.
     a_turn_begins(&held, task);
     assert_eq!(held.tasks().quiet().note_of(task), None);
-    assert_eq!(held.tasks().quiet().stalled_for(task), None);
+    assert_eq!(held.tasks().quiet().no_output_for(task), None);
 }
 
 #[test]
-fn a_task_waiting_on_a_monitor_or_a_helper_is_not_stalled_8623() {
+fn a_task_waiting_on_a_monitor_or_a_helper_is_not_noted_8623() {
     use std::time::{Duration, Instant};
     for in_flight in [
         purlis_core::ownwork::InFlight {

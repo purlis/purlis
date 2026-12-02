@@ -26,12 +26,15 @@
 //!   cannot plant words in it. While a command is in flight, only this limit applies: a command
 //!   that runs long is quiet by nature.
 //! - **Quiet**: nothing heard for the quiet limit (`quiet-note-minutes`, 15 by default).
-//! - **Stalled** (#8623): its turn ended waiting on a background command of its own, and for
-//!   [`STALLED_AFTER`] nothing was heard from it and no such command wrote output
-//!   ([`Watch::output_moved`]). Its harness wakes it when the command ends, and names no hook for
-//!   that end, so purlis cannot see it: a command that ended without waking the chat, or died,
-//!   leaves the chat waiting for good. The note says so, so that the chat that asked can wake it.
-//!   A file's time of change is read, never what it holds.
+//! - **No output** (#8623): its turn ended waiting on a background command of its own, and for
+//!   [`NO_OUTPUT_AFTER`] nothing was heard from it and no such command wrote output
+//!   ([`Watch::output_moved`]): to the file its harness keeps, or to a file of the chat's own its
+//!   command line sends its output to (`crate::ownwork::last::shell_wrote_at`). Its harness wakes
+//!   it when the command ends, and names no hook for that end, so purlis cannot see it: a command
+//!   that ended without waking the chat, or died, leaves the chat waiting for good. The note says
+//!   what purlis knows, no output, so that the chat that asked can wake it; the person's Notice
+//!   says it in plain words ([`Note::in_window`]). A file's time of change is read, never what it
+//!   holds.
 //!
 //! **One note a quiet stretch.** Any activity starts a new stretch; a stretch that goes on is
 //! not noted again. Plain Rust with no clock of its own: the app passes the time.
@@ -40,9 +43,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// **How long a task waiting on background commands of its own may go with nothing heard and
-/// no output before it is stalled** (#8623): ten minutes. A build that writes nothing for that
-/// long is rare; a chat left waiting for good costs an hour or more of nobody's attention.
-pub const STALLED_AFTER: Duration = Duration::from_secs(10 * 60);
+/// no output before it is noted** (#8623): twenty minutes. A healthy build can write nothing
+/// purlis sees for a quarter of an hour, where its output goes to a file purlis does not read the
+/// time of; a chat left waiting for good costs an hour or more of nobody's attention.
+pub const NO_OUTPUT_AFTER: Duration = Duration::from_secs(20 * 60);
 
 /// **Where a task's turn is**, as a look reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,8 +67,9 @@ pub enum Note {
     /// Nothing heard from it for `minutes`.
     Quiet { minutes: u64 },
     /// **Its turn ended waiting on a background command of its own, and for `minutes` nothing
-    /// was heard from it and no such command wrote output** (#8623).
-    Stalled { minutes: u64 },
+    /// was heard from it and no such command wrote output** (#8623), to its harness's file or to
+    /// a file of the chat's own its command line sends it to.
+    NoOutput { minutes: u64 },
     /// One command has run for `minutes`, `program` where the hook named one.
     OneCommand {
         minutes: u64,
@@ -81,10 +86,10 @@ impl Note {
                 "task '{name}' (chat {chat}) has shown no activity for {}",
                 minutes_said(*minutes)
             ),
-            Self::Stalled { minutes } => format!(
-                "task '{name}' (chat {chat}) is {}, waiting on a background command of its own: \
-                 the command may have ended without waking it. A tell wakes it",
-                stalled_said(*minutes)
+            Self::NoOutput { minutes } => format!(
+                "task '{name}' (chat {chat}) has had {}, waiting on a background command of its \
+                 own: the command may have ended without waking it. dispatch_tell wakes it",
+                no_output_said(*minutes)
             ),
             Self::OneCommand {
                 minutes,
@@ -102,12 +107,31 @@ impl Note {
             ),
         }
     }
+
+    /// **The Notice on task `name`'s own tab** (chat `chat`), for the person. A task with no
+    /// output from its background command gets a plain line of its own (#8623): no tool to call,
+    /// and no "still running", since its command may have ended.
+    pub fn in_window(&self, name: &str, chat: u32) -> String {
+        match self {
+            Self::NoOutput { minutes } => format!(
+                "This task has printed nothing for {} while waiting on a background command. The \
+                 command may have ended without waking it. Send it a message to wake it.",
+                minutes_said(*minutes)
+            ),
+            _ => format!(
+                "purlis notes that {}. It is still running: purlis ends nothing for it, and the \
+                 chat that asked was told too.",
+                self.said(name, chat)
+            ),
+        }
+    }
 }
 
-/// **What a stalled task is said to be** (#8623), `minutes` after it was last heard from: its
-/// list row, and its note.
-pub fn stalled_said(minutes: u64) -> String {
-    format!("stalled: no activity for {minutes} min")
+/// **What a task with no output from its background command is said to be** (#8623), `minutes`
+/// after it was last heard from: its list row, and its note. Only what purlis knows: nothing
+/// heard and nothing written, not that it stalled.
+pub fn no_output_said(minutes: u64) -> String {
+    format!("no output for {minutes} min")
 }
 
 fn minutes_said(minutes: u64) -> String {
@@ -127,8 +151,8 @@ struct Heard {
     command: Option<(Instant, Option<String>)>,
     /// This quiet stretch has been noted.
     noted: bool,
-    /// This quiet stretch was noted stalled (#8623).
-    stalled: bool,
+    /// This quiet stretch was noted as having no output (#8623).
+    no_output: bool,
 }
 
 /// What purlis has heard of each task of one project, in memory.
@@ -143,7 +167,7 @@ impl Watch {
         let heard = self.tasks.entry(task).or_default();
         heard.last = Some(now);
         heard.noted = false;
-        heard.stalled = false;
+        heard.no_output = false;
     }
 
     /// **A background command of task `task`'s wrote output at `at`** (#8623), as its file's time
@@ -160,11 +184,11 @@ impl Watch {
         true
     }
 
-    /// **How many minutes task `task` has been stalled for at `now`** (#8623): since it was last
-    /// heard from, where its stretch was noted stalled.
-    pub fn stalled_for(&self, task: u32, now: Instant) -> Option<u64> {
+    /// **How many minutes task `task` has had no output for at `now`** (#8623): since it was
+    /// last heard from, where its stretch was noted so.
+    pub fn no_output_for(&self, task: u32, now: Instant) -> Option<u64> {
         let heard = self.tasks.get(&task)?;
-        let last = heard.last.filter(|_| heard.stalled)?;
+        let last = heard.last.filter(|_| heard.no_output)?;
         Some(now.saturating_duration_since(last).as_secs() / 60)
     }
 
@@ -198,7 +222,7 @@ impl Watch {
     }
 
     /// **The note task `task` is owed at `now`, if any**: `at` says where its turn is; `quiet`
-    /// and `one_command` are the limits in force while it runs, and [`STALLED_AFTER`] while it
+    /// and `one_command` are the limits in force while it runs, and [`NO_OUTPUT_AFTER`] while it
     /// waits on its commands. Noted once a stretch. A task purlis has heard nothing from is not
     /// watched: its start is what the app's own start rules are about.
     pub fn look(
@@ -216,7 +240,7 @@ impl Watch {
         let note = match &heard.command {
             _ if at == At::OnItsCommands => {
                 let still = now.saturating_duration_since(heard.last?);
-                (still >= STALLED_AFTER).then_some(Note::Stalled {
+                (still >= NO_OUTPUT_AFTER).then_some(Note::NoOutput {
                     minutes: still.as_secs() / 60,
                 })
             }
@@ -235,7 +259,7 @@ impl Watch {
             }
         }?;
         heard.noted = true;
-        heard.stalled = matches!(note, Note::Stalled { .. });
+        heard.no_output = matches!(note, Note::NoOutput { .. });
         Some(note)
     }
 }
@@ -332,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_waiting_on_its_commands_with_nothing_heard_for_ten_minutes_is_stalled_once() {
+    fn a_task_waiting_on_its_commands_with_nothing_heard_for_twenty_minutes_is_noted_once() {
         let start = Instant::now();
         let mut watch = Watch::default();
         watch.command_began(TASK, Some("cargo".to_owned()), start);
@@ -346,15 +370,17 @@ mod tests {
                 ONE_COMMAND,
             )
         };
-        assert_eq!(look(&mut watch, 10), None, "nine minutes");
-        assert_eq!(watch.stalled_for(TASK, start + minutes(10)), None);
-        assert_eq!(look(&mut watch, 11), Some(Note::Stalled { minutes: 10 }));
-        assert_eq!(watch.stalled_for(TASK, start + minutes(25)), Some(24));
+        // A healthy build can write nothing to its own file for a quarter of an hour.
+        assert_eq!(look(&mut watch, 16), None, "fifteen minutes");
+        assert_eq!(look(&mut watch, 20), None, "nineteen minutes");
+        assert_eq!(watch.no_output_for(TASK, start + minutes(20)), None);
+        assert_eq!(look(&mut watch, 21), Some(Note::NoOutput { minutes: 20 }));
+        assert_eq!(watch.no_output_for(TASK, start + minutes(25)), Some(24));
         // Once a stretch.
         assert_eq!(look(&mut watch, 40), None);
-        // Its command ended and woke it: a new stretch, and no longer stalled.
+        // Its command ended and woke it: a new stretch, and no longer noted.
         watch.heard(TASK, start + minutes(41));
-        assert_eq!(watch.stalled_for(TASK, start + minutes(42)), None);
+        assert_eq!(watch.no_output_for(TASK, start + minutes(42)), None);
     }
 
     #[test]
@@ -380,11 +406,11 @@ mod tests {
                 ONE_COMMAND,
             )
         };
-        assert_eq!(look(&mut watch, 17), None);
-        assert_eq!(look(&mut watch, 18), Some(Note::Stalled { minutes: 10 }));
-        // The command writes again after the note: the stall is over.
+        assert_eq!(look(&mut watch, 27), None);
+        assert_eq!(look(&mut watch, 28), Some(Note::NoOutput { minutes: 20 }));
+        // The command writes again after the note: it is no longer noted.
         assert!(watch.output_moved(TASK, start + minutes(19)));
-        assert_eq!(watch.stalled_for(TASK, start + minutes(19)), None);
+        assert_eq!(watch.no_output_for(TASK, start + minutes(19)), None);
     }
 
     #[test]
@@ -399,12 +425,32 @@ mod tests {
     }
 
     #[test]
+    fn the_person_s_notice_says_a_quiet_command_plainly_and_names_no_tool() {
+        let shown = Note::NoOutput { minutes: 20 }.in_window("check prod", 9);
+        assert_eq!(
+            shown,
+            "This task has printed nothing for 20 minutes while waiting on a background \
+             command. The command may have ended without waking it. Send it a message to wake \
+             it."
+        );
+        assert!(!shown.contains("dispatch_tell"), "{shown}");
+        assert!(!shown.contains("still running"), "{shown}");
+        // A quiet running task's Notice reads as it did.
+        assert_eq!(
+            Note::Quiet { minutes: 15 }.in_window("check prod", 9),
+            "purlis notes that task 'check prod' (chat 9) has shown no activity for 15 \
+             minutes. It is still running: purlis ends nothing for it, and the chat that asked \
+             was told too."
+        );
+    }
+
+    #[test]
     fn a_note_is_said_in_purlis_s_words_with_the_program_where_one_was_named() {
         assert_eq!(
-            Note::Stalled { minutes: 10 }.said("check prod", 9),
-            "task 'check prod' (chat 9) is stalled: no activity for 10 min, waiting on a \
-             background command of its own: the command may have ended without waking it. A \
-             tell wakes it"
+            Note::NoOutput { minutes: 20 }.said("check prod", 9),
+            "task 'check prod' (chat 9) has had no output for 20 min, waiting on a background \
+             command of its own: the command may have ended without waking it. dispatch_tell \
+             wakes it"
         );
         assert_eq!(
             Note::Quiet { minutes: 15 }.said("check prod", 9),

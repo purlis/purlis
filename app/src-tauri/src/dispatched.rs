@@ -375,19 +375,19 @@ impl Drop for Parked {
 /// that ended, a command that hung up, a project that was let go.
 const A_WAIT_LOOKS_EVERY: Duration = Duration::from_millis(500);
 
-/// Chat `chat` as the app knows it now, for a module beside this one (#1981).
 /// **What task `task` is said to be, where it is `state`**: [`dispatched::State::say`], but for
-/// a task waiting on its own work that has stalled (#8623), which is said to be stalled, and for
-/// how long ([`purlis_core::silence::stalled_said`]).
+/// a task waiting on its own work that was noted as having no output (#8623), which is said to
+/// have had none, and for how long ([`purlis_core::silence::no_output_said`]).
 pub(crate) fn said_of(held: &Held, task: u32, state: dispatched::State) -> String {
-    match held.tasks().quiet().stalled_for(task) {
+    match held.tasks().quiet().no_output_for(task) {
         Some(minutes) if state == dispatched::State::WaitingOnItsOwnWork => {
-            purlis_core::silence::stalled_said(minutes)
+            purlis_core::silence::no_output_said(minutes)
         }
         _ => state.say(),
     }
 }
 
+/// Chat `chat` as the app knows it now, for a module beside this one (#1981).
 pub(crate) fn seen_now(held: &Held, chat: u32) -> Seen {
     seen(held, chat)
 }

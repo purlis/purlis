@@ -13,12 +13,12 @@
 //!   prompt is looked at, held to `quiet-note-minutes` and `one-command-note-minutes` as in
 //!   force for its dispatch (`purlis_core::dispatchlimits`). So is every task waiting on
 //!   background commands of its own alone (#8623), held to
-//!   [`purlis_core::silence::STALLED_AFTER`]: what those commands write counts as activity, by
+//!   [`purlis_core::silence::NO_OUTPUT_AFTER`]: what those commands write counts as activity, by
 //!   their output files' times of change, never what the files hold.
 //! - **A note goes two ways**: to the chat that asked, in purlis's own words, handed to its next
 //!   turn and typed a line where it may be (`dispatchtalk::Talk::quiet_word`); and to the task's
-//!   tab, a Notice the person can put away ([`EVENT`], [`task_quiet`]). **It ends nothing.** A
-//!   task heard from again takes its Notice down.
+//!   tab, a Notice in plain words of its own the person can put away ([`EVENT`], [`task_quiet`]).
+//!   **It ends nothing.** A task heard from again takes its Notice down.
 //!
 //! In memory only: nothing here is written anywhere, and a closed chat's goes with it.
 
@@ -40,7 +40,8 @@ pub const EVENT: &str = "task-quiet";
 pub struct TaskQuiet {
     pub plane: PlaneId,
     pub session: u32,
-    /// The note in purlis's words; none where the task was heard from again.
+    /// The Notice's line for the person ([`purlis_core::silence::Note::in_window`]); none where
+    /// the task was heard from again.
     pub said: Option<String>,
 }
 
@@ -68,10 +69,10 @@ impl Quiet {
         self.notes().get(&session).cloned()
     }
 
-    /// **How many minutes task `session` has been stalled for** (#8623), where it is
-    /// ([`Watch::stalled_for`]).
-    pub fn stalled_for(&self, session: u32) -> Option<u64> {
-        self.watch().stalled_for(session, Instant::now())
+    /// **How many minutes task `session` has had no output for** (#8623), where it was noted so
+    /// ([`Watch::no_output_for`]).
+    pub fn no_output_for(&self, session: u32) -> Option<u64> {
+        self.watch().no_output_for(session, Instant::now())
     }
 
     /// Chat `session` has closed: nothing is kept of it.
@@ -175,8 +176,9 @@ pub fn look(held: &Held, now: Instant) {
         };
         let said = note.said(&name, task);
         tracing::info!("purlis: {said}");
-        held.tasks().quiet().notes().insert(task, said.clone());
-        held.tell_task_quiet(task, Some(said.clone()));
+        let shown = note.in_window(&name, task);
+        held.tasks().quiet().notes().insert(task, shown.clone());
+        held.tell_task_quiet(task, Some(shown));
         {
             let mut ledger = held.tasks().ledger();
             ledger
