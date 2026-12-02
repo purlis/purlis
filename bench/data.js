@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796248309262,
+  "lastUpdate": 1796250357500,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66276,6 +66276,48 @@ window.BENCHMARK_DATA = {
             "value": 101.174943,
             "unit": "ms",
             "extra": "median of 5 runs: 99.551, 100.422, 101.175, 101.336, 101.591 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dc7600d12850ea7309aef9db4a161494a664a73a",
+          "message": "A held GraphQL merge names its pull request and raises an Ask (#8647) (#8683)\n\n* A held GraphQL merge names its pull request and raises an Ask (#8647)\n\nThe app's node lookup had pull_number_of_node as an inherent method beside\nthe NodeRepos trait's default Ok(None), so the route, which holds the lookup\nas dyn NodeRepos, never asked the forge for the number: every held\nmergePullRequest or enqueuePullRequest was refused with 'Nobody was asked'.\nThe number is now asked through the trait's own method, which has no\ndefault any more. Where the pull request still cannot be named and merges\nare held only because this machine has not accepted the policy, the chat\nis told so and where the person accepts it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VBD5T7THBZ8DV951GAR3DZ\nPurlis-Persona: steward\n\n* gh pr merge's own document, its input as one variable, raises the merge Ask (#8678)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VBD5T7THBZ8DV951GAR3DZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T20:30:09Z",
+          "tree_id": "ec9ae9b112fe1ee0cbd6363b1390d88bc660374c",
+          "url": "https://github.com/purlis/purlis/commit/dc7600d12850ea7309aef9db4a161494a664a73a"
+        },
+        "date": 1796250347055,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5283305,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.514, 0.518, 0.528, 0.538, 0.541 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1260945,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.044, 16.068, 16.126, 16.427, 16.645 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6568895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.004, 101.267, 101.657, 101.684, 103.332 ms"
           }
         ]
       }
