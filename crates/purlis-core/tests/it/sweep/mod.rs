@@ -22,6 +22,7 @@ use super::support::{self, git};
 
 mod a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch;
 mod a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title;
+mod a_held_finished_folder_is_heard_as_held;
 mod a_newer_v_closes_automatic_removal_and_proposes_with_newer_version;
 mod a_propose_run_removes_nothing_and_lists_every_finished_folder;
 mod a_run_of_some_workspaces_does_not_put_the_timer_off;
@@ -31,6 +32,8 @@ mod an_old_reader_reads_an_unknown_removed_variant_without_error;
 mod as_poll_secs_is_the_one_conversion_to_the_poller;
 mod each_open_and_timer_trigger_yields_its_scope_delay_and_forge;
 mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the_first_trigger;
+#[cfg(unix)]
+mod intent;
 mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;
 mod prune_dry_run_prints_from_swept;
 mod removed;
@@ -39,6 +42,8 @@ mod the_follow_up_names_the_trigger_due_first;
 mod the_open_read_starts_at_most_k_processes_per_folder;
 mod the_open_sweep_asks_the_forge_nothing;
 mod the_schedule_answers_each_trigger_on_a_virtual_clock;
+#[cfg(unix)]
+mod trash;
 mod while_who_is_open_is_unknown_every_folder_is_held;
 
 /// A second clone, `repo` in workspace `ws` of `f`'s plane, one commit on `main`.
@@ -112,6 +117,26 @@ pub fn swept_by(plane: &Path, scope: Scope, forge: Forges<'_>) -> sweep::Swept {
     .0
 }
 
+/// [`swept_with`], and what the run told as it went ([`sweep::run_heard`]).
+pub fn heard_with(
+    plane: &Path,
+    scope: Scope,
+    mode: Mode,
+    open: &(dyn Fn() -> OpenChats + Sync),
+) -> (sweep::Swept, Vec<sweep::Heard>) {
+    let mut heard = Vec::new();
+    let (swept, _) = swept_hearing(
+        plane,
+        scope,
+        mode,
+        &Counting::default(),
+        open,
+        Forges::none(),
+        &mut |one| heard.push(one),
+    );
+    (swept, heard)
+}
+
 /// [`swept_with`], asking `forge`.
 fn swept_asking(
     plane: &Path,
@@ -120,6 +145,19 @@ fn swept_asking(
     records: &dyn sweep::Records,
     open: &(dyn Fn() -> OpenChats + Sync),
     forge: Forges<'_>,
+) -> (sweep::Swept, Vec<String>) {
+    swept_hearing(plane, scope, mode, records, open, forge, &mut |_| {})
+}
+
+/// [`swept_asking`], telling `heard` what the run hears.
+fn swept_hearing(
+    plane: &Path,
+    scope: Scope,
+    mode: Mode,
+    records: &dyn sweep::Records,
+    open: &(dyn Fn() -> OpenChats + Sync),
+    forge: Forges<'_>,
+    heard: &mut dyn FnMut(sweep::Heard),
 ) -> (sweep::Swept, Vec<String>) {
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
@@ -143,11 +181,12 @@ fn swept_asking(
         trigger: Trigger::ProjectOpened,
     };
     let mut said = Vec::new();
-    let answer = sweep::run(
+    let answer = sweep::run_heard(
         plane,
         &asked,
         jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |line: Say| said.push(support::folders::spoken(&line)),
+        heard,
     );
     (answer, said)
 }

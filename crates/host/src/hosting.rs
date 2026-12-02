@@ -1014,6 +1014,9 @@ struct Hosted {
     process: Option<u32>,
     /// Where it started, where its start said: what its project's saver asks.
     cwd: Option<PathBuf>,
+    /// Whether its id is its chat's own, as its start named it (ADR 0066), not one minted here:
+    /// only such an id can be matched to a claim (`open_chats_of`, H1.1).
+    named: bool,
     ended: bool,
     /// How it ended, once it has: what a window that comes back is told (#2006).
     exit: Option<Exit>,
@@ -2479,6 +2482,8 @@ impl Hosting {
         // window's launch says where it runs, never where it reports (#2000).
         let channel = self.channel(&at);
         let mut start = start;
+        // Whether that id is its chat's own, as the start named it, before it is set below.
+        let named = start.program.is_some();
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
         let started_by = peer.scope();
@@ -2661,6 +2666,7 @@ impl Hosting {
                         .and_then(|launch| launch.cwd.as_ref())
                         .map(PathBuf::from)
                         .or(cwd),
+                    named,
                     ended: false,
                     exit: None,
                     stopping: Arc::clone(&stopping),
@@ -2912,6 +2918,8 @@ impl Hosting {
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.
                 cwd: None,
+                // No chat's: `open_chats_of` answers no browser.
+                named: false,
                 ended: false,
                 exit: None,
                 stopping,
@@ -3148,6 +3156,58 @@ impl Hosting {
             hosted.note = Some(note);
         }
         Ok(Answer::Done)
+    }
+
+    /// **Who is open in `project`** (1.104, H1.1): each chat program it has that no client has
+    /// closed, running or ended, as held on this link and opened for the window that asks, by
+    /// number. A browser is no chat. Its id only where its start named it, so a minted one is
+    /// matched to no claim. A link between hosts that named no window is refused: it could be
+    /// answered no chat, which would read as nobody open rather than as not known. So is a
+    /// chat standing in a folder whose path is not UTF-8: it is never sent as another path.
+    fn open_chats_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
+        let state = self.state();
+        let at = held_by(&state, project, link_of(peer))
+            .cloned()
+            .ok_or_else(|| no_such_project(project))?;
+        let asked_for = opened_by(&state, peer);
+        if asked_for == OpenedBy::Relayed(None) {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "who is open is answered only to a window, and this link named none".into(),
+            });
+        }
+        let mut chats: Vec<session::OpenChat> = state
+            .programs
+            .iter()
+            .filter(|(_, hosted)| {
+                hosted.at == at
+                    && hosted.kind != ProgramKind::Browser
+                    && (asked_for == OpenedBy::ThisHost || hosted.opened_by == asked_for)
+            })
+            .map(|(id, hosted)| {
+                // Sent as it is, or not at all: a path sent as some other path would leave the
+                // folder it stands in judged as one no chat stands in.
+                let cwd = match &hosted.cwd {
+                    Some(cwd) => Some(cwd.to_str().map(str::to_owned).ok_or_else(|| Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why: format!(
+                            "chat {} stands in a folder whose path is not UTF-8, which this \
+                             protocol cannot name: who is open is not answered",
+                            hosted.number
+                        ),
+                    })?),
+                    None => None,
+                };
+                Ok(session::OpenChat {
+                    chat: hosted.named.then(|| id.clone()),
+                    number: hosted.number,
+                    cwd,
+                    ended: hosted.ended,
+                })
+            })
+            .collect::<Result<_, Refusal>>()?;
+        chats.sort_by_key(|chat| chat.number);
+        Ok(Answer::OpenChats(chats))
     }
 
     /// Every harness and shell `project` still has, running or ended, at the place the link
@@ -4515,6 +4575,7 @@ impl session::Host for Hosting {
             Command::LogIn { program, login } => self.log_in(&program, *login).await,
             Command::FillSecret { program, fill } => self.fill_secret(&program, *fill).await,
             Command::ProgramsOf { project } => self.programs_of(&project, peer),
+            Command::OpenChatsOf { project } => self.open_chats_of(&project, peer),
             // Only the window's link reaches this: the grants refuse every other.
             Command::NoteProgram { program, note } => self.note_program(&program, note, peer),
             // Only the window's link reaches this: the grants refuse every other.

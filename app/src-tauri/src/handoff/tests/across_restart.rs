@@ -2520,6 +2520,74 @@ fn a_plain_chat_whose_runner_was_left_behind_says_so_at_every_launch() {
     );
 }
 
+/// **A plain chat whose runner left behind was removed between launches comes back ended with
+/// its runner** (#8531): `purlis pool left-behind --remove` took the home that held its
+/// conversation, so the next launch says its conversation went with its runner, and names no home.
+#[test]
+fn a_plain_chat_whose_left_behind_runner_was_removed_comes_back_ended_with_its_runner() {
+    let config = tempfile::tempdir().unwrap();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let at_quit = quits(&held);
+    chat_recorded_on_a_runner(config.path(), &plane.root, steward, &["first-new"]);
+    its_runner_left_behind(config.path());
+    let first = Pretend::default();
+    let next = planes_on(&first).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (host, planes, held),
+        &next,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+    assert!(
+        held.lost_with_the_host()
+            .of(steward)
+            .is_some_and(|lost| lost.left_behind_in.is_some()),
+        "left behind at the first launch"
+    );
+    quits(&held);
+    purlis_core::machine::update(config.path(), |store| {
+        store.leave_chat_on_pool(&plane.root, steward);
+    })
+    .unwrap();
+    its_left_behind_runner_removed(config.path());
+
+    let second = Pretend::default();
+    let after = planes_on(&second).keeping_pools_in(Some(config.path().to_path_buf()));
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (first, next, held),
+        &after,
+        purlis_core::reopen::read_or_refusal(&plane.root),
+        Choice::ReopenAll,
+    );
+
+    assert!(second.asked().is_empty(), "nothing is started for it");
+    let lost = held.lost_with_the_host().of(steward).expect("it ended");
+    assert_eq!(lost.left_behind_in, None, "its home is gone: {lost:?}");
+    assert!(lost.with_the_runner, "ended with its runner: {lost:?}");
+    assert!(!lost.resumable, "with no Resume");
+    assert_eq!(
+        held.chats().unresumable(steward),
+        Some(crate::chats::Unresumable::RunnerGoneBeforeThisLaunch)
+    );
+}
+
+/// The runners left behind under `config` as `purlis pool left-behind --remove` leaves them once
+/// it has removed each: none (#8531).
+fn its_left_behind_runner_removed(config: &Path) {
+    let path = purlis_core::machine::dir(config).join(purlis_core::runners::left::FILE);
+    std::fs::write(
+        &path,
+        serde_json::json!({ "version": 1, "runners": [] }).to_string(),
+    )
+    .unwrap();
+    assert!(purlis_core::runners::left::read(config).unwrap().is_empty());
+}
+
 /// **A plain chat whose pool's runner went while its project was not held comes back ended with
 /// its runner** (#8471): its conversation went with that runner, so the launch starts nothing for
 /// it, and its pane says it ended with its runner, with no Resume (#4350).

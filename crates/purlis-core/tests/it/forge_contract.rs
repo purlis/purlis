@@ -33,7 +33,7 @@ use std::sync::Arc;
 use purlis_core::forge::backend::{About, Issues, NewWorkItem, PushProtection, Visibility};
 use purlis_core::forge::checks::{Annotation, Checks, Ci, FailedCheck};
 use purlis_core::forge::pr::{
-    AutoMerge, Gate, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request, State,
+    AutoMerge, Gate, MergeAs, MergedAt, Opened, Pinned, Polled, Pr, Ready, Request, State,
 };
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{
@@ -52,8 +52,11 @@ mod scene;
 
 use scene::{MERGE, SAVE, SHA, Scene};
 
+/// The repo GitLab's closed-list page was recorded from, and a request merged in it (R-601).
+const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
+
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-const CASES: [&str; 39] = [
+const CASES: [&str; 40] = [
     "owned",
     "about",
     "reachable",
@@ -93,6 +96,7 @@ const CASES: [&str; 39] = [
     "make_fork",
     "open_draft_from_fork",
     "by_head_from_fork",
+    "recently_closed",
 ];
 
 /// The cases the live run does not run, each with why and the ticket that will run it. Each one
@@ -742,8 +746,8 @@ mod cases {
         let sigil = scene.kind.change_sigil();
         MergeAs {
             squash: false,
-            title: format!("api-2: api ({sigil}{})", scene.open),
-            message: "bump the api\n\nCharter-Change: api-2".to_string(),
+            title: Some(format!("api-2: api ({sigil}{})", scene.open)),
+            message: Some("bump the api\n\nCharter-Change: api-2".to_string()),
         }
     }
 
@@ -1133,6 +1137,31 @@ mod cases {
         assert_eq!(
             (found.number, found.state, found.head.as_str()),
             (13, State::Open, SHA)
+        );
+        spent(&over);
+    }
+
+    /// The closed list of a real page (R-601, R-212): each forge's recording is a page recorded
+    /// from a real repo, not the scene's, so the recorded run asks that repo, and a merged
+    /// request of the page is in the list, as the repo's own. Live, the fixture's merged
+    /// request is.
+    pub fn recently_closed(kind: &str, how: How) {
+        let Some(over) = over(kind, "recently_closed", how) else {
+            return;
+        };
+        let (repo, merged) = match how {
+            How::Live => (over.scene.path("api"), over.scene.merged),
+            _ => match kind {
+                "github" => ("purlis/purlis".to_string(), 8456),
+                _ => (GITLAB_PAGE.0.to_string(), GITLAB_PAGE.1),
+            },
+        };
+        let Ok(Polled::Changed(list)) = over.backend.recently_closed(&over.caller, &repo) else {
+            panic!("{kind}: the closed list of {repo} is the page");
+        };
+        assert!(
+            list.iter().any(|c| c.number == merged && c.own),
+            "{kind}: #{merged} is listed as {repo}'s own: {list:?}"
         );
         spent(&over);
     }
@@ -1660,6 +1689,12 @@ macro_rules! contract {
                 purlis_core::unsteered!();
                 super::cases::by_head_from_fork(stringify!($forge), super::How::$how);
             }
+            #[test]
+            $(#[$attr])?
+            fn recently_closed_lists_a_merged_request_of_the_recorded_page() {
+                purlis_core::unsteered!();
+                super::cases::recently_closed(stringify!($forge), super::How::$how);
+            }
         }
     };
 }
@@ -1997,7 +2032,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
 
 /// The recordings of one forge's own scene beside a case's, each read by a test of its own:
 /// `<case>.<scene>.json`.
-const SCENES: [(&str, &str, &str); 39] = [
+const SCENES: [(&str, &str, &str); 41] = [
     ("github", "reviews", "kinds"),
     ("github", "reviews", "bad_commit"),
     ("github", "reviews", "pages"),
@@ -2037,6 +2072,8 @@ const SCENES: [(&str, &str, &str); 39] = [
     ("gitlab", "merge_when_ready", "skipped"),
     ("gitlab", "merge_when_ready", "unrequired"),
     ("gitlab", "merge_when_ready", "queue"),
+    ("github", "recently_closed", "unchanged"),
+    ("gitlab", "recently_closed", "unchanged"),
 ];
 
 /// Every recording names a case of [`CASES`], by its stem with or without `.self_managed`, or
@@ -2729,10 +2766,11 @@ mod network_log {
             // wildcard rule and an unprotected branch (Q252). A request's reviews, its changes and
             // a count of commits between two (T1-41, Q277) are one call each on GitHub and none on
             // GitLab, and their scenes nine more on GitHub: a page each of kinds and a bad commit,
-            // two pages, three full ones, and two compares.
+            // two pages, three full ones, and two compares. A repo's closed list (R-212) is one
+            // call on each, and its recorded 304 one more.
             let expected = match kind {
-                "github" => 112,
-                _ => 111,
+                "github" => 114,
+                _ => 113,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {
@@ -4194,6 +4232,122 @@ mod ruleset_protects_scenes {
             let got = backend.ruleset_protects(&me, "acme/api", "fix-404");
             assert!(got.is_err(), "{got:?}");
             check();
+        }
+    }
+}
+
+/// **A recorded `304` reads `Unchanged`** (R-211, R-535): each forge's answer to a conditional
+/// re-read of its recorded page, as it came, with no body. The native transport answers a
+/// `304` from its ETag store with this status, so the backend reads the status, never the body.
+#[test]
+fn a_recorded_304_of_the_closed_list_reads_unchanged() {
+    purlis_core::unsteered!();
+    for (kind, repo) in [
+        (Kind::GitHub, "purlis/purlis"),
+        (Kind::GitLab, GITLAB_PAGE.0),
+    ] {
+        let recorded = Arc::new(
+            Recorded::parse(&recording(kind.word(), "recently_closed.unchanged")).unwrap(),
+        );
+        let backend = Forge::default_of(kind).backend_over(recorded.clone());
+        assert_eq!(
+            backend.recently_closed(&caller(), repo),
+            Ok(Polled::Unchanged),
+            "{kind:?}"
+        );
+        spent(&recorded);
+    }
+}
+
+/// **The closed-list fixtures are recorded pages** (R-601): each forge's `recently_closed.json`
+/// is in the folder's existing shape, `{source, exchanges: [{call, reply: {code, out, err,
+/// status, headers}}]}` and no other field, with the page's ETag among its headers, a page
+/// that is not empty and holds a merged request and a closed, unmerged one, and no credential.
+#[test]
+fn the_closed_list_fixtures_are_recorded_pages() {
+    purlis_core::unsteered!();
+    let keys = |v: &Value| -> Vec<String> {
+        let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    for kind in ["github", "gitlab"] {
+        let file: Value = serde_json::from_str(&recording(kind, "recently_closed")).unwrap();
+        assert_eq!(
+            keys(&file),
+            ["exchanges", "source"],
+            "{kind}: the file's fields"
+        );
+        Recorded::parse(&file.to_string()).unwrap();
+        let exchanges = file["exchanges"].as_array().unwrap();
+        assert_eq!(exchanges.len(), 1, "{kind}: one page");
+        let exchange = &exchanges[0];
+        assert_eq!(
+            keys(exchange),
+            ["call", "reply"],
+            "{kind}: an exchange's fields"
+        );
+        assert_eq!(
+            keys(&exchange["call"]),
+            ["endpoint", "fields"],
+            "{kind}: the call's"
+        );
+        assert_eq!(exchange["call"]["fields"], json!([]), "{kind}: a GET");
+        let reply = &exchange["reply"];
+        assert_eq!(
+            keys(reply),
+            ["code", "err", "headers", "out", "status"],
+            "{kind}: the reply's fields"
+        );
+        assert_eq!((&reply["code"], &reply["status"]), (&json!(0), &json!(200)));
+        let headers: Vec<(String, String)> =
+            serde_json::from_value(reply["headers"].clone()).unwrap();
+        assert!(
+            headers
+                .iter()
+                .any(|(name, value)| name == "etag" && !value.is_empty()),
+            "{kind}: the page's ETag is kept"
+        );
+        for (name, _) in &headers {
+            let name = name.to_ascii_lowercase();
+            assert!(
+                !name.contains("authorization")
+                    && !name.contains("token")
+                    && !name.contains("cookie"),
+                "{kind}: a credential header: {name}"
+            );
+        }
+        let out = reply["out"].as_str().unwrap();
+        assert!(!out.is_empty(), "{kind}: the page has bytes");
+        let page: Vec<Value> = serde_json::from_str(out).unwrap();
+        let merged = |r: &&Value| match kind {
+            "github" => !r["merged_at"].is_null(),
+            _ => r["state"] == "merged",
+        };
+        let closed_unmerged = |r: &&Value| match kind {
+            "github" => r["state"] == "closed" && r["merged_at"].is_null(),
+            _ => r["state"] == "closed",
+        };
+        assert!(page.iter().any(|r| merged(&r)), "{kind}: a merged request");
+        assert!(
+            page.iter().any(|r| closed_unmerged(&r)),
+            "{kind}: a closed, unmerged request"
+        );
+        // A token's own shapes, anywhere in the file, the page's text included.
+        let text = file.to_string();
+        for shape in [
+            "ghp_",
+            "gho_",
+            "ghu_",
+            "ghs_",
+            "ghr_",
+            "github_pat_",
+            "glpat-",
+        ] {
+            assert!(
+                !text.contains(shape),
+                "{kind}: something shaped as a token: {shape}"
+            );
         }
     }
 }

@@ -222,6 +222,18 @@ pub(crate) fn kept_for_its_token(answer: &Answer) -> std::time::Duration {
     }
 }
 
+/// **A held dispatch was decided and started nothing** (#8412): what its start token was
+/// answered (the hold, or the wait on memory) goes, so the same dispatch run again is decided
+/// afresh rather than told it is held while nothing is.
+fn its_token_decided_afresh(held: &Held, wanted: &Wanted) {
+    if let Some(token) = &wanted.start {
+        // A run of the same dispatch since may have started it: that start stays its token's.
+        held.starts().forget(wanted.chat, token, |answer| {
+            matches!(answer, purlis_core::hookwire::Answer::Dispatched { .. })
+        });
+    }
+}
+
 /// An answer to a dispatch asked before, as its ask again is told: a task it started is said
 /// to be the one that dispatch started, and that nothing more was started.
 fn asked_again(answer: Answer) -> Answer {
@@ -540,6 +552,14 @@ pub fn answer(
                             .with_orphans(
                                 crate::unstarted::orphans_of(held, asks.chat)
                                     .into_iter()
+                                    .map(|(chat, name)| {
+                                        // A launch could not start it again (#3900).
+                                        (
+                                            chat,
+                                            name,
+                                            purlis_core::dispatchliveness::Liveness::orphaned(),
+                                        )
+                                    })
                                     .chain(crate::finished::orphans_of(held, asks.chat)),
                             ),
                         _ => working,
@@ -3814,6 +3834,7 @@ pub fn answered(
     let (how, detail) = if answer.allowed.is_none() {
         // Listed on the Dispatches tab, which has no record of it (#1456).
         held.held_dispatches().kept_blocked(wanted.clone());
+        its_token_decided_afresh(held, &wanted);
         (Answered::KeptBlocked, pair)
     } else {
         match dispatch_noting(held, plane, &wanted, STARTING) {
@@ -4140,6 +4161,19 @@ fn started_after_holding(
     it: &Arrived,
     (note, works): (Option<String>, Option<String>),
 ) -> String {
+    // **Kept under its start token as any start is** (#8412): the same dispatch run again
+    // finds this task, rather than a hold or a wait on memory long since over.
+    if let Some(token) = &wanted.start {
+        let answer = Answer::Dispatched {
+            chat: it.session,
+            name: it.label.clone().unwrap_or_else(|| it.name.clone()),
+            persona: it.persona.clone(),
+            note: note.clone(),
+            works: works.clone(),
+        };
+        let kept_for = kept_for_its_token(&answer);
+        held.starts().record(wanted.chat, token, answer, kept_for);
+    }
     let running = match &it.persona {
         Some(persona) => format!("running as {persona}"),
         None => "running".to_owned(),
@@ -4177,6 +4211,7 @@ fn not_started_after_holding(
     row: Option<u32>,
     why: &str,
 ) {
+    its_token_decided_afresh(held, wanted);
     if wanted.moved.is_none()
         && let Ok(name) = dispatchdecision::task_name(&wanted.name)
     {

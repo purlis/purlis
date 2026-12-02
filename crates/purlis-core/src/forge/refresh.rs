@@ -809,7 +809,7 @@ fn due(account: &ForgeAccount, kept: &Kept, now: u64, ahead: Duration) -> bool {
 }
 
 /// How a refresh went.
-enum Renewed {
+pub(super) enum Renewed {
     Granted(super::oauth::Granted),
     /// The forge said the grant is over ([`ENDS_IT`]): the sign-in has ended.
     Refused,
@@ -820,7 +820,7 @@ enum Renewed {
 
 /// `spent` traded for a new pair at `at`, with the public client id the account signed in
 /// through and no secret.
-fn renewed(
+pub(super) fn renewed(
     endpoint: &dyn Endpoint,
     at: &Endpoints,
     client_id: &str,
