@@ -170,6 +170,17 @@ impl OwnWork {
             && self.shells == 0
             && self.wakes_at.is_none()
     }
+
+    /// **Whether it waits on background commands alone** (#8623): no helper, workflow or monitor,
+    /// which each end by themselves or are heard working, and no wake-up, which is due at a time
+    /// of its own ([`crate::silence::At::OnItsCommands`]).
+    pub fn on_commands_alone(&self) -> bool {
+        self.shells > 0
+            && self.helpers == 0
+            && self.workflows == 0
+            && self.monitors == 0
+            && self.wakes_at.is_none()
+    }
 }
 
 /// **What a chat waits on of its own, by the module's rules**: the work `in_flight` and the
