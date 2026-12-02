@@ -129,6 +129,27 @@ describe("the view follows the core's model in generation order (R-304, design Â
     expect(core.asks).toHaveLength(1);
   });
 
+  it("a_failed_ask_is_asked_again_when_the_next_event_comes", async () => {
+    let asks = 0;
+    mockIPC(
+      (cmd) => {
+        if (cmd !== "repos_model") return undefined;
+        asks += 1;
+        if (asks === 1) throw new Error("the project is still opening");
+        return modelOf(["a"], 3);
+      },
+      { shouldMockEvents: true },
+    );
+    render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
+    await waitFor(() => expect(asks).toBe(1));
+    // The event is held while the second ask it causes is out, then applied after it.
+    await said(
+      anEvent(4, modelOf(["a", "four"], 4), { upserted: [aFolder("purlis", "four", UNFINISHED)] }),
+    );
+    await waitFor(() => expect(names()).toEqual(["a", "four"]));
+    expect(asks).toBe(2);
+  });
+
   it("an_event_for_another_project_is_not_followed", async () => {
     const core = aCore();
     render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
