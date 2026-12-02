@@ -3,11 +3,16 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  type Machine,
   OPEN_HANG_MS,
   OPEN_MEDIAN_MS,
   type Open,
+  REFERENCE_BASIS_MS,
+  REFERENCE_MAX_SCALE,
   SWAP_GROWTH_MB,
   judgeOpens,
+  machineScale,
+  referenceBasisMs,
   opensVerdict,
   parseSwapUsedMb,
   runnerSummary,
@@ -109,5 +114,82 @@ describe("judging the opens beside the runner", () => {
     ).toBe(1180.25);
     expect(parseSwapUsedMb("vm.swapusage: total = 4.00G  used = 1.50G  free = 2.50G")).toBe(1536);
     expect(parseSwapUsedMb("")).toBeNull();
+  });
+});
+
+/** The first attempt's opens of main's run 46782893409 (#8516): every one slower, swap flat. */
+const SLOW_RUNNER_OPENS = [
+  8207, 6956, 7049, 6570, 6903, 6501, 6586, 6635, 6918, 8572, 7532, 7600, 6805, 7535, 7235, 6768,
+  7005, 6941, 8629, 8261, 7422, 7854, 7659, 7624, 6241, 7537, 7421, 9214, 8932, 7495, 8049, 7885,
+  7661, 7748, 7461, 8258, 8971, 8939, 8340, 8333, 8085, 8634, 7948, 11048, 10430, 7492, 9309,
+];
+/** The opens the limits were set from (run 45144506452, median 5,586 ms), as {@link Open}s. */
+const BASIS_OPENS = [...steady(24, 4600), ...steady(21, 5586), ...steady(5, 6797)];
+const opensOf = (samples: readonly number[]): Open[] => samples.map((ms) => open(ms, 0));
+const scaled = (samples: readonly number[], by: number): number[] =>
+  samples.map((ms) => Math.round(ms * by));
+/** A GitHub-hosted macOS runner whose reference took `referenceMs`. */
+const hosted = (referenceMs: number | null): Machine => ({
+  name: "GitHub Actions 1000123456",
+  image: "macos-26-arm64 20261123.0526.1",
+  referenceMs,
+  basisMs: REFERENCE_BASIS_MS.darwin ?? null,
+});
+const BASIS = REFERENCE_BASIS_MS.darwin ?? 0;
+
+describe("judging the opens beside the machine's own reference (#8516)", () => {
+  it("holds main's run 46782893409, whose every open was slower, once its machine ran the reference as much slower", () => {
+    expect(judgeOpens(opensOf(SLOW_RUNNER_OPENS)).state).toBe("failed");
+    expect(judgeOpens(opensOf(SLOW_RUNNER_OPENS), null, hosted(BASIS * 1.5)).state).toBe("held");
+  });
+
+  it("holds the basis run's opens on a machine uniformly half again slower", () => {
+    const judged = judgeOpens(opensOf(scaled(BASIS_OPENS, 1.5)), null, hosted(BASIS * 1.5));
+    expect(judged.state).toBe("held");
+  });
+
+  it("fails a start 30% slower than the basis run on a machine as quick as the basis", () => {
+    const judged = judgeOpens(opensOf(scaled(BASIS_OPENS, 1.3)), null, hosted(BASIS));
+    expect(judged.state).toBe("failed");
+    expect(judged.said).toContain("a start is slower than it was");
+  });
+
+  it("fails a start 30% slower on a machine 40% slower, which the machine explains only in part", () => {
+    const judged = judgeOpens(opensOf(scaled(BASIS_OPENS, 1.4 * 1.3)), null, hosted(BASIS * 1.4));
+    expect(judged.state).toBe("failed");
+  });
+
+  it("never tightens the limits on a machine quicker than the basis", () => {
+    expect(machineScale(hosted(BASIS / 2))).toBe(1);
+    expect(judgeOpens(opensOf(BASIS_OPENS), null, hosted(BASIS / 2)).state).toBe("held");
+  });
+
+  it("keeps the limits absolute where no basis was measured: a self-hosted runner, Linux, or no reference", () => {
+    expect(referenceBasisMs("darwin", "self-hosted")).toBeNull();
+    expect(referenceBasisMs("linux", "github-hosted")).toBeNull();
+    expect(referenceBasisMs("darwin", "github-hosted")).toBe(BASIS);
+    expect(referenceBasisMs("darwin", undefined)).toBe(BASIS);
+    const fixed: Machine = { ...hosted(BASIS * 1.5), basisMs: null };
+    expect(machineScale(fixed)).toBe(1);
+    expect(judgeOpens(opensOf(SLOW_RUNNER_OPENS), null, fixed).state).toBe("failed");
+    expect(machineScale(hosted(null))).toBe(1);
+  });
+
+  it("says nothing about speed on a machine more than twice as slow as the basis, but still fails a hang", () => {
+    const crawling = hosted(BASIS * (REFERENCE_MAX_SCALE + 0.1));
+    const judged = judgeOpens(opensOf(scaled(BASIS_OPENS, 2.5)), null, crawling);
+    expect(judged.state).toBe("inconclusive");
+    expect(judged.said).toContain("too slow to judge a start by");
+    const hung = opensOf(BASIS_OPENS);
+    hung[3] = open(OPEN_HANG_MS + 1, 0);
+    expect(judgeOpens(hung, null, crawling).state).toBe("failed");
+  });
+
+  it("names the runner, its image, the reference and the limits it scaled in every failure", () => {
+    const said = judgeOpens(opensOf(scaled(BASIS_OPENS, 1.3)), null, hosted(BASIS * 1.05)).said;
+    expect(said).toContain("GitHub Actions 1000123456");
+    expect(said).toContain("macos-26-arm64 20261123.0526.1");
+    expect(said).toContain(`reference ${Math.round(BASIS * 1.05)} ms`);
+    expect(said).toContain(`limit ${Math.round(OPEN_MEDIAN_MS * 1.05)}`);
   });
 });

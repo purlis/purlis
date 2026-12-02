@@ -5,10 +5,23 @@ import { pressAndStart } from "../opening.js";
 import { chatsRunning, endTheChatsStartedSince, type Running } from "../chatsLeft.js";
 import { browser, expect, $, $$ } from "@wdio/globals";
 import { READY } from "../harness.js";
-import { harnessesRunning, harnessesRunningCheaply, logLine, runnerNow } from "../processes.js";
+import {
+  harnessesRunning,
+  harnessesRunningCheaply,
+  logLine,
+  machineNow,
+  runnerNow,
+} from "../processes.js";
 import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
 import { KEPT_EMPTY } from "../reach.js";
-import { OPEN_HANG_MS, type Open, judgeOpens, runnerSummary } from "../openTimes.js";
+import {
+  type Machine,
+  OPEN_HANG_MS,
+  type Open,
+  judgeOpens,
+  machineSummary,
+  runnerSummary,
+} from "../openTimes.js";
 
 /**
  * The skeleton, driven the way a person drives it: buttons, tabs and typing, against the real
@@ -152,6 +165,9 @@ interface Opening {
 /** Swap in use before the first open, the baseline its growth is read from. */
 let swapBefore: number | null = null;
 
+/** The machine the opens ran on, its reference timed before the first open (#8516). */
+let machine: Machine | null = null;
+
 /** The opening the fifty-sessions test started, while it may still run: `null` when none. */
 let opening: Opening | null = null;
 
@@ -172,6 +188,8 @@ function openUntilFifty(): Opening {
 /** The loop of one {@link Opening}, stopped by that run's flag alone. */
 async function openFor(run: Opening): Promise<Open[]> {
   const times: Open[] = [];
+  machine = machineNow();
+  logLine("fifty-opens.jsonl", { machine });
   swapBefore = runnerNow().swapMb;
   for (let opened = 1; harnessesRunning() < FIFTY; opened++) {
     if (run.stopped)
@@ -316,15 +334,16 @@ describe("the window", function () {
 
     expect(harnessesRunning()).toBe(FIFTY);
     // Judged as a set, once all fifty run: one slow open does not stop the rest from opening.
-    const judged = judgeOpens(times, swapBefore);
+    const judged = judgeOpens(times, swapBefore, machine);
     if (judged.state === "failed") throw new Error(judged.said ?? "the opens failed");
-    // A swapping runner says nothing about the app's speed: said, not red. Fifty sessions
+    // A swapping runner, or one too slow at its reference (#8516), says nothing about the app's
+    // speed: said, not red. Fifty sessions
     // running and a usable app are still asserted below, and a hang failed above.
     if (judged.state === "inconclusive") {
       // `::warning::` is a GitHub Actions annotation: visible on the run, not buried in a log.
       console.warn(`::warning title=fifty-opens timing inconclusive::${judged.said}`);
       logLine("fifty-opens.jsonl", { verdict: "inconclusive", said: judged.said });
-    } else console.log(`open times held; ${runnerSummary(times)}`);
+    } else console.log(`open times held; ${runnerSummary(times)}; ${machineSummary(machine)}`);
     const [pane] = await panes();
     await until(pane, READY);
     await type(pane, "with fifty sessions running");
