@@ -375,6 +375,11 @@ fn each_once(project: &Project) -> BTreeMap<PathBuf, usize> {
     all.into_iter().map(|path| (path, 1)).collect()
 }
 
+/// **An open view asks the StateCache as it is costed** (R-281, D25.4): watched, a cut re-reads
+/// every folder the cache holds once on the next ask, and none after; unwatched, at most one full
+/// round per `Limits.working_tree_reread`, never one per event. A removal's "none after" is not
+/// asserted here: under the polling watcher the cache goes on re-reading a removed folder's repo,
+/// which is the cache's to fix and is carried by #8609; this test asserts the model's part only.
 #[test]
 fn an_open_view_asks_the_state_cache_as_it_is_costed() {
     // R-281: two repos of 12 and 6 folders.
