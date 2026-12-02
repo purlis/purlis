@@ -9689,6 +9689,26 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Written by:** the app's measure worker alone (`measure::sizes`). No chat reads or writes it.
 - **Git:** outside every project, in the data home.
 
+### `<data>/folder-readings/<clone key>.json` — each branch folder's last reading, for the Repos view
+- **Format:** one JSON object per project clone (#8150, design §3.2 of map #7990), `{"v": 1,
+  "workspaces": [...]}`, one entry per workspace the project's sweeper reads: `{"ws", "at",
+  "repos", "folders"}`, where `at` is when git listed it and `folders` is that listing, in git's
+  order, each `{"ws", "repo", "piece", "branch", "path", "gone"}` and, where its last reading
+  ended, `"said"` (`{"finished": <how it stands>}` or `{"kept": <why>}`, as the sweep says it) and
+  `"said_at"`. `<clone key>` is `plane::CloneKey`. Read on the sweeper's thread as a project
+  opens, so `repos_model` answers each row at once in its kept state, marked `stale`, before any
+  git, while the open sweep reads behind it; written there after each run. **Bounded to the
+  folders git lists**: a workspace's entries are its last listing's, and a folder that listing
+  no longer names loses its entry and its answer (`sweep::kept::Readings::listed`). The folder is
+  `0700` and the file `0600`, written through `purlis-same-user`'s checked directory and replaced
+  whole, and read to at most 4 MiB; one that is not this user's alone, is longer, is of another
+  `v`, or does not read, is read as none and logged. Not kept on Windows yet (phase 4's G1).
+  Phase 3's B5 adds each folder's stamps with its base tip.
+- **Status:** **purlis only**.
+- **Tier:** Machine, device-bound, rebuildable — the open sweep reads every folder again.
+- **Written by:** the app's sweeper alone (`sweep::kept`). No chat reads or writes it.
+- **Git:** outside every project, in the data home.
+
 ### `<data>/app-state/<clone key>/` — the app's own state of a project
 - **Format:** one folder per project clone (#3718; ADR 0067 as amended 2026-10-28), named by its
   clone key (`plane::CloneKey`), in the data home `<data>`, `0700`, as `<data>/app-state` is. It holds

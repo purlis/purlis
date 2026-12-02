@@ -332,7 +332,10 @@ fn a_project_open_starts_no_process_on_the_opening_thread() {
     // sweeper's, in the scope it was handed.
     let sweeper = scope.snapshot();
     assert!(listings(&sweeper) >= 2, "{sweeper:?}");
-    assert!(!kept::in_its_folders(&project, &sweeper).is_empty(), "{sweeper:?}");
+    assert!(
+        !kept::in_its_folders(&project, &sweeper).is_empty(),
+        "{sweeper:?}"
+    );
     // Behind the kept readings, the open sweep starts at most `k` per folder, its listings
     // aside, as V1.2 counts them.
     let per_folder = sweeper.started.saturating_sub(listings(&sweeper));

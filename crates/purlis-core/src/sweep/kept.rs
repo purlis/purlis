@@ -86,8 +86,10 @@ impl Readings {
     /// Where the project at `root` keeps its readings under the data home `data`:
     /// `<data>/folder-readings/<clone key>.json`.
     pub fn file(data: &Path, root: &Path) -> PathBuf {
-        data.join(DIR)
-            .join(format!("{}.json", crate::plane::CloneKey::of(root).as_str()))
+        data.join(DIR).join(format!(
+            "{}.json",
+            crate::plane::CloneKey::of(root).as_str()
+        ))
     }
 
     /// **The kept readings of the project at `root`**, every answer stale: none where there is no
@@ -162,14 +164,8 @@ impl Readings {
         };
         self.answers
             .retain(|folder, _| folder.ws != ws || same(folder));
-        self.listings.insert(
-            ws.to_owned(),
-            Listing {
-                at,
-                repos,
-                folders,
-            },
-        );
+        self.listings
+            .insert(ws.to_owned(), Listing { at, repos, folders });
     }
 
     /// Keeps `answer`, heard at `at`, as `folder`'s, stale: what a reading from an earlier

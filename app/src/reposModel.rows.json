@@ -32,7 +32,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-1",
@@ -92,7 +93,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-2",
@@ -127,7 +129,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-3",
@@ -162,7 +165,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-4",
@@ -200,7 +204,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-5",
@@ -244,7 +249,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-6",
@@ -286,7 +292,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-7",
@@ -327,7 +334,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-8",
@@ -369,7 +377,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-9",
@@ -410,7 +419,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-10",
@@ -448,7 +458,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-11",
@@ -487,7 +498,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-12",
@@ -529,7 +541,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-13",
@@ -576,7 +589,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-14",
@@ -614,7 +628,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-15",
@@ -652,7 +667,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-16",
@@ -687,7 +703,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-0",
@@ -722,7 +739,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-1",
@@ -757,7 +775,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-2",
@@ -792,7 +811,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-3",
@@ -827,7 +847,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-4",
@@ -862,7 +883,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-5",
@@ -897,7 +919,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-6",
@@ -932,7 +955,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "detached 3:web/probe-1a2b",
@@ -1001,6 +1025,7 @@
     "working": {
       "kind": "idle",
       "dormant_in_days": 4
-    }
+    },
+    "stale": false
   }
 ]

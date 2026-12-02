@@ -123,15 +123,26 @@ fn folder_readings() -> &'static str {
     let (there, gone) = (folder("there"), folder("gone"));
     let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
     let mut readings = Readings::default();
-    readings.listed("alpha", at, vec!["api".to_owned()], vec![listed("there"), listed("gone")]);
+    readings.listed(
+        "alpha",
+        at,
+        vec!["api".to_owned()],
+        vec![listed("there"), listed("gone")],
+    );
     readings.answered(there.clone(), Err(Kept::Locked), at);
     readings.answered(gone.clone(), Err(Kept::Locked), at);
     readings.save(data.path(), plane.path()).unwrap();
 
     let mut kept = Readings::load(data.path(), plane.path());
-    assert!(kept.answer(&gone).is_some(), "kept until git lists the workspace again");
+    assert!(
+        kept.answer(&gone).is_some(),
+        "kept until git lists the workspace again"
+    );
     kept.listed("alpha", at, vec!["api".to_owned()], vec![listed("there")]);
-    assert!(kept.answer(&gone).is_none(), "a folder git no longer lists loses its answer");
+    assert!(
+        kept.answer(&gone).is_none(),
+        "a folder git no longer lists loses its answer"
+    );
     kept.save(data.path(), plane.path()).unwrap();
 
     let after = Readings::load(data.path(), plane.path());

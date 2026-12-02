@@ -158,7 +158,10 @@ fn a_reopen_answers_the_model_from_the_kept_readings_before_any_git() {
         asked(&app, &plane)
     });
     let sweeper = scope.snapshot();
-    assert_eq!(sweeper.started, 0, "no process before the answer: {sweeper:?}");
+    assert_eq!(
+        sweeper.started, 0,
+        "no process before the answer: {sweeper:?}"
+    );
     assert_eq!(
         in_its_folders(&project, &opening),
         Vec::<String>::new(),
@@ -177,7 +180,10 @@ fn a_reopen_answers_the_model_from_the_kept_readings_before_any_git() {
     let read = asked(&app, &app.state::<Planes>().open(&project.root));
     assert_eq!(stale_marks(&read), [false, false], "read again: {read:#?}");
     assert!(matches!(read_of(&read), Some(ReadState::Read { .. })));
-    assert!(scope.snapshot().started > 0, "the control: the open sweep ran git");
+    assert!(
+        scope.snapshot().started > 0,
+        "the control: the open sweep ran git"
+    );
     drop(project.dir);
 }
 
@@ -202,7 +208,12 @@ fn a_folder_git_no_longer_lists_is_dropped_from_the_kept_readings() {
     let on_base = project.folder("api", "on-base");
     super::git(
         &project.root.join("workspaces/alpha/api"),
-        &["worktree", "remove", "--force", &on_base.display().to_string()],
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            &on_base.display().to_string(),
+        ],
     );
     let (clock, scope) = (a_clock(), a_scope());
     let planes = sweeping_handing(
@@ -228,7 +239,10 @@ fn a_folder_git_no_longer_lists_is_dropped_from_the_kept_readings() {
         .collect();
     assert_eq!(listed, ["web/dirty"], "git no longer lists api's folder");
     assert!(kept.answer(&alpha("api/on-base")).is_none(), "dropped");
-    assert!(kept.answer(&alpha("web/dirty")).is_some(), "the listed one kept");
+    assert!(
+        kept.answer(&alpha("web/dirty")).is_some(),
+        "the listed one kept"
+    );
     let model = asked(&app, &plane);
     assert_eq!(
         rows(&model)

@@ -7667,6 +7667,11 @@ export type FolderRow = {
 	words: RowWords,
 	/**  Working's three sub-groups. */
 	working: WorkingKind | null,
+	/**
+	 *  Its state is a reading kept from an earlier launch, not read again yet (M5, R-078,
+	 *  D28.21): drawn as it was, while the open sweep reads behind it.
+	 */
+	stale: boolean,
 };
 
 /**

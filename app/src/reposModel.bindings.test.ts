@@ -44,6 +44,7 @@ function aRow(repo: string, n: number, state: FolderState): FolderRow {
     busy: null,
     words: { name: branch, short: null, second: null, clamp: 1, trail: null, act: null, tip: [] },
     working: null,
+    stale: false,
   };
 }
 

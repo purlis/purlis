@@ -428,7 +428,8 @@ impl StateCache {
         let inner = &self.0;
         counting::note_a_state_ask();
         let scope = counting::carried();
-        let (round, since, begun) = lock(&inner.shared.0).round(round, Instant::now(), inner.forget_after);
+        let (round, since, begun) =
+            lock(&inner.shared.0).round(round, Instant::now(), inner.forget_after);
         let keys: Vec<PathBuf> = folders
             .iter()
             .map(|f| f.path.canonicalize().unwrap_or_else(|_| f.path.clone()))

@@ -84,10 +84,7 @@ struct Spy {
 impl Status for Spy {
     fn round(&self, folders: &[PathBuf]) -> Vec<Option<u32>> {
         let thread = std::thread::current().name().unwrap_or("").to_owned();
-        self.rounds
-            .lock()
-            .unwrap()
-            .push((thread, folders.to_vec()));
+        self.rounds.lock().unwrap().push((thread, folders.to_vec()));
         if let Some(root) = &self.whole {
             let whole = ["api", "web"]
                 .iter()
@@ -137,7 +134,11 @@ fn a_cache(make: Make) -> (StateCache, Reads) {
     let counted = Arc::clone(&reads);
     let as_the_app_forgets = std::time::Duration::from_secs(10 * 60);
     let cache = StateCache::watched_by_forgetting(make, as_the_app_forgets, move |path| {
-        *counted.lock().unwrap().entry(path.to_path_buf()).or_default() += 1;
+        *counted
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .or_default() += 1;
         match purlis_core::repos::state_of(path) {
             Ok(state) => (Some(state.tracked.saturating_add(state.untracked)), None),
             Err(unreadable) => (None, Some(unreadable.why)),
@@ -275,7 +276,10 @@ fn the_closed_view_starts_no_status(make: Make, config: &str) {
     assert_eq!(statuses(&closed), 0, "{config}: {closed:?}");
     assert!(reads.lock().unwrap().is_empty(), "{config}: nothing read");
     assert!(spy.rounds().is_empty(), "{config}: no round");
-    assert!(closed.programs.len() >= 60, "{config}: the script ran: {closed:?}");
+    assert!(
+        closed.programs.len() >= 60,
+        "{config}: the script ran: {closed:?}"
+    );
 
     // The control, in the same scope, read after the zero: the view opened once, by a window
     // asking the model.
@@ -360,7 +364,11 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
     let spy = Spy::of(cache, Some(project.root.clone()));
     let run = running(&project, &spy, "state-watched");
     run.open_view();
-    assert_eq!(*reads.lock().unwrap(), each_once(&project), "the opening round");
+    assert_eq!(
+        *reads.lock().unwrap(),
+        each_once(&project),
+        "the opening round"
+    );
     // The opening round asks api, then web: web's watches, added after api was read, move
     // every folder (`moved_all`), so the next ask reads api once more. That is the cache's cost
     // as it is (D25.4), and then it is quiet.
@@ -370,10 +378,18 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
         .into_iter()
         .map(|path| (path, 1))
         .collect();
-    assert_eq!(reads_since(&reads, &opened), api, "web's watches moved api's");
+    assert_eq!(
+        reads_since(&reads, &opened),
+        api,
+        "web's watches moved api's"
+    );
     let settled = reads.lock().unwrap().clone();
     run.an_event();
-    assert_eq!(reads_since(&reads, &settled), BTreeMap::new(), "a quiet ask reads none");
+    assert_eq!(
+        reads_since(&reads, &settled),
+        BTreeMap::new(),
+        "a quiet ask reads none"
+    );
 
     for act in ["a cut in api", "a removal in web"] {
         if act.starts_with("a cut") {
@@ -405,7 +421,11 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
             assert_eq!(reads_since(&reads, &before), each_once(&project), "{act}");
             let quiet = reads.lock().unwrap().clone();
             run.an_event();
-            assert_eq!(reads_since(&reads, &quiet), BTreeMap::new(), "{act}: none after");
+            assert_eq!(
+                reads_since(&reads, &quiet),
+                BTreeMap::new(),
+                "{act}: none after"
+            );
         } else {
             // The model's part: the next asks name web's new listing whole (below), and every
             // folder the cache holds is read again. Under the test's polling watcher the cache
@@ -431,7 +451,10 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
     );
     let whole = spy.whole_listings.lock().unwrap().clone();
     assert_eq!(whole.len(), rounds.len());
-    assert!(whole.iter().all(|w| *w), "a round named part of a repo: {rounds:?}");
+    assert!(
+        whole.iter().all(|w| *w),
+        "a round named part of a repo: {rounds:?}"
+    );
     // `repos_model`'s thread asks nothing.
     let plane = run.app.state::<Planes>().open(&project.root);
     let (_, model) = counting::counted(|| asked(&run.app, &plane));
@@ -456,7 +479,12 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
         .filter(|(_, folders)| folders.len() == listing(&project, "api").len())
         .filter(|(_, folders)| canonical(folders) == canonical(&listing(&project, "api")))
         .count();
-    assert_eq!(full_rounds, 3, "at 0, 10 and 20 minutes: {:?}", spy.rounds().len());
+    assert_eq!(
+        full_rounds,
+        3,
+        "at 0, 10 and 20 minutes: {:?}",
+        spy.rounds().len()
+    );
     let each = reads.lock().unwrap().values().copied().max().unwrap_or(0);
     assert_eq!(each, 3, "each folder read once a round");
     drop(run.app);

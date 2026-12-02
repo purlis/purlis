@@ -781,7 +781,9 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         // this thread, in its count scope.
         asking.viewed(shared);
         if let Some(status) = &built.status
-            && asking.ask_by(&**status, &built.limits, now).is_some_and(|due| due <= now)
+            && asking
+                .ask_by(&**status, &built.limits, now)
+                .is_some_and(|due| due <= now)
         {
             counts.enter(|| ask(&**status, shared));
             asking.asked(Timestamp::read(time));
