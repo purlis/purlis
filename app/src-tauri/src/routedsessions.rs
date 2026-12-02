@@ -191,7 +191,7 @@ struct HeldForItsBrowsers {
     /// **Whether the routing holds it too** (#8549, #8630): the pool's own host, or one asked of
     /// a draining runner. It is forgotten there as it is let go of, and let go of only while it
     /// is still there: a host there in its place reaches the runner over the same link.
-    the_routings: bool,
+    the_routing_holds_it: bool,
 }
 
 impl HeldForItsBrowsers {
@@ -203,7 +203,7 @@ impl HeldForItsBrowsers {
     /// **Lets go of its link** ([`SessionHost::let_go_of_its_link`]): one the routing holds
     /// only where it still does, forgotten there first.
     fn let_go(&self, shared: &Shared) {
-        if self.the_routings {
+        if self.the_routing_holds_it {
             match &self.runner {
                 None => {
                     let mut pools = lock(&shared.pools);
@@ -238,6 +238,13 @@ struct BrowserOver {
     program: String,
     pool: String,
     named: String,
+}
+
+impl BrowserOver {
+    /// Whether it goes on over the link to `pool`'s runner reached as `named`.
+    fn goes_over(&self, pool: &str, named: &str) -> bool {
+        self.pool == pool && self.named == named
+    }
 }
 
 /// What every pool's chats share with the router: what is told to each as it is made.
@@ -278,7 +285,8 @@ struct Shared {
     putting_back: AtomicBool,
     /// **Each browser the put back took back over a link** (#8549's review), or left running over
     /// one for want of a driver, until the window hears it end (#8630): no link one goes on over
-    /// is let go of. Taken before `held_for_browsers`, `ended_meanwhile` and `put_back_made`.
+    /// is let go of. Taken before every other list of the put back: `ended_meanwhile`,
+    /// `put_back_made`, `read_at_the_ask`, `moved_off_held` and `held_for_browsers`.
     browsers_over: Mutex<Vec<BrowserOver>>,
     /// **Each host of a pool no workspace runs on now kept for a browser the put back took back
     /// over its link** (#8630): let go of once the last browser over that link ends.
@@ -740,7 +748,7 @@ impl RoutedSessions {
                 pool: pool.to_owned(),
                 runner: None,
                 host: Arc::clone(&host),
-                the_routings: true,
+                the_routing_holds_it: true,
             });
         }
         Ok(host)
@@ -933,10 +941,6 @@ impl RoutedSessions {
     /// link that browser goes on over until the put back says whether it took one back (#8533,
     /// [`SessionHost::browsers_put_back`]).
     fn read_what_was_left(&self, pool: &str, runner: Option<&str>, host: Arc<dyn SessionHost>) {
-        lock(&self.shared.read_at_the_ask)
-            .entry(pool.to_owned())
-            .or_default()
-            .insert(runner.map(str::to_owned));
         let left: Vec<_> = host
             .browsers_left()
             .into_iter()
@@ -950,11 +954,17 @@ impl RoutedSessions {
             host.let_go_of_its_link();
             return;
         }
+        // Only a read that found browsers is not read again (#8630): one that found none, or
+        // could not say, lists nothing twice.
+        lock(&self.shared.read_at_the_ask)
+            .entry(pool.to_owned())
+            .or_default()
+            .insert(runner.map(str::to_owned));
         lock(&self.shared.moved_off_held).push(HeldForItsBrowsers {
             pool: pool.to_owned(),
             runner: runner.map(str::to_owned),
             host,
-            the_routings: false,
+            the_routing_holds_it: false,
         });
         lock(&self.shared.moved_off).extend(left);
     }
@@ -1043,7 +1053,7 @@ fn a_chat_may_run_over(shared: &Shared, chats_kept: &ChatsKept, pool: &str, name
     if shared.putting_back.load(Ordering::SeqCst)
         || lock(&shared.browsers_over)
             .iter()
-            .any(|over| over.pool == pool && over.named == named)
+            .any(|over| over.goes_over(pool, named))
     {
         return true;
     }
@@ -1350,6 +1360,12 @@ impl HostsOfAPool {
         HostsOfAPool { own, asked }
     }
 
+    /// Whether the routing held the pool's own host.
+    #[cfg(test)]
+    pub(crate) fn has_its_own(&self) -> bool {
+        self.own.is_some()
+    }
+
     /// Whether `host` is one of these, held before.
     fn holds(&self, host: &Arc<dyn SessionHost>) -> bool {
         self.own.iter().any(|own| Arc::ptr_eq(own, host))
@@ -1383,9 +1399,12 @@ fn let_go_of_what_the_fetch_made(
             pool: pool.to_owned(),
             runner,
             host,
-            the_routings: true,
+            the_routing_holds_it: true,
         };
-        if let Some(made) = handed_to_the_put_back(shared, made) {
+        let Some(made) = unless_the_put_back_takes(shared, made) else {
+            continue;
+        };
+        if let Some(made) = unless_a_browser_goes_over_it(shared, made) {
             let_go_unless_used_fetching(shared, chats_kept, pool, made.named(), || {
                 made.let_go(shared);
             });
@@ -1393,12 +1412,34 @@ fn let_go_of_what_the_fetch_made(
     }
 }
 
-/// **A host a fetch made, handed to the put back under way** (#8549's re-review, #8630): the
-/// pool's own, or one asked of a draining runner. The put back may read its browsers, so it lets
-/// it go as one it made, once it has said what it took back. Answers it back, nothing handed,
-/// where no put back is under way. The flag is read under the lock of what the put back takes,
+/// **A host a fetch made, unless a browser the put back took back goes on over its link**
+/// (#8630): then it is kept with the hosts held for that browser, and let go of once the last
+/// browser over its link ends ([`SessionHost::a_browser_ended`]). Checked and kept under the
+/// lock of the browsers over a link, so no end comes between.
+fn unless_a_browser_goes_over_it(
+    shared: &Shared,
+    made: HeldForItsBrowsers,
+) -> Option<HeldForItsBrowsers> {
+    let over = lock(&shared.browsers_over);
+    if !over
+        .iter()
+        .any(|over| over.goes_over(&made.pool, made.named()))
+    {
+        return Some(made);
+    }
+    let mut held = lock(&shared.held_for_browsers);
+    if !held.iter().any(|one| Arc::ptr_eq(&one.host, &made.host)) {
+        held.push(made);
+    }
+    None
+}
+
+/// **A host a fetch made, unless it is handed to the put back under way** (#8549's re-review,
+/// #8630): the pool's own, or one asked of a draining runner. The put back may read its browsers,
+/// so it lets it go as one it made, once it has said what it took back. Answers it back, for the
+/// fetch to let go of, only where no put back is under way. The flag is read under the lock of what the put back takes,
 /// so it never takes that before the host is in it.
-fn handed_to_the_put_back(
+fn unless_the_put_back_takes(
     shared: &Shared,
     made: HeldForItsBrowsers,
 ) -> Option<HeldForItsBrowsers> {
@@ -2516,12 +2557,14 @@ impl SessionHost for RoutedSessions {
             }
             left.extend(browsers);
         }
+        // A host asked of a draining runner of a pool no workspace runs on now stays the
+        // routing's, whether the restart asked that pool or not: a fetch made it (#8630).
+        let routed = self.routed_pools();
         let asked: Vec<(String, NumberedHost)> = {
             let mut asked = lock(&self.shared.asked);
             let all = asked.clone();
-            asked.retain(|runner, _| {
-                read_at_the_ask.contains_key(runner.split('/').next().unwrap_or_default())
-            });
+            asked
+                .retain(|runner, _| !routed.contains(runner.split('/').next().unwrap_or_default()));
             all.into_iter().collect()
         };
         for (runner, (made, host)) in asked {
@@ -2572,12 +2615,10 @@ impl SessionHost for RoutedSessions {
             };
             lock(&self.shared.read_at_the_ask).clear();
             let held = std::mem::take(&mut *lock(&self.shared.moved_off_held));
-            let (for_browsers, let_go): (Vec<_>, Vec<_>) = held
-                .into_iter()
-                .chain(put_back_made)
-                .partition(|one| {
+            let (for_browsers, let_go): (Vec<_>, Vec<_>) =
+                held.into_iter().chain(put_back_made).partition(|one| {
                     over.iter()
-                        .any(|over| over.pool == one.pool && over.named == one.named())
+                        .any(|over| over.goes_over(&one.pool, one.named()))
                 });
             lock(&self.shared.held_for_browsers).extend(for_browsers);
             let_go
@@ -2603,10 +2644,10 @@ impl SessionHost for RoutedSessions {
             let freed = |one: &HeldForItsBrowsers| {
                 ended
                     .iter()
-                    .any(|ended| ended.pool == one.pool && ended.named == one.named())
+                    .any(|ended| ended.goes_over(&one.pool, one.named()))
                     && !over
                         .iter()
-                        .any(|over| over.pool == one.pool && over.named == one.named())
+                        .any(|over| over.goes_over(&one.pool, one.named()))
             };
             let mut held = lock(&self.shared.held_for_browsers);
             let (let_go, kept): (Vec<_>, Vec<_>) =

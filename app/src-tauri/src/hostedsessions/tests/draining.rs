@@ -1874,6 +1874,41 @@ fn a_moved_off_pools_link_two_browsers_were_taken_back_over_is_kept_until_both_e
     );
 }
 
+/// **A host a fetch made after the put back, over a link a browser was taken back over, is let go
+/// of as that browser ends** (#8630 a): the fetch's end keeps it for the browser, and the routing
+/// does not hold it on once the browser has ended.
+#[test]
+fn a_fetchs_host_over_a_link_a_browser_was_taken_back_over_goes_as_that_browser_ends() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    sessions.browsers_put_back(&left);
+    sessions.let_go_has_run();
+    let held_before = sessions.hosts_of("builds");
+    let _ = sessions.fetches_back_from("builds", "w");
+    sessions.a_fetch_ends("builds", &held_before);
+    let before = link_ids(&window, "builds", &root);
+    assert_eq!(before.len(), 1, "kept while the browser runs over it");
+
+    sessions.a_browser_ended(&program);
+    sessions.let_go_has_run();
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link is kept once the browser ended"
+    );
+    assert!(
+        !sessions.hosts_of("builds").has_its_own(),
+        "the routing no longer holds the host the fetch made"
+    );
+}
+
 /// **A browser taken back that ends before the put back says what it took back holds no link**
 /// (#8630 a): its end is heard while the put back is under way, and the link is let go of with
 /// the rest the put back made.
