@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796255067673,
+  "lastUpdate": 1796255549201,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6380,6 +6380,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 33, 37, 45, 38, 44, 41, 44, 39, 43 ms; worst 45 ms; commit c81d0fd9b5e81440e205f2d3c71efe8a9268e5ab, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2fca233c60036416625cc2e3f6273c688171969f",
+          "message": "A send the runner may have taken says so once; reached tested on send and retry (#8679) (#8690)\n\n* A send the runner may have taken says so once, and its reached is tested on send and retry (#8679)\n\n- runnercode::send keeping the host's reached, and whole_if_refused keeping it\n  on a retry, are tested; each test was seen red with its line broken.\n- What a send, a move or a conversation the runner may have taken says is\n  worded once, by NotSent::said_of: the end of the send no longer says again\n  that all of it had gone and may have been taken, nor does the Cancel's.\n- not_sent_ahead is not_sent, for a start's send and a send ahead alike.\n- The send's all-gone mark is one Arc, borrowed by the write and the race.\n- A move made again after the runner took the first lands onto what it took,\n  fresh or taken over: tested in the core, and said in an ADR 0078 amendment.\n- The changelog fragment names all four sends.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VR4BM12E7AJCGQ6PMA0WT7\nPurlis-Persona: steward\n\n* Review of #8679: the changelog says a move or a conversation no longer says it did not move\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VR4BM12E7AJCGQ6PMA0WT7\nPurlis-Persona: steward\n\n* Review of #8690: a pool's wait is told as why the runner did not answer, once, and says_it_once counts only purlis's words (#8679)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VR4BM12E7AJCGQ6PMA0WT7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:10:59Z",
+          "tree_id": "7412d6141fe21d6f45a5f375e665eba3d5ba7b03",
+          "url": "https://github.com/purlis/purlis/commit/2fca233c60036416625cc2e3f6273c688171969f"
+        },
+        "date": 1796255539428,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 40, 40, 41, 40, 43, 43, 40 ms; worst 46 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 45, 45, 44, 43, 41, 42, 49, 42 ms; worst 53 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 50, 47, 52, 66, 52, 45, 51, 52, 50 ms; worst 66 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 48, 49, 49, 51, 58, 47, 50, 50, 46 ms; worst 58 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 41, 41, 56, 38, 36, 37, 38, 37, 41 ms; worst 56 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 39, 37, 38, 38, 39, 37, 39, 39 ms; worst 41 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 42, 42, 42, 45, 41, 44, 41, 44 ms; worst 48 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 43, 41, 43, 40, 44, 41, 43, 38, 44 ms; worst 58 ms; commit 2fca233c60036416625cc2e3f6273c688171969f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
