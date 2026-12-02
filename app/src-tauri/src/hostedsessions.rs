@@ -1460,12 +1460,82 @@ fn ended_after_it_all_went(not_sent: NotSent, went: &AtomicBool) -> NotSent {
     }
     NotSent {
         why: format!(
-            "{}, after all of its code had gone to the runner, which may have taken it",
+            "{}, after all of it had gone to the runner, which may have taken it",
             not_sent.why
         ),
         reached: true,
         ..not_sent
     }
+}
+
+/// **How a send of `writing` that `asked` names ends** (#3070, #4398): the host's answer, or this
+/// send's time (`within`) run out, `Ok(Err(_))`, with what the host said by the end of the grace
+/// (`graced`), where it said anything. A link that ended once every byte had gone (`went`) is
+/// said as a send the host may have taken (#8550), whichever of the answer and the write ends
+/// first.
+async fn a_send_ends<T, S>(
+    asked: impl std::future::Future<Output = Result<T, session::CallError>>,
+    writing: impl std::future::Future<Output = Result<S, NotSent>>,
+    within: Duration,
+    graced: tokio::time::Instant,
+    went: &AtomicBool,
+) -> Result<Result<T, Option<String>>, NotSent> {
+    // The host's answer comes as soon as it refuses, stream or none: a refusal is said at once,
+    // never after the bound on a transfer.
+    tokio::pin!(asked, writing);
+    // This machine's own clock, started before the host's: `Ok(Err(_))` is this send's wait
+    // ending it, and nothing a runner says is. An answer before its time says itself (#4398). A
+    // send the host finishes within the same grace as any answer still counts.
+    let time_up = tokio::time::sleep(within);
+    tokio::pin!(time_up);
+    // In a block of its own, so a `?` in it ends the block, not the send: every way the send
+    // ends, the answer first or the write, is read for a link that ended after its last byte.
+    let sent: Result<Result<T, Option<String>>, NotSent> = async {
+        tokio::select! {
+        biased;
+        answered = &mut asked => {
+            let answer = answered.map_err(code_not_sent)?;
+            writing.await?;
+            Ok(Ok(answer))
+        }
+        written = &mut writing => {
+            let _held = written?;
+            match tokio::time::timeout_at(graced, &mut asked).await {
+                Ok(answered) => answered.map(Ok).map_err(code_not_sent),
+                Err(_) => Ok(Err(None)),
+            }
+        }
+        () = &mut time_up => {
+            // Its time is up, and only that is decided here. The stream stays open and keeps
+            // writing until the grace ends: dropped now, the host could read the reset as the
+            // end of what was sent. The host's own bound ends it first. A refusal by then may be
+            // that bound, so it is said beside the limit.
+            let last = async {
+                tokio::select! {
+                    biased;
+                    answered = &mut asked => answered,
+                    _ = &mut writing => (&mut asked).await,
+                }
+            };
+            match tokio::time::timeout_at(graced, last).await {
+                Ok(Ok(answer)) => Ok(Ok(answer)),
+                Ok(Err(why)) => Ok(Err(Some(code_refused(why)))),
+                Err(_) => Ok(Err(None)),
+            }
+        }
+        }
+    }
+    .await;
+    sent.map_err(|not_sent| ended_after_it_all_went(not_sent, went))
+}
+
+/// What a moving chat's conversation that did not land on the runner says, `why`.
+fn conversation_not_moved(why: &NotSent) -> String {
+    // Its link ended once all of it had gone: the runner may have taken it (#8550).
+    if why.reached {
+        return format!("its conversation went to the runner whole: {why}");
+    }
+    format!("its conversation did not move to the runner: {why}")
 }
 
 /// A send given up because nothing of it moved (#3070), said as `why`.
@@ -2843,7 +2913,7 @@ impl HostLink {
         project: &str,
         carried: &purlis_host::Carried,
         file: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotSent> {
         self.moves_chats()?;
         let (project, carried) = (project.to_owned(), carried.clone());
         let held = SendHeld::fixed(self.most_bundle_bytes);
@@ -2861,7 +2931,6 @@ impl HostLink {
                     .await
             })
         })
-        .map_err(String::from)
     }
 
     /// **Has the host write a bundle of `repo`'s branches in `project` into `into`** (1.34,
@@ -3225,54 +3294,7 @@ impl HostLink {
                 // Held until the host answers: let go of, the host could read its end early.
                 Ok::<_, NotSent>(stream)
             };
-            // The host's answer comes as soon as it refuses, stream or none: a refusal is
-            // said at once, never after the bound on a transfer.
-            tokio::pin!(asked, writing);
-            // This machine's own clock, started before the host's: `Ok(Err(_))` is this send's
-            // wait ending it, and nothing a runner says is. An answer before its time says
-            // itself (#4398). A send the host finishes within the same grace as any answer
-            // still counts.
-            let time_up = tokio::time::sleep(within);
-            tokio::pin!(time_up);
-            // In a block of its own, so a `?` in it ends the block, not the send, and every way
-            // the send ends is read for a link that ended after its last byte (#8550).
-            let sent = async {
-                tokio::select! {
-                    biased;
-                    answered = &mut asked => {
-                        let answer = answered.map_err(code_not_sent)?;
-                        writing.await?;
-                        Ok(Ok(answer))
-                    }
-                    written = &mut writing => {
-                        let _held = written?;
-                        match tokio::time::timeout_at(graced, &mut asked).await {
-                            Ok(answered) => answered.map(Ok).map_err(code_not_sent),
-                            Err(_) => Ok(Err(None)),
-                        }
-                    }
-                    () = &mut time_up => {
-                        // Its time is up, and only that is decided here. The stream stays open and
-                        // keeps writing until the grace ends: dropped now, the host could read the
-                        // reset as the end of what was sent. The host's own bound ends it first. A
-                        // refusal by then may be that bound, so it is said beside the limit.
-                        let last = async {
-                            tokio::select! {
-                                biased;
-                                answered = &mut asked => answered,
-                                _ = &mut writing => (&mut asked).await,
-                            }
-                        };
-                        match tokio::time::timeout_at(graced, last).await {
-                            Ok(Ok(answer)) => Ok(Ok(answer)),
-                            Ok(Err(why)) => Ok(Err(Some(code_refused(why)))),
-                            Err(_) => Ok(Err(None)),
-                        }
-                    }
-                }
-            }
-            .await;
-            sent.map_err(|not_sent| ended_after_it_all_went(not_sent, &went))
+            a_send_ends(asked, writing, within, graced, &went).await
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -6771,7 +6793,7 @@ impl SessionHost for HostedSessions {
         crate::runnercode::move_workspace_to(&link, &project, &self.root, workspace, &self.sent)?;
         for (chat, here) in found {
             link.send_conversation(&project, &carried(chat, &here.shape), &here.path)
-                .map_err(|why| format!("its conversation did not move to the runner: {why}"))?;
+                .map_err(|why| conversation_not_moved(&why))?;
         }
         Ok(())
     }
