@@ -428,7 +428,13 @@ pub fn refused_said(
 ) -> String {
     refused(plane, refusals, asker, false, vault, tell);
     if refusals.holds(asker.chat, vault) {
-        format!("{why} {}", waiting_said(vault))
+        // Under policy that forbids Allow, the Notice offers none: never said to wait on one.
+        let shown = if sandbox::policy::Locks::of(plane.root()).forbids_vault_grants() {
+            shown_without_allow_said(vault)
+        } else {
+            waiting_said(vault)
+        };
+        format!("{why} {shown}")
     } else if refusals.kept_blocked(asker.chat, vault) {
         format!(
             "{why} The person kept vault {vault} blocked for this chat, so no notice is raised \
@@ -436,6 +442,27 @@ pub fn refused_said(
         )
     } else {
         why.to_owned()
+    }
+}
+
+/// **What chat `asker` is told of its browser login `name`'s refusal `why`** (#8583): where only
+/// the login's vault is refused, that vault's Notice is raised for the chat, as a brokered run's
+/// refusal raises it, and `why` says where it waits ([`refused_said`]). The refusal itself
+/// stands: the login goes ahead only on the chat's next call, once the person has pressed Allow.
+/// `unconfined` is how the login was read: as for a chat with no sandbox, or one on a pool's
+/// runner.
+pub fn login_refused_said(
+    plane: &PlaneId,
+    refusals: &Refusals,
+    asker: &brokered::Asker,
+    name: &str,
+    unconfined: bool,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+    why: &str,
+) -> String {
+    match brokered::login_vault_refused(asker, name, unconfined) {
+        Some(vault) => refused_said(plane, refusals, asker, &vault, tell, why),
+        None => why.to_owned(),
     }
 }
 
@@ -470,6 +497,16 @@ pub fn waiting_said(vault: &str) -> String {
     format!(
         "purlis has raised that notice for vault {vault}: it is waiting in the window, on this \
          chat's tab and in the Inbox, and nothing more is needed from this chat to raise it."
+    )
+}
+
+/// Where the Notice [`refused_said`] raised is shown, where policy forbids Allow and so it offers
+/// none, as the chat is told it.
+pub fn shown_without_allow_said(vault: &str) -> String {
+    format!(
+        "purlis has shown this refusal of vault {vault} in the window, on this chat's tab and in \
+         the Inbox, with no Allow: policy forbids one, so the person cannot allow the vault for \
+         this chat there."
     )
 }
 

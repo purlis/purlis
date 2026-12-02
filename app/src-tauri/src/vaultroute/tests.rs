@@ -986,7 +986,7 @@ fn a_login_chat(root: &std::path::Path) -> brokered::Asker {
     chat
 }
 
-/// What the app tells chat `chat` of its login `qa-login`, refused, as `login_of` does.
+/// What the app tells chat `chat` of its login `qa-login`, refused: `login_of`'s own path.
 fn login_refusal_said(
     root: &std::path::Path,
     refusals: &Refusals,
@@ -994,8 +994,7 @@ fn login_refusal_said(
     tell: &(dyn Fn(VaultRefused) + Send + Sync),
 ) -> String {
     let why = brokered::login_for(chat, "qa-login", false).expect_err("refused");
-    let vault = brokered::login_vault_refused(chat, "qa-login", false).expect("for its vault");
-    refused_said(&plane(root), refusals, chat, &vault, tell, &why)
+    login_refused_said(&plane(root), refusals, chat, "qa-login", false, tell, &why)
 }
 
 #[test]
@@ -1067,6 +1066,32 @@ fn a_login_whose_vault_the_person_kept_blocked_raises_nothing_and_says_so() {
         "{said}"
     );
     assert!(heard.lock().unwrap().is_empty(), "nothing raised");
+}
+
+#[test]
+fn a_login_refused_its_vault_under_policy_that_forbids_allow_never_says_an_allow_waits() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    sandbox::policy::set_for_this_test(sandbox::policy::Locks::parse(
+        r#"{"sandbox": {"vault-grants": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    ));
+    let said = login_refusal_said(root, &refusals, &chat, &tell);
+    sandbox::policy::set_for_this_test(sandbox::policy::Locks::none());
+
+    assert!(!said.contains("press Allow"), "{said}");
+    assert!(!said.contains(&waiting_said("devops")), "{said}");
+    assert!(
+        said.ends_with(&shown_without_allow_said("devops")),
+        "{said}"
+    );
+    // The Notice is still raised, and offers no Allow.
+    let raised = heard.lock().unwrap().clone();
+    assert_eq!(raised.len(), 1, "one Notice: {raised:?}");
+    assert!(raised[0].locked.is_some(), "{raised:?}");
 }
 
 // ---- a Secret ask into a vault the persona may not use (#8583) -------------------------------

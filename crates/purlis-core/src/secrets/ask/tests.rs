@@ -1269,6 +1269,29 @@ fn with_the_vaults_family_off_an_untagged_vault_is_no_allow_to_ask_for() {
 }
 
 #[test]
+fn under_the_vault_grants_lock_no_allow_is_asked_and_the_ask_falls_through_to_a_fill() {
+    // #8583: where policy takes the person's vault grants away, no Notice could offer an Allow,
+    // so none is asked for: the ask is a fill, as before.
+    let project = project_with_needs();
+    let root = project.path();
+    crate::sandbox::policy::set_for_this_test(crate::sandbox::policy::Locks::parse(
+        r#"{"sandbox": {"vault-grants": false}}"#,
+        Path::new("/etc/purlis/policy.json"),
+    ));
+    let asks = Asks::new(root);
+    let said = raised_now(root, &asks, &line(7, "LACKED", Some("others")));
+    crate::sandbox::policy::set_for_this_test(crate::sandbox::policy::Locks::none());
+    assert_eq!(
+        said,
+        Ok(Said::Pending {
+            vault: "others".into(),
+            key: "LACKED".into()
+        })
+    );
+    assert_eq!(asks.open().len(), 1, "a fill is asked");
+}
+
+#[test]
 fn a_fill_into_a_vault_the_persona_may_not_use_is_refused() {
     // An ask raised some other way than a chat's line (a brokered run's miss) for a vault the
     // persona may not use: the person cannot fill into it for this persona.

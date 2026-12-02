@@ -13139,6 +13139,10 @@ mod chain_policy_checks;
 /// A pressed Accept reaches a running chat's guards, its chain and its forge route (#7729).
 mod pressed_accept_checks;
 
+/// A refusal the app makes itself, of a vault the chat's persona may not use, raises that
+/// vault's Notice (#8583).
+mod vault_allow_notices;
+
 /// **A dispatch that names where the levels already put it starts at once, and follows them**
 /// (#4536): `--this-machine` in a workspace that runs here asks nobody, and the chat keeps no
 /// choice of its own, so a later change of the levels holds for it. A word purlis can't read is
