@@ -257,8 +257,9 @@ plane, outside this repo. The person runs it read-only in their own terminal, an
 nothing. It builds `purlis` at `5bb41894f6` (the last main before V1.2) and at `origin/main`, each
 into a new temp folder. It runs `purlis worktree prune --dry-run -w smart-ide` with each build and
 diffs their sorted `Kept <folder>: <why>` lines, then prints the "Would remove …" line and the
-counts of Kept lines, by why. Post on the epic: the counts, the folder count, and whether the
-`Kept` lines match.
+counts of Kept lines, by why. It also counts the folders before and after both dry runs; no folder
+gone is the dry run's own evidence that it removes nothing. Post on the epic: the counts, the folder
+count before and after, and whether the `Kept` lines match.
 
 **Deferred: the folder count across a timer tick, and the live answer in the story.** Both need a
 dev build of main holding smart-ide. Started beside the person's purlis, which runs every lane on
