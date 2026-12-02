@@ -1138,13 +1138,27 @@ async fn renew_image(client: &Client, sandbox: &Sandbox, pool: &Pool) -> Result<
         return Ok(());
     };
     tracing::info!(sandbox = %name, "a suspended kept runner brought to its pool's image and limits");
-    api.patch(&name, &PatchParams::default(), &Patch::Merge(patch))
-        .await?;
-    Ok(())
+    match api
+        .patch(&name, &PatchParams::default(), &Patch::Merge(patch))
+        .await
+        .map_err(Error::from)
+    {
+        Ok(_) => Ok(()),
+        // The Sandbox changed since it was read: the next pass reads it as it is, and brings that
+        // to the pool's image (#8666).
+        Err(error) if is_conflict(&error) => {
+            tracing::debug!(sandbox = %name, "the sandbox changed since it was read");
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// The merge patch that brings `held`, a suspended kept runner's Sandbox as the cluster holds it,
 /// to `pool`'s image and resources, by the uid of `sandbox`, or none when it has them already.
+/// The patch names the `resourceVersion` of `held`, so the cluster refuses it with a conflict
+/// unless the Sandbox is still as it was read (#8666): a merge patch replaces the whole list of
+/// containers, so one worked out from an older read would take away whatever was written since.
 pub fn renew_image_patch(
     held: &DynamicObject,
     sandbox: &Sandbox,
@@ -1161,10 +1175,12 @@ pub fn renew_image_patch(
     if !image_changed && !resources_changed {
         return None;
     }
-    Some(serde_json::json!({
-        "metadata": { "uid": sandbox.metadata.uid },
-        "spec": { "podTemplate": { "spec": spec } },
-    }))
+    let mut patch = over_the_object_as_read(
+        serde_json::json!({ "spec": { "podTemplate": { "spec": spec } } }),
+        &held.metadata,
+    );
+    patch["metadata"]["uid"] = serde_json::json!(sandbox.metadata.uid);
+    Some(patch)
 }
 
 /// **A Claim whose retention has ended deleted** (#3981), by its uid. Its finalizer then removes
@@ -1602,7 +1618,7 @@ pub fn claim_status_patch(
 }
 
 /// `patch` with the `resourceVersion` of `read`, the object as a pass read it, so the cluster
-/// refuses it with a conflict unless the object is still as it was read (#8554, #8640).
+/// refuses it with a conflict unless the object is still as it was read (#8554, #8640, #8666).
 fn over_the_object_as_read(mut patch: serde_json::Value, read: &ObjectMeta) -> serde_json::Value {
     if let Some(version) = read.resource_version.as_ref() {
         patch["metadata"] = serde_json::json!({ "resourceVersion": version });
@@ -1832,12 +1848,13 @@ async fn publish_pool_status(client: Client, keys: Arc<MountedKeys>, cluster: St
                     &PatchParams::default(),
                     &Patch::Merge(patch),
                 )
-                .await;
+                .await
+                .map_err(Error::from);
             match written {
                 Ok(_) => {}
                 // The Pool changed since it was read: the watch brings it as it is, and the
                 // status is worked out again from that (#8640).
-                Err(kube::Error::Api(status)) if status.code == CONFLICT => {
+                Err(error) if is_conflict(&error) => {
                     tracing::debug!(pool = %pool.name_any(), "the pool changed since it was read");
                 }
                 Err(error) => {
