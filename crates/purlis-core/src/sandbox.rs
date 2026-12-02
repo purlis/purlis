@@ -2673,7 +2673,8 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
         deny(
             Class::Integrity,
             root.join(state).join(crate::sweep::TRASH),
-            Access::ReadWrite,
+            // MUTATION, to be reverted: reads of the project's trash let through (#8146).
+            Access::Write,
         );
     }
     // The MCP approvals are read where `$PURLIS_HOME` puts the state folder, when it does.
@@ -2965,7 +2966,8 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // the data home where only purlis writes it.
     for data in Homes::data_homes(machine) {
         paths.extend(app_state_held(&data));
-        paths.extend(app_state_trash_held(&data, root));
+        // MUTATION, to be reverted: the app state's trash not denied (#8146).
+        let _ = app_state_trash_held;
     }
     // A vault's file is kept under the other names purlis finds for it in the project.
     let mut vaults: Vec<PathBuf> = Vec::new();
