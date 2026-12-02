@@ -23,11 +23,13 @@ passed on `9720d85e52`.
 
 ## Verdict
 
-Every item that CI and the repository can prove holds. Two items are still open, and both need the
-person: the live run on smart-ide and the live `repos_model` answer drawn in the story. Neither
-can run in a sandboxed chat, because each needs a dev build and the real plane.
-[Waiting on the live run](#waiting-on-the-live-run) says how to run them. Track (c) may build on
-the view once those two are posted on the epic.
+Every item that CI and the repository can prove holds. One live item is waiting: the person's dry
+run on smart-ide, before V1.2 and on main. Two live items are deferred: the folder count across a
+timer tick, and the live `repos_model` answer drawn in the story. Each would start a second app on
+the person's plane, beside the purlis that runs every lane, and that risks the plane's locks and
+sockets. They are checked on the person's own app once a dev release carries V3, or at X1 when
+the view mounts. [The live run](#the-live-run) has the details. Track (c) may build on the view
+once the dry run is posted on the epic.
 
 | Item | Rule | Holds | Evidence |
 |---|---|---|---|
@@ -41,8 +43,9 @@ the view once those two are posted on the epic.
 | R-486 | `sweeper.lock`'s tier | yes | [R-486](#r-486-sweeperlocks-tier) |
 | R-509 | tables, no sleeps, controls | yes | [R-509](#r-509-red-then-green-no-sleeps-and-controls) |
 | R-561, R-580 | nothing removed; order | yes | [R-561 and R-580](#r-561-and-r-580-nothing-removed-and-in-order) |
-| The live run on smart-ide | ticket, by hand | **waiting** | [Waiting on the live run](#waiting-on-the-live-run) |
-| The live answer in the story | ticket, by hand | **waiting** | [Waiting on the live run](#waiting-on-the-live-run) |
+| The dry run on smart-ide, before V1.2 and on main | ticket, by hand | **waiting** | [The live run](#the-live-run) |
+| The folder count across a timer tick, on smart-ide | ticket, by hand | **deferred** | [The live run](#the-live-run) |
+| The live answer in the story | ticket, by hand | **deferred** | [The live run](#the-live-run) |
 
 ## The tracer
 
@@ -244,24 +247,31 @@ disk after the open sweep and the tick.
 The merges are in design §13's order: V1.1, V1.2, V2.1, V2.2, V2.3, V2.4, V2.5, V3 (the table at
 the top). Each ticket's Blocked by is satisfied by the merges before it.
 
-## Waiting on the live run
+## The live run
 
-These two items need a dev build of main and the person's real smart-ide plane (168 folders,
-253 GB; R-569), and a sandboxed chat can open neither. They are not faked here. The script
-`workspaces/smart-ide/work/repos-view/k1-live.sh`, in the plane and outside this repo, runs them
-read-only in the person's own terminal. It removes nothing. It:
+These items need the person's real smart-ide plane (168 folders, 253 GB; R-569), which a sandboxed
+chat cannot open. Nothing here fakes them.
 
-1. builds `purlis` at `5bb41894f6` (the last main before V1.2) and at `origin/main`, each into a
-   new temp folder;
-2. runs `purlis worktree prune --dry-run -w smart-ide` with each build, and diffs their sorted
-   `Kept <folder>: <why>` lines. It prints the "Would remove …" line and the counts of Kept lines,
-   by why;
-3. lists every folder, waits while the person opens smart-ide in main's dev build and leaves it
-   open for one timer tick (30 minutes), then lists them again. It prints the counts, and any
-   folder gone;
-4. prints the four lines to paste in the dev console. They save `repos_model`'s answer and count
-   its rows by state. Then they run `the_live_answer_matches_the_typed_fixture` on it, and open it
-   in `OneRepo`'s story in place of the typed fixture, for the picture.
+**Waiting: the dry run.** The script `workspaces/smart-ide/work/repos-view/k1-live.sh` is in the
+plane, outside this repo. The person runs it read-only in their own terminal, and it removes
+nothing. It builds `purlis` at `5bb41894f6` (the last main before V1.2) and at `origin/main`, each
+into a new temp folder. It runs `purlis worktree prune --dry-run -w smart-ide` with each build and
+diffs their sorted `Kept <folder>: <why>` lines, then prints the "Would remove …" line and the
+counts of Kept lines, by why. Post on the epic: the counts, the folder count, and whether the
+`Kept` lines match.
 
-What to post on the epic: the dry run's counts and its SAME line, both folder counts with no folder
-gone, the rows-by-state line, the live check passing, and the picture.
+**Deferred: the folder count across a timer tick, and the live answer in the story.** Both need a
+dev build of main holding smart-ide. Started beside the person's purlis, which runs every lane on
+that plane, it risks the plane's locks and sockets. They are checked on the person's own app once
+a dev release carries V3, or at X1 when the view mounts. The check is ready for then: save
+`repos_model`'s answer from the dev console, and run
+
+```bash
+cd app && REPOS_LIVE_JSON=/path/to/repos_model.json npx vitest run src/ReposView.tracer.test.tsx
+```
+
+so `the_live_answer_matches_the_typed_fixture` reads it field for field against the typed
+fixture. Then open the same JSON in `OneRepo`'s story in place of the typed fixture.
+
+Until then, the tracer covers the tick in CI: a temp plane across the open sweep and one timer tick,
+with every folder still on disk at the same path.
