@@ -3998,17 +3998,29 @@ fn each_branch_folders_git_is_still_pinned_by_its_own_path_in_the_sandbox() {
     }
 }
 
-/// A pin that is no branch folder's `.git` keeps its exact pair: the clone's git folder is
-/// pinned at its `config`, which the glob does not reach.
+/// A pin that is no branch folder's `.git` keeps its own rule: the clone's git folder is pinned
+/// at its `config`, which the glob does not reach. Its rule holds what is below it too, as
+/// Claude Code reads a folder's rule (#6961 writes the pair's `/**` half only where it adds).
 #[test]
 fn a_clones_git_keeps_its_own_edit_rules_beside_the_branch_folders_glob() {
     let (_plane, workspace, settings) = settings_with_branch_folders(3);
     let config = workspace.join("repo/.git/config");
+    assert!(
+        settings
+            .deny
+            .contains(&format!("Edit(/{})", config.display())),
+        "{} has no rule of its own: {:?}",
+        config.display(),
+        settings.deny
+    );
     for rule in [
-        format!("Edit(/{})", config.display()),
-        format!("Edit(/{}/**)", config.display()),
+        format!("/{}", config.display()),
+        format!("/{}/**", config.display()),
     ] {
-        assert!(settings.deny.contains(&rule), "{rule} is not written");
+        assert!(
+            claude::tool_holds(&settings.deny, "Edit", &rule),
+            "Edit({rule}) is not held"
+        );
     }
 }
 
