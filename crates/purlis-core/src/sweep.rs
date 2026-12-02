@@ -53,6 +53,9 @@ pub struct Asked<'a> {
     pub limits: &'a Limits,
     /// What caused the run, written into each Removed line.
     pub trigger: Trigger,
+    /// **The size cache a dry run says each folder's size from** (R-157, design §5.3): none
+    /// says no size, and nothing is ever measured for it.
+    pub sizes: Option<&'a crate::measure::sizes::Sizes>,
 }
 
 /// **Who asks a prune or a sweep**, as an open chat's hold on a folder is judged. It moved here
@@ -294,6 +297,12 @@ pub struct Swept {
     /// Each other folder, and why it stays.
     pub kept: Vec<(Folder, Kept)>,
     pub failed: Vec<(Folder, Failure)>,
+    /// **Each folder's `git status --ignored` reading**, as the run read it (design §5.1,
+    /// review3 I8): the paths git ignores there, a folder ignored whole as one entry
+    /// (`target/`). The measure names its build outputs from it
+    /// ([`crate::measure::outputs`]) and so starts no git of its own. Only a folder that is
+    /// there and that git answered for is in it.
+    pub ignored: std::collections::BTreeMap<Folder, Vec<String>>,
 }
 
 impl Swept {
@@ -1514,8 +1523,16 @@ pub struct Limits {
     pub free_space_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
-    /// The measure queue measures a folder at most this often (design §5.2).
+    /// Under pressure the measure queue measures a folder at most this often (design §5.2).
     pub measure_at_most_every: Duration,
+    /// With the view closed and pressure off, the measure queue measures a folder at most this
+    /// often (design §5.2, C69).
+    pub measure_closed_every: Duration,
+    /// How long a folder is quiet after its last mark before it is measured again (design
+    /// §5.3, C27).
+    pub measure_quiet: Duration,
+    /// How many incremental measures run at once (design §5.2).
+    pub measure_at_once: usize,
     /// How often the shown timer re-reads working trees (design §3.3).
     pub working_tree_reread: Duration,
     /// The most folders read at once: the reading pool and the sweeper's limiter (§3.1, §3.2).
@@ -1554,6 +1571,9 @@ impl Default for Limits {
             free_space_every: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
+            measure_closed_every: MINUTE.saturating_mul(10),
+            measure_quiet: Duration::from_secs(30),
+            measure_at_once: 2,
             working_tree_reread: MINUTE.saturating_mul(10),
             readers: 8,
             host_answer_within: Duration::from_secs(2),

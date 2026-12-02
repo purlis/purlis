@@ -302,6 +302,12 @@ pub fn prune(
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
+    // A dry run says each folder's kept size (R-157): read from the cache, never measured.
+    let sizes = asked
+        .dry_run
+        .then(|| crate::appstate::data_home(plane))
+        .flatten()
+        .map(|data| crate::measure::sizes::Sizes::load(&data, plane));
     let swept = crate::sweep::run(
         plane,
         &crate::sweep::Asked {
@@ -326,6 +332,7 @@ pub fn prune(
             records: asked.records,
             limits: &limits,
             trigger: crate::sweep::Trigger::Prune,
+            sizes: sizes.as_ref(),
         },
         now,
         &mut said,

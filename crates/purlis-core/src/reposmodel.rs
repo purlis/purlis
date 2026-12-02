@@ -492,6 +492,46 @@ pub enum Size {
     },
 }
 
+impl Size {
+    /// **A folder's size from its kept figures** (R-579, design §5.3): `NotMeasured` where it
+    /// has none; where a measure ran and a figure did not come, `Failed`, or, kept from before a
+    /// relaunch (`stale`), `NotMeasured`; else `Known`, `stale` until it is measured again. The
+    /// build outputs are those purlis may clear ([`crate::measure::Kind::clears`]).
+    pub fn of(kept: Option<&crate::measure::sizes::FolderSizes>, stale: bool) -> Size {
+        let Some(kept) = kept else {
+            return Size::NotMeasured;
+        };
+        let (Some(total), Some(build_outputs)) = (kept.total, kept.build_outputs) else {
+            return if stale {
+                Size::NotMeasured
+            } else {
+                Size::Failed
+            };
+        };
+        // No made-up time (D28.11): a figure whose time does not read is not measured.
+        let Some(measured_at) = i64::try_from(kept.measured_at)
+            .ok()
+            .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        else {
+            return Size::NotMeasured;
+        };
+        // Bytes cross as `f64` (design §7.1): exact to 2^53, some 9 PB.
+        #[expect(clippy::cast_precision_loss, reason = "bytes are f64 in the bindings")]
+        Size::Known {
+            total: total as f64,
+            build_outputs: build_outputs as f64,
+            measured_at,
+            stale,
+        }
+    }
+
+    /// Whether this size is one a figure waits on: not measured yet, or failed. A row with no
+    /// folder has nothing to measure.
+    pub fn unmeasured(&self) -> bool {
+        matches!(self, Size::NotMeasured | Size::Failed)
+    }
+}
+
 /// A disk's notice; its words are built from `disks` (design §5.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -862,24 +902,50 @@ impl FirstReadings {
 }
 
 /// **What `rows` add up to** (C94): each read row counted once, in its state's count; a row
-/// not read yet adds nothing.
+/// not read yet is in no count, and leaves every size total unknown (D28.20).
 ///
-/// It counts the rows, the unmeasured ones and the bytes of the measured ones; what can go is
-/// phase 2's M1 (map #7990). A finished row that would go now (`Due` or `Proposed`) counts in
-/// `finished_can_go`, a held one in `finished_held`, and a set-aside one in `set_aside`; each
-/// is in `finished` too. A removing row is in no count, and its bytes are out of the totals
-/// (R-033); a set-aside row's bytes are in `set_aside_bytes`, not `bytes`. `bytes` is `None`
-/// while any folder it adds up is not measured or failed to be, so it is never a partial
-/// figure (D28.20); a gone registration has no folder, and adds nothing.
-pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Totals) {
+/// A finished row that would go now (`Due` or `Proposed`) counts in `finished_can_go`, a held
+/// one in `finished_held`, and a set-aside one in `set_aside`; each is in `finished` too. A
+/// removing row is in no count.
+///
+/// **The sizes** (D2, design §7.1, C36). `unmeasured` counts the read rows whose size is
+/// [`Size::unmeasured`]: a row with no folder has nothing to measure. `can_go` is
+/// `can_go_finished + can_go_build_outputs`:
+/// - `can_go_finished`, the measured size of every Finished folder whose
+///   [`Removal::goes_now`] is true, so a held or restored folder not worked in since is out;
+/// - `can_go_build_outputs`, the build outputs ([`Kind::Harness`] never among them) of every
+///   other read folder that is there, is not being removed or set aside, and that no chat is
+///   mid-turn in, as `mid_turn` says.
+///
+/// A removing row's bytes are out of every total, and its size is not waited on; a set-aside
+/// row's bytes are `set_aside_bytes`, never `bytes` (R-033).
+///
+/// `bytes` is never a partial figure (D28.20): a gone registration has no folder and adds nothing.
+/// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
+/// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
+/// sweep), and so is `bytes`, whatever that row's kept size (D28.20): it may turn out to be
+/// removing or set aside.
+/// `dormant` and its figures are phase 4's E1 and E2.
+///
+/// [`Kind::Harness`]: crate::measure::Kind::Harness
+pub fn tally<'a>(
+    rows: impl IntoIterator<Item = &'a FolderRow>,
+    mid_turn: &dyn Fn(&FolderRow) -> bool,
+) -> (Counts, Totals) {
     let mut counts = Counts::default();
-    let mut totals = Totals {
-        bytes: Some(0.0),
-        ..Totals::default()
-    };
+    let mut totals = Totals::default();
+    let mut bytes = Some(0.0);
+    let mut finished = Some(0.0);
+    let mut outputs = Some(0.0);
+    let mut not_read = false;
     for row in rows {
         let count = match &row.state {
-            FolderState::NotRead => continue,
+            // Not read yet (C94): in no count. It may turn out to be removing or set aside, so
+            // no size total is known until it is read (D28.20), whatever its kept size.
+            FolderState::NotRead => {
+                not_read = true;
+                continue;
+            }
             FolderState::NeedsYou(_) => Some(&mut counts.needs_you),
             FolderState::Working => Some(&mut counts.working),
             FolderState::Unfinished => Some(&mut counts.unfinished),
@@ -890,8 +956,8 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Tota
                     Removal::Due | Removal::Proposed(_) => counts.finished_can_go += 1,
                     Removal::Held { .. } => counts.finished_held += 1,
                     Removal::SetAside { .. } => counts.set_aside += 1,
-                    // Left out of what can go now: not worked in, young, on another disk,
-                    // retrying or failed (design §2.2); M1 decides each against `can_go`.
+                    // Left out of Remove N: not worked in, young, on another disk, retrying or
+                    // failed (design §2.2). `can_go_finished` reads `goes_now` alone.
                     Removal::NotWorkedIn { .. }
                     | Removal::Young { .. }
                     | Removal::OtherDisk
@@ -904,35 +970,59 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Tota
             // F1 places it (design §2.2, rule 1).
             FolderState::Removing { .. } => None,
         };
-        let removing = count.is_none();
         if let Some(count) = count {
             *count += 1;
         }
-        // A removing row is still drawn, so it is one of the folders; its bytes are out of the
-        // totals (D15.1), and its size is not waited on. A set-aside entry's bytes are its own.
         totals.folders += 1;
-        let set_aside = matches!(row.state, FolderState::Finished(Removal::SetAside { .. }));
-        match row.size {
-            Size::Known { .. } if removing => {}
-            Size::Known { total, .. } if set_aside => totals.set_aside_bytes += total,
-            Size::Known { total, .. } => {
-                if let Some(bytes) = &mut totals.bytes {
-                    *bytes += total;
-                }
-            }
-            // A gone registration has no folder to measure.
-            Size::NoFolder => {}
-            Size::NotMeasured | Size::Failed if removing => {}
-            Size::NotMeasured | Size::Failed => {
-                totals.unmeasured += 1;
-                // Never a partial figure (D28.20): unknown while a folder of it is.
-                if !set_aside {
-                    totals.bytes = None;
-                }
-            }
+        // A removing row is drawn, but its bytes are out of the totals and its size is not
+        // waited on (R-033, D15.1).
+        if matches!(row.state, FolderState::Removing { .. }) {
+            continue;
         }
+        let figures = match &row.size {
+            Size::NoFolder => continue,
+            Size::NotMeasured | Size::Failed => None,
+            Size::Known {
+                total,
+                build_outputs,
+                ..
+            } => Some((*total, *build_outputs)),
+        };
+        if figures.is_none() {
+            totals.unmeasured += 1;
+        }
+        match &row.state {
+            // A set-aside entry's bytes are its own figure (R-033): not the folders' bytes, and
+            // nothing in it is a build output that can go.
+            FolderState::Finished(Removal::SetAside { .. }) => {
+                if let Some((total, _)) = figures {
+                    totals.set_aside_bytes += total;
+                }
+                continue;
+            }
+            FolderState::Finished(removal) if removal.goes_now() => {
+                finished = add(finished, figures.map(|(total, _)| total));
+            }
+            _ if mid_turn(row) => {}
+            _ => outputs = add(outputs, figures.map(|(_, outputs)| outputs)),
+        }
+        bytes = add(bytes, figures.map(|(total, _)| total));
     }
+    if not_read {
+        bytes = None;
+        finished = None;
+        outputs = None;
+    }
+    totals.bytes = bytes;
+    totals.can_go_finished = finished;
+    totals.can_go_build_outputs = outputs;
+    totals.can_go = add(finished, outputs);
     (counts, totals)
+}
+
+/// `sum` and `one`, unknown while either is.
+fn add(sum: Option<f64>, one: Option<f64>) -> Option<f64> {
+    Some(sum? + one?)
 }
 
 #[cfg(test)]

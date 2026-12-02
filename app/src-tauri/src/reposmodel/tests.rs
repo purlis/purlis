@@ -407,6 +407,87 @@ fn phase_one_says_no_merge_watch_has_run_and_steps_no_generation() {
     assert_eq!(model.generation, 0);
 }
 
+#[test]
+fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_can_go() {
+    use purlis_core::reposmodel::{FolderState, Size};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str| ListedFolder {
+        folder: folder(piece),
+        branch: Some(piece.to_owned()),
+        path: std::path::PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
+        gone: false,
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![listed("quiet"), listed("busy")],
+            },
+        )]
+        .into(),
+        answers: [
+            (folder("quiet"), unfinished.clone()),
+            (folder("busy"), unfinished),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+    let known = |outputs: f64| Size::Known {
+        total: 10.0 * outputs,
+        build_outputs: outputs,
+        measured_at: at,
+        stale: false,
+    };
+    let measured = super::Measured {
+        sizes: [(folder("quiet"), known(2e9)), (folder("busy"), known(5e9))].into(),
+        mid_turn: super::MidTurn {
+            folders: vec![std::path::PathBuf::from("/plane/.worktrees/api/busy/app")],
+            everywhere: false,
+        },
+    };
+
+    let model = super::assembled_with(Some(&seen), &measured);
+
+    let alpha = &model.workspaces[0];
+    let rows = &alpha.repos[0].folders;
+    assert_eq!(rows[0].size, known(2e9));
+    assert_eq!(rows[1].size, known(5e9));
+    assert!(rows.iter().all(|row| row.state == FolderState::Unfinished));
+    assert_eq!(alpha.totals.unmeasured, 0);
+    assert_eq!(
+        alpha.totals.can_go_build_outputs,
+        Some(2e9),
+        "the folder a chat is mid-turn in is out"
+    );
+    assert_eq!(alpha.totals.bytes, Some(70e9));
+
+    // A chat in its turn at the plane's root may be writing in any folder: none's outputs can
+    // go.
+    let anywhere = super::Measured {
+        mid_turn: super::MidTurn {
+            folders: Vec::new(),
+            everywhere: true,
+        },
+        ..measured
+    };
+    let model = super::assembled_with(Some(&seen), &anywhere);
+    assert_eq!(model.workspaces[0].totals.can_go_build_outputs, Some(0.0));
+}
+
 /// **`repos_model`, asked by the window labelled `window`**: what the command reads, through
 /// the door it passes.
 pub(crate) async fn answer(

@@ -396,6 +396,9 @@ fn limits_default_holds_every_number_the_design_fixes() {
             free_space_every: minute,
             git_timeout: 2 * minute,
             measure_at_most_every: 2 * minute,
+            measure_closed_every: 10 * minute,
+            measure_quiet: Duration::from_secs(30),
+            measure_at_once: 2,
             working_tree_reread: 10 * minute,
             readers: 8,
             host_answer_within: Duration::from_secs(2),
@@ -525,7 +528,7 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 1] = ["src/sweep.rs"];
+const LIMITED: [&str; 2] = ["src/sweep.rs", "src/measure/queue.rs"];
 
 /// The files that read or declare a settings key.
 const SETTINGS: [&str; 4] = [
@@ -570,7 +573,11 @@ fn no_limit_literal_outside_limits() {
             "a number outside Limits::default; take it from sweep::Limits (R-002):\n{}",
             found.join("\n")
         );
-        assert!(!rest.is_empty(), "{file} holds Limits::default");
+        // `sweep.rs` holds `Limits::default`; every other file holds no number at all.
+        assert!(
+            !rest.is_empty() || file != "src/sweep.rs",
+            "{file} holds Limits::default"
+        );
     }
 
     let fields = [
@@ -593,6 +600,9 @@ fn no_limit_literal_outside_limits() {
         "free_space_every",
         "git_timeout",
         "measure_at_most_every",
+        "measure_closed_every",
+        "measure_quiet",
+        "measure_at_once",
         "working_tree_reread",
         "readers",
         "host_answer_within",
