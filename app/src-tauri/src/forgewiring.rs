@@ -41,7 +41,7 @@ use purlis_core::forgewire::{ExposeSecret, SecretString};
 use purlis_core::heldact::{
     Act, FetchingTrees, Handoff, HeldContext, NoClone, NotAdopted, OwnedWorld, PushCheck,
     Quarantine, Recorded, Requested, TipFiles, Trees, Unavailable, WorkflowCredential,
-    check_push_since, follow_published, published_as_approved,
+    check_push_merged, check_push_since, follow_published, published_as_approved,
 };
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
@@ -992,14 +992,32 @@ impl CiPushGate {
         }
         let trees = quarantine.trees();
         let already = (!created).then_some(&base);
-        match check_push_since(
+        let mut checked = check_push_since(
             forge.kind(),
             config.as_deref(),
             &trees,
             &default_tip,
             already,
             tip,
-        ) {
+        );
+        // A CI file the push holds as a branch it merged has it on the forge now (an integration
+        // branch a merge of the default branch was made into) is no change of its own (#8588).
+        // The forge's branches are listed only for a push that would otherwise be held.
+        if matches!(checked, PushCheck::Hold(_)) {
+            let merged = quarantine.merged_tips(from, &default_tip, tip);
+            if !merged.is_empty() {
+                checked = check_push_merged(
+                    forge.kind(),
+                    config.as_deref(),
+                    &trees,
+                    &default_tip,
+                    already,
+                    &merged,
+                    tip,
+                );
+            }
+        }
+        match checked {
             PushCheck::NoCiFiles => Ok(()),
             PushCheck::Refuse(why) => refuse(why),
             PushCheck::CannotCheck(why) => {

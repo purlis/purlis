@@ -10,6 +10,10 @@
 //! - the base is **the tip the forge has of that branch**, or, for a branch the forge has no tip
 //!   for, **the default branch's tip** as the forge reports it for this push, so a new branch that
 //!   adds or changes a workflow against the default branch is in the diff;
+//! - a CI file the new tip holds **byte for byte as a branch it merged has it on the forge now**
+//!   (an integration branch a merge of the default branch was made into, #8588) is no change of
+//!   the push's, as one the branch's own old tip had is not ([`check_push_merged`]): such a merge
+//!   carries the integration branch's own workflows, which differ from the default branch's;
 //! - the same diff covers **every other way a ref moves**: a REST `POST …/git/refs`, a `PATCH`,
 //!   GraphQL's `createRef` and `updateRef`. Their target is a commit, and it is diffed the same
 //!   way: its **tree** against the base's, wherever the objects came from. GitHub shares objects
@@ -179,6 +183,28 @@ pub fn check_push_since(
     already: Option<&HeadSha>,
     tip: &HeadSha,
 ) -> PushCheck {
+    check_push_merged(kind, ci_config, trees, against, already, &[], tip)
+}
+
+/// **[`check_push_since`], less what `tip` merged from the forge's other branches** (#8588).
+///
+/// `merged` are branch tips the forge advertises now that `tip` contains and the default branch
+/// does not ([`super::Quarantine::merged_tips`]): an integration branch a merge of `main` was
+/// made into, say. A CI file of `tip` that is byte for byte what one of them holds, mode included,
+/// is already on the forge as that branch has it, so it is no change of the push's own, as a file
+/// the push leaves as `already` had it is not. A file that matches none of them, nor `against`,
+/// nor `already`, is still the push's and still held: a conflict resolved by hand in a workflow,
+/// a workflow of a branch the forge does not have, or of an integration branch that has moved on
+/// since it was merged. Each of `merged` costs one tree diff, never a read per file.
+pub fn check_push_merged(
+    kind: Kind,
+    ci_config: Option<&str>,
+    trees: &dyn Trees,
+    against: &HeadSha,
+    already: Option<&HeadSha>,
+    merged: &[HeadSha],
+    tip: &HeadSha,
+) -> PushCheck {
     // The commits the push is compared with are the forge's own, and the clone may not have
     // fetched them yet (main moved since): fetched first, and a failure is "could not check".
     for compared in std::iter::once(against).chain(already) {
@@ -221,6 +247,22 @@ pub fn check_push_since(
             }
         };
         files.retain(|path| moved.contains(path));
+    }
+    for branch in merged {
+        if files.is_empty() {
+            break;
+        }
+        let differs = match trees.changed(branch, tip) {
+            Ok(differs) => differs,
+            Err(why) => {
+                return PushCheck::Refuse(format!(
+                    "purlis could not compare the push with the branch tip {} it merged: {why}",
+                    short(branch)
+                ));
+            }
+        };
+        let differs: std::collections::HashSet<String> = differs.into_iter().collect();
+        files.retain(|path| differs.contains(path));
     }
     if files.is_empty() {
         return PushCheck::NoCiFiles;

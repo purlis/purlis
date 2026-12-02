@@ -85,7 +85,7 @@ mod tip;
 pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
     ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
-    cannot_check_said, check_push, check_push_since, too_large_to_show,
+    cannot_check_said, check_push, check_push_merged, check_push_since, too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{

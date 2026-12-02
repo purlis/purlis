@@ -769,6 +769,43 @@ impl Quarantine {
         if found.ok() { Ok(()) } else { Err(None) }
     }
 
+    /// **The branch tips the forge advertises now that `tip` merged and `against` lacks** (#8588):
+    /// an integration branch a merge of the default branch was made into, as the forge has it
+    /// now. What [`super::check_push_merged`] excepts a CI file for, where `tip` holds it as one of
+    /// them does. Only the forge's own tips count, read from it now and never named by a chat, and
+    /// only those in `tip`'s history: a merge of a branch the forge does not have, or of an older
+    /// commit of one that has moved on, excepts nothing. A tip already in `against` (an older
+    /// default branch) is not one: its CI files are what #8377 holds. Empty where the forge did
+    /// not answer or git could not, so nothing is excepted. One `git rev-list`, whatever the
+    /// number of branches.
+    pub fn merged_tips(
+        &self,
+        from: &dyn BaseObjects,
+        against: &HeadSha,
+        tip: &HeadSha,
+    ) -> Vec<HeadSha> {
+        let (tips, _) = self.advertised_tips(from);
+        if tips.is_empty() {
+            return Vec::new();
+        }
+        let Ok(listed) = git::run(
+            &self.path,
+            &["rev-list", tip.as_str(), "--not", against.as_str()],
+            git::READ,
+        ) else {
+            return Vec::new();
+        };
+        if !listed.ok() {
+            return Vec::new();
+        }
+        let mine: std::collections::HashSet<String> =
+            listed.out.lines().map(str::to_ascii_lowercase).collect();
+        tips.into_iter()
+            .filter(|branch| mine.contains(&branch.as_str().to_ascii_lowercase()))
+            .filter(|branch| branch != tip)
+            .collect()
+    }
+
     /// **Whether commit `descendant` descends from `ancestor`** (or is it), by git's own
     /// `merge-base --is-ancestor` over the objects here: the base fetched from the forge and the
     /// pack the chat pushed. `Err` where git could not answer, which is no answer at all.
