@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796178301596,
+  "lastUpdate": 1796182473199,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65394,6 +65394,48 @@ window.BENCHMARK_DATA = {
             "value": 101.783896,
             "unit": "ms",
             "extra": "median of 5 runs: 100.478, 101.313, 101.784, 101.852, 102.932 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6fae8fab53659da4310a808b3fe926b9e98cc9a4",
+          "message": "Repos view H1.1: the session host answers who is open, so the sweeper knows without the window (#8141) (#8555)\n\n* H1.1 tests: the session host is waited for at most Limits.host_answer_within (R-630)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: OpenChats.unknown_why, HostUnknown, Limits.host_answer_within (2 s) and AskTheHost, the session host's answer bounded on the shared clock (R-630)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1 tests: a held project's open chats are answered by the host (1.104)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: protocol 1.104's open_chats_of, answered by the host with each chat's own id where its start named it, its number and folder\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: the session host answers the open-chat trait, so who is open is known without the window (#8141)\n\nThe sweeper reads who is open from the session host where the project's chats run in one,\nover the link the project is held on, within Limits.host_answer_within on the shared clock.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: ADR 0068 amended for #8141, the session host says who is open (1.104); rustfmt\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1 review fixes: commit the app tests and ADR amendment; a stuck call is given up after a further bound; a cold open reads NotAnswered; a runner keeping its own checkout answers no chat; an unnamed relayed link is refused; programs_of keeps its doc\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1 test: a hold the host never answers keeps no read of who is open waiting (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: who is open never waits on a hold under way; a hung host's hold reads NotAnswered (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1 test: a host that cannot say who is open is told at once with its cause, not held for a hung pool (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: who is open across hosts is told at once, with its cause, when one cannot say (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1 test: a chat standing in a folder whose path is not UTF-8 refuses who is open (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: a refused who-is-open is sent as it is or not at all; a shared answer is documented against R-070 (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: rustfmt\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: after F1.1 (#8544), the host's Live names no title, and a folder a chat stands in is listed Held\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T02:51:01Z",
+          "tree_id": "8511f11d8c6a1821b544766b5377aef5724f48bc",
+          "url": "https://github.com/purlis/purlis/commit/6fae8fab53659da4310a808b3fe926b9e98cc9a4"
+        },
+        "date": 1796182463253,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7396975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.708, 0.727, 0.740, 0.741, 0.757 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4733035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.270, 16.315, 16.473, 16.523, 16.802 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.75778749999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.732, 101.172, 101.758, 101.781, 102.069 ms"
           }
         ]
       }
