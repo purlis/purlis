@@ -150,6 +150,9 @@ export const READ_BY_CODE = [
   // The published theme schema: Rust writes and checks it, and the title bar's test reads every
   // part a theme can set from it (#3196).
   "docs/schema/",
+  // `purlis-scenarios`' `the_release_checklist_names_the_live_pass` holds its release steps to
+  // `tools/live-pass` (T1.1-37), and the window's e2e names it in what a frameless window says.
+  "docs/updating.md",
 ];
 
 // Docs that Rust's tests read and no window file does, so a change to one needs what a change to
@@ -162,9 +165,6 @@ export const DOCS_READ_BY_RUST = [
   "docs/adr/0083/2026-11-02-a-task-question-is-counted-from-its-steps-and-never-read.md",
   // `it/every_inventory_row_maps_to_exactly_one_family` holds every row of #6970 to one family.
   "docs/policy-inventory-families.md",
-  // `purlis-scenarios`' `the_release_checklist_names_the_live_pass` holds its release steps to
-  // `tools/live-pass` (T1.1-37).
-  "docs/updating.md",
 ];
 
 // The files of the window's sources that Rust reads by name, so a change to one is a change to a

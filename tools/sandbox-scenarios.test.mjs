@@ -240,18 +240,19 @@ test("the scenarios are purlis-app's one-word scenarios module, and the script's
   assert.doesNotMatch(runScript("production-timings").calls[0], /fake_forge/);
 });
 
-test("the Linux scenario build is the rust job's test build, so it restores the rust job's cache", () => {
-  const rust = jobsOf(read(".github/workflows/ci.yml")).find((j) => j.id === "rust");
-  // The build step is a script since #7200 (it samples memory around the command), so the command
-  // is found inside it, not as the whole `run:`.
-  const built = /\bcargo nextest run (--workspace [^\n|]*?) --no-run\b/.exec(rust.text)[1];
+test("the Linux scenario build restores the cache rust-build saves, and builds its archive's packages and the app", () => {
+  const build = jobsOf(read(".github/workflows/ci.yml")).find((j) => j.id === "rust-build");
+  // The build step is a script (it samples memory around the command), so the command is found
+  // inside it, not as the whole `run:`. Since #7324 it is an archive of every package but the app.
+  const built = /\bcargo nextest archive (--workspace [^\n|]*?) --profile ci\b/.exec(build.text)[1];
   const action = code(read(".github/actions/sandbox-scenarios/action.yml"));
-  // The rust job keys its cache by its id, `rust`; the action restores that key on Linux.
-  assert.doesNotMatch(rust.text, /shared-key/);
+  // `rust-build` saves its cache under the key `rust`; the action restores that key on Linux.
+  assert.match(build.text, /shared-key: rust\n/);
   assert.match(action, /shared-key: \$\{\{ runner\.os == 'macOS' && 'app' \|\| 'rust' \}\}/);
-  // The same packages build and run, so the run reuses the build.
+  // The archive's packages and the app the scenarios live in build and run, so the run reuses the
+  // build.
   assert.match(action, /CARGO_PACKAGES: \$\{\{ runner\.os == 'Linux' && '--workspace' \|\| '-p purlis-app -p purlis-scenarios -p fake-harness -p purlis-cli' \}\}/);
-  assert.equal(built, "--workspace --locked");
+  assert.equal(built, "--workspace --exclude purlis-app --locked");
   assert.match(action, /cargo nextest run \$CARGO_PACKAGES --locked --no-run/);
   const linux = runScript("suite", { CARGO_PACKAGES: "--workspace" });
   assert.match(linux.calls[0], /^cargo nextest run --workspace --locked /);

@@ -45,6 +45,10 @@ export const MIN_REASON = 40;
 export const PR_ONLY = {
   "artifact-isolation.yml":
     "an informational probe (continue-on-error) of three operating systems that gates nothing, on paths no other change touches: a queue run would hold a macOS and a Windows runner for no check",
+  "fake-harness-wrap.yml":
+    "it starts only on a pull request into phase-1-proven, M74.1's integration branch, which lands by a direct merge and never through the merge queue, so no merge group exists for it to run in",
+  "harness-recordings.yml":
+    "the real harnesses' recordings, checked only for a pull request into phase-1-proven (M74.1), a branch that takes its changes by a direct merge: no merge group is ever made for it",
   "codeql.yml":
     "its alerts belong to the pull request's branch and to main's own scan after the merge (it also runs weekly); a merge group's branch is not one code scanning reports on",
   "image-leftovers.yml":
@@ -59,6 +63,8 @@ export const PR_ONLY = {
     "a dry run of the runner image base's publish, whose real run is main's; its paths are the base's own files, and the queue's ci run builds the base in its jobs wherever a change moved it past its pin",
   "runner-image.yml":
     "a dry run of the runner image's publish, whose real run is the release's call; nothing is published from a pull request, and the queue's ci run builds what the image holds",
+  "seatbelt-denial-reports-spike.yml":
+    "spike T1.1-51's probe, started only by its own script and workflow on a pull request into phase-1-proven, which lands without the merge queue; it gates no shipped code",
   "same-user-windows.yml":
     "purlis-same-user's Windows proof (#8278), kept to pull requests by the operator's ruling: it gates nothing until Windows is a gate (T5.2e), so a queue run would hold a Windows runner on every merge for no check, and the crate's Linux and macOS halves run in the queue's ci run",
   "skill-grades.yml":

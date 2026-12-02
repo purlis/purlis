@@ -61,8 +61,8 @@ runs:
       shell: bash
       run: brew install stress-ng
     - uses: ./.github/actions/rust-toolchain
-    # Only `main` saves a Rust cache: restore what its `rust` job (Linux) or `app` job (macOS) saved.
-    # The `rust` job keys its cache by its id, so `rust` here is that key.
+    # Only `main` saves a Rust cache: restore what its `rust-build` job (Linux, `shared-key: rust`)
+    # or `app` job (macOS) saved.
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ runner.os == 'macOS' && 'app' || 'rust' }}
@@ -93,9 +93,10 @@ runs:
     # one exists builds it itself (`purlis_core::testrun::built`), with another set of features,
     # one after another on Cargo's lock, and the first tests of a run waited 300 to 450 s on it.
     #
-    # On Linux the build is the `rust` job's own (`--workspace`), so the features Cargo resolves,
-    # and so the objects its cache holds, are the same. The scenarios run with the same packages
-    # (`CARGO_PACKAGES`, `tools/sandbox-scenarios.sh`), so the run builds nothing more.
+    # On Linux the build is `rust-build`'s archive (`--workspace --exclude purlis-app`) and the app
+    # the scenarios live in, so most of the objects its cache holds are reused; the app is built
+    # here. The scenarios run with the same packages (`CARGO_PACKAGES`,
+    # `tools/sandbox-scenarios.sh`), so the run builds nothing more.
     - name: Build the scenarios
       shell: bash
       env:
