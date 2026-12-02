@@ -78,6 +78,7 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
         busy: None,
         words: RowWords::default(),
         working: None,
+        stale: false,
     }
 }
 

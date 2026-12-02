@@ -30,7 +30,7 @@ use crate::reposevents::Viewers;
 ///   `stale`, until the open sweep reads it again. A stale answer is no first reading, so `read`
 ///   stays `Reading { done, of }` behind it.
 /// - **`changed` is the StateCache's** (R-281), asked on the sweeper's thread only while a
-///   window holds the view open; nothing here asks it.
+///   window holds the view open ([`Viewers`]); nothing here asks it.
 /// - **Phase 1 fills no more** (design §13 V2): sizes are not measured, and the totals' sizes,
 ///   `Disk`, `RepoHead`, Removed and the notices are their empty values until phase 2's M1, D2,
 ///   D3, F3 and C3. Nothing watches merges before C2, so `merge_watch` is `NotYet` (D28.11).
@@ -192,6 +192,8 @@ pub(crate) fn asked(
 ) -> Result<impl FnOnce() -> Result<ReposModel, String> + Send + 'static, String> {
     let held = planes.held(plane)?;
     viewers.holds(window, plane);
+    // While a window holds the view, its sweeper asks the StateCache (M5, R-281, D28.21).
+    held.repos_view(viewers.any_holds(plane));
     Ok(move || {
         let (generation, model) = held.repos_answered(|| assembled(held.sweeper_seen().as_ref()));
         Ok(ReposModel {
@@ -201,23 +203,14 @@ pub(crate) fn asked(
     })
 }
 
-/// **A window holds the Repos view open, or lets it go** (M5, R-281, D28.21; class `Model`):
-/// while any window holds it, the project's sweeper asks the StateCache for each row's `changed`;
-/// while none does, the model starts no status. Each window that says `true` says `false` once
-/// as the view leaves it. Answered at once: the asks run on the sweeper's thread.
-#[tauri::command]
-#[specta::specta]
-pub async fn repos_view_open(
-    planes: tauri::State<'_, Planes>,
-    plane: PlaneId,
-    open: bool,
-) -> Result<(), String> {
-    let held = planes.held(&plane)?;
-    crate::answer("repos_view_open", "telling the Repos view is open", move || {
-        held.repos_view(open);
-        Ok(())
-    })
-    .await
+/// **The window labelled `window` is gone** (R-305; M5, R-281): it holds no view, and each
+/// project no window holds the view of now asks the StateCache nothing.
+pub(crate) fn window_gone(planes: &Planes, viewers: &Viewers, window: &str) {
+    for plane in viewers.forget(window) {
+        if let Ok(held) = planes.held(&plane) {
+            held.repos_view(viewers.any_holds(&plane));
+        }
+    }
 }
 
 #[cfg(test)]

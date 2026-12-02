@@ -4421,8 +4421,16 @@ pub fn run() {
                             watch.forget(window.label());
                         }
                         // Nor is it sent its projects' Repos view any more (V2.5).
+                        // And a project no window holds the view of asks no status (M5).
                         if let Some(viewers) = window.try_state::<reposevents::Viewers>() {
-                            viewers.forget(window.label());
+                            match window.try_state::<planes::Planes>() {
+                                Some(planes) => {
+                                    reposmodel::window_gone(&planes, &viewers, window.label());
+                                }
+                                None => {
+                                    viewers.forget(window.label());
+                                }
+                            }
                         }
                         // Nor the theme folders it draws from (#2324).
                         themewatch::forget(window.label());

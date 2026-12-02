@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::dispatchplace::OpenChats;
@@ -69,6 +69,8 @@ pub trait Status: Send + Sync {
     /// reads every folder again, so the model asks at most one per
     /// [`Limits::working_tree_reread`] (R-090's floor).
     fn watched(&self) -> bool;
+    /// A round's answers are kept in [`Seen::changed`]: what follows the model is told here.
+    fn asked(&self) {}
 }
 
 /// **How this app stands to its project's sweeper** (design §3.2, §3.9).
@@ -485,8 +487,8 @@ fn wall(time: &dyn Time) -> jiff::Timestamp {
 /// What the sweeper's thread shares with its owner.
 struct Shared {
     stopped: AtomicBool,
-    /// How many windows hold the Repos view open (R-281).
-    views: AtomicUsize,
+    /// Whether any window holds the Repos view open (R-281).
+    view_open: AtomicBool,
     /// Set by [`Sweeper::repos_view`], so the waiting thread wakes for it.
     viewed: AtomicBool,
     handed: Mutex<Vec<(Trigger, Scope)>>,
@@ -532,7 +534,7 @@ impl Sweeper {
     fn starting(built: Built, counts: Carried) -> io::Result<Sweeper> {
         let shared = Arc::new(Shared {
             stopped: AtomicBool::new(false),
-            views: AtomicUsize::new(0),
+            view_open: AtomicBool::new(false),
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
             seen: Mutex::default(),
@@ -566,20 +568,15 @@ impl Sweeper {
         self.time.wake();
     }
 
-    /// **A window holds the Repos view open, or lets it go** (R-281, D28.21): while any holds
-    /// it, the thread asks the StateCache once now and after each run; while none does, it asks
-    /// nothing. Answered at once.
+    /// **Whether any window holds the Repos view open** (R-281, D28.21): while one does, the
+    /// thread asks the StateCache once as it opens and after each run; while none does, it asks
+    /// nothing. The app's registry of who holds it is its own; this is its level. Answered at
+    /// once, and the thread is woken only where the level changed.
     pub fn repos_view(&self, open: bool) {
-        if open {
-            self.shared.views.fetch_add(1, Ordering::SeqCst);
-        } else {
-            let _ = self
-                .shared
-                .views
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        if self.shared.view_open.swap(open, Ordering::SeqCst) != open {
+            self.shared.viewed.store(true, Ordering::SeqCst);
+            self.time.wake();
         }
-        self.shared.viewed.store(true, Ordering::SeqCst);
-        self.time.wake();
     }
 
     /// What it has seen so far.
@@ -674,7 +671,7 @@ impl Asking {
     /// none.
     fn viewed(&mut self, shared: &Shared) {
         shared.viewed.store(false, Ordering::SeqCst);
-        let open = shared.views.load(Ordering::SeqCst) > 0;
+        let open = shared.view_open.load(Ordering::SeqCst);
         if open && !self.open {
             self.owed = true;
         }
@@ -723,6 +720,7 @@ fn ask(status: &dyn Status, shared: &Shared) {
         }
     }
     lock(&shared.seen).changed = changed;
+    status.asked();
 }
 
 /// **Writes what the sweeper has seen to the kept readings** (R-078), bounded to the folders

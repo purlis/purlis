@@ -66,12 +66,25 @@ impl Viewers {
             .is_some_and(|windows| windows.contains(window))
     }
 
-    /// `window` is gone: it holds no view.
-    pub fn forget(&self, window: &str) {
-        self.held().retain(|_, windows| {
-            windows.remove(window);
+    /// `window` is gone: it holds no view. Answers each plane no window holds the view of now,
+    /// whose sweeper then asks the StateCache nothing (M5, R-281).
+    pub fn forget(&self, window: &str) -> Vec<PlaneId> {
+        let mut let_go = Vec::new();
+        self.held().retain(|plane, windows| {
+            let held = windows.remove(window);
+            if held && windows.is_empty() {
+                let_go.push(plane.clone());
+            }
             !windows.is_empty()
         });
+        let_go
+    }
+
+    /// Whether any window holds `plane`'s view open.
+    pub fn any_holds(&self, plane: &PlaneId) -> bool {
+        self.held()
+            .get(plane)
+            .is_some_and(|windows| !windows.is_empty())
     }
 }
 

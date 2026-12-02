@@ -128,11 +128,15 @@ fn none(_: std::sync::mpsc::Sender<notify::Event>) -> Option<Box<dyn notify::Wat
     None
 }
 
-/// **A real StateCache built with `make`**, whose read is the app's (`git status`), counted.
+/// **A real StateCache built with `make`**, whose read is the app's (`git status`), counted,
+/// and which forgets a folder no ask names after the app's 10 minutes, not the test build's
+/// second: the model asks a repo at a time, and a cache that forgot the other repo between two
+/// asks would move every folder at each (D25.4: costed as the app runs it).
 fn a_cache(make: Make) -> (StateCache, Reads) {
     let reads: Reads = Arc::default();
     let counted = Arc::clone(&reads);
-    let cache = StateCache::watched_by(make, move |path| {
+    let as_the_app_forgets = std::time::Duration::from_secs(10 * 60);
+    let cache = StateCache::watched_by_forgetting(make, as_the_app_forgets, move |path| {
         *counted.lock().unwrap().entry(path.to_path_buf()).or_default() += 1;
         match purlis_core::repos::state_of(path) {
             Ok(state) => (Some(state.tracked.saturating_add(state.untracked)), None),
@@ -148,6 +152,7 @@ struct Running {
     clock: Arc<VirtualClock>,
     scope: counting::Carried,
     held: Arc<Held>,
+    plane: crate::planes::PlaneId,
 }
 
 fn running(project: &Project, spy: &Arc<Spy>, state: &str) -> Running {
@@ -176,6 +181,7 @@ fn running(project: &Project, spy: &Arc<Spy>, state: &str) -> Running {
         clock,
         scope,
         held,
+        plane,
     }
 }
 
@@ -185,6 +191,24 @@ impl Running {
         let n = self.clock.waits_begun();
         act();
         self.clock.until_waiting(n + 1);
+    }
+
+    /// The main window asks `repos_model`: it holds the view open from then on (R-305).
+    fn open_view(&self) {
+        self.then_idle(|| {
+            let _ = asked(&self.app, &self.plane);
+        });
+    }
+
+    /// The main window is gone: no window holds the view.
+    fn close_view(&self) {
+        self.then_idle(|| {
+            crate::reposmodel::window_gone(
+                &self.app.state::<Planes>(),
+                &self.app.state::<crate::reposevents::Viewers>(),
+                crate::windows::MAIN,
+            );
+        });
     }
 
     /// One event: a cut's or a claim's scoped refresh of the project (D28.15).
@@ -230,7 +254,8 @@ fn two_repos(a: usize, w: usize) -> Project {
     a_project_of(&[("api", &api), ("web", &web)])
 }
 
-/// The view closed for an hour of the 20-chat event script, then opened once.
+/// The view closed for an hour of the 20-chat event script, then opened once, then closed
+/// again for ten more minutes.
 fn the_closed_view_starts_no_status(make: Make, config: &str) {
     let project = two_repos(3, 2);
     let (cache, reads) = a_cache(make);
@@ -252,12 +277,26 @@ fn the_closed_view_starts_no_status(make: Make, config: &str) {
     assert!(spy.rounds().is_empty(), "{config}: no round");
     assert!(closed.programs.len() >= 60, "{config}: the script ran: {closed:?}");
 
-    // The control, in the same scope, read after the zero: the view opened once.
-    run.then_idle(|| run.held.repos_view(true));
-    let control = run.scope.snapshot().since(&after);
+    // The control, in the same scope, read after the zero: the view opened once, by a window
+    // asking the model.
+    run.open_view();
+    let opened = run.scope.snapshot();
+    let control = opened.since(&after);
     assert!(control.state_asks >= 1, "{config}: {control:?}");
     assert!(statuses(&control) >= 1, "{config}: {control:?}");
     assert!(!reads.lock().unwrap().is_empty(), "{config}: read");
+
+    // The window gone, the view is closed again: zero again.
+    run.close_view();
+    let read = reads.lock().unwrap().clone();
+    for _minute in 0..10 {
+        run.an_event();
+        run.advance(MINUTE);
+    }
+    let again = run.scope.snapshot().since(&opened);
+    assert_eq!(again.state_asks, 0, "{config}: closed again: {again:?}");
+    assert_eq!(statuses(&again), 0, "{config}: closed again: {again:?}");
+    assert_eq!(*reads.lock().unwrap(), read, "{config}: closed again");
     drop(run.app);
     drop(project.dir);
 }
@@ -315,17 +354,26 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
     // R-281: two repos of 12 and 6 folders.
     let project = two_repos(12, 6);
 
-    // Watched: a cut, then a removal, each re-reads every folder the cache holds once, across
-    // both repos, and then none.
+    // Watched: a cut re-reads every folder the cache holds once, across both repos, on the next
+    // ask, and none after; a removal re-reads every folder the cache holds.
     let (cache, reads) = a_cache(crate::statecache::tests::polled);
     let spy = Spy::of(cache, Some(project.root.clone()));
     let run = running(&project, &spy, "state-watched");
-    run.then_idle(|| run.held.repos_view(true));
+    run.open_view();
     assert_eq!(*reads.lock().unwrap(), each_once(&project), "the opening round");
+    // The opening round asks api, then web: web's watches, added after api was read, move
+    // every folder (`moved_all`), so the next ask reads api once more. That is the cache's cost
+    // as it is (D25.4), and then it is quiet.
     let opened = reads.lock().unwrap().clone();
     run.an_event();
+    let api: BTreeMap<PathBuf, usize> = canonical(&listing(&project, "api"))
+        .into_iter()
+        .map(|path| (path, 1))
+        .collect();
+    assert_eq!(reads_since(&reads, &opened), api, "web's watches moved api's");
+    let settled = reads.lock().unwrap().clone();
     run.an_event();
-    assert_eq!(reads_since(&reads, &opened), BTreeMap::new(), "a quiet ask reads none");
+    assert_eq!(reads_since(&reads, &settled), BTreeMap::new(), "a quiet ask reads none");
 
     for act in ["a cut in api", "a removal in web"] {
         if act.starts_with("a cut") {
@@ -351,13 +399,27 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
             );
         }
         let before = reads.lock().unwrap().clone();
-        // The refresh the act hands, and the next: what the act moved is read, once.
-        run.an_event();
-        run.an_event();
-        assert_eq!(reads_since(&reads, &before), each_once(&project), "{act}");
-        let quiet = reads.lock().unwrap().clone();
-        run.an_event();
-        assert_eq!(reads_since(&reads, &quiet), BTreeMap::new(), "{act}: none after");
+        if act.starts_with("a cut") {
+            // The refresh the cut hands: one round of every folder, then none.
+            run.an_event();
+            assert_eq!(reads_since(&reads, &before), each_once(&project), "{act}");
+            let quiet = reads.lock().unwrap().clone();
+            run.an_event();
+            assert_eq!(reads_since(&reads, &quiet), BTreeMap::new(), "{act}: none after");
+        } else {
+            // The model's part: the next asks name web's new listing whole (below), and every
+            // folder the cache holds is read again. Under the test's polling watcher the cache
+            // then goes on reading a removed folder's repo, which is the cache's, not the
+            // model's: #8609.
+            run.an_event();
+            run.an_event();
+            let read: Vec<PathBuf> = reads_since(&reads, &before).into_keys().collect();
+            let held: Vec<PathBuf> = each_once(&project).into_keys().collect();
+            assert!(
+                held.iter().all(|folder| read.contains(folder)),
+                "{act}: every folder the cache holds is read again: {read:?}"
+            );
+        }
     }
 
     // Every ask lists a repo's whole listing, on the sweeper's thread.
@@ -381,7 +443,7 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
     let (cache, reads) = a_cache(none);
     let spy = Spy::of(cache, None);
     let run = running(&project, &spy, "state-unwatched");
-    run.then_idle(|| run.held.repos_view(true));
+    run.open_view();
     for minute in 0..30 {
         if minute > 0 {
             run.advance(MINUTE);
