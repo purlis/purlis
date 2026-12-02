@@ -507,16 +507,41 @@ fn unreadable(account: &ForgeAccount, e: &crate::secrets::VaultError) -> String 
 /// It also records a code **being asked for** ([`STARTING`]) until [`pending`] records the code
 /// itself, so a [`read_back`] made while the forge is asked records nothing.
 pub fn begin(host: &HostScope, config_root: &Path, account: &ForgeAccount) -> Result<(), String> {
+    begun(host, config_root, account, || {})
+}
+
+/// [`begin`], running `between` between its two writes: a test's stand-in for a [`read_back`]
+/// that lands there.
+#[cfg(any(test, feature = "fenced"))]
+pub fn begin_interrupted(
+    host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+    between: impl FnOnce(),
+) -> Result<(), String> {
+    begun(host, config_root, account, between)
+}
+
+fn begun(
+    host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+    between: impl FnOnce(),
+) -> Result<(), String> {
     if account.kind != Kind::GitHub {
         return Ok(());
     }
-    unknown_from_now(host, config_root, account)?;
+    // The code being asked for is recorded first: a [`read_back`] in flight that writes after it
+    // records nothing, and one that wrote before it is cleared below (#8676's review).
     let until = now().saturating_add(STARTING_LASTS.as_secs());
     edit_flows(config_root, account, STARTING, Some(until))
-        .map_err(|why| format!("{why} Nothing was started."))
+        .map_err(|why| format!("{why} Nothing was started."))?;
+    between();
+    // Should this fail, the entry is left to lapse: it fails closed, and another press may share it.
+    unknown_from_now(host, config_root, account)
 }
 
-/// [`begin`]'s first half: the account's scopes recorded as not known, if they are recorded.
+/// [`begin`]'s second half: the account's scopes recorded as not known, if they are recorded.
 fn unknown_from_now(
     _host: &HostScope,
     config_root: &Path,

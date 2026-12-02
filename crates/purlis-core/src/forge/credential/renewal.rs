@@ -241,7 +241,7 @@ impl Renewal {
                             Ok(workflow::ReadBack::Unsaid) => tracing::debug!(
                                 "purlis: the forge did not say what the sign-in as {login} may do"
                             ),
-                            Err(why) => tracing::info!(
+                            Err(why) => tracing::debug!(
                                 "purlis: what the sign-in as {login} may do was not read back: {why}"
                             ),
                         }

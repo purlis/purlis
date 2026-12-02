@@ -1043,6 +1043,110 @@ fn a_read_back_while_a_code_is_being_asked_for_records_nothing() {
     assert!(!served(&scene));
 }
 
+/// The security review of #8676: a read-back already in flight when the press begins must not
+/// record scopes beside the code being asked for, wherever between `begin`'s writes it lands.
+#[test]
+fn a_read_back_that_lands_while_a_press_begins_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // An earlier flow left the scopes not known, and its code has lapsed: a read-back is due.
+    start_flow(&scene, "A");
+    every_code_lapses(&scene);
+    let mut between = Vec::new();
+    workflow::begin_interrupted(&scope(), scene.home.path(), &scene.account, || {
+        between = renewal(&scene).read_back_scopes();
+    })
+    .unwrap();
+    assert!(
+        !served(&scene),
+        "the everyday token is served while a code can be approved (read back: {between:?})"
+    );
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Unknown
+    );
+}
+
+/// The account left not known with no code live, and a read-back made through `reach`.
+fn read_back_through(
+    scene: &Scene,
+    reach: purlis_core::forge::credential::renewal::Reacher,
+) -> Vec<(String, Result<ReadBack, String>)> {
+    start_flow(scene, "A");
+    every_code_lapses(scene);
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    Renewal::through(
+        Refresher::through(
+            &scope(),
+            scene.home.path(),
+            Arc::new(Never),
+            Endpoints::of(github),
+        ),
+        scene.home.path(),
+    )
+    .reading_back_at(reach)
+    .read_back_scopes()
+}
+
+fn still_unknown(scene: &Scene) {
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Unknown
+    );
+    assert!(!served(scene));
+}
+
+#[test]
+fn a_read_back_the_network_fails_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    let found = read_back_through(
+        &scene,
+        Arc::new(
+            |_: &purlis_core::forge::Forge, _: Arc<dyn purlis_core::forge::http::TokenSource>| {
+                Err(purlis_core::forge::ForgeError::transport(
+                    "the network is down",
+                ))
+            },
+        ),
+    );
+    assert!(matches!(found.as_slice(), [(_, Err(_))]), "{found:?}");
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_the_forge_refuses_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.forget(EVERYDAY);
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    assert!(matches!(found.as_slice(), [(_, Err(_))]), "{found:?}");
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_that_answers_as_another_login_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.know(EVERYDAY, "mallory", "repo, read:org");
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    match found.as_slice() {
+        [(_, Err(why))] => assert!(why.contains("mallory"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_that_says_nothing_of_scopes_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.know_without_scopes(EVERYDAY, "octocat");
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    assert_eq!(found, vec![("octocat".to_string(), Ok(ReadBack::Unsaid))]);
+    still_unknown(&scene);
+}
+
 #[test]
 fn an_account_whose_scopes_are_known_is_not_read_back() {
     purlis_core::unsteered!();
