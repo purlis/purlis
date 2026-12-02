@@ -147,3 +147,33 @@ fn a_subagent_whose_transcript_holds_no_message_yet_is_never_quoted_as_lines() {
         other => panic!("nothing put out yet, not {other:?}"),
     }
 }
+
+#[test]
+fn a_shell_s_output_is_known_to_have_changed_only_where_it_is_the_chat_s_own() {
+    let (_root, at) = a_conversation();
+    let file = at.join("tasks").join("b1.output");
+    std::fs::write(&file, "Compiling purlis-core\n").expect("written");
+    let changed = std::fs::metadata(&file)
+        .and_then(|meta| meta.modified())
+        .expect("a time");
+
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Shell, "b1", &file), CONVERSATION),
+        Some(changed)
+    );
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Shell, "b2", &file), CONVERSATION),
+        None,
+        "another piece's file"
+    );
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Shell, "b1", &file), "another-conversation"),
+        None,
+        "another conversation's file"
+    );
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Monitor, "b1", &file), CONVERSATION),
+        None,
+        "a monitor is not waited on as a command"
+    );
+}

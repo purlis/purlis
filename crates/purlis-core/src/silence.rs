@@ -14,9 +14,11 @@
 //!
 //! # When a note is made
 //!
-//! Only while the task's turn is running ([`Watch::look`]): a task whose turn has ended is the
-//! report rule's (`crate::dispatched::Ledger::turn_ended_owing`), and one showing the person a
-//! prompt is the person's.
+//! While the task's turn is running ([`At::Running`]), or its turn ended waiting on nothing but
+//! commands of its own left running in the background ([`At::OnItsCommands`], #8623). Any other
+//! task whose turn has ended is the report rule's
+//! (`crate::dispatched::Ledger::turn_ended_owing`), and one showing the person a prompt is the
+//! person's.
 //!
 //! - **One command for a long time**: a shell command began and has not come back for the
 //!   one-command limit (`one-command-note-minutes`, 30 by default). The note names its program
@@ -24,6 +26,12 @@
 //!   cannot plant words in it. While a command is in flight, only this limit applies: a command
 //!   that runs long is quiet by nature.
 //! - **Quiet**: nothing heard for the quiet limit (`quiet-note-minutes`, 15 by default).
+//! - **Stalled** (#8623): its turn ended waiting on a background command of its own, and for
+//!   [`STALLED_AFTER`] nothing was heard from it and no such command wrote output
+//!   ([`Watch::output_moved`]). Its harness wakes it when the command ends, and names no hook for
+//!   that end, so purlis cannot see it: a command that ended without waking the chat, or died,
+//!   leaves the chat waiting for good. The note says so, so that the chat that asked can wake it.
+//!   A file's time of change is read, never what it holds.
 //!
 //! **One note a quiet stretch.** Any activity starts a new stretch; a stretch that goes on is
 //! not noted again. Plain Rust with no clock of its own: the app passes the time.
@@ -31,11 +39,32 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+/// **How long a task waiting on background commands of its own may go with nothing heard and
+/// no output before it is stalled** (#8623): ten minutes. A build that writes nothing for that
+/// long is rare; a chat left waiting for good costs an hour or more of nobody's attention.
+pub const STALLED_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// **Where a task's turn is**, as a look reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum At {
+    /// Its turn is running, and shows the person no prompt.
+    Running,
+    /// **Its turn ended waiting on commands of its own left running in the background, and on
+    /// nothing else** (#8623): no helper, workflow or monitor, which each end by themselves or
+    /// are heard working, and no wake-up, which is due at a time of its own.
+    OnItsCommands,
+    /// Anything else: not looked at.
+    Other,
+}
+
 /// A note on a task gone quiet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
     /// Nothing heard from it for `minutes`.
     Quiet { minutes: u64 },
+    /// **Its turn ended waiting on a background command of its own, and for `minutes` nothing
+    /// was heard from it and no such command wrote output** (#8623).
+    Stalled { minutes: u64 },
     /// One command has run for `minutes`, `program` where the hook named one.
     OneCommand {
         minutes: u64,
@@ -51,6 +80,11 @@ impl Note {
             Self::Quiet { minutes } => format!(
                 "task '{name}' (chat {chat}) has shown no activity for {}",
                 minutes_said(*minutes)
+            ),
+            Self::Stalled { minutes } => format!(
+                "task '{name}' (chat {chat}) is {}, waiting on a background command of its own: \
+                 the command may have ended without waking it. A tell wakes it",
+                stalled_said(*minutes)
             ),
             Self::OneCommand {
                 minutes,
@@ -70,6 +104,12 @@ impl Note {
     }
 }
 
+/// **What a stalled task is said to be** (#8623), `minutes` after it was last heard from: its
+/// list row, and its note.
+pub fn stalled_said(minutes: u64) -> String {
+    format!("stalled: no activity for {minutes} min")
+}
+
 fn minutes_said(minutes: u64) -> String {
     if minutes == 1 {
         "1 minute".to_owned()
@@ -87,6 +127,8 @@ struct Heard {
     command: Option<(Instant, Option<String>)>,
     /// This quiet stretch has been noted.
     noted: bool,
+    /// This quiet stretch was noted stalled (#8623).
+    stalled: bool,
 }
 
 /// What purlis has heard of each task of one project, in memory.
@@ -101,6 +143,29 @@ impl Watch {
         let heard = self.tasks.entry(task).or_default();
         heard.last = Some(now);
         heard.noted = false;
+        heard.stalled = false;
+    }
+
+    /// **A background command of task `task`'s wrote output at `at`** (#8623), as its file's time
+    /// of change says: where that is later than anything heard, a new stretch begins, and
+    /// `true` says so. A task purlis has heard nothing from is not watched.
+    pub fn output_moved(&mut self, task: u32, at: Instant) -> bool {
+        let Some(heard) = self.tasks.get_mut(&task) else {
+            return false;
+        };
+        if heard.last.is_some_and(|last| last >= at) {
+            return false;
+        }
+        self.heard(task, at);
+        true
+    }
+
+    /// **How many minutes task `task` has been stalled for at `now`** (#8623): since it was last
+    /// heard from, where its stretch was noted stalled.
+    pub fn stalled_for(&self, task: u32, now: Instant) -> Option<u64> {
+        let heard = self.tasks.get(&task)?;
+        let last = heard.last.filter(|_| heard.stalled)?;
+        Some(now.saturating_duration_since(last).as_secs() / 60)
     }
 
     /// Task `task`'s turn ended at `now`: no command of that turn is in flight any more.
@@ -132,23 +197,29 @@ impl Watch {
         self.tasks.remove(&task);
     }
 
-    /// **The note task `task` is owed at `now`, if any**: `running` says its turn is running
-    /// and showing the person no prompt; `quiet` and `one_command` are the limits in force.
-    /// Noted once a stretch. A task purlis has heard nothing from is not watched: its start is
-    /// what the app's own start rules are about.
+    /// **The note task `task` is owed at `now`, if any**: `at` says where its turn is; `quiet`
+    /// and `one_command` are the limits in force while it runs, and [`STALLED_AFTER`] while it
+    /// waits on its commands. Noted once a stretch. A task purlis has heard nothing from is not
+    /// watched: its start is what the app's own start rules are about.
     pub fn look(
         &mut self,
         task: u32,
         now: Instant,
-        running: bool,
+        at: At,
         quiet: Duration,
         one_command: Duration,
     ) -> Option<Note> {
         let heard = self.tasks.get_mut(&task)?;
-        if !running || heard.noted {
+        if at == At::Other || heard.noted {
             return None;
         }
         let note = match &heard.command {
+            _ if at == At::OnItsCommands => {
+                let still = now.saturating_duration_since(heard.last?);
+                (still >= STALLED_AFTER).then_some(Note::Stalled {
+                    minutes: still.as_secs() / 60,
+                })
+            }
             Some((since, program)) => {
                 let ran = now.saturating_duration_since(*since);
                 (ran >= one_command).then(|| Note::OneCommand {
@@ -164,6 +235,7 @@ impl Watch {
             }
         }?;
         heard.noted = true;
+        heard.stalled = matches!(note, Note::Stalled { .. });
         Some(note)
     }
 }
@@ -186,22 +258,22 @@ mod tests {
         let mut watch = Watch::default();
         watch.heard(TASK, start);
         assert_eq!(
-            watch.look(TASK, start + minutes(14), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(14), At::Running, QUIET, ONE_COMMAND),
             None
         );
         assert_eq!(
-            watch.look(TASK, start + minutes(16), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(16), At::Running, QUIET, ONE_COMMAND),
             Some(Note::Quiet { minutes: 16 })
         );
         // Once a stretch.
         assert_eq!(
-            watch.look(TASK, start + minutes(40), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(40), At::Running, QUIET, ONE_COMMAND),
             None
         );
         // Heard from again: a new stretch, noted again when it too goes quiet.
         watch.heard(TASK, start + minutes(41));
         assert_eq!(
-            watch.look(TASK, start + minutes(57), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(57), At::Running, QUIET, ONE_COMMAND),
             Some(Note::Quiet { minutes: 16 })
         );
     }
@@ -213,11 +285,11 @@ mod tests {
         watch.command_began(TASK, Some("cargo".to_owned()), start);
         // Quiet past the quiet limit, but one command runs: only its own limit applies.
         assert_eq!(
-            watch.look(TASK, start + minutes(20), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(20), At::Running, QUIET, ONE_COMMAND),
             None
         );
         assert_eq!(
-            watch.look(TASK, start + minutes(31), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(31), At::Running, QUIET, ONE_COMMAND),
             Some(Note::OneCommand {
                 minutes: 31,
                 program: Some("cargo".to_owned())
@@ -226,7 +298,7 @@ mod tests {
         // It came back: the next stretch is a quiet one again.
         watch.command_ended(TASK, start + minutes(32));
         assert_eq!(
-            watch.look(TASK, start + minutes(48), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(48), At::Running, QUIET, ONE_COMMAND),
             Some(Note::Quiet { minutes: 16 })
         );
     }
@@ -236,31 +308,104 @@ mod tests {
         let start = Instant::now();
         let mut watch = Watch::default();
         assert_eq!(
-            watch.look(TASK, start + minutes(60), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(60), At::Running, QUIET, ONE_COMMAND),
             None,
             "nothing heard yet"
         );
         watch.command_began(TASK, None, start);
         watch.turn_ended(TASK, start + minutes(1));
         assert_eq!(
-            watch.look(TASK, start + minutes(60), false, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(60), At::Other, QUIET, ONE_COMMAND),
             None,
             "its turn has ended"
         );
         // Its turn ended: the command of that turn is no longer in flight.
         assert_eq!(
-            watch.look(TASK, start + minutes(60), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(60), At::Running, QUIET, ONE_COMMAND),
             Some(Note::Quiet { minutes: 59 })
         );
         watch.forget(TASK);
         assert_eq!(
-            watch.look(TASK, start + minutes(90), true, QUIET, ONE_COMMAND),
+            watch.look(TASK, start + minutes(90), At::Running, QUIET, ONE_COMMAND),
+            None
+        );
+    }
+
+    #[test]
+    fn a_task_waiting_on_its_commands_with_nothing_heard_for_ten_minutes_is_stalled_once() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.command_began(TASK, Some("cargo".to_owned()), start);
+        watch.turn_ended(TASK, start + minutes(1));
+        let look = |watch: &mut Watch, at: u64| {
+            watch.look(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+            )
+        };
+        assert_eq!(look(&mut watch, 10), None, "nine minutes");
+        assert_eq!(watch.stalled_for(TASK, start + minutes(10)), None);
+        assert_eq!(look(&mut watch, 11), Some(Note::Stalled { minutes: 10 }));
+        assert_eq!(watch.stalled_for(TASK, start + minutes(25)), Some(24));
+        // Once a stretch.
+        assert_eq!(look(&mut watch, 40), None);
+        // Its command ended and woke it: a new stretch, and no longer stalled.
+        watch.heard(TASK, start + minutes(41));
+        assert_eq!(watch.stalled_for(TASK, start + minutes(42)), None);
+    }
+
+    #[test]
+    fn output_its_command_writes_is_activity_while_it_waits_on_it() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        assert!(
+            !watch.output_moved(TASK, start),
+            "a task never heard from is not watched"
+        );
+        watch.turn_ended(TASK, start);
+        assert!(watch.output_moved(TASK, start + minutes(8)));
+        assert!(
+            !watch.output_moved(TASK, start + minutes(8)),
+            "the same write again"
+        );
+        let look = |watch: &mut Watch, at: u64| {
+            watch.look(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+            )
+        };
+        assert_eq!(look(&mut watch, 17), None);
+        assert_eq!(look(&mut watch, 18), Some(Note::Stalled { minutes: 10 }));
+        // The command writes again after the note: the stall is over.
+        assert!(watch.output_moved(TASK, start + minutes(19)));
+        assert_eq!(watch.stalled_for(TASK, start + minutes(19)), None);
+    }
+
+    #[test]
+    fn a_task_waiting_on_anything_else_is_not_noted_however_long() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.turn_ended(TASK, start);
+        assert_eq!(
+            watch.look(TASK, start + minutes(300), At::Other, QUIET, ONE_COMMAND),
             None
         );
     }
 
     #[test]
     fn a_note_is_said_in_purlis_s_words_with_the_program_where_one_was_named() {
+        assert_eq!(
+            Note::Stalled { minutes: 10 }.said("check prod", 9),
+            "task 'check prod' (chat 9) is stalled: no activity for 10 min, waiting on a \
+             background command of its own: the command may have ended without waking it. A \
+             tell wakes it"
+        );
         assert_eq!(
             Note::Quiet { minutes: 15 }.said("check prod", 9),
             "task 'check prod' (chat 9) has shown no activity for 15 minutes"

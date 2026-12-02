@@ -78,6 +78,17 @@ pub fn of(piece: &Piece, conversation: &str) -> Last {
     }
 }
 
+/// **When a background shell's output last changed** (#8623), by its file's time of change,
+/// where that file is the chat's own ([`own_file`]); none for any other kind of piece, or a file
+/// that is gone or not its own. Nothing of what the file holds is read.
+pub fn shell_wrote_at(piece: &Piece, conversation: &str) -> Option<std::time::SystemTime> {
+    if piece.kind != Kind::Shell {
+        return None;
+    }
+    let real = own_file(Path::new(piece.output.as_deref()?), conversation, &piece.id)?;
+    std::fs::metadata(real).ok()?.modified().ok()
+}
+
 /// **The real path of `path` where it is a file the harness keeps for piece `id` of
 /// `conversation`**, and a regular file with no other name; else none.
 pub fn own_file(path: &Path, conversation: &str, id: &str) -> Option<PathBuf> {

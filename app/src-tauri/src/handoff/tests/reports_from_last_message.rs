@@ -302,6 +302,111 @@ fn a_task_whose_turn_has_ended_is_not_noted_as_quiet() {
     );
 }
 
+/// Chat `chat`'s turn ends waiting on `own` of its own, stamped on the app's clock as the app
+/// applies it (#3878), and the app hears it: the board, the record and the task's watch.
+fn its_turn_ends_waiting_on(held: &Held, chat: u32, own: purlis_core::ownwork::Said) {
+    let mut report = its_own(held, chat, Event::Stop);
+    report.detail.own_work = own;
+    held.hooks().board().reported_while(
+        &report,
+        purlis_core::state::Waits {
+            now: jiff::Timestamp::now().as_second(),
+            ..Default::default()
+        },
+    );
+    let conversation = held.board().conversation(chat);
+    held.chats()
+        .heard_own_work(&report, conversation.as_deref());
+    crate::dispatched::heard(held, &report);
+}
+
+/// One background command of its own, which holds its turn's end for an hour (#3878).
+fn one_background_command() -> purlis_core::ownwork::Said {
+    purlis_core::ownwork::said(
+        purlis_core::ownwork::InFlight {
+            shells: 1,
+            ..Default::default()
+        },
+        &[],
+    )
+}
+
+/// What task `task` is said to be to the chat that dispatched it.
+fn said_to_be(held: &Held, task: u32) -> String {
+    let from = held.chats().handed_from(task).expect("a task");
+    let seen = crate::dispatched::seen_now(held, task);
+    let state = held.tasks().ledger().state(task, &from, seen);
+    crate::dispatched::said_of(held, task, state)
+}
+
+#[test]
+fn a_task_waiting_on_its_background_command_with_no_activity_for_ten_minutes_is_stalled_8623() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    assert_eq!(said_to_be(&held, task), "waiting on its own work");
+
+    // Inside ten minutes: nothing.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(9 * 60));
+    assert_eq!(held.tasks().quiet().note_of(task), None);
+
+    // Past them: stalled, on its row and its tab, and in a note to the chat that asked.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(11 * 60));
+    let said = held.tasks().quiet().note_of(task).expect("noted");
+    assert!(
+        said.starts_with(&format!(
+            "task 'check prod' (chat {task}) is stalled: no activity for 1"
+        )),
+        "{said}"
+    );
+    assert!(said.contains("A tell wakes it"), "{said}");
+    let words = held.tasks().ledger().talk.from_person(steward);
+    assert_eq!(words.len(), 1, "{words:?}");
+    assert!(
+        purlis_core::dispatchtalk::person_said(&words[0]).contains(&said),
+        "{words:?}"
+    );
+    assert!(
+        said_to_be(&held, task).starts_with("stalled: no activity for "),
+        "{}",
+        said_to_be(&held, task)
+    );
+    assert!(open_chats(&held).contains(&task), "it ends nothing");
+
+    // Its command ends and wakes it: no longer stalled, and its tab's note comes down.
+    a_turn_begins(&held, task);
+    assert_eq!(held.tasks().quiet().note_of(task), None);
+    assert_eq!(held.tasks().quiet().stalled_for(task), None);
+}
+
+#[test]
+fn a_task_waiting_on_a_monitor_or_a_helper_is_not_stalled_8623() {
+    use std::time::{Duration, Instant};
+    for in_flight in [
+        purlis_core::ownwork::InFlight {
+            shells: 1,
+            monitors: 1,
+            ..Default::default()
+        },
+        purlis_core::ownwork::InFlight {
+            helpers: 1,
+            ..Default::default()
+        },
+    ] {
+        let (_plane, _host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+        a_turn_begins(&held, task);
+        its_turn_ends_waiting_on(&held, task, purlis_core::ownwork::said(in_flight, &[]));
+        crate::silence::look(&held, Instant::now() + Duration::from_secs(50 * 60));
+        assert_eq!(held.tasks().quiet().note_of(task), None, "{in_flight:?}");
+        assert_eq!(
+            said_to_be(&held, task),
+            "waiting on its own work",
+            "{in_flight:?}"
+        );
+    }
+}
+
 // ----- closing a finished task (#1981 D-4) ---------------------------------------------------
 
 #[test]

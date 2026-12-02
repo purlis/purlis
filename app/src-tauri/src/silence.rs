@@ -11,7 +11,10 @@
 //! - **The look** ([`look`]): on the clock that holds tasks to their time limit
 //!   (`crate::overlimit`), every open task whose turn is running and showing the person no
 //!   prompt is looked at, held to `quiet-note-minutes` and `one-command-note-minutes` as in
-//!   force for its dispatch (`purlis_core::dispatchlimits`).
+//!   force for its dispatch (`purlis_core::dispatchlimits`). So is every task waiting on
+//!   background commands of its own alone (#8623), held to
+//!   [`purlis_core::silence::STALLED_AFTER`]: what those commands write counts as activity, by
+//!   their output files' times of change, never what the files hold.
 //! - **A note goes two ways**: to the chat that asked, in purlis's own words, handed to its next
 //!   turn and typed a line where it may be (`dispatchtalk::Talk::quiet_word`); and to the task's
 //!   tab, a Notice the person can put away ([`EVENT`], [`task_quiet`]). **It ends nothing.** A
@@ -25,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use purlis_core::dispatchtalk::QuietWord;
 use purlis_core::reopen::Mode;
-use purlis_core::silence::Watch;
+use purlis_core::silence::{At, Watch};
 
 use crate::planes::{Held, PlaneId, Planes};
 
@@ -63,6 +66,12 @@ impl Quiet {
     /// Chat `session`'s note for its tab, where it has one.
     pub fn note_of(&self, session: u32) -> Option<String> {
         self.notes().get(&session).cloned()
+    }
+
+    /// **How many minutes task `session` has been stalled for** (#8623), where it is
+    /// ([`Watch::stalled_for`]).
+    pub fn stalled_for(&self, session: u32) -> Option<u64> {
+        self.watch().stalled_for(session, Instant::now())
     }
 
     /// Chat `session` has closed: nothing is kept of it.
@@ -146,12 +155,18 @@ pub fn look(held: &Held, now: Instant) {
         .collect();
     for (task, asker, name) in tasks {
         let seen = crate::dispatched::seen_now(held, task);
-        let running = seen.running && !seen.prompt_showing();
+        let at = if seen.running && !seen.prompt_showing() {
+            At::Running
+        } else if seen.waiting && seen.own_work && !seen.prompt_showing() {
+            on_its_commands(held, task, now)
+        } else {
+            At::Other
+        };
         let limits = crate::dispatched::limits_between(held, asker, task);
         let note = held.tasks().quiet().watch().look(
             task,
             now,
-            running,
+            at,
             minutes(limits.quiet_note_minutes),
             minutes(limits.one_command_note_minutes),
         );
@@ -171,6 +186,30 @@ pub fn look(held: &Held, now: Instant) {
         }
         crate::dispatched::told_or_settled(held, asker);
     }
+}
+
+/// **Whether task `task`, waiting on its own work, waits on background commands alone**
+/// (#8623): [`At::OnItsCommands`], once what they last wrote by `now` is heard as activity, with
+/// its Notice down where that began a new stretch; else [`At::Other`].
+fn on_its_commands(held: &Held, task: u32, now: Instant) -> At {
+    let own = held.chats().own_now(task);
+    if !own.on_commands_alone() {
+        return At::Other;
+    }
+    let conversation = held.board().conversation(task).unwrap_or_default();
+    let wrote = own.commands_wrote_at(&conversation).and_then(|at| {
+        let ago = std::time::SystemTime::now()
+            .duration_since(at)
+            .unwrap_or_default();
+        now.checked_sub(ago)
+    });
+    let quiet = held.tasks().quiet();
+    if wrote.is_some_and(|at| quiet.watch().output_moved(task, at))
+        && quiet.notes().remove(&task).is_some()
+    {
+        held.tell_task_quiet(task, None);
+    }
+    At::OnItsCommands
 }
 
 fn minutes(n: u32) -> Duration {
