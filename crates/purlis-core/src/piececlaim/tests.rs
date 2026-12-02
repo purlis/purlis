@@ -725,3 +725,43 @@ fn a_claim_is_let_go_of_only_under_the_claims_lock() {
     );
     assert_eq!(released(&root), 1);
 }
+
+/// A2.4, delta review: a removal judges who holds a folder by who is open read just before the
+/// claims lock. A chat whose claim was logged after that read began opened since, so it counts
+/// live whatever the read said; one logged before it counts only where the read says so.
+#[test]
+fn a_chat_that_claimed_after_who_is_open_was_read_counts_as_live() {
+    let (_dir, root) = a_plane();
+    take_as(&root, &chat(3, Some(FIRST)), Some(&[])).unwrap();
+    let since = lines_logged(&root, "alpha");
+    take(
+        &root,
+        &folder("other"),
+        &chat(4, Some(SECOND)),
+        Some(&[]),
+        Act::Commit,
+        now(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), since),
+        Some(vec![live(SECOND, 4)]),
+        "the chat that claimed since, and not the one before it"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(vec![live(SECOND, 4)]), since),
+        Some(vec![live(SECOND, 4)]),
+        "a chat the read had open is named once"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", None, since),
+        None,
+        "where no app said who is open, every claimed folder is kept"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), since + 5),
+        None,
+        "a log shorter than it was when read cannot say what came after"
+    );
+}

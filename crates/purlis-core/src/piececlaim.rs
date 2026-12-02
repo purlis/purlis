@@ -816,6 +816,47 @@ pub(crate) fn take_for_removal(
     }
 }
 
+/// How many lines `ws`'s piece log holds now: where [`live_with_claims_since`] starts.
+pub(crate) fn lines_logged(plane: &Path, ws: &str) -> usize {
+    pieces::events(plane, ws).len()
+}
+
+/// **`live`, with every chat that claimed a folder in `ws` since** the piece log held `since`
+/// lines ([`lines_logged`]): a chat that claims after who is open was read is open, whatever
+/// that read said. `None` stays `None`, and every claimed folder is kept; so does a log shorter
+/// than `since`, since what came after cannot be told.
+pub(crate) fn live_with_claims_since(
+    plane: &Path,
+    ws: &str,
+    live: Option<Vec<Live>>,
+    since: usize,
+) -> Option<Vec<Live>> {
+    let mut live = live?;
+    let events = pieces::events(plane, ws);
+    let after = events.get(since..)?;
+    let text = |e: &Value, key: &str| {
+        e.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    for e in after {
+        if text(e, "event").as_deref() != Some("claimed") {
+            continue;
+        }
+        let Some(id) = text(e, "chat") else { continue };
+        if !live.iter().any(|one| one.id == id) {
+            live.push(Live {
+                id,
+                chat: text(e, "session").and_then(|n| n.parse().ok()),
+                back: true,
+                title: None,
+            });
+        }
+    }
+    Some(live)
+}
+
 /// **Lets go of what [`take_for_removal`] took**, where [`Took::releases`] says so, with a
 /// `released` line written under the claims lock, and only there. Best-effort: where the lock
 /// cannot be had or the line written, the folder stays held until its chat declares it done or

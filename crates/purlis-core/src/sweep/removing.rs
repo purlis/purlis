@@ -326,7 +326,7 @@ fn remove_one(
     // there while it goes (#3901, #8024): its holder judged and its claim appended in one
     // window of the claims lock, as steps 2 to 5 are, with no process and no host. The
     // person's own takes nothing.
-    let took = match claim_for_a_chat(plane, asked, &at, now) {
+    let took = match claim_for_a_chat(plane, asked, &at, path.as_deref(), now) {
         Ok(took) => took,
         Err(kept) => {
             release(asked.records, &mark, now, Kept::from(kept.clone()).why());
@@ -417,20 +417,38 @@ fn remove_one(
 }
 
 /// **A chat's claim on `at` for its removal** ([`piececlaim::take_for_removal`]), under the
-/// claims lock, where a chat asks; [`piececlaim::Took::Nothing`] for the person's own. Why it
-/// is kept where another live chat holds it, or the claim cannot be had or written.
+/// claims lock, where a chat asks; [`piececlaim::Took::Nothing`] for the person's own, and for
+/// a chat with no id, judged all the same. Why it
+/// is kept where another live chat holds or stands in it, who is open is not known, or the claim
+/// cannot be had or written.
+///
+/// It is judged by who is open read again just before the lock, with no lock held (R-070), not
+/// by who was open when the chat asked: a chat that opened and claimed the folder since the
+/// check in place keeps it. A claim logged after that read began is a chat's that opened since,
+/// so it is counted live whatever the read said ([`piececlaim::live_with_claims_since`]).
 fn claim_for_a_chat(
     plane: &Path,
     asked: &Asked<'_>,
     at: &Located,
+    path: Option<&Path>,
     now: jiff::Timestamp,
 ) -> Result<piececlaim::Took, PruneKept> {
-    let judged = asked.asker.judged();
-    if asked.asker.who.chat.is_none() || !matches!(judged, piececlaim::Judged::ByAChat(_)) {
+    if !matches!(asked.asker.judged(), piececlaim::Judged::ByAChat(_)) {
         return Ok(piececlaim::Took::Nothing);
     }
+    let since = piececlaim::lines_logged(plane, &at.workspace);
+    let mut open = super::who_is_open(asked);
     let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
         .map_err(PruneKept::HeldOpen)?;
+    open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, since);
+    if let Some(kept) = holder(plane, asked, at, path, &open) {
+        return Err(kept);
+    }
+    // A chat with no id judges as any chat does, and takes no claim, having none to log.
+    if asked.asker.who.chat.is_none() {
+        return Ok(piececlaim::Took::Nothing);
+    }
+    let judged = piececlaim::Judged::ByAChat(open.live.as_deref());
     piececlaim::take_for_removal(plane, at, asked.asker.who, judged, now).map_err(|not| match not {
         piececlaim::NotTaken::Held(why) | piececlaim::NotTaken::Unrecorded(why) => {
             PruneKept::HeldOpen(why)
