@@ -6,11 +6,14 @@
 //! as the app's sweeper reads it, the live chats' claims and where each open chat stands, and
 //! reads it again before each folder's mark and at each check after it. A chat standing in a
 //! finished folder with no claim on it keeps that folder. A chat that claims a folder while
-//! the prune takes others keeps that one. Where the app cannot tell who is open, every folder
-//! is kept.
+//! the prune takes others keeps that one, and so does one that opens and claims it after its
+//! mark: the prune's own claim on it is judged by who is open read just before the claims lock,
+//! a claim logged since that read counted live. Where the app cannot tell who is open, every
+//! folder is kept.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::gitbroker::{self, Asker, Open};
@@ -171,4 +174,80 @@ fn a_chat_that_claims_a_folder_while_a_brokered_prune_takes_another_keeps_it() {
         1,
         "one went, the other is kept: {kept:?}, {said:?}"
     );
+}
+
+/// How chat 7 comes to hold `done` once the prune has marked it.
+#[derive(Clone, Copy, Debug)]
+enum Comes {
+    /// It opens and claims the folder while the prune reads who is open after its mark, which
+    /// answers before it opened; every read after that one has it open.
+    Opens,
+    /// It claims the folder while each read after the mark is made, and each answer was taken
+    /// before it opened: a host whose answers lag.
+    ClaimsAsEachReadIsMade,
+}
+
+/// Whether the prune has marked a folder of `plane`'s.
+fn marked(plane: &Path) -> bool {
+    purlis_core::appstate::dir(plane).is_some_and(|state| {
+        std::fs::read_dir(state.join("removing")).is_ok_and(|mut marks| marks.next().is_some())
+    })
+}
+
+#[test]
+fn a_chat_that_opens_and_claims_a_folder_after_a_brokered_prune_marked_it_keeps_it() {
+    purlis_core::unsteered!();
+    let mut wrong = Vec::new();
+    for how in [Comes::Opens, Comes::ClaimsAsEachReadIsMade] {
+        let f = support::plane_with_clone("api");
+        let done = cut(&f, "done");
+        let (plane, ws, repo) = (f.plane.clone(), f.ws.clone(), f.repo.clone());
+        let claim = move || {
+            purlis_core::piececlaim::take(
+                &plane,
+                &purlis_core::worktree::Located {
+                    workspace: ws.clone(),
+                    repo: repo.clone(),
+                    piece: "done".to_owned(),
+                },
+                &purlis_core::pieces::Who {
+                    chat: Some("01LATER".to_owned()),
+                    ..purlis_core::pieces::Who::here(None, None, None)
+                },
+                None,
+                purlis_core::piececlaim::Act::Update,
+                jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            )
+            .expect("chat 7 claims it");
+        };
+        let plane = f.plane.clone();
+        let opened = AtomicBool::new(false);
+        let open = Open::Reading(Arc::new(Reading(move || {
+            if !marked(&plane) {
+                return OpenChats::nobody();
+            }
+            match how {
+                Comes::Opens if opened.swap(true, Ordering::SeqCst) => OpenChats {
+                    live: Some(vec![purlis_core::piececlaim::Live {
+                        id: "01LATER".to_owned(),
+                        chat: Some(7),
+                        back: true,
+                        title: None,
+                    }]),
+                    ..OpenChats::nobody()
+                },
+                Comes::Opens | Comes::ClaimsAsEachReadIsMade => {
+                    claim();
+                    OpenChats::nobody()
+                }
+            }
+        })));
+
+        let said = pruned(&f, open);
+
+        if !kept_whole(&f, "done", &done) {
+            wrong.push(format!("{how:?}: {said:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
