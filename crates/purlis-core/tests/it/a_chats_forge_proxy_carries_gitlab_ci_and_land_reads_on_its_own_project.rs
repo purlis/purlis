@@ -8,7 +8,9 @@
 //! to a rule, a merge-train join, a job's retry, every cancel, `play` and the trigger routes stay
 //! refused.
 
-use purlis_core::forge::proxy::{Class, Outcome, Refusal};
+use purlis_core::forge::proxy::{Class, DispatchRef, Outcome, Refusal};
+
+const GITLAB_TRIGGER: Refusal = Refusal::WorkflowDispatch(DispatchRef::GitLab);
 
 use crate::support::forge_proxy::{GITLAB_SELF, Scene, is_refused};
 
@@ -319,9 +321,10 @@ fn the_trigger_routes_and_every_other_ci_write_stay_refused() {
     purlis_core::unsteered!();
     let s = Scene::new();
     for (method, rest, why) in [
-        ("POST", "/trigger/pipeline", Refusal::NotOnList),
-        ("POST", "/ref/main/trigger/pipeline", Refusal::NotOnList),
-        ("POST", "/pipeline", Refusal::NotOnList),
+        // A pipeline trigger says GitLab's is a separate question from GitHub's dispatch (#8381).
+        ("POST", "/trigger/pipeline", GITLAB_TRIGGER),
+        ("POST", "/ref/main/trigger/pipeline", GITLAB_TRIGGER),
+        ("POST", "/pipeline", GITLAB_TRIGGER),
         ("POST", "/pipelines", Refusal::NotOnList),
         ("DELETE", "/pipelines/9", Refusal::NotOnList),
         ("POST", "/jobs/5/erase", Refusal::NotOnList),

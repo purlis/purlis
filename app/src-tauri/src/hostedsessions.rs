@@ -591,6 +591,8 @@ struct LostChat {
     /// (#8473): its home volume, named here, still holds the chat's conversation, though purlis
     /// never links to that runner again.
     left_behind_in: Option<String>,
+    /// The container that runner was left behind in, beside `left_behind_in` (#8581).
+    left_behind_container: Option<String>,
     /// The runner it ended on, as [`HostLink::reached_runner`] names it, where its host said.
     on: Option<String>,
 }
@@ -646,8 +648,9 @@ fn tell_lost_on_a_gone_runner(
                     chat.with_the_runner = true;
                     Some((*id, ITS_RUNNER_WENT))
                 }
-                Whereabouts::LeftBehind { home } => {
+                Whereabouts::LeftBehind { home, container } => {
                     chat.left_behind_in = Some(home);
+                    chat.left_behind_container = Some(container);
                     Some((*id, ITS_RUNNER_LEFT_BEHIND))
                 }
             }
@@ -1385,8 +1388,8 @@ pub(crate) struct NotSent {
     /// The person cancelled the start it was for (#8496): its step's line says `cancelled`.
     pub(crate) cancelled: bool,
     /// Every byte of it had gone to the host when the person cancelled, and the host did not
-    /// answer within the wait for it (#8527): the host may have taken it, so its step's line says
-    /// `gave_up`, never `cancelled`.
+    /// answer within the wait for it (#8527), or when its link ended (#8550): the host may have
+    /// taken it, so its step's line says `gave_up`, never `cancelled` or `refused`.
     pub(crate) reached: bool,
 }
 
@@ -1447,6 +1450,95 @@ fn ended_said(why: String) -> NotSent {
         cause: Some(purlis_session_protocol::steps::Cause::Ended),
         ..NotSent::from(why)
     }
+}
+
+/// **A send whose link ended once every byte of it had gone** (#8550), said as one the host may
+/// have taken: it has the whole send and its end, so it may take it, and the send is never said
+/// as one that did not reach it. `went` is whether every byte had gone ([`AllGone`]). Any other
+/// send that did not land is handed back as it is.
+fn ended_after_it_all_went(not_sent: NotSent, went: &AtomicBool) -> NotSent {
+    let ended = not_sent.cause == Some(purlis_session_protocol::steps::Cause::Ended);
+    if !ended || not_sent.refused || not_sent.reached || !went.load(Ordering::SeqCst) {
+        return not_sent;
+    }
+    NotSent {
+        why: format!(
+            "{}, after all of it had gone to the runner, which may have taken it",
+            not_sent.why
+        ),
+        reached: true,
+        ..not_sent
+    }
+}
+
+/// **How a send of `writing` that `asked` names ends** (#3070, #4398): the host's answer, or this
+/// send's time (`within`) run out, `Ok(Err(_))`, with what the host said by the end of the grace
+/// (`graced`), where it said anything. A link that ended once every byte had gone (`went`) is
+/// said as a send the host may have taken (#8550), whichever of the answer and the write ends
+/// first.
+async fn a_send_ends<T, S>(
+    asked: impl std::future::Future<Output = Result<T, session::CallError>>,
+    writing: impl std::future::Future<Output = Result<S, NotSent>>,
+    within: Duration,
+    graced: tokio::time::Instant,
+    went: &AtomicBool,
+) -> Result<Result<T, Option<String>>, NotSent> {
+    // The host's answer comes as soon as it refuses, stream or none: a refusal is said at once,
+    // never after the bound on a transfer.
+    tokio::pin!(asked, writing);
+    // This machine's own clock, started before the host's: `Ok(Err(_))` is this send's wait
+    // ending it, and nothing a runner says is. An answer before its time says itself (#4398). A
+    // send the host finishes within the same grace as any answer still counts.
+    let time_up = tokio::time::sleep(within);
+    tokio::pin!(time_up);
+    // In a block of its own, so a `?` in it ends the block, not the send: every way the send
+    // ends, the answer first or the write, is read for a link that ended after its last byte.
+    let sent: Result<Result<T, Option<String>>, NotSent> = async {
+        tokio::select! {
+        biased;
+        answered = &mut asked => {
+            let answer = answered.map_err(code_not_sent)?;
+            writing.await?;
+            Ok(Ok(answer))
+        }
+        written = &mut writing => {
+            let _held = written?;
+            match tokio::time::timeout_at(graced, &mut asked).await {
+                Ok(answered) => answered.map(Ok).map_err(code_not_sent),
+                Err(_) => Ok(Err(None)),
+            }
+        }
+        () = &mut time_up => {
+            // Its time is up, and only that is decided here. The stream stays open and keeps
+            // writing until the grace ends: dropped now, the host could read the reset as the
+            // end of what was sent. The host's own bound ends it first. A refusal by then may be
+            // that bound, so it is said beside the limit.
+            let last = async {
+                tokio::select! {
+                    biased;
+                    answered = &mut asked => answered,
+                    _ = &mut writing => (&mut asked).await,
+                }
+            };
+            match tokio::time::timeout_at(graced, last).await {
+                Ok(Ok(answer)) => Ok(Ok(answer)),
+                Ok(Err(why)) => Ok(Err(Some(code_refused(why)))),
+                Err(_) => Ok(Err(None)),
+            }
+        }
+        }
+    }
+    .await;
+    sent.map_err(|not_sent| ended_after_it_all_went(not_sent, went))
+}
+
+/// What a moving chat's conversation that did not land on the runner says, `why`.
+fn conversation_not_moved(why: &NotSent) -> String {
+    // Its link ended once all of it had gone: the runner may have taken it (#8550).
+    if why.reached {
+        return format!("its conversation went to the runner whole: {why}");
+    }
+    format!("its conversation did not move to the runner: {why}")
 }
 
 /// A send given up because nothing of it moved (#3070), said as `why`.
@@ -1728,6 +1820,8 @@ pub struct HostLink {
     /// Whether it ended because purlis left its runner behind on another Docker engine
     /// ([`HostLink::end_off_its_runner`], #8473).
     left_behind_in: Arc<Mutex<Option<String>>>,
+    /// The container that runner was left behind in, beside `left_behind_in` (#8581).
+    left_behind_container: Arc<Mutex<Option<String>>>,
     /// Why the host did not take the window's name on it, where it was named and did not
     /// (#2623): said by whoever opened it, never with the name.
     unnamed: Option<String>,
@@ -2298,6 +2392,7 @@ impl HostLink {
             runner_gone: Arc::default(),
             pool_forgotten: Arc::default(),
             left_behind_in: Arc::default(),
+            left_behind_container: Arc::default(),
             unnamed,
             most_bundle_bytes: purlis_session_protocol::code::MOST_BUNDLE_BYTES,
             pool: relaying.map(str::to_owned),
@@ -2347,8 +2442,9 @@ impl HostLink {
     pub(crate) fn end_off_its_runner(&self, now: Whereabouts) {
         match now {
             Whereabouts::Gone => self.end_with_its_runner(),
-            Whereabouts::LeftBehind { home } => {
+            Whereabouts::LeftBehind { home, container } => {
                 *lock(&self.left_behind_in) = Some(home);
+                *lock(&self.left_behind_container) = Some(container);
                 self.end();
             }
             Whereabouts::Kept => self.end(),
@@ -2770,9 +2866,13 @@ impl HostLink {
     ) -> Result<T, NotSent> {
         step.moving(&held.moved, held.bytes);
         let sent = self.write_on_a_stream(file, held, ask);
-        // The person's Cancel once the send had all gone, which the host may have taken: a wait
-        // given up on (#8527), never a Cancel of a send that did not happen.
-        if sent.as_ref().is_err_and(|not_sent| not_sent.reached) {
+        // The person's Cancel once the send had all gone, which the host may have taken (#8527),
+        // or its link ending then (#8550): a wait given up on, never a Cancel of a send that did
+        // not happen, nor a refusal of one. A link that ended keeps its cause.
+        if let Err(not_sent @ NotSent { reached: true, .. }) = &sent {
+            if let Some(cause) = not_sent.cause {
+                step.found(cause);
+            }
             step.gave_up();
             return sent;
         }
@@ -2820,7 +2920,7 @@ impl HostLink {
         project: &str,
         carried: &purlis_host::Carried,
         file: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotSent> {
         self.moves_chats()?;
         let (project, carried) = (project.to_owned(), carried.clone());
         let held = SendHeld::fixed(self.most_bundle_bytes);
@@ -2838,7 +2938,6 @@ impl HostLink {
                     .await
             })
         })
-        .map_err(String::from)
     }
 
     /// **Has the host write a bundle of `repo`'s branches in `project` into `into`** (1.34,
@@ -3180,6 +3279,7 @@ impl HostLink {
             answered_within: answered_after_a_cancel,
         };
         let gone = Arc::clone(&all_gone.gone);
+        let went = Arc::clone(&all_gone.gone);
         // Past `graced`, so this send's own clock says it ran out, not this bound, by one answer
         // wait: a Cancel after the last byte waits that long for the host's answer (#8527).
         let until = Instant::now() + within + ANSWER_WITHIN + answered_after_a_cancel;
@@ -3201,48 +3301,7 @@ impl HostLink {
                 // Held until the host answers: let go of, the host could read its end early.
                 Ok::<_, NotSent>(stream)
             };
-            // The host's answer comes as soon as it refuses, stream or none: a refusal is
-            // said at once, never after the bound on a transfer.
-            tokio::pin!(asked, writing);
-            // This machine's own clock, started before the host's: `Ok(Err(_))` is this send's
-            // wait ending it, and nothing a runner says is. An answer before its time says
-            // itself (#4398). A send the host finishes within the same grace as any answer
-            // still counts.
-            let time_up = tokio::time::sleep(within);
-            tokio::pin!(time_up);
-            tokio::select! {
-                biased;
-                answered = &mut asked => {
-                    let answer = answered.map_err(code_not_sent)?;
-                    writing.await?;
-                    Ok(Ok(answer))
-                }
-                written = &mut writing => {
-                    let _held = written?;
-                    match tokio::time::timeout_at(graced, &mut asked).await {
-                        Ok(answered) => answered.map(Ok).map_err(code_not_sent),
-                        Err(_) => Ok(Err(None)),
-                    }
-                }
-                () = &mut time_up => {
-                    // Its time is up, and only that is decided here. The stream stays open and
-                    // keeps writing until the grace ends: dropped now, the host could read the
-                    // reset as the end of what was sent. The host's own bound ends it first. A
-                    // refusal by then may be that bound, so it is said beside the limit.
-                    let last = async {
-                        tokio::select! {
-                            biased;
-                            answered = &mut asked => answered,
-                            _ = &mut writing => (&mut asked).await,
-                        }
-                    };
-                    match tokio::time::timeout_at(graced, last).await {
-                        Ok(Ok(answer)) => Ok(Ok(answer)),
-                        Ok(Err(why)) => Ok(Err(Some(code_refused(why)))),
-                        Err(_) => Ok(Err(None)),
-                    }
-                }
-            }
+            a_send_ends(asked, writing, within, graced, &went).await
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -6469,6 +6528,12 @@ impl SessionHost for HostedSessions {
             .and_then(|lost| lost.left_behind_in.clone())
     }
 
+    fn lost_left_behind_container(&self, id: u32) -> Option<String> {
+        lock(&self.lost)
+            .get(&id)
+            .and_then(|lost| lost.left_behind_container.clone())
+    }
+
     fn started_elsewhere(&self, id: u32) {
         lock(&self.lost).remove(&id);
     }
@@ -6741,7 +6806,7 @@ impl SessionHost for HostedSessions {
         crate::runnercode::move_workspace_to(&link, &project, &self.root, workspace, &self.sent)?;
         for (chat, here) in found {
             link.send_conversation(&project, &carried(chat, &here.shape), &here.path)
-                .map_err(|why| format!("its conversation did not move to the runner: {why}"))?;
+                .map_err(|why| conversation_not_moved(&why))?;
         }
         Ok(())
     }
@@ -7121,6 +7186,7 @@ impl HostedSessions {
         let runner_gone = Arc::clone(&link.runner_gone);
         let pool_forgotten = Arc::clone(&link.pool_forgotten);
         let left_behind_in = Arc::clone(&link.left_behind_in);
+        let left_behind_container = Arc::clone(&link.left_behind_container);
         let on = link.reached_runner().map(str::to_owned);
         let ended = program.to_owned();
         link.when_it_ends(
@@ -7148,6 +7214,7 @@ impl HostedSessions {
                                 with_the_runner: runner_gone.load(Ordering::SeqCst),
                                 pool_forgotten: pool_forgotten.load(Ordering::SeqCst),
                                 left_behind_in: lock(&left_behind_in).clone(),
+                                left_behind_container: lock(&left_behind_container).clone(),
                                 on: on.clone(),
                             },
                         );

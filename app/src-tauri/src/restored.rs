@@ -93,13 +93,10 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
         &records,
         &|chat| held.chats().left_running(chat),
         &runner_of,
-        // A home `purlis pool left-behind --remove` removed holds no conversation (#8531). Where
-        // nothing says, the mark stands.
-        &|home| {
-            pools_in.as_deref().is_none_or(|config| {
-                purlis_core::runners::left::holds_home(config, home) != Some(false)
-            })
-        },
+        // A home `purlis pool left-behind --remove` removed holds no conversation (#8531), nor
+        // one a runner made since under a freed name holds (#8581). Where nothing says, the mark
+        // stands.
+        &|home, container| crate::hostlost::still_left_behind(pools_in.as_deref(), home, container),
     );
     for chat in &launch.not_resumed {
         tracing::info!(

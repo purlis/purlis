@@ -9662,24 +9662,50 @@ impl Chats {
 
     /// **Why chat `session` may never be started on its conversation again**, where it may
     /// not ([`Unresumable`]): none for every other chat, and for one not open.
+    ///
+    /// A home left behind is judged again as it is asked (#8581): one `purlis pool left-behind
+    /// --remove` removed since took the conversation, so the chat stands as one whose runner went.
     pub fn unresumable(&self, session: u32) -> Option<Unresumable> {
-        let (marked, left_behind) = lock(&self.open).get(&session).map(|one| {
+        let (marked, left_behind_in, container) = lock(&self.open).get(&session).map(|one| {
             (
                 one.chat.ended_with_its_runner,
-                one.chat.left_behind_in.is_some(),
+                one.chat.left_behind_in.clone(),
+                one.chat.left_behind_container.clone(),
             )
         })?;
+        let still = |home: &str, container: Option<&str>| {
+            crate::hostlost::still_left_behind(self.pools_in.as_deref(), home, container)
+        };
         if self.sessions.lost_with_its_runner(session) {
             Some(Unresumable::RunnerGone)
         } else if self.sessions.lost_with_its_pool_forgotten(session) {
             Some(Unresumable::PoolForgotten)
-        } else if self.sessions.lost_left_behind(session).is_some() {
-            Some(Unresumable::RunnerLeftBehind)
-        } else if marked && left_behind {
+        } else if let Some(home) = self.sessions.lost_left_behind(session) {
+            // Left behind in this window: judged by the container it was left in, as a mark is.
+            let container = self.sessions.lost_left_behind_container(session);
+            Some(if still(&home, container.as_deref()) {
+                Unresumable::RunnerLeftBehind
+            } else {
+                Unresumable::RunnerGone
+            })
+        } else if marked && left_behind_in.is_some_and(|home| still(&home, container.as_deref())) {
             Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
             marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
         }
+    }
+
+    /// **The container chat `session`'s runner was left behind in** (#8581): what its home is
+    /// judged by. Its host's word where it was left behind in this window, else its record's, where
+    /// a launch put it back so.
+    pub(crate) fn left_behind_container(&self, session: u32) -> Option<String> {
+        self.sessions
+            .lost_left_behind_container(session)
+            .or_else(|| {
+                lock(&self.open)
+                    .get(&session)
+                    .and_then(|one| one.chat.left_behind_container.clone())
+            })
     }
 
     /// **Marks open chat `session` hibernated, or takes its mark back** (SC-4e, #7634), in the
@@ -10570,6 +10596,22 @@ pub(crate) struct Own {
 }
 
 impl Own {
+    /// **Whether it waits on background commands alone** (#8623,
+    /// [`purlis_core::ownwork::OwnWork::on_commands_alone`]).
+    pub(crate) fn on_commands_alone(&self) -> bool {
+        self.work.is_some_and(|work| work.on_commands_alone())
+    }
+
+    /// **When one of its background commands last wrote output** (#8623), by its file's time of
+    /// change, where that file is conversation `conversation`'s own
+    /// ([`purlis_core::ownwork::last::shell_wrote_at`]).
+    pub(crate) fn commands_wrote_at(&self, conversation: &str) -> Option<std::time::SystemTime> {
+        self.pieces
+            .iter()
+            .filter_map(|piece| purlis_core::ownwork::last::shell_wrote_at(piece, conversation))
+            .max()
+    }
+
     /// Whether every piece of it is among `named`, by its id: what an ask that named them
     /// covers (SC-4d, #7633).
     pub(crate) fn all_named(&self, named: &[String]) -> bool {

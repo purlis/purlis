@@ -55,6 +55,15 @@ fn every_refusal() -> Vec<Refusal> {
             repo: s("api"),
             branch: s("spike"),
         },
+        Refusal::BranchNamesARemote {
+            repo: s("api"),
+            branch: s("origin/spike"),
+            remote: s("origin"),
+        },
+        Refusal::BranchNamesARef {
+            repo: s("api"),
+            branch: s("refs/heads/spike"),
+        },
         Refusal::NoSuchPiece {
             ws: s("alpha"),
             repo: s("api"),

@@ -93,6 +93,21 @@ describe("the Notice of a chat lost with its session host", () => {
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   });
 
+  it("names no home once the window comes back after the runner left behind was removed (#8581)", async () => {
+    const left = { ...HIBERNATED, resumable: false, left_behind_in: "purlis-runner-builds-home" };
+    const { lose } = core(left);
+    render(<HostLostNotice plane={PLANE} session={7} onRestart={() => {}} />);
+    await screen.findByRole("status", { name: "Runner left behind" });
+
+    // `purlis pool left-behind --remove`, run from a terminal, tells the app nothing: the core
+    // judges the mark as it is read, and the window reads again as it comes back.
+    lose({ ...left, with_the_runner: true, left_behind_in: null });
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    const said = await screen.findByRole("status", { name: "Ended with its runner" });
+    expect(said).not.toHaveTextContent("purlis-runner-builds-home");
+  });
+
   it("says a chat lost mid-turn failed, with Resume", async () => {
     core(FAILED);
     render(<HostLostNotice plane={PLANE} session={7} onRestart={() => {}} />);

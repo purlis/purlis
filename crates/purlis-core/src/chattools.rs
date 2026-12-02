@@ -212,6 +212,14 @@ pub fn worktree_update_args(
     if take_base_baselines && step != "merge" {
         return Err("take_base_baselines is taken only when a merge starts".to_owned());
     }
+    let message = match args.get("message") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(message)) if !message.trim().is_empty() => Some(message.clone()),
+        Some(_) => return Err("message is the merge commit's message, not blank".to_owned()),
+    };
+    if message.is_some() && step != "continue" {
+        return Err("message is taken only at continue, for a stopped merge".to_owned());
+    }
     match (step, base) {
         ("start", base) => Ok(UpdateStep::Start { base }),
         ("merge", base) => Ok(UpdateStep::Merge {
@@ -221,7 +229,13 @@ pub fn worktree_update_args(
         ("continue" | "abort" | "fetch_only", Some(_)) => {
             Err("base is taken only when an update starts".to_owned())
         }
-        ("continue", None) => Ok(UpdateStep::Continue),
+        ("continue", None) => {
+            Ok(
+                message.map_or(UpdateStep::Continue, |message| UpdateStep::ContinueWith {
+                    message,
+                }),
+            )
+        }
         ("abort", None) => Ok(UpdateStep::Abort),
         ("fetch_only", None) => Ok(UpdateStep::FetchOnly),
         _ => Err("step is start, merge, continue or abort".to_owned()),
@@ -838,7 +852,8 @@ pub static TOOLS: [Tool; 33] = [
                       its base (a branch folder), or runs the window's Update (the root). \
                       Refused with uncommitted changes, or where it would overwrite a file that \
                       is not committed. A conflict stops it and names the files: resolve them, \
-                      then call it with step continue, or abort. Step merge merges the base into \
+                      then call it with step continue, which commits every tracked change in the \
+                      folder, or abort. Step merge merges the base into \
                       a branch folder instead of rebasing onto it, so no commit is rewritten and \
                       a plain push follows. A chat that started outside the branch folder it \
                       works in names it with repo and piece.",
@@ -863,6 +878,11 @@ pub static TOOLS: [Tool; 33] = [
                         "type": "boolean",
                         "description": "At merge only: a conflicted .png under a __screenshots__ \
                                         folder takes the base's copy. Nothing else does.",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "At continue, for a stopped merge only: the merge \
+                                        commit's message. A rebase keeps each commit's own.",
                     },
                     "repo": {
                         "type": "string",

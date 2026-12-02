@@ -340,7 +340,7 @@ fn table() -> Vec<Row> {
         ),
         built(
             "4 over 6: working, finished and held but locked",
-            read(Some(held_by("Fix it")), vec![Kept::Locked]),
+            read(Some(held_by("Fix it")), vec![Kept::Locked(None)]),
             FolderState::Working,
         ),
         // Rule 5's facts (on a branch, no open request, untouched seven days) are E1's to add:
@@ -358,7 +358,7 @@ fn table() -> Vec<Row> {
         ),
         built(
             "6: unfinished, locked though finished",
-            read(Some(proposed()), vec![Kept::Locked]),
+            read(Some(proposed()), vec![Kept::Locked(None)]),
             FolderState::Unfinished,
         ),
         built(
@@ -451,7 +451,7 @@ fn every_kept() -> Vec<Kept> {
         Kept::Not(NotFinished::OwnState(vec!["refs/bisect/bad".to_owned()])),
         Kept::Not(NotFinished::Several(vec![NotFinished::Ahead])),
         Kept::Linked(vec!["api · next".to_owned()]),
-        Kept::Locked,
+        Kept::Locked(None),
     ]
 }
 
@@ -599,7 +599,7 @@ fn every_pair_of_kept_reasons_over_every_removal_is_one_state() {
 fn a_swept_answer_reads_as_the_folder_s_reading() {
     let swept = Swept::of_readings(vec![
         (folder("api", "done"), Ok(proposed())),
-        (folder("api", "busy"), Err(Kept::Locked)),
+        (folder("api", "busy"), Err(Kept::Locked(None))),
     ]);
     assert_eq!(
         Reading::from(Ok(swept.proposed[0].1.clone())),
@@ -612,7 +612,7 @@ fn a_swept_answer_reads_as_the_folder_s_reading() {
         Reading::from(Err(swept.kept[0].1.clone())),
         Reading {
             finished: None,
-            kept: vec![Kept::Locked],
+            kept: vec![Kept::Locked(None)],
         }
     );
 }
@@ -988,7 +988,7 @@ fn a_running_task_or_an_unfinished_held_folder_reads_working() {
         ),
         (
             "a chat holds it and its commits reached its base, but git's record is locked",
-            read(Some(held_by("Fix it")), vec![Kept::Locked]),
+            read(Some(held_by("Fix it")), vec![Kept::Locked(None)]),
         ),
     ] {
         assert_eq!(state(&facts), FolderState::Working, "{what}");
@@ -1001,7 +1001,7 @@ fn a_running_task_or_an_unfinished_held_folder_reads_working() {
     // A hold the sweep named on a finished folder something else keeps is its reason, beside
     // what keeps it.
     assert_eq!(
-        reasons(&read(Some(held_by("Fix it")), vec![Kept::Locked])),
+        reasons(&read(Some(held_by("Fix it")), vec![Kept::Locked(None)])),
         [ReasonKind::Held, ReasonKind::Locked]
     );
 }

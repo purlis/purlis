@@ -1,25 +1,44 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The sweep's removing** (A1, design §3.1): [`super::run`] in `Mode::Prune`, `Mode::You`
-//! and `Mode::Auto`, folded from `purlis worktree prune`'s removal loop.
+//! **The sweep's removing** (A1, A2.2, design §3.1, §3.4): [`super::run`] in `Mode::Prune`,
+//! `Mode::You` and `Mode::Auto`, folded from `purlis worktree prune`'s removal loop, each folder
+//! removed by design §3.4's protocol.
 //!
 //! - **One folder at a time, in link order** (R-056): a folder that links into another goes
 //!   before it, and only a folder that went lets go of what it linked into.
-//! - **Each removal is held to its claim** ([`piececlaim::removing`]) and runs inside its
-//!   checked folder, with the run's isolation.
-//! - **Its branch goes only by D9.1's mapping** ([`super::its_branch`]), at the tip read
-//!   before its judge, through the one delete function ([`standing::drop_carried`]).
-//! - **A removal begins only once its mark's lock is taken and its `marked` recorded**
-//!   ([`Records::lock_mark`], [`Records::step`], A2.1): one that cannot be recorded removes
-//!   nothing. A full disk fails it as `DiskFull`; any other write that fails refuses it with
-//!   `StateUnwritable` (B-11), never falling to the unrecorded path.
+//! - **Step 1, with no lock** (R-113, R-070): the run lists each repo once and reads who is open
+//!   at its start ([`super::reading`]); a registration git locked for a reason not purlis's is
+//!   kept there with that reason. Who is open is read again for each folder, before its mark.
+//! - **Steps 2 to 5, under the workspace's claims lock** ([`piececlaim::locked_for`]), one
+//!   small read and one append, no process and no host call (R-113, R-132, R-532): the claim
+//!   holder read against who was open before the lock (a holder or a stander keeps it); a
+//!   folder whose open marker is there refused; the mark's lock taken, `marked` appended (which
+//!   makes the open marker); the claims lock let go of.
+//! - **Step 6, confirm in place** (R-114's step 6, R-070, C53): the task record, the links,
+//!   then who is open and the claim holder, read again, the holder last; a running task, a new
+//!   link or a holder ends the mark `released`, the folder in place.
+//! - **Steps 7 to 11 are A3b's** (git's registration lock, the manifests, the full judge, the
+//!   move to the trash): until they come, the folder goes by today's guarded removal, in its
+//!   checked folder ([`take_away`]), after a `git_removing` line, so a mark past it is never
+//!   released while its folder may be gone. Where that line cannot be written git is not run;
+//!   where git fails, the mark is released if the folder is still there and finished if not.
+//! - **Steps 12 to 15** ([`finish`], R-582, R-583, R-117): the registration cleared alone, the
+//!   branch by the one delete function ([`standing::drop_carried`]) with its outcome appended,
+//!   the Removed line, then `removed` in the piece log and the intent record, and the open
+//!   marker. Each reads what is there first, so a roll-forward repeats it safely; a
+//!   registration that cannot be cleared keeps the branch, saying why, and the removal is still
+//!   recorded. The next run that can take a mark's lock rolls forward one that stopped after its
+//!   `branch` line, and retries a `pending` branch delete unless a Restore began
+//!   ([`settle_owned`]). A brokered run's steps 12 to 15 run in the checked clone.
+//! - **A chat's removal claims its folder** after step 6, its holder judged and its claim
+//!   appended in one window of the claims lock, so no second chat writes there while it goes
+//!   (#3901, #8024); the folder gone, or the removal ended, the claim goes.
 //! - **A run that records nothing** ([`Records::unrecorded`], R-061, R-135) takes today's
 //!   path: no mark, every branch kept, and the terminal told it cannot be restored.
 //!
-//! A mark's id is minted at the run's time. Its [`RemovedLine`] is built from its `marked`
-//! alone ([`super::Marked::removed_line`]) and returned in [`Settled`]: writing it, and the
-//! trash, are A2.2's and A3b's.
+//! **Fail closed everywhere** (D26.11): a holder that cannot be told, a fact that cannot be
+//! read, a lock that cannot be had, and who is open not known each keep the folder.
 
 use std::io;
 use std::path::Path;
@@ -27,13 +46,15 @@ use std::path::Path;
 use crate::dispatchplace::{self, InFolder};
 use crate::finished;
 use crate::piececlaim;
+use crate::pieces::{self, Who};
 use crate::repocmd::Say;
 use crate::worktree::{self, Located, standing};
 
-use super::reading::{Broker, Candidate, Reading, plain};
+use super::reading::{Broker, Candidate, Reading, plain, real_path};
 use super::{
-    Asked, Because, BranchFate, BranchKept, FailWhy, Failure, Folder, ItsBranch, LastCommit, Mark,
-    Marked, Mode, PruneKept, Removal, RemovedLine, RemovedWhy, Step, StepKind, Unrecorded, Writer,
+    Asked, Because, BranchFate, BranchKept, BranchOutcome, FailWhy, Failure, Folder, ItsBranch,
+    Kept, LastCommit, Mark, Marked, Mode, PruneKept, Records, Removal, RemovedLine, RemovedWhy,
+    Step, StepKind, Unrecorded, Writer,
 };
 
 /// **What removing a workspace's finished folders came to.**
@@ -42,8 +63,8 @@ pub(super) struct Settled {
     /// Each folder whose removal was refused before anything moved, and why (B-11).
     pub(super) proposed: Vec<(Folder, Removal)>,
     pub(super) failed: Vec<(Folder, Failure)>,
-    /// What the reading kept, and each folder that stayed only because a folder that did not
-    /// go links into it.
+    /// What the reading kept, each folder kept at step 2 or 6, and each folder that stayed only
+    /// because a folder that did not go links into it.
     pub(super) kept: Vec<(Folder, PruneKept)>,
 }
 
@@ -98,6 +119,7 @@ pub(super) fn settle(
                 Went::Refused(because) => settled
                     .proposed
                     .push((one.folder, Removal::Proposed(because))),
+                Went::Kept(why) => settled.kept.push((one.folder, why)),
             }
         }
     }
@@ -126,17 +148,31 @@ enum Went {
     Failed(Failure),
     /// Refused before anything moved: its records could not be written (B-11).
     Refused(Because),
+    /// Kept at step 2 or 6, and why: its mark, where it had one, ended `released`, and the
+    /// folder is where it was.
+    Kept(PruneKept),
 }
 
 /// The removal of `failed` refused or failed by why its records could not be written: a full
 /// disk fails it as `DiskFull` (R-134); anything else refuses it, `StateUnwritable` (B-11).
 fn not_recorded(why: &io::Error, named: &str, tip: &str, say: &mut dyn FnMut(Say)) -> Went {
+    not_recorded_at(StepKind::Marked, why, named, tip, say)
+}
+
+/// [`not_recorded`], at `step`.
+fn not_recorded_at(
+    step: StepKind,
+    why: &io::Error,
+    named: &str,
+    tip: &str,
+    say: &mut dyn FnMut(Say),
+) -> Went {
     if why.kind() == io::ErrorKind::StorageFull {
         say(Say::Fail(
             format!("{named}: its removal could not be recorded ({why})").into(),
         ));
         return Went::Failed(Failure {
-            step: StepKind::Marked,
+            step,
             why: FailWhy::DiskFull,
             tip: tip.to_owned(),
         });
@@ -158,9 +194,39 @@ fn by(mode: &Mode) -> &'static str {
     }
 }
 
-/// **Removes `one`**, held to its claim, inside its checked folder, and its branch where the
-/// mapping deletes it; its Removed line, or why it failed or was refused. What it does is said
-/// as prune says it.
+/// **Who holds `at`, as a kept reason**, among the chats `open`: `None` where nothing does. Not
+/// knowing who is open, a chat with no id, and claims that cannot be read each hold it.
+fn holder(
+    plane: &Path,
+    asked: &Asked<'_>,
+    at: &Located,
+    path: Option<&Path>,
+    open: &crate::dispatchplace::OpenChats,
+) -> Option<PruneKept> {
+    let me = asked.asker.who.chat.as_deref();
+    finished::held::held(plane, at, path, open, me).map(|holder| match holder {
+        finished::held::Holder::Chat { why, .. } | finished::held::Holder::NotKnown(why) => {
+            PruneKept::HeldOpen(why)
+        }
+    })
+}
+
+/// The mark ended `released`, for `why`, its folder in place: best-effort, since recovery
+/// releases a mark left at `marked` whose lock it can take.
+fn release(records: &dyn Records, mark: &Mark, now: jiff::Timestamp, why: String) {
+    if let Err(not) = records.step(
+        mark,
+        Step::Released {
+            ts: now.to_string(),
+            why,
+        },
+    ) {
+        tracing::warn!("purlis: the end of a removal that did not go was not recorded: {not}");
+    }
+}
+
+/// **Removes `one`** by design §3.4's protocol; its Removed line, or why it was kept, failed or
+/// was refused. What it does is said as prune says it.
 fn remove_one(
     plane: &Path,
     asked: &Asked<'_>,
@@ -177,6 +243,9 @@ fn remove_one(
         why,
         tip: tip.clone(),
     };
+    if let Some(unrecorded) = asked.records.unrecorded() {
+        return remove_unrecorded(plane, asked, now, one, unrecorded, say, broker);
+    }
     let mark = match super::mark_id_at(now) {
         Ok(id) => Mark {
             id,
@@ -187,14 +256,48 @@ fn remove_one(
             return Went::Failed(failure(StepKind::Marked, failed_on(&why)));
         }
     };
-    let unrecorded = asked.records.unrecorded();
-    let marked = marked_of(plane, asked, now, one, unrecorded.is_some());
-    // The mark's lock, then `marked`: recorded first, or not removed at all (fail closed).
-    // Held to the end of the removal: dropping it lets go of the mark.
-    let mut held = None;
-    if unrecorded.is_none() {
-        match asked.records.lock_mark(&mark) {
-            Ok(Some(lock)) => held = Some(lock),
+    let marked = marked_of(plane, asked, now, one, false);
+    let at = Located {
+        workspace: folder.ws.clone(),
+        repo: folder.repo.clone(),
+        piece: folder.piece.clone(),
+    };
+    let path = real_path(plane, folder);
+    let who = asked.asker.who;
+    // Who is open, read again for this folder before its mark (R-070), with no lock held: the
+    // claims lock never waits on a host.
+    let before = super::who_is_open(asked);
+
+    // Steps 2 to 5, under the workspace's claims lock: one small read and one append.
+    let held = {
+        let claims = match piececlaim::locked_for(plane, &folder.ws, asked.who, now) {
+            Ok(claims) => claims,
+            Err(why) => {
+                say(Say::Fail(format!("{named}: {why}").into()));
+                return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
+            }
+        };
+        // Step 2: a chat that holds or stands in it keeps it.
+        if let Some(kept) = holder(plane, asked, &at, path.as_deref(), &before) {
+            drop(claims);
+            return Went::Kept(kept);
+        }
+        // Step 3: another sweep, prune or Remove has it.
+        match asked.records.being_removed(folder) {
+            Ok(false) => {}
+            Ok(true) => {
+                drop(claims);
+                say(Say::Fail(
+                    format!("{named}: purlis is already removing this folder").into(),
+                ));
+                return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
+            }
+            Err(why) => return not_recorded(&why, &named, &tip, say),
+        }
+        // Step 4: the mark's lock, then `marked`, which makes the open marker. Recorded first,
+        // or not removed at all (fail closed); held to the end of the removal.
+        let held = match asked.records.lock_mark(&mark) {
+            Ok(Some(lock)) => lock,
             Ok(None) => {
                 say(Say::Fail(
                     format!("{named}: another process holds its new mark's lock").into(),
@@ -202,80 +305,603 @@ fn remove_one(
                 return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
             }
             Err(why) => return not_recorded(&why, &named, &tip, say),
-        }
+        };
         if let Err(why) = asked
             .records
             .step(&mark, Step::Marked(Box::new(marked.clone())))
         {
             return not_recorded(&why, &named, &tip, say);
         }
-    }
-    let at = Located {
-        workspace: folder.ws.clone(),
-        repo: folder.repo.clone(),
-        piece: folder.piece.clone(),
+        // Step 5: the claims lock is let go of here.
+        drop(claims);
+        held
     };
-    let mut lines: Vec<Say> = Vec::new();
-    let mut outcome: Option<Result<BranchFate, String>> = None;
-    let ran = piececlaim::removing(
-        plane,
-        &at,
-        asked.asker.who,
-        asked.asker.judged(),
-        now,
-        || {
-            let checked = broker.in_folder(plane, folder, asked.isolation, &mut || {
-                outcome = Some(remove_here(
-                    plane, asked, one, &mark, unrecorded, &mut lines,
-                ));
-            });
-            match (checked, &outcome) {
-                (Ok(()), Some(Ok(_))) => 0,
-                (Err(why), _) => {
-                    outcome = Some(Err(why));
-                    1
-                }
-                _ => 1,
-            }
-        },
-    );
-    let outcome = match (ran, outcome) {
-        (Err(why), _) | (Ok(_), Some(Err(why))) => Err(why),
-        (Ok(_), Some(Ok(done))) => Ok(done),
-        (Ok(_), None) => Err("it was not removed".to_owned()),
-    };
-    for line in lines {
-        say(line);
+
+    // Step 6: confirm in place.
+    if let Some(kept) = confirm_in_place(plane, asked, folder, &at, path.as_deref(), broker) {
+        release(asked.records, &mark, now, Kept::from(kept.clone()).why());
+        return Went::Kept(kept);
     }
-    let ts = now.to_string();
-    let went = match outcome {
-        Err(why) => {
-            say(Say::Fail(format!("{named}: {why}").into()));
-            if unrecorded.is_none()
-                && let Err(why) = asked.records.step(
-                    &mark,
-                    Step::Released {
-                        ts,
-                        why: why.clone(),
-                    },
-                )
-            {
-                tracing::warn!("purlis: the end of a removal that failed was not recorded: {why}");
-            }
-            Went::Failed(failure(StepKind::Removed, FailWhy::Git(why)))
+    // A chat's removal then claims the folder, as any write does, so no second chat writes
+    // there while it goes (#3901, #8024): its holder judged and its claim appended in one
+    // window of the claims lock, as steps 2 to 5 are, with no process and no host. The
+    // person's own takes nothing.
+    let took = match claim_for_a_chat(plane, asked, &at, now) {
+        Ok(took) => took,
+        Err(kept) => {
+            release(asked.records, &mark, now, Kept::from(kept.clone()).why());
+            return Went::Kept(kept);
         }
-        Ok(fate) => {
-            if unrecorded.is_none()
-                && let Err(why) = asked.records.step(&mark, Step::Removed { ts })
-            {
-                tracing::warn!("purlis: a removal was not recorded as done: {why}");
+    };
+
+    // Steps 7 to 11 are A3b's: git's registration lock, the manifests, the full judge and the
+    // move to the trash. Until then the folder goes by today's guarded removal, in its checked
+    // folder, its branch kept through it, after its `git_removing` line: a mark past that line
+    // is never released while its folder may be gone (design §3.4, *A full disk*).
+    if let Err(why) = asked.records.step(
+        &mark,
+        Step::GitRemoving {
+            ts: now.to_string(),
+        },
+    ) {
+        release(
+            asked.records,
+            &mark,
+            now,
+            format!("its removal could not be recorded: {why}"),
+        );
+        piececlaim::let_go(plane, &at, who, took, false, now);
+        return not_recorded_at(StepKind::GitRemoving, &why, &named, &tip, say);
+    }
+    let mut gone: Option<Result<(), String>> = None;
+    let checked = broker.in_folder(plane, folder, asked.isolation, &mut || {
+        gone = Some(take_away(plane, one));
+    });
+    let gone = match (checked, gone) {
+        (Err(why), _) | (Ok(()), Some(Err(why))) => Err(why),
+        (Ok(()), Some(Ok(()))) => Ok(()),
+        (Ok(()), None) => Err("it was not removed".to_owned()),
+    };
+    if let Err(why) = gone {
+        // Where git failed, the folder is where it is: still there, the mark is released; gone
+        // all the same, it is finished; not known, the mark is left for the next run.
+        let stands = super::folder_stands(plane, folder);
+        if stands != Some(false) {
+            say(Say::Fail(format!("{named}: {why}").into()));
+            if stands == Some(true) {
+                release(asked.records, &mark, now, why.clone());
             }
-            Went::Removed(Box::new(marked.removed_line(mark.id, fate)))
+            piececlaim::let_go(plane, &at, who, took, false, now);
+            return Went::Failed(failure(StepKind::GitRemoving, FailWhy::Git(why)));
+        }
+        say(Say::Warn(
+            format!("{named}: git said {why}, and the folder is gone all the same").into(),
+        ));
+    }
+    say(Say::Done(format!("Removed {named}").into()));
+
+    // Steps 12 to 15.
+    let finished = finish_checked(
+        plane,
+        asked,
+        &mark,
+        &marked,
+        now,
+        &mut standing::patiently(),
+        say,
+    );
+    // The folder is gone: a claim this chat held goes with it.
+    piececlaim::let_go(plane, &at, who, took, true, now);
+    let went = match finished {
+        Ok(line) => {
+            say_kept_branch(asked, one, &marked, say);
+            Went::Removed(Box::new(line))
+        }
+        Err(Stopped { step, why, said }) => {
+            say(Say::Fail(format!("{named}: {said}").into()));
+            Went::Failed(failure(step, why))
         }
     };
     // The mark is let go of only once its last line is written.
     drop(held);
     went
+}
+
+/// **A chat's claim on `at` for its removal** ([`piececlaim::take_for_removal`]), under the
+/// claims lock, where a chat asks; [`piececlaim::Took::Nothing`] for the person's own. Why it
+/// is kept where another live chat holds it, or the claim cannot be had or written.
+fn claim_for_a_chat(
+    plane: &Path,
+    asked: &Asked<'_>,
+    at: &Located,
+    now: jiff::Timestamp,
+) -> Result<piececlaim::Took, PruneKept> {
+    let judged = asked.asker.judged();
+    if asked.asker.who.chat.is_none() || !matches!(judged, piececlaim::Judged::ByAChat(_)) {
+        return Ok(piececlaim::Took::Nothing);
+    }
+    let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
+        .map_err(PruneKept::HeldOpen)?;
+    piececlaim::take_for_removal(plane, at, asked.asker.who, judged, now).map_err(|not| match not {
+        piececlaim::NotTaken::Held(why) | piececlaim::NotTaken::Unrecorded(why) => {
+            PruneKept::HeldOpen(why)
+        }
+    })
+}
+
+/// **Step 6** (R-114's step 6, R-070, C53): the task record, the links, then who is open and
+/// the claim holder, read again in place after the mark, the holder last; what keeps the
+/// folder, where something does.
+fn confirm_in_place(
+    plane: &Path,
+    asked: &Asked<'_>,
+    folder: &Folder,
+    at: &Located,
+    path: Option<&Path>,
+    broker: &dyn Broker,
+) -> Option<PruneKept> {
+    match dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece) {
+        Some(InFolder::Task(record)) if record.running() => {
+            return Some(PruneKept::TaskNotEnded(crate::shown::short(
+                &record.task.unwrap_or(record.worker.chat.name),
+            )));
+        }
+        Some(InFolder::Unread(id)) => return Some(PruneKept::UnreadDispatchRecord(id)),
+        _ => {}
+    }
+    match links_into(plane, asked, folder, broker) {
+        Ok(by) if by.is_empty() => {}
+        Ok(by) => {
+            return Some(PruneKept::NotFinished(finished::NotFinished::LinkedInto(
+                by,
+            )));
+        }
+        Err(why) => return Some(PruneKept::NotFinished(finished::NotFinished::Unread(why))),
+    }
+    // Last, nearest the act: who is open and who holds it, so a chat that claims it while the
+    // reads above take their time is still found.
+    let after = super::who_is_open(asked);
+    holder(plane, asked, at, path, &after)
+}
+
+/// **The folders of `folder`'s workspace that link into it now**, each as `<repo> · <piece>`,
+/// each read inside its checked folder; `Err` with why where one could not be read, since it
+/// may link in (fail closed).
+fn links_into(
+    plane: &Path,
+    asked: &Asked<'_>,
+    folder: &Folder,
+    broker: &dyn Broker,
+) -> Result<Vec<String>, String> {
+    let ws = folder.ws.as_str();
+    let listed = finished::folders(plane, ws)?;
+    let (mut unread, paths) = finished::linkable(plane, ws, &listed);
+    let there = paths
+        .into_iter()
+        .map(|(one, real)| {
+            let mut targets = None;
+            let checked = Folder {
+                ws: ws.to_owned(),
+                repo: one.repo.clone(),
+                piece: one.piece.clone(),
+            };
+            let ran = broker.in_folder(plane, &checked, asked.isolation, &mut || {
+                targets = finished::link_targets(&real);
+            });
+            if ran.is_err() {
+                targets = None;
+            }
+            (one, real, targets)
+        })
+        .collect();
+    finished::linked(there, &mut unread)
+        .map(|links| finished::linking_into(&links, &plain(folder)))
+        .map_err(|unread| finished::unread_links(&unread))
+}
+
+/// **Takes `one`'s folder away by today's guarded removal**, its branch kept: the branch goes
+/// at step 13, by the one delete function. The stand-in for steps 7 to 11 until A3b.
+fn take_away(plane: &Path, one: &Candidate) -> Result<(), String> {
+    use finished::Commits;
+    let Folder { ws, repo, piece } = &one.folder;
+    match one.commits {
+        Commits::OnBase | Commits::NoBranch if !one.gone => {
+            worktree::remove(plane, ws, repo, piece, false, false)
+        }
+        _ => worktree::remove_keeping_branch(plane, ws, repo, piece),
+    }
+    .map(|_| ())
+    .map_err(|why| why.to_string())
+}
+
+/// **Why steps 12 to 15 stopped**: the step, its failure (a full disk is `DiskFull`), and what
+/// is said.
+#[derive(Debug)]
+pub(super) struct Stopped {
+    step: StepKind,
+    why: FailWhy,
+    said: String,
+}
+
+impl Stopped {
+    /// A write or read of the records that failed at `step`.
+    fn records(step: StepKind) -> impl Fn(io::Error) -> Self {
+        move |why| Self {
+            step,
+            why: failed_on(&why),
+            said: why.to_string(),
+        }
+    }
+
+    /// Git, or a log purlis could not read or write, at `step`.
+    fn git(step: StepKind, why: String) -> Self {
+        Self {
+            step,
+            why: FailWhy::Git(why.clone()),
+            said: why,
+        }
+    }
+}
+
+/// [`finish`] with the run's `who`, its git inside the checked clone with the run's isolation
+/// where a chat's run is brokered, as a gone folder's branch delete is ([`gone_branches`]).
+fn finish_checked(
+    plane: &Path,
+    asked: &Asked<'_>,
+    mark: &Mark,
+    marked: &Marked,
+    now: jiff::Timestamp,
+    wait: &mut dyn FnMut() -> bool,
+    say: &mut dyn FnMut(Say),
+) -> Result<RemovedLine, Stopped> {
+    let mut run = || {
+        finish(
+            plane,
+            asked.records,
+            mark,
+            marked,
+            asked.who,
+            now,
+            wait,
+            say,
+        )
+    };
+    if asked.asker.brokered {
+        crate::gitbroker::in_a_checked_clone(plane, &marked.ws, &marked.repo, asked.isolation, run)
+            .map_err(|why| Stopped::git(StepKind::Branch, why))?
+    } else {
+        run()
+    }
+}
+
+/// **Steps 12 to 15** (R-582, R-583, R-117) of `mark`, whose folder is gone: each reads what is
+/// there first, so a roll-forward repeats it safely. `wait` paces step 13's retries of a held
+/// ref lock. The Removed line, or the step that failed and why.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish(
+    plane: &Path,
+    records: &dyn Records,
+    mark: &Mark,
+    marked: &Marked,
+    who: &Who,
+    now: jiff::Timestamp,
+    wait: &mut dyn FnMut() -> bool,
+    say: &mut dyn FnMut(Say),
+) -> Result<RemovedLine, Stopped> {
+    let steps = records
+        .steps_of(mark.id)
+        .map_err(Stopped::records(StepKind::Branch))?
+        .unwrap_or_default();
+    // Step 12: its registration alone, unlocked first; already cleared is nothing to do. Where
+    // it cannot be cleared the folder is gone all the same: its branch is kept, saying why, and
+    // the removal is recorded, so it is never lost (git's record is left for a prune).
+    let cleared =
+        worktree::clear_registration(plane, &marked.ws, &marked.repo, &marked.piece, mark.id);
+    // Step 13: the branch, by the one delete function, unless its outcome is written.
+    let outcome = match last_branch(&steps) {
+        Some(outcome) => outcome,
+        None => {
+            let (outcome, why) = match &cleared {
+                Err(why) => (
+                    BranchOutcome::Kept,
+                    Some(format!(
+                        "git's record of its folder could not be cleared: {why}"
+                    )),
+                ),
+                Ok(_) => branch_outcome(plane, marked, mark, wait, say),
+            };
+            records
+                .step(mark, Step::Branch { fate: outcome, why })
+                .map_err(Stopped::records(StepKind::Branch))?;
+            outcome
+        }
+    };
+    let line = marked.removed_line(mark.id, outcome.fate());
+    // Step 14: the Removed line, unless it is there.
+    let written = records
+        .has_removed(mark)
+        .map_err(Stopped::records(StepKind::Removed))?;
+    if !written {
+        records
+            .removed(&line)
+            .map_err(Stopped::records(StepKind::Removed))?;
+    }
+    // Step 15: `removed` in the piece log (it ends any claim on the folder), then in the intent
+    // record, then the open marker.
+    if !piece_log_has(plane, marked, mark).map_err(|why| Stopped::git(StepKind::Removed, why))? {
+        pieces::record(
+            plane,
+            &marked.ws,
+            pieces::Event::Removed,
+            &marked.repo,
+            &marked.piece,
+            Some(&mark.id.to_string()),
+            who,
+            now,
+        )
+        .ok_or_else(|| {
+            Stopped::git(
+                StepKind::Removed,
+                "its removal could not be written to the workspace's piece log".to_owned(),
+            )
+        })?;
+    }
+    if !steps.iter().any(|step| step.kind() == StepKind::Removed) {
+        records
+            .step(
+                mark,
+                Step::Removed {
+                    ts: now.to_string(),
+                },
+            )
+            .map_err(Stopped::records(StepKind::Removed))?;
+    }
+    records
+        .settle_marker(mark)
+        .map_err(Stopped::records(StepKind::Removed))?;
+    // The mark's lock is let go of by its holder. The deletion is queued for A4.1's deleter;
+    // until then today's removal has already deleted the folder.
+    Ok(line)
+}
+
+/// The last outcome a mark's `branch` lines wrote.
+fn last_branch(steps: &[Step]) -> Option<BranchOutcome> {
+    steps.iter().rev().find_map(|step| match step {
+        Step::Branch { fate, .. } => Some(*fate),
+        _ => None,
+    })
+}
+
+/// Whether the workspace's piece log holds this mark's `removed` line; `Err` where a piece log
+/// could not be read, since it may.
+fn piece_log_has(plane: &Path, marked: &Marked, mark: &Mark) -> Result<bool, String> {
+    let (events, unread) = pieces::events_read(plane, &marked.ws);
+    if !unread.is_empty() {
+        return Err(format!(
+            "purlis could not read the workspace's piece logs {}",
+            finished::quoted(&unread)
+        ));
+    }
+    let id = mark.id.to_string();
+    let text = |e: &serde_json::Value, key: &str| {
+        e.get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    Ok(events.iter().any(|e| {
+        text(e, "event").as_deref() == Some("removed")
+            && text(e, "repo").as_deref() == Some(marked.repo.as_str())
+            && text(e, "piece").as_deref() == Some(marked.piece.as_str())
+            && text(e, "reason").as_deref() == Some(id.as_str())
+    }))
+}
+
+/// **Step 13** (R-583): the branch `marked` planned to delete, deleted at its judged tip by the
+/// one delete function under `mark`'s hidden ref, and why where it is not.
+fn branch_outcome(
+    plane: &Path,
+    marked: &Marked,
+    mark: &Mark,
+    wait: &mut dyn FnMut() -> bool,
+    say: &mut dyn FnMut(Say),
+) -> (BranchOutcome, Option<String>) {
+    let branch = &marked.branch;
+    if marked.fate != BranchFate::Deleted || branch.is_empty() {
+        return (BranchOutcome::Kept, None);
+    }
+    match standing::drop_carried_with(
+        plane,
+        &marked.ws,
+        &marked.repo,
+        branch,
+        &marked.judged_tip,
+        mark.id,
+        wait,
+    ) {
+        standing::Dropped::Deleted => {
+            say(Say::Done(format!("Deleted branch {branch}").into()));
+            (BranchOutcome::Deleted, None)
+        }
+        standing::Dropped::Gone => {
+            say(Say::Info(
+                format!("Branch {branch} was already deleted").into(),
+            ));
+            (BranchOutcome::Gone, None)
+        }
+        standing::Dropped::Kept(why) => {
+            say(Say::Warn(format!("Kept branch {branch}: {why}").into()));
+            (BranchOutcome::Kept, Some(why))
+        }
+        standing::Dropped::Pending => {
+            say(Say::Warn(
+                format!("Kept branch {branch} for now: git's lock on it is held").into(),
+            ));
+            (
+                BranchOutcome::Pending,
+                Some("git's lock on it is held".to_owned()),
+            )
+        }
+    }
+}
+
+/// What prune says of a branch the mapping keeps (`marked.fate` is `kept`), as it always has.
+fn say_kept_branch(asked: &Asked<'_>, one: &Candidate, marked: &Marked, say: &mut dyn FnMut(Say)) {
+    let branch = &marked.branch;
+    if branch.is_empty() {
+        return;
+    }
+    match super::its_branch(one.commits, asked.branches) {
+        ItsBranch::Kept(BranchKept::InHistory) => say(Say::Warn(
+            format!(
+                "Kept branch {branch}: {}. See what only it holds with `git log {branch} \
+                 --not --remotes`.",
+                BranchKept::InHistory.why()
+            )
+            .into(),
+        )),
+        ItsBranch::Kept(
+            kept @ (BranchKept::ClosedUnmerged(_) | BranchKept::MergedElsewhere(_)),
+        ) => {
+            say(Say::Info(
+                format!("Kept branch {branch}: {}", kept.why()).into(),
+            ));
+        }
+        ItsBranch::Kept(BranchKept::Asked) | ItsBranch::None | ItsBranch::Deleted(_) => {}
+    }
+}
+
+/// **The marks of `ws` that stopped after their folder went** (R-117, R-583): each open mark,
+/// not yet expired, whose lock this run can take (the lock alone says no process acts on it;
+/// `writer.pid` is for `purlis doctor`), is read again under that lock. One that wrote its
+/// `branch` line is rolled forward through steps 14 and 15. One that stopped at its
+/// `git_removing` line is decided by where its folder is: gone, it is finished from step 12;
+/// still there, it is released; not known, it is left. A mark at `marked` alone is recovery's.
+/// A `pending` delete is retried, in the checked clone where the run is brokered, unless a
+/// Restore of it began, which ends it `kept`. `patience` paces each retry of a held ref lock.
+/// Nothing is done where anything cannot be read.
+pub(super) fn settle_owned(
+    plane: &Path,
+    ws: &str,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    patience: &dyn Fn() -> Box<dyn FnMut() -> bool>,
+    say: &mut dyn FnMut(Say),
+) {
+    let records = asked.records;
+    let Ok(marks) = records.open_marks(ws) else {
+        return;
+    };
+    let keep_ms = u64::try_from(asked.limits.keep_for.as_millis()).unwrap_or(u64::MAX);
+    let now_ms = u64::try_from(now.as_millisecond()).unwrap_or(0);
+    for mark in marks {
+        // The retries end when the mark expires.
+        if now_ms.saturating_sub(mark.id.timestamp_ms()) > keep_ms {
+            continue;
+        }
+        let Ok(Some(_held)) = records.lock_mark(&mark) else {
+            continue;
+        };
+        // Read under the lock: what was listed may have moved before it was had.
+        let Ok(Some(steps)) = records.steps_of(mark.id) else {
+            continue;
+        };
+        let Some(Step::Marked(marked)) = steps.first() else {
+            continue;
+        };
+        let has = |kind: StepKind| steps.iter().any(|step| step.kind() == kind);
+        // One whose `removed` is written is not finished again, so a newer removal of a
+        // folder of the same name is never touched; only its own marker is let go of, where
+        // it stands.
+        let ended = has(StepKind::Removed);
+        let outcome = last_branch(&steps);
+        if outcome.is_none() {
+            if ended || !has(StepKind::GitRemoving) || has(StepKind::Released) {
+                continue;
+            }
+            match super::folder_stands(plane, &mark.folder) {
+                Some(false) => {}
+                Some(true) => {
+                    release(
+                        records,
+                        &mark,
+                        now,
+                        "purlis stopped while git removed the folder, and it is still at its \
+                         place"
+                            .to_owned(),
+                    );
+                    continue;
+                }
+                None => continue,
+            }
+        }
+        let settled = if ended {
+            records.settle_marker(&mark).map_err(|why| why.to_string())
+        } else {
+            let mut wait = patience();
+            finish_checked(plane, asked, &mark, marked, now, &mut *wait, say)
+                .map(|_| ())
+                .map_err(|stopped| stopped.said)
+        };
+        if let Err(why) = settled {
+            say(Say::Fail(
+                format!("{}: {why}", plain(&mark.folder).named()).into(),
+            ));
+            continue;
+        }
+        if outcome == Some(BranchOutcome::Pending) {
+            let mut wait = patience();
+            let mut retry = || retry_pending(plane, records, &mark, marked, now, &mut *wait, say);
+            // In the checked clone where the run is brokered, as steps 12 to 15 are.
+            if asked.asker.brokered {
+                if let Err(why) = crate::gitbroker::in_a_checked_clone(
+                    plane,
+                    &marked.ws,
+                    &marked.repo,
+                    asked.isolation,
+                    retry,
+                ) {
+                    tracing::warn!("purlis: a pending branch delete waits: {why}");
+                }
+            } else {
+                retry();
+            }
+        }
+    }
+}
+
+/// **A `pending` delete, retried** (R-583): ended `kept` where a Restore of the mark began, else
+/// tried again by the one delete function. An outcome other than `pending` is appended, and
+/// corrects the Removed line (`branch_for`). A restore record that cannot be read deletes
+/// nothing, and the delete stays owed.
+fn retry_pending(
+    plane: &Path,
+    records: &dyn Records,
+    mark: &Mark,
+    marked: &Marked,
+    now: jiff::Timestamp,
+    wait: &mut dyn FnMut() -> bool,
+    say: &mut dyn FnMut(Say),
+) {
+    let (outcome, why) = match records.restoring(mark) {
+        Err(why) => {
+            tracing::warn!("purlis: a pending branch delete waits: {why}");
+            return;
+        }
+        Ok(true) => (
+            BranchOutcome::Kept,
+            Some("a Restore of it began".to_owned()),
+        ),
+        Ok(false) => branch_outcome(plane, marked, mark, wait, say),
+    };
+    if outcome == BranchOutcome::Pending {
+        return;
+    }
+    let written = records
+        .step(mark, Step::Branch { fate: outcome, why })
+        .and_then(|()| records.branch_for(mark, outcome.fate(), now));
+    if let Err(why) = written {
+        tracing::warn!("purlis: a pending branch delete's end was not recorded: {why}");
+    }
 }
 
 /// **`one`'s `marked` line** (R-103), read before anything moves: its branch and the base
@@ -348,91 +974,82 @@ fn why_of(commits: finished::Commits) -> RemovedWhy {
     }
 }
 
-/// **Removes `one` where its git runs now**, its branch kept through the removal, then its
-/// branch by the mapping; its branch, or why the folder stayed.
-fn remove_here(
+/// **Today's path** (R-061, R-135): a run that records nothing removes `one` with no mark, held
+/// to its claim, inside its checked folder; its branch kept, and the terminal told it cannot be
+/// restored.
+fn remove_unrecorded(
     plane: &Path,
     asked: &Asked<'_>,
+    now: jiff::Timestamp,
     one: &Candidate,
-    mark: &Mark,
-    unrecorded: Option<Unrecorded>,
-    lines: &mut Vec<Say>,
-) -> Result<BranchFate, String> {
-    use finished::Commits;
+    unrecorded: Unrecorded,
+    say: &mut dyn FnMut(Say),
+    broker: &dyn Broker,
+) -> Went {
     let folder = &one.folder;
-    let (ws, repo, piece) = (&folder.ws, &folder.repo, &folder.piece);
     let named = plain(folder).named();
-    // The branch stays through the removal: it goes after, by the one delete function.
-    let removed = match one.commits {
-        Commits::OnBase | Commits::NoBranch if !one.gone => {
-            worktree::remove(plane, ws, repo, piece, false, false)
+    let tip = one.tip.clone().unwrap_or_default();
+    let id = match super::mark_id_at(now) {
+        Ok(id) => id,
+        Err(why) => {
+            say(Say::Fail(format!("{named}: {why}").into()));
+            return Went::Failed(Failure {
+                step: StepKind::Marked,
+                why: failed_on(&why),
+                tip,
+            });
         }
-        _ => worktree::remove_keeping_branch(plane, ws, repo, piece),
-    }
-    .map_err(|why| why.to_string())?;
-    // Today's path (R-061, R-135): the branch is kept, and the terminal is told there is no
-    // Restore.
-    if let Some(unrecorded) = unrecorded {
-        lines.push(Say::Done(
-            unrecorded.said(&named, removed.branch.as_deref()).into(),
-        ));
-        return Ok(BranchFate::Kept);
-    }
-    lines.push(Say::Done(format!("Removed {named}").into()));
-    let Some(branch) = removed.branch else {
-        return Ok(BranchFate::Kept);
     };
-    let fate = match super::its_branch(one.commits, asked.branches) {
-        ItsBranch::Deleted(_) => {
-            let dropped = match one.tip.as_deref() {
-                Some(tip) => standing::drop_carried(plane, ws, repo, &branch, tip, mark.id),
-                None => standing::Dropped::Kept("its tip could not be read".to_owned()),
-            };
-            match dropped {
-                standing::Dropped::Deleted => {
-                    lines.push(Say::Done(format!("Deleted branch {branch}").into()));
-                    BranchFate::Deleted
+    let at = Located {
+        workspace: folder.ws.clone(),
+        repo: folder.repo.clone(),
+        piece: folder.piece.clone(),
+    };
+    let mut outcome: Option<Result<(), String>> = None;
+    let ran = piececlaim::removing(
+        plane,
+        &at,
+        asked.asker.who,
+        asked.asker.judged(),
+        now,
+        || {
+            let checked = broker.in_folder(plane, folder, asked.isolation, &mut || {
+                outcome = Some(take_away(plane, one));
+            });
+            match (checked, &outcome) {
+                (Ok(()), Some(Ok(()))) => 0,
+                (Err(why), _) => {
+                    outcome = Some(Err(why));
+                    1
                 }
-                standing::Dropped::Gone => {
-                    lines.push(Say::Info(
-                        format!("Branch {branch} was already deleted").into(),
-                    ));
-                    BranchFate::Gone
-                }
-                standing::Dropped::Kept(why) => {
-                    lines.push(Say::Warn(format!("Kept branch {branch}: {why}").into()));
-                    BranchFate::Kept
-                }
-                standing::Dropped::Pending => {
-                    lines.push(Say::Warn(
-                        format!("Kept branch {branch} for now: git's lock on it is held").into(),
-                    ));
-                    BranchFate::Kept
-                }
+                _ => 1,
             }
-        }
-        ItsBranch::Kept(BranchKept::InHistory) => {
-            lines.push(Say::Warn(
-                format!(
-                    "Kept branch {branch}: {}. See what only it holds with `git log {branch} \
-                     --not --remotes`.",
-                    BranchKept::InHistory.why()
-                )
-                .into(),
-            ));
-            BranchFate::Kept
-        }
-        ItsBranch::Kept(
-            kept @ (BranchKept::ClosedUnmerged(_) | BranchKept::MergedElsewhere(_)),
-        ) => {
-            lines.push(Say::Info(
-                format!("Kept branch {branch}: {}", kept.why()).into(),
-            ));
-            BranchFate::Kept
-        }
-        ItsBranch::Kept(BranchKept::Asked) | ItsBranch::None => BranchFate::Kept,
+        },
+    );
+    let outcome = match (ran, outcome) {
+        (Err(why), _) | (Ok(_), Some(Err(why))) => Err(why),
+        (Ok(_), Some(Ok(()))) => Ok(()),
+        (Ok(_), None) => Err("it was not removed".to_owned()),
     };
-    Ok(fate)
+    match outcome {
+        Err(why) => {
+            say(Say::Fail(format!("{named}: {why}").into()));
+            Went::Failed(Failure {
+                step: StepKind::Moved,
+                why: FailWhy::Git(why),
+                tip,
+            })
+        }
+        Ok(()) => {
+            say(Say::Done(
+                unrecorded
+                    .said(&named, one.branch.as_deref().filter(|b| !b.is_empty()))
+                    .into(),
+            ));
+            let marked = marked_of(plane, asked, now, one, true);
+            Went::Removed(Box::new(marked.removed_line(id, BranchFate::Kept)))
+        }
+    }
 }
 
 /// **prune's branches whose folder is gone, in `repos` of `ws`** (#5439, C3): each local
@@ -561,3 +1178,6 @@ pub(super) fn gone_branches(
         ));
     }
 }
+
+#[cfg(test)]
+mod tests;
