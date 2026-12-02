@@ -9676,7 +9676,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Format:** one JSON object per project (#8149, design §5.3 of map #7990), `{"v": 1, "folders":
   [...]}`, one entry per branch folder: `{"ws", "repo", "piece", "total", "build_outputs",
   "measured_at", "dirty"}`. `total` and `build_outputs` are bytes from one `du -kxP` walk of the
-  folder (`measure::du`), each `null` while it is not measured, never 0 for that; `measured_at`
+  folder (`measure::du`), each `null` while it is not measured, never 0 for that;
+  `build_outputs` is those purlis may clear, so `.claude/.cc-writes` is never in it (D2, #8162); `measured_at`
   is milliseconds since the epoch; `dirty` says something moved in the folder since, so it is due
   to be measured again. There is no mtime: a deeper file's growth leaves a folder's mtime as it
   was. The figures are upper bounds (an APFS clone is counted in full). `<project key>` digests

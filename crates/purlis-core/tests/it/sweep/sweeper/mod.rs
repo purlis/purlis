@@ -149,7 +149,7 @@ impl Steps for Recording {
         Swept::default()
     }
 
-    fn measure(&self, limiter: &Limiter) {
+    fn measure(&self, _: &Pending, _: &Swept, limiter: &Limiter) {
         self.0
             .lock()
             .unwrap()
@@ -168,6 +168,7 @@ pub fn recording(plane: &Path, state: &Path, clock: &Arc<VirtualClock>, asked: &
         steps: Box::new(move |_| Box::new(Recording(Arc::clone(&asked)))),
         limits: Limits::default(),
         listed: None,
+        measure: None,
     }
 }
 

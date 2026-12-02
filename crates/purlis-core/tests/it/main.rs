@@ -322,6 +322,7 @@ mod gh_milestone_is_carried_on_the_chats_repo;
 mod gh_pr_create_and_update_branch_are_answered_on_the_chats_repo;
 mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_chats_repo;
 mod harness_profiles;
+mod measure;
 mod no_automatic_read_takes_the_index_lock;
 mod no_count_says_thing_s;
 mod no_effort_test_sleeps_or_reads_the_real_clock;

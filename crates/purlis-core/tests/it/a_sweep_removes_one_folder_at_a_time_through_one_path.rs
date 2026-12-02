@@ -150,6 +150,7 @@ fn swept_heard(
             records,
             limits: &limits,
             trigger,
+            sizes: None,
         },
         at(),
         &mut |line: Say| said.push(spoken(&line)),
