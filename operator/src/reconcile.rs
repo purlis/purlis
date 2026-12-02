@@ -1134,9 +1134,37 @@ async fn renew_image(client: &Client, sandbox: &Sandbox, pool: &Pool) -> Result<
     );
     let name = sandbox.name_any();
     let held = api.get(&name).await?;
-    let Some(mut spec) = held.data.pointer("/spec/podTemplate/spec").cloned() else {
+    let Some(patch) = renew_image_patch(&held, sandbox, pool) else {
         return Ok(());
     };
+    tracing::info!(sandbox = %name, "a suspended kept runner brought to its pool's image and limits");
+    match api
+        .patch(&name, &PatchParams::default(), &Patch::Merge(patch))
+        .await
+        .map_err(Error::from)
+    {
+        Ok(_) => Ok(()),
+        // The Sandbox changed since it was read: the next pass reads it as it is, and brings that
+        // to the pool's image (#8666).
+        Err(error) if is_conflict(&error) => {
+            tracing::debug!(sandbox = %name, "the sandbox changed since it was read");
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The merge patch that brings `held`, a suspended kept runner's Sandbox as the cluster holds it,
+/// to `pool`'s image and resources, by the uid of `sandbox`, or none when it has them already.
+/// The patch names the `resourceVersion` of `held`, so the cluster refuses it with a conflict
+/// unless the Sandbox is still as it was read (#8666): a merge patch replaces the whole list of
+/// containers, so one worked out from an older read would take away whatever was written since.
+pub fn renew_image_patch(
+    held: &DynamicObject,
+    sandbox: &Sandbox,
+    pool: &Pool,
+) -> Option<serde_json::Value> {
+    let mut spec = held.data.pointer("/spec/podTemplate/spec").cloned()?;
     let image_changed = lifecycle::with_image(&mut spec, &pool.spec.image);
     let wanted = upstream::template_for(pool, &sandbox.namespace().unwrap_or_default(), Vec::new())
         .spec
@@ -1145,16 +1173,15 @@ async fn renew_image(client: &Client, sandbox: &Sandbox, pool: &Pool) -> Result<
         .unwrap_or_default();
     let resources_changed = lifecycle::with_resources(&mut spec, &wanted);
     if !image_changed && !resources_changed {
-        return Ok(());
+        return None;
     }
-    tracing::info!(sandbox = %name, "a suspended kept runner brought to its pool's image and limits");
-    let patch = serde_json::json!({
-        "metadata": { "uid": sandbox.metadata.uid },
-        "spec": { "podTemplate": { "spec": spec } },
-    });
-    api.patch(&name, &PatchParams::default(), &Patch::Merge(patch))
-        .await?;
-    Ok(())
+    Some(over_the_object_as_read(
+        serde_json::json!({
+            "metadata": { "uid": sandbox.metadata.uid },
+            "spec": { "podTemplate": { "spec": spec } },
+        }),
+        &held.metadata,
+    ))
 }
 
 /// **A Claim whose retention has ended deleted** (#3981), by its uid. Its finalizer then removes
@@ -1592,10 +1619,10 @@ pub fn claim_status_patch(
 }
 
 /// `patch` with the `resourceVersion` of `read`, the object as a pass read it, so the cluster
-/// refuses it with a conflict unless the object is still as it was read (#8554, #8640).
+/// refuses it with a conflict unless the object is still as it was read (#8554, #8640, #8666).
 fn over_the_object_as_read(mut patch: serde_json::Value, read: &ObjectMeta) -> serde_json::Value {
     if let Some(version) = read.resource_version.as_ref() {
-        patch["metadata"] = serde_json::json!({ "resourceVersion": version });
+        patch["metadata"]["resourceVersion"] = serde_json::json!(version);
     }
     patch
 }
@@ -1822,12 +1849,13 @@ async fn publish_pool_status(client: Client, keys: Arc<MountedKeys>, cluster: St
                     &PatchParams::default(),
                     &Patch::Merge(patch),
                 )
-                .await;
+                .await
+                .map_err(Error::from);
             match written {
                 Ok(_) => {}
                 // The Pool changed since it was read: the watch brings it as it is, and the
                 // status is worked out again from that (#8640).
-                Err(kube::Error::Api(status)) if status.code == CONFLICT => {
+                Err(error) if is_conflict(&error) => {
                     tracing::debug!(pool = %pool.name_any(), "the pool changed since it was read");
                 }
                 Err(error) => {
