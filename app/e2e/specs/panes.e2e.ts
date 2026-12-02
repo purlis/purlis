@@ -10,6 +10,7 @@ import {
   harnessesRunningCheaply,
   logLine,
   machineNow,
+  machineReferenceMs,
   runnerNow,
 } from "../processes.js";
 import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
@@ -333,16 +334,23 @@ describe("the window", function () {
     const times = await opening.done;
 
     expect(harnessesRunning()).toBe(FIFTY);
+    // The reference again, with the fifty running: the machine is read by the quicker of the two.
+    if (machine !== null) machine = { ...machine, referenceAfterMs: machineReferenceMs() };
     // Judged as a set, once all fifty run: one slow open does not stop the rest from opening.
     const judged = judgeOpens(times, swapBefore, machine);
     if (judged.state === "failed") throw new Error(judged.said ?? "the opens failed");
     // A swapping runner, or one too slow at its reference (#8516), says nothing about the app's
-    // speed: said, not red. Fifty sessions
-    // running and a usable app are still asserted below, and a hang failed above.
-    if (judged.state === "inconclusive") {
+    // speed, and a machine read against a provisional basis is evidence only (#8615): said, not
+    // red. Fifty sessions running and a usable app are still asserted below, and a hang failed
+    // above.
+    if (judged.state === "inconclusive" || judged.state === "evidence") {
+      const title =
+        judged.state === "evidence"
+          ? "fifty-opens timing evidence only"
+          : "fifty-opens timing inconclusive";
       // `::warning::` is a GitHub Actions annotation: visible on the run, not buried in a log.
-      console.warn(`::warning title=fifty-opens timing inconclusive::${judged.said}`);
-      logLine("fifty-opens.jsonl", { verdict: "inconclusive", said: judged.said });
+      console.warn(`::warning title=${title}::${judged.said}`);
+      logLine("fifty-opens.jsonl", { verdict: judged.state, said: judged.said });
     } else console.log(`open times held; ${runnerSummary(times)}; ${machineSummary(machine)}`);
     const [pane] = await panes();
     await until(pane, READY);
