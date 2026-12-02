@@ -723,7 +723,7 @@ fn every_harness_denies_a_chat_reading_or_writing_the_forge_object_caches() {
         assert!(listed("denyWrite").contains(&named), "{os:?}: {named}");
         // The file tools' own denial.
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            claude::tool_holds(&settings.deny, "Read", &format!("/{named}/**")),
             "{os:?}: {named}: {:?}",
             settings.deny
         );
@@ -8712,19 +8712,26 @@ fn both_trash_denials_hold_on_every_backend() {
         match applied.form() {
             Form::ClaudeWrapped(_) => unreachable!("wrapped only on a runner"),
             Form::ClaudeCode(settings) => {
-                let listed = |key: &str| settings.sandbox["filesystem"][key].to_string();
+                let listed = |key: &str| -> Vec<String> {
+                    settings.sandbox["filesystem"][key]
+                        .as_array()
+                        .expect("a list")
+                        .iter()
+                        .filter_map(|path| path.as_str().map(str::to_owned))
+                        .collect()
+                };
                 for place in &places {
                     let named = super::real(place).display().to_string();
                     for key in ["denyRead", "denyWrite"] {
                         assert!(
-                            listed(key).contains(&format!("\"{named}\"")),
-                            "{named} not in {key}: {}",
+                            claude::list_holds(&listed(key), &named),
+                            "{named} not in {key}: {:?}",
                             listed(key)
                         );
                     }
                     for tool in ["Read", "Edit"] {
                         assert!(
-                            settings.deny.contains(&format!("{tool}(/{named}/**)")),
+                            claude::tool_holds(&settings.deny, tool, &format!("/{named}/**")),
                             "{tool} of {named}: {:?}",
                             settings.deny
                         );

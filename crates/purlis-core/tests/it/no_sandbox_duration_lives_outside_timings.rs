@@ -102,6 +102,28 @@ const ALLOWED: &[Allowed] = &[
         why: "how long a failed sibling-name lookup is left alone: a cache lifetime",
     },
     Allowed {
+        file: "sandbox/forgedeny.rs",
+        line: "const LOOKUP_WAIT: Duration = Duration::from_secs(3);",
+        why: "the system resolver's bound, out of process: a lookup runs at real time",
+    },
+    Allowed {
+        file: "sandbox/claude_wrap.rs",
+        line: "pub(crate) const STATE_LOCK_STALE: std::time::Duration = \
+               std::time::Duration::from_secs(10);",
+        why: "Claude Code's own stale mark on its state-file lock (`proper-lockfile`'s default), \
+              out of process: another program's constant, never scaled",
+    },
+    Allowed {
+        file: "sandbox/claude_wrap.rs",
+        line: "STATE_LOCK_STALE.saturating_add(std::time::Duration::from_secs(2));",
+        why: "the wait for Claude Code's state-file lock, past its stale mark: out of process",
+    },
+    Allowed {
+        file: "sandbox/claude_wrap.rs",
+        line: "const STATE_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(20);",
+        why: "the poll while Claude Code holds its state-file lock, bounded by `STATE_LOCK_WAIT`",
+    },
+    Allowed {
         file: "sandbox/browser_reach.rs",
         line: "pub const LOOKUP_PATIENCE: Duration = Duration::from_secs(10);",
         why: "the browser's name lookups: the resolver seam (ticket 2) owns lookups",
