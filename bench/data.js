@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796167405846,
+  "lastUpdate": 1796173098210,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65268,6 +65268,48 @@ window.BENCHMARK_DATA = {
             "value": 107.086825,
             "unit": "ms",
             "extra": "median of 5 runs: 105.636, 106.115, 107.087, 107.270, 107.771 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2d72fa0bae97c766b7c38fcb2e87c584f9c2047b",
+          "message": "Repos view F1.2: the full state table, each state moved only by its mover (#8148) (#8604)\n\n* F1.2: the full state table's tests, red (R-030, R-032..R-034, R-037..R-039, R-042, R-045, R-541)\n\nEach rule of design §2.2 and each built row of §2.3 has its test, seen red against\nmain's three-state state(). Facts gains open_request and Marked gains path_gone, and\nreasons() is a stub, so the tests compile and fail on what they assert.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: state() follows the full table; reasons() keeps each cause (#8148)\n\nRules 0, 1a, 1, 1b, 2, 3, 4 and 6 of design §2.2, in that order, each moved only by\nits mover (§2.3): a marked folder is Removing { by_you }, a gone registration is Gone\nbefore any finished reading, Finished sits above Needs you and Needs you above Working,\nand a running task or a hold that is not finished is Working. Rule 5's slot waits for E1.\n\nreasons() gives the kinds of what keeps a Working, Needs-you or Unfinished folder\n(an open request over commits ahead), Gone, and SetAside with Gone where the entry's\npath is gone: it reads and writes nothing, and recovery settles it (R-629).\n\ntally keeps a removing row's bytes out of Totals.bytes, so the fixture model's\nsubtotals now carry their measured bytes (snapshot re-blessed, diff read).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: R-032's Records-level test, red: a gone set-aside path is reported and nothing is written\n\nThe Repos view's read of a workspace's open removal marks (StateRecords::view_marks, a\nstub here) answers a mark set aside before removed with its note, and the path as gone\nonce it is removed by hand; the mark file and the volume's syncs are unchanged.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: StateRecords::view_marks reads a workspace's open removal marks for the view (R-032, R-033)\n\nEach removal mark with no removed, not released or deleted, by its folder: whether it is\nthe person's own act (trigger you), and where purlis set it aside, its note and whether\nits path is gone. It only reads; recovery settles a gone set-aside path (R-629).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2: a hold on a kept finished folder is its reason; a removing row leaves unmeasured, a set-aside row's bytes are its own\n\nFrom the self-review: reasons() names the hold that makes a finished-but-kept folder\nWorking; tally neither waits on a removing row's size nor counts a set-aside entry's bytes\nas a folder's (they are set_aside_bytes). Snapshot re-blessed, diff read: the set-aside\nrows' bytes move from bytes to set_aside_bytes.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2 review: tests, red: an unmeasured folder leaves bytes unknown; an unreadable mark reads Removing; a chat's cut reads Finished(Held)\n\nFrom the review of #8604. tally's bytes is never a partial figure (D28.20); view_marks\nanswers an unreadable mark that names its folder as an open removal; R-045 gains a chat's\ncut row, pinning section 2.3's amendment. The fixture model no longer sets bytes by hand.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n* F1.2 review: bytes is never partial; an unreadable mark reads Removing\n\ntally starts bytes at Some(0.0) and makes it None once a counted folder (not removing,\nnot set aside) is not measured or failed to be (D28.20); a gone row adds nothing and is\nnot unmeasured. view_marks answers a mark that cannot be read, but names its folder, as\nthat folder's open removal (not the person's), so it reads Removing and is never Due.\nSnapshot re-blessed, diff read: the workspace's bytes are now computed from its rows\n(207.8 GB, the two subtotals) instead of set by hand.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SQMTAYHC8R1JHWS83JKXCY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T00:08:35Z",
+          "tree_id": "9a9a629716941dee4d52ee070771a060cbe13dd3",
+          "url": "https://github.com/purlis/purlis/commit/2d72fa0bae97c766b7c38fcb2e87c584f9c2047b"
+        },
+        "date": 1796173088987,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6980405000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.678, 0.686, 0.698, 0.709, 0.748 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.615910999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.480, 16.611, 16.616, 16.704, 16.710 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0115295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.341, 101.789, 102.012, 102.525, 102.596 ms"
           }
         ]
       }
