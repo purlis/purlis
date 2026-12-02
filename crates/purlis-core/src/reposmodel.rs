@@ -829,7 +829,7 @@ fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind))
         Kept::Task(_) => add(ReasonKind::TaskRunning),
         Kept::Held(_) => add(ReasonKind::Held),
         Kept::Linked(_) => add(ReasonKind::LinkedInto),
-        Kept::Locked => add(ReasonKind::Locked),
+        Kept::Locked(_) => add(ReasonKind::Locked),
         Kept::Not(not) => not_kinds(not, open_request, add),
     }
 }

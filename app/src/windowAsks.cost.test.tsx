@@ -255,6 +255,8 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   focus: {
     alerts_everywhere: 1,
     asks_waiting: 1,
+    // The shown pane's, once: `purlis pool left-behind --remove` tells the app nothing (#8581).
+    chat_lost_with_the_host: 1,
     chats_level_why: 1,
     chats_on_older_sandbox: 1,
     clones_to_vouch: 1,

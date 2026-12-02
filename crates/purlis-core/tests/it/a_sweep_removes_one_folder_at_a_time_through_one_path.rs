@@ -96,6 +96,29 @@ impl sweep::Records for Steps {
     fn unrecorded(&self) -> Option<sweep::Unrecorded> {
         None
     }
+    fn being_removed(&self, _: &sweep::Folder) -> std::io::Result<bool> {
+        Ok(false)
+    }
+    fn steps_of(&self, _: ulid::Ulid) -> std::io::Result<Option<Vec<Step>>> {
+        Ok(None)
+    }
+    fn has_removed(&self, _: &Mark) -> std::io::Result<bool> {
+        Ok(false)
+    }
+    fn settle_marker(&self, _: &Mark) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn branch_for(
+        &self,
+        _: &Mark,
+        _: sweep::BranchFate,
+        _: jiff::Timestamp,
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn restoring(&self, _: &Mark) -> std::io::Result<bool> {
+        Ok(false)
+    }
 }
 
 /// `sweep::run` over every folder of the fixture's workspace in `mode`, by the person, with no
@@ -291,14 +314,17 @@ fn removals_run_one_at_a_time_in_link_order() {
     let steps = steps.0.into_inner().unwrap();
     assert_eq!(answered.removed.len(), 3, "{said:?}\n{answered:?}");
     assert!(!into.exists() && !linking.exists() && !alone.exists());
-    // Each removal is a start and an end with nothing of another between.
-    assert_eq!(steps.len(), 6, "{steps:?}");
-    for pair in steps.chunks(2) {
-        assert_eq!(pair[0].0, StepKind::Marked, "{steps:?}");
-        assert_eq!(pair[1].0, StepKind::Removed, "{steps:?}");
-        assert_eq!(pair[0].1, pair[1].1, "{steps:?}");
+    // Each removal is a start, the line before git acts, its branch's outcome and an end,
+    // with nothing of another between.
+    assert_eq!(steps.len(), 12, "{steps:?}");
+    for four in steps.chunks(4) {
+        assert_eq!(four[0].0, StepKind::Marked, "{steps:?}");
+        assert_eq!(four[1].0, StepKind::GitRemoving, "{steps:?}");
+        assert_eq!(four[2].0, StepKind::Branch, "{steps:?}");
+        assert_eq!(four[3].0, StepKind::Removed, "{steps:?}");
+        assert!(four.iter().all(|(_, p)| *p == four[0].1), "{steps:?}");
     }
-    let order: Vec<&str> = steps.iter().step_by(2).map(|(_, p)| p.as_str()).collect();
+    let order: Vec<&str> = steps.iter().step_by(3).map(|(_, p)| p.as_str()).collect();
     let at = |piece: &str| order.iter().position(|p| *p == piece).unwrap();
     assert!(at("linking") < at("into"), "{order:?}");
     // The id each line carries is the one its steps were told.

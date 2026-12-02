@@ -364,8 +364,9 @@ pub enum Kept {
     Not(NotFinished),
     /// These folders link into it, each as `<repo> · <piece>`.
     Linked(Vec<String>),
-    /// git's registration of it is locked.
-    Locked,
+    /// git's registration of it is locked, for the reason git holds, where it holds one
+    /// (C45): written by whoever locked it, so it is said only cleaned and cut.
+    Locked(Option<String>),
 }
 
 impl Kept {
@@ -375,7 +376,10 @@ impl Kept {
             Self::Task(why) | Self::Held(why) => why.clone(),
             Self::Not(not) => not.why(),
             Self::Linked(by) => NotFinished::LinkedInto(by.clone()).why(),
-            Self::Locked => "git's record of it is locked".to_owned(),
+            Self::Locked(None) => "git's record of it is locked".to_owned(),
+            Self::Locked(Some(reason)) => {
+                format!("git's record of it is locked: \"{reason}\"")
+            }
         }
     }
 }
@@ -401,8 +405,9 @@ pub enum PruneKept {
     GoneTaskRunning(finished::Folder),
     /// Its folder is gone, and its branch is not finished.
     GoneNotFinished(finished::Folder, NotFinished),
-    /// git's registration of it is locked.
-    Locked,
+    /// git's registration of it is locked, for a reason that is not purlis's (C45), as git
+    /// holds it: raw, until [`Kept`] cleans it.
+    Locked(Option<String>),
 }
 
 impl From<PruneKept> for Kept {
@@ -431,7 +436,9 @@ impl From<PruneKept> for Kept {
                 clears(&folder),
                 not.why()
             ))),
-            PruneKept::Locked => Self::Locked,
+            PruneKept::Locked(reason) => {
+                Self::Locked(reason.as_deref().and_then(finished::held::one_line))
+            }
         }
     }
 }
@@ -512,12 +519,24 @@ pub enum SetAsideWhy {
     Unexpected,
 }
 
+/// **Whether `folder` is at its place**: one `lstat` of its path, never following a link;
+/// `None` where that cannot be told, and the caller decides nothing by it.
+pub(crate) fn folder_stands(plane: &std::path::Path, folder: &Folder) -> Option<bool> {
+    let path = crate::worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece).ok()?;
+    match path.symlink_metadata() {
+        Ok(_) => Some(true),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
 /// **Which step of the intent record** (design §3.4), as a line's `step` spells it: a
 /// [`Step`] without what it carries, as a [`Failure`] names where a removal stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepKind {
     Marked,
+    GitRemoving,
     Moved,
     Branch,
     Removed,
@@ -536,18 +555,23 @@ pub enum StepKind {
 
 /// **One line of a mark's intent record** (R-103, design §3.4), each kind with what it
 /// carries. On disk it is the line's `"step"` and its fields, beside `"v"` and `"mark"`
-/// ([`IntentLine`]). Which ticket writes each: A2.2 `marked`, `branch` and `removed`; A3b.2
-/// `moved` and `set_aside`; A4.1 `deleting` and `deleted`; phase 4's D4 the clearing's three.
+/// ([`IntentLine`]). Which ticket writes each: A2.2 `marked`, `git_removing`, `branch` and
+/// `removed`; A3b.2 `moved` and `set_aside`; A4.1 `deleting` and `deleted`; phase 4's D4 the
+/// clearing's three.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum Step {
     /// The judgment, and everything the Removed line needs (D20.3).
     Marked(Box<Marked>),
+    /// Today's guarded removal begins: git removes the folder where it stands. Written before
+    /// it acts, so a mark past it is never released while its folder may be gone; the stand-in
+    /// for steps 7 to 11 until A3b's `moved`.
+    GitRemoving { ts: String },
     /// The folder is in the trash, as the two digests found it.
     Moved(Box<Moved>),
-    /// What became of the branch.
+    /// What became of the branch (step 13).
     Branch {
-        fate: BranchFate,
+        fate: BranchOutcome,
         why: Option<String>,
     },
     /// The Removed line is written and the claim ended.
@@ -591,6 +615,7 @@ impl Step {
     pub fn kind(&self) -> StepKind {
         match self {
             Self::Marked(_) => StepKind::Marked,
+            Self::GitRemoving { .. } => StepKind::GitRemoving,
             Self::Moved(_) => StepKind::Moved,
             Self::Branch { .. } => StepKind::Branch,
             Self::Removed { .. } => StepKind::Removed,
@@ -858,6 +883,52 @@ pub enum BranchFate {
     Gone,
 }
 
+/// **What step 13 did with a removed folder's branch** (R-583, design §3.4), as the intent
+/// record's `branch` line writes it: [`BranchFate`]'s three, and `pending`, a delete git's ref
+/// lock held off past its retries, owed to the next run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchOutcome {
+    Kept,
+    Deleted,
+    Gone,
+    Pending,
+}
+
+impl BranchOutcome {
+    /// What the Removed line says of it: a `pending` branch is there yet, so `kept`, until a
+    /// `branch_for` line corrects it (design §3.6).
+    pub fn fate(self) -> BranchFate {
+        match self {
+            Self::Kept | Self::Pending => BranchFate::Kept,
+            Self::Deleted => BranchFate::Deleted,
+            Self::Gone => BranchFate::Gone,
+        }
+    }
+}
+
+/// **The reason purlis locks git's registration of a folder it removes** (design §3.4 step 7):
+/// `purlis is removing this folder (<mark>)`.
+pub fn lock_reason(mark: ulid::Ulid) -> String {
+    format!("{LOCK_REASON_SAYS} ({mark})")
+}
+
+/// What every lock reason of purlis's begins with ([`lock_reason`]).
+const LOCK_REASON_SAYS: &str = "purlis is removing this folder";
+
+/// **Whether git's lock `reason` on a registration is purlis's own** ([`lock_reason`]), and of
+/// which mark: `None` for a reason anyone else wrote, which keeps the folder (C45).
+pub fn purlis_locked(reason: &str) -> Option<ulid::Ulid> {
+    reason
+        .trim()
+        .strip_prefix(LOCK_REASON_SAYS)?
+        .trim()
+        .strip_prefix('(')?
+        .strip_suffix(')')?
+        .parse()
+        .ok()
+}
+
 /// Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -987,6 +1058,25 @@ pub trait Records: Sync {
     /// today's path, with no mark, no Removed line, and every branch kept, and `Mode::Auto`
     /// only proposes. `None` for every store that records.
     fn unrecorded(&self) -> Option<Unrecorded>;
+    /// **Whether `folder`'s open marker is there** (design §3.4 step 3): another removal has
+    /// it. One `stat`; `Err` where it cannot be told, and the caller keeps the folder.
+    fn being_removed(&self, folder: &Folder) -> io::Result<bool>;
+    /// **Mark `id`'s steps as written**, in order (each finishing step reads what is there
+    /// first, design §3.4); `None` where it has none. `Err` where they cannot be read, a whole
+    /// line that does not parse among them (R-102).
+    fn steps_of(&self, id: ulid::Ulid) -> io::Result<Option<Vec<Step>>>;
+    /// **Whether Removed holds mark `mark`'s line** (step 14 reads it first, R-117).
+    fn has_removed(&self, mark: &Mark) -> io::Result<bool>;
+    /// **Makes or removes `mark`'s open marker as its steps now say** (step 15, R-106): the
+    /// one write a roll-forward repeats where the step before it was written and it was not.
+    fn settle_marker(&self, mark: &Mark) -> io::Result<()>;
+    /// **A removal's branch, corrected in Removed** (`branch_for`, design §3.6): a `pending`
+    /// delete that ended later.
+    fn branch_for(&self, mark: &Mark, fate: BranchFate, now: jiff::Timestamp) -> io::Result<()>;
+    /// **Whether a Restore of `mark` has begun** (R-583, design §3.7): its restore record holds
+    /// `restoring` or `restored`, which ends a `pending` delete as `kept`. `Err` where it cannot
+    /// be read, and the branch is not deleted.
+    fn restoring(&self, mark: &Mark) -> io::Result<bool>;
 }
 
 /// A mark whose intent record cannot be read (R-102), with the folder it names where its first
@@ -1066,6 +1156,30 @@ impl Records for NotRecorded {
 
     fn unrecorded(&self) -> Option<Unrecorded> {
         Some(self.0)
+    }
+
+    fn being_removed(&self, _: &Folder) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn steps_of(&self, _: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        Ok(None)
+    }
+
+    fn has_removed(&self, _: &Mark) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn settle_marker(&self, _: &Mark) -> io::Result<()> {
+        Err(Self::refused())
+    }
+
+    fn branch_for(&self, _: &Mark, _: BranchFate, _: jiff::Timestamp) -> io::Result<()> {
+        Err(Self::refused())
+    }
+
+    fn restoring(&self, _: &Mark) -> io::Result<bool> {
+        Ok(false)
     }
 }
 
@@ -1171,6 +1285,14 @@ pub fn run_heard(
     heard: &mut dyn FnMut(Heard),
 ) -> Swept {
     reading::run_through(plane, asked, now, say, heard, &reading::Checked)
+}
+
+/// **Who is open, as the sweep asks it** (R-070, R-532): `asked.open`, the open-chat seam,
+/// counted as a host call, since the session host's answer (H1.1) may be behind it. The sweep
+/// asks it through here only, and never under a workspace's claims lock.
+pub(crate) fn who_is_open(asked: &Asked<'_>) -> OpenChats {
+    crate::forklock::counting::note_a_host_call();
+    (asked.open)()
 }
 
 /// **Whether the Repos view is mounted where the person can open it** (R-625, D24.4): false
@@ -1336,6 +1458,40 @@ impl Records for Counting {
 
     fn unrecorded(&self) -> Option<Unrecorded> {
         None
+    }
+
+    fn being_removed(&self, _: &Folder) -> io::Result<bool> {
+        self.answer(false)
+    }
+
+    fn steps_of(&self, _: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        self.answer(None)
+    }
+
+    fn has_removed(&self, _: &Mark) -> io::Result<bool> {
+        self.answer(false)
+    }
+
+    fn settle_marker(&self, _: &Mark) -> io::Result<()> {
+        self.answer(())
+    }
+
+    fn branch_for(&self, _: &Mark, _: BranchFate, _: jiff::Timestamp) -> io::Result<()> {
+        self.answer(())
+    }
+
+    fn restoring(&self, _: &Mark) -> io::Result<bool> {
+        self.answer(false)
+    }
+}
+
+impl Counting {
+    /// `answer`, or the error the fake fails every call with.
+    fn answer<T>(&self, answer: T) -> io::Result<T> {
+        match self.fails {
+            Some(kind) => Err(io::Error::new(kind, "the counting fake fails every call")),
+            None => Ok(answer),
+        }
     }
 }
 

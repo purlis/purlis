@@ -837,6 +837,14 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **The container that runner was left behind in**, beside [`Self::lost_left_behind`]
+    /// (#8581): a name `purlis pool left-behind --remove` freed can be a new runner's, whose home
+    /// has the same name, so the home is judged by this container. None where none is known.
+    fn lost_left_behind_container(&self, id: u32) -> Option<String> {
+        let _ = id;
+        None
+    }
+
     /// **Chat `id` started on another host of its project** (#8473): it runs there, so it is lost
     /// with this host's end no more, and nothing this host hears of a runner going is its. Nothing,
     /// where chats run in the window's own process.
@@ -1042,6 +1050,15 @@ pub trait SessionHost: Send + Sync {
     /// where its host keeps no such record, which the window takes as sandboxed. Read before
     /// it is reattached.
     fn ran_in(&self, number: u32) -> Option<purlis_session_protocol::session::RunSandbox> {
+        let _ = number;
+        None
+    }
+
+    /// **The policy chat `number`, left running, started under, as its host kept it** (1.105,
+    /// #7729, R11): `PURLIS_POLICY` as its launch spelled it. What its re-attached forge route is
+    /// held to and its Notice says. `None` where its host keeps none (a host before 1.105, or a
+    /// start it composed): no recorded start. Read before it is reattached.
+    fn start_policy_left(&self, number: u32) -> Option<String> {
         let _ = number;
         None
     }
@@ -1295,6 +1312,9 @@ pub(crate) mod pretend {
         /// The sessions whose program ended with their runner left behind on another engine,
         /// with its home volume ([`Pretend::program_ends_left_behind`]).
         lost_left_behind: Mutex<Vec<(u32, String)>>,
+        /// The container each of those runners was left behind in, where it was told
+        /// ([`Pretend::program_ends_left_behind_in`], #8581).
+        lost_left_behind_container: Mutex<Vec<(u32, String)>>,
         /// The sessions reconnecting while the link to their runner is down
         /// ([`Pretend::link_down`], #2496).
         reconnecting: Mutex<Vec<u32>>,
@@ -1313,6 +1333,8 @@ pub(crate) mod pretend {
         pools_held_left: Mutex<Vec<(u32, Vec<std::path::PathBuf>)>>,
         /// How each chat left running is sandboxed, as its host recorded it (#2636).
         ran_in: Mutex<Vec<(u32, Option<purlis_session_protocol::session::RunSandbox>)>>,
+        /// The policy each chat left running started under, as its host kept it (#7729).
+        start_policies_left: Mutex<Vec<(u32, String)>>,
         /// The run each chat left running is in, where a test said ([`Pretend::left_in_run`]).
         runs_left: Mutex<Vec<(u32, String)>>,
         /// What each session shows, where a test said ([`Pretend::shows`]): what a view of it
@@ -1570,6 +1592,11 @@ pub(crate) mod pretend {
             lock(&self.seen.pools_held_left).push((number, held));
         }
 
+        /// Chat `number`, left running, started under `policy`, as its host kept it (#7729).
+        pub fn left_started_under(&self, number: u32, policy: &str) {
+            lock(&self.seen.start_policies_left).push((number, policy.to_owned()));
+        }
+
         /// [`Self::leaves_running`], its run sandboxed as `ran` says, as the host recorded it:
         /// `None` for a host that keeps no such record (#2636).
         pub fn leaves_running_in(
@@ -1815,6 +1842,13 @@ pub(crate) mod pretend {
         pub fn program_ends_left_behind(&self, id: u32, home: &str) {
             lock(&self.seen.lost_left_behind).push((id, home.to_owned()));
             self.program_ends_with_its_host(id);
+        }
+
+        /// As [`Self::program_ends_left_behind`], its runner left behind in container
+        /// `container` (#8581).
+        pub fn program_ends_left_behind_in(&self, id: u32, home: &str, container: &str) {
+            lock(&self.seen.lost_left_behind_container).push((id, container.to_owned()));
+            self.program_ends_left_behind(id, home);
         }
 
         /// Session `id`'s program ends with its pool forgotten on this machine (#7187).
@@ -2217,6 +2251,12 @@ pub(crate) mod pretend {
                 .find(|(one, _)| *one == id)
                 .map(|(_, home)| home.clone())
         }
+        fn lost_left_behind_container(&self, id: u32) -> Option<String> {
+            lock(&self.seen.lost_left_behind_container)
+                .iter()
+                .find(|(one, _)| *one == id)
+                .map(|(_, container)| container.clone())
+        }
         fn reconnecting(&self) -> Vec<u32> {
             lock(&self.seen.reconnecting).clone()
         }
@@ -2282,6 +2322,12 @@ pub(crate) mod pretend {
                 .iter()
                 .find(|(one, _)| *one == number)
                 .map(|(_, held)| held.clone())
+        }
+        fn start_policy_left(&self, number: u32) -> Option<String> {
+            lock(&self.seen.start_policies_left)
+                .iter()
+                .find(|(one, _)| *one == number)
+                .map(|(_, policy)| policy.clone())
         }
         fn ran_in(&self, number: u32) -> Option<purlis_session_protocol::session::RunSandbox> {
             lock(&self.seen.ran_in)

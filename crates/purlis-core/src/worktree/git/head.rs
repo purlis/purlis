@@ -121,9 +121,60 @@ fn open_as(dir: &Path, sudo: bool) -> Option<Head> {
     })
 }
 
+/// **A clone's repository, opened in this process to read its refs** (#8631): the git
+/// directory a call [`super::run`] makes in `clone` uses, where it is one this process reads as
+/// git does; none anywhere else, and the caller asks git.
+///
+/// Unlike [`open`], it is read **under an isolation too** ([`super::isolated`]), as the sweep
+/// runs: there git is held to the directory a pin names, so this opens that very directory,
+/// and nothing where the pins no longer hold ([`super::Isolated::holds`]) or `clone` is below a
+/// pinned tree rather than its top. Unpinned, it is the clone's own `.git` folder, as
+/// [`crate::worktree::link`] reads it. Neither is found by discovery, so a ceiling changes
+/// nothing. As for [`open`], every path git weighs for ownership is this user's own and no
+/// `SUDO_UID` is set, the configuration is read strictly and sets only [`KNOWN_EXTENSIONS`],
+/// and a git directory that is a linked worktree's (`commondir`) or keeps its refs in a
+/// reftable is git's to read.
+pub(crate) fn clone_refs(clone: &Path) -> Option<gix::Repository> {
+    if std::env::var_os("SUDO_UID").is_some() {
+        return None;
+    }
+    let top = std::fs::canonicalize(clone).ok()?;
+    let own = || match link::of(&top, Check::Whole).ok()? {
+        Link::Clone { top: found } if std::fs::canonicalize(&found).ok()? == top => {
+            Some(top.join(".git"))
+        }
+        _ => None,
+    };
+    let git_dir = match super::isolation() {
+        Some(held) => match held.pin_in(&top) {
+            Some((tree, pinned)) if tree == top && held.holds() => pinned.to_path_buf(),
+            Some(_) => return None,
+            None => own()?,
+        },
+        None => own()?,
+    };
+    let git_dir = std::fs::canonicalize(git_dir).ok()?;
+    for path in [&top, &git_dir] {
+        if gix::sec::Trust::from_path_ownership(path).ok()? != gix::sec::Trust::Full {
+            return None;
+        }
+    }
+    if git_dir.join("commondir").exists() || git_dir.join("reftable").exists() {
+        return None;
+    }
+    let repo = gix::open_opts(
+        &git_dir,
+        gix::open::Options::isolated()
+            .strict_config(true)
+            .config_overrides(["core.useReplaceRefs=false"]),
+    )
+    .ok()?;
+    only_known_extensions(&repo).then_some(repo)
+}
+
 /// Whether `repo`'s configuration sets no `extensions.*` key but [`KNOWN_EXTENSIONS`], each
 /// with its value.
-fn only_known_extensions(repo: &gix::Repository) -> bool {
+pub(crate) fn only_known_extensions(repo: &gix::Repository) -> bool {
     let config = repo.config_snapshot();
     let Some(sections) = config.plumbing().sections_by_name("extensions") else {
         return true;

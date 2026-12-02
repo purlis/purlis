@@ -88,9 +88,24 @@ pub enum WorktreeCommand {
         /// copy, since CI redraws those. Every other conflict still stops.
         #[arg(long, requires = "merge")]
         take_base_baselines: bool,
-        /// Stage the files the stopped rebase or merge named, once resolved, and go on.
+        /// Go on with the stopped rebase or merge: the files it named, once resolved, and every
+        /// other tracked change in the folder are committed. Files git does not track are left
+        /// out, and named.
         #[arg(long = "continue", conflicts_with = "abort")]
         go_on: bool,
+        /// With `--continue` on a stopped merge: the merge commit's message. One that starts
+        /// with `-` is the message too, as `commit -m`'s is.
+        #[arg(
+            short = 'm',
+            long,
+            requires = "go_on",
+            conflicts_with = "message_file",
+            allow_hyphen_values = true
+        )]
+        message: Option<String>,
+        /// With `--continue` on a stopped merge: read the merge commit's message from this file.
+        #[arg(short = 'F', long = "file", value_name = "FILE", requires = "go_on")]
+        message_file: Option<std::path::PathBuf>,
         /// Put the branch back where it was before the rebase or merge.
         #[arg(long)]
         abort: bool,
@@ -268,12 +283,24 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
             merge,
             take_base_baselines,
             go_on,
+            message,
+            message_file,
             abort,
             fetch_only,
         } => {
+            let message = match merge_message(message, message_file.as_deref()) {
+                Ok(message) => message,
+                Err(why) => {
+                    say(purlis_core::repocmd::Say::Fail(why.into()));
+                    return Ok(1);
+                }
+            };
             let step = match (go_on, abort, merge) {
                 _ if fetch_only => purlis_core::hookwire::UpdateStep::FetchOnly,
-                (true, _, _) => purlis_core::hookwire::UpdateStep::Continue,
+                (true, _, _) => match message {
+                    Some(message) => purlis_core::hookwire::UpdateStep::ContinueWith { message },
+                    None => purlis_core::hookwire::UpdateStep::Continue,
+                },
                 (_, true, _) => purlis_core::hookwire::UpdateStep::Abort,
                 (_, _, true) => purlis_core::hookwire::UpdateStep::Merge {
                     base,
@@ -425,6 +452,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     },
                     delete_branch,
                     false,
+                    &who,
                     now,
                 ) {
                     Ok(marking) => marking,
@@ -448,7 +476,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     crate::brokered::no_piece_removal_in_a_sandbox(&repo, &piece).into(),
                 ));
                 if let Some(marking) = marking {
-                    let _ = marking.ended(false, now);
+                    let _ = marking.ended(&root, false, now);
                 }
                 return Ok(1);
             }
@@ -477,22 +505,38 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                         say(purlis_core::repocmd::Say::Fail(why.into()));
                         return 1;
                     }
-                    piececmd::remove(
-                        &root,
-                        &ws,
-                        &repo,
-                        &piece,
-                        force,
-                        delete_branch,
-                        purlis_core::finished::Forge::asking(
-                            &purlis_core::finished::merged::of_the_plane(
-                                &root,
-                                &ws,
-                                &purlis_core::forge::Caller::command(),
+                    // A branch it deletes is kept under its mark's hidden ref (R-060).
+                    let mut remove = || {
+                        piececmd::remove(
+                            &root,
+                            &ws,
+                            &repo,
+                            &piece,
+                            force,
+                            delete_branch,
+                            purlis_core::finished::Forge::asking(
+                                &purlis_core::finished::merged::of_the_plane(
+                                    &root,
+                                    &ws,
+                                    &purlis_core::forge::Caller::command(),
+                                ),
                             ),
-                        ),
-                        &mut say,
-                    )
+                            &mut say,
+                        )
+                    };
+                    match &marking {
+                        Some(marking) => marking.removing(now, remove).unwrap_or_else(|why| {
+                            say(purlis_core::repocmd::Say::Fail(
+                                format!(
+                                    "this removal could not be recorded, so nothing was \
+                                     removed: {why}"
+                                )
+                                .into(),
+                            ));
+                            1
+                        }),
+                        None => remove(),
+                    }
                 }) {
                     Ok(code) => code,
                     Err(why) => {
@@ -501,7 +545,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     }
                 };
             if let Some(marking) = marking
-                && let Err(why) = marking.ended(code == 0, now)
+                && let Err(why) = marking.ended(&root, code == 0, now)
             {
                 say(purlis_core::repocmd::Say::Warn(
                     format!("the end of this removal was not recorded: {why}").into(),
@@ -683,6 +727,28 @@ fn root_takes(step: &purlis_core::hookwire::UpdateStep) -> bool {
         step,
         purlis_core::hookwire::UpdateStep::Start { base: None }
     )
+}
+
+/// The merge message `--continue` was given (#8364): `-m`'s, or `-F`'s file read, as git
+/// commit takes them. `None` where neither was given; refused where it is blank.
+fn merge_message(
+    message: Option<String>,
+    file: Option<&std::path::Path>,
+) -> Result<Option<String>, String> {
+    let message = match (message, file) {
+        (Some(message), _) => message,
+        (None, Some(file)) => std::fs::read_to_string(file).map_err(|why| {
+            format!(
+                "the merge message could not be read from {}: {why}. Nothing was committed",
+                file.display()
+            )
+        })?,
+        (None, None) => return Ok(None),
+    };
+    if message.trim().is_empty() {
+        return Err("the merge message is empty. Nothing was committed".to_owned());
+    }
+    Ok(Some(message))
 }
 
 /// `purlis worktree update`: in a chat the app started, handed to the app; elsewhere, run here.

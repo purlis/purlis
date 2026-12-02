@@ -40,7 +40,6 @@ pub fn squash_merged_past(f: &Fixture, branch: &str, changed: &str, extra: &str)
 /// A folder cut for the task `task` as a dispatch cuts one, its record stored, ended or still
 /// running.
 pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
-    use dispatchrecord::{Asker, ChatRef, Mode, Opening, Place, Worker, Worktree};
     let id = dispatchrecord::mint();
     let repo = Repo {
         workspace: f.ws.clone(),
@@ -49,6 +48,22 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
         from_default: false,
     };
     let cut = dispatchplace::cut(&f.plane, &repo, task, &id, &Isolated::default()).expect("cut");
+    task_record(f, id, &cut.repo, &cut.piece, &cut.branch, task, ended);
+    cut
+}
+
+/// The record `id` of the task `task`, running unless `ended`, whose place is `f`'s folder
+/// `piece` of `repo` on `branch`.
+pub fn task_record(
+    f: &Fixture,
+    id: String,
+    repo: &str,
+    piece: &str,
+    branch: &str,
+    task: &str,
+    ended: bool,
+) {
+    use dispatchrecord::{Asker, ChatRef, Mode, Opening, Place, Worker, Worktree};
     let chat = |number: u32, name: &str| ChatRef {
         chat: number,
         id: None,
@@ -63,7 +78,7 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
             mode: Mode::Task,
             asker: Asker {
                 chat: chat(1, "steward 1"),
-                workspace: Some(cut.workspace.clone()),
+                workspace: Some(f.ws.clone()),
                 by_person: false,
                 session_record: None,
             },
@@ -76,12 +91,12 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
             },
             task: Some(task.to_owned()),
             place: Place {
-                workspace: Some(cut.workspace.clone()),
+                workspace: Some(f.ws.clone()),
                 folder: None,
                 worktree: Some(Worktree {
-                    repo: cut.repo.clone(),
-                    piece: cut.piece.clone(),
-                    branch: Some(cut.branch.clone()),
+                    repo: repo.to_owned(),
+                    piece: piece.to_owned(),
+                    branch: Some(branch.to_owned()),
                     removed: None,
                     kept: Vec::new(),
                 }),
@@ -95,7 +110,6 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
     if ended {
         dispatchrecord::close(&f.plane, &id, dispatchrecord::Ending::default(), now).unwrap();
     }
-    cut
 }
 
 /// `rule` added to what the clone's git ignores, in every folder of it.

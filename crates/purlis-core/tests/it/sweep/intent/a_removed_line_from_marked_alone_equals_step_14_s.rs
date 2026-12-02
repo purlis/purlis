@@ -30,7 +30,12 @@ fn a_removed_line_from_marked_alone_equals_step_14_s() {
     let steps = records.steps();
     assert_eq!(
         steps.iter().map(|(_, s)| s.kind()).collect::<Vec<_>>(),
-        [StepKind::Marked, StepKind::Removed]
+        [
+            StepKind::Marked,
+            StepKind::GitRemoving,
+            StepKind::Branch,
+            StepKind::Removed
+        ]
     );
     let (mark, Step::Marked(marked)) = &steps[0] else {
         panic!("{steps:?}")
