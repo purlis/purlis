@@ -6,8 +6,9 @@
 //! takes the removal's steps with `KeepAll`. Its mark is taken under the claims lock, judged
 //! again in place, and ended `removed` with one Removed line; its branch stays. A chat that
 //! holds the folder by its claim, or stands in it, keeps it. That includes a chat that comes
-//! after the first read: the check under the lock, and again in place, sees it. Every Remove
-//! here runs through the project's real records, as the window's does.
+//! after the first read, by its claim or by where it stands, and one that claims the folder
+//! while that read is made: the check under the lock, and again in place, sees it. Every
+//! Remove here runs through the project's real records, as the window's does.
 
 use std::path::Path;
 
@@ -151,20 +152,38 @@ fn the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch() {
     assert_eq!(lines[0].branch, BranchFate::Kept);
 }
 
-/// Who is open: nobody at the first read, then, from the read under the claims lock on, a chat
-/// standing in `at` (by its working directory, with no claim) or holding `at` by its claim.
-fn arriving_after_the_first_read(
-    at: &Path,
-    claimed: bool,
-) -> impl Fn() -> OpenChats + Sync + use<> {
+/// How a chat comes to hold `done` while the explorer's Remove of it runs.
+#[derive(Clone, Copy, Debug)]
+enum Arrives {
+    /// It stands in the folder, with no claim, from the read under the claims lock on.
+    Stands,
+    /// Its claim was there before the Remove; the chat is open from the read under the lock on.
+    Opens,
+    /// It claims the folder while the Remove makes its first read, before the Remove takes the
+    /// claims lock, and is open from then on.
+    Claims,
+}
+
+/// Who is open: nobody at the first read, then chat 7 as `how` says, in the folder at `at` of
+/// `f`'s workspace.
+fn arriving(f: &Fixture, at: &Path, how: Arrives) -> impl Fn() -> OpenChats + Sync + use<> {
     let reads = std::sync::atomic::AtomicUsize::new(0);
+    let (plane, ws, repo) = (f.plane.clone(), f.ws.clone(), f.repo.clone());
     let at = at.to_path_buf();
     move || {
-        if reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+        let first = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        if first && matches!(how, Arrives::Claims) {
+            claim(&plane, &ws, &repo);
+        }
+        if first {
             return OpenChats::nobody();
         }
-        if claimed {
-            OpenChats {
+        match how {
+            Arrives::Stands => OpenChats {
+                stand_at: vec![at.clone()],
+                ..OpenChats::nobody()
+            },
+            Arrives::Opens | Arrives::Claims => OpenChats {
                 live: Some(vec![purlis_core::piececlaim::Live {
                     id: "01CHAT".to_owned(),
                     chat: Some(7),
@@ -172,61 +191,60 @@ fn arriving_after_the_first_read(
                     title: None,
                 }]),
                 ..OpenChats::nobody()
-            }
-        } else {
-            OpenChats {
-                stand_at: vec![at.clone()],
-                ..OpenChats::nobody()
-            }
+            },
         }
     }
 }
 
+/// Chat 7's claim on `done`, in the workspace's claims log.
+fn claim(plane: &Path, ws: &str, repo: &str) {
+    purlis_core::piececlaim::take(
+        plane,
+        &purlis_core::worktree::Located {
+            workspace: ws.to_owned(),
+            repo: repo.to_owned(),
+            piece: "done".to_owned(),
+        },
+        &purlis_core::pieces::Who {
+            chat: Some("01CHAT".to_owned()),
+            ..purlis_core::pieces::Who::here(None, None, None)
+        },
+        None,
+        purlis_core::piececlaim::Act::Update,
+        at(),
+    )
+    .expect("chat 7 claims it");
+}
+
 #[test]
-fn the_explorer_s_remove_checks_who_holds_the_folder_under_the_claims_lock() {
+fn the_explorer_s_remove_sees_a_chat_that_comes_to_hold_the_folder_before_it_takes_the_claims_lock()
+{
     purlis_core::unsteered!();
     let mut wrong = Vec::new();
-    for claimed in [false, true] {
+    for how in [Arrives::Stands, Arrives::Opens, Arrives::Claims] {
         let f = support::plane_with_clone("api");
         let done = cut(&f, "done");
-        if claimed {
-            // Chat 7's claim on the folder, in the workspace's claims log.
-            purlis_core::piececlaim::take(
-                &f.plane,
-                &purlis_core::worktree::Located {
-                    workspace: f.ws.clone(),
-                    repo: f.repo.clone(),
-                    piece: "done".to_owned(),
-                },
-                &purlis_core::pieces::Who {
-                    chat: Some("01CHAT".to_owned()),
-                    ..purlis_core::pieces::Who::here(None, None, None)
-                },
-                None,
-                purlis_core::piececlaim::Act::Update,
-                at(),
-            )
-            .expect("chat 7 claims it");
+        if matches!(how, Arrives::Opens) {
+            claim(&f.plane, &f.ws, &f.repo);
         }
-        let open = arriving_after_the_first_read(&done, claimed);
+        let open = arriving(&f, &done, how);
 
         let removed = removed_from_the_explorer(&f, "done", &open);
 
-        let case = if claimed { "a claim" } else { "a stander" };
         match &removed {
             Err(why) if why.contains("Nothing was removed") => {}
-            other => wrong.push(format!("{case}: {other:?}")),
+            other => wrong.push(format!("{how:?}: {other:?}")),
         }
         if !done.is_dir() {
-            wrong.push(format!("{case}: its folder went"));
+            wrong.push(format!("{how:?}: its folder went"));
         }
         if !removed_lines(&f).is_empty() {
-            wrong.push(format!("{case}: a Removed line was written"));
+            wrong.push(format!("{how:?}: a Removed line was written"));
         }
         // No mark went past the check: none, or one released in place.
         for steps in marks_of(&f, "done") {
             if kinds(&steps) != [StepKind::Marked, StepKind::Released] {
-                wrong.push(format!("{case}: {:?}", kinds(&steps)));
+                wrong.push(format!("{how:?}: {:?}", kinds(&steps)));
             }
         }
     }
