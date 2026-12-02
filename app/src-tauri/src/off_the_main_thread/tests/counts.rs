@@ -107,6 +107,7 @@ fn app_holding(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
     held.prerequisites().current(held.root());
     let app = mock_builder()
         .manage(planes)
+        .manage(crate::mergewatch::tests::for_a_test())
         .build(tauri_context!(test = true))
         .expect("the app builds");
     (app, plane)
@@ -245,6 +246,13 @@ const MEASURED: &[(&str, Ask)] = &[
     // are [`the_repos_reads_start_no_process`]'s.
     ("repos_model", |app, plane| {
         counted(crate::reposmodel::repos_model(app.state(), plane.clone()))
+    }),
+    // The window's focus, told to the merge watches (C2): it reads nothing of the project.
+    ("merge_watch_focus", |app, _| {
+        counted(crate::mergewatch::merge_watch_focus(
+            app.state(),
+            crate::mergewatch::MergeFocus::Workspace,
+        ))
     }),
 ];
 
