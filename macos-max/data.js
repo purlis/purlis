@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796244713297,
+  "lastUpdate": 1796248620920,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6092,6 +6092,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 37, 38, 41, 43, 42, 39, 44, 42, 42 ms; worst 58 ms; commit d2e18587719ae8831d3c46c02790db1f201e1596, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "01bcc2c74079dbb2ec0a9e7af91931f244fddd20",
+          "message": "Runners: a moved-off pool's links held for a browser or a draining runner are let go of (#8630) (#8655)\n\n* Tests for #8630: a moved-off pool's links held for a browser or a draining runner\n\nEach fails on main: the link a browser was taken back over is kept after\nit ends, a moved-off pool's browser is listed twice beside a fetch's host,\nand a draining runner's host a fetch asked during the put back keeps its\nlink. SessionHost::a_browser_ended is a no-op so far.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n* Runners: a moved-off pool's links held for a browser or a draining runner are let go of (#8630)\n\n(a) The routing keeps each browser the put back took back by its program,\nand the host of the link it goes on over. The window's word of a\nbrowser's end (chatbrowsers::engine_ended) tells it too\n(SessionHost::a_browser_ended): once no browser goes on over a link, its\nhost is let go of under D-8533-2's guard. A browser heard to end during\nthe put back holds no link.\n(b) The restart notes each moved-off pool's runners it read as it asked;\nbrowsers_left reads none of them again through a fetch's host.\n(c) A fetch hands every host it made to the put back under way, one asked\nof a draining runner too, and browsers_left leaves such a host to it.\n\nADR 0068 amended (D-8630-1/2/3), changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n* Review of #8630: a fetch's host over a browser's link, reads marked only when they found browsers\n\n- A host a fetch made after the put back, over a link a browser goes on\n  over, is kept with that browser's hosts and let go of as it ends (test:\n  a_fetchs_host_over_a_link_a_browser_was_taken_back_over_goes_as_that_browser_ends).\n- A runner the restart asked is marked read only where its read found\n  browsers, so a failed read hides none.\n- browsers_left leaves every draining host of a pool no workspace runs on\n  to the routing, whether the restart asked that pool or not.\n- BrowserOver::goes_over, clearer names, the full lock order in the doc\n  and the ADR amendment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n* Review of #8655: a browser's end reaches the routing as the window hears it, one dedupe key\n\nA test ends a taken-back browser through chatbrowsers::engine_ended on a\nheld project's chats; it fails with that call taken out. The tests mark the\ncheck that fails without the fix. Held hosts are kept without doubles by\none key. D-8630-1 names #8680 for a browser left running for want of a driver.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V61D9J91TWFA983YK8TWSQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T20:11:58Z",
+          "tree_id": "bcde359a57acd268298ba829450b89f9ebea3b96",
+          "url": "https://github.com/purlis/purlis/commit/01bcc2c74079dbb2ec0a9e7af91931f244fddd20"
+        },
+        "date": 1796248610969,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 43, 43, 39, 43, 41, 41, 39, 39 ms; worst 47 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 44, 58, 42, 43, 45, 42, 42, 44 ms; worst 58 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 51, 46, 51, 51, 52, 51, 51, 51, 52 ms; worst 55 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 46, 49, 50, 46, 49, 51, 51, 46, 51 ms; worst 51 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 40, 42, 39, 40, 40, 41, 36 ms; worst 46 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 41, 39, 38, 38, 39, 38, 40, 39 ms; worst 41 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 44, 40, 44, 42, 44, 42, 44 ms; worst 46 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 33, 37, 43, 38, 43, 39, 44, 40, 43 ms; worst 57 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
