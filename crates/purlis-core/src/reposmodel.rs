@@ -83,10 +83,10 @@ pub enum Pressure {
 impl Pressure {
     /// **The threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): `max(50 GB, 10%
     /// of it)`, in decimal bytes, both numbers [`Limits::pressure_free`] and
-    /// [`Limits::pressure_share`].
+    /// [`Limits::pressure_part`].
     ///
     /// [`Limits::pressure_free`]: crate::sweep::Limits::pressure_free
-    /// [`Limits::pressure_share`]: crate::sweep::Limits::pressure_share
+    /// [`Limits::pressure_part`]: crate::sweep::Limits::pressure_part
     pub fn threshold(size: u64, limits: &crate::sweep::Limits) -> u64 {
         limits.pressure_threshold(size)
     }

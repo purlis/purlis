@@ -1346,8 +1346,10 @@ impl Records for Counting {
 pub struct Limits {
     /// Free space under which pressure turns on, in bytes (`Pressure::next`, design §5.4).
     pub pressure_free: u64,
-    /// The share of the disk, in percent, under which pressure turns on (`Pressure::next`).
-    pub pressure_share: u8,
+    /// The part of the disk under which pressure turns on, as the whole divided by this: 10 is a
+    /// tenth, the design's 10% (`Pressure::next`, design §5.4). Kept as a divisor, so no unit of
+    /// its own is written outside this struct.
+    pub pressure_part: u64,
     /// The floor, in bytes: pressure's lowest step, and the admission wait (design §5.4, §5.5).
     pub floor: u64,
     /// **The 5 GB step**, in bytes: one number with five uses, which move together (H-12):
@@ -1409,12 +1411,10 @@ pub struct Limits {
 
 impl Limits {
     /// **The pressure threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): the
-    /// larger of [`Limits::pressure_free`] and [`Limits::pressure_share`] percent of it.
+    /// larger of [`Limits::pressure_free`] and the [`Limits::pressure_part`] of it.
     pub fn pressure_threshold(&self, size: u64) -> u64 {
-        const PERCENT: u128 = 100;
-        let share = u128::from(size) * u128::from(self.pressure_share) / PERCENT;
         self.pressure_free
-            .max(u64::try_from(share).unwrap_or(u64::MAX))
+            .max(size.checked_div(self.pressure_part).unwrap_or(size))
     }
 }
 
@@ -1426,7 +1426,7 @@ impl Default for Limits {
         const DAY: Duration = Duration::from_secs(24 * 60 * 60);
         Self {
             pressure_free: 50 * GB,
-            pressure_share: 10,
+            pressure_part: 10,
             floor: 15 * GB,
             hysteresis: 5 * GB,
             dormant_after: DAY.saturating_mul(7),
