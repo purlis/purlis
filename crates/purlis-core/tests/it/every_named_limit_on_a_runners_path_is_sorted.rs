@@ -115,6 +115,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "MOST_EARLY_VIEW_ENDS",
+        Internal,
+        "purlis's own tuning: a backstop, as MOST_UNCLAIMED_ENDS is (#8535); a relay passes on \
+         only the ends of views this window attached, so it guards no boundary",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "MIB",
         Internal,
         "purlis's own tuning",

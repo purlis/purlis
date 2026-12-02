@@ -1495,10 +1495,8 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     use crate::hostedsessions::NotSent;
     let have = vec!["953ec40d20f02dbd1883899814e3e72e185f24b7".to_owned()];
     let refused = |why: &str| NotSent {
-        why: why.to_owned(),
         refused: true,
-        cause: None,
-        cancelled: false,
+        ..NotSent::from(why.to_owned())
     };
 
     let mut tries = Vec::new();

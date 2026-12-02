@@ -1513,6 +1513,294 @@ fn a_moved_off_pool_a_chat_started_on_during_the_put_back_keeps_its_link() {
         .expect("typed into on the pool's runner");
 }
 
+/// Whether `config`'s store owes workspace `w`'s branches from pool `builds` for the project at
+/// `root` (#4590): what a fetch after the put back brings back from a pool no workspace runs on.
+fn owes_w_from_builds(config: &Path, root: &Path) -> bool {
+    purlis_core::pools::branches_to_fetch(config, root)
+        .get("builds")
+        .is_some_and(|workspaces| workspaces.contains("w"))
+}
+
+/// **A fetch after the put back from a pool no workspace runs on any more lets go of the link it
+/// made** (#8549, #8533): once the put back has settled the chat kept there and let go of the
+/// pool's runner, the branches that chat still owes are fetched over a link of their own, and no
+/// link to that runner is kept once they have come back. The runner may suspend again.
+#[test]
+fn a_fetch_from_a_moved_off_pool_after_the_put_back_keeps_no_link_open() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let config = pool.config.path().to_path_buf();
+    a_kept_chat_on_builds(&pool, &root);
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root)
+        .keeping_chats_on_this_machine(config.clone(), root.clone());
+    sessions.close_what_was_not_reattached();
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "the put back let go of the pool's runner"
+    );
+    sessions.chats_kept_settled();
+    assert!(
+        owes_w_from_builds(&config, &root),
+        "the settled chat's branches are owed from the pool"
+    );
+
+    let _ = sessions.fetches_back_what_is_owed();
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link to the pool's runner is kept once the fetch is done"
+    );
+}
+
+/// **A fetch from a pool no workspace runs on any more keeps the link a live chat runs over**
+/// (#8549, D-8533-2): only a link nothing of the window's runs on is let go of.
+#[test]
+fn a_fetch_from_a_moved_off_pool_a_live_chat_came_back_on_keeps_its_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let config = pool.config.path().to_path_buf();
+    let came_back = a_kept_chat_on_builds(&pool, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root)
+        .keeping_chats_on_this_machine(config.clone(), root.clone());
+    until("the pool's runner gives its chat back", || {
+        sessions.left_running_in(came_back, Some("w"))
+    });
+    sessions.reattach(came_back, &|_| {}).expect("taken back");
+    sessions.close_what_was_not_reattached();
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+    let before = link_ids(&window, "builds", &root);
+    assert_eq!(before.len(), 1, "the chat came back over one link");
+
+    let _ = sessions.fetches_back_what_is_owed();
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        before,
+        "the link the chat runs over is kept"
+    );
+    sessions
+        .input(came_back, b"still there\n")
+        .expect("typed into on the pool's runner");
+}
+
+/// **A fetch from a pool no workspace runs on any more, whose chat stayed on a draining runner,
+/// lets go of the link it made to the pool's runner now and keeps the one the chat runs over**
+/// (#8549, D-8533-2): the guard is per link.
+#[test]
+fn a_fetch_from_a_moved_off_pool_lets_go_of_the_pools_runner_now_and_keeps_a_draining_chats_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let config = pool.config.path().to_path_buf();
+    let stayed = a_kept_chat_on_builds(&pool, &root);
+    pool.follows();
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root)
+        .keeping_chats_on_this_machine(config.clone(), root.clone());
+    until("the draining runner gives its chat back", || {
+        sessions.left_running_in(stayed, Some("w"))
+    });
+    sessions.reattach(stayed, &|_| {}).expect("taken back");
+    sessions.close_what_was_not_reattached();
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+    let before = link_ids(&window, "builds/builds", &root);
+    assert_eq!(before.len(), 1, "the chat came back over one link");
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "the put back let go of the pool's runner now"
+    );
+
+    let _ = sessions.fetches_back_what_is_owed();
+
+    assert_eq!(
+        link_ids(&window, "builds/builds", &root),
+        before,
+        "the link the chat runs over is kept"
+    );
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "the link the fetch made to the pool's runner now is let go of"
+    );
+    sessions
+        .input(stayed, b"still there\n")
+        .expect("typed into on the draining runner");
+}
+
+/// **A fetch from a pool no workspace runs on any more that runs across a restart's put back
+/// keeps the link a browser was taken back over** (#8549's review): the fetch made the pool's host
+/// before the restart asked the pool, so the restart reads that host's browsers, and the put back
+/// takes one back over its link. Every link of such a pool counts as used from the restart's ask
+/// until the put back says what it took back, and one a browser was taken back over after that.
+#[test]
+fn a_fetch_across_a_put_back_that_takes_a_browser_back_keeps_that_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    let held_before = sessions.hosts_of("builds");
+    let _ = sessions.fetches_back_from("builds", "w");
+    let made = link_ids(&window, "builds", &root);
+    assert_eq!(made.len(), 1, "the fetch reached the pool's runner");
+
+    sessions.close_what_was_not_reattached();
+    sessions.a_fetch_ends("builds", &held_before);
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        made,
+        "kept while the put back has not said what it took back"
+    );
+
+    let left = sessions.browsers_left();
+    assert_eq!(
+        placed(&left),
+        [(Some("builds"), None, program.as_str())],
+        "the restart read the browser over the fetch's host"
+    );
+    sessions.browsers_put_back(&left);
+    sessions.let_go_has_run();
+    sessions.a_fetch_ends("builds", &held_before);
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        made,
+        "the link the browser was taken back over is kept"
+    );
+}
+
+/// **A restart asks a pool no workspace runs on any more itself where a fetch lets go of the host
+/// it made there meanwhile** (#8549's re-review): the restart reads whether the pool has a host
+/// under the pool's lock, which the fetch's let-go holds, so it never counts on a host about to go.
+/// The browser left there reaches the put back.
+#[test]
+fn a_restart_asks_a_moved_off_pool_whose_fetch_host_goes_as_it_asks() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    let _ = sessions.fetches_back_from("builds", "w");
+    assert_eq!(
+        link_ids(&window, "builds", &root).len(),
+        1,
+        "the fetch made the pool's host"
+    );
+
+    let pools_lock = sessions.pools_lock("builds");
+    std::thread::scope(|scope| {
+        let letting_go = pools_lock.lock().expect("the pool's lock");
+        let restart = scope.spawn(|| sessions.close_what_was_not_reattached());
+        until("the put back is under way", || sessions.is_putting_back());
+        // Time for a restart that reads the pool's hosts without its lock to have read them.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        sessions.a_fetch_lets_go_of_the_pools_host("builds");
+        drop(letting_go);
+        restart.join().expect("the restart asks");
+    });
+
+    assert_eq!(
+        placed(&sessions.browsers_left()),
+        [(Some("builds"), None, program.as_str())],
+        "the browser left there reaches the put back"
+    );
+}
+
+/// **A host a fetch made of a pool no workspace runs on any more, whose fetch ended during the
+/// put back, is let go of once the put back is over** (#8549's re-review): it is handed to the
+/// put back, which lets it go as one it made when no browser was taken back over it.
+#[test]
+fn a_fetch_that_ends_during_the_put_back_hands_its_host_to_the_put_back() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    let held_before = sessions.hosts_of("builds");
+    let _ = sessions.fetches_back_from("builds", "w");
+    let made = link_ids(&window, "builds", &root);
+    assert_eq!(made.len(), 1, "the fetch reached the pool's runner");
+    sessions.close_what_was_not_reattached();
+    sessions.a_fetch_ends("builds", &held_before);
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        made,
+        "kept while the put back is under way"
+    );
+
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+
+    until("the browser is ended on the pool's runner", || {
+        pool.old_browsers.started()[0].shown().stopped
+    });
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link to the pool's runner is kept once the put back is over"
+    );
+}
+
+/// **A host a fetch made of a pool no workspace runs on any more is kept while a chat started there
+/// runs over it** (#8549's review, D-8533-2): the start took the host the fetch made, so the fetch's
+/// end lets go of nothing.
+#[test]
+fn the_end_of_a_fetch_keeps_the_host_it_made_that_a_chat_started_on() {
+    use purlis_core::machine::StartChoice;
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off_routing(
+        &pool,
+        &window,
+        &root,
+        Arc::new(|_, start| match start {
+            Some(StartChoice::Pool(pool)) => Ok(Some(pool.clone())),
+            _ => Ok(None),
+        }),
+    );
+    sessions.close_what_was_not_reattached();
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+    let held_before = sessions.hosts_of("builds");
+    let started = sessions
+        .open_named(
+            None,
+            &Named {
+                runs_on: Some(StartChoice::Pool("builds".to_owned())),
+                ..by_its_names()
+            },
+            Default::default(),
+            &|_| {},
+        )
+        .expect("it starts on the pool it chose")
+        .number;
+    let before = link_ids(&window, "builds", &root);
+    assert_eq!(before.len(), 1, "the chat started over one link");
+
+    sessions.a_fetch_ends("builds", &held_before);
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        before,
+        "the link the chat started over is kept"
+    );
+    sessions
+        .input(started, b"still there\n")
+        .expect("typed into on the pool's runner");
+}
+
 /// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came
 /// back on is not asked what it left, so no link to it is made, which would start a suspended
 /// runner and keep it from suspending again. What it runs stays for a window that finds it running.

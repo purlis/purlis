@@ -21,7 +21,8 @@
 //!   as a program starts: its id in the host, the project it is in (by id and where it is on
 //!   this machine), its number there, the run it begins where the window named one, its process,
 //!   when that process started as the kernel says it, and which boot of the machine that was
-//!   (what together tell it from a later process given the same number);
+//!   (what together tell it from a later process given the same number), and the policy it
+//!   started under (`policy`, as `PURLIS_POLICY` spelled it, #7729);
 //! - `{"ended":{"program":…}}` as it ends.
 //!
 //! A program with a `started` line and no `ended` one was left running. A host that ends as it
@@ -83,6 +84,12 @@ pub struct Started {
     /// harness, and not a person's own shell. Absent, and so not, in a line an older host wrote.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ends_strays: bool,
+    /// **The policy it started under, as `PURLIS_POLICY` spelled it** (#7729, R11): written as it
+    /// starts, from what its window launched it with, never by the person's Accept and never
+    /// from anything the chat sent. Absent from a line an older host wrote, for a shell, and for
+    /// a start this host composed: no recorded start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
 }
 
 impl Started {
@@ -392,7 +399,35 @@ mod tests {
             boot: Some("a boot".to_owned()),
             sandbox: None,
             ends_strays: false,
+            policy: None,
         }
+    }
+
+    #[test]
+    fn a_start_keeps_the_policy_it_started_under_and_an_older_line_has_no_recorded_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let record = HostRecord::in_folder(folder.path());
+        let spelled = "guards.git=enforce,sandbox=full".to_owned();
+        record.started(Started {
+            policy: Some(spelled.clone()),
+            ..started("a", 1)
+        });
+        // A line an older host wrote, with no `policy`.
+        let older = serde_json::json!({"started": {
+            "program": "b",
+            "project": "01J9PRJCT00000000000000000",
+            "project_path": "/home/me/project",
+            "number": 2,
+        }});
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(folder.path().join(HOST_RECORD))
+            .and_then(|mut file| writeln!(file, "{older}"))
+            .expect("an older line");
+        let left = HostRecord::in_folder(folder.path()).take_over();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert_eq!(left[0].policy, Some(spelled));
+        assert_eq!(left[1].policy, None, "no recorded start");
     }
 
     #[test]

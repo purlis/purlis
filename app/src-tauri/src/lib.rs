@@ -204,6 +204,7 @@ mod loginitems;
 mod mcpfailed;
 mod measure;
 mod memories;
+mod mergewatch;
 pub mod nativecrash;
 mod nativewindow;
 mod navguard;
@@ -5000,6 +5001,17 @@ pub fn run() {
                     }
                 });
             app.manage(batches.clone());
+            // The merge watches (C2): one per forge account, on the one clock every project's
+            // sweeper waits on, hidden until a window says what it shows. What a changed list
+            // makes due is C3.1's; until then each answer is handed on unread.
+            let app_clock: std::sync::Arc<dyn purlis_core::forge::budget::Time> =
+                std::sync::Arc::new(purlis_core::forge::budget::SystemClock::new());
+            let merge_watches = mergewatch::MergeWatches::for_the_app(
+                std::sync::Arc::clone(&app_clock),
+                std::sync::Arc::new(|_, _| {}),
+            );
+            mergewatch::hold_for_the_app(&merge_watches);
+            app.manage(std::sync::Arc::clone(&merge_watches));
             // The registry is managed BEFORE a plane is opened, because opening one starts
             // programs, and a program that dies at once tells the board, which tells the
             // window, which asks this registry what the chat is called.
@@ -5383,16 +5395,21 @@ pub fn run() {
                     })
                 })
                 // Each project held reads its folders on a sweeper of its own (V2.3), and what
-                // moves in its Repos view follows to the windows holding the view (V2.5).
-                .telling_sweeper(sweeper::every_held_project({
-                    let window = app.handle().clone();
-                    std::sync::Arc::new(
-                        move |plane: &PlaneId,
-                              event: &purlis_core::reposmodel::changed::ReposModelChanged| {
-                            windows::emit_repos_model_changed(&window, plane, event);
-                        },
-                    )
-                }))
+                // moves in its Repos view follows to the windows holding the view (V2.5); its
+                // listings tell the merge watches, and its fresh sweeps answer from them (C2).
+                .telling_sweeper(sweeper::every_held_project(
+                    app_clock,
+                    {
+                        let window = app.handle().clone();
+                        std::sync::Arc::new(
+                            move |plane: &PlaneId,
+                                  event: &purlis_core::reposmodel::changed::ReposModelChanged| {
+                                windows::emit_repos_model_changed(&window, plane, event);
+                            },
+                        )
+                    },
+                    merge_watches,
+                ))
                 .telling_activity({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |heard: activity::ActivityHeard| {
@@ -5596,6 +5613,10 @@ fn heard_off_the_main_thread(window: &tauri::Window, heard: Heard) {
             |(window, heard): (tauri::Window, Heard)| match heard {
                 Heard::Focused(focused) => {
                     planewatch::window_focused(window.app_handle(), focused);
+                    // A window shown again after none was reads every watched repo now (R-214).
+                    if let Some(watches) = mergewatch::app() {
+                        watches.window_focused();
+                    }
                     tabwindows::looked_at_again(&window);
                 }
                 Heard::Placed => {

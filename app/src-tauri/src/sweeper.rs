@@ -56,18 +56,26 @@ impl Measuring {
     }
 }
 
-/// **The app's**: every project's sweeper on the one system clock this makes, reading who is
-/// open from the window, each with its measure worker.
-/// Each project's Repos view's model follows to the window through `sends` (V2.5).
-pub(crate) fn every_held_project(sends: crate::reposevents::Sends) -> Starts {
+/// **The app's**: every project's sweeper on the app's one clock `time`, reading who is open
+/// from the window, each with its measure worker.
+/// Each project's Repos view's model follows to the window through `sends` (V2.5); each answers
+/// from its project's RequestCache in `watches` and tells them each listing (C2).
+pub(crate) fn every_held_project(
+    time: Arc<dyn Time>,
+    sends: crate::reposevents::Sends,
+    watches: Arc<crate::mergewatch::MergeWatches>,
+) -> Starts {
     starting(
-        Arc::new(purlis_core::forge::budget::SystemClock::new()),
+        time,
         None,
         None,
         None,
         None,
-        Some(sends),
-        Some(Measuring::real()),
+        Feeds {
+            sends: Some(sends),
+            measuring: Some(Measuring::real()),
+            watches: Some(watches),
+        },
     )
 }
 
@@ -80,7 +88,36 @@ pub(crate) fn counted(
     state: std::path::PathBuf,
     open: Option<Arc<dyn WhoIsOpen>>,
 ) -> Starts {
-    starting(time, Some(counts), open, Some(state), None, None, None)
+    starting(
+        time,
+        Some(counts),
+        open,
+        Some(state),
+        None,
+        Feeds::default(),
+    )
+}
+
+/// **[`counted`], telling `watches`**: a test of the merge watch's side of the sweeper.
+#[cfg(test)]
+pub(crate) fn counted_watching(
+    time: Arc<dyn Time>,
+    counts: purlis_core::forklock::counting::Carried,
+    state: std::path::PathBuf,
+    open: Option<Arc<dyn WhoIsOpen>>,
+    watches: Arc<crate::mergewatch::MergeWatches>,
+) -> Starts {
+    starting(
+        time,
+        Some(counts),
+        open,
+        Some(state),
+        None,
+        Feeds {
+            watches: Some(watches),
+            ..Feeds::default()
+        },
+    )
 }
 
 /// **[`counted`], its Repos view's model following through `sends`** (V2.5), on the same clock
@@ -99,8 +136,10 @@ pub(crate) fn counted_telling(
         open,
         Some(state),
         None,
-        Some(sends),
-        None,
+        Feeds {
+            sends: Some(sends),
+            ..Feeds::default()
+        },
     )
 }
 
@@ -121,8 +160,11 @@ pub(crate) fn counted_measuring(
         open,
         Some(state),
         None,
-        sends,
-        Some(measuring),
+        Feeds {
+            sends,
+            measuring: Some(measuring),
+            ..Feeds::default()
+        },
     )
 }
 
@@ -142,8 +184,7 @@ pub(crate) fn counted_wrapping(
         open,
         Some(state),
         Some(wrap),
-        None,
-        None,
+        Feeds::default(),
     )
 }
 
@@ -164,9 +205,20 @@ pub(crate) fn counted_wrapping_telling(
         open,
         Some(state),
         Some(wrap),
-        Some(sends),
-        None,
+        Feeds {
+            sends: Some(sends),
+            ..Feeds::default()
+        },
     )
+}
+
+/// **What a project's sweeper feeds besides its own runs**: the Repos view's model (V2.5), its
+/// measure worker (D2) and the merge watches (C2), each absent where a test leaves it out.
+#[derive(Default)]
+struct Feeds {
+    sends: Option<crate::reposevents::Sends>,
+    measuring: Option<Measuring>,
+    watches: Option<Arc<crate::mergewatch::MergeWatches>>,
 }
 
 fn starting(
@@ -175,9 +227,13 @@ fn starting(
     open: Option<Arc<dyn WhoIsOpen>>,
     state: Option<std::path::PathBuf>,
     wrap: Option<Wraps>,
-    sends: Option<crate::reposevents::Sends>,
-    measuring: Option<Measuring>,
+    feeds: Feeds,
 ) -> Starts {
+    let Feeds {
+        sends,
+        measuring,
+        watches,
+    } = feeds;
     Arc::new(move |held: &Arc<Held>| {
         // Its Repos view's model follows, on the same clock (V2.5): assembled from what this
         // sweeper hears and what its measure worker measures, each time either tells.
@@ -218,6 +274,23 @@ fn starting(
         let state = state.clone();
         let wrap = wrap.clone();
         let real_measure = measure.clone();
+        // Its project's RequestCache (R-087, R-222), and the listings its merge watch learns
+        // the clones with folders from; a project with no merge watch answers from an empty one.
+        let cache = watches.as_ref().map_or_else(
+            || Arc::new(purlis_core::finished::RequestCache::new(Arc::clone(&time))),
+            |watches| watches.cache(&root),
+        );
+        let listed = watches.as_ref().map(|watches| {
+            let told = TellsTheWatches {
+                watches: Arc::clone(watches),
+                plane: root.clone(),
+            };
+            Arc::new(
+                move |ws: &str, listing: &purlis_core::sweep::sweeper::Listing| {
+                    told.watches.listed(&told.plane, ws, listing);
+                },
+            ) as purlis_core::sweep::sweeper::Listed
+        });
         let built = Built {
             plane: root.clone(),
             state: Box::new(move || {
@@ -233,6 +306,7 @@ fn starting(
                     isolation: crate::gitbroker::isolation(),
                     state,
                     measure: real_measure.clone(),
+                    cache: Arc::clone(&cache),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),
@@ -246,6 +320,7 @@ fn starting(
             }),
             limits: purlis_core::sweep::Limits::default(),
             measure,
+            listed,
         };
         // Only a test hands it a scope; the app's counts in none.
         #[cfg(test)]
@@ -264,6 +339,19 @@ fn starting(
             })
             .ok()
     })
+}
+
+/// What a sweeper's listings are told to: its project's merge watches. Once the sweeper ends,
+/// its project is let go of, and none of its clones is watched.
+struct TellsTheWatches {
+    watches: Arc<crate::mergewatch::MergeWatches>,
+    plane: std::path::PathBuf,
+}
+
+impl Drop for TellsTheWatches {
+    fn drop(&mut self) {
+        self.watches.let_go(&self.plane);
+    }
 }
 
 /// **`held`'s measure worker**, on `time`, counting in `counts` where a test hands one; `None`
