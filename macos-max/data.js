@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796179620041,
+  "lastUpdate": 1796183092628,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4796,6 +4796,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 43, 40, 42, 42, 41, 39, 42, 44, 47 ms; worst 58 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6fae8fab53659da4310a808b3fe926b9e98cc9a4",
+          "message": "Repos view H1.1: the session host answers who is open, so the sweeper knows without the window (#8141) (#8555)\n\n* H1.1 tests: the session host is waited for at most Limits.host_answer_within (R-630)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: OpenChats.unknown_why, HostUnknown, Limits.host_answer_within (2 s) and AskTheHost, the session host's answer bounded on the shared clock (R-630)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1 tests: a held project's open chats are answered by the host (1.104)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: protocol 1.104's open_chats_of, answered by the host with each chat's own id where its start named it, its number and folder\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: the session host answers the open-chat trait, so who is open is known without the window (#8141)\n\nThe sweeper reads who is open from the session host where the project's chats run in one,\nover the link the project is held on, within Limits.host_answer_within on the shared clock.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1: ADR 0068 amended for #8141, the session host says who is open (1.104); rustfmt\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1 review fixes: commit the app tests and ADR amendment; a stuck call is given up after a further bound; a cold open reads NotAnswered; a runner keeping its own checkout answers no chat; an unnamed relayed link is refused; programs_of keeps its doc\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RMYX1ANV65S8TGDJ3Q9SH9\nPurlis-Persona: steward\n\n* H1.1 test: a hold the host never answers keeps no read of who is open waiting (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: who is open never waits on a hold under way; a hung host's hold reads NotAnswered (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1 test: a host that cannot say who is open is told at once with its cause, not held for a hung pool (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: who is open across hosts is told at once, with its cause, when one cannot say (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1 test: a chat standing in a folder whose path is not UTF-8 refuses who is open (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: a refused who-is-open is sent as it is or not at all; a shared answer is documented against R-070 (review of #8545)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: rustfmt\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n* H1.1: after F1.1 (#8544), the host's Live names no title, and a folder a chat stands in is listed Held\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S06R1ZZ8CYYM7QED3NWZQ7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T02:51:01Z",
+          "tree_id": "8511f11d8c6a1821b544766b5377aef5724f48bc",
+          "url": "https://github.com/purlis/purlis/commit/6fae8fab53659da4310a808b3fe926b9e98cc9a4"
+        },
+        "date": 1796183081479,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 41, 38, 41, 40, 44, 40, 39, 45 ms; worst 48 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 48, 42, 45, 44, 42, 45, 41, 42, 43 ms; worst 58 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 51, 54, 51, 52, 51, 45, 51, 45, 51 ms; worst 54 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 48, 65, 48, 51, 52, 47, 49, 51, 49 ms; worst 65 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 41, 42, 41, 41, 40, 40, 42, 38 ms; worst 45 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 41, 36, 41, 40, 40, 39, 36, 53 ms; worst 53 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 39, 44, 42, 43, 43, 43, 41, 45 ms; worst 45 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 38, 43, 39, 44, 39, 38, 39, 44 ms; worst 44 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
