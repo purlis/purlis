@@ -695,7 +695,7 @@ fn removed_from_the_explorer(
         &purlis_core::dispatchplace::ExplorerRemove {
             open: &purlis_core::dispatchplace::OpenChats::nobody,
             isolation: &purlis_core::worktree::git::Isolated::default(),
-            now: jiff::Timestamp::now(),
+            now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         },
     )
 }
@@ -820,7 +820,7 @@ fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_i
         &purlis_core::dispatchplace::ExplorerRemove {
             open: &nine_open,
             isolation: &purlis_core::worktree::git::Isolated::default(),
-            now: jiff::Timestamp::now(),
+            now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         },
     );
     assert!(removed.is_err(), "{removed:?}");
