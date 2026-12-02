@@ -890,7 +890,8 @@ fn the_measure_workers_batch_emits_one_repos_model_changed_carrying_its_sizes() 
             Some(Arc::new(Open(Arc::new(Mutex::new(OpenChats::nobody()))))),
             crate::sweeper::Measuring {
                 measure: Arc::new(FourKib),
-                volume: Arc::new(purlis_core::measure::FixedVolume::new(1, 2)),
+                // No disk: free space, read every minute where there is one, is D3's.
+                volume: Arc::new(purlis_core::measure::Volumes::new()),
                 shown: Arc::clone(&shown),
                 data: Some(data.path().to_owned()),
             },

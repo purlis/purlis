@@ -149,6 +149,13 @@ pub fn emit_repos_model_changed<R: Runtime>(
             sent += 1;
         }
     }
+    // The others are told the disks' pressure and notices, only when they change (R-258).
+    let glance = purlis_core::reposmodel::changed::glance(plane.as_str().to_owned(), &event.head);
+    if viewers.glance_changed(plane, &glance) {
+        for label in set.iter().filter(|label| !viewers.is_holding(label, plane)) {
+            let _ = app.emit_to(label.as_str(), REPOS_GLANCE, &glance);
+        }
+    }
     sent
 }
 

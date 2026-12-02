@@ -31,8 +31,10 @@ use crate::reposevents::Viewers;
 /// - **Sizes are the measure worker's** (D2, [`Measured`], [`of_held`]): a gone folder is
 ///   `NoFolder`, one it has not measured `NotMeasured`. The totals' `can_go_build_outputs`
 ///   leaves out each folder a chat is mid-turn in.
-/// - **Phase 1 fills no more** (design §13 V2): `Disk`, `RepoHead`, Removed and the notices are
-///   their empty values until phase 2's D3, F3 and C3. Nothing watches merges before C2, so
+/// - **Disks are the measure worker's too** (D3, R-255): one `Disk` per filesystem holding
+///   folders, and each workspace's notices for the disks under pressure that hold its folders.
+/// - **Phase 1 fills no more** (design §13 V2): `RepoHead` and Removed are their empty values
+///   until phase 2's F3 and C3. Nothing watches merges before C2, so
 ///   `merge_watch` is `NotYet` (D28.11).
 ///   `generation` is the last event's, which [`answer`] sets.
 ///
@@ -49,7 +51,7 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
     let measured = Measured {
         sizes: held.measure_sizes(),
         mid_turn: held.mid_turn_folders(),
-        disks: purlis_core::measure::disks::Seen::default(),
+        disks: held.measure_disks(),
     };
     assembled_with(held.sweeper_seen().as_ref(), &measured)
 }
@@ -97,7 +99,7 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
     });
     ReposModel {
         workspaces,
-        disks: Vec::new(),
+        disks: measured.disks.disks.clone(),
         proposal: None,
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
@@ -139,7 +141,7 @@ fn workspace(seen: &Seen, ws: &str, measured: &Measured) -> WorkspaceRepos {
         repos,
         removed: Vec::new(),
         earlier: 0,
-        notices: Vec::new(),
+        notices: measured.disks.notices.get(ws).cloned().unwrap_or_default(),
     }
 }
 
