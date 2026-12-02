@@ -1144,6 +1144,98 @@ fn a_sandboxed_chats_finished_branch_folder_is_removed_by_the_app_when_nothing_w
     assert!(pieces.join("dirty/README.md").is_file());
 }
 
+const PRUNING: &str = "brokered_git::a_chat_s_prune_goes_through_the_app_s_broker";
+
+/// **A chat's prune goes through the app's broker** (A2.4, R-059's later part, R-155; design
+/// §3.6): a chat's `purlis worktree prune` with the app running is handed to the app's prune
+/// route, the app removes the finished folder, and the mark and the Removed line are written by
+/// the app's process, never by the chat's.
+#[test]
+fn a_chat_s_prune_goes_through_the_app_s_broker() {
+    purlis_core::unsteered!();
+    let Some(base) = std::env::var_os(IN_THE_CHILD) else {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap().join("home");
+        purlis_core::testrun::rerun(
+            &[PRUNING],
+            &[
+                (IN_THE_CHILD, tmp.path().as_os_str()),
+                ("HOME", home.as_os_str()),
+            ],
+        );
+        return;
+    };
+    let world = World::at(Path::new(&base));
+    world.widget();
+    let root = world.plane("pruning", "[\"forge\"]");
+    for args in [
+        &["clone", "widget", "-w", "alpha"][..],
+        &["worktree", "add", "widget", "done", "-w", "alpha"][..],
+    ] {
+        let made = world.purlis(&root, args, &[]);
+        assert!(made.status.success(), "{args:?}: {}", err(&made));
+    }
+    let pieces = root.join("workspaces/alpha/.worktrees/widget");
+    let workspace = root.join("workspaces/alpha");
+    let (_reading, token, socket, asked) = an_app(
+        &world.base,
+        the_broker_at(root.clone(), workspace.clone(), &world.forge),
+    );
+
+    let ran = support::purlis()
+        .args(["worktree", "prune", "-w", "alpha"])
+        .current_dir(&workspace)
+        .env_clear()
+        .env("CHARTER_ROOT", &root)
+        .env("HOME", &world.home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("USER", "tester")
+        .env(SANDBOXED_ENV, "1")
+        .envs(chat_3(&socket, &token))
+        .output()
+        .expect("the binary runs");
+
+    assert!(ran.status.success(), "{}", err(&ran));
+    let Ok(Ask::Git(git)) = asked.recv_timeout(Duration::from_secs(5)) else {
+        panic!("the app was not asked to prune: {}", err(&ran));
+    };
+    assert_eq!(git.workspace, "alpha");
+    assert_eq!(
+        git.work,
+        GitWork::WorktreePrune {
+            repo: None,
+            dry_run: false,
+            keep_branches: false,
+        }
+    );
+    assert!(err(&ran).contains("Removed widget · done"), "{}", err(&ran));
+    assert!(!pieces.join("done").exists());
+    // Its records are the app's: one mark and one Removed line, written by this process, which
+    // plays the app, and not by the chat's command.
+    let state = purlis_core::appstate::dir(&root).expect("the project's app state");
+    let removed = purlis_core::sweep::removed::Removed::at(&state)
+        .read(
+            "alpha",
+            jiff::Timestamp::now(),
+            purlis_core::sweep::Limits::default().keep_for,
+        )
+        .expect("Removed reads");
+    assert_eq!(removed.entries.len(), 1, "{removed:?}");
+    assert_eq!(removed.entries[0].piece, "done");
+    let Some(purlis_core::sweep::intent::MarkFile::Lines(lines)) =
+        purlis_core::sweep::intent::StateRecords::at(&state)
+            .read(removed.entries[0].id)
+            .unwrap()
+    else {
+        panic!("its mark");
+    };
+    let Some(purlis_core::sweep::Step::Marked(marked)) = lines.first().map(|l| &l.step) else {
+        panic!("{lines:?}");
+    };
+    assert_eq!(marked.writer.pid, std::process::id(), "written by the app");
+    assert_eq!(marked.trigger, purlis_core::sweep::Trigger::Prune);
+}
+
 #[test]
 #[cfg(unix)]
 fn a_chat_commits_with_the_command_with_and_without_the_sandbox() {

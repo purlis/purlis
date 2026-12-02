@@ -383,6 +383,16 @@ fn measure_worker(
         .ok()
 }
 
+/// **The app's one clock**, the one every project's sweeper waits on, managed so a command
+/// reads who is open as the sweeper does ([`reading_who_is_open`]).
+pub(crate) struct AppClock(pub(crate) Arc<dyn Time>);
+
+/// **Who is open in `held`, read as its sweeper reads it** (A2.4, #8005): the explorer's Remove
+/// checks a folder's holders and standers by the same reading, on the app's clock `time`.
+pub(crate) fn reading_who_is_open(held: &Arc<Held>, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpen> {
+    who_is_open(held, time)
+}
+
 /// **Who is open in `held`, as the sweeper reads it** (R-069): from the session host where the
 /// project's chats run in one (H1.1), so it is known without waiting for the window's chats to
 /// come back (D28.9); else from the window.

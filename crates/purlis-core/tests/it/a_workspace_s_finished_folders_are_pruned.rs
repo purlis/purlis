@@ -689,6 +689,11 @@ fn removed_from_the_explorer(
         false,
         || false,
         forge,
+        &purlis_core::dispatchplace::ExplorerRemove {
+            open: &purlis_core::dispatchplace::OpenChats::nobody,
+            isolation: &purlis_core::worktree::git::Isolated::default(),
+            now: jiff::Timestamp::now(),
+        },
     )
 }
 

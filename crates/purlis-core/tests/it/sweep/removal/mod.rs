@@ -13,15 +13,20 @@ use purlis_core::sweep::{self, Folder, Judge, Mark, Memory, Mode, Scope, Step, S
 
 use super::super::support;
 
+mod a_brokered_prune_writes_only_what_the_app_read;
 mod a_chat_opening_after_the_first_read_keeps_the_folder;
 mod a_crash_in_steps_fourteen_and_fifteen_rolls_forward_once;
 mod a_crash_or_a_full_disk_after_git_removes_the_folder_is_rolled_forward;
+mod a_folder_that_changed_after_its_mark_is_released_at_step_nine;
 mod a_holder_task_or_link_found_at_step_six_releases_the_mark;
 mod a_record_that_cannot_be_read_keeps_the_folder;
+mod an_older_purlis_tidies_beside_the_new_records;
 mod every_removal_path_takes_the_mark_the_line_and_the_hidden_ref;
 mod steps_two_to_five_start_no_process_and_ask_no_host;
 mod ten_concurrent_removals_all_finish;
 mod the_claims_lock_is_held_over_no_process;
+mod the_explorer_s_remove_refuses_an_unfinished_folder_and_keeps_its_ignored_files;
+mod the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch;
 
 /// The person's Remove of a finished folder.
 pub fn you() -> Mode {
