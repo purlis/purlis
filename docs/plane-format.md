@@ -437,6 +437,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/sweeper.lock`](#dataapp-stateclone-keysweeperlock)
   - [`<data>/app-state/<clone key>/removing/`](#dataapp-stateclone-keyremoving)
   - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
+  - [`<data>/app-state/<clone key>/trash/` and `<project>/<state folder>/trash/`](#dataapp-stateclone-keytrash-and-projectstate-foldertrash)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -9728,7 +9729,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Tier:** Machine, device-bound — this machine's own record of the project.
 - **Written by:** purlis alone: the app and the session host. A chat's sandbox reads it and never
   writes it, under every spelling a case-folding disk takes, and never renames or replaces it or
-  the data home itself (`sandbox::app_state_held`); no grant reaches it.
+  the data home itself (`sandbox::app_state_held`); no grant reaches it. Its `trash/` alone is
+  not read either (`sandbox::app_state_trash_held`, below).
 - **Git:** outside every project, in the data home.
 
 ### `<data>/app-state/<clone key>/skill-drafts/<id>/`
@@ -10177,6 +10179,38 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   nothing, and it is made again.
 - **Written by:** `sweep::intent::StateRecords::ready`.
 - **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/trash/` and `<project>/<state folder>/trash/`
+- **Format:** each removal's trash place (map #7990, design §3.5, A3a #8146): a folder of mark
+  folders, `<trash>/<mark>/<piece>`, the mark folder (named by the mark's ULID) holding the
+  renamed branch folder and nothing else. A move tries the places in order, and which one is
+  used is decided by the rename's own error, never by comparing devices: first the app state's,
+  `<data>/app-state/<clone key>/trash/`; where that rename answers `EXDEV`, the project's,
+  `<project>/<state folder>/trash/` (the state folder in use); where that answers `EXDEV` too,
+  the folder is on another disk and nothing is moved. No trash entry is made under
+  `.worktrees`. On macOS each trash folder also holds an empty `.metadata_never_index`, so
+  Spotlight stays out.
+- **Private:** purlis makes each trash folder itself, `0700` and this user's, and before each use
+  checks that it is a plain folder with no link on the way (`contain::no_link_on_the_way`, then
+  every open through a held descriptor, `O_NOFOLLOW`: `purlis_same_user::PrivateDirectory` and
+  `HeldDirectory`). The folder moved is checked first, inside its workspace and reached without a
+  link (`worktree::confine::within_workspace`), and moved by one `renameat` between held
+  descriptors. Unix only.
+- **Sandbox:** no chat reads or writes either place (ADR 0067 as amended 2026-11-29). The app
+  state's is denied to reads by its fixed path, this project's clone key's, in every data home
+  (`sandbox::app_state_trash_held`), beside the app state's write denial
+  (`sandbox::app_state_held`), which also refuses a line appended to `removing/` or
+  `removed-folders/`. The project's is denied to reads and writes under every spelling of the
+  state folder and where `$PURLIS_HOME` puts it, as the vaults rows are. Neither is a pattern, so
+  every backend holds both.
+- **Status:** **internal**. The places and the move (`sweep::trash::move_in`) are built; the
+  first caller is the removal's step 10 (A3b.2), and the deleter of entries is A4.1's.
+- **Tier:** Machine, device-bound, transient — a removed folder between its move and its
+  deletion; nothing rebuilds it, and a project's copy or backup carries none of it.
+- **Written by:** `sweep::trash::move_in`, only the person's processes.
+- **Removed by:** the deleter of trash entries (A4.1); nothing yet.
+- **Git:** the app state's is outside every project, in the data home; the project's is in the
+  project's state folder, which git does not track.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate
 - **Format:** the forge proxy's listener (one login, slice A2; ADR 0128 D3a to D3c) makes, for each

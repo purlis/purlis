@@ -42,6 +42,8 @@ mod the_follow_up_names_the_trigger_due_first;
 mod the_open_read_starts_at_most_k_processes_per_folder;
 mod the_open_sweep_asks_the_forge_nothing;
 mod the_schedule_answers_each_trigger_on_a_virtual_clock;
+#[cfg(unix)]
+mod trash;
 mod while_who_is_open_is_unknown_every_folder_is_held;
 
 /// A second clone, `repo` in workspace `ws` of `f`'s plane, one commit on `main`.
