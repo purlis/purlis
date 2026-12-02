@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796219176372,
+  "lastUpdate": 1796219661491,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66024,6 +66024,48 @@ window.BENCHMARK_DATA = {
             "value": 101.160226,
             "unit": "ms",
             "extra": "median of 5 runs: 99.703, 100.295, 101.160, 102.116, 102.754 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "952fa4d417b8e72f83e3c5b0f80c3d75c742da7c",
+          "message": "worktree update round 4: base_ref reads refs in-process and exactly (closes #8632) (#8648)\n\n* worktree update: red tests for --continue taking the whole resolution (#8364) and a remote-only base (#8365)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYXDQ5ZD7QG654JYK79F6N\nPurlis-Persona: steward\n\n* worktree update: --continue commits the whole resolution and takes -m/-F (#8364); a remote-only base is accepted (#8365)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYXDQ5ZD7QG654JYK79F6N\nPurlis-Persona: steward\n\n* worktree update: the tool takes a merge message, untracked files named are capped, changelog fragment\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYXDQ5ZD7QG654JYK79F6N\nPurlis-Persona: steward\n\n* worktree update: stage_the_resolution stays private, comment says where a refusal puts files back\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8PYXDQ5ZD7QG654JYK79F6N\nPurlis-Persona: steward\n\n* worktree update: round 2 of #8364/#8365 review fixes\n\n- A --continue merge message is checked as a brokered commit's (message_ok, trailers_ok) before anything is staged.\n- A refused non-conflicted file is put back as the index had it (PutBack::AsBefore), so a file the base added stays tracked; also on the error arms.\n- A clone the chat resumes refuses a --continue message instead of dropping it.\n- One helper (worktree::base_ref / base_branch) resolves a recorded base to refs/heads or refs/remotes; used by status, standing (reached, landed, carried), dispatchplace left_in and merged (remote prefix stripped).\n- fresh::named refuses a base check-ref-format rejects (origin/main~3).\n- tracked_changes refreshes the index first; refusals in resolved() word both rebase and merge.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SBVV046YCPK0CBCE7C29GA\nPurlis-Persona: steward\n\n* worktree update round 3 (WIP): a cut refuses a name that reads as a remote's branch; restore_rows clears every stage first; unmerged read fails closed\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SGX4FYS07J7SGPF1DBJM8Q\nPurlis-Persona: steward\n\n* worktree update round 3: --continue -m takes a message starting with '-'; the rebase path drops its unused binding; changelog names the refused branch names\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8SGX4FYS07J7SGPF1DBJM8Q\nPurlis-Persona: steward\n\n* worktree #8631 round 4: base_ref reads refs in-process and exactly, cuts refuse refs/ and case-folded remote names, the first merge fails closed (#8632)\n\nbase_ref ran a git rev-parse per folder, raising the sweep's open read to 24 processes per folder.\nIt now reads the clone's refs with gitoxide from the git directory git itself would use, pinned\nunder an isolation, and looks each ref up by its whole name, returning None where the clone has\nneither. add_vetted refuses a branch starting with refs/ and folds case against the remotes, and\npieceupdate's merge reads its conflicted files with unmerged_read.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TX02QDCG80N7EPRV88643F\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T13:07:10Z",
+          "tree_id": "501d4d442a5c6a417538b3982429460379813058",
+          "url": "https://github.com/purlis/purlis/commit/952fa4d417b8e72f83e3c5b0f80c3d75c742da7c"
+        },
+        "date": 1796219651115,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.560896,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.558, 0.560, 0.561, 0.566, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.350222000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.180, 16.225, 16.350, 16.364, 16.410 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.89698999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.125, 100.467, 100.897, 101.731, 101.783 ms"
           }
         ]
       }
