@@ -4270,8 +4270,12 @@ pub const UV_CACHE_MARKER: &str = ".cache/uv/sdists-v9/.git";
 /// config with it. So purlis, outside the sandbox, lays the marker as a link to `/dev/null`.
 /// uv's write lands there, a link's target never changes, the sandbox keeps the run from
 /// removing or replacing the link, and git reads no pointer in it.
+///
+/// `tmp` must be a folder purlis just made, which nothing but purlis has written yet: the folders
+/// are made by following whatever is already there, so a link a run left in an older folder would
+/// carry the marker out of it.
 #[cfg(unix)]
-pub fn lay_uv_cache_marker(tmp: &Path) -> std::io::Result<()> {
+pub(crate) fn lay_uv_cache_marker(tmp: &Path) -> std::io::Result<()> {
     let marker = tmp.join(UV_CACHE_MARKER);
     if let Some(bucket) = marker.parent() {
         std::fs::create_dir_all(bucket)?;
