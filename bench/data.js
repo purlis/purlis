@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796195212276,
+  "lastUpdate": 1796195597688,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65562,6 +65562,48 @@ window.BENCHMARK_DATA = {
             "value": 101.567213,
             "unit": "ms",
             "extra": "median of 5 runs: 101.200, 101.277, 101.567, 101.827, 102.373 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9720d85e5212c293024f59e42014a88f875543c1",
+          "message": "Story flake: ChatsSection's Held Across The Gap To The Card settles on WebKit (#8557) (#8584)\n\n* DEBUG #8557: count how often HeldAcrossTheGapToTheCard leaves no wait in the gap (measurement only)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n* DEBUG #8557: 8 runs a play in five copies, inside the test's timeout (measurement only)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n* DEBUG #8557: measure with the card settled before the gap is read (measurement only)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n* Story HeldAcrossTheGapToTheCard: read the gap once the card is in its place (#8557)\n\nThe card arrives from a quarter of a rem nearer its row, so the gap read while it moved\nput its middle anywhere within two pixels, on the list or off it from run to run. Drops\nthe [DEBUG-8557] measurement loop.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T06:27:41Z",
+          "tree_id": "920f6a66b6a37b3b2ffb05cc5de5c08393261e41",
+          "url": "https://github.com/purlis/purlis/commit/9720d85e5212c293024f59e42014a88f875543c1"
+        },
+        "date": 1796195591122,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3550395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.330, 0.349, 0.355, 0.356, 0.373 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.630933,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.173, 16.207, 16.631, 16.729, 16.858 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7343205,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.868, 101.033, 101.734, 101.796, 102.345 ms"
           }
         ]
       }
