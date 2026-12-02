@@ -22,8 +22,11 @@
 //!   refused.
 //!
 //! Where the tables stop is where the list is kept (ADR 0128 Open item 6): a field GitHub adds
-//! tomorrow is refused until it is read and added. Writes cannot walk out of the repo at all:
-//! every mutation is tied to an allowed repo, and what it asks back is read like any query.
+//! tomorrow is refused until it is read and added, as [`Refusal::GraphqlFieldNotCarried`];
+//! [`Refusal::GraphqlOtherRepo`] is said only where another repo is involved ([`REACHES_OUT`]),
+//! and a document whose shape is not one, or that gives a key twice, is [`Refusal::GraphqlParse`].
+//! Writes cannot walk out of the repo at all: every mutation is tied to an allowed repo, and what
+//! it asks back is read like any query.
 
 use std::collections::HashMap;
 
@@ -456,6 +459,9 @@ pub(crate) fn decide<'a>(
         Some(_) => return Err(Refusal::GraphqlParse),
     };
     let document = parse(query).ok_or(Refusal::GraphqlParse)?;
+    if gives_a_key_twice(query) {
+        return Err(Refusal::GraphqlParse);
+    }
 
     let mut fragments = HashMap::new();
     for definition in &document.definitions {
@@ -697,6 +703,180 @@ fn defaults<'a>(defs: &[VariableDefinition<'a, String>]) -> Vec<(String, Value<'
         .collect()
 }
 
+/// The fields, roots and types that are known to reach beyond the repo they are read from: an
+/// organisation, a user, their repositories, a search, and the timeline items that carry another
+/// repo's issue or pull request (a cross-reference, a connection, a duplicate mark, a transfer).
+/// One of them that is not on the tables is refused as another repo's; any other name not on them
+/// is [`Refusal::GraphqlFieldNotCarried`], so "other repo" is said only where one is involved.
+const REACHES_OUT: &[&str] = &[
+    // GitHub.
+    "organization",
+    "organizations",
+    "user",
+    "users",
+    "repositoryOwner",
+    "enterprise",
+    "repositories",
+    "repositoriesContributedTo",
+    "topRepositories",
+    "starredRepositories",
+    "watching",
+    "forks",
+    "pinnedItems",
+    "pinnableItems",
+    "contributionsCollection",
+    "gists",
+    "projectsV2",
+    "search",
+    "source",
+    "subject",
+    "canonical",
+    "duplicate",
+    "CrossReferencedEvent",
+    "ConnectedEvent",
+    "DisconnectedEvent",
+    "MarkedAsDuplicateEvent",
+    "UnmarkedAsDuplicateEvent",
+    "TransferredEvent",
+    "ReferencedEvent",
+    // GitLab.
+    "group",
+    "groups",
+    "namespace",
+    "projects",
+];
+
+/// The refusal for a field, root or type `name` that is not on the tables, met under `parent`
+/// (`None` at the root): another repo's where the name reaches out, or where `parent` is an object
+/// that may be another repo's ([`schema::is_reference`]).
+fn not_carried(parent: Option<&Ty>, name: &str) -> Refusal {
+    let under_a_reference = matches!(parent, Some(Ty::Obj(t)) if schema::is_reference(t));
+    if under_a_reference || REACHES_OUT.contains(&name) {
+        Refusal::GraphqlOtherRepo
+    } else {
+        Refusal::GraphqlFieldNotCarried
+    }
+}
+
+/// **Whether `query`, a document [`parse`] has read, gives the same name twice in one argument
+/// list, variable list or input object** (#8418). `graphql-parser` keeps one of two same-named
+/// input keys (its objects are maps), and the forge may read the other, so such a document is
+/// refused rather than decided by a reading the forge may not share. The parser does not expose
+/// its tokens, so this reads the document's lexical shape: strings, block strings and comments
+/// are skipped, a `{` opened inside `(` or `[`, or inside another input object, is an input
+/// object, and a name followed by `:` in an argument list or an input object is a key. Aliases
+/// in a selection set are not keys. Each list's keys are a set, so the reading is linear.
+fn gives_a_key_twice(query: &str) -> bool {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Scope {
+        Arguments,
+        Object,
+        List,
+        Selection,
+    }
+    let bytes = query.as_bytes();
+    let mut stack: Vec<(Scope, std::collections::HashSet<&str>)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'#' => {
+                i = end_of_comment(bytes, i);
+                continue;
+            }
+            b'"' => {
+                i = end_of_string(bytes, i);
+                continue;
+            }
+            b'(' => stack.push((Scope::Arguments, Default::default())),
+            b'[' => stack.push((Scope::List, Default::default())),
+            b'{' => {
+                let input = matches!(
+                    stack.last(),
+                    Some((Scope::Arguments | Scope::Object | Scope::List, _))
+                );
+                let scope = if input {
+                    Scope::Object
+                } else {
+                    Scope::Selection
+                };
+                stack.push((scope, Default::default()));
+            }
+            b')' | b']' | b'}' => {
+                stack.pop();
+            }
+            b if b == b'_' || b.is_ascii_alphanumeric() => {
+                let start = i;
+                while i < bytes.len() && (bytes[i] == b'_' || bytes[i].is_ascii_alphanumeric()) {
+                    i += 1;
+                }
+                // A number's digits are no name.
+                let is_name = !bytes[start].is_ascii_digit();
+                if let Some((Scope::Arguments | Scope::Object, keys)) = stack.last_mut()
+                    && is_name
+                    && next_significant(bytes, i) == Some(b':')
+                    && !keys.insert(&query[start..i])
+                {
+                    return true;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Where the comment that starts at `at` ends: at its line's end.
+fn end_of_comment(bytes: &[u8], at: usize) -> usize {
+    bytes[at..]
+        .iter()
+        .position(|b| matches!(b, b'\n' | b'\r'))
+        .map_or(bytes.len(), |n| at + n)
+}
+
+/// Where the string or block string that starts at `at` ends: just past its closing quote. A
+/// block string ends at the first `"""` not escaped as `\"""`; a string at the first `"` not
+/// escaped by a backslash.
+fn end_of_string(bytes: &[u8], at: usize) -> usize {
+    const BLOCK: &[u8] = b"\"\"\"";
+    const ESCAPED_BLOCK: &[u8] = b"\\\"\"\"";
+    if bytes[at..].starts_with(BLOCK) {
+        let mut i = at + BLOCK.len();
+        while i < bytes.len() {
+            if bytes[i..].starts_with(ESCAPED_BLOCK) {
+                i += ESCAPED_BLOCK.len();
+            } else if bytes[i..].starts_with(BLOCK) {
+                return i + BLOCK.len();
+            } else {
+                i += 1;
+            }
+        }
+        return bytes.len();
+    }
+    let mut i = at + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// The next byte at or after `at` that is not ignored: white space, a comma, a comment.
+fn next_significant(bytes: &[u8], mut at: usize) -> Option<u8> {
+    while at < bytes.len() {
+        match bytes[at] {
+            b' ' | b'\t' | b'\n' | b'\r' | b',' => at += 1,
+            b'#' => at = end_of_comment(bytes, at),
+            other => return Some(other),
+        }
+    }
+    None
+}
+
 struct Context<'a, 'd> {
     kind: Kind,
     repos: &'a [&'a AllowedRepo],
@@ -721,27 +901,29 @@ impl<'d> Context<'_, 'd> {
         depth: usize,
     ) -> Result<(), Refusal> {
         if depth > MAX_DEPTH {
-            return Err(Refusal::GraphqlOtherRepo);
+            return Err(Refusal::GraphqlParse);
         }
         for selection in &set.items {
             match selection {
                 Selection::Field(field) => {
                     let ty = schema::field(self.kind, parent, &field.name)
-                        .ok_or(Refusal::GraphqlOtherRepo)?;
+                        .ok_or_else(|| not_carried(Some(parent), &field.name))?;
                     if *parent == Ty::Obj("Ref") && field.name == "compare" {
                         self.check_compare(field, vars)?;
                     }
                     let selects = !field.selection_set.items.is_empty();
                     match (ty, selects) {
                         (Ty::Leaf, false) => {}
-                        (Ty::Leaf, true) | (_, false) => return Err(Refusal::GraphqlOtherRepo),
+                        // A leaf with a selection, or an object without one: no document the
+                        // forge answers.
+                        (Ty::Leaf, true) | (_, false) => return Err(Refusal::GraphqlParse),
                         (ty, true) => self.walk(&ty, &field.selection_set, vars, depth + 1)?,
                     }
                 }
                 Selection::InlineFragment(fragment) => {
                     let ty = match &fragment.type_condition {
                         Some(TypeCondition::On(name)) => schema::narrow(self.kind, parent, name)
-                            .ok_or(Refusal::GraphqlOtherRepo)?,
+                            .ok_or_else(|| not_carried(Some(parent), name))?,
                         None => *parent,
                     };
                     self.walk(&ty, &fragment.selection_set, vars, depth + 1)?;
@@ -750,10 +932,10 @@ impl<'d> Context<'_, 'd> {
                     let fragment = self
                         .fragments
                         .get(spread.fragment_name.as_str())
-                        .ok_or(Refusal::GraphqlOtherRepo)?;
+                        .ok_or(Refusal::GraphqlParse)?;
                     let TypeCondition::On(name) = &fragment.type_condition;
-                    let ty =
-                        schema::narrow(self.kind, parent, name).ok_or(Refusal::GraphqlOtherRepo)?;
+                    let ty = schema::narrow(self.kind, parent, name)
+                        .ok_or_else(|| not_carried(Some(parent), name))?;
                     self.walk(&ty, &fragment.selection_set, vars, depth + 1)?;
                 }
             }
@@ -792,10 +974,10 @@ impl<'d> Context<'_, 'd> {
         for selection in &set.items {
             // A root made of fragments is not read through: refuse it.
             let Selection::Field(field) = selection else {
-                return Err(Refusal::GraphqlOtherRepo);
+                return Err(Refusal::GraphqlFieldNotCarried);
             };
             if !root_allowed(self.kind, &field.name) {
-                return Err(Refusal::GraphqlOtherRepo);
+                return Err(not_carried(None, &field.name));
             }
             let ty = match field.name.as_str() {
                 "viewer" => Ty::Obj("User"),
@@ -829,11 +1011,11 @@ impl<'d> Context<'_, 'd> {
                     if field.selection_set.items.is_empty() {
                         continue;
                     }
-                    return Err(Refusal::GraphqlOtherRepo);
+                    return Err(Refusal::GraphqlParse);
                 }
             };
             if field.selection_set.items.is_empty() {
-                return Err(Refusal::GraphqlOtherRepo);
+                return Err(Refusal::GraphqlParse);
             }
             self.walk(&ty, &field.selection_set, vars, 0)?;
         }

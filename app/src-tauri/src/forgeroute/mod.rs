@@ -1731,6 +1731,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::GraphqlOtherRepo | Refusal::GraphqlPullRequestOtherRepo => {
             "the GraphQL document reaches a repo that is not the chat's"
         }
+        Refusal::GraphqlFieldNotCarried => {
+            "the GraphQL document asks for a field that is not on the list of what a chat may read"
+        }
         Refusal::CredentialInQuery => "a credential was in the query string",
         Refusal::Multipart => "a multipart body is not allowed here",
         Refusal::CredentialInBody => "a credential was in the request body",

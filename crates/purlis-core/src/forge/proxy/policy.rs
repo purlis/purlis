@@ -89,6 +89,10 @@ pub enum Refusal {
     GraphqlUnknownMutation,
     /// A GraphQL document that reaches a repo, or an object, that is not the chat's.
     GraphqlOtherRepo,
+    /// A GraphQL read of a field or a type that is not on the tables of what a chat may read
+    /// ([`super::schema`]), and that is not known to reach another repo (#8569): a field the list
+    /// was not told of, a repo's administration, or no field of that type at all.
+    GraphqlFieldNotCarried,
     /// [`Self::GraphqlOtherRepo`] for a `createPullRequest` or `updatePullRequestBranch` mutation
     /// (`gh pr create`, `gh pr update-branch`), the two that have a REST route to be told of.
     GraphqlPullRequestOtherRepo,
@@ -136,6 +140,9 @@ impl Refusal {
             // old app (ADR 0128 D3a); the app's own git has one for it (#7694, #7878).
             Self::UnknownChat | Self::WrongSentinel | Self::Locked => Some(
                 "this chat's forge route no longer takes its credential (purlis restarted, or the chat ended or was locked out); push with `purlis worktree push`, or start a new chat",
+            ),
+            Self::GraphqlFieldNotCarried => Some(
+                "a field or type this GraphQL document asks for is not on purlis's list of what a chat may read (or is not a field of that type); ask for the fields `gh` itself reads, or read the same through REST (`gh api repos/OWNER/REPO/...`)",
             ),
             Self::GraphqlPullRequestOtherRepo => Some(
                 "if the repo is this chat's own, the REST route for the same act is answered: `gh api repos/OWNER/REPO/pulls -X POST -f title=... -f head=BRANCH -f base=main` for gh pr create, `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch` for gh pr update-branch",
@@ -984,8 +991,9 @@ impl ChatPolicy {
             }
         }
 
-        // `GET /search/issues?q=`: issues and pull requests of one of the chat's own repos, which
-        // the query must name by exactly one `repo:` (the same reading as GraphQL's `search`).
+        // `GET /search/issues?q=` and `GET /search/commits?q=`: issues and pull requests, or
+        // commits, of one of the chat's own repos, which the query must name by exactly one
+        // `repo:` (the same reading as GraphQL's `search`).
         if method == "GET" && kind == Kind::GitHub {
             let prefix: &[&str] = if on_api_host || host == "github.com" {
                 &[]
@@ -995,7 +1003,7 @@ impl ChatPolicy {
             if (on_api_host || host != "github.com")
                 && strs.len() == prefix.len() + 2
                 && strs[..prefix.len()] == *prefix
-                && strs[prefix.len()..] == ["search", "issues"]
+                && matches!(strs[prefix.len()..], ["search", "issues" | "commits"])
             {
                 if !self.has_one_host(Kind::GitHub) {
                     return Err(Refusal::AmbiguousHost);
