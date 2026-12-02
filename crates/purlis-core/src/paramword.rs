@@ -90,6 +90,23 @@ fn past(src: &[char], k: usize, depth: usize) -> Option<usize> {
     })
 }
 
+/// **Where the shell word that starts at `from` ends**: at the first unquoted blank or operator
+/// character outside its quotes, expansions and substitutions, or `None` where one of them
+/// does not end or cannot be read for certain ([`closing_brace`]). The lexer splits a `${…}`
+/// that holds a substitution at its operators (`${x:-a$(b)}/c` is several of its words), and
+/// this finds the word the shell reads.
+pub fn word_end(src: &[char], from: usize) -> Option<usize> {
+    let mut k = from;
+    while k < src.len() {
+        let c = src[k];
+        if c.is_whitespace() || ";&|<>()".contains(c) {
+            return Some(k);
+        }
+        k = past(src, k, 0)?;
+    }
+    Some(src.len())
+}
+
 fn single_quote_end(src: &[char], from: usize) -> Option<usize> {
     (from..src.len()).find(|&k| src[k] == '\'')
 }
@@ -299,7 +316,17 @@ fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
             }
             ('$', Some('"')) if !dq => k += 1,
             ('$', Some('{')) => {
-                let close = past(src, k, depth).ok_or(Unread::Unknown)? - 1;
+                let Some(end) = past(src, k, depth) else {
+                    // A `${` with no `}` after it is a bad substitution to bash, which opens
+                    // nothing: the rest is read as written, as it always was. One whose `}`
+                    // cannot be told for certain is not read.
+                    if src[k..].contains(&'}') {
+                        return Err(Unread::Unknown);
+                    }
+                    push(&mut out, &src[k..].iter().collect::<String>());
+                    break;
+                };
+                let close = end - 1;
                 let mut options = vec![String::new()];
                 match gives(&src[k + 2..close]) {
                     Gives::Own => {}
@@ -345,7 +372,8 @@ fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
 /// An unquoted word is split into words and never read as operators or a comment, so its `#`,
 /// `;`, `|`, `&`, `<`, `>`, `(` and `)` are escaped and its newlines made blanks; its quotes and
 /// substitutions stay as they are. A `${` whose end this cannot find, and what follows it, is
-/// left as written.
+/// left as written, and so is a `case`'s subject, which is never split or run, so that taking
+/// it never makes a header that does not parse (`case ${1:-a b} in …`).
 pub fn with_defaults_taken(cmd: &str) -> Option<String> {
     if !cmd.contains("${") {
         return None;
@@ -376,7 +404,7 @@ fn rewrite(src: &[char], depth: usize, in_word: bool, out: &mut String, taken: &
                     return;
                 };
                 match gives(&src[k + 2..end - 1]) {
-                    Gives::Word(word) if depth < MAX_NESTING => {
+                    Gives::Word(word) if depth < MAX_NESTING && !after_case(out) => {
                         *taken = true;
                         rewrite(&word, depth + 1, !dq, out, taken);
                         k = end;
@@ -407,6 +435,18 @@ fn rewrite(src: &[char], depth: usize, in_word: bool, out: &mut String, taken: &
     }
 }
 
+/// Whether `out` ends with the word `case` and blanks: what comes next is a `case`'s subject.
+fn after_case(out: &str) -> bool {
+    let Some(head) = out.trim_end().strip_suffix("case") else {
+        return false;
+    };
+    out.len() > out.trim_end().len()
+        && head
+            .chars()
+            .last()
+            .is_none_or(|c| c.is_whitespace() || ";&|(".contains(c))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +463,13 @@ mod tests {
         assert_eq!(closing_brace(&src, 2), Some(7));
         assert!(spelt("${y:+'${'}${x:-.charter}/v").contains(&".charter/v".to_owned()));
         assert!(spelt("${x:-.charter}${y:+'}'}/v").contains(&".charter/v".to_owned()));
+        // No `}` at all: a bad substitution, read as written.
+        assert_eq!(spelt("a${x:-="), vec!["a${x:-=".to_owned()]);
+        // A `}` whose place a `case` in a substitution hides: not read.
+        assert_eq!(
+            spellings("${x:-$(case a in a) echo };; esac)}"),
+            Err(Unread::Unknown)
+        );
     }
 
     #[test]
@@ -456,5 +503,10 @@ mod tests {
             Some("cat \\#a\\;b c f")
         );
         assert_eq!(with_defaults_taken("cat ${x} '${y:-a}'"), None);
+        assert_eq!(with_defaults_taken("case ${1:-a b} in *) ;; esac"), None);
+        assert_eq!(
+            with_defaults_taken("showcase ${x:-a}").as_deref(),
+            Some("showcase a")
+        );
     }
 }

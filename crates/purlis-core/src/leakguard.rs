@@ -1908,19 +1908,21 @@ fn opens(paths: &[String], where_: &str, sources: &Sources) -> Option<String> {
 }
 
 /// `text` as written, then every spelling of each of its `sources` ([`paramword::spellings`]),
-/// or of `text` itself where it has none.
-fn spelt(text: &str, sources: &[String]) -> Result<Vec<String>, paramword::Unread> {
+/// or of `text` itself where it has none. A source that is `None` could not be found for
+/// certain, and is not read.
+fn spelt(text: &str, sources: &[Option<String>]) -> Result<Vec<String>, paramword::Unread> {
     let mut out = vec![text.to_owned()];
     if !text.contains('$') && sources.is_empty() {
         return Ok(out);
     }
-    let own = [text.to_owned()];
+    let own = [Some(text.to_owned())];
     let sources = if sources.is_empty() {
         &own[..]
     } else {
         sources
     };
     for source in sources {
+        let source = source.as_deref().ok_or(paramword::Unread::Unknown)?;
         for spelling in paramword::spellings(source)? {
             if !out.contains(&spelling) {
                 out.push(spelling);
@@ -1949,8 +1951,18 @@ pub const UNREAD_EXPANSION_REASON: &str = "opens a path through a `${…}` form 
 /// word's expansions are read from its quotes (#8598 round 2: a quoted `${` or `}` is no
 /// brace). Every word is kept, so a quoted word and a bare one with the same text are both
 /// read.
+///
+/// The lexer splits a `${…}` that holds a substitution at its operators, so such a word's
+/// source is the whole shell word it begins ([`paramword::word_end`]): `${x:-.charter$(true)}`
+/// and the `/vaults/f.json` after it are one path. Where that word's end cannot be found for
+/// certain, though a `}` follows, the source is `None`; where no `}` follows, the `${` is a bad
+/// substitution and is read as written.
 #[derive(Default)]
-struct Sources(Vec<(String, String)>);
+struct Sources(Vec<(String, Option<String>)>);
+
+/// How many words of one text [`Sources::of_text`] reads to their shell word's end before it
+/// takes the rest as unreadable, so that a hostile line costs its length times this at most.
+const WORDS_READ_TO_THEIR_END: usize = 64;
 
 impl Sources {
     /// The sources of `text`'s words, read the way [`shellseg::segment_argv`] reads it.
@@ -1963,18 +1975,36 @@ impl Sources {
             return Self::default();
         };
         let chars: Vec<char> = text.chars().collect();
+        let last_brace = chars.iter().rposition(|c| *c == '}');
+        let mut read_to_their_end = 0;
         let words = toks.into_iter().filter_map(|t| {
             let start = usize::try_from(t.start).ok()?;
             let end = usize::try_from(t.end).ok()?;
-            let source: String = chars.get(start..end)?.iter().collect();
-            source.contains('$').then_some((t.text, source))
+            let written = chars.get(start..end)?;
+            let source: String = written.iter().collect();
+            if !source.contains('$') {
+                return None;
+            }
+            // A `${` the token leaves open, though the line closes it.
+            let cut = source.contains("${")
+                && paramword::spellings(&source).is_ok_and(|s| s.iter().any(|s| s.contains("${")))
+                && last_brace.is_some_and(|at| at >= end);
+            if !cut {
+                return Some((t.text, Some(source)));
+            }
+            read_to_their_end += 1;
+            let whole = (read_to_their_end <= WORDS_READ_TO_THEIR_END)
+                .then(|| paramword::word_end(&chars, start))
+                .flatten()
+                .map(|to| chars[start..to.max(end)].iter().collect());
+            Some((t.text, whole))
         });
         Self(words.collect())
     }
 
     /// The sources of every word whose text is `text`. Few words of a line differ from their
     /// source, so a scan is cheap.
-    fn of(&self, text: &str) -> Vec<String> {
+    fn of(&self, text: &str) -> Vec<Option<String>> {
         self.0
             .iter()
             .filter(|(t, _)| t == text)
