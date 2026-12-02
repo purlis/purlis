@@ -1,13 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Ten concurrent removals all finish** (R-132): ten runs, each removing its own folder of one
-//! workspace, start together and share the workspace's claims lock; each finishes, one mark and
-//! one Removed line a folder, none failed, and no run waited for the lock as long as a claim
-//! waits at most. The longest wait is printed as evidence, not gated.
+//! **Ten concurrent removals all finish** (R-132, #4293): ten runs, each removing its own folder
+//! of one workspace, start together and share the workspace's claims lock; each finishes, one
+//! mark and one Removed line a folder, none failed. None queued on the lock: no run waited for
+//! it half as long as the quickest whole run took, which a lock held over a removal's git work
+//! makes the next run wait out. That bound is relative, so a loaded runner moves both sides. The
+//! longest wait is printed as evidence against the design's 100 ms, not gated (R-532).
 
 use std::sync::Barrier;
 use std::time::Duration;
+
+use purlis_core::forge::budget::{SystemClock, Time};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forklock::counting;
@@ -39,7 +43,10 @@ fn ten_concurrent_removals_all_finish() {
                 let (f, records, start) = (&f, &records, &start);
                 s.spawn(move || {
                     start.wait();
-                    counting::counted(|| {
+                    // The time seam's monotonic clock (R-605): a whole run's length.
+                    let clock = SystemClock::new();
+                    let began = clock.monotonic();
+                    let ran = counting::counted(|| {
                         swept_with(
                             &f.plane,
                             Scope::Folders(vec![folder(f, piece)]),
@@ -47,7 +54,8 @@ fn ten_concurrent_removals_all_finish() {
                             records,
                             &OpenChats::nobody,
                         )
-                    })
+                    });
+                    (ran, Duration::from_millis(clock.monotonic() - began))
                 })
             })
             .collect();
@@ -55,7 +63,8 @@ fn ten_concurrent_removals_all_finish() {
     });
 
     let mut most_us = 0;
-    for ((swept, said), tally) in &ran {
+    let quickest = ran.iter().map(|(_, took)| *took).min().unwrap();
+    for (((swept, said), tally), _) in &ran {
         assert!(swept.failed.is_empty(), "{said:?}\n{swept:?}");
         assert_eq!(swept.removed.len(), 1, "{said:?}\n{swept:?}");
         assert_eq!(tally.claims_windows, 1, "{tally:?}");
@@ -74,6 +83,10 @@ fn ten_concurrent_removals_all_finish() {
     assert!(records.markers().is_empty());
     let most = Duration::from_micros(u64::try_from(most_us).unwrap());
     assert!(most < A_CLAIM_WAITS_AT_MOST, "waited {most:?}");
+    assert!(
+        most < quickest / 2,
+        "a run waited {most:?} for the claims lock; the quickest whole run took {quickest:?}"
+    );
     // Evidence (R-532): the longest any of the ten waited for the claims lock.
     println!("the longest claims-lock wait of {RUNS} concurrent removals: {most:?}");
 }

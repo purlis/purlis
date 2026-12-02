@@ -790,9 +790,10 @@ fn judge(
         .and_then(|p| p.locked.clone())
         .filter(|reason| super::purlis_locked(reason).is_none());
     let commits = if let Some(reason) = locked {
-        // STUB(R-113): the reason git holds dropped.
-        let _ = reason;
-        Err(PruneKept::Locked(None))
+        let reason = reason.trim();
+        Err(PruneKept::Locked(
+            (!reason.is_empty()).then(|| reason.to_owned()),
+        ))
     } else {
         finished::own(
             plane,

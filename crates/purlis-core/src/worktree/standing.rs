@@ -394,8 +394,8 @@ pub fn without_hidden_refs() -> String {
 /// (R-060); else a new ULID at the system clock's time. `None` where no randomness could be
 /// had, and the branch is then kept.
 pub fn removal_id() -> Option<ulid::Ulid> {
-    // STUB(R-060): the mark's id never used.
-    crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok()
+    MARK.with(std::cell::Cell::get)
+        .or_else(|| crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok())
 }
 
 thread_local! {

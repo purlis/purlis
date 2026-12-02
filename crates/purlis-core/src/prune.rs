@@ -125,10 +125,7 @@ impl Marking {
     pub fn ended(self, root: &Path, went: bool, now: Timestamp) -> std::io::Result<()> {
         use crate::sweep::{BranchFate, BranchOutcome, Step};
         let ts = now.to_string();
-        // STUB(R-060): no branch outcome and no Removed line.
         let written = if went {
-            self.records.step(&self.mark, Step::Removed { ts })
-        } else if went {
             let m = &self.marked;
             let outcome = if m.branch.is_empty()
                 || worktree::standing::tip(root, &m.ws, &m.repo, &m.branch).is_some()

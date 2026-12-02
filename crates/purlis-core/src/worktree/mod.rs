@@ -1298,11 +1298,6 @@ pub(crate) fn clear_registration(
     piece: &str,
     mark: ulid::Ulid,
 ) -> Result<bool, Refusal> {
-    // STUB(R-582): step 12 does nothing.
-    if true {
-        let _ = (ws, repo, piece, mark);
-        return Ok(false);
-    }
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
     let Some(found) = list(plane, ws, repo)?

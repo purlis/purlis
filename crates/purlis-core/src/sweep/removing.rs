@@ -247,6 +247,7 @@ fn remove_one(
     let path = real_path(plane, folder);
     // Who is open, read again for this folder before its mark (R-070), with no lock held: the
     // claims lock never waits on a host.
+    let before = super::who_is_open(asked);
 
     // Steps 2 to 5, under the workspace's claims lock: one small read and one append.
     let held = {
@@ -257,12 +258,23 @@ fn remove_one(
                 return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
             }
         };
-        // STUB(R-113, R-532): who is open asked, and git run, under the claims lock.
-        let _before = super::who_is_open(asked);
-        let _ = worktree::list(plane, &folder.ws, &folder.repo);
-        // STUB(R-070): no step 2.
-        // STUB(R-113, fail closed): no step 3; an unreadable record read as none.
-        let _ = asked.records.being_removed(folder);
+        // Step 2: a chat that holds or stands in it keeps it.
+        if let Some(kept) = holder(plane, asked, &at, path.as_deref(), &before) {
+            drop(claims);
+            return Went::Kept(kept);
+        }
+        // Step 3: another sweep, prune or Remove has it.
+        match asked.records.being_removed(folder) {
+            Ok(false) => {}
+            Ok(true) => {
+                drop(claims);
+                say(Say::Fail(
+                    format!("{named}: purlis is already removing this folder").into(),
+                ));
+                return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
+            }
+            Err(why) => return not_recorded(&why, &named, &tip, say),
+        }
         // Step 4: the mark's lock, then `marked`, which makes the open marker. Recorded first,
         // or not removed at all (fail closed); held to the end of the removal.
         let held = match asked.records.lock_mark(&mark) {
@@ -346,10 +358,6 @@ fn confirm_in_place(
     path: Option<&Path>,
     broker: &dyn Broker,
 ) -> Option<PruneKept> {
-    // STUB(R-114): no step 6.
-    if true {
-        return None;
-    }
     let after = super::who_is_open(asked);
     if let Some(kept) = holder(plane, asked, at, path, &after) {
         return Some(kept);
@@ -621,10 +629,6 @@ pub(super) fn settle_owned(
     patience: &dyn Fn() -> Box<dyn FnMut() -> bool>,
     say: &mut dyn FnMut(Say),
 ) {
-    // STUB(R-117, R-583): no roll-forward and no retry.
-    if true {
-        return;
-    }
     let records = asked.records;
     let Ok(marks) = records.open_marks(ws) else {
         return;
@@ -687,8 +691,10 @@ fn retry_pending(
     say: &mut dyn FnMut(Say),
 ) {
     let (outcome, why) = match records.restoring(mark) {
-        // STUB(R-583, fail closed): a restore record that cannot be read read as none.
-        Err(_) => branch_outcome(plane, marked, mark, wait, say),
+        Err(why) => {
+            tracing::warn!("purlis: a pending branch delete waits: {why}");
+            return;
+        }
         Ok(true) => (
             BranchOutcome::Kept,
             Some("a Restore of it began".to_owned()),

@@ -31,6 +31,15 @@ struct Left {
     hidden: Option<String>,
 }
 
+/// One removal path, run on a plane of its own: the plane, the branch's tip before, and what it
+/// left.
+type RemovalPath = Box<dyn Fn() -> (Fixture, String, Left)>;
+
+/// The time each path removes at: the sweep's own in these tests, never the clock's.
+fn at() -> jiff::Timestamp {
+    jiff::Timestamp::from_second(1_764_000_000).unwrap()
+}
+
 /// The commit `name` names in `f`'s clone.
 fn commit(f: &Fixture, name: &str) -> Option<String> {
     let out = support::git_tried(&f.clone, &["rev-parse", "--verify", "-q", name]);
@@ -67,7 +76,7 @@ fn swept(mode: Mode) -> (Fixture, String, Left) {
 fn recorded(f: &Fixture, piece: &str) -> Left {
     let state = purlis_core::appstate::dir(&f.plane).expect("the state");
     let removed = Removed::at(&state)
-        .read(&f.ws, jiff::Timestamp::now(), Limits::default().keep_for)
+        .read(&f.ws, at(), Limits::default().keep_for)
         .unwrap();
     let mine: Vec<_> = removed
         .entries
@@ -93,7 +102,7 @@ fn terminal() -> (Fixture, String, Left) {
     let piece = "done";
     cut(&f, piece);
     let tip = commit(&f, &format!("refs/heads/{piece}")).expect("its branch");
-    let now = jiff::Timestamp::now();
+    let now = at();
     let marking = purlis_core::prune::mark_removal(&f.plane, &folder(&f, piece), true, false, now)
         .unwrap()
         .expect("recorded");
@@ -147,7 +156,7 @@ fn brokered() -> (Fixture, String, Left) {
             },
         },
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-        jiff::Timestamp::now(),
+        at(),
     );
     assert!(matches!(answer, Answer::Said { code: 0, .. }), "{answer:?}");
     let left = recorded(&f, piece);
@@ -165,7 +174,7 @@ fn every_removal_path_takes_the_mark_the_line_and_the_hidden_ref() {
     let you = Mode::You {
         judge: Judge::Finished,
     };
-    let paths: [(&str, Box<dyn Fn() -> (Fixture, String, Left)>); 5] = [
+    let paths: [(&str, RemovalPath); 5] = [
         (
             "the sweep's automatic removal",
             Box::new(|| swept(Mode::Auto)),

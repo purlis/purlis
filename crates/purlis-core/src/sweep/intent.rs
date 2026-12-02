@@ -691,8 +691,10 @@ impl Records for StateRecords {
         match self.read(id)? {
             None => Ok(None),
             Some(MarkFile::Lines(lines)) => Ok(Some(lines.into_iter().map(|l| l.step).collect())),
-            // STUB(R-526): an unreadable record read as none.
-            Some(MarkFile::Unreadable(_)) => Ok(None),
+            Some(MarkFile::Unreadable(_)) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the intent record of {id} cannot be read"),
+            )),
         }
     }
 
@@ -751,10 +753,12 @@ impl Records for StateRecords {
             .iter()
             .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
         {
-            // STUB(R-526): a line that does not parse passed over.
-            let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
-                continue;
-            };
+            let value: serde_json::Value = serde_json::from_slice(line).map_err(|why| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("the restore record of {} cannot be read: {why}", mark.id),
+                )
+            })?;
             begun |= matches!(
                 value.get("step").and_then(serde_json::Value::as_str),
                 Some("restoring" | "restored")
