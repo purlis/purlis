@@ -116,6 +116,7 @@ pub mod finished;
 pub mod firstrun;
 pub mod firsttask;
 pub mod floorguard;
+pub mod foldermoved;
 pub mod footer;
 pub mod footerclaim;
 pub mod forge;

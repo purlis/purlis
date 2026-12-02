@@ -2486,6 +2486,23 @@ pub struct OpenChats {
     /// Whether who is open is not known yet: whoever runs the chats has not answered, or its
     /// answer could not be read (R-069, D0.17). Read as `unnamed` is: every folder is then kept.
     pub unknown: bool,
+    /// Why the session host's answer is not known, where it is the host's that is not (H1.1,
+    /// R-630): `None` while who is open is known, and while the window, not the host, does not
+    /// know it yet. The host's next answer clears it.
+    pub unknown_why: Option<HostUnknown>,
+}
+
+/// **Why the session host did not say who is open** (H1.1, R-630, D24.12): each reads
+/// [`OpenChats::unknown`], so every folder is kept, and none stops the sweeper's thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostUnknown {
+    /// It did not answer within `sweep::Limits.host_answer_within`.
+    NotAnswered,
+    /// The link to it is gone, or closed during the call: the host restarted, or the project
+    /// is not held on a link to it yet.
+    LinkLost,
+    /// It is older than the call and refused it as a command it does not know.
+    HostTooOld,
 }
 
 impl OpenChats {
@@ -2496,6 +2513,7 @@ impl OpenChats {
             stand_at: Vec::new(),
             unnamed: false,
             unknown: false,
+            unknown_why: None,
         }
     }
 
@@ -2673,6 +2691,7 @@ pub fn tidy_at_open(
         stand_at: at_open.stand_at.clone(),
         unnamed: at_open.live.iter().any(|chat| chat.id.is_none()),
         unknown: false,
+        unknown_why: None,
     };
     tidy_all(
         root,

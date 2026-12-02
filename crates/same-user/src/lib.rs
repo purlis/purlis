@@ -49,6 +49,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::Path;
 
 mod ancestry;
+#[cfg(unix)]
+mod held;
 pub mod volume;
 pub use ancestry::{
     MOST_GENERATIONS, NotOurHost, Parents, boot_time_in, inside_a_chat, judge, session_of,
@@ -60,6 +62,8 @@ pub use ancestry::{
     lsof_executables_command, lsof_listed, lsof_names, socket_holder, sockets_held_by, undeleted,
 };
 
+#[cfg(unix)]
+pub use held::{Entry, EntryKind, HeldDirectory};
 #[cfg(windows)]
 mod win_ffi;
 #[cfg(windows)]
@@ -345,46 +349,7 @@ impl PrivateDirectory {
     /// made or changed, a folder not there is [`io::ErrorKind::NotFound`], and one others may
     /// reach is refused. Either way it must be a directory this user owns.
     pub fn open_dir(&self, name: &str, make: bool) -> io::Result<PrivateDirectory> {
-        use nix::fcntl::OFlag;
-        use nix::sys::stat::Mode;
-        plain_name(name)?;
-        let path = self.path.join(name);
-        if make {
-            match nix::sys::stat::mkdirat(&self.opened, name, Mode::from_bits_truncate(0o700)) {
-                Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
-                Err(err) => return Err(err.into()),
-            }
-        }
-        let opened = File::from(
-            nix::fcntl::openat(
-                &self.opened,
-                name,
-                OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|err| {
-                let err = io::Error::from(err);
-                if err.kind() == io::ErrorKind::NotFound {
-                    err
-                } else {
-                    refused_open(&path, "a directory", err)
-                }
-            })?,
-        );
-        let found = opened.metadata()?;
-        if !found.is_dir() {
-            return Err(not_private(&path, "is not a directory"));
-        }
-        owned_by(&path, &found, Uid::effective())?;
-        if make {
-            opened.set_permissions(std::fs::Permissions::from_mode(0o700))?;
-        } else if found.mode() & 0o077 != 0 {
-            return Err(not_private(
-                &path,
-                &format!("may be reached by others (mode {:o})", found.mode() & 0o777),
-            ));
-        }
-        Ok(PrivateDirectory { opened, path })
+        private_at(&self.opened, &self.path, name, make)
     }
 
     fn open_of(dir: &Path, owner: Uid) -> io::Result<PrivateDirectory> {
@@ -527,10 +492,99 @@ impl PrivateDirectory {
         Ok(file)
     }
 
+    /// The names in this directory, `.` and `..` aside, listed through the held descriptor, so
+    /// a directory put in its place by path is never the one listed. What each name is, is the
+    /// caller's to check as it opens it ([`PrivateDirectory::open_file`],
+    /// [`PrivateDirectory::open_dir`]), which follow no link. A name that is not UTF-8 is
+    /// passed by.
+    pub fn names(&self) -> io::Result<Vec<String>> {
+        use nix::fcntl::OFlag;
+        use nix::sys::stat::Mode;
+        let mut dir = nix::dir::Dir::openat(
+            &self.opened,
+            ".",
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?;
+        let mut names = Vec::new();
+        for entry in dir.iter() {
+            let entry = entry.map_err(io::Error::from)?;
+            if let Ok(name) = entry.file_name().to_str()
+                && name != "."
+                && name != ".."
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// Syncs the directory itself (`fsync` of the held descriptor), so a file made in it
+    /// survives a crash by its name.
+    pub fn sync(&self) -> io::Result<()> {
+        nix::unistd::fsync(&self.opened).map_err(io::Error::from)
+    }
+
     /// The path the directory was opened by, for what is said of it.
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// [`PrivateDirectory::open_dir`], below the directory held by `parent`, opened by `parent_path`.
+#[cfg(unix)]
+fn private_at(
+    parent: &File,
+    parent_path: &Path,
+    name: &str,
+    make: bool,
+) -> io::Result<PrivateDirectory> {
+    use nix::fcntl::OFlag;
+    use nix::sys::stat::Mode;
+    plain_name(name)?;
+    let path = parent_path.join(name);
+    // Whether this call made the folder: only a folder it made is set `0700`; one already there
+    // is judged as it is, never tightened into looking like purlis's own.
+    let mut made = false;
+    if make {
+        match nix::sys::stat::mkdirat(parent, name, Mode::from_bits_truncate(0o700)) {
+            Ok(()) => made = true,
+            Err(nix::errno::Errno::EEXIST) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let opened = File::from(
+        nix::fcntl::openat(
+            parent,
+            name,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|err| {
+            let err = io::Error::from(err);
+            if err.kind() == io::ErrorKind::NotFound {
+                err
+            } else {
+                refused_open(&path, "a directory", err)
+            }
+        })?,
+    );
+    let found = opened.metadata()?;
+    if !found.is_dir() {
+        return Err(not_private(&path, "is not a directory"));
+    }
+    owned_by(&path, &found, Uid::effective())?;
+    if made {
+        opened.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    } else if found.mode() & 0o077 != 0 {
+        return Err(not_private(
+            &path,
+            &format!("may be reached by others (mode {:o})", found.mode() & 0o777),
+        ));
+    }
+    Ok(PrivateDirectory { opened, path })
 }
 
 /// The most [`read_private_file`] reads. What it is for is a credential, a few dozen bytes; a

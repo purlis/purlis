@@ -46,7 +46,7 @@ pub const NO_DATA_HOME: &str = "purlis has no usable data folder on this machine
 /// (none in a project or a git work tree, ADR 0075 §6, asked of the disk once per data home in a
 /// process, so a chat's open adds no walk of its folders); or, in a fenced build whose environment
 /// names no data home inside its fence, [`FENCED_DATA`] in the project's own tree.
-fn data_home(root: &Path) -> Option<PathBuf> {
+pub fn data_home(root: &Path) -> Option<PathBuf> {
     if crate::fence::FENCED {
         return match crate::datahome::root_in(&crate::envvar::var) {
             Some(data)

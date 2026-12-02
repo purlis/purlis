@@ -609,6 +609,21 @@ pub trait SessionHost: Send + Sync {
         Err(MOVES_NO_CHAT.to_owned())
     }
 
+    /// **Whether who is open in this project is the session host's to say** (H1.1, R-630): where
+    /// its chats run in a host, the sweeper asks it ([`SessionHost::ask_who_is_open`]) rather
+    /// than the window, which knows only once its chats are back. None here, by default.
+    fn answers_who_is_open(&self) -> bool {
+        false
+    }
+
+    /// **Asks the session host who is open in this project** (H1.1): `said` is told once, from
+    /// any thread, with the chats it runs there or why it could not say. Never waits: the call
+    /// runs on the link's own runtime, and the asker bounds the wait. Called under no lock of the
+    /// project's. One that runs no chats in a host has no link to ask over.
+    fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
+        said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
+    }
+
     /// Sends what a pane typed to the program: bytes, written to its pty as they are. Text is
     /// its UTF-8; a mouse report in the default encoding is bytes that are not text at all
     /// (charter#493).

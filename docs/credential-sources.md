@@ -193,7 +193,7 @@ push a CI file on GitHub. The everyday sign-in never asks for `workflow`. On the
 first time a held CI-file push needs it, a second device sign-in asks for what the account holds and
 `workflow`, and the result is its own keyring item (`purlis/@forge/<host>/<id>`, account
 `workflow`). It is read only by `workflow::for_ci_push`, for a push the person approved, in the
-app's own process; no chat's route reads it. **Its caller is slice F2's held push** (the seam is the
+app's own process; no chat's route reads it. It is kept as the pair GitHub's reply gives, and renewed before a held push when it is about to expire, as the everyday sign-in is (#8543); a renewal GitHub refuses ends it, and the ask says so. **Its caller is slice F2's held push** (the seam is the
 ask's approval, which is not built yet): `for_ci_push` has no caller until then, and a scan
 (`tests/it/provisioning_is_the_persons_press_in_the_window_only.rs`) fails if any source but the app
 names it. If GitHub folds the scope into the everyday token, the

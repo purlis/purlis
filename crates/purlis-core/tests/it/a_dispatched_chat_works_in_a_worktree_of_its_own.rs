@@ -1183,6 +1183,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         stand_at: vec![stood.path.join("src")],
         unnamed: false,
         unknown: false,
+        unknown_why: None,
     };
     assert_eq!(
         dispatchplace::tidy_recorded(
@@ -1225,6 +1226,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         stand_at: Vec::new(),
         unnamed: false,
         unknown: false,
+        unknown_why: None,
     };
     let tidy = |open: &dispatchplace::OpenChats| {
         dispatchplace::tidy_recorded(
@@ -1243,6 +1245,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         stand_at: Vec::new(),
         unnamed: false,
         unknown: false,
+        unknown_why: None,
     };
     assert_eq!(tidy(&unknown), Tidied::Kept);
     assert!(held.path.is_dir());
@@ -1283,6 +1286,7 @@ fn tidy_keeps_every_finished_folder_of_a_workspace_whose_claims_or_open_chats_ca
     // Nor while who is open is not known yet (R-069).
     let unknown = dispatchplace::OpenChats {
         unknown: true,
+        unknown_why: None,
         ..dispatchplace::OpenChats::nobody()
     };
     assert_eq!(tidy(&unknown), Tidied::Kept);
