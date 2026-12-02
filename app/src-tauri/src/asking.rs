@@ -2421,6 +2421,12 @@ pub const TRUST_ALL: &str = "trust-all";
 /// under the row, and trusts only those the person ticks, each with the clone Notice's own press.
 pub const CHOOSE: &str = "choose";
 
+/// **What Trust these clones says of the chats already running** (#8359): a chat's forge route is
+/// made as it starts, from the trust read then, and a running chat's environment and proxy cannot
+/// be given one, so a chat started before the press reaches GitHub only once it starts again.
+pub const STARTED_BEFORE: &str = "Chats already running get GitHub access only once they start \
+    again.";
+
 /// The key of the project's Trust these clones: one per project, however many clones it lists.
 const TRUST_CLONES_KEY: &str = "trust-clones";
 
@@ -2439,7 +2445,10 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
         session: 0,
         ask: TRUST_CLONES_KEY.to_owned(),
         says: said_inertly(&format!(
-            "{}: purlis did not clone {}. Trust {them} only if you made {them} yourself.",
+            // The warning and the restart first: the summary is cut at its width, and the list
+            // of clones, which the window also draws under the row, is the part that runs long.
+            "{}: trust {them} only if you made {them} yourself. {STARTED_BEFORE} purlis did not \
+             clone {}.",
             purlis_core::windowonly::TRUST_THESE_CLONES,
             named.join(", ")
         )),

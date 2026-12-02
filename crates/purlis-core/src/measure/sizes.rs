@@ -39,7 +39,8 @@ const V: u32 = 1;
 pub struct FolderSizes {
     /// The whole folder.
     pub total: Option<u64>,
-    /// Its build outputs, every kind ([`super::Measured::build_outputs_kb`]).
+    /// Its build outputs purlis may clear ([`super::Measured::can_go_kb`]): what "can go" and
+    /// the model's `Size::Known` read, so `.claude/.cc-writes` is never in it.
     pub build_outputs: Option<u64>,
     /// When it was measured, in ms since the epoch on the injected clock.
     pub measured_at: u64,
@@ -92,6 +93,15 @@ impl Sizes {
         Sizes { dir, folders }
     }
 
+    /// **Sizes kept in memory alone**, for a worker that keeps no file: [`Sizes::save`] is
+    /// never asked of it.
+    pub fn none() -> Sizes {
+        Sizes {
+            dir: PathBuf::new(),
+            folders: BTreeMap::new(),
+        }
+    }
+
     /// `folder`'s figures, where it has been measured.
     pub fn get(&self, folder: &Folder) -> Option<&FolderSizes> {
         self.folders.get(folder)
@@ -100,6 +110,11 @@ impl Sizes {
     /// Keeps `sizes` as `folder`'s.
     pub fn set(&mut self, folder: Folder, sizes: FolderSizes) {
         self.folders.insert(folder, sizes);
+    }
+
+    /// Forgets `folder`'s figures: it is gone.
+    pub fn forget(&mut self, folder: &Folder) {
+        self.folders.remove(folder);
     }
 
     /// Marks `folder` as due to be measured again, keeping its figures until it is.
@@ -142,6 +157,13 @@ impl Sizes {
                 .collect(),
         };
         let bytes = serde_json::to_vec(&file).map_err(io::Error::other)?;
+        // Never one it would refuse to read back (D28.13): it is rebuilt by measuring instead.
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > AT_MOST {
+            return Err(io::Error::other(format!(
+                "the folder sizes are {} bytes, past the {AT_MOST} a start reads",
+                bytes.len()
+            )));
+        }
         write(&self.dir, &bytes)
     }
 }

@@ -592,8 +592,9 @@ static UNRECORDED: Mutex<Vec<TrustTheseClones>> = Mutex::new(Vec::new());
 /// **Reads the clones of the project at `root` that purlis has no record of in the config home
 /// at `config_root`, and raises or settles its one ask for them** (R-336): one ask however many
 /// there are and however often they are read, changed only where they changed, and gone once
-/// there is none. Nothing is recorded: a clone is trusted only on the person's answer
-/// ([`trust_this_clone`]). Answers the clones, for the Notice that lists each.
+/// there is none. Nothing new is recorded: a clone is trusted only on the person's answer
+/// ([`trust_this_clone`]), and what moves first is only a clone's own record from before its key
+/// named the volume by UUID ([`crate::rekey`]). Answers the clones, for the Notice that lists each.
 ///
 /// **The ask lists only the clones a press can trust and a mint would count** (Q257, Q249): not
 /// one whose git directory is inside `writes`, the folders the project's live chats may write,
@@ -606,6 +607,9 @@ pub fn look_at_clones(
     config_root: &Path,
     writes: &[PathBuf],
 ) -> Vec<crate::forge::gitcredential::vouch::Unvouched> {
+    // A clone's records from before its key named the volume by UUID move to it first (#8359),
+    // so a reboot that dealt the volume a new device number never reads as a clone untrusted.
+    crate::rekey::project(root, config_root);
     let clones = crate::forge::gitcredential::vouch::unvouched_clones(root, config_root);
     if settle_clones(root, to_ask(root, &clones, writes)) {
         tell(root);

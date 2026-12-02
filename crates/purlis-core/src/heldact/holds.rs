@@ -773,21 +773,29 @@ fn perform(world: &World<'_>, act: &Act) -> Result<Made, NotDone> {
                 crate::forge::Kind::GitLab => None,
             };
             let new_branch = !matches!(against, super::Against::BranchTip);
-            let published = forge
-                .push_tip(repo, branch, tip, base, new_branch, secret.as_ref())
-                .map_err(|why| match why {
-                    super::PushError::SecondSignInRefused(said) => {
-                        world.workflow.refused(&forge.host());
-                        NotDone::SecondSignInRefused {
-                            host: forge.host(),
-                            said,
-                        }
-                    }
-                    super::PushError::Failed(said) => NotDone::PushFailed(said),
-                    super::PushError::NotSent(said) => NotDone::NotSent(said),
-                    super::PushError::Again(said) => NotDone::Forge(said),
-                    super::PushError::Unknown(said) => NotDone::PushUnknown(said),
-                })?;
+            let mut pushed = forge.push_tip(repo, branch, tip, base, new_branch, secret.as_ref());
+            // A 401 to a second token that can still be renewed renews it, and the push is sent
+            // once more with the new one (#8576): a 401 is the forge sending nothing, so nothing
+            // is pushed twice. A second 401 ends it.
+            if let (Err(super::PushError::SecondSignInRefused(_)), Some(refused)) =
+                (&pushed, &secret)
+                && let Some(again) = world.workflow.refused(&forge.host(), refused, true)
+            {
+                pushed = forge.push_tip(repo, branch, tip, base, new_branch, Some(&again));
+                if matches!(pushed, Err(super::PushError::SecondSignInRefused(_))) {
+                    world.workflow.refused(&forge.host(), &again, false);
+                }
+            }
+            let published = pushed.map_err(|why| match why {
+                super::PushError::SecondSignInRefused(said) => NotDone::SecondSignInRefused {
+                    host: forge.host(),
+                    said,
+                },
+                super::PushError::Failed(said) => NotDone::PushFailed(said),
+                super::PushError::NotSent(said) => NotDone::NotSent(said),
+                super::PushError::Again(said) => NotDone::Forge(said),
+                super::PushError::Unknown(said) => NotDone::PushUnknown(said),
+            })?;
             Ok(Made {
                 forked: None,
                 published: Some(published),

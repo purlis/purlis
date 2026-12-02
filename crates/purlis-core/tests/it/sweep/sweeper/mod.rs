@@ -18,6 +18,7 @@ mod a_link_in_another_window_s_records_is_not_followed;
 mod a_lock_failure_that_is_not_would_block_reads_state_unwritable;
 mod a_second_sweeper_cannot_take_the_lock_and_does_not_run;
 mod a_second_window_neither_sweeps_nor_removes;
+mod a_session_host_is_waited_for_at_most_its_bound;
 mod a_state_that_could_not_be_made_is_made_at_a_later_tick;
 mod a_stopped_run_judges_no_more_folders;
 mod a_stopped_sweeper_wakes_for_no_due;
@@ -148,7 +149,7 @@ impl Steps for Recording {
         Swept::default()
     }
 
-    fn measure(&self, limiter: &Limiter) {
+    fn measure(&self, _: &Pending, _: &Swept, limiter: &Limiter) {
         self.0
             .lock()
             .unwrap()
@@ -166,6 +167,7 @@ pub fn recording(plane: &Path, state: &Path, clock: &Arc<VirtualClock>, asked: &
         time: Arc::clone(clock) as _,
         steps: Box::new(move |_| Box::new(Recording(Arc::clone(&asked)))),
         limits: Limits::default(),
+        measure: None,
     }
 }
 
