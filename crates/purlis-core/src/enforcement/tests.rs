@@ -1670,6 +1670,46 @@ fn a_work_tree_moved_above_the_top_never_reads_the_planes_files_as_absent() {
 }
 
 #[test]
+fn an_empty_git_folder_in_the_plane_never_makes_the_repository_above_it_the_planes() {
+    // purlis's top is the first `.git` up from the plane, the empty one in the plane's own
+    // folder; git skips a `.git` that is no repository and finds the one above, where the
+    // plane's folder would read as that repository's top, and its open file as the plane's.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"open\"\n", None);
+    let n = top.path().join("n");
+    std::fs::create_dir(&n).expect("the plane's folder");
+    std::fs::write(n.join("charter.toml"), "[policy]\ntemplate = \"strict\"\n")
+        .expect("the plane's file");
+    committed_repository(top.path());
+    std::fs::create_dir(n.join(".git")).expect("an empty .git");
+    let read = manifest_at_head(&n);
+    assert!(read.is_err(), "{read:?}");
+}
+
+#[test]
+fn an_empty_git_folder_between_never_makes_another_folders_file_the_planes() {
+    // The plane is `a/b`, and `a` holds an empty `.git`: purlis's top is `a`, git's is the
+    // repository above, and git asked with its work tree at `a` names the plane `b/`, whose
+    // committed `b/charter.toml` at the top is another folder's open file.
+    let _home = OwnConfigHome::new();
+    let top = plane("", None);
+    let b = top.path().join("a").join("b");
+    std::fs::create_dir_all(&b).expect("a/b");
+    std::fs::write(b.join("charter.toml"), "[policy]\ntemplate = \"strict\"\n")
+        .expect("the plane's file");
+    std::fs::create_dir(top.path().join("b")).expect("b");
+    std::fs::write(
+        top.path().join("b").join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("another folder's file");
+    committed_repository(top.path());
+    std::fs::create_dir(top.path().join("a").join(".git")).expect("an empty .git");
+    let read = manifest_at_head(&b);
+    assert!(read.is_err(), "{read:?}");
+}
+
+#[test]
 fn a_head_that_names_a_missing_object_is_unread_not_a_repository_with_no_commit() {
     let _home = OwnConfigHome::new();
     let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");

@@ -976,16 +976,26 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
         return answers;
     }
     let every = |answer: Committed| vec![answer; files.len()];
-    let head = match run_as_written(
-        root,
-        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-        GIT_WAIT,
-    ) {
+    let Ok(held) = held_repository(root) else {
+        return every(Committed::Unread {
+            file: None,
+            why: "git could not say where the plane is in its repository".to_owned(),
+        });
+    };
+    let git_dir = held
+        .as_ref()
+        .map(|(_, git_dir)| format!("--git-dir={}", git_dir.display()));
+    let ask = |rev: &str| {
+        let mut args: Vec<&str> = git_dir.iter().map(String::as_str).collect();
+        args.extend(["rev-parse", "--verify", "--quiet", rev]);
+        run_as_written(root, &args, GIT_WAIT)
+    };
+    let head = match ask("HEAD^{commit}") {
         Ok(run) if run.ok() => run.line().to_owned(),
         Ok(run) if run.code == Some(128) && run.err.contains("not a git repository") => {
-            // A `.git` that is there but does not read (a `HEAD` that names nothing, say) is a
-            // repository git could not read, never a plane with none.
-            if root.join(".git").symlink_metadata().is_ok() {
+            // A `.git` that is there but does not read (a `HEAD` that names nothing, or an empty
+            // folder, say) is a repository git could not read, never a plane with none.
+            if held.is_some() {
                 return every(Committed::Unread {
                     file: None,
                     why: "git does not read the plane's .git as a repository".to_owned(),
@@ -995,21 +1005,25 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
         }
         // `--verify --quiet` exits 1 with nothing said where there is no commit yet.
         // A `HEAD` that names something (a missing object, say) is a commit git could not read,
-        // never a repository with none yet.
-        Ok(run) if run.code == Some(1) && run.err.trim().is_empty() => {
-            let names_something = matches!(
-                run_as_written(root, &["rev-parse", "--verify", "--quiet", "HEAD"], GIT_WAIT),
-                Ok(head) if head.ok()
-            );
-            if names_something {
+        // never a repository with none yet; and so is a `HEAD` git did not answer for at all.
+        Ok(run) if run.code == Some(1) && run.err.trim().is_empty() => match ask("HEAD") {
+            Ok(again) if again.code == Some(1) => {
+                return every(Committed::NoHead { repository: true });
+            }
+            Ok(again) if again.ok() => {
                 return every(Committed::Unread {
                     file: None,
                     why: "git could not read the project's last commit: HEAD names no commit"
                         .to_owned(),
                 });
             }
-            return every(Committed::NoHead { repository: true });
-        }
+            _ => {
+                return every(Committed::Unread {
+                    file: None,
+                    why: "git could not read the project's last commit".to_owned(),
+                });
+            }
+        },
         _ => {
             return every(Committed::Unread {
                 file: None,
@@ -1145,22 +1159,29 @@ fn tree_entries(mut tree: &[u8], format: ObjectFormat) -> Option<Entries<'_>> {
 /// the error is the sentence for a Notice where git could not, or where `root` is in the git
 /// directory, which has no entry in any tree.
 ///
-/// **The top is purlis's own** ([`crate::worktree::link`]), never the repository's
-/// configuration: git is asked with its work tree pinned there, as
-/// [`crate::worktree::git::run_as_written`] pins it, so `core.worktree` moves nothing. Each
-/// folder on the way must be a real folder, no symbolic link, and the last the plane's own, so no
-/// link makes another folder's file the plane's.
-fn folders_to(root: &Path) -> Result<Vec<String>, String> {
-    use crate::worktree::link::{self, Check, Link};
+/// **The repository is purlis's own** ([`held_repository`]), never the repository's
+/// configuration nor another `.git` git would find: git is asked with its git directory and its
+/// work tree pinned there, so `core.worktree` moves nothing, and a `.git` purlis stops at that
+/// git would skip (an empty folder) never hands the plane another repository's top. Each folder
+/// on the way must be a real folder, no symbolic link, and the last the plane's own, so no link
+/// makes another folder's file the plane's. Returns the git directory with the folders, for the
+/// read of the objects to be held to it too.
+fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
     let bad = || "git could not say where the plane is in its repository".to_owned();
-    let top = match link::of(root, Check::Whole) {
-        Ok(Link::Clone { top } | Link::Linked { top, .. }) => top,
-        _ => return Err(bad()),
+    let Ok(Some((top, git_dir))) = held_repository(root) else {
+        return Err(bad());
     };
+    let pinned_dir = format!("--git-dir={}", git_dir.display());
     let pinned = format!("--work-tree={}", top.display());
     let run = crate::worktree::git::run(
         root,
-        &[&pinned, "rev-parse", "--is-inside-git-dir", "--show-prefix"],
+        &[
+            &pinned_dir,
+            &pinned,
+            "rev-parse",
+            "--is-inside-git-dir",
+            "--show-prefix",
+        ],
         GIT_WAIT,
     )
     .map_err(|_| bad())?;
@@ -1190,8 +1211,34 @@ fn folders_to(root: &Path) -> Result<Vec<String>, String> {
         }
     }
     match (std::fs::canonicalize(&at), std::fs::canonicalize(root)) {
-        (Ok(named), Ok(here)) if named == here => Ok(folders),
+        // git named with its git directory says a folder inside it is in the work tree: a plane
+        // there has no entry in any tree, and is git's to refuse.
+        (Ok(named), Ok(here))
+            if named == here
+                && !std::fs::canonicalize(&git_dir)
+                    .is_ok_and(|inside| here.starts_with(inside)) =>
+        {
+            Ok((git_dir, folders))
+        }
         _ => Err(bad()),
+    }
+}
+
+/// **The repository purlis reads for the plane root `root`** ([`crate::worktree::link`]): its
+/// top and its git directory, to which every git call of a committed read is held, so git never
+/// reads another `.git` than the first one purlis finds up from `root` (git skips one that is
+/// no repository, an empty folder, and goes on up). None where no `.git` stands at or above
+/// `root`; the error where purlis will not follow the folder's link.
+fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
+    use crate::worktree::link::{self, Check, Link};
+    match link::of(root, Check::Whole) {
+        Ok(Link::Clone { top }) => {
+            let git_dir = top.join(".git");
+            Ok(Some((top, git_dir)))
+        }
+        Ok(Link::Linked { top, git_dir }) => Ok(Some((top, git_dir))),
+        Ok(Link::None) => Ok(None),
+        Err(_) => Err(()),
     }
 }
 
@@ -1201,7 +1248,8 @@ fn folders_to(root: &Path) -> Result<Vec<String>, String> {
 fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<Committed>, String> {
     let bad = |what: &str| format!("git could not read the project's last commit: {what}");
     ObjectFormat::of(head).ok_or_else(|| bad("HEAD names no object"))?;
-    let folders = folders_to(root)?;
+    let (git_dir, folders) = folders_to(root)?;
+    let pinned = format!("--git-dir={}", git_dir.display());
     let names: Vec<&'static str> = files.iter().flat_map(|f| f.iter().copied()).collect();
     let mut input = format!("{head}\n{head}^{{tree}}\n");
     let mut below = String::new();
@@ -1215,7 +1263,7 @@ fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<C
     }
     let run = crate::worktree::git::run_as_written_with_input(
         root,
-        &["cat-file", "--batch"],
+        &[&pinned, "cat-file", "--batch"],
         input.into_bytes(),
         GIT_WAIT,
     )
