@@ -4780,7 +4780,7 @@ export const commands = {
 	/**
 	 *  **Whether pool `pool`'s runner can be moved to this desktop's version from the window**
 	 *  (#8650): asked where a sign-in was refused because its runner runs another version, so the
-	 *  strip offers Update runner, or says why not. It reads the release as
+	 *  strip offers Replace the runner, or says why not. It reads the release as
 	 *  [`pool_setup_move_runner`] does, and changes nothing.
 	 */
 	poolSetupRunnerUpdate: (pool: string) => typedError<RunnerUpdate, string>(__TAURI_INVOKE("pool_setup_runner_update", { pool })),
@@ -18607,7 +18607,7 @@ export type RunnerStanding = { state: "running" } |
 { state: "unanswered" };
 
 /**
- *  **Whether the window offers Update runner on a pool whose runner is not this desktop's
+ *  **Whether the window offers Replace the runner on a pool whose runner is not this desktop's
  *  version** (#8650), and why not where it does not.
  */
 export type RunnerUpdate = 

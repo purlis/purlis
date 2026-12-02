@@ -2799,7 +2799,10 @@ mod tests {
                 .contains("the network is down")
         );
         // The same words the step says beside a profile an older runner can't take (#5175).
-        assert_eq!(not_offered(OlderRunner::OwnImage, ours()), OLDER_RUNNER_OWN_IMAGE);
+        assert_eq!(
+            not_offered(OlderRunner::OwnImage, ours()),
+            OLDER_RUNNER_OWN_IMAGE
+        );
         // Only a pool gone from this desktop's Docker pools since its refusal reads as no Docker
         // pool: a cluster pool's runner is never this desktop's, so it marks no runner behind.
         assert!(
