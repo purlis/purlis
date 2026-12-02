@@ -1275,9 +1275,14 @@ pub fn write(plane_root: &Path, record: &Record) -> std::io::Result<()> {
     // **Who worked where outlives the chats** (#3593): what the record on disk held, with each
     // persona chat this one holds, so a chat that closed is still counted after a relaunch.
     let worked = worked::carried(plane_root, &record.chats);
+    // **A gone workspace's narrowing is pruned as the record is written** (R-377).
+    let standing = Record {
+        focuses: focuses_standing(plane_root, &record.focuses),
+        ..record.clone()
+    };
     let text = serde_json::to_string_pretty(&OnDisk {
         worked: worked::on_disk(worked),
-        ..OnDisk::from(record)
+        ..OnDisk::from(&standing)
     })
     .expect("the record is plain data serde can always write");
     crate::rewrite::replace(
@@ -1483,13 +1488,14 @@ fn read_held(plane_root: &Path) -> Result<Held, std::io::Error> {
         relaunch_after_update: on_disk.relaunch_after_update,
         clone_seat: on_disk.clone.and_then(arrival::CloneSeatOnDisk::held),
         focus: on_disk.focus.and_then(FocusOnDisk::held),
-        focuses: BTreeMap::new(),
+        focuses: on_disk.focuses.map(focuses_held).unwrap_or_default(),
         layout: layout::held(on_disk.tabs, on_disk.strip.unwrap_or_default()),
     };
     // Held to the same invariant on the way in as on the way out: a file whose counter sits
     // below a number it still names — hand-edited, or written by a charter that did not know
     // about numbers — would otherwise deal that number to a second chat, which is the defect
     // (charter-app#90). Raising it here costs a gap in the counting and nothing else.
+    let record = with_front_focus(record);
     Ok(Held::Record(Box::new(Record {
         dealt: highest_dealt(&record),
         ..record
@@ -1608,6 +1614,17 @@ struct OnDisk {
         deserialize_with = "lenient"
     )]
     focus: Option<FocusOnDisk>,
+    /// See [`Record::focuses`]: `{"<workspace>": <a focus, as `focus` is written>}`. **Absent
+    /// while no workspace is narrowed**, so such a window writes the record it always wrote. An
+    /// entry that does not read as a focus of its own key's workspace is dropped, and a value
+    /// that is not a map reads as absent. Not a version bump, for [`Chat::pinned`]'s reason: an
+    /// older build ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    focuses: Option<BTreeMap<String, serde_json::Value>>,
     /// See [`Record::layout`]: every tab, in each strip's order. **Absent in every record
     /// written before tabs were recorded**, which is how such a record is told apart and read
     /// the old way; present, even empty, once the window has reported a layout. Not a version
@@ -1666,6 +1683,50 @@ impl FocusOnDisk {
         let piece = (!self.piece.is_empty()).then_some(self.piece.as_str());
         Focus::named(&self.workspace, &self.repo, piece)
     }
+}
+
+/// `focuses` as read: each entry that reads as a focus purlis would mint, on its own key's
+/// workspace ([`FocusOnDisk::held`]).
+fn focuses_held(on_disk: BTreeMap<String, serde_json::Value>) -> BTreeMap<String, Focus> {
+    on_disk
+        .into_iter()
+        .filter_map(|(workspace, entry)| {
+            let focus = serde_json::from_value::<FocusOnDisk>(entry).ok()?.held()?;
+            (focus.workspace == workspace).then_some((workspace, focus))
+        })
+        .collect()
+}
+
+/// **`focus` and `focuses` read as one value** (R-377, H-7): a record with only `focus` reads as
+/// that workspace's entry, and where `focuses` names the same workspace, `focuses` wins.
+fn with_front_focus(mut record: Record) -> Record {
+    if let Some(front) = record.focus.take() {
+        let kept = record
+            .focuses
+            .entry(front.workspace.clone())
+            .or_insert(front);
+        record.focus = Some(kept.clone());
+    }
+    record
+}
+
+/// `focuses` without the workspaces the plane at `plane_root` no longer has (R-377). A listing
+/// that does not answer prunes nothing: a folder not read is not a folder gone.
+fn focuses_standing(
+    plane_root: &Path,
+    focuses: &BTreeMap<String, Focus>,
+) -> BTreeMap<String, Focus> {
+    if focuses.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(names) = crate::workspaces::Plane::open(plane_root).workspaces() else {
+        return focuses.clone();
+    };
+    focuses
+        .iter()
+        .filter(|(workspace, _)| names.contains(workspace))
+        .map(|(workspace, focus)| (workspace.clone(), focus.clone()))
+        .collect()
 }
 
 impl From<&Focus> for FocusOnDisk {
@@ -2261,6 +2322,17 @@ impl From<&Record> for OnDisk {
                 .as_ref()
                 .and_then(arrival::CloneSeatOnDisk::of),
             focus: record.focus.as_ref().map(FocusOnDisk::from),
+            focuses: (!record.focuses.is_empty()).then(|| {
+                record
+                    .focuses
+                    .iter()
+                    .map(|(workspace, focus)| {
+                        let entry = serde_json::to_value(FocusOnDisk::from(focus))
+                            .expect("a focus is plain data serde can always write");
+                        (workspace.clone(), entry)
+                    })
+                    .collect()
+            }),
             tabs,
             strip,
             // Filled by [`write`], which carries what the record on disk held forward.

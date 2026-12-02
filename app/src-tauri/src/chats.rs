@@ -1008,6 +1008,9 @@ pub struct Chats {
     /// The branch the window's sidebar is focused on — its cockpit (FM-5) — as it last said,
     /// or at a launch as the record had it. Held here for [`Self::views`]' reason.
     focus: Mutex<Option<Focus>>,
+    /// **Each workspace's narrowing** (R-377, N1), keyed by its workspace, as the window last
+    /// said, or at a launch as the record had it. Held here for [`Self::views`]' reason.
+    focuses: Mutex<BTreeMap<String, Focus>>,
     /// **Every tab as a tree of panes, as the window last reported it** (#4751), or at a
     /// launch as the record had it: what is on screen is derived from it
     /// ([`Self::looked_at`]). `None` until a record or the window holds one, which is a record
@@ -1965,6 +1968,7 @@ impl Chats {
             recorded_order: Mutex::new(Vec::new()),
             views: Mutex::new(Vec::new()),
             focus: Mutex::new(None),
+            focuses: Mutex::new(BTreeMap::new()),
             layout: Mutex::new(None),
             away: Mutex::default(),
             used: Mutex::default(),
@@ -8520,18 +8524,19 @@ impl Chats {
     }
 
     /// What branch the window's sidebar is focused on now (FM-5), or `None` for the whole
-    /// workspace. Written down when it differs from what was held, for [`Self::hold_views`]'
-    /// reason.
-    pub fn hold_focus(&self, focus: Option<Focus>) {
-        let changed = std::mem::replace(&mut *lock(&self.focus), focus.clone()) != focus;
-        if changed {
+    /// workspace, and each workspace's narrowing (R-377). Written down when either differs from
+    /// what was held, for [`Self::hold_views`]' reason.
+    pub fn hold_focus(&self, focus: Option<Focus>, focuses: BTreeMap<String, Focus>) {
+        let front = std::mem::replace(&mut *lock(&self.focus), focus.clone()) != focus;
+        let each = std::mem::replace(&mut *lock(&self.focuses), focuses.clone()) != focuses;
+        if front || each {
             self.write_it_down();
         }
     }
 
-    /// The branch the window last said its sidebar was focused on — at a launch, the record's.
-    pub fn focus(&self) -> Option<Focus> {
-        lock(&self.focus).clone()
+    /// Each workspace's narrowing the window last said — at a launch, the record's.
+    pub fn focuses(&self) -> BTreeMap<String, Focus> {
+        lock(&self.focuses).clone()
     }
 
     /// Follows a workspace rename in everything held here that names it (charter#367): a
@@ -8554,6 +8559,7 @@ impl Chats {
         if let Some(focus) = lock(&self.focus).as_mut() {
             changed |= moved.focus(focus);
         }
+        changed |= moved.focuses(&mut lock(&self.focuses));
         if let Some(layout) = lock(&self.layout).as_mut() {
             changed |= moved.layout(layout);
         }
@@ -9345,6 +9351,7 @@ impl Chats {
             // front and where its divider was. The switch (#4758) retires it.
             views: lock(&self.views).clone(),
             focus: lock(&self.focus).clone(),
+            focuses: lock(&self.focuses).clone(),
             layout,
             // What the next launch must not deal again — charter-app#90. It is the high
             // water mark and not the count of what is open, so the numbers of chats that
@@ -9416,6 +9423,7 @@ impl Chats {
         // (`reopened_views`) — and written back out with everything else at the next change.
         *lock(&self.views) = record.views.clone();
         *lock(&self.focus) = record.focus.clone();
+        *lock(&self.focuses) = record.focuses.clone();
         // The stored layout stands until the window reports one (#4751): what is on screen is
         // read from it meanwhile, so a task the person left in front is not ended under them
         // before the window is drawn. A record from before tabs were recorded is read into one
@@ -10512,6 +10520,7 @@ impl Chats {
         lock(&self.coming).clear();
         lock(&self.views).clear();
         *lock(&self.focus) = None;
+        lock(&self.focuses).clear();
         *lock(&self.layout) = None;
         *lock(&self.front) = None;
     }

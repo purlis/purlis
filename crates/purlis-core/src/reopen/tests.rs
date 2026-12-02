@@ -1275,7 +1275,16 @@ fn the_branch_a_window_focused_comes_back_with_its_views() {
 
         write(plane.path(), &record).expect("the record is written");
 
-        assert_eq!(read(plane.path()), record, "{piece:?}");
+        // A record with only `focus` reads as that workspace's entry in `focuses` too (R-377).
+        let alpha = record.focus.clone().unwrap();
+        assert_eq!(
+            read(plane.path()),
+            Record {
+                focuses: BTreeMap::from([("alpha".to_owned(), alpha)]),
+                ..record
+            },
+            "{piece:?}"
+        );
     }
 }
 
