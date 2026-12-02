@@ -9662,24 +9662,50 @@ impl Chats {
 
     /// **Why chat `session` may never be started on its conversation again**, where it may
     /// not ([`Unresumable`]): none for every other chat, and for one not open.
+    ///
+    /// A home left behind is judged again as it is asked (#8581): one `purlis pool left-behind
+    /// --remove` removed since took the conversation, so the chat stands as one whose runner went.
     pub fn unresumable(&self, session: u32) -> Option<Unresumable> {
-        let (marked, left_behind) = lock(&self.open).get(&session).map(|one| {
+        let (marked, left_behind_in, container) = lock(&self.open).get(&session).map(|one| {
             (
                 one.chat.ended_with_its_runner,
-                one.chat.left_behind_in.is_some(),
+                one.chat.left_behind_in.clone(),
+                one.chat.left_behind_container.clone(),
             )
         })?;
+        let still = |home: &str, container: Option<&str>| {
+            crate::hostlost::still_left_behind(self.pools_in.as_deref(), home, container)
+        };
         if self.sessions.lost_with_its_runner(session) {
             Some(Unresumable::RunnerGone)
         } else if self.sessions.lost_with_its_pool_forgotten(session) {
             Some(Unresumable::PoolForgotten)
-        } else if self.sessions.lost_left_behind(session).is_some() {
-            Some(Unresumable::RunnerLeftBehind)
-        } else if marked && left_behind {
+        } else if let Some(home) = self.sessions.lost_left_behind(session) {
+            // Left behind in this window: judged by the container it was left in, as a mark is.
+            let container = self.sessions.lost_left_behind_container(session);
+            Some(if still(&home, container.as_deref()) {
+                Unresumable::RunnerLeftBehind
+            } else {
+                Unresumable::RunnerGone
+            })
+        } else if marked && left_behind_in.is_some_and(|home| still(&home, container.as_deref())) {
             Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
             marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
         }
+    }
+
+    /// **The container chat `session`'s runner was left behind in** (#8581): what its home is
+    /// judged by. Its host's word where it was left behind in this window, else its record's, where
+    /// a launch put it back so.
+    pub(crate) fn left_behind_container(&self, session: u32) -> Option<String> {
+        self.sessions
+            .lost_left_behind_container(session)
+            .or_else(|| {
+                lock(&self.open)
+                    .get(&session)
+                    .and_then(|one| one.chat.left_behind_container.clone())
+            })
     }
 
     /// **Marks open chat `session` hibernated, or takes its mark back** (SC-4e, #7634), in the
