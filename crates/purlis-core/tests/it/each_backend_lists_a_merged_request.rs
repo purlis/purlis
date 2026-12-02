@@ -15,6 +15,7 @@ use std::sync::Arc;
 use purlis_core::forge::backend::Transports;
 use purlis_core::forge::closed;
 use purlis_core::forge::http::{ApiRoot, TokenSource};
+use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{Closed, Polled};
 use purlis_core::forge::route::{HostScope, Resolver, SignIn};
 use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
@@ -151,11 +152,12 @@ fn read_twice(kind: Kind, repo: &str) -> Vec<Closed> {
     serve(&rt, &server, &path, &body, &etag);
     let backend = Forge::default_of(kind).backend_for(Arc::new(resolver(kind, &server)));
     let caller = Caller::window().as_account(account(kind));
-    let Ok(Polled::Changed(list)) = backend.recently_closed(&caller, repo) else {
+    let Ok(Polled::Changed(list)) = backend.recently_closed(&caller, repo, Asking::IfChanged)
+    else {
         panic!("{kind:?}: the first read is the page");
     };
     assert_eq!(
-        backend.recently_closed(&caller, repo),
+        backend.recently_closed(&caller, repo, Asking::IfChanged),
         Ok(Polled::Unchanged),
         "{kind:?}: a 304 on the second read"
     );

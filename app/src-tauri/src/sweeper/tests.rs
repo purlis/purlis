@@ -233,6 +233,7 @@ fn run_once_is_counted_in_its_own_scope_and_an_act_only_to_accepted() {
                 isolation: &isolation,
                 limits: &Limits::default(),
                 stopped: &|| false,
+                cache: &purlis_core::finished::RequestCache::empty(),
             },
         )
     });
@@ -595,4 +596,58 @@ fn one_measure_worker_runs_per_held_project() {
         );
     }
     drop((one.dir, two.dir, not_held.dir));
+}
+
+#[test]
+fn two_held_projects_listings_share_one_merge_watch_until_they_are_let_go_of() {
+    // C2, R-209 and R-210 through the sweeper: each held project's listing tells the merge
+    // watches its clones with folders; two projects with the same repo on one account share one
+    // watch, and once both are let go of nothing is watched.
+    let (one, two) = (a_project(), a_project());
+    let (clock, scope) = (a_clock(), a_scope());
+    let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
+    // A registry each, since each project's app state is its own.
+    let holding = |project: &Project| {
+        a_registry().telling_sweeper(crate::sweeper::counted_watching(
+            Arc::clone(&clock) as _,
+            scope.clone(),
+            project.state.clone(),
+            None,
+            Arc::clone(&watches),
+        ))
+    };
+    let (planes_one, planes_two) = (holding(&one), holding(&two));
+    let first = planes_one.open(&one.root);
+    let second = planes_two.open(&two.root);
+    // Two sweepers wait for their timers, and the one merge watch, hidden, for a change: the
+    // watch may begin a wait the second listing ends, so the waits are counted until three are
+    // under way at once.
+    let mut begun = 3;
+    loop {
+        clock.until_waiting(begun);
+        if clock.waiting_for().len() == 3 {
+            break;
+        }
+        begun += 1;
+    }
+    let mut waiting = clock.waiting_for();
+    waiting.sort_unstable();
+    assert_eq!(waiting, [timer(), timer(), u64::MAX]);
+    assert_eq!(
+        watches.watched().into_values().collect::<Vec<_>>(),
+        [vec!["acme/api".to_owned()]],
+        "one watch, one read of the repo both projects have"
+    );
+    planes_one.close(&first).expect("it closes");
+    assert_eq!(
+        watches.watched().len(),
+        1,
+        "the other project still reads it"
+    );
+    planes_two.close(&second).expect("it closes");
+    assert!(
+        watches.watched().is_empty(),
+        "let go of, nothing is watched"
+    );
+    drop((one.dir, two.dir));
 }

@@ -34,8 +34,8 @@ use crate::reposevents::Viewers;
 /// - **Disks are the measure worker's too** (D3, R-255): one `Disk` per filesystem holding
 ///   folders, and each workspace's notices for the disks under pressure that hold its folders.
 /// - **Phase 1 fills no more** (design §13 V2): `RepoHead` and Removed are their empty values
-///   until phase 2's F3 and C3. Nothing watches merges before C2, so
-///   `merge_watch` is `NotYet` (D28.11).
+///   until phase 2's F3 and C3. C2's merge watch reads, but nothing hands what it heard to the
+///   model before C3.1, so `merge_watch` is `NotYet` (D28.11), never a time it was not read at.
 ///   `generation` is the last event's, which [`answer`] sets.
 ///
 /// [`FolderState::NotRead`]: purlis_core::reposmodel::FolderState::NotRead

@@ -259,9 +259,13 @@ fn commit(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Every call below reads the checked git directory, and no config but the repository's.
-    let plain = git::Isolated::default().pinned(&here.top, &here.git_dir);
+    // A commit asks no credential: every helper is reset, so a clone's own is neither refused nor
+    // run (#8538).
+    let plain = git::Isolated::default()
+        .pinned(&here.top, &here.git_dir)
+        .without_credential_helpers();
     git::isolated(&plain, || -> Result<Vec<Say>, Refused> {
-        super::runs_a_program(&here.clone)?;
+        super::checked_repo_for(&here.clone, super::Reaches::Local)?;
         made(
             root,
             asker.chat,
@@ -548,7 +552,8 @@ fn made(
     let origin = said(top, &["remote", "get-url", "origin"])?.unwrap_or_default();
     let theirs = identity
         .for_host(&crate::forge::server_of(&origin))
-        .pinned(&here.top, &here.git_dir);
+        .pinned(&here.top, &here.git_dir)
+        .without_credential_helpers();
     if said(
         top,
         &[

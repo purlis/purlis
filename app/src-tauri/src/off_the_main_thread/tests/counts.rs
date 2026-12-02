@@ -107,6 +107,7 @@ fn app_holding(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
     held.prerequisites().current(held.root());
     let app = mock_builder()
         .manage(planes)
+        .manage(crate::mergewatch::tests::for_a_test())
         .build(tauri_context!(test = true))
         .expect("the app builds");
     (app, plane)
@@ -249,6 +250,13 @@ const MEASURED: &[(&str, Ask)] = &[
             &crate::reposevents::Viewers::default(),
             crate::windows::MAIN,
             plane,
+        ))
+    }),
+    // The window's focus, told to the merge watches (C2): it reads nothing of the project.
+    ("merge_watch_focus", |app, _| {
+        counted(crate::mergewatch::merge_watch_focus(
+            app.state(),
+            crate::mergewatch::MergeFocus::Workspace,
         ))
     }),
 ];

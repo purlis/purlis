@@ -208,6 +208,7 @@ export const commands = {
 	 *  is gone.
 	 */
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
+	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
 	 *  no longer, until it asks [`repos_model`] again. In memory, under `Viewers`' lock. It does
@@ -9668,6 +9669,17 @@ export type MemoryView = {
 	/**  The file's whole text as it was read — what a save is checked against (`Base::Read`). */
 	text: string,
 };
+
+/**  **What the window says it shows** (R-228): `merge_watch_focus`'s argument. */
+export type MergeFocus = 
+/**  A Work view is open. */
+"work" | 
+/**  The workspace is shown. */
+"workspace" | 
+/**  A window is shown, on something else. */
+"elsewhere" | 
+/**  Every window is hidden. */
+"hidden";
 
 /**
  *  **What a re-read of a held merge found** (Q248): the head the request is at now, and what its
