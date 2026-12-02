@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use crate::ownwork::pieces::Piece;
 
 /// What a chat's own temporary folder is named with ([`crate::sandbox::claude_wrap::own_tmp`]).
-const CHAT_FOLDER: &str = "charter-chat-";
+pub(super) const CHAT_FOLDER: &str = "charter-chat-";
 
 /// What a kept folder's name ends with.
 const KEPT: &str = "-kept";
