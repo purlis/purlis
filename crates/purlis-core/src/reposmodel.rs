@@ -88,10 +88,7 @@ impl Pressure {
     /// [`Limits::pressure_free`]: crate::sweep::Limits::pressure_free
     /// [`Limits::pressure_share`]: crate::sweep::Limits::pressure_share
     pub fn threshold(size: u64, limits: &crate::sweep::Limits) -> u64 {
-        let share = u128::from(size) * u128::from(limits.pressure_share) / 100;
-        limits
-            .pressure_free
-            .max(u64::try_from(share).unwrap_or(u64::MAX))
+        limits.pressure_threshold(size)
     }
 
     /// **What pressure is now** (R-256, D3.6, D3.9, design §5.4), with `free` of `size` bytes

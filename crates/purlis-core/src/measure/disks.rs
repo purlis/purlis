@@ -7,13 +7,14 @@
 //!
 //! - **Placed once**: a folder's filesystem is named by [`Volume::mount`] when the sweep first
 //!   names the folder, and kept until it is gone.
-//! - **Read per filesystem** ([`Disks::read`]): one [`Volume::free`] per mount holding a folder,
-//!   each turned into its pressure by the pure [`Pressure::next`].
+//! - **Read per filesystem**: the worker reads one [`Volume::free`] per mount holding a folder
+//!   ([`Disks::mounts`]) and keeps each answer ([`Disks::heard`]), turned into its pressure by
+//!   the pure [`Pressure::next`].
 //! - **It fails closed**: a filesystem whose free space cannot be read keeps its last reading
 //!   and its pressure, its `read_at` saying how old it is, and one never read is not shown. No
 //!   error ever reads as room on the disk.
 //!
-//! Every number is a [`Limits`] field: the limit-literal check reads this file (R-002).
+//! Every number is a [`Limits`] field (R-002).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -53,6 +54,12 @@ pub struct Seen {
     pub notices: BTreeMap<String, Vec<DiskNotice>>,
 }
 
+impl Default for Disks {
+    fn default() -> Disks {
+        Disks::new(Limits::default())
+    }
+}
+
 impl Disks {
     /// No disk known, at `limits`.
     pub fn new(limits: Limits) -> Disks {
@@ -87,19 +94,8 @@ impl Disks {
     }
 
     /// The filesystems holding folders, each once.
-    fn mounts(&self) -> BTreeSet<PathBuf> {
+    pub fn mounts(&self) -> BTreeSet<PathBuf> {
         self.placed.values().cloned().collect()
-    }
-
-    /// **Reads free space on each filesystem holding folders**, once each, at `at`: whether
-    /// anything the model shows moved.
-    pub fn read(&mut self, volume: &dyn Volume, at: Timestamp) -> bool {
-        let mut moved = false;
-        for mount in self.mounts() {
-            let answer = volume.free(&mount);
-            moved |= self.heard(&mount, answer, at);
-        }
-        moved
     }
 
     /// **The filesystem holding `path` was read**, for a trash deletion: its `answer` is kept
@@ -119,8 +115,9 @@ impl Disks {
         }
     }
 
-    /// Keeps `answer` for `mount`, read at `at`. An error keeps what was (fails closed).
-    fn heard(&mut self, mount: &Path, answer: io::Result<(u64, u64)>, at: Timestamp) -> bool {
+    /// **Keeps `answer` for `mount`**, read at `at`: whether its free space, size or pressure
+    /// moved. An error keeps what was (fails closed).
+    pub fn heard(&mut self, mount: &Path, answer: io::Result<(u64, u64)>, at: Timestamp) -> bool {
         let (free, size) = match answer {
             Ok(figures) => figures,
             Err(why) => {
@@ -154,7 +151,11 @@ impl Disks {
             at,
             pressure,
         };
-        let moved = was != Some(&now);
+        // A reading that moves nothing but its time tells no one: the next event carries it,
+        // and a window is not woken once a minute for a figure that stood still.
+        let moved = was.is_none_or(|was| {
+            (was.free, was.size, &was.pressure) != (now.free, now.size, &now.pressure)
+        });
         self.read.insert(mount.to_path_buf(), now);
         moved
     }

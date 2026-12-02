@@ -8,6 +8,7 @@
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::sweep::{Folder, Timestamp};
 
+mod a_disk_under_pressure_sets_the_measure_pace;
 mod a_folder_gone_is_forgotten_and_one_cut_again_is_measured_anew;
 mod a_measure_pass_emits_at_most_one_event_a_second;
 mod a_trash_deletion_still_reads_free_space_while_hidden;
@@ -54,7 +55,7 @@ use std::sync::{Arc, Mutex};
 
 use purlis_core::forklock::counting::Carried;
 use purlis_core::measure::worker::{Built, Shown, Worker};
-use purlis_core::measure::{FixedVolume, Measure, Volume};
+use purlis_core::measure::{Measure, Volume};
 use purlis_core::sweep::Limits;
 
 /// **A project of branch folders**, no git in it: each folder of `api` in `alpha` holds a
@@ -140,7 +141,8 @@ pub(super) fn worker(
         plane,
         clock,
         measure,
-        Arc::new(FixedVolume::new(1, 2)),
+        // No disk: these tests are the measure's, and free space is D3's to read.
+        Arc::new(purlis_core::measure::Volumes::new()),
         shown,
         counts,
         data,

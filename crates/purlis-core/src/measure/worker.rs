@@ -17,6 +17,11 @@
 //! - **Paused while every window is hidden** ([`Shown`], R-254): it measures nothing until one
 //!   is shown, and keeps the marks it is told meanwhile. Free space read after a trash deletion
 //!   ([`Worker::deleted`]) is read whatever the windows.
+//! - **Free space, per filesystem** (D3, R-255, R-257, design §5.4): each filesystem holding a
+//!   folder the sweep read is read once ([`Disks`]) after each sweep, each trash deletion and
+//!   each measure pass, and every [`Limits::free_space_every`] while a window is shown; that
+//!   read pauses while every window is hidden, the others do not. Its pressure sets the
+//!   queue's pace (design §5.2) and is in the model ([`Worker::disks`]).
 //! - **Counted in the scope it is handed** (T6, D25.3): none in the app, a test's own through
 //!   [`Worker::start_counted`], never the scope of the thread that builds it. Each folder's
 //!   measure enters it, and each wake whose time came is a wakeup in it.
@@ -30,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::disks::{Disks, Seen};
 use super::queue::Queue;
 use super::sizes::Sizes;
 use super::{Measure, Volume};
@@ -130,7 +136,8 @@ enum Told {
     Swept(BTreeMap<Folder, Vec<String>>, Vec<String>),
     Dirtied(Folder),
     ViewOpen(bool),
-    Pressure(bool),
+    /// The filesystem holding this path was read, for a trash deletion.
+    Read(PathBuf, io::Result<(u64, u64)>),
 }
 
 /// What the thread keeps, and its owner reads.
@@ -145,6 +152,8 @@ struct Kept {
     /// Steps by one with each folder measured: what the window's event reads to know sizes
     /// moved.
     generation: u64,
+    /// Each filesystem holding folders, as last read (D3).
+    disks: Disks,
 }
 
 struct Shared {
@@ -227,15 +236,23 @@ impl Worker {
         self.tell(Told::ViewOpen(open));
     }
 
-    /// Whether pressure is on: a folder is measured at most once per 2 min while it is.
-    pub fn set_pressure(&self, on: bool) {
-        self.tell(Told::Pressure(on));
+    /// **A trash deletion ended**: free space on the filesystem holding `at`, read now whatever
+    /// the windows (R-254, R-257), and kept as that disk's reading where it holds folders. A
+    /// clearing's own words read the answer.
+    pub fn deleted(&self, at: &Path) -> io::Result<(u64, u64)> {
+        let answer = self.volume.free(at);
+        let kept = match &answer {
+            Ok(figures) => Ok(*figures),
+            Err(why) => Err(io::Error::new(why.kind(), why.to_string())),
+        };
+        self.tell(Told::Read(at.to_path_buf(), kept));
+        answer
     }
 
-    /// **A trash deletion ended**: free space on the filesystem holding `at`, read now whatever
-    /// the windows (R-254). A clearing's own words read it; the 60 s read is D3's.
-    pub fn deleted(&self, at: &Path) -> io::Result<(u64, u64)> {
-        self.volume.free(at)
+    /// **The disks holding this project's folders**, as last read (D3, R-255): one per
+    /// filesystem, and each workspace's disk notices.
+    pub fn disks(&self) -> Seen {
+        lock(&self.shared.kept).disks.seen()
     }
 
     /// **Each folder's size, as known**: measured since it started, or kept from before and
@@ -252,11 +269,6 @@ impl Worker {
                 (folder.clone(), Size::of(Some(figures), stale))
             })
             .collect()
-    }
-
-    /// **The disks holding this project's folders**, as last read (D3, R-255).
-    pub fn disks(&self) -> super::disks::Seen {
-        super::disks::Seen::default()
     }
 
     /// Steps by one with each folder measured.
@@ -317,8 +329,16 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
     if let Some(sizes) = &mut sizes {
         sizes.keep_existing(&built.plane);
     }
-    lock(&shared.kept).sizes = Some(sizes.unwrap_or_else(Sizes::none));
+    {
+        let mut kept = lock(&shared.kept);
+        kept.sizes = Some(sizes.unwrap_or_else(Sizes::none));
+        kept.disks = Disks::new(built.limits.clone());
+    }
     let mut queue = Queue::new(built.limits.clone());
+    // When free space is next read while a window is shown; none before the first reading.
+    let mut free_due: Option<Timestamp> = None;
+    // A measure pass ran since free space was last read: it is read once the pass ends.
+    let mut measured_unread = false;
     let mut launched = false;
     let mut telling = Telling::default();
     // Linux's fallback (D5.4): every folder marked once per timer period.
@@ -350,7 +370,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                         .collect();
                     for folder in &gone {
                         forget(&mut kept, &mut queue, folder);
-                        telling.owed = true;
+                        telling.sizes_moved();
                     }
                     if launched {
                         // A folder read for the first time since (a cut, say) is measured at
@@ -365,11 +385,34 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                         queue.launched(readings.keys().cloned(), now);
                         launched = true;
                     }
+                    for folder in readings.keys() {
+                        if let Ok(path) = crate::worktree::path_for(
+                            &built.plane,
+                            &folder.ws,
+                            &folder.repo,
+                            &folder.piece,
+                        ) {
+                            kept.disks.place(&*built.volume, folder, &path);
+                        }
+                    }
                     kept.readings.extend(readings);
+                    drop(kept);
+                    // After each sweep, hidden or not (R-257).
+                    free_due = read_disks(&built, shared, &mut queue, &mut telling)
+                        .then(|| now.after(built.limits.free_space_every));
                 }
                 Told::Dirtied(folder) => queue.dirtied(folder, now),
                 Told::ViewOpen(open) => queue.set_view_open(open),
-                Told::Pressure(on) => queue.set_pressure(on),
+                Told::Read(at, answer) => {
+                    let mut kept = lock(&shared.kept);
+                    if kept.disks.heard_at(&*built.volume, &at, answer, wall(time)) {
+                        telling.owed = true;
+                    }
+                    queue.set_pressure(kept.disks.under_pressure());
+                    let any = !kept.disks.mounts().is_empty();
+                    drop(kept);
+                    free_due = any.then(|| now.after(built.limits.free_space_every));
+                }
             }
         }
         let told = || !lock(&shared.told).is_empty();
@@ -379,6 +422,11 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                 stopped() || told() || !built.shown.every_hidden()
             });
             continue;
+        }
+        // Every 60 s while a window is shown (R-257); past due on being shown again, at once.
+        if free_due.is_some_and(|due| due <= now) {
+            free_due = read_disks(&built, shared, &mut queue, &mut telling)
+                .then(|| now.after(built.limits.free_space_every));
         }
         let due = queue.due(now);
         if !due.is_empty() {
@@ -393,7 +441,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     Outcome::Unread => continue,
                     Outcome::Gone => {
                         forget(&mut kept, &mut queue, &folder);
-                        telling.owed = true;
+                        telling.sizes_moved();
                         continue;
                     }
                 };
@@ -402,17 +450,30 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                 }
                 kept.fresh.insert(folder);
                 kept.generation += 1;
-                telling.owed = true;
+                telling.sizes_moved();
             }
             drop(kept);
+            measured_unread = true;
             telling.when_due(at, &built, shared);
             continue;
         }
+        if measured_unread {
+            // The pass ended: nothing more is due now (R-257).
+            measured_unread = false;
+            free_due = read_disks(&built, shared, &mut queue, &mut telling)
+                .then(|| now.after(built.limits.free_space_every));
+            continue;
+        }
         let woken = || stopped() || told() || built.shown.every_hidden();
-        let next = [queue.next_due(now), telling.due(&built.limits), timer]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = [
+            queue.next_due(now),
+            telling.due(&built.limits),
+            timer,
+            free_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let came = match next {
             Some(due) => due.wait_on_or(time, &woken),
             None => time.wait_until_or(u64::MAX, &woken),
@@ -422,9 +483,41 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
         }
     }
     // What was measured since the last tell is kept.
-    if telling.owed {
+    if telling.unsaved {
         save(&built, shared);
     }
+}
+
+/// The moment `time`'s wall clock reads: a disk's `read_at`.
+fn wall(time: &dyn Time) -> jiff::Timestamp {
+    i64::try_from(time.wall())
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+}
+
+/// **Reads free space on each filesystem holding folders**, once each, outside the lock, and
+/// keeps the answers: the queue's pace follows the pressure, and the owner is told where the
+/// model moved. Whether there was any to read: with none, nothing is read every minute.
+fn read_disks(built: &Built, shared: &Shared, queue: &mut Queue, telling: &mut Telling) -> bool {
+    let mounts = lock(&shared.kept).disks.mounts();
+    let any = !mounts.is_empty();
+    let answers: Vec<_> = mounts
+        .into_iter()
+        .map(|mount| {
+            let answer = built.volume.free(&mount);
+            (mount, answer)
+        })
+        .collect();
+    let at = wall(&*built.time);
+    let mut kept = lock(&shared.kept);
+    for (mount, answer) in answers {
+        if kept.disks.heard(&mount, answer, at) {
+            telling.owed = true;
+        }
+    }
+    queue.set_pressure(kept.disks.under_pressure());
+    any
 }
 
 /// **When the owner was last told sizes moved**, and whether it is owed a tell (R-540): told at
@@ -433,9 +526,17 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
 struct Telling {
     last: Option<Timestamp>,
     owed: bool,
+    /// Sizes moved since the sizes file was last kept: a disk's reading alone writes no file.
+    unsaved: bool,
 }
 
 impl Telling {
+    /// Sizes moved: the owner is owed a tell, and the file a save.
+    fn sizes_moved(&mut self) {
+        self.owed = true;
+        self.unsaved = true;
+    }
+
     /// When the owed tell is due; `None` where none is owed.
     fn due(&self, limits: &Limits) -> Option<Timestamp> {
         if !self.owed {
@@ -453,7 +554,9 @@ impl Telling {
         }
         self.owed = false;
         self.last = Some(now);
-        save(built, shared);
+        if std::mem::take(&mut self.unsaved) {
+            save(built, shared);
+        }
         if let Some(changed) = &built.changed {
             changed();
         }
@@ -529,6 +632,7 @@ fn forget(kept: &mut Kept, queue: &mut Queue, folder: &Folder) {
     queue.forget(folder);
     kept.readings.remove(folder);
     kept.fresh.remove(folder);
+    kept.disks.forget(folder);
     if let Some(sizes) = &mut kept.sizes {
         sizes.forget(folder);
     }

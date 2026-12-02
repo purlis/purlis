@@ -118,6 +118,11 @@ pub fn emit_for_plane<R: Runtime, S: Serialize + Clone>(
 /// session host: folders are local only, so it never crosses the link (R-282, D9.4).
 pub const REPOS_MODEL_CHANGED: &str = "repos-model-changed";
 
+/// **What a window without the Repos view is sent** (R-258, R-305, design §7.2): the disks'
+/// pressure and each workspace's disk notices, only when they change, for the Repos icon's dot
+/// and the title bar's workspace chip.
+pub const REPOS_GLANCE: &str = "repos-glance";
+
 /// **Sends the Repos view's event to the windows holding `plane`'s Repos view open** (R-305),
 /// the one place it is sent: of `plane`'s window set ([`Showing::window_set`]), only those
 /// [`crate::reposevents::Viewers`] says asked `repos_model`. Unlike [`emit_for_plane`], a plane

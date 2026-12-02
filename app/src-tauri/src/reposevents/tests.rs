@@ -14,8 +14,8 @@ use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::Carried;
 use purlis_core::reposmodel::changed::ReposModelChanged;
 use purlis_core::reposmodel::{
-    CloneState, FolderRow, FolderState, MergeWatchState, ReadState, RepoFolders, ReposModel,
-    RowKind, RowWords, Size, Totals, WorkspaceRepos,
+    CloneState, Disk, DiskNotice, FolderRow, FolderState, MergeWatchState, Pressure, ReadState,
+    RepoFolders, ReposModel, RowKind, RowWords, Size, Totals, WorkspaceRepos,
 };
 use purlis_core::sweep::sweeper::WhoIsOpen;
 use purlis_core::sweep::{Because, Limits, Removal};
@@ -25,7 +25,7 @@ use tauri::{Listener, Manager};
 use super::{Emitter, Sends, Viewers};
 use crate::planes::{Holding, PlaneId, Planes, Showing};
 use crate::reposmodel::tests as model;
-use crate::windows::{MAIN, REPOS_MODEL_CHANGED};
+use crate::windows::{MAIN, REPOS_GLANCE, REPOS_MODEL_CHANGED};
 
 /// Each event sent, by plane, in the order sent.
 #[derive(Clone, Default)]
@@ -449,6 +449,121 @@ fn with_no_window_holding_the_plane_the_event_goes_nowhere() {
     settled(&clock, &emitter);
     assert!(emitter.generation() >= 1, "events were made");
     assert_eq!(heard(&counts), [0, 0]);
+}
+
+/// `model` with one disk at `/`, `free` GB free of 400, at `pressure`, and alpha's notice of it
+/// where pressure is on.
+fn on_one_disk(mut model: ReposModel, free: f64, pressure: Pressure) -> ReposModel {
+    let on = pressure != Pressure::Off;
+    model.disks = vec![Disk {
+        mount: "/".to_owned(),
+        free_bytes: free * 1e9,
+        size_bytes: 400e9,
+        read_at: jiff::Timestamp::from_second(1_764_000_000).expect("a moment"),
+        pressure,
+        waiting_for_disk: vec![],
+        hysteresis: 5e9,
+    }];
+    model.workspaces[0].notices = if on {
+        vec![DiskNotice {
+            mount: "/".to_owned(),
+        }]
+    } else {
+        vec![]
+    };
+    model
+}
+
+#[test]
+fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
+    // R-258, R-305: the tab window does not hold the view, so it gets no rows and no head; it
+    // gets the pressure state and the disk notice when they change, and nothing when only the
+    // free figure moves. When pressure ends, both go. The window holding the view reads them
+    // from the head.
+    let ours = plane("ours");
+    let tab = "tab-1";
+    let (app, counts) = windows_hearing(&[MAIN, tab]);
+    let showing = app.state::<Showing>();
+    showing.in_window(
+        MAIN,
+        Holding {
+            planes: vec![ours.clone()],
+            active: Some(0),
+        },
+    );
+    showing.tab_window_made(tab, &ours, 1);
+    app.state::<Viewers>().holds(MAIN, &ours);
+    let glances: Vec<Arc<Mutex<Vec<serde_json::Value>>>> = [MAIN, tab]
+        .iter()
+        .map(|label| {
+            let heard: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+            let into = Arc::clone(&heard);
+            app.get_webview_window(label)
+                .expect("the window")
+                .listen(REPOS_GLANCE, move |event| {
+                    into.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(serde_json::from_str(event.payload()).expect("json"));
+                });
+            heard
+        })
+        .collect();
+    let glanced = |n: usize| {
+        glances[n]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    };
+
+    let clock = model::a_clock();
+    let source = Source::of(on_one_disk(a_model(10, None), 120.0, Pressure::Off));
+    let emitter = an_emitter(
+        &ours,
+        &clock,
+        &source,
+        through_the_window(&app),
+        Carried::default(),
+    );
+    let then = |model: ReposModel| {
+        source.set(model);
+        emitter.changed();
+        settled(&clock, &emitter);
+    };
+    then(on_one_disk(a_model(10, None), 121.0, Pressure::Off));
+    assert!(glanced(1).is_empty(), "no pressure, nothing to say");
+
+    let on = Pressure::On { threshold: 50e9 };
+    then(on_one_disk(a_model(10, None), 49.0, on.clone()));
+    assert_eq!(
+        glanced(1),
+        [serde_json::json!({
+            "plane": "/projects/ours",
+            "pressure": [{ "mount": "/", "pressure": { "kind": "on", "threshold": 50e9 } }],
+            "notices": [{ "workspace": "alpha", "notices": [{ "mount": "/" }] }],
+        })],
+        "the icon's state and the chip's notice"
+    );
+    assert!(
+        glanced(0).is_empty(),
+        "the window holding the view reads the head"
+    );
+    assert!(heard(&counts)[0] >= 1, "and it is sent the head");
+    assert_eq!(heard(&counts)[1], 0, "the tab is sent no rows and no head");
+
+    then(on_one_disk(a_model(10, None), 47.0, on));
+    assert_eq!(glanced(1).len(), 1, "only the free figure moved");
+
+    then(on_one_disk(a_model(10, None), 56.0, Pressure::Off));
+    assert_eq!(
+        glanced(1).last(),
+        Some(&serde_json::json!({
+            "plane": "/projects/ours",
+            "pressure": [],
+            "notices": [],
+        })),
+        "pressure off withdraws both"
+    );
+    assert_eq!(glanced(1).len(), 2);
 }
 
 /// Every `.rs` file under `dir`.

@@ -1407,6 +1407,17 @@ pub struct Limits {
     pub reserve: u64,
 }
 
+impl Limits {
+    /// **The pressure threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): the
+    /// larger of [`Limits::pressure_free`] and [`Limits::pressure_share`] percent of it.
+    pub fn pressure_threshold(&self, size: u64) -> u64 {
+        const PERCENT: u128 = 100;
+        let share = u128::from(size) * u128::from(self.pressure_share) / PERCENT;
+        self.pressure_free
+            .max(u64::try_from(share).unwrap_or(u64::MAX))
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         const GB: u64 = 1_000_000_000;

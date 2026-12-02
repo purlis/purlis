@@ -49,6 +49,7 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
     let measured = Measured {
         sizes: held.measure_sizes(),
         mid_turn: held.mid_turn_folders(),
+        disks: purlis_core::measure::disks::Seen::default(),
     };
     assembled_with(held.sweeper_seen().as_ref(), &measured)
 }
@@ -60,6 +61,8 @@ pub(crate) struct Measured {
     pub(crate) sizes: BTreeMap<Folder, Size>,
     /// The folders a chat is mid-turn in.
     pub(crate) mid_turn: MidTurn,
+    /// The disks holding the project's folders, and each workspace's disk notices (D3).
+    pub(crate) disks: purlis_core::measure::disks::Seen,
 }
 
 /// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of
