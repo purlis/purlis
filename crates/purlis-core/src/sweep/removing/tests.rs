@@ -688,7 +688,7 @@ fn the_pending_delete_retry_runs_in_the_checked_clone_as_the_other_brokered_step
     .unwrap();
     assert_eq!(outcomes(&records, &mark), [BranchOutcome::Pending]);
     std::fs::remove_file(refs.join("owed.lock")).unwrap();
-    assert!(testgit::run(&clone, &["config", "core.fsmonitor", "/bin/false"]).ok());
+    assert!(testgit::run(&clone, &["config", "core.sshCommand", "/bin/false"]).ok());
 
     let isolation = Isolated::default();
     let limits = Limits::default();
@@ -705,7 +705,7 @@ fn the_pending_delete_retry_runs_in_the_checked_clone_as_the_other_brokered_step
     assert_eq!(outcomes(&records, &mark), [BranchOutcome::Pending]);
 
     // The person's own run, not brokered, retries it.
-    assert!(testgit::run(&clone, &["config", "--unset", "core.fsmonitor"]).ok());
+    assert!(testgit::run(&clone, &["config", "--unset", "core.sshCommand"]).ok());
     let asked = auto(&who, &records, &isolation, &limits, false);
     settle_owned(
         &plane,
@@ -793,4 +793,84 @@ fn a_mark_that_stopped_at_git_removing_is_finished_or_released_by_where_its_fold
     assert!(stands.is_dir());
     assert!(commit_of(&clone, "refs/heads/stands").is_some());
     assert!(records.markers().is_empty());
+}
+
+/// A broker that runs each read where it is, and at its first lets chat 9 claim `done`: a chat
+/// that starts there while step 6 reads the links.
+struct ClaimingAtFirstRead {
+    plane: PathBuf,
+    claimed: std::sync::atomic::AtomicBool,
+}
+
+impl crate::sweep::reading::Broker for ClaimingAtFirstRead {
+    fn in_folder(
+        &self,
+        _: &Path,
+        _: &Folder,
+        _: &Isolated,
+        read: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        if !self.claimed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let nine =
+                Who::here(None, Some("9".to_owned()), None).for_chat(Some("chat-9".to_owned()));
+            crate::pieces::record(
+                &self.plane,
+                "alpha",
+                crate::pieces::Event::Claimed,
+                "api",
+                "done",
+                None,
+                &nine,
+                at(),
+            )
+            .expect("its claim");
+        }
+        read();
+        Ok(())
+    }
+}
+
+#[test]
+fn step_six_reads_the_holder_last_so_a_claim_made_while_it_reads_keeps_the_folder() {
+    // Step 6 reads who holds the folder after the task record and the links, the reads that
+    // take longest: a chat that claims it while they are read is still found.
+    let (_dir, plane, _clone) = a_plane();
+    let done = plain(&plane, "done");
+    plain(&plane, "other");
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let nine = [crate::piececlaim::Live {
+        id: "chat-9".to_owned(),
+        chat: Some(9),
+        back: true,
+        title: None,
+    }];
+    let open = || OpenChats {
+        live: Some(nine.to_vec()),
+        ..OpenChats::nobody()
+    };
+    let mut asked = auto(&who, &records, &isolation, &limits, false);
+    asked.open = &open;
+    asked.asker.live = Some(&nine);
+    let broker = ClaimingAtFirstRead {
+        plane: plane.clone(),
+        claimed: std::sync::atomic::AtomicBool::new(false),
+    };
+    let folder = Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "done".to_owned(),
+    };
+    let at = worktree::Located {
+        workspace: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "done".to_owned(),
+    };
+    let kept = super::confirm_in_place(&plane, &asked, &folder, &at, Some(&done), &broker);
+    assert!(
+        matches!(kept, Some(crate::sweep::PruneKept::HeldOpen(_))),
+        "{kept:?}"
+    );
 }

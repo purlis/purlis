@@ -314,14 +314,15 @@ fn removals_run_one_at_a_time_in_link_order() {
     let steps = steps.0.into_inner().unwrap();
     assert_eq!(answered.removed.len(), 3, "{said:?}\n{answered:?}");
     assert!(!into.exists() && !linking.exists() && !alone.exists());
-    // Each removal is a start, its branch's outcome and an end, with nothing of another
-    // between.
-    assert_eq!(steps.len(), 9, "{steps:?}");
-    for three in steps.chunks(3) {
-        assert_eq!(three[0].0, StepKind::Marked, "{steps:?}");
-        assert_eq!(three[1].0, StepKind::Branch, "{steps:?}");
-        assert_eq!(three[2].0, StepKind::Removed, "{steps:?}");
-        assert!(three.iter().all(|(_, p)| *p == three[0].1), "{steps:?}");
+    // Each removal is a start, the line before git acts, its branch's outcome and an end,
+    // with nothing of another between.
+    assert_eq!(steps.len(), 12, "{steps:?}");
+    for four in steps.chunks(4) {
+        assert_eq!(four[0].0, StepKind::Marked, "{steps:?}");
+        assert_eq!(four[1].0, StepKind::GitRemoving, "{steps:?}");
+        assert_eq!(four[2].0, StepKind::Branch, "{steps:?}");
+        assert_eq!(four[3].0, StepKind::Removed, "{steps:?}");
+        assert!(four.iter().all(|(_, p)| *p == four[0].1), "{steps:?}");
     }
     let order: Vec<&str> = steps.iter().step_by(3).map(|(_, p)| p.as_str()).collect();
     let at = |piece: &str| order.iter().position(|p| *p == piece).unwrap();

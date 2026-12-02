@@ -80,7 +80,12 @@ fn a_sweep_removes_the_folder_when_nobody_opens_it() {
     assert!(!kept, "{said}");
     assert_eq!(
         marks,
-        [StepKind::Marked, StepKind::Branch, StepKind::Removed],
+        [
+            StepKind::Marked,
+            StepKind::GitRemoving,
+            StepKind::Branch,
+            StepKind::Removed
+        ],
         "{said}"
     );
 }

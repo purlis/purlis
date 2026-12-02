@@ -817,8 +817,9 @@ pub(crate) fn take_for_removal(
 }
 
 /// **Lets go of what [`take_for_removal`] took**, where [`Took::releases`] says so, with a
-/// `released` line under the claims lock where it can be had. Best-effort: where it is not
-/// written the folder stays held until its chat declares it done or ends.
+/// `released` line written under the claims lock, and only there. Best-effort: where the lock
+/// cannot be had or the line written, the folder stays held until its chat declares it done or
+/// ends.
 pub(crate) fn let_go(
     plane: &Path,
     at: &Located,
@@ -827,10 +828,32 @@ pub(crate) fn let_go(
     went: bool,
     now: Timestamp,
 ) {
+    let_go_within(plane, at, who, took, went, now, A_CLAIM_WAITS_AT_MOST);
+}
+
+/// [`let_go`], waiting at most `wait` for the claims lock.
+fn let_go_within(
+    plane: &Path,
+    at: &Located,
+    who: &Who,
+    took: Took,
+    went: bool,
+    now: Timestamp,
+    wait: Duration,
+) {
     if !took.releases(went) {
         return;
     }
-    let _one_at_a_time = hold(plane, &at.workspace, Some(who), A_CLAIM_WAITS_AT_MOST, now).ok();
+    // Under the claims lock or not at all: a line written beside another's check-and-claim
+    // could land between its read and its append.
+    let Ok(_one_at_a_time) = hold(plane, &at.workspace, Some(who), wait, now) else {
+        tracing::warn!(
+            "purlis: a claim on {} · {} was not let go of: the claims lock could not be had",
+            at.repo,
+            at.piece
+        );
+        return;
+    };
     let _ = pieces::record(
         plane,
         &at.workspace,

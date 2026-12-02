@@ -10140,8 +10140,15 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `sweep::IntentLine`; the kinds are `marked` (everything the Removed line needs: `ts`, `ws`,
     `repo`, `piece`, `branch`, `judged_tip`, `base`, `fate`, `last_commit`, `checkout_bytes`,
     `why`, `trigger` with `trigger_request` for a merge seen, `title`, `by`, `writer.pid`),
-    `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`, `in_place`, `deleting`,
-    `emptied`, `forward_failed`, `delete_asked`, `clearing`, `clearing_entry` and `cleared`.
+    `git_removing` (`ts`), `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`,
+    `in_place`, `deleting`, `emptied`, `forward_failed`, `delete_asked`, `clearing`,
+    `clearing_entry` and `cleared`. `git_removing` (A2.2) is written before today's guarded
+    removal runs git on the folder, the stand-in for steps 7 to 11 until A3b's `moved`: where it
+    cannot be written, git is not run. A mark whose last step is `git_removing` is never
+    released by recovery; the next run that can take its lock finishes it from step 12 where
+    its folder is gone, releases it where the folder is still at its place, and leaves it where
+    that cannot be told. An older purlis reads it as a line it does not know, and sets the mark
+    aside.
     Every append reads the last byte first and writes `\n` before its line where the file does
     not end in one, is followed by `sync_data`, and the file's first line also syncs the folder;
     a write cut short is taken back to the length before it. A line counts only with its
@@ -10168,7 +10175,7 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     not `released` or `deleted`, and not `set_aside` at a place that is gone). A chat's check of a
     folder is one `stat` of it (`sweep::intent::being_removed`). `recover` rebuilds `open/` from the
     mark files, adding or removing a marker only for a mark whose lock it can take, and settles a
-    mark left at `marked` with `released`.
+    mark left at `marked` alone with `released`.
 - **Private:** the folders are `0700` and the files `0600`, this user's alone, opened through
   their folder's held descriptor and never through a link (`purlis_same_user::PrivateDirectory`).
   A chat's sandbox reads app state and never writes it. Unix only (D27.2).
@@ -10176,8 +10183,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   the person's terminal and brokered by the app, which runs recovery's first jobs before it
   removes (A2.1), and by the person's Remove. The sweeper reads it and writes no mark before
   phase 3. A2.2 writes steps 1 to 6 and 12 to 15: `marked` under the workspace's claims lock,
-  `released` where step 6 finds a holder, a task or a link, then `branch` and `removed`. The
-  steps between (`moved` and the trash) and recovery's full table are A3b's to A4.2's.
+  `released` where step 6 finds a holder, a task or a link, `git_removing` before git acts, then
+  `branch` and `removed`. The steps between (`moved` and the trash) and recovery's full table
+  are A3b's to A4.2's.
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,

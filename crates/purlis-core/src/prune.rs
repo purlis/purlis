@@ -116,18 +116,34 @@ impl Marking {
     /// ([`worktree::standing::under_mark`]). Where that line cannot be written nothing is run,
     /// and why is the error: a mark past it is never released while its folder may be gone.
     pub fn removing<T>(&self, now: Timestamp, work: impl FnOnce() -> T) -> std::io::Result<T> {
-        let _ = now; // STUB(git_removing): the line is not written yet.
+        self.records.step(
+            &self.mark,
+            crate::sweep::Step::GitRemoving {
+                ts: now.to_string(),
+            },
+        )?;
         Ok(worktree::standing::under_mark(self.mark.id, work))
     }
 
-    /// Records how the removal ended, at `now`, at `root`: where it `went`, its branch's
-    /// outcome (`deleted` where the mark's hidden ref holds it, `gone` where it is gone with
-    /// none, else `kept`), its Removed line and `removed`; where it did not, `released`, its
-    /// folder in place. Then lets go of the mark. An end that cannot be written is an error,
-    /// and the mark is left for recovery.
+    /// Records how the removal ended, at `now`, at `root`: where it `went`, or its folder is
+    /// gone all the same, its branch's outcome (`deleted` where the mark's hidden ref holds it,
+    /// `gone` where it is gone with none, else `kept`), its Removed line and `removed`; where
+    /// its folder is still in place, `released`. Then lets go of the mark. Where whether its
+    /// folder is there cannot be told, nothing is written and it is an error, as is an end
+    /// that cannot be written: the mark is left for the next run that can take its lock.
     pub fn ended(self, root: &Path, went: bool, now: Timestamp) -> std::io::Result<()> {
         use crate::sweep::{BranchFate, BranchOutcome, Step};
         let ts = now.to_string();
+        let went = went
+            || match crate::sweep::folder_stands(root, &self.mark.folder) {
+                Some(stands) => !stands,
+                None => {
+                    return Err(std::io::Error::other(
+                        "whether its folder is still there cannot be told, so its end is left \
+                         for the next run",
+                    ));
+                }
+            };
         let written = if went {
             let m = &self.marked;
             let outcome = if m.branch.is_empty()

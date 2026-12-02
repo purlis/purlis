@@ -14,9 +14,10 @@ use super::super::super::support;
 use super::super::swept_with;
 use super::{cut, every, folder, kinds_of, marks_of, removed_in_piece_log, you};
 
-/// The writes of one folder's removal, counted from 1: `marked` (1), its marker (2), `branch`
-/// (3), the Removed line (4), `removed` (5), the marker's removal (6).
-const AFTER_THE_BRANCH_LINE: [usize; 3] = [4, 5, 6];
+/// The writes of one folder's removal, counted from 1: `marked` (1), its marker (2),
+/// `git_removing` (3), `branch` (4), the Removed line (5), `removed` (6), the marker's removal
+/// (7).
+const AFTER_THE_BRANCH_LINE: [usize; 3] = [5, 6, 7];
 
 #[test]
 fn a_crash_in_steps_fourteen_and_fifteen_rolls_forward_once() {
@@ -42,7 +43,12 @@ fn a_crash_in_steps_fourteen_and_fifteen_rolls_forward_once() {
             assert_eq!(marks_of(&records, "done").len(), 1, "{said}");
             assert_eq!(
                 kinds_of(&records, "done"),
-                [StepKind::Marked, StepKind::Branch, StepKind::Removed],
+                [
+                    StepKind::Marked,
+                    StepKind::GitRemoving,
+                    StepKind::Branch,
+                    StepKind::Removed
+                ],
                 "{said}"
             );
             assert_eq!(

@@ -2,16 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **A holder, task or link found at step 6 releases the mark** (R-114's step 6, R-070, C53):
-//! each arrives once the folder's open marker stands, after the claims lock is let go of and
-//! before anything moves; the mark ends `released`, the marker goes, the folder stays and its
-//! branch with it. What cannot be read there keeps it the same way (fail closed): a host that
-//! did not answer, a chat with no id, a task record that does not read.
+//! each arrives once the folder's open marker stands, before anything moves (a task or a link
+//! as its `marked` is written, a chat as who is open is read again); the mark ends `released`,
+//! the marker goes, the folder stays and its branch with it. What cannot be read there keeps it
+//! the same way (fail closed): a host that did not answer, a chat with no id, a task record
+//! that does not read.
 
 use std::path::Path;
 use std::sync::Once;
 
 use purlis_core::dispatchplace::{HostUnknown, OpenChats};
-use purlis_core::sweep::{Kept, Memory, StepKind};
+use purlis_core::filelock::Held;
+use purlis_core::sweep::{
+    BranchFate, Folder, Kept, Mark, Memory, Records, RemovedLine, Step, StepKind, UnreadableMark,
+    Unrecorded,
+};
 
 use super::super::super::support::{self, Fixture};
 use super::super::swept_with;
@@ -28,6 +33,65 @@ enum Arrives {
     Link,
 }
 
+/// [`Memory`], with `arrive` run once, as `done`'s `marked` is written and its marker made.
+struct Arriving<'a> {
+    inner: &'a Memory,
+    once: &'a Once,
+    arrive: &'a (dyn Fn() + Sync),
+}
+
+impl Records for Arriving<'_> {
+    fn step(&self, mark: &Mark, step: Step) -> std::io::Result<()> {
+        let marked = step.kind() == StepKind::Marked && mark.folder.piece == "done";
+        self.inner.step(mark, step)?;
+        if marked {
+            self.once.call_once(self.arrive);
+        }
+        Ok(())
+    }
+    fn removed(&self, line: &RemovedLine) -> std::io::Result<()> {
+        self.inner.removed(line)
+    }
+    fn open_marks(&self, ws: &str) -> std::io::Result<Vec<Mark>> {
+        self.inner.open_marks(ws)
+    }
+    fn lock_mark(&self, mark: &Mark) -> std::io::Result<Option<Held>> {
+        self.inner.lock_mark(mark)
+    }
+    fn newer_version(&self) -> std::io::Result<bool> {
+        self.inner.newer_version()
+    }
+    fn unreadable_marks(&self, ws: &str) -> std::io::Result<Vec<UnreadableMark>> {
+        self.inner.unreadable_marks(ws)
+    }
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        self.inner.unrecorded()
+    }
+    fn being_removed(&self, folder: &Folder) -> std::io::Result<bool> {
+        self.inner.being_removed(folder)
+    }
+    fn steps_of(&self, id: ulid::Ulid) -> std::io::Result<Option<Vec<Step>>> {
+        self.inner.steps_of(id)
+    }
+    fn has_removed(&self, mark: &Mark) -> std::io::Result<bool> {
+        self.inner.has_removed(mark)
+    }
+    fn settle_marker(&self, mark: &Mark) -> std::io::Result<()> {
+        self.inner.settle_marker(mark)
+    }
+    fn branch_for(
+        &self,
+        mark: &Mark,
+        fate: BranchFate,
+        now: jiff::Timestamp,
+    ) -> std::io::Result<()> {
+        self.inner.branch_for(mark, fate, now)
+    }
+    fn restoring(&self, mark: &Mark) -> std::io::Result<bool> {
+        self.inner.restoring(mark)
+    }
+}
+
 /// Runs a Remove of `done` beside a dirty `stays`, `what` arriving once `done`'s marker stands:
 /// what it was kept as and its marks' steps; or, where it went, `None`.
 fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String) {
@@ -37,12 +101,17 @@ fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String
     std::fs::write(stays.join("README.md"), "changed\n").unwrap();
     let records = Memory::new().unwrap();
     let once = Once::new();
+    let arrives = || arrive(&f, &done, &stays, what);
+    let arriving = Arriving {
+        inner: &records,
+        once: &once,
+        arrive: &arrives,
+    };
     let marked = || records.markers().contains_key(&folder(&f, "done"));
     let open = || {
         if !marked() {
             return OpenChats::nobody();
         }
-        once.call_once(|| arrive(&f, &done, &stays, what));
         match what {
             Some(Arrives::StandingIn) => OpenChats {
                 stand_at: vec![done.clone()],
@@ -60,7 +129,7 @@ fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String
             _ => OpenChats::nobody(),
         }
     };
-    let (swept, said) = swept_with(&f.plane, every(&f), you(), &records, &open);
+    let (swept, said) = swept_with(&f.plane, every(&f), you(), &arriving, &open);
     let said = format!("{}\n{swept:?}", said.join("\n"));
     let kept = swept
         .kept
@@ -150,7 +219,12 @@ fn a_sweep_removes_the_folder_when_nothing_arrives_at_step_six() {
     assert!(!there && kept.is_none(), "{said}");
     assert_eq!(
         steps,
-        [StepKind::Marked, StepKind::Branch, StepKind::Removed],
+        [
+            StepKind::Marked,
+            StepKind::GitRemoving,
+            StepKind::Branch,
+            StepKind::Removed
+        ],
         "{said}"
     );
 }

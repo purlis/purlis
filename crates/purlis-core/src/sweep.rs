@@ -519,6 +519,17 @@ pub enum SetAsideWhy {
     Unexpected,
 }
 
+/// **Whether `folder` is at its place**: one `lstat` of its path, never following a link;
+/// `None` where that cannot be told, and the caller decides nothing by it.
+pub(crate) fn folder_stands(plane: &std::path::Path, folder: &Folder) -> Option<bool> {
+    let path = crate::worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece).ok()?;
+    match path.symlink_metadata() {
+        Ok(_) => Some(true),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
 /// **Which step of the intent record** (design §3.4), as a line's `step` spells it: a
 /// [`Step`] without what it carries, as a [`Failure`] names where a removal stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

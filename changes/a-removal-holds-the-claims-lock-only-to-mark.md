@@ -4,6 +4,9 @@
   holds the workspace's claims lock only to check the folder's holder and write its mark. It
   runs no git and asks no app while it holds it, so ten removals at once each wait a few
   milliseconds, not seconds (#4293, #8142).
+- **A removal stopped by a crash or a full disk after its folder went is finished next time.**
+  The next run writes its Removed line, so the removal is listed and its branch can be
+  restored (#8142).
 
 ### Changed
 
