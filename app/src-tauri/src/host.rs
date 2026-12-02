@@ -1118,6 +1118,20 @@ pub trait SessionHost: Send + Sync {
     fn a_browser_ended(&self, program: &str) {
         let _ = program;
     }
+
+    /// **The put back left `unfollowed` running for want of a driver** (#8680): no window
+    /// follows their ends, so the host follows each over the link it goes on over, and a link
+    /// held only for them is let go of as the last ends, as for one the window heard end
+    /// ([`Self::a_browser_ended`]). Nothing, where a host holds no such link.
+    fn follow_the_ends_of(&self, unfollowed: &[LeftBrowser]) {
+        let _ = unfollowed;
+    }
+
+    /// **`tell` is told once program `program`, run over this host's link, ends** (#8680), or
+    /// the link ends with its host. Never, where the host has no link.
+    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
+        let _ = (program, tell);
+    }
 }
 
 /// **A browser left in a session host from before this window** (#2025), and the pool whose

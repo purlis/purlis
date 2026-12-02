@@ -7059,6 +7059,17 @@ impl SessionHost for HostedSessions {
             .collect()
     }
 
+    /// On the project's own link, which the host tells a program's end over (#8680).
+    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
+        match self.link() {
+            Ok((link, _)) => link.when_it_ends(program, Box::new(move |_| tell())),
+            Err(why) => tracing::warn!(
+                "purlis: the end of program {program} will not be followed, so the link it runs \
+                 over is held until the window quits: {why}"
+            ),
+        }
+    }
+
     fn runs_left(&self) -> Vec<(u32, String)> {
         if self.link().is_err() {
             return Vec::new();

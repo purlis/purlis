@@ -2661,43 +2661,93 @@ impl SessionHost for RoutedSessions {
     /// run over ([`a_chat_may_run_over`]). One that ends while the put back is under way is noted,
     /// and the put back keeps no link for it.
     fn a_browser_ended(&self, program: &str) {
-        let let_go: Vec<HeldForItsBrowsers> = {
-            let mut over = lock(&self.shared.browsers_over);
-            if self.shared.putting_back.load(Ordering::SeqCst) {
-                lock(&self.shared.ended_meanwhile).insert(program.to_owned());
-            }
-            let (ended, still): (Vec<BrowserOver>, Vec<BrowserOver>) = std::mem::take(&mut *over)
-                .into_iter()
-                .partition(|over| over.program == program);
-            *over = still;
-            let freed = |one: &HeldForItsBrowsers| {
-                ended
-                    .iter()
-                    .any(|ended| ended.goes_over(&one.pool, one.named()))
-                    && !over
+        a_browser_ended(&self.shared, &self.chats_kept, program);
+    }
+
+    /// **Each browser left running for want of a driver has its end followed over the host held
+    /// for it** (#8680), and that end is heard as the window's would be
+    /// ([`Self::a_browser_ended`]). One no host is held for holds no link of the put back's.
+    fn follow_the_ends_of(&self, unfollowed: &[crate::host::LeftBrowser]) {
+        let followed: Vec<(String, Arc<dyn SessionHost>)> = {
+            let held = lock(&self.shared.held_for_browsers);
+            unfollowed
+                .iter()
+                .filter_map(|one| {
+                    let pool = one.pool.as_deref()?;
+                    let named = one.runner.as_deref().unwrap_or(pool);
+                    let host = held
                         .iter()
-                        .any(|over| over.goes_over(&one.pool, one.named()))
-            };
-            let mut held = lock(&self.shared.held_for_browsers);
-            let (let_go, kept): (Vec<_>, Vec<_>) =
-                std::mem::take(&mut *held).into_iter().partition(freed);
-            *held = kept;
-            let_go
+                        .find(|held| held.pool == pool && held.named() == named)?;
+                    Some((one.browser.program.clone(), Arc::clone(&host.host)))
+                })
+                .collect()
         };
-        self.let_go_of(let_go, "purlis-browser-end-let-go");
+        for (program, host) in followed {
+            let shared = Arc::downgrade(&self.shared);
+            let chats_kept = self.chats_kept.clone();
+            let ended = program.clone();
+            host.when_a_program_ends(
+                &program,
+                Box::new(move || {
+                    if let Some(shared) = shared.upgrade() {
+                        a_browser_ended(&shared, &chats_kept, &ended);
+                    }
+                }),
+            );
+        }
     }
 }
 
-impl RoutedSessions {
-    /// **Each of `hosts` is let go of unless a chat may run over its link**
-    /// ([`let_go_unless_used`]), on a thread named `thread`, since it waits for a fetch that runs.
-    fn let_go_of(&self, hosts: Vec<HeldForItsBrowsers>, thread: &str) {
-        if hosts.is_empty() {
-            return;
+/// [`RoutedSessions::a_browser_ended`]'s work, for the window's word or a link's own (#8680).
+fn a_browser_ended(shared: &Arc<Shared>, chats_kept: &ChatsKept, program: &str) {
+    let let_go: Vec<HeldForItsBrowsers> = {
+        let mut over = lock(&shared.browsers_over);
+        if shared.putting_back.load(Ordering::SeqCst) {
+            lock(&shared.ended_meanwhile).insert(program.to_owned());
         }
-        let shared = Arc::clone(&self.shared);
-        let chats_kept = self.chats_kept.clone();
-        let spawned = std::thread::Builder::new()
+        let (ended, still): (Vec<BrowserOver>, Vec<BrowserOver>) = std::mem::take(&mut *over)
+            .into_iter()
+            .partition(|over| over.program == program);
+        *over = still;
+        let freed = |one: &HeldForItsBrowsers| {
+            ended
+                .iter()
+                .any(|ended| ended.goes_over(&one.pool, one.named()))
+                && !over
+                    .iter()
+                    .any(|over| over.goes_over(&one.pool, one.named()))
+        };
+        let mut held = lock(&shared.held_for_browsers);
+        let (let_go, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *held).into_iter().partition(freed);
+        *held = kept;
+        let_go
+    };
+    let_go_of(shared, chats_kept, let_go, "purlis-browser-end-let-go");
+}
+
+impl RoutedSessions {
+    /// [`let_go_of`] for the routing.
+    fn let_go_of(&self, hosts: Vec<HeldForItsBrowsers>, thread: &str) {
+        let_go_of(&self.shared, &self.chats_kept, hosts, thread);
+    }
+}
+
+/// **Each of `hosts` is let go of unless a chat may run over its link**
+/// ([`let_go_unless_used`]), on a thread named `thread`, since it waits for a fetch that runs.
+fn let_go_of(
+    shared: &Arc<Shared>,
+    chats_kept: &ChatsKept,
+    hosts: Vec<HeldForItsBrowsers>,
+    thread: &str,
+) {
+    if hosts.is_empty() {
+        return;
+    }
+    let spawned = {
+        let shared = Arc::clone(shared);
+        let chats_kept = chats_kept.clone();
+        std::thread::Builder::new()
             .name(thread.into())
             .spawn(move || {
                 for one in hosts {
@@ -2705,13 +2755,13 @@ impl RoutedSessions {
                         one.let_go(&shared);
                     });
                 }
-            });
-        match spawned {
-            Ok(letting_go) => *lock(&self.shared.letting_go) = Some(letting_go),
-            Err(why) => tracing::warn!(
-                "purlis: the runners nothing of the window's runs on now were not let go of: {why}"
-            ),
-        }
+            })
+    };
+    match spawned {
+        Ok(letting_go) => *lock(&shared.letting_go) = Some(letting_go),
+        Err(why) => tracing::warn!(
+            "purlis: the runners nothing of the window's runs on now were not let go of: {why}"
+        ),
     }
 }
 

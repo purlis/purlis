@@ -9754,6 +9754,13 @@ impl Chats {
         self.sessions.a_browser_ended(program);
     }
 
+    /// **The put back left `unfollowed` running for want of a driver** (#8680): their ends are
+    /// followed where they run, and a link the put back kept only for them is let go of as the
+    /// last ends.
+    pub(crate) fn follow_the_ends_of(&self, unfollowed: &[crate::host::LeftBrowser]) {
+        self.sessions.follow_the_ends_of(unfollowed);
+    }
+
     /// The second half of putting a record back: **starts** what
     /// [`Self::begin_put_back`] registered, a few at a time, the chat in front first, and
     /// answers once every one has been tried, with the ones that started.
