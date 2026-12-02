@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796183092628,
+  "lastUpdate": 1796185298660,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4868,6 +4868,78 @@ window.BENCHMARK_DATA = {
             "value": 39,
             "unit": "ms",
             "extra": "median of 10 switches: 37, 39, 38, 43, 39, 44, 39, 38, 39, 44 ms; worst 44 ms; commit 6fae8fab53659da4310a808b3fe926b9e98cc9a4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "36f59507ae64f10f7eb8071a1bdbc4efd7ded799",
+          "message": "Start-time guard reads hosted macOS runners against an in-job reference (#8516) (#8613)\n\n* The fifty opens' guard is read against the machine's own reference (#8516)\n\nA GitHub-hosted macOS runner that is slower at everything failed the\nmedian and p90 limits twice on 2026-12-02 (runs 46553493467 and\n46782893409: every open slower, swap flat), and the next commit passed.\nBefore the first open the job now times a fixed Node workload on the\nsame machine; on a hosted runner the median and p90 limits stretch by\nthat reference over its basis, never tightening. A machine over twice\nits basis is inconclusive, a hang still fails, and self-hosted runners\nand Linux keep absolute limits. Every verdict names the runner, image\nand reference. ADR 0086 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T7TXNYQNKMKDFCEKSW6J0T\nPurlis-Persona: steward\n\n* Hosted macOS reads the fifty opens as evidence only until its basis is calibrated (#8615)\n\nReview of #8613:\n- B1: on GitHub-hosted macOS, whose 100 ms basis is provisional, the verdict against the scaled\n  limits is printed as the would-be verdict beside the absolute one, in a ::warning:: when\n  either would not have held, and never fails the job. A hang still fails. Linux and\n  self-hosted runners keep absolute limits and go red.\n- B2: only RUNNER_ENVIRONMENT=github-hosted is scaled; a local Mac (unset) is absolute. The\n  image label names RUNNER_ENVIRONMENT instead of guessing \"not a hosted runner's\".\n- S1: the reference is timed before the first open and after the last; the quicker is used,\n  both printed.\n- S2: the 2x cut-off stays a printed flag (tooSlowToJudge); machineScale is always a number.\n- Nits: machineReferenceMs takes its median by rank(); the machine-naming test checks a\n  failure, an inconclusive run and evidence; panes.e2e.ts's broken comment rewrapped.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T9D4S4J59ARK6GNG7C4HBN\nPurlis-Persona: steward\n\n* ADR 0086 amendment: the fifty opens on hosted macOS are evidence only until #8615\n\nThe first runs measure the noise before the row gates (ADR 0086 §1). The reference is read by the\nquicker of before and after. Only github-hosted runners are scaled. The 2x cut-off is moot while\nevidence only. §1's absolute-timing exception lists this guard. The Max is the benchmark Mac.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T9D4S4J59ARK6GNG7C4HBN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T03:26:11Z",
+          "tree_id": "374a922e308aee8362d34f047dd4170c3b2e084e",
+          "url": "https://github.com/purlis/purlis/commit/36f59507ae64f10f7eb8071a1bdbc4efd7ded799"
+        },
+        "date": 1796185290196,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 45, 44, 41, 38, 40, 43, 41, 42, 45 ms; worst 48 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 42, 44, 49, 44, 42, 41, 44, 45 ms; worst 55 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 50, 51, 49, 51, 58, 51, 51, 52, 50 ms; worst 58 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 50, 44, 51, 65, 53, 47, 50, 50 ms; worst 65 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 41, 42, 38, 39, 41, 42, 38, 45 ms; worst 47 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 41, 39, 38, 40, 37, 39, 40, 40 ms; worst 41 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 44, 41, 42, 44, 48, 43, 40, 45 ms; worst 48 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 33, 40, 41, 38, 44, 39, 43, 44, 41 ms; worst 58 ms; commit 36f59507ae64f10f7eb8071a1bdbc4efd7ded799, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
