@@ -947,26 +947,32 @@ fn branches_marks_hold(records: &dyn Records, ws: &str) -> Result<Vec<(String, S
     let marks = records.open_marks(ws).map_err(|why| why.to_string())?;
     let mut held = Vec::new();
     for mark in marks {
-        match records.steps_of(mark.id) {
-            Ok(Some(steps)) => match steps.first() {
-                Some(Step::Marked(marked)) => {
-                    if !marked.branch.is_empty() {
-                        held.push((marked.repo.clone(), marked.branch.clone()));
-                    }
-                }
-                // An open mark whose branch cannot be read may hold any of them (fail closed).
-                _ => {
-                    return Err(format!(
-                        "the record of removal {} does not begin with its mark",
-                        mark.id
-                    ));
-                }
-            },
-            Ok(None) => {}
-            Err(why) => return Err(why.to_string()),
-        }
+        held.extend(branch_a_mark_holds(&mark, records.steps_of(mark.id))?);
     }
     Ok(held)
+}
+
+/// **The `(repo, branch)` open mark `mark` holds**, from its `steps` as read: none where it
+/// marked a folder on no branch. `Err` where its branch cannot be read, as its steps cannot be,
+/// or begin with no mark: an open mark whose branch is not known may hold any of them.
+fn branch_a_mark_holds(
+    mark: &Mark,
+    steps: std::io::Result<Option<Vec<Step>>>,
+) -> Result<Option<(String, String)>, String> {
+    match steps {
+        Ok(Some(steps)) => {
+            match steps.first() {
+                Some(Step::Marked(marked)) => Ok((!marked.branch.is_empty())
+                    .then(|| (marked.repo.clone(), marked.branch.clone()))),
+                _ => Err(format!(
+                    "the record of removal {} does not begin with its mark",
+                    mark.id
+                )),
+            }
+        }
+        Ok(None) => Ok(None),
+        Err(why) => Err(why.to_string()),
+    }
 }
 
 /// **A `pending` delete, retried** (R-583): ended `kept` where a Restore of the mark began, else

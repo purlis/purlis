@@ -894,6 +894,7 @@ pub(crate) enum KeptBecause {
     OwnGitState,
     OtherBranch,
     Unread,
+    BeingRemoved,
 }
 
 impl KeptBecause {
@@ -911,6 +912,7 @@ impl KeptBecause {
             Kept::OwnGitState => Self::OwnGitState,
             Kept::OtherBranch => Self::OtherBranch,
             Kept::Unread => Self::Unread,
+            Kept::BeingRemoved => Self::BeingRemoved,
             Kept::Unknown => return None,
         })
     }

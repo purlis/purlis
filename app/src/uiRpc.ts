@@ -8890,7 +8890,7 @@ export type Kept =
  *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
  *  mirrored for the bindings). The window says each in its words.
  */
-export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread" | "being_removed";
 
 /**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside

@@ -99,18 +99,23 @@ fn a_chat_s_start_in_a_folder_being_removed_is_refused_in_the_window_s_words() {
         .expect("the person's shell starts");
     assert_eq!(host.openings().len(), 1);
 
-    // A path that names a branch folder but cannot be read as one is held (fail closed).
-    let unread = chats
-        .start_ready(
-            &chat(&root.join("workspaces/alpha/.worktrees/api/not-there")),
-            &a_shell_ready(),
-            SIZE,
-        )
-        .expect_err("refused where its folder cannot be read");
-    assert!(
-        unread.contains("could not tell whether it is removing"),
-        "{unread}"
-    );
+    // A branch folder that is gone is held (fail closed), and said to be gone, however its
+    // path is spelled: through a link to the project too.
+    let linked = tmp.path().join("linked");
+    std::os::unix::fs::symlink(&root, &linked).expect("the link");
+    for project in [&root, &linked] {
+        let gone = chats
+            .start_ready(
+                &chat(&project.join("workspaces/alpha/.worktrees/api/not-there")),
+                &a_shell_ready(),
+                SIZE,
+            )
+            .expect_err("refused where its folder is gone");
+        assert_eq!(
+            gone,
+            "api's branch folder 'not-there' is gone. Start the chat on a new branch."
+        );
+    }
     assert_eq!(host.openings().len(), 1, "a session was opened");
     chats
         .start_ready(&chat(&other), &a_shell_ready(), SIZE)

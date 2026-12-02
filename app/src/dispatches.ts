@@ -177,6 +177,7 @@ const KEPT_SAID: Record<KeptBecause, string> = {
   own_git_state: "git keeps something for this folder alone",
   other_branch: "its folder is on another branch",
   unread: "purlis could not read how it stands",
+  being_removed: "purlis is removing its folder",
 };
 
 /**
