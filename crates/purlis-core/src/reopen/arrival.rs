@@ -275,6 +275,53 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_restore_drops_focuses() {
+        // R-377, R-486 (N1, #8178): `focuses` is Clone state, device-bound in content. A backup
+        // restored onto another machine reads as a copy, and comes back with no `focuses`; the
+        // front workspace's `focus` is kept, as it always was.
+        let dir = tempfile::tempdir().unwrap();
+        let (original, restored) = (dir.path().join("a"), dir.path().join("b"));
+        a_project_with_a_chat(&original, Some(DEVICE));
+        for root in [&original, &restored] {
+            std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+        }
+        let focus = Focus::named("alpha", "svc", Some("fix")).unwrap();
+        let record = Record {
+            focus: Some(focus.clone()),
+            focuses: std::collections::BTreeMap::from([("alpha".to_owned(), focus.clone())]),
+            ..read(&original)
+        };
+        write(&original, &record).expect("the record is written");
+        copied(&original, &restored);
+
+        let (arrival, on_disk) = launched(&restored, Some(OTHER_DEVICE));
+
+        assert_eq!(arrival, Arrival::Copied);
+        assert!(on_disk.focuses.is_empty(), "{:?}", on_disk.focuses);
+        assert_eq!(on_disk.focus, Some(focus));
+    }
+
+    #[test]
+    fn a_moved_project_keeps_its_focuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (was, now) = (dir.path().join("a"), dir.path().join("b"));
+        a_project_with_a_chat(&was, Some(DEVICE));
+        std::fs::create_dir_all(was.join("workspaces/alpha")).unwrap();
+        let focus = Focus::named("alpha", "svc", None).unwrap();
+        let record = Record {
+            focuses: std::collections::BTreeMap::from([("alpha".to_owned(), focus.clone())]),
+            ..read(&was)
+        };
+        write(&was, &record).expect("the record is written");
+        std::fs::rename(&was, &now).unwrap();
+
+        let (arrival, on_disk) = launched(&now, Some(DEVICE));
+
+        assert_eq!(arrival, Arrival::Moved);
+        assert_eq!(on_disk.focuses.get("alpha"), Some(&focus));
+    }
+
+    #[test]
     fn a_copy_whose_original_still_holds_its_chats_gets_new_ids_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let (original, copy) = (dir.path().join("a"), dir.path().join("b"));

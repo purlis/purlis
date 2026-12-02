@@ -29,6 +29,7 @@
 //! way in, it is a way to *survive*: one write buys every launch after it, in another
 //! process, with none of charter's guards in the path.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::harness::{Harness, SessionId};
@@ -862,6 +863,13 @@ pub struct Record {
     /// for the whole workspace. Kept with [`Record::views`] because it is the same kind of
     /// thing: how the window was arranged, which starts nothing.
     pub focus: Option<Focus>,
+    /// **Each workspace's narrowing** (R-377, N1, #8178): the branch folder or repo's own folder
+    /// Files is narrowed to in each workspace of the window, keyed by the workspace's name, and
+    /// no entry for a workspace on its whole. [`Self::focus`] is the front workspace's, kept for
+    /// a build that reads only it. **Clone state, device-bound in content**: a copy and a backup
+    /// restore drop it ([`arrival`]), and a workspace that is gone loses its key as the record
+    /// is written ([`write`]).
+    pub focuses: BTreeMap<String, Focus>,
     /// **Every tab as a tree of panes, and the strip the window drew** (#4751): see
     /// [`layout`]. `None` for a record written before tabs were recorded, which is read the
     /// old way, by each chat's [`Chat::beside`] and [`Chat::shows`] and [`Record::views`],
@@ -1475,6 +1483,7 @@ fn read_held(plane_root: &Path) -> Result<Held, std::io::Error> {
         relaunch_after_update: on_disk.relaunch_after_update,
         clone_seat: on_disk.clone.and_then(arrival::CloneSeatOnDisk::held),
         focus: on_disk.focus.and_then(FocusOnDisk::held),
+        focuses: BTreeMap::new(),
         layout: layout::held(on_disk.tabs, on_disk.strip.unwrap_or_default()),
     };
     // Held to the same invariant on the way in as on the way out: a file whose counter sits
