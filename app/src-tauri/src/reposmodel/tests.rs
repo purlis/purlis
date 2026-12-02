@@ -227,6 +227,25 @@ pub(crate) fn sweeping(
     registry.telling_sweeper(starts)
 }
 
+/// A registry whose sweepers run on `clock`, counting in `scope`, with nobody open, their app
+/// state in `state`, handed `hands`: a data home for the kept readings, a StateCache, a
+/// wrapping of the steps.
+pub(crate) fn sweeping_handing(
+    clock: &Arc<VirtualClock>,
+    scope: &Carried,
+    state: &Path,
+    hands: crate::sweeper::Hands,
+) -> Planes {
+    let registry = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None);
+    registry.telling_sweeper(crate::sweeper::counted_handing(
+        Arc::clone(clock) as _,
+        scope.clone(),
+        state.to_path_buf(),
+        Some(Arc::new(Nobody)),
+        hands,
+    ))
+}
+
 /// The app on Tauri's mock runtime, holding what `planes` holds.
 pub(crate) fn an_app(planes: Planes) -> tauri::App<MockRuntime> {
     mock_builder()
@@ -242,7 +261,7 @@ pub(crate) fn asked(app: &tauri::App<MockRuntime>, plane: &PlaneId) -> ReposMode
 }
 
 /// Each row of `alpha`, as `(repo, piece, state)`.
-fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
+pub(crate) fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
     model
         .workspaces
         .iter()
@@ -253,7 +272,7 @@ fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
         .collect()
 }
 
-fn read_of(model: &ReposModel) -> Option<ReadState> {
+pub(crate) fn read_of(model: &ReposModel) -> Option<ReadState> {
     model
         .workspaces
         .iter()
@@ -393,3 +412,8 @@ fn phase_one_says_no_merge_watch_has_run_and_steps_no_generation() {
     );
     assert_eq!(model.generation, 0);
 }
+
+#[path = "tests/kept.rs"]
+pub(crate) mod kept;
+#[path = "tests/status.rs"]
+mod status;

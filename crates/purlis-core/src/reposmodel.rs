@@ -272,6 +272,9 @@ pub struct FolderRow {
     pub words: RowWords,
     /// Working's three sub-groups.
     pub working: Option<WorkingKind>,
+    /// Its state is a reading kept from an earlier launch, not read again yet (M5, R-078,
+    /// D28.21): drawn as it was, while the open sweep reads behind it.
+    pub stale: bool,
 }
 
 /// **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for

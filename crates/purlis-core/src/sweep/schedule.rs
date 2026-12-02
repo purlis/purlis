@@ -58,7 +58,7 @@ impl Timestamp {
     }
 
     /// The moment `by` later, at the clock's end at most.
-    fn after(self, by: Duration) -> Self {
+    pub(crate) fn after(self, by: Duration) -> Self {
         Self(
             self.0
                 .saturating_add(u64::try_from(by.as_millis()).unwrap_or(u64::MAX)),

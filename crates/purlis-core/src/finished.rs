@@ -83,8 +83,10 @@ impl Commits {
     }
 }
 
-/// Why a folder is not finished, as it is said.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why a folder is not finished, as it is said. Serialized only into the Repos view's kept
+/// readings (`sweep::kept`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum NotFinished {
     /// git did not say how it stands, or it is not a folder of the workspace's.
     Unread(String),

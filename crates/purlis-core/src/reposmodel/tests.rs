@@ -1613,6 +1613,7 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
             ..RowWords::default()
         },
         working: None,
+        stale: false,
     }
 }
 

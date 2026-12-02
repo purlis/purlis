@@ -4,8 +4,9 @@
 //! **The open read's ceiling `k`** (R-626, design §12, §8.2): `sweep::run` in `Mode::Propose`,
 //! on the test's thread inside one counted scope, over the 168-folder fixture in two repos
 //! (R-569), with a forge that asks nothing. The process starts per folder, the two
-//! `worktree list` starts aside, are exactly [`K`]. This is the one place `k` is defined:
-//! phase 2's M5 and phase 3's B5 lower it, and never raise it.
+//! `worktree list` starts aside, are exactly [`K`], which is defined once, in core
+//! ([`purlis_core::sweep::OPEN_READ_K`]): phase 2's M5 and phase 3's B5 lower it, and never raise
+//! it.
 
 use purlis_core::forklock::counting;
 
@@ -14,7 +15,7 @@ use super::{another_clone, cut, proposed};
 
 /// **`k`**: the processes the open read starts per folder, measured on this fixture by the
 /// run of 2026-11-30 (V1.2, #8129).
-const K: usize = 34;
+const K: usize = purlis_core::sweep::OPEN_READ_K;
 
 /// The fixture's folders: 168, as the smart-ide case holds, in two repos.
 const FOLDERS: usize = 168;

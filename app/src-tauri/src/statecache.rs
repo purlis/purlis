@@ -91,7 +91,7 @@ const FORGET_AFTER: Duration = if cfg!(test) {
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 thread_local! {
@@ -329,6 +329,32 @@ impl StateCache {
             watching: Mutex::new(None),
             reads: AtomicUsize::new(0),
         }))
+    }
+
+    /// **Whether a watch vouches for what this cache keeps** (M5, R-281): a watch is up, and
+    /// the platform's limit was not met. Where none is (Linux, or before the first ask), every
+    /// round reads every folder again.
+    pub fn watched(&self) -> bool {
+        let shared = lock(&self.0.shared.0);
+        !shared.limited && !shared.dirs.is_empty()
+    }
+
+    /// **One full round of `folders`** (M5, R-281): asks until each is answered, each ask after
+    /// the first naming the round, as the window's refresh does. A folder still being read when
+    /// an ask brings nothing new (after [`NOTHING_WITHIN`]) is `None`.
+    pub fn round(&self, folders: &[Folder]) -> Vec<Said> {
+        let mut round = None;
+        let mut said: Vec<Said> = vec![None; folders.len()];
+        loop {
+            let (r, now) = self.states(folders, round);
+            round = Some(r);
+            let answered = now.iter().filter(|one| one.is_some()).count();
+            let before = said.iter().filter(|one| one.is_some()).count();
+            said = now;
+            if answered == folders.len() || answered <= before {
+                return said;
+            }
+        }
     }
 
     /// How many folders have been read, kept or not.

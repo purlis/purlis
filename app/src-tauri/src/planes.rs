@@ -3108,6 +3108,20 @@ impl Held {
             .map(purlis_core::sweep::sweeper::Sweeper::seen)
     }
 
+    /// **A window holds the Repos view open, or lets it go** (M5, R-281, D28.21): while any
+    /// holds it, the sweeper asks the StateCache for `changed`; while none does, the model starts
+    /// no status. Nothing where the project has no sweeper.
+    pub fn repos_view(&self, open: bool) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.repos_view(open);
+        }
+    }
+
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
     /// has none.
     // V2.4 reads it in the window; until then its tests do.

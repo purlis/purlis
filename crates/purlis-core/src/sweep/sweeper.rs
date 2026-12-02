@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::dispatchplace::OpenChats;
@@ -55,6 +55,20 @@ pub const RECORDS: [&str; 2] = ["removed-folders", "removing"];
 pub trait WhoIsOpen: Send + Sync {
     /// The chats open now. Read at the start of each run and again for each folder.
     fn open_chats(&self) -> OpenChats;
+}
+
+/// **The StateCache, as the model asks it** (M5, R-281, design §7.1): what `changed` is read
+/// from, asked on the sweeper's thread only, and only while a window holds the Repos view open.
+/// The app's is its one process-wide cache (`STATES`); a test hands its own.
+pub trait Status: Send + Sync {
+    /// **One full round of a repo's whole listing**, in order: each folder's uncommitted count,
+    /// `None` where it could not be read. It is always every folder git lists of the repo, as
+    /// `states_of` asks, since an ask forgets the repo's folders it does not name.
+    fn round(&self, folders: &[PathBuf]) -> Vec<Option<u32>>;
+    /// Whether a watch vouches for what the cache keeps: where none does (Linux), every round
+    /// reads every folder again, so the model asks at most one per
+    /// [`Limits::working_tree_reread`] (R-090's floor).
+    fn watched(&self) -> bool;
 }
 
 /// **How this app stands to its project's sweeper** (design §3.2, §3.9).
@@ -359,6 +373,9 @@ pub struct Seen {
     /// Each listed folder's last answer ([`Heard::Read`]), and when it was heard. A folder its
     /// workspace's next listing lacks is dropped.
     pub answers: BTreeMap<Folder, Answer>,
+    /// Each folder's uncommitted count, from the StateCache's last round while the view was
+    /// open ([`Status`]); none of a folder it could not read or has not been asked.
+    pub changed: BTreeMap<Folder, u32>,
 }
 
 /// **A workspace's listing, as the sweeper heard it** (V2.4).
@@ -376,6 +393,8 @@ pub struct Answer {
     pub answer: Result<Removal, Kept>,
     /// When it was heard, on the wall of the sweeper's clock.
     pub at: jiff::Timestamp,
+    /// Kept from an earlier launch ([`super::kept`]) and not read again since (R-078).
+    pub stale: bool,
 }
 
 impl Seen {
@@ -400,10 +419,58 @@ impl Seen {
             }
             Heard::Read { answers, .. } => {
                 for (folder, answer) in answers {
-                    self.answers.insert(folder, Answer { answer, at });
+                    self.answers.insert(
+                        folder,
+                        Answer {
+                            answer,
+                            at,
+                            stale: false,
+                        },
+                    );
                 }
             }
         }
+    }
+
+    /// **Takes in the kept readings** (R-078): each workspace it reads that has no listing yet
+    /// is given its kept one, and each folder that listing names its kept answer, stale.
+    pub(crate) fn kept(&mut self, readings: super::kept::Readings) {
+        let (listings, mut answers) = readings.into_parts();
+        for (ws, listing) in listings {
+            if !self.workspaces.contains(&ws) || self.listings.contains_key(&ws) {
+                continue;
+            }
+            for listed in &listing.folders {
+                if let Some(mut answer) = answers.remove(&listed.folder) {
+                    answer.stale = true;
+                    self.answers.entry(listed.folder.clone()).or_insert(answer);
+                }
+            }
+            self.listings.insert(ws, listing);
+        }
+    }
+
+    /// Each repo of each listing, with the folders it lists that are on disk, in order: what one
+    /// round of the StateCache asks, a repo at a time.
+    fn repos_to_ask(&self) -> Vec<Vec<(Folder, PathBuf)>> {
+        let mut asks = Vec::new();
+        for ws in &self.workspaces {
+            let Some(listing) = self.listings.get(ws) else {
+                continue;
+            };
+            for repo in &listing.repos {
+                let folders: Vec<(Folder, PathBuf)> = listing
+                    .folders
+                    .iter()
+                    .filter(|listed| listed.folder.repo == *repo && !listed.gone)
+                    .map(|listed| (listed.folder.clone(), listed.path.clone()))
+                    .collect();
+                if !folders.is_empty() {
+                    asks.push(folders);
+                }
+            }
+        }
+        asks
     }
 }
 
@@ -418,6 +485,10 @@ fn wall(time: &dyn Time) -> jiff::Timestamp {
 /// What the sweeper's thread shares with its owner.
 struct Shared {
     stopped: AtomicBool,
+    /// How many windows hold the Repos view open (R-281).
+    views: AtomicUsize,
+    /// Set by [`Sweeper::repos_view`], so the waiting thread wakes for it.
+    viewed: AtomicBool,
     handed: Mutex<Vec<(Trigger, Scope)>>,
     seen: Mutex<Seen>,
 }
@@ -432,6 +503,10 @@ pub struct Built {
     /// The steps it runs, given the app state, once it holds the lock.
     pub steps: Box<dyn Fn(PathBuf) -> Box<dyn Steps> + Send>,
     pub limits: Limits,
+    /// The data home the kept readings are in ([`super::kept`]); `None` keeps none.
+    pub data: Option<PathBuf>,
+    /// The StateCache the model asks while the view is open; `None` asks none.
+    pub status: Option<Arc<dyn Status>>,
 }
 
 /// **One project's sweeper**: its thread, stopped and joined when dropped.
@@ -457,6 +532,8 @@ impl Sweeper {
     fn starting(built: Built, counts: Carried) -> io::Result<Sweeper> {
         let shared = Arc::new(Shared {
             stopped: AtomicBool::new(false),
+            views: AtomicUsize::new(0),
+            viewed: AtomicBool::new(false),
             handed: Mutex::default(),
             seen: Mutex::default(),
         });
@@ -486,6 +563,22 @@ impl Sweeper {
     /// quit stops every project's sweeper at once, then lets go of each.
     pub fn stop(&self) {
         self.shared.stopped.store(true, Ordering::SeqCst);
+        self.time.wake();
+    }
+
+    /// **A window holds the Repos view open, or lets it go** (R-281, D28.21): while any holds
+    /// it, the thread asks the StateCache once now and after each run; while none does, it asks
+    /// nothing. Answered at once.
+    pub fn repos_view(&self, open: bool) {
+        if open {
+            self.shared.views.fetch_add(1, Ordering::SeqCst);
+        } else {
+            let _ = self
+                .shared
+                .views
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        }
+        self.shared.viewed.store(true, Ordering::SeqCst);
         self.time.wake();
     }
 
@@ -563,6 +656,84 @@ pub fn passes_over(pending: &Pending, standing: &Standing) -> bool {
     pending.timer_only() || *standing != Standing::Sweeps
 }
 
+/// **When the model asks the StateCache** (R-281, D28.21): once as the view opens, then after
+/// each run while it is open; never while it is closed. Where no watch vouches for the cache
+/// (Linux), at most one round per [`Limits::working_tree_reread`], never one per run.
+#[derive(Debug, Default)]
+struct Asking {
+    /// Whether a window held the view open when last looked.
+    open: bool,
+    /// An ask is owed: the view opened, or a run ended while it was open.
+    owed: bool,
+    /// When the last round began.
+    last: Option<Timestamp>,
+}
+
+impl Asking {
+    /// Reads how many windows hold the view now: one opening owes an ask, and a closed view owes
+    /// none.
+    fn viewed(&mut self, shared: &Shared) {
+        shared.viewed.store(false, Ordering::SeqCst);
+        let open = shared.views.load(Ordering::SeqCst) > 0;
+        if open && !self.open {
+            self.owed = true;
+        }
+        if !open {
+            self.owed = false;
+        }
+        self.open = open;
+    }
+
+    /// A run has ended: while the view is open, it owes an ask.
+    fn ran(&mut self) {
+        if self.open {
+            self.owed = true;
+        }
+    }
+
+    /// When the owed ask may be made: `None` where none is owed.
+    fn ask_by(&self, status: &dyn Status, limits: &Limits, now: Timestamp) -> Option<Timestamp> {
+        if !(self.open && self.owed) || self.open {
+            return None;
+        }
+        Some(match self.last {
+            Some(last) if !status.watched() => last.after(limits.working_tree_reread),
+            _ => now,
+        })
+    }
+
+    fn asked(&mut self, at: Timestamp) {
+        self.owed = false;
+        self.last = Some(at);
+    }
+}
+
+/// **One round of the StateCache**: each repo's whole listing, a repo at a time, its answers
+/// kept in [`Seen::changed`]. Nothing of the sweeper's is locked while the cache reads.
+fn ask(status: &dyn Status, shared: &Shared) {
+    let repos = lock(&shared.seen).repos_to_ask();
+    let mut changed = BTreeMap::new();
+    for folders in repos {
+        let paths: Vec<PathBuf> = folders.iter().map(|(_, path)| path.clone()).collect();
+        let said = status.round(&paths);
+        for ((folder, _), count) in folders.into_iter().zip(said) {
+            if let Some(count) = count {
+                changed.insert(folder, count);
+            }
+        }
+    }
+    lock(&shared.seen).changed = changed;
+}
+
+/// **Writes what the sweeper has seen to the kept readings** (R-078), bounded to the folders
+/// git lists. A failure is logged: the next open then reads every folder before it answers.
+fn keep(shared: &Shared, data: &Path, plane: &Path) {
+    let readings = super::kept::Readings::of(&lock(&shared.seen));
+    if let Err(why) = readings.save(data, plane) {
+        tracing::warn!(%why, "the folder readings were not kept: the next open reads every folder first");
+    }
+}
+
 /// **The thread**: takes the lock, then waits for each due and runs it, until stopped.
 fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let stopped = || shared.stopped.load(Ordering::SeqCst);
@@ -575,6 +746,13 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let time = &*built.time;
     let mut every = every_folder(&built.plane);
     lock(&shared.seen).workspaces = every.workspaces().into_iter().map(str::to_owned).collect();
+    // The kept readings, read here and never on the opening thread: `repos_model` answers them,
+    // stale, before the open sweep has run a git (R-078).
+    if let Some(data) = built.data.as_ref().filter(|_| false) {
+        let readings = super::kept::Readings::load(data, &built.plane);
+        lock(&shared.seen).kept(readings);
+    }
+    let mut asking = Asking::default();
     let mut schedule = Schedule::new(
         built.limits.clone(),
         every.workspaces().into_iter().map(str::to_owned).collect(),
@@ -601,6 +779,16 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         for (trigger, scope) in std::mem::take(&mut *lock(&shared.handed)) {
             schedule.told(trigger, scope, now);
         }
+        // The Repos view's StateCache asks (R-281): only while a window holds it open, on
+        // this thread, in its count scope.
+        asking.viewed(shared);
+        if let Some(status) = &built.status
+            && asking.ask_by(&**status, &built.limits, now).is_some_and(|due| due <= now)
+        {
+            counts.enter(|| ask(&**status, shared));
+            asking.asked(Timestamp::read(time));
+            continue;
+        }
         if let Some(pending) = schedule.due(now) {
             // Until B5 a due the timer alone caused runs nothing (R-624, D25.2); an app without
             // the lock runs nothing.
@@ -626,13 +814,25 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }
+            if let Some(data) = built.data.as_ref().filter(|_| false) {
+                keep(shared, data, &built.plane);
+            }
+            asking.ran();
             continue;
         }
         let handed = || !lock(&shared.handed).is_empty();
-        let woken = || stopped() || handed();
-        let came = match schedule.next_due(now) {
+        let woken = || stopped() || handed() || shared.viewed.load(Ordering::SeqCst);
+        let asking_due = built
+            .status
+            .as_ref()
+            .and_then(|status| asking.ask_by(&**status, &built.limits, now));
+        let due = match (schedule.next_due(now), asking_due) {
+            (Some(one), Some(other)) => Some(one.min(other)),
+            (one, other) => one.or(other),
+        };
+        let came = match due {
             Some(due) => due.wait_on_or(time, &woken),
-            // Nothing is due until it is told: only a stop or a trigger wakes it.
+            // Nothing is due until it is told: only a stop, a trigger or the view wakes it.
             None => time.wait_until_or(u64::MAX, &woken),
         };
         // A stop that comes as the time does is a stop: it notes no wakeup and tries nothing.

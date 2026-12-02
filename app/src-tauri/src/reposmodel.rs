@@ -24,6 +24,12 @@ use crate::planes::{PlaneId, Planes};
 ///   known of its folders until git has listed them on the sweeper's thread.
 /// - **A listed folder whose first reading has not ended** is [`FolderState::NotRead`], and
 ///   adds nothing to the counts and totals (C94).
+/// - **After a reopen, the kept readings** (M5, R-078): the sweeper takes in the last launch's
+///   listings and answers before its first git, and each such row is in its kept state, marked
+///   `stale`, until the open sweep reads it again. A stale answer is no first reading, so `read`
+///   stays `Reading { done, of }` behind it.
+/// - **`changed` is the StateCache's** (R-281), asked on the sweeper's thread only while a
+///   window holds the view open; nothing here asks it.
 /// - **Phase 1 fills no more** (design §13 V2): sizes are not measured, and the totals' sizes,
 ///   `Disk`, `RepoHead`, Removed and the notices are their empty values until phase 2's M1, D2,
 ///   D3, F3 and C3. Nothing watches merges before C2, so `merge_watch` is `NotYet` (D28.11).
@@ -57,7 +63,8 @@ fn workspace(seen: &Seen, ws: &str) -> WorkspaceRepos {
                 listing.at,
             );
             for listed in &listing.folders {
-                if let Some(answer) = seen.answers.get(&listed.folder) {
+                // A reading kept from an earlier launch is not this launch's first (R-078).
+                if let Some(answer) = seen.answers.get(&listed.folder).filter(|a| !a.stale) {
                     first.ended(&listed.folder, answer.at);
                 }
             }
@@ -115,11 +122,9 @@ fn row(seen: &Seen, listed: &ListedFolder) -> Option<FolderRow> {
         listed.branch.as_deref(),
         Some(&folder.piece),
     )?;
+    let answer = seen.answers.get(folder);
     let facts = Facts {
-        reading: seen
-            .answers
-            .get(folder)
-            .map(|answer| Reading::from(answer.answer.clone())),
+        reading: answer.map(|answer| Reading::from(answer.answer.clone())),
         gone: listed.gone,
         mark: None,
         needs_you: Vec::new(),
@@ -147,11 +152,13 @@ fn row(seen: &Seen, listed: &ListedFolder) -> Option<FolderRow> {
         request: None,
         ahead: None,
         behind: None,
-        changed: None,
+        // The StateCache's, asked only while a window holds the view open (R-281).
+        changed: seen.changed.get(folder).copied(),
         settling: None,
         busy: None,
         words: RowWords::default(),
         working: None,
+        stale: answer.is_some_and(|answer| answer.stale),
     })
 }
 
@@ -165,6 +172,25 @@ pub async fn repos_model(
     let held = planes.held(&plane)?;
     crate::answer("repos_model", "reading the branch folders", move || {
         Ok(assembled(held.sweeper_seen().as_ref()))
+    })
+    .await
+}
+
+/// **A window holds the Repos view open, or lets it go** (M5, R-281, D28.21; class `Model`):
+/// while any window holds it, the project's sweeper asks the StateCache for each row's `changed`;
+/// while none does, the model starts no status. Each window that says `true` says `false` once
+/// as the view leaves it. Answered at once: the asks run on the sweeper's thread.
+#[tauri::command]
+#[specta::specta]
+pub async fn repos_view_open(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    open: bool,
+) -> Result<(), String> {
+    let held = planes.held(&plane)?;
+    crate::answer("repos_view_open", "telling the Repos view is open", move || {
+        held.repos_view(open);
+        Ok(())
     })
     .await
 }

@@ -166,6 +166,8 @@ pub fn recording(plane: &Path, state: &Path, clock: &Arc<VirtualClock>, asked: &
         time: Arc::clone(clock) as _,
         steps: Box::new(move |_| Box::new(Recording(Arc::clone(&asked)))),
         limits: Limits::default(),
+        data: None,
+        status: None,
     }
 }
 

@@ -17,7 +17,7 @@ use std::sync::{Arc, Weak};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::Time;
-use purlis_core::sweep::sweeper::{Built, Real, Steps, Sweeper, WhoIsOpen};
+use purlis_core::sweep::sweeper::{Built, Real, Status, Steps, Sweeper, WhoIsOpen};
 
 use crate::planes::Held;
 
@@ -29,15 +29,63 @@ pub(crate) type Starts = Arc<dyn Fn(&Arc<Held>) -> Option<Sweeper> + Send + Sync
 pub(crate) type Wraps = Arc<dyn Fn(Box<dyn Steps>) -> Box<dyn Steps> + Send + Sync>;
 
 /// **The app's**: every project's sweeper on the one system clock this makes, reading who is
-/// open from the window.
+/// open from the window, keeping its readings in the data home, and asking the app's one
+/// StateCache while a window holds the Repos view open.
 pub(crate) fn every_held_project() -> Starts {
     starting(
         Arc::new(purlis_core::forge::budget::SystemClock::new()),
         None,
         None,
         None,
-        None,
+        Hands {
+            status: Some(Arc::new(Asks(crate::worktrees::states().clone()))),
+            data: Data::Home,
+            ..Hands::default()
+        },
     )
+}
+
+/// **The StateCache, as the model asks it** (M5, R-281): the app's one process-wide cache, or a
+/// test's built with `watched_by`, asked a repo's whole listing at a time.
+pub(crate) struct Asks(pub(crate) crate::statecache::StateCache);
+
+impl Status for Asks {
+    fn round(&self, folders: &[std::path::PathBuf]) -> Vec<Option<u32>> {
+        let folders: Vec<crate::statecache::Folder> = folders
+            .iter()
+            .map(|path| crate::statecache::Folder { path: path.clone() })
+            .collect();
+        self.0
+            .round(&folders)
+            .into_iter()
+            .map(|said| said.and_then(|(uncommitted, _)| uncommitted))
+            .collect()
+    }
+
+    fn watched(&self) -> bool {
+        self.0.watched()
+    }
+}
+
+/// Where a sweeper keeps its readings.
+#[derive(Clone, Default)]
+pub(crate) enum Data {
+    /// Nowhere: a test's that keeps none.
+    #[default]
+    None,
+    /// The project's data home, as the app keeps them.
+    Home,
+    /// A test's own folder.
+    #[cfg(test)]
+    At(std::path::PathBuf),
+}
+
+/// What a sweeper is handed beside its clock and scope.
+#[derive(Clone, Default)]
+pub(crate) struct Hands {
+    pub(crate) wrap: Option<Wraps>,
+    pub(crate) status: Option<Arc<dyn Status>>,
+    pub(crate) data: Data,
 }
 
 /// **A test's**: on `time`, counting its work in `counts`, with its app state in `state`, and
@@ -49,7 +97,7 @@ pub(crate) fn counted(
     state: std::path::PathBuf,
     open: Option<Arc<dyn WhoIsOpen>>,
 ) -> Starts {
-    starting(time, Some(counts), open, Some(state), None)
+    starting(time, Some(counts), open, Some(state), Hands::default())
 }
 
 /// **[`counted`], its real steps wrapped by `wrap`**: a test that holds a run part way, as a
@@ -62,7 +110,28 @@ pub(crate) fn counted_wrapping(
     open: Option<Arc<dyn WhoIsOpen>>,
     wrap: Wraps,
 ) -> Starts {
-    starting(time, Some(counts), open, Some(state), Some(wrap))
+    starting(
+        time,
+        Some(counts),
+        open,
+        Some(state),
+        Hands {
+            wrap: Some(wrap),
+            ..Hands::default()
+        },
+    )
+}
+
+/// **[`counted`], handed `hands`**: a test's own StateCache, data home or wrapping.
+#[cfg(test)]
+pub(crate) fn counted_handing(
+    time: Arc<dyn Time>,
+    counts: purlis_core::forklock::counting::Carried,
+    state: std::path::PathBuf,
+    open: Option<Arc<dyn WhoIsOpen>>,
+    hands: Hands,
+) -> Starts {
+    starting(time, Some(counts), open, Some(state), hands)
 }
 
 fn starting(
@@ -70,7 +139,7 @@ fn starting(
     counts: Option<purlis_core::forklock::counting::Carried>,
     open: Option<Arc<dyn WhoIsOpen>>,
     state: Option<std::path::PathBuf>,
-    wrap: Option<Wraps>,
+    hands: Hands,
 ) -> Starts {
     Arc::new(move |held: &Arc<Held>| {
         let open = open
@@ -79,7 +148,13 @@ fn starting(
         let root = held.root().to_path_buf();
         let plane = root.clone();
         let state = state.clone();
-        let wrap = wrap.clone();
+        let wrap = hands.wrap.clone();
+        let data = match &hands.data {
+            Data::None => None,
+            Data::Home => purlis_core::appstate::data_home(&root),
+            #[cfg(test)]
+            Data::At(data) => Some(data.clone()),
+        };
         let built = Built {
             plane: root.clone(),
             state: Box::new(move || {
@@ -101,6 +176,8 @@ fn starting(
                 }
             }),
             limits: purlis_core::sweep::Limits::default(),
+            data,
+            status: hands.status.clone(),
         };
         // Only a test hands it a scope; the app's counts in none.
         #[cfg(test)]

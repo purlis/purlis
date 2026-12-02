@@ -344,8 +344,10 @@ pub struct Recovered {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {}
 
-/// **Why a folder stays** (design §2.1, C43).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
+/// ([`kept`]), never to the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Kept {
     /// Its task, as said: it has not ended, or its record cannot be read.
     Task(String),
@@ -429,7 +431,7 @@ impl From<PruneKept> for Kept {
 
 /// **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
 /// too ([`crate::reposmodel::FolderState::Finished`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Removal {
@@ -474,7 +476,7 @@ impl Removal {
 }
 
 /// **Why a finished folder is proposed and not removed** (design §3.8).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Because {
@@ -1215,6 +1217,14 @@ pub mod mounted {
     }
 }
 
+/// **`k`, the open read's ceiling** (R-626, design §12): the processes the open read starts
+/// per folder, measured on the 168-folder fixture by the run of 2026-11-30 (V1.2, #8129), the
+/// two `worktree list` starts aside. Defined here once, for the test that measures it
+/// (`the_open_read_starts_at_most_k_processes_per_folder`) and the app's that reads it behind
+/// the kept readings (R-556, M5); phase 2's M5 and phase 3's B5 lower it, and never raise it.
+#[cfg(any(test, feature = "test-support"))]
+pub const OPEN_READ_K: usize = 34;
+
 /// **What a run tells as it goes** ([`run_heard`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
@@ -1235,7 +1245,7 @@ pub enum Heard {
 
 /// **One folder of a workspace's listing** (V2.4): what a row is keyed and drawn by before
 /// the folder is read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedFolder {
     pub folder: Folder,
     /// Its branch; `None` for a folder on no branch.
@@ -1422,6 +1432,7 @@ impl Default for Limits {
 
 #[cfg(unix)]
 pub mod intent;
+pub mod kept;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
 mod reading;

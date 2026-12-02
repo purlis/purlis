@@ -20,7 +20,7 @@ use purlis_core::sweep::Folder;
 
 /// Every store the effort adds that grows, by its path under its home.
 #[cfg(unix)]
-const STORES: [&str; 1] = ["folder-sizes/"];
+const STORES: [&str; 2] = ["folder-sizes/", "folder-readings/"];
 
 /// Each store's case: builds it, runs its retention rule, and asserts what stays and what goes.
 /// A row's case: it builds its store, bounds it, asserts, and answers the store's name.
@@ -28,7 +28,10 @@ const STORES: [&str; 1] = ["folder-sizes/"];
 type Case = fn() -> &'static str;
 
 #[cfg(unix)]
-const ROWS: [(&str, Case); 1] = [("folder-sizes/", folder_sizes)];
+const ROWS: [(&str, Case); 2] = [
+    ("folder-sizes/", folder_sizes),
+    ("folder-readings/", folder_readings),
+];
 
 /// The sizes file is kept on Unix only before G1.
 #[cfg(unix)]
@@ -94,4 +97,57 @@ fn folder_sizes() -> &'static str {
         "a folder that is gone loses its entry"
     );
     "folder-sizes/"
+}
+
+#[cfg(unix)]
+/// `folder-readings/` (M5, R-078): bounded to the folders git lists. A folder its workspace's
+/// next listing lacks loses its entry and its answer, and a listed one keeps both, in memory and
+/// in the file.
+fn folder_readings() -> &'static str {
+    use purlis_core::sweep::kept::Readings;
+    use purlis_core::sweep::{Kept, ListedFolder};
+
+    let data = tempfile::tempdir().unwrap();
+    let plane = tempfile::tempdir().unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str| ListedFolder {
+        folder: folder(piece),
+        branch: Some(piece.to_owned()),
+        path: plane.path().join(piece),
+        gone: false,
+    };
+    let (there, gone) = (folder("there"), folder("gone"));
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let mut readings = Readings::default();
+    readings.listed("alpha", at, vec!["api".to_owned()], vec![listed("there"), listed("gone")]);
+    readings.answered(there.clone(), Err(Kept::Locked), at);
+    readings.answered(gone.clone(), Err(Kept::Locked), at);
+    readings.save(data.path(), plane.path()).unwrap();
+
+    let mut kept = Readings::load(data.path(), plane.path());
+    assert!(kept.answer(&gone).is_some(), "kept until git lists the workspace again");
+    kept.listed("alpha", at, vec!["api".to_owned()], vec![listed("there")]);
+    assert!(kept.answer(&gone).is_none(), "a folder git no longer lists loses its answer");
+    kept.save(data.path(), plane.path()).unwrap();
+
+    let after = Readings::load(data.path(), plane.path());
+    let entries: Vec<&Folder> = after
+        .listing("alpha")
+        .expect("alpha is kept")
+        .folders
+        .iter()
+        .map(|one| &one.folder)
+        .collect();
+    assert_eq!(entries, [&there], "only the folder git lists has an entry");
+    assert_eq!(
+        after.answer(&there).map(|answer| &answer.answer),
+        Some(&Err(Kept::Locked)),
+        "a listed folder keeps its answer"
+    );
+    assert!(after.answer(&gone).is_none(), "and the other has none");
+    "folder-readings/"
 }

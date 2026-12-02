@@ -307,6 +307,12 @@ static STATES: std::sync::LazyLock<crate::statecache::StateCache> =
         crate::statecache::StateCache::new(|path| counted(purlis_core::repos::state_of(path)))
     });
 
+/// **The app's one StateCache** (M5, R-281): the Repos view's model asks this one, never a
+/// second, which would double the watches and the reads.
+pub(crate) fn states() -> &'static crate::statecache::StateCache {
+    &STATES
+}
+
 /// The state of each of this repo's branch folders, asked once `worktree_list` has named them
 /// (#5321): what each has uncommitted, or why it could not be read.
 ///
