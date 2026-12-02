@@ -500,7 +500,7 @@ pub struct Held {
     /// **Who is open, as its sweeper reads it** (R-069, A2.4), on the app's clock: kept when its
     /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
     /// while it has no sweeper, and such a prune keeps every folder.
-    who_is_open: Mutex<Option<Arc<dyn purlis_core::sweep::sweeper::WhoIsOpen>>>,
+    app_clock: Mutex<Option<Arc<dyn purlis_core::forge::budget::Time>>>,
     /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
     /// sweeper's steps of each thing they hear, and by a cut or a claim. Started with the
     /// sweeper, where the registry was told where events go; stopped before it.
@@ -3149,17 +3149,18 @@ impl Held {
         }
     }
 
-    /// Keeps `open`, its sweeper's reading of who is open ([`Self::who_is_open`]).
-    pub(crate) fn keep_who_is_open(&self, open: Arc<dyn purlis_core::sweep::sweeper::WhoIsOpen>) {
+    /// Keeps `time`, the app's clock its sweeper waits on ([`Self::app_clock`]).
+    pub(crate) fn keep_app_clock(&self, time: Arc<dyn purlis_core::forge::budget::Time>) {
         *self
-            .who_is_open
+            .app_clock
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(open);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(time);
     }
 
-    /// Its sweeper's reading of who is open, on the app's clock; `None` while it has none.
-    pub(crate) fn who_is_open(&self) -> Option<Arc<dyn purlis_core::sweep::sweeper::WhoIsOpen>> {
-        self.who_is_open
+    /// The app's clock its sweeper waits on, on which a brokered prune builds a reading of who
+    /// is open of its own (A2.4); `None` while it has no sweeper.
+    pub(crate) fn app_clock(&self) -> Option<Arc<dyn purlis_core::forge::budget::Time>> {
+        self.app_clock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -7045,7 +7046,7 @@ impl Planes {
             start_answers,
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
-            who_is_open: Mutex::new(None),
+            app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
             repos_generation,

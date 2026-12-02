@@ -245,8 +245,9 @@ fn starting(
             .as_ref()
             .and_then(|measuring| measure_worker(held, &time, counts.as_ref(), measuring));
         let open = open.clone().unwrap_or_else(|| who_is_open(held, &time));
-        // A chat's prune the app runs reads who is open as this sweeper does (A2.4).
-        held.keep_who_is_open(Arc::clone(&open));
+        // A chat's prune the app runs reads who is open as this sweeper does, through a reader
+        // of its own on this clock (A2.4).
+        held.keep_app_clock(Arc::clone(&time));
         let root = held.root().to_path_buf();
         let plane = root.clone();
         let state = state.clone();
@@ -386,14 +387,18 @@ fn measure_worker(
 }
 
 /// **The app's one clock**, the one every project's sweeper waits on, managed so a command
-/// reads who is open as the sweeper does ([`reading_who_is_open`]).
+/// reads who is open as the sweeper does ([`who_is_open`]).
 pub(crate) struct AppClock(pub(crate) Arc<dyn Time>);
 
 /// **Who is open in `held`, as the sweeper reads it** (R-069): from the session host where the
 /// project's chats run in one (H1.1), so it is known without waiting for the window's chats to
 /// come back (D28.9); else from the window. The explorer's Remove checks a folder's holders and
 /// standers by the same reading (A2.4, #8005).
-pub(crate) fn who_is_open(held: &Arc<Held>, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpen> {
+///
+/// Each call builds a reader of its own: a reader shares a call to the host with any read made
+/// at once on another thread ([`AskTheHost`]), so a second reader of who is open as of its own
+/// read, such as a brokered prune, never shares this sweeper's.
+pub(crate) fn who_is_open(held: &Held, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpen> {
     let sessions = held.chats().sessions_kept();
     if sessions
         .upgrade()
@@ -407,7 +412,7 @@ pub(crate) fn who_is_open(held: &Arc<Held>, time: &Arc<dyn Time>) -> Arc<dyn Who
             ),
         })
     } else {
-        Arc::new(Window(Arc::downgrade(held)))
+        Arc::new(Window(held.weak()))
     }
 }
 
