@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796203600953,
+  "lastUpdate": 1796207033826,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65688,6 +65688,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8063915,
             "unit": "ms",
             "extra": "median of 5 runs: 100.396, 100.824, 101.806, 101.820, 104.280 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d29c2e4d85f52a1f6b3c032e02e37739af47d762",
+          "message": "A Cancel after a start's send has all gone waits for the runner's answer (#8527) (#8547)\n\n* A Cancel after a start's send has all gone waits for the runner's answer (#8527)\n\nOnce every byte of a send has gone, the runner has the whole of it and takes it whatever the\nwindow does, so a Cancel no longer aborts the transfer: it waits for the runner's answer, at most\nthe wait for any answer (ANSWER_WITHIN), and keeps it, its code_send line done. With no answer by\nthen it is said as a Cancel after the code had all gone, which the runner may have taken\n(Cancelled::AfterItAllWent), its line gave_up, never cancelled. A Cancel before the last byte still\nends the send at once (#8496). Recorded in ADR 0078's amendment of 2026-12-01.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS7ZS1PGXVNDTQNAQMAGCD\nPurlis-Persona: steward\n\n* Review of #8547: a last byte that goes as Cancel is seen counts as gone, and the pool's answer wait bounds the wait (#8527)\n\nA Cancel that stops a transfer mid-way through its last byte re-reads whether every byte went once\nit has stopped, and says so: the runner may take that send. The wait after the last byte is the\npool's answer wait (answer_within), and running out of it is said in that limit's words, kept for\nthe attempt. The send's outer bound grows by that wait. The test runner that never answers is let\ngo of as the test ends, not after 10 seconds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS7ZS1PGXVNDTQNAQMAGCD\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:00:56Z",
+          "tree_id": "194da753963e546e57c17d04b1c6d29bb19aec26",
+          "url": "https://github.com/purlis/purlis/commit/d29c2e4d85f52a1f6b3c032e02e37739af47d762"
+        },
+        "date": 1796207022150,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7043735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.685, 0.688, 0.704, 0.708, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6385225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.415, 16.459, 16.639, 16.743, 16.759 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.47756050000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.884, 101.290, 101.478, 102.373, 102.494 ms"
           }
         ]
       }
