@@ -654,7 +654,7 @@ impl Lexer {
                             // Inside a `${` the shell may still be reading, a `#` is no comment:
                             // what the old reading drops here the shell may run. Neither reading
                             // is the shell's, so no guard can read the line (#8598 round 2).
-                            met_a_string_too_deep();
+                            met_an_unreadable_line();
                         }
                         self.instream.readline();
                     } else if c == ESCAPE {
@@ -1419,10 +1419,23 @@ std::thread_local! {
     /// Whether a walk on this thread has met a string nested past [`MAX_NESTING`] since the
     /// innermost [`too_deep_within`] began: [`walk_segments`] sets it, and only that reads it.
     static TOO_DEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether what [`TOO_DEEP`] reports was a part of a line whose end could not be found for
+    /// certain ([`met_an_unreadable_line`]): set only with it.
+    static NO_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Why a reader inside [`unread_within`] could not read a line whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// A string nested past [`MAX_NESTING`] ([`met_a_string_too_deep`]).
+    TooDeep,
+    /// A part of the line whose end could not be found for certain
+    /// ([`met_an_unreadable_line`]).
+    NoEnd,
 }
 
 /// Runs `read`, and says whether any walk inside it met a string whose substitutions nest past
-/// [`MAX_NESTING`] (#1355).
+/// [`MAX_NESTING`] (#1355), or a part of the line it could not read ([`unread_within`]).
 ///
 /// Such a walk is not read whole ([`walk_segments`]), so whatever was decided on it is not a
 /// decision: the caller refuses the call as too big to check, whatever `read` answered. Every
@@ -1431,14 +1444,28 @@ std::thread_local! {
 /// is held to the cap as the command itself is, with no derivation to keep in step. Nests: an
 /// inner call reports its own walks and leaves the outer one's answer standing.
 pub fn too_deep_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
-    let before = TOO_DEEP.with(|flag| flag.replace(false));
+    let (answer, unread) = unread_within(read);
+    (answer, unread.is_some())
+}
+
+/// [`too_deep_within`], saying why the line was not read whole: a part of it whose end could
+/// not be found, where any walk met one, and otherwise a nesting too deep.
+pub fn unread_within<T>(read: impl FnOnce() -> T) -> (T, Option<Unread>) {
+    let before = (
+        TOO_DEEP.with(|flag| flag.replace(false)),
+        NO_END.with(|flag| flag.replace(false)),
+    );
     let answer = read();
-    let met = TOO_DEEP.with(|flag| {
-        let met = flag.get();
-        flag.set(before || met);
-        met
-    });
-    (answer, met)
+    let met = (
+        TOO_DEEP.with(|flag| flag.replace(before.0 || flag.get())),
+        NO_END.with(|flag| flag.replace(before.1 || flag.get())),
+    );
+    let unread = match met {
+        (_, true) => Some(Unread::NoEnd),
+        (true, false) => Some(Unread::TooDeep),
+        (false, false) => None,
+    };
+    (answer, unread)
 }
 
 /// Reports to the innermost [`too_deep_within`] that a reader met a string nested past what it
@@ -1446,6 +1473,25 @@ pub fn too_deep_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
 /// another, past [`MAX_NESTING`] (#1412).
 pub fn met_a_string_too_deep() {
     TOO_DEEP.with(|flag| flag.set(true));
+}
+
+/// Reports to the innermost [`too_deep_within`] that a reader met a part of the line whose end
+/// it could not find for certain, so that what comes after it may be read wrongly (#8598 round
+/// 2, #8657 round 3): a `#` the shell may read inside a `${…}`, or a part the line with each
+/// default taken cannot read ([`crate::paramword::with_defaults_taken`]).
+pub fn met_an_unreadable_line() {
+    met_a_string_too_deep();
+    NO_END.with(|flag| flag.set(true));
+}
+
+/// Reports `unread` to the innermost [`too_deep_within`] again, as a reading kept from before
+/// does.
+fn report(unread: Option<Unread>) {
+    match unread {
+        Some(Unread::NoEnd) => met_an_unreadable_line(),
+        Some(Unread::TooDeep) => met_a_string_too_deep(),
+        None => {}
+    }
 }
 
 /// One segment as [`walk_segments`] closes it: its [`JoinedSegment`], whose argv is its
@@ -1506,26 +1552,22 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     // function of the text, so the last few large ones are kept; the one effect it has, the
     // report of a reading nested too deep, is made again on a hit.
     let old_way = braces_off();
-    if let Some((too_deep, readings)) = LARGE_READINGS.with(|kept| {
+    if let Some((unread, readings)) = LARGE_READINGS.with(|kept| {
         kept.borrow()
             .iter()
             .find(|(text, braces, ..)| text == cmd && *braces == old_way)
-            .map(|(.., too_deep, readings)| (*too_deep, readings.clone()))
+            .map(|(.., unread, readings)| (*unread, readings.clone()))
     }) {
-        if too_deep {
-            TOO_DEEP.with(|flag| flag.set(true));
-        }
+        report(unread);
         return readings;
     }
-    let before = TOO_DEEP.with(|flag| flag.replace(false));
-    let readings = read_segments(cmd);
-    let too_deep = TOO_DEEP.with(|flag| flag.replace(before || flag.get()));
+    let (readings, unread) = unread_within(|| read_segments(cmd));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.len() >= LARGE_READINGS_KEPT {
             kept.remove(0);
         }
-        kept.push((cmd.to_owned(), old_way, too_deep, readings.clone()));
+        kept.push((cmd.to_owned(), old_way, unread, readings.clone()));
     });
     readings
 }
@@ -1538,7 +1580,7 @@ const LARGE_READINGS_KEPT: usize = 4;
 
 /// A large text [`segment_readings`] kept: the text, whether every `${` in it was read the old
 /// way ([`braces_off`]), whether its walk met a nesting past [`MAX_NESTING`], and its readings.
-type KeptReading = (String, bool, bool, Vec<Reading>);
+type KeptReading = (String, bool, Option<Unread>, Vec<Reading>);
 
 std::thread_local! {
     /// The large texts [`segment_readings`] has read on this thread, each with whether it was

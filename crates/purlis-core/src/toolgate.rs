@@ -613,21 +613,29 @@ fn judged_in_its_directory(
     // Every arm reads the line twice where a `${…}` held a blank
     // ([`shellseg::on_either_reading`], #7709, round 4); an arm that only logs may log the same
     // refusal on both readings, and it is logged once.
-    // And once more with each default taken ([`crate::paramword::with_defaults_taken`], #7752):
-    // a program, a verb or a flag a `${…}` writes is one bash may run (`${x:-git} commit
-    // --no-verify`), and no arm reads a word's default for itself.
-    let refused = match shellseg::too_deep_within(|| {
+    // And once more on each line with the `${…}` words taken, every variable unset and every
+    // one set ([`crate::paramword::with_defaults_taken`], #7752, #8657 round 3): a program, a
+    // verb or a flag a `${…}` writes is one bash may run (`${x:-git} commit --no-verify`), and
+    // no arm reads a word's default for itself. A line it cannot read to its end is refused as
+    // unreadable: what follows the part it could not read may be such a command.
+    let refused = match shellseg::unread_within(|| {
         shellseg::on_either_reading(|| arms(call, plane, &gate)).or_else(|| {
-            let taken = crate::paramword::with_defaults_taken(call.command)?;
-            let call = Call {
-                command: &taken,
-                ..*call
+            let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
+                shellseg::met_an_unreadable_line();
+                return None;
             };
-            shellseg::on_either_reading(|| arms(&call, plane, &gate))
+            lines.iter().find_map(|taken| {
+                let call = Call {
+                    command: taken,
+                    ..*call
+                };
+                shellseg::on_either_reading(|| arms(&call, plane, &gate))
+            })
         })
     }) {
-        (verdict, true) => caps_refuse(too_deep()).or(verdict),
-        (verdict, false) => verdict,
+        (verdict, Some(shellseg::Unread::NoEnd)) => caps_refuse(unreadable()).or(verdict),
+        (verdict, Some(shellseg::Unread::TooDeep)) => caps_refuse(too_deep()).or(verdict),
+        (verdict, None) => verdict,
     };
     let mut logged: Vec<Verdict> = Vec::new();
     for verdict in gate.logged.into_inner() {
@@ -729,6 +737,17 @@ pub fn too_deep() -> Verdict {
         guardcaps::REASON,
         None,
         guardcaps::too_deep_refusal(),
+    )
+}
+
+/// The refusal of a call a part of which has no end any guard can find for certain, so what
+/// follows it cannot be read (#8657 round 3).
+fn unreadable() -> Verdict {
+    Verdict::new(
+        Arm::Caps,
+        guardcaps::REASON,
+        None,
+        guardcaps::unreadable_refusal(),
     )
 }
 

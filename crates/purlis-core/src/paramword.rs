@@ -34,9 +34,16 @@ pub enum Gives {
     /// Only the variable's own value, or part of it: a plain `${x}`, a trim, a length, a
     /// substring, a case change, an error form (whose word is a message, never the value).
     Own,
-    /// The variable's value, or this word, still in source form: a default, an assignment or
-    /// an alternate (`:-`, `-`, `:=`, `=`, `:+`, `+`), or a replacement's new text.
+    /// The variable's value, or this word where it is unset, still in source form: a default
+    /// or an assignment (`:-`, `-`, `:=`, `=`).
     Word(Vec<char>),
+    /// Nothing, or this word where the variable is set, still in source form: an alternate
+    /// (`:+`, `+`). An alternate and a default never both give their words for the same
+    /// variable (#8657 round 3).
+    Alternate(Vec<char>),
+    /// The variable's value, or this word, set or not, still in source form: a replacement's
+    /// new text (`/`, `//`, `/#`, `/%`), which zsh gives an unset variable too.
+    Replacement(Vec<char>),
     /// A form this does not read: zsh's flags and nested forms (`${(q)x}`, `${${x}…}`,
     /// `${=x}`, `${:-…}`, `${x::=…}`), a bash 5.3 funsub, or anything else.
     Unknown,
@@ -48,10 +55,11 @@ pub enum Gives {
 /// substitution that holds a comment, a `case` or a heredoc, where the shells disagree on
 /// where a `)` closes (bash and dash read `$(case a in a) …)` differently).
 pub fn closing_brace(src: &[char], from: usize) -> Option<usize> {
-    brace_end(src, from, 0)
+    brace_end(src, from, 0, false)
 }
 
-fn brace_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
+/// [`closing_brace`], for a `${` inside double quotes where `dq` is set.
+fn brace_end(src: &[char], from: usize, depth: usize, dq: bool) -> Option<usize> {
     if depth > MAX_NESTING {
         return None;
     }
@@ -60,20 +68,22 @@ fn brace_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
         if src[k] == '}' {
             return Some(k);
         }
-        k = past(src, k, depth)?;
+        k = past(src, k, depth, dq)?;
     }
     None
 }
 
 /// One past the quotation, escape, expansion or substitution that starts at `k`, or `k + 1`
-/// for a plain character; `None` where it does not end or cannot be read for certain.
-fn past(src: &[char], k: usize, depth: usize) -> Option<usize> {
+/// for a plain character; `None` where it does not end or cannot be read for certain. `dq`
+/// says whether `k` stands inside double quotes.
+fn past(src: &[char], k: usize, depth: usize, dq: bool) -> Option<usize> {
     let next = src.get(k + 1).copied();
     Some(match (src[k], next) {
         ('\\', _) => k + 2,
+        ('\'', _) if dq => apostrophe_in_double_quotes(src, k)?,
         ('\'', _) => single_quote_end(src, k + 1)? + 1,
         ('"', _) => double_quote_end(src, k + 1, depth)? + 1,
-        ('$', Some('\'')) => ansi_end(src, k + 2)? + 1,
+        ('$', Some('\'')) if !dq => ansi_end(src, k + 2)? + 1,
         ('$', Some('{')) => {
             // A blank, a newline or a `|` after `${` opens a funsub, which runs commands.
             if src
@@ -82,12 +92,26 @@ fn past(src: &[char], k: usize, depth: usize) -> Option<usize> {
             {
                 return None;
             }
-            brace_end(src, k + 2, depth + 1)? + 1
+            brace_end(src, k + 2, depth + 1, dq)? + 1
         }
         ('$' | '<' | '>', Some('(')) => paren_end(src, k + 2, depth + 1)? + 1,
         ('`', _) => backtick_end(src, k + 1)? + 1,
         _ => k + 1,
     })
+}
+
+/// One past a `'` that stands inside double quotes, in a `${…}`, or `None` where the shells
+/// may not agree on what follows it (#8657 round 3). zsh and dash read it as a plain
+/// character and bash as a quote, so a `}` between it and the next `'` ends the `${…}` to the
+/// first two and not to bash (`"${y:+'}${x:-.charter}${w:+'}/vaults/f.json"`), and so may a
+/// `"` or an expansion. With no `'` after it bash cannot run the line, and it is the character
+/// the others read.
+fn apostrophe_in_double_quotes(src: &[char], k: usize) -> Option<usize> {
+    match single_quote_end(src, k + 1) {
+        None => Some(k + 1),
+        Some(end) if src[k + 1..end].iter().any(|c| "}\"$`\\".contains(*c)) => None,
+        Some(end) => Some(end + 1),
+    }
 }
 
 /// **Where the shell word that starts at `from` ends**: at the first unquoted blank or operator
@@ -102,7 +126,7 @@ pub fn word_end(src: &[char], from: usize) -> Option<usize> {
         if c.is_whitespace() || ";&|<>()".contains(c) {
             return Some(k);
         }
-        k = past(src, k, 0)?;
+        k = past(src, k, 0, false)?;
     }
     Some(src.len())
 }
@@ -141,7 +165,7 @@ fn double_quote_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
         match (src[k], src.get(k + 1)) {
             ('"', _) => return Some(k),
             ('\\', _) => k += 2,
-            ('$', Some('{' | '(')) | ('`', _) => k = past(src, k, depth)?,
+            ('$', Some('{' | '(')) | ('`', _) => k = past(src, k, depth, true)?,
             _ => k += 1,
         }
     }
@@ -149,12 +173,15 @@ fn double_quote_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
 }
 
 /// The `)` that closes a substitution whose text starts at `from`, or `None` where its text
-/// holds what the shells read differently: a `#` that may begin a comment, a `case`, a heredoc.
+/// holds what the shells read differently: a `#` that may begin a comment, a `case`. A heredoc
+/// in it is read to its delimiter, as every shell reads it (#8657 round 3: a commit message
+/// written with `"$(cat <<'EOF' … EOF)"`), and one whose delimiter is not plain is not read.
 fn paren_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
     if depth > MAX_NESTING {
         return None;
     }
     let mut open = 1usize;
+    let mut heredocs: Vec<Heredoc> = Vec::new();
     let mut k = from;
     while k < src.len() {
         let starts_word = k == from || src[k - 1].is_whitespace() || ";|&()".contains(src[k - 1]);
@@ -166,11 +193,35 @@ fn paren_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
             ')' => {
                 open -= 1;
                 if open == 0 {
-                    return Some(k);
+                    // A heredoc whose body has not begun: not read.
+                    return heredocs.is_empty().then_some(k);
                 }
                 k += 1;
             }
-            '#' if starts_word => return None,
+            '\n' if !heredocs.is_empty() => {
+                k += 1;
+                for heredoc in heredocs.drain(..) {
+                    let (_, after) = heredoc.body(src, k)?;
+                    k = after;
+                }
+            }
+            '<' if src.get(k + 1) == Some(&'<') && src.get(k + 2) == Some(&'<') => k += 3,
+            '<' if src.get(k + 1) == Some(&'<') => {
+                let (heredoc, end) = Heredoc::at(src, k + 2)?;
+                heredocs.push(heredoc);
+                k = end;
+            }
+            '#' if starts_word => {
+                // A comment runs to the end of its line, where every shell agrees, a quote in
+                // it included; bash 3.2 does not, where it holds a `}` (#8657 round 3).
+                let end = (k..src.len())
+                    .find(|&j| src[j] == '\n')
+                    .unwrap_or(src.len());
+                if src[k..end].iter().any(|c| matches!(c, ')' | '}' | '`')) {
+                    return None;
+                }
+                k = end;
+            }
             'c' if starts_word
                 && src.get(k..k + 4) == Some(&['c', 'a', 's', 'e'])
                 && src
@@ -179,11 +230,89 @@ fn paren_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
             {
                 return None;
             }
-            '<' if src.get(k + 1) == Some(&'<') => return None,
-            _ => k = past(src, k, depth)?,
+            _ => k = past(src, k, depth, false)?,
         }
     }
     None
+}
+
+/// A heredoc's delimiter, read from the `<<` that opens it.
+struct Heredoc {
+    delimiter: Vec<char>,
+    /// `<<-`: the shell strips the tabs that begin each line of the body.
+    strip_tabs: bool,
+}
+
+impl Heredoc {
+    /// The heredoc whose operator ends at `from` (after `<<`), and where its delimiter word
+    /// ends; `None` where the word is not plain text the shells all read alike (it holds an
+    /// expansion, or is empty).
+    fn at(src: &[char], from: usize) -> Option<(Self, usize)> {
+        let mut k = from;
+        let strip_tabs = src.get(k) == Some(&'-');
+        k += usize::from(strip_tabs);
+        while src.get(k).is_some_and(|c| matches!(c, ' ' | '\t')) {
+            k += 1;
+        }
+        let mut delimiter = Vec::new();
+        while let Some(&c) = src.get(k) {
+            if c.is_whitespace() || ";&|<>()".contains(c) {
+                break;
+            }
+            match c {
+                '\'' => {
+                    let end = single_quote_end(src, k + 1)?;
+                    delimiter.extend(&src[k + 1..end]);
+                    k = end + 1;
+                }
+                '"' => {
+                    let end = (k + 1..src.len()).find(|&j| src[j] == '"')?;
+                    if src[k + 1..end].iter().any(|c| "$`\\".contains(*c)) {
+                        return None;
+                    }
+                    delimiter.extend(&src[k + 1..end]);
+                    k = end + 1;
+                }
+                '\\' => {
+                    delimiter.push(*src.get(k + 1)?);
+                    k += 2;
+                }
+                '$' | '`' => return None,
+                _ => {
+                    delimiter.push(c);
+                    k += 1;
+                }
+            }
+        }
+        (!delimiter.is_empty()).then_some((
+            Self {
+                delimiter,
+                strip_tabs,
+            },
+            k,
+        ))
+    }
+
+    /// Where the body that begins at `from` ends, and where the line after its delimiter's
+    /// begins; `None` where no line is its delimiter.
+    fn body(&self, src: &[char], from: usize) -> Option<(usize, usize)> {
+        let mut line = from;
+        while line < src.len() {
+            let end = (line..src.len())
+                .find(|&j| src[j] == '\n')
+                .unwrap_or(src.len());
+            let mut text = &src[line..end];
+            if self.strip_tabs {
+                let tabs = text.iter().take_while(|c| **c == '\t').count();
+                text = &text[tabs..];
+            }
+            if text == self.delimiter.as_slice() {
+                return Some((line, (end + 1).min(src.len())));
+            }
+            line = end + 1;
+        }
+        None
+    }
 }
 
 /// **What a `${…}` with this body may give** ([`Gives`]). The body must be a parameter, a
@@ -220,8 +349,10 @@ pub fn gives(body: &[char]) -> Gives {
     let rest = &body[k..];
     match rest {
         [] => Gives::Own,
-        [':', '-' | '=' | '+', ..] => Gives::Word(rest[2..].to_vec()),
-        ['-' | '=' | '+', ..] => Gives::Word(rest[1..].to_vec()),
+        [':', '-' | '=', ..] => Gives::Word(rest[2..].to_vec()),
+        [':', '+', ..] => Gives::Alternate(rest[2..].to_vec()),
+        ['-' | '=', ..] => Gives::Word(rest[1..].to_vec()),
+        ['+', ..] => Gives::Alternate(rest[1..].to_vec()),
         [':', '?', ..] | ['?', ..] | ['#' | '%' | '^' | ',' | '~', ..] => Gives::Own,
         ['/', ..] => replacement(rest),
         ['@', c] if c.is_ascii_alphabetic() => Gives::Own,
@@ -257,9 +388,9 @@ fn replacement(rest: &[char]) -> Gives {
     };
     while k < rest.len() {
         if rest[k] == '/' {
-            return Gives::Word(rest[k + 1..].to_vec());
+            return Gives::Replacement(rest[k + 1..].to_vec());
         }
-        match past(rest, k, 0) {
+        match past(rest, k, 0, false) {
             Some(next) => k = next,
             None => return Gives::Unknown,
         }
@@ -276,10 +407,12 @@ fn replacement(rest: &[char]) -> Gives {
 /// The shell splits an unquoted value at blanks, so a spelling may hold several words.
 pub fn spellings(src: &str) -> Result<Vec<String>, Unread> {
     let chars: Vec<char> = src.chars().collect();
-    walk(&chars, 0)
+    walk(&chars, 0, false)
 }
 
-fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
+/// [`spellings`] of `src`, which begins inside double quotes where `dq` is set: a `${…}`'s
+/// word is in the quotes its `${` is in, and a `'` in it is a character there (#8657 round 3).
+fn walk(src: &[char], depth: usize, dq: bool) -> Result<Vec<String>, Unread> {
     if depth > MAX_NESTING {
         return Err(Unread::TooMany);
     }
@@ -289,7 +422,7 @@ fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
             spelling.push_str(text);
         }
     };
-    let mut dq = false;
+    let mut dq = dq;
     let mut k = 0;
     while k < src.len() {
         let c = src[k];
@@ -316,7 +449,7 @@ fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
             }
             ('$', Some('"')) if !dq => k += 1,
             ('$', Some('{')) => {
-                let Some(end) = past(src, k, depth) else {
+                let Some(end) = past(src, k, depth, dq) else {
                     // A `${` with no `}` after it is a bad substitution to bash, which opens
                     // nothing: the rest is read as written, as it always was. One whose `}`
                     // cannot be told for certain is not read.
@@ -330,8 +463,8 @@ fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
                 let mut options = vec![String::new()];
                 match gives(&src[k + 2..close]) {
                     Gives::Own => {}
-                    Gives::Word(word) => {
-                        for spelling in walk(&word, depth + 1)? {
+                    Gives::Word(word) | Gives::Alternate(word) | Gives::Replacement(word) => {
+                        for spelling in walk(&word, depth + 1, dq)? {
                             if !options.contains(&spelling) {
                                 options.push(spelling);
                             }
@@ -349,7 +482,18 @@ fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
                 k = close + 1;
             }
             ('$' | '`', _) if c == '`' || next == Some('(') => {
-                k = past(src, k, depth).ok_or(Unread::Unknown)?;
+                let Some(end) = past(src, k, depth, dq) else {
+                    // As for a `${`: with no closing character after it, a substitution is a
+                    // syntax error that runs nothing, and the rest is read as written. One
+                    // whose end cannot be told for certain is not read.
+                    let closer = if c == '`' { '`' } else { ')' };
+                    if src[k + 1..].contains(&closer) {
+                        return Err(Unread::Unknown);
+                    }
+                    push(&mut out, &src[k..].iter().collect::<String>());
+                    break;
+                };
+                k = end;
             }
             ('$', Some(n)) if n.is_ascii_alphabetic() || n == '_' => {
                 k += 1 + name_len(&src[k + 1..]);
@@ -364,87 +508,284 @@ fn walk(src: &[char], depth: usize) -> Result<Vec<String>, Unread> {
     Ok(out)
 }
 
-/// **`cmd` with every `${…}` that writes a word ([`Gives::Word`]) replaced by that word**, or
-/// `None` where it has none (#8598 round 2): the line as it runs where every such variable is
-/// unset, read by every guard as well as the line itself, so a program, a verb or a flag a
-/// default writes is seen (`${x:-git} commit --no-verify`).
+/// A line [`with_defaults_taken`] could not read to its end, so no guard can be shown what it
+/// runs where a variable is unset (#8657 round 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineUnread;
+
+/// **`cmd` as it runs where every variable is unset, and as it runs where every one is set**,
+/// each where some `${…}` gives a word in it (#7752, #8598 round 2, #8657 round 3): read by
+/// every guard as well as the line itself, so a program, a verb or a flag a `${…}` writes is
+/// seen (`${x:-git} commit --no-verify`). Where every variable is unset, a default or an
+/// assignment ([`Gives::Word`]) is its word and an alternate or a replacement
+/// ([`Gives::Alternate`]) is nothing; where every one is set, an alternate or a replacement is
+/// its word and a default is left as written. So `git commit ${a:+-m} ${x:---no-verify}` is
+/// read as `git commit --no-verify` and never as `git commit -m --no-verify`.
 ///
 /// An unquoted word is split into words and never read as operators or a comment, so its `#`,
-/// `;`, `|`, `&`, `<`, `>`, `(` and `)` are escaped and its newlines made blanks; its quotes and
-/// substitutions stay as they are. A `${` whose end this cannot find, and what follows it, is
-/// left as written, and so is a `case`'s subject, which is never split or run, so that taking
-/// it never makes a header that does not parse (`case ${1:-a b} in …`).
-pub fn with_defaults_taken(cmd: &str) -> Option<String> {
+/// `;`, `|`, `&`, `<`, `>`, `(` and `)` are escaped and its newlines made blanks; its quotes stay
+/// as they are. A substitution is a line of its own, read the same way; a comment is read as
+/// one, and a heredoc's body as expanding text. A real `case` header's subject is left as
+/// written, as it is never split or run and taking it could make a header that does not parse
+/// (`case ${1:-a b} in …`).
+///
+/// **What this cannot read, it does not pass over** (#8657 round 3): a `${…}` or a
+/// substitution whose end cannot be found for certain though its closing character follows
+/// ([`closing_brace`]: a `case` or a comment in a `$(…)`, a nesting past [`MAX_NESTING`]),
+/// or a heredoc whose delimiter is not plain, makes the whole line [`LineUnread`], since
+/// everything after it may be a command whose default is never taken. A `${` or `$(` with no
+/// closing character after it is a bad substitution the shell runs nothing past, and is read as
+/// written, as it always was.
+pub fn with_defaults_taken(cmd: &str) -> Result<Vec<String>, LineUnread> {
     if !cmd.contains("${") {
-        return None;
+        return Ok(Vec::new());
     }
     let src: Vec<char> = cmd.chars().collect();
-    let mut out = String::with_capacity(cmd.len());
-    let mut taken = false;
-    rewrite(&src, 0, false, &mut out, &mut taken);
-    taken.then_some(out)
+    let mut lines = Vec::new();
+    for set in [false, true] {
+        let mut taking = Taking {
+            set,
+            out: String::with_capacity(cmd.len()),
+            taken: false,
+            unread: false,
+        };
+        rewrite(&src, 0, Context::LINE, &mut taking);
+        if taking.unread {
+            return Err(LineUnread);
+        }
+        if taking.taken && !lines.contains(&taking.out) {
+            lines.push(taking.out);
+        }
+    }
+    Ok(lines)
 }
 
-fn rewrite(src: &[char], depth: usize, in_word: bool, out: &mut String, taken: &mut bool) {
-    let mut dq = false;
+/// One reading [`with_defaults_taken`] makes of a line.
+struct Taking {
+    /// Whether every variable is read as set, rather than unset.
+    set: bool,
+    out: String,
+    /// Whether a `${…}` gave a word, or nothing, in place of itself.
+    taken: bool,
+    /// Whether a part of the line could not be read.
+    unread: bool,
+}
+
+/// Where the text [`rewrite`] reads stands.
+#[derive(Clone, Copy)]
+struct Context {
+    /// In an unquoted `${…}`'s word, whose value the shell splits and never runs.
+    in_word: bool,
+    /// Inside double quotes.
+    dq: bool,
+    /// In a heredoc's body, where quotes and `#` are characters and expansions still expand.
+    body: bool,
+}
+
+impl Context {
+    /// A command line, or a substitution's text.
+    const LINE: Self = Self {
+        in_word: false,
+        dq: false,
+        body: false,
+    };
+}
+
+fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
+    if depth > MAX_NESTING {
+        st.unread = true;
+        return;
+    }
+    let mut dq = at.dq;
+    let mut heredocs: Vec<Heredoc> = Vec::new();
     let mut k = 0;
-    while k < src.len() {
+    while k < src.len() && !st.unread {
         let c = src[k];
         let next = src.get(k + 1).copied();
+        // Where quotes, comments and heredocs are syntax: a command line outside double quotes.
+        let syntax = !dq && !at.body;
+        let quoted = dq || at.body;
         let verbatim_to = match (c, next) {
             ('\\', Some(_)) => Some(k + 2),
-            ('\'', _) if !dq => Some(single_quote_end(src, k + 1).map_or(src.len(), |e| e + 1)),
-            ('$', Some('\'')) if !dq => Some(ansi_end(src, k + 2).map_or(src.len(), |e| e + 1)),
-            ('$' | '<' | '>', Some('(')) | ('`', _) => {
-                Some(past(src, k, depth).unwrap_or(src.len()))
-            }
-            ('$', Some('{')) => {
-                let Some(end) = past(src, k, depth) else {
-                    out.extend(&src[k..]);
+            ('\'', _) if syntax => Some(single_quote_end(src, k + 1).map_or(src.len(), |e| e + 1)),
+            ('$', Some('\'')) if syntax => Some(ansi_end(src, k + 2).map_or(src.len(), |e| e + 1)),
+            ('$', Some('(')) | ('`', _) => {
+                // A substitution: a line of its own, read the same way. Arithmetic runs no
+                // command and writes no word, and is read as written.
+                let closer = if c == '`' { '`' } else { ')' };
+                let Some(end) = past(src, k, depth, quoted) else {
+                    if src[k + 1..].contains(&closer) {
+                        st.unread = true;
+                    } else {
+                        st.out.extend(&src[k..]);
+                    }
                     return;
                 };
-                match gives(&src[k + 2..end - 1]) {
-                    Gives::Word(word) if depth < MAX_NESTING && !after_case(out) => {
-                        *taken = true;
-                        rewrite(&word, depth + 1, !dq, out, taken);
+                if next == Some('(') && src.get(k + 2) == Some(&'(') {
+                    Some(end)
+                } else {
+                    let open = if c == '`' { k + 1 } else { k + 2 };
+                    st.out.extend(&src[k..open]);
+                    rewrite(&src[open..end - 1], depth + 1, Context::LINE, st);
+                    st.out.push(closer);
+                    k = end;
+                    continue;
+                }
+            }
+            ('<' | '>', Some('(')) if !quoted => {
+                let Some(end) = past(src, k, depth, quoted) else {
+                    if src[k + 1..].contains(&')') {
+                        st.unread = true;
+                    } else {
+                        st.out.extend(&src[k..]);
+                    }
+                    return;
+                };
+                st.out.extend(&src[k..k + 2]);
+                rewrite(&src[k + 2..end - 1], depth + 1, Context::LINE, st);
+                st.out.push(')');
+                k = end;
+                continue;
+            }
+            ('$', Some('{')) => {
+                let Some(end) = past(src, k, depth, quoted) else {
+                    if src[k + 2..].contains(&'}') {
+                        st.unread = true;
+                    } else {
+                        st.out.extend(&src[k..]);
+                    }
+                    return;
+                };
+                let word = match gives(&src[k + 2..end - 1]) {
+                    Gives::Word(word) if !st.set => Some(word),
+                    Gives::Alternate(word) if st.set => Some(word),
+                    Gives::Alternate(_) => Some(Vec::new()),
+                    Gives::Replacement(word) => Some(word),
+                    _ => None,
+                };
+                match word {
+                    Some(word) if !(syntax && !at.in_word && is_case_subject(src, k)) => {
+                        st.taken = true;
+                        let inside = Context {
+                            in_word: !quoted,
+                            dq: quoted,
+                            body: false,
+                        };
+                        rewrite(&word, depth + 1, inside, st);
                         k = end;
                         continue;
                     }
                     _ => Some(end),
                 }
             }
+            ('#', _) if syntax && !at.in_word && starts_a_word(src, k) => {
+                // A comment, to the end of its line: its quotes are characters.
+                Some(
+                    (k..src.len())
+                        .find(|&j| src[j] == '\n')
+                        .unwrap_or(src.len()),
+                )
+            }
+            ('<', Some('<')) if syntax && !at.in_word => {
+                if src.get(k + 2) == Some(&'<') {
+                    Some(k + 3)
+                } else if let Some((heredoc, end)) = Heredoc::at(src, k + 2) {
+                    heredocs.push(heredoc);
+                    Some(end)
+                } else {
+                    st.unread = true;
+                    return;
+                }
+            }
+            ('\n', _) if syntax && !heredocs.is_empty() => {
+                st.out.push('\n');
+                k += 1;
+                for heredoc in heredocs.drain(..) {
+                    // A heredoc with no delimiter line runs to the end of the input.
+                    let (body_end, after) = heredoc.body(src, k).unwrap_or((src.len(), src.len()));
+                    let body = Context {
+                        in_word: false,
+                        dq: false,
+                        body: true,
+                    };
+                    rewrite(&src[k..body_end], depth, body, st);
+                    st.out.extend(&src[body_end..after]);
+                    k = after;
+                }
+                continue;
+            }
             _ => None,
         };
         if let Some(to) = verbatim_to {
-            out.extend(&src[k..to.min(src.len())]);
+            st.out.extend(&src[k..to.min(src.len())]);
             k = to;
             continue;
         }
-        if c == '"' {
+        if c == '"' && !at.body {
             dq = !dq;
         }
         match c {
-            '\n' if in_word && !dq => out.push(' '),
-            '#' | ';' | '|' | '&' | '<' | '>' | '(' | ')' if in_word && !dq => {
-                out.push('\\');
-                out.push(c);
+            '\n' if at.in_word && !dq => st.out.push(' '),
+            '#' | ';' | '|' | '&' | '<' | '>' | '(' | ')' if at.in_word && !dq => {
+                st.out.push('\\');
+                st.out.push(c);
             }
-            _ => out.push(c),
+            _ => st.out.push(c),
         }
         k += 1;
     }
 }
 
-/// Whether `out` ends with the word `case` and blanks: what comes next is a `case`'s subject.
-fn after_case(out: &str) -> bool {
-    let Some(head) = out.trim_end().strip_suffix("case") else {
+/// Whether the character at `k` begins a word of a command line.
+fn starts_a_word(src: &[char], k: usize) -> bool {
+    k == 0 || src[k - 1].is_whitespace() || ";&|()".contains(src[k - 1])
+}
+
+/// **Whether the word at `k` is a real `case` header's subject** (#8657 round 3): the word
+/// before it is `case` where a command begins, and the word after it is `in`. A `case` that is
+/// an argument (`git commit -m case ${x:---no-verify}`, `env -u case ${x:-git} …`) is no
+/// header, and its next word's default is taken.
+fn is_case_subject(src: &[char], k: usize) -> bool {
+    let mut before = k;
+    while before > 0 && matches!(src[before - 1], ' ' | '\t') {
+        before -= 1;
+    }
+    if before == k || before < 4 || src[before - 4..before] != ['c', 'a', 's', 'e'] {
+        return false;
+    }
+    // Where a command begins: the line's start, or after an operator, a newline or a
+    // reserved word's place, with blanks before it.
+    let mut head = before - 4;
+    while head > 0 && matches!(src[head - 1], ' ' | '\t') {
+        head -= 1;
+    }
+    let command_position = head == 0
+        || matches!(src[head - 1], ';' | '&' | '|' | '(' | '\n' | '{')
+        || ends_with_a_word(&src[..head], &["then", "do", "else", "elif", "!"]);
+    if !command_position {
+        return false;
+    }
+    let Some(mut after) = word_end(src, k) else {
         return false;
     };
-    out.len() > out.trim_end().len()
-        && head
-            .chars()
-            .last()
-            .is_none_or(|c| c.is_whitespace() || ";&|(".contains(c))
+    while src
+        .get(after)
+        .is_some_and(|c| matches!(c, ' ' | '\t' | '\n'))
+    {
+        after += 1;
+    }
+    src.get(after..after + 2) == Some(&['i', 'n'])
+        && src
+            .get(after + 2)
+            .is_none_or(|c| c.is_whitespace() || *c == ';')
+}
+
+/// Whether `src` ends with one of `words` that begins a word, blanks after it read already.
+fn ends_with_a_word(src: &[char], words: &[&str]) -> bool {
+    words.iter().any(|word| {
+        let word: Vec<char> = word.chars().collect();
+        src.ends_with(&word) && starts_a_word(src, src.len() - word.len())
+    })
 }
 
 #[cfg(test)]
@@ -465,6 +806,13 @@ mod tests {
         assert!(spelt("${x:-.charter}${y:+'}'}/v").contains(&".charter/v".to_owned()));
         // No `}` at all: a bad substitution, read as written.
         assert_eq!(spelt("a${x:-="), vec!["a${x:-=".to_owned()]);
+        // Nor a `$(` with no `)` after it, which runs nothing either (a recorded fuzz row); one
+        // whose `)` a `case` hides is not read.
+        assert_eq!(spelt(".<$(<<-\n-F<>"), vec![".<$(<<-\n-F<>".to_owned()]);
+        assert_eq!(
+            spellings("a$(case a in a) :;; esac)b"),
+            Err(Unread::Unknown)
+        );
         // A `}` whose place a `case` in a substitution hides: not read.
         assert_eq!(
             spellings("${x:-$(case a in a) echo };; esac)}"),
@@ -480,10 +828,18 @@ mod tests {
         ] {
             assert_eq!(body(own), Gives::Own, "{own}");
         }
-        for word in [
-            "x:-a", "x-a", "a[0]:-a", "a[@]:-a", "?:+a", "!x-a", "x/*/a", "x/#/a",
-        ] {
+        for word in ["x:-a", "x-a", "x:=a", "a[0]:-a", "a[@]:-a", "!x-a"] {
             assert_eq!(body(word), Gives::Word(vec!['a']), "{word}");
+        }
+        for alternate in ["x:+a", "x+a", "?:+a"] {
+            assert_eq!(body(alternate), Gives::Alternate(vec!['a']), "{alternate}");
+        }
+        for replacement in ["x/*/a", "x/#/a", "x//b/a"] {
+            assert_eq!(
+                body(replacement),
+                Gives::Replacement(vec!['a']),
+                "{replacement}"
+            );
         }
         for unknown in [
             ":-a", "x::=a", "${x}:-a", "=x:-a", "~x:-a", "^x:-a", "+x:-a", "(q)x",
@@ -492,21 +848,87 @@ mod tests {
         }
     }
 
+    fn taken(cmd: &str) -> Vec<String> {
+        with_defaults_taken(cmd).expect("read")
+    }
+
     #[test]
     fn a_default_is_taken_and_its_operators_stay_words() {
         assert_eq!(
-            with_defaults_taken("${x:-git} commit ${y:---no-verify}").as_deref(),
-            Some("git commit --no-verify")
+            taken("${x:-git} commit ${y:---no-verify}"),
+            ["git commit --no-verify"]
+        );
+        assert_eq!(taken("${x:-cat #a;b\nc} f"), ["cat \\#a\\;b c f"]);
+        assert!(taken("cat ${x} '${y:-a}'").is_empty());
+        assert!(taken("case ${1:-a b} in *) ;; esac").is_empty());
+        assert_eq!(taken("showcase ${x:-a}"), ["showcase a"]);
+    }
+
+    #[test]
+    fn an_alternate_is_taken_on_a_line_of_its_own() {
+        assert_eq!(
+            taken("git commit ${a:+-m} ${x:---no-verify}"),
+            ["git commit  --no-verify", "git commit -m ${x:---no-verify}"]
+        );
+        assert_eq!(taken("${x/a/git} f"), ["git f"]);
+    }
+
+    #[test]
+    fn only_a_real_case_headers_subject_is_left_as_written() {
+        assert_eq!(
+            taken("git commit -m case ${x:---no-verify}"),
+            ["git commit -m case --no-verify"]
+        );
+        assert_eq!(taken("env -u case ${x:-git} f"), ["env -u case git f"]);
+        assert_eq!(
+            taken("true; case ${1:-a} in a) ${y:-git} f;; esac"),
+            ["true; case ${1:-a} in a) git f;; esac"]
+        );
+    }
+
+    #[test]
+    fn a_default_in_a_substitution_a_comment_or_a_heredoc_is_read_where_it_stands() {
+        assert_eq!(taken("echo \"$(${x:-git} log)\""), ["echo \"$(git log)\""]);
+        assert_eq!(taken("# it's\n${x:-git} f # '"), ["# it's\ngit f # '"]);
+        assert_eq!(
+            taken("cat <<E\nit's\nE\n${x:-git} f # '"),
+            ["cat <<E\nit's\nE\ngit f # '"]
         );
         assert_eq!(
-            with_defaults_taken("${x:-cat #a;b\nc} f").as_deref(),
-            Some("cat \\#a\\;b c f")
+            taken(": $(cat <<'E'\n)\nE\n); ${x:-git} f"),
+            [": $(cat <<'E'\n)\nE\n); git f"]
         );
-        assert_eq!(with_defaults_taken("cat ${x} '${y:-a}'"), None);
-        assert_eq!(with_defaults_taken("case ${1:-a b} in *) ;; esac"), None);
+    }
+
+    #[test]
+    fn a_part_the_rewrite_cannot_read_makes_the_line_unread() {
+        for cmd in [
+            ": $(case a in (a) :;; esac); ${x:-git} f",
+            ": ${a:-$(case a in a) :;; esac)}; ${x:-git} f",
+            ": $(true # )\n); ${x:-git} f",
+            ": ${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-b}}}}}}}}}}; ${x:-git} f",
+            "cat \"${y:+'}${x:-.charter}${w:+'}/f\"",
+            "cat <<$E\nx\n$E\n${x:-git} f",
+        ] {
+            assert_eq!(with_defaults_taken(cmd), Err(LineUnread), "{cmd:?}");
+        }
+        // A backquote closes at the next backquote, whatever it holds, so it is read.
         assert_eq!(
-            with_defaults_taken("showcase ${x:-a}").as_deref(),
-            Some("showcase a")
+            taken(": `case a in (a) :;; esac`; ${x:-git} f"),
+            [": `case a in (a) :;; esac`; git f"]
         );
+        // With no closing character after it, a `${` or `$(` runs nothing, as before.
+        assert!(taken("cat ${x:-a").is_empty());
+        assert!(taken("${x:-a} $(case").len() == 1);
+    }
+
+    #[test]
+    fn a_quote_inside_a_double_quoted_default_is_a_character() {
+        assert!(spelt("\"${y:-'}${x:-.charter}/f\"").contains(&"'.charter/f".to_owned()));
+        assert_eq!(
+            spellings("\"${y:+'}${x:-.charter}${w:+'}/f\""),
+            Err(Unread::Unknown)
+        );
+        assert!(spelt("\"${x:-'a'}\"").contains(&"'a'".to_owned()));
     }
 }

@@ -493,3 +493,254 @@ fn a_plain_default_is_still_no_read() {
     }
     assert!(mergehold::held("echo '${x:-gh} pr merge 1'").is_none());
 }
+
+// Round 3 (#8657's re-review): each case below was the reviewer's, the shell shapes checked
+// against bash 3.2, dash and zsh 5.9, and seen to pass the guards before this round.
+
+/// Each of `cmds` (`\n` written as two characters, as the reviewer's files hold it) is refused
+/// as `purlis guard` refuses it: by the gate, in a plane, or, for a merge, by the merge hold
+/// it asks after the gate.
+fn all_refused(cmds: &[&str], root: &Path) {
+    for cmd in cmds {
+        let cmd = cmd.replace("\\n", "\n");
+        assert!(
+            gate_in_a_plane(&cmd, root).is_some() || mergehold::held(&cmd).is_some(),
+            "not refused: {cmd:?}"
+        );
+    }
+}
+
+#[test]
+fn a_part_the_line_with_its_defaults_taken_cannot_read_refuses_the_line() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    all_refused(
+        &[
+            ": $(case a in (a) :;; esac); ${x:-git} commit --no-verify -m x",
+            ": $(case a in (a) :;; esac); git commit ${x:---no-verify} -m x",
+            ": $(case a in (a) :;; esac); ${x:-cat} .charter/vaults/f.json",
+            ": $(case a in (a) :;; esac); ${x:-ssh} -T git@github.com",
+            ": $(true # c\\n); ${x:-git} commit --no-verify -m x",
+            ": $(cat <<E\\nhi\\nE\\n); ${x:-git} commit --no-verify -m x",
+            ": `true`; ${x:-git} commit --no-verify -m x",
+            ": $(true); ${x:-git} commit --no-verify -m x",
+            ": ${a:-$(case a in (a) :;; esac)}; ${x:-git} commit --no-verify -m x",
+            ": ${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-b}}}}}}}}}}; ${x:-git} commit --no-verify -m x",
+            ": \"$(case a in (a) :;; esac)\"; ${x:-git} commit --no-verify -m x",
+        ],
+        root.path(),
+    );
+    // The refusal says why, in a sentence of its own, not as a nesting too deep, where only
+    // the line with its defaults taken could not be read.
+    let cwd = root.path().to_string_lossy().into_owned();
+    let state = root.path().join(".charter");
+    let refused = purlis_core::toolgate::verdict(
+        &purlis_core::toolgate::Call {
+            command: "\"${y:+'}\"${x:-git} commit --no-verify -m x\"${z:+'}\"",
+            cwd: &cwd,
+            state_dir: &state,
+            caller: purlis_core::handoffguard::Caller {
+                agent_id: None,
+                harness: Some("claude-code"),
+                permission_mode: Some("default"),
+            },
+        },
+        None,
+    )
+    .expect("refused");
+    assert!(
+        refused.denial.contains("cannot tell for certain where"),
+        "{}",
+        refused.denial
+    );
+    // And the merge hold refuses such a line on its own, whoever asks it.
+    for cmd in [
+        ": $(case a in (a) :;; esac); ${x:-gh} pr merge 1",
+        ": ${x:-$(true)a\n#'\n'}\ngh pr merge 1\n# '",
+    ] {
+        assert_eq!(
+            mergehold::held(cmd),
+            Some(mergehold::Held::Unreadable),
+            "{cmd:?}"
+        );
+    }
+}
+
+#[test]
+fn a_quote_in_a_double_quoted_default_is_read_as_zsh_and_dash_read_it() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    all_refused(
+        &[
+            "cat \"${y:+'}${x:-.charter}${w:+'}/vaults/f.json\"",
+            "cat \"${y:+'}${x:-.charter}\"/vaults/f.json\"${w:+'}\"",
+            "cat \"${y:+'}${x:-.charter}/vaults/f.json${z:+'}\"",
+            "cat \"${y:-'}${x:-.charter}/vaults/f.json${z:+'}\"",
+            "cat \"${y:+'}\"${x:-.charter}/vaults/f.json\"${z:+'}\"",
+            "\"${y:+'}\"${x:-git} commit --no-verify -m x\"${z:+'}\"",
+            "\"${y:+'}\"${x:-gh} pr merge 1 \"${z:+'}\"",
+            ": \"${y:+'}\"; ${x:-gh} pr merge 1; : \"${z:+'}\"",
+            ": \"${y:+'}\"; ${x:-git} commit --no-verify -m x; : \"${z:+'}\"",
+            ": \"${y:+'}\"; ${x:-cat} .charter/vaults/f.json; : \"${z:+'}\"",
+            ": \"${y:+'}\"; cat ${x:-.charter}/vaults/f.json; : \"${z:+'}\"",
+            ": \"${y:+'}\"; cd ${x:-.charter}; cat vaults/f.json; : \"${z:+'}\"",
+            ": \"${y:+'}\"; ${x:-ssh} -T git@github.com; : \"${z:+'}\"",
+        ],
+        root.path(),
+    );
+}
+
+#[test]
+fn only_a_real_case_header_keeps_its_subjects_default() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    all_refused(
+        &[
+            "git commit -m case ${x:---no-verify}",
+            "git commit -F case ${x:---no-verify}",
+            "git commit -m case ${x:--n}",
+            "git commit -C case ${x:---no-verify}",
+            "git commit -m \"a case\" ${x:---no-verify}",
+            "env -u case ${x:-git} commit --no-verify -m x",
+            "env -u case ${x:-gh} pr merge 1",
+            "env -u case ${x:-ssh} -T git@github.com",
+            "env -u case ${x:-cat} .charter/vaults/f.json",
+            "gh pr comment 1 -b case; ${x:-gh} pr merge 1",
+            "echo case; ${x:-gh} pr merge 1",
+        ],
+        root.path(),
+    );
+    assert!(gate("case ${1:-a b} in *) echo hi ;; esac", root.path()).is_none());
+}
+
+#[test]
+fn an_alternate_and_a_default_are_never_taken_together() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    all_refused(
+        &[
+            "git commit ${a:+-m} ${x:---no-verify}",
+            "${a:+echo} ${x:-git} commit --no-verify -m x",
+            "${a:+echo} ${x:-cat} .charter/vaults/f.json",
+            "${x:+git} commit -n -m x",
+        ],
+        root.path(),
+    );
+}
+
+#[test]
+fn every_word_a_path_or_a_directory_is_read_from_is_read_from_its_quotes() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let cmds = [
+        // The directory a `cd`, `pushd` or `env -C` names.
+        "cd ${x:-.charter}${y:+'}'} && cat vaults/f.json",
+        "cd ${y:+'${'}${x:-.charter} && cat vaults/f.json",
+        "env -C ${x:-.charter}${y:+\\}} cat vaults/f.json",
+        "pushd ${x:-.charter}${y:+'}'}; cat vaults/f.json",
+        "cd ${x:-.charter}`true` && cat vaults/f.json",
+        "cd ${x:-.charter}\"$(true)\" && cat vaults/f.json",
+        "cd \"${x:-.charter}$(true)\" && cat vaults/f.json",
+        "(cd ${x:-.charter}$(true) && cat vaults/f.json)",
+        // A function's body.
+        "f() { cat ${x:-.charter}${y:+'}'}/vaults/f.json; }; f",
+        "f() { cat ${y:+'${'}${x:-.charter}/vaults/f.json; }; f",
+        "f() { cat ${x:-.charter}${y:+\\}}/vaults/f.json; }; f",
+        "f() { cd ${x:-.charter}${y:+'}'}; cat vaults/f.json; }; f",
+        // An operand that is only part of a word.
+        "gh api x -F a=@${x:-.charter}${y:+'}'}/vaults/f.json",
+        "gh pr create -F ${x:-.charter}${y:+'}'}/vaults/f.json",
+        "gh pr create --body-file=${x:-.charter}${y:+'}'}/vaults/f.json",
+        "gh pr create --body-file=${x:-.charter}${y:+\\}}/vaults/f.json",
+        "gh issue create --body-file=${x:-.charter}${y:+'}'}/vaults/f.json",
+        "gh pr create --body-file=\"${x:-.charter}${y:+'}'}\"/vaults/f.json",
+        "cat <${x:-.charter}${y:+'}'}/vaults/f.json",
+        "xargs -a ${x:-.charter}${y:+'}'}/vaults/f.json echo",
+        "echo $(cat ${x:-.charter}${y:+'}'}/vaults/f.json)",
+    ];
+    for cmd in cmds {
+        assert!(leaks(cmd), "not seen by the leak guard: {cmd:?}");
+    }
+    all_refused(&cmds, root.path());
+}
+
+#[test]
+fn the_ordinary_uses_of_a_default_still_pass() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for cmd in [
+        "cat ${CONFIG:-config.toml}",
+        "ls ${DIR:-.}",
+        "echo ${x:-.charter/vaults/f.json}",
+        "cat ${XDG_CONFIG_HOME:-$HOME/.config}/app/settings.json",
+        "cd \"${DIR:-.}\"",
+        "cd \"${DIR:-.}\" && ls",
+        "cd \"${DIR:-.}\" && cat README.md",
+        "cd ${DIR:-.} && cat README.md",
+        "cargo test ${ARGS:-}",
+        "cargo test ${ARGS:-} -- --nocapture",
+        "git commit -m \"use ${x:-default} here\"",
+        "git commit -m \"fix ${NAME:-thing}: handle ${x:-default} paths\"",
+        "git commit -m \"${MSG:-wip; more # stuff}\"",
+        "git commit -m \"${MSG:-wip}\" ${FILES:-.}",
+        "cat \"${TMPDIR:-/tmp}/out.log\"",
+        "cat ${TMPDIR:-/tmp}/out.log",
+        "ls ${1:-.}",
+        "mkdir -p \"${OUT:-build}/logs\" && cp a.txt \"${OUT:-build}/logs/\"",
+        "echo \"${GREETING:-hello world}\"",
+        "FOO=${FOO:-bar} make test",
+        ": \"${CARGO_TARGET_DIR:=target}\"",
+        "export PATH=\"${HOME}/bin:${PATH:-/usr/bin}\"",
+        "for f in ${FILES:-*.rs}; do wc -l \"$f\"; done",
+        "case ${1:-a b} in *) echo hi ;; esac",
+        "git log --format=\"${FMT:-%h %s}\" -n 5",
+        "cat ${x:-a}${y:-b}${z:-c}.txt",
+        "rg \"${PATTERN:-TODO}\" ${DIR:-src}",
+        "echo ${x:-a # b}",
+        "docker run ${ARGS:-} img",
+        "gh pr view ${PR:-123}",
+        "gh pr list --state ${STATE:-open}",
+        "python3 -c \"print('${x:-hi}')\"",
+        "cat <<EOF\n${x:-default}\nEOF",
+        "tar czf \"${OUT:-out}.tgz\" ${DIR:-.}",
+        "echo \"${x:-line1\nline2}\"",
+        "echo ${x:-$(date)}",
+        "echo \"${x:-$(date)}\" # stamp",
+        "VERSION=${VERSION:-$(git describe --tags)}\n# build it\nmake VERSION=$VERSION",
+        "BASE=${BASE:-$(git merge-base origin/main HEAD)} # the base\ngit diff $BASE",
+        ": ${x:-$(true)}\n# a comment\necho hi",
+        "cat \"$HOME/notes.txt\" $1 \"$@\"",
+        "cat $f",
+        "head -n ${N:-10} \"${FILE:-README.md}\"",
+        "grep -rn \"${1:-TODO}\" \"${2:-.}\" | head -${3:-20}",
+        "cd \"$(git rev-parse --show-toplevel)\" && cat ${f:-Cargo.toml}",
+        "cd $DIR && cat ${f:-Cargo.toml}",
+        "cd \"$DIR/sub\" && cat x.txt",
+        "npm run ${SCRIPT:-build} -- ${ARGS:-}",
+        "${EDITOR:-vi} notes.txt",
+        "${PYTHON:-python3} -m pytest ${ARGS:-}",
+        "${CARGO:-cargo} test ${ARGS:-}",
+        "\"${SHELL:-/bin/sh}\" -c 'echo hi'",
+        "git push ${REMOTE:-origin} ${BRANCH:-HEAD}",
+        "purlis worktree commit -m \"x ${y:-z}\" a.rs",
+        "cat <<'EOF' > f.md\n${a:-$(b) it's\n# Heading\nEOF",
+        "cat > f.js <<'EOF'\nconst s = `${items.map((i) => f(i))} don't`;\n# not a comment\nEOF",
+        "x=${x:-$(printf '%s' \"$y\" | sed 's/#.*//')}\n# c\necho $x",
+        "x=${x:-$(grep -c '^#' f)}\n# count comments\necho $x",
+        "x=\"${x:-$(echo a # trailing\n)}\"\n# c\necho $x",
+        // A commit message written through a heredoc, which mentions a default.
+        "git commit -m \"$(cat <<'EOF'\nRead ${x:-git} as git (it's taken)\nEOF\n)\"",
+        "x=${x:-$(cat <<E\nhi\nE\n)}\n# c\necho hi",
+        "git status ${GIT_ARGS:-}",
+    ] {
+        assert!(
+            gate_in_a_plane(cmd, root.path()).is_none(),
+            "refused: {cmd:?}"
+        );
+        // The merge hold reads a comment in a quoted substitution as the release floor does,
+        // and held this line before #8657 as well: not this round's to move.
+        if !cmd.contains("# trailing") {
+            assert!(mergehold::held(cmd).is_none(), "held: {cmd:?}");
+        }
+    }
+}
