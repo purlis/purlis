@@ -34,7 +34,7 @@ fn plain(f: &support::Fixture, name: &str) -> PathBuf {
         None,
         None,
         &Who::here(None, None, None),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |_| {},
     );
     assert_eq!(code, 0, "{name} was not cut");
@@ -82,7 +82,7 @@ fn pruned_by(
             stands_in: None,
         },
         &f.plane,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |line| said.push(spoken(&line)),
     );
     (code, said.join("\n"))
@@ -293,7 +293,7 @@ fn a_folder_an_open_chat_holds_stays_until_it_declares_done() {
         "held",
         None,
         &holder,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     )
     .unwrap();
     let person = Who::here(None, None, None);
@@ -358,7 +358,7 @@ fn pruned_for_a_chat(
             },
         },
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     );
     let said = match &answer {
         Answer::Said { lines, .. } => lines.iter().map(spoken).collect::<Vec<_>>().join("\n"),
@@ -474,7 +474,7 @@ fn pruned_asking(
             stands_in: None,
         },
         &f.plane,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |line| said.push(spoken(&line)),
     );
     (code, said.join("\n"))
@@ -794,7 +794,7 @@ fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_i
         "held",
         None,
         &holder,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     )
     .unwrap();
     let linked = plain(&f, "linked");
@@ -1025,7 +1025,7 @@ fn a_chats_remove_delete_branch_on_a_gone_folder_deletes_its_branch_config_and_a
             },
         },
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     );
 
     let said = match &answer {
