@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796248620920,
+  "lastUpdate": 1796250202616,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6164,6 +6164,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 33, 37, 43, 38, 43, 39, 44, 40, 43 ms; worst 57 ms; commit 01bcc2c74079dbb2ec0a9e7af91931f244fddd20, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "185501722d3fe7316297ca860cbefba95263be8e",
+          "message": "Merge guard round 4: no over-refusals, linear cost, read/mapfile options by their own tables (#8643) (#8686)\n\n* Merge guard: hold a merge whose words the shell joins or splits (#7750, #7751)\n\nAn expansion of IFS splits the word it stands in, so gh${IFS}pr${IFS}merge\nran a merge the floor read as one program word. A program filled in from a\nvalue the same line sets (x=\"$(echo gh pr merge 5)\"; $x) was read as each\nCLI with no words after it, so the words the shell split off were never seen.\n\nThe floor now also reads a line with each IFS expansion spelled as a blank,\nand treats as unreadable (a merge) a program word, a find -exec program or a\ngit push word that the shell splits from a value the line may set: a name the\nline spells outside an expansion, one the shell sets itself (REPLY, _, ...),\na positional parameter, an indirect or flagged expansion, or any line that\nnames IFS or may plant a program. A value from the environment the command\nstarted with ($EDITOR notes.md, cargo test $ARGS) is read as before.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SEY7V8K3ZHM5WBCR41VHEZ\nPurlis-Persona: steward\n\n* Read what a line sets before reading its split words (#8592 round 2)\n\nThe merge guard floor now reads each name a line sets (a literal, a ref,\nor unreadable), chained through every inner line it reads, and reads a\nsegment again with those values filled in. It holds a split value it\ncannot read as a program or a wrapper word, a redirection or empty\nexpansion before the program, nested and zsh splitting forms, names in\ndecoded text, names the shell sets from the line, unquoted heredocs into\na shell, operator-carved blanks, and push options the line sets.\n\nPer the ruling on #8595, a shell whose script comes from stdin, a process\nsubstitution or a file the line writes is held unless the guard reads\nthat script (a literal echo, a printf of only %s and newlines rendered\nexactly, a quoted heredoc, a literal here-string).\n\nRemoves round 1 over-refusals: a value set to a literal is read as its\nwords, a branch or ref in a push passes, and IFS is matched as a name.\n\nCloses #7750, closes #7751, closes #8595.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TPBHWG41SXFM551NRYDS48\nPurlis-Persona: steward\n\n* Merge guard round 3: no over-refusals, linear cost, the remaining bypasses held (#8643)\n\nMust-pass: a NAME= word a program takes (make CC=$CC, docker -e T=$T, env PATH=$PATH:/x)\nsets nothing on the line; a literal value with a blank is filled in and read exactly\n(FLAGS=\"-D warnings\"; cargo clippy -- $FLAGS); a script written from a quoted heredoc and\nrun is read; xargs sh -c with a literal script is read.\n\nLinear: expansion offsets are bytes (no char_offset per expansion), literal values are\nshared (Rc) not cloned per use, readings are built left to right under a byte budget, nested\n${x${x… is read in place, names inside expansions are found in one pass.\n\nHeld: a name split across $'…'/$\"…\" or taken from a value; the #8595 shell behind\nenv/command/exec/nice/time/timeout/nohup/xargs/$SHELL/$0, subshells, compounds, >(bash),\nexec 3< <(…) and /dev/fd, BASH_ENV/ENV/ZDOTDIR and --rcfile; a file the line may write by\nany path, glob, cd or chmod; xcrun/npx before git push with an option; an unread value\nanywhere in a push word that may be an option; prompts (PS0-4, PROMPT_COMMAND, zsh's)\nset any unreadable way or as an array.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V4B90WXXFTSJPGT3YHSZBP\nPurlis-Persona: steward\n\n* Merge guard: read read/mapfile options by each builtin's own table (#8668)\n\nThe option scan took every option ending in t or s as taking a value, so\nthe name after mapfile -t or read -s was skipped and a name spelled across\na quoting boundary (a$'b') passed. Each builtin's options are now read by\nits own table, bundles such as -rs and -t5 included, and an option the\ntable doesn't name leaves the line unreadable.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VG6BGNVNWCJ7NX4JEGXDBS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T20:30:10Z",
+          "tree_id": "9fcdb51109e3949d990c8a0d4ce9ec764dd2a9d5",
+          "url": "https://github.com/purlis/purlis/commit/185501722d3fe7316297ca860cbefba95263be8e"
+        },
+        "date": 1796250195411,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 47, 42, 40, 41, 40, 42, 40, 37, 45 ms; worst 47 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 45, 44, 44, 45, 42, 45, 44, 44, 43 ms; worst 66 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 50, 47, 50, 51, 51, 52, 50, 52, 50 ms; worst 56 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 54, 51, 48, 52, 48, 47, 46, 52, 45 ms; worst 54 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 41, 43, 39, 42, 39, 41, 38, 41 ms; worst 48 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 39, 39, 37, 40, 39, 37, 36, 37, 44 ms; worst 44 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 45, 48, 48, 43, 44, 42, 44, 42, 44 ms; worst 48 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 36, 44, 42, 41, 43, 41, 44, 40, 43 ms; worst 44 ms; commit 185501722d3fe7316297ca860cbefba95263be8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
