@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796221830917,
+  "lastUpdate": 1796222899675,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5804,6 +5804,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 35, 40, 41, 38, 45, 41, 45, 45, 43 ms; worst 58 ms; commit 952fa4d417b8e72f83e3c5b0f80c3d75c742da7c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "891274ff80853c77b05a60e262fb846ccc45ec47",
+          "message": "Operator: a Pool's status is written only over the Pool as it was read (#8640) (#8656)\n\n* Operator: a Pool's status is written only over the Pool as it was read (#8640)\n\nThe pool status loop wrote a Pool's status as a merge patch worked out\nfrom the Pool as it last read it, with no precondition, so a write from an\nolder read replaced whatever was written in between: the twin of #8554.\npool_status_patch now takes the read Pool and names its resourceVersion,\nso the cluster refuses a stale write with a conflict; the watch then\nbrings the Pool as it is, and the status is worked out again from that.\nA conflict is logged at debug, since it is now expected.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V5ZVS8K088KHZ3JB4Q90RZ\nPurlis-Persona: steward\n\n* Operator: one helper names the read version on a Claim's and a Pool's status patch\n\nFrom the review of #8640: the stamping of resourceVersion was spelled two\nways, and the pool loop's conflict used a literal where CONFLICT exists. A\nPool read with no version is shown to name none.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V5ZVS8K088KHZ3JB4Q90RZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T14:00:04Z",
+          "tree_id": "0a004d9bed80eac4b2d6bac8515756ffe5442d54",
+          "url": "https://github.com/purlis/purlis/commit/891274ff80853c77b05a60e262fb846ccc45ec47"
+        },
+        "date": 1796222890435,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 41, 42, 43, 39, 42, 43, 40 ms; worst 46 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 44, 46, 45, 44, 43, 42, 42, 43, 45 ms; worst 68 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 51, 51, 50, 51, 50, 51, 49, 53, 54 ms; worst 54 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 51, 50, 45, 52, 48, 49, 46, 52, 66 ms; worst 66 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 40, 41, 37, 39, 38, 39, 39, 41 ms; worst 46 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 40, 39, 41, 38, 40, 40, 38, 38 ms; worst 41 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 46, 41, 43, 42, 45, 41, 43, 42, 43 ms; worst 46 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 35, 42, 42, 40, 42, 39, 43, 40, 43 ms; worst 58 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
