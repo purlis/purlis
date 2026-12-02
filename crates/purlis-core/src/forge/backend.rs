@@ -799,18 +799,11 @@ pub trait Requests {
     /// answer that cannot be read, is an error and never an empty list. It has no default: a
     /// forge with no closed list answers `Ok(Polled::Unchanged)`, and its folders rely on the
     /// startup resolution and the person's acts (ledger C-17).
+    ///
+    /// `asking` says whether the read is conditional: `Whole` sends no `If-None-Match`, so the
+    /// answer is the page itself even where an ETag is kept: a merge watch's first read in its
+    /// life, which must see the list whatever an earlier run stored (C2).
     fn recently_closed(
-        &self,
-        caller: &Caller,
-        path: &str,
-    ) -> Result<Polled<Vec<Closed>>, ForgeError> {
-        self.recently_closed_as(caller, path, Asking::IfChanged)
-    }
-
-    /// [`Requests::recently_closed`], asked as `asking` says: `Whole` sends no `If-None-Match`,
-    /// so the answer is the page itself even where an ETag is kept: a merge watch's first read
-    /// in its life, which must see the list whatever an earlier run stored (C2).
-    fn recently_closed_as(
         &self,
         caller: &Caller,
         path: &str,

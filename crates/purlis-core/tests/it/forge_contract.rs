@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use purlis_core::forge::backend::{About, Issues, NewWorkItem, PushProtection, Visibility};
 use purlis_core::forge::checks::{Annotation, Checks, Ci, FailedCheck};
+use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{
     AutoMerge, Gate, MergeAs, MergedAt, Opened, Pinned, Polled, Pr, Ready, Request, State,
 };
@@ -1156,7 +1157,10 @@ mod cases {
                 _ => (GITLAB_PAGE.0.to_string(), GITLAB_PAGE.1),
             },
         };
-        let Ok(Polled::Changed(list)) = over.backend.recently_closed(&over.caller, &repo) else {
+        let Ok(Polled::Changed(list)) =
+            over.backend
+                .recently_closed(&over.caller, &repo, Asking::IfChanged)
+        else {
             panic!("{kind}: the closed list of {repo} is the page");
         };
         assert!(
@@ -4251,7 +4255,7 @@ fn a_recorded_304_of_the_closed_list_reads_unchanged() {
         );
         let backend = Forge::default_of(kind).backend_over(recorded.clone());
         assert_eq!(
-            backend.recently_closed(&caller(), repo),
+            backend.recently_closed(&caller(), repo, Asking::IfChanged),
             Ok(Polled::Unchanged),
             "{kind:?}"
         );

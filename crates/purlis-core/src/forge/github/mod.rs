@@ -943,7 +943,7 @@ impl Requests for GitHub {
         self.0.ask(caller, &call, &doing).map(|_| ())
     }
 
-    fn recently_closed_as(
+    fn recently_closed(
         &self,
         caller: &Caller,
         path: &str,

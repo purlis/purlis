@@ -50,7 +50,10 @@ fn page(entries: usize) -> String {
 
 /// What the stand-in was sent: each request's path and query, and its `If-None-Match`.
 #[derive(Clone, Default)]
-struct Sent(Arc<Mutex<Vec<(String, Option<String>)>>>);
+struct Sent(Arc<Mutex<Vec<Asked>>>);
+
+/// One request: its path and query, and the `If-None-Match` it carried.
+type Asked = (String, Option<String>);
 
 struct StandIn {
     sent: Sent,
@@ -152,7 +155,9 @@ fn the_closed_list_is_conditional_and_its_etag_is_kept_without_the_page() {
         .background();
     let backend = forge.backend_for(resolver(Kind::GitHub, &server, root.path()));
 
-    let Ok(Polled::Changed(first)) = backend.recently_closed(&caller, "acme/api") else {
+    let Ok(Polled::Changed(first)) =
+        backend.recently_closed(&caller, "acme/api", Asking::IfChanged)
+    else {
         panic!("the first read is the page");
     };
     assert_eq!(first.len(), 100);
@@ -164,7 +169,9 @@ fn the_closed_list_is_conditional_and_its_etag_is_kept_without_the_page() {
     );
 
     assert_eq!(
-        backend.recently_closed(&caller, "acme/api").unwrap(),
+        backend
+            .recently_closed(&caller, "acme/api", Asking::IfChanged)
+            .unwrap(),
         Polled::Unchanged,
         "the second read is a 304"
     );
@@ -187,7 +194,7 @@ fn the_closed_list_is_conditional_and_its_etag_is_kept_without_the_page() {
 
     // A restart: a new resolver over the same store, which has the key and no page.
     let restarted = forge.backend_for(resolver(Kind::GitHub, &server, root.path()));
-    let whole = restarted.recently_closed_as(&caller, "acme/api", Asking::Whole);
+    let whole = restarted.recently_closed(&caller, "acme/api", Asking::Whole);
     assert!(
         matches!(&whole, Ok(Polled::Changed(list)) if list.len() == 100),
         "a watch's first read in its life is the page, never Unchanged: {whole:?}"

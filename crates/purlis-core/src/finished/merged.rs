@@ -305,6 +305,13 @@ impl<'a> Forges<'a> {
     }
 }
 
+/// **The repo clone `repo` of `ws` is on its forge**, as its `origin` names it and the plane
+/// declares it: what the merge watch keys a clone's closed list by (C2).
+pub fn repo_of(plane: &Path, ws: &str, repo: &str) -> Result<Repo, String> {
+    let clone = worktree::clone_dir(plane, ws, repo).map_err(|why| why.to_string())?;
+    Repo::of_clone(plane, &clone)
+}
+
 /// The forge of each clone of every workspace of the plane, as [`of_the_plane`] asks it.
 pub fn of_every_workspace<'a>(
     plane: &'a Path,
