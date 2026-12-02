@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796184621611,
+  "lastUpdate": 1796194278675,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65478,6 +65478,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3424425,
             "unit": "ms",
             "extra": "median of 5 runs: 100.454, 101.010, 101.342, 101.985, 102.881 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "23fd4db20e3a410cb25eb0901d979abd6db95ec2",
+          "message": "Repos view D2: a measure queue and worker keep sizes in the model, paused while every window is hidden (#8162) (#8602)\n\n* D2: red tests for the measure queue's pace and purity (R-245, R-251), over a stub Queue\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: red test, the measure takes the sweep's ignored reading and starts no git (carried from D1)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the measure queue's pace (R-245, R-251); the sweep carries each folder's ignored reading in Swept, read once per folder, so the measure starts no git; K 34 -> 23\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: red tests for sizes in the model (R-579, R-292, R-296), over a stub Size::of and tally\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: Size::of reads a folder's kept figures; tally sums bytes and the can_go figures, None while a row they need is unmeasured (R-579, R-292, R-296)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: red, the kept build outputs are those that can go\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the sizes file and the model keep the build outputs that can go, never .claude/.cc-writes\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: tests for the measure worker (R-252, R-254, R-544's 20-chat event script, R-579 stale), seen red over a stub thread\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the measure worker: launch pass after the open sweep, re-measure after 30 s of quiet at the queue's pace, du through the sweeper's limiter, paused while every window is hidden, sizes kept in the sizes file\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the measure pass runs after recover and the sweep under one limiter (R-072's later part)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the measure worker's module and the R-072 limiter test (files the earlier commits missed)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the open read's budget counts folders kept early (git's lock, a running task, a holder not known): 11 per folder, the reading's 3 among them (instruction 151)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: red test, a measure pass says its sizes moved at most once a second (R-540's later part); the worker's changed hook, not yet called\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the worker tells its owner sizes moved at most once a second, and keeps the sizes file at each tell (R-540's later part)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the app starts a measure worker beside each held project's sweeper; du through the background seam; one every-window-hidden signal set where windows are shown and hidden; a turn's end, a chat's end and the state cache's watch dirty their folder; the model reads the worker's sizes and leaves mid-turn folders out of can_go\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: prune --dry-run says each folder's kept size from the cache (R-157's later part); one measure worker per held project (R-243's later part)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the sweep's Asked carries the size cache a dry run reads\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the full measure pass over 168 folders, timed for the gate (R-253; ignored, timed from outside)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: changelog fragment; cargo fmt\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: cargo fmt\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: clippy\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: review fixes — mid-turn read as mid_turn_in reads it (a chat in no branch folder may write in any); the hidden signal follows windows made and destroyed; a folder gone is forgotten and one cut again measured anew; the reading kept on finished::read's early return; the limit-literal check holds Limits::default to sweep.rs\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: review fixes (code)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: red, a row not read yet leaves what can go unknown, never 0 B\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: while any row is not read yet, no can_go figure is said; bytes only where every size is known\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: red, a removing row's bytes leave the totals and a set-aside row's stand apart (R-033)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: tally keeps R-033's rules, a removing row out of every total and a set-aside row's bytes in set_aside_bytes\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: red, a move the branch watch hears marks its folder in its project's worker; the Linux timer fallback's red test\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: the branch watch marks moved folders in their project's worker; on Linux the timer marks every folder once per period (R-252, D28.20)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: no made-up time for a kept size (D28.11); never write a sizes file past what a start reads; save outside the lock; Shown keeps its clocks weakly; spin waits replaced by the clock's waits\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: the no-git measure is shown through the worker with the real du (one per folder, no git, shown red by a worker that runs git); a stand-held case in the kept-early budget\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: the Linux timer fallback's test (missed by the earlier commit)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2 review: clippy\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: cargo fmt after main\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: red, a row not read yet with a kept size makes the bytes unknown (D28.20, instruction 176)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: a row not read yet leaves bytes unknown, as can_go (D28.20, instruction 176): it may turn out to be removing or set aside; C94's expectation updated to None\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the measure worker's tick wired to V2.5's emitter; each event and repos_model carry the worker's sizes (of_held); a measure batch emits one event, shown red with the tick unwired\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward\n\n* D2: the R-253 test's header gives the PR's method, the pass alone, and links #8611 for the real-tree and cold figures\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SB5MBFW5MTF6M5DVSKN5FC\nPurlis-Persona: steward",
+          "timestamp": "2026-12-02T06:04:54Z",
+          "tree_id": "311bc116fcb149a44d3bfbd98999c8f9be02ea94",
+          "url": "https://github.com/purlis/purlis/commit/23fd4db20e3a410cb25eb0901d979abd6db95ec2"
+        },
+        "date": 1796194271345,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.583663,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.583, 0.584, 0.584, 0.591 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3758455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.309, 16.339, 16.376, 16.413, 16.473 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1634835,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.725, 101.119, 101.163, 101.315, 102.443 ms"
           }
         ]
       }
