@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796204080554,
+  "lastUpdate": 1796207211046,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5228,6 +5228,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 34, 40, 42, 42, 42, 38, 47, 43, 41 ms; worst 58 ms; commit 0f6aff8df32529fdaffd048152ce9548ce90dcc9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d29c2e4d85f52a1f6b3c032e02e37739af47d762",
+          "message": "A Cancel after a start's send has all gone waits for the runner's answer (#8527) (#8547)\n\n* A Cancel after a start's send has all gone waits for the runner's answer (#8527)\n\nOnce every byte of a send has gone, the runner has the whole of it and takes it whatever the\nwindow does, so a Cancel no longer aborts the transfer: it waits for the runner's answer, at most\nthe wait for any answer (ANSWER_WITHIN), and keeps it, its code_send line done. With no answer by\nthen it is said as a Cancel after the code had all gone, which the runner may have taken\n(Cancelled::AfterItAllWent), its line gave_up, never cancelled. A Cancel before the last byte still\nends the send at once (#8496). Recorded in ADR 0078's amendment of 2026-12-01.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS7ZS1PGXVNDTQNAQMAGCD\nPurlis-Persona: steward\n\n* Review of #8547: a last byte that goes as Cancel is seen counts as gone, and the pool's answer wait bounds the wait (#8527)\n\nA Cancel that stops a transfer mid-way through its last byte re-reads whether every byte went once\nit has stopped, and says so: the runner may take that send. The wait after the last byte is the\npool's answer wait (answer_within), and running out of it is said in that limit's words, kept for\nthe attempt. The send's outer bound grows by that wait. The test runner that never answers is let\ngo of as the test ends, not after 10 seconds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RS7ZS1PGXVNDTQNAQMAGCD\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:00:56Z",
+          "tree_id": "194da753963e546e57c17d04b1c6d29bb19aec26",
+          "url": "https://github.com/purlis/purlis/commit/d29c2e4d85f52a1f6b3c032e02e37739af47d762"
+        },
+        "date": 1796207202276,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 40, 40, 43, 39, 41, 41, 40, 41, 42 ms; worst 50 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 43, 42, 45, 45, 43, 42, 45, 44 ms; worst 53 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 47, 50, 64, 50, 68, 51, 66, 51, 52 ms; worst 68 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 53, 50, 47, 54, 50, 55, 52, 54, 50 ms; worst 55 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 43, 40, 41, 39, 38, 38, 38, 38, 41 ms; worst 44 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 43, 38, 39, 39, 40, 38, 39, 38 ms; worst 43 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 36, 43, 39, 43, 43, 43, 45, 42, 42 ms; worst 45 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 35, 42, 42, 42, 44, 41, 47, 39, 43 ms; worst 47 ms; commit d29c2e4d85f52a1f6b3c032e02e37739af47d762, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
