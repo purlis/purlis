@@ -390,11 +390,41 @@ pub fn without_hidden_refs() -> String {
     format!("--exclude={REMOVED}*")
 }
 
-/// **A new removal's id** for [`drop_carried`]'s hidden ref, until a removal's mark gives it
-/// (A2.1): a ULID at the system clock's time. `None` where no randomness could be had, and the
-/// branch is then kept.
+/// **A removal's id** for [`drop_carried`]'s hidden ref: its mark's, inside [`under_mark`]
+/// (R-060); else a new ULID at the system clock's time. `None` where no randomness could be
+/// had, and the branch is then kept.
 pub fn removal_id() -> Option<ulid::Ulid> {
+    // STUB(R-060): the mark's id never used.
     crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok()
+}
+
+thread_local! {
+    /// The mark of the removal running on this thread, inside [`under_mark`].
+    static MARK: std::cell::Cell<Option<ulid::Ulid>> = const { std::cell::Cell::new(None) };
+}
+
+/// **Runs `work` as the removal marked `id`** (R-060): a branch [`drop_at`] deletes in it is
+/// kept under `refs/purlis/removed/<id>`, the hidden ref its Removed line's Restore reads.
+pub fn under_mark<T>(id: ulid::Ulid, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<ulid::Ulid>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MARK.with(|mark| mark.set(self.0));
+        }
+    }
+    let _restore = Restore(MARK.with(|mark| mark.replace(Some(id))));
+    work()
+}
+
+/// The commit the hidden ref of the removal `id` keeps, or `None` where there is none.
+pub fn hidden_tip(plane: &Path, ws: &str, repo: &str, id: ulid::Ulid) -> Option<String> {
+    let clone = clone_dir(plane, ws, repo).ok()?;
+    let at = format!("{REMOVED}{id}^{{commit}}");
+    git::run(&clone, &["rev-parse", "--verify", "-q", &at], git::READ)
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.out.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
 }
 
 /// **Whether `branch`'s commit `tip` reached a branch it may be deleted against**: its recorded

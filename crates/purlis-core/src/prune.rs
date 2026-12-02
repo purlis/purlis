@@ -101,6 +101,7 @@ pub fn records_for(
 pub struct Marking {
     records: Box<dyn crate::sweep::Records>,
     mark: crate::sweep::Mark,
+    marked: crate::sweep::Marked,
     held: crate::filelock::Held,
 }
 
@@ -110,20 +111,54 @@ impl Marking {
         self.mark.id
     }
 
-    /// Records how the removal ended, at `now`: `removed` where it `went`, `released` where it
-    /// did not, its folder in place; then lets go of the mark. An end that cannot be written is
-    /// an error, and the mark is left for recovery.
-    pub fn ended(self, went: bool, now: Timestamp) -> std::io::Result<()> {
+    /// Runs `work`, the removal, as this mark's (R-060): a branch it deletes is kept under the
+    /// mark's hidden ref ([`worktree::standing::under_mark`]).
+    pub fn removing<T>(&self, work: impl FnOnce() -> T) -> T {
+        worktree::standing::under_mark(self.mark.id, work)
+    }
+
+    /// Records how the removal ended, at `now`, at `root`: where it `went`, its branch's
+    /// outcome (`deleted` where the mark's hidden ref holds it, `gone` where it is gone with
+    /// none, else `kept`), its Removed line and `removed`; where it did not, `released`, its
+    /// folder in place. Then lets go of the mark. An end that cannot be written is an error,
+    /// and the mark is left for recovery.
+    pub fn ended(self, root: &Path, went: bool, now: Timestamp) -> std::io::Result<()> {
+        use crate::sweep::{BranchFate, BranchOutcome, Step};
         let ts = now.to_string();
-        let step = if went {
-            crate::sweep::Step::Removed { ts }
+        // STUB(R-060): no branch outcome and no Removed line.
+        let written = if went {
+            self.records.step(&self.mark, Step::Removed { ts })
+        } else if went {
+            let m = &self.marked;
+            let outcome = if m.branch.is_empty()
+                || worktree::standing::tip(root, &m.ws, &m.repo, &m.branch).is_some()
+            {
+                BranchOutcome::Kept
+            } else if worktree::standing::hidden_tip(root, &m.ws, &m.repo, self.mark.id).is_some() {
+                BranchOutcome::Deleted
+            } else {
+                BranchOutcome::Gone
+            };
+            let fate: BranchFate = outcome.fate();
+            self.records
+                .step(
+                    &self.mark,
+                    Step::Branch {
+                        fate: outcome,
+                        why: None,
+                    },
+                )
+                .and_then(|()| self.records.removed(&m.removed_line(self.mark.id, fate)))
+                .and_then(|()| self.records.step(&self.mark, Step::Removed { ts }))
         } else {
-            crate::sweep::Step::Released {
-                ts,
-                why: "the removal did not go".to_owned(),
-            }
+            self.records.step(
+                &self.mark,
+                Step::Released {
+                    ts,
+                    why: "the removal did not go".to_owned(),
+                },
+            )
         };
-        let written = self.records.step(&self.mark, step);
         drop(self.held);
         written
     }
@@ -202,11 +237,12 @@ pub fn mark_removal(
         },
     };
     records
-        .step(&mark, Step::Marked(Box::new(marked)))
+        .step(&mark, Step::Marked(Box::new(marked.clone())))
         .map_err(|why| why.to_string())?;
     Ok(Some(Marking {
         records,
         mark,
+        marked,
         held,
     }))
 }

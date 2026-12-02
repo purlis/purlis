@@ -334,9 +334,14 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             format!("{clears}, and its branch holds commits its base does not have"),
         ),
         (
-            PruneKept::Locked,
+            PruneKept::Locked(None),
             "Locked",
             "git's record of it is locked".to_owned(),
+        ),
+        (
+            PruneKept::Locked(Some("for my\nown reasons".to_owned())),
+            "Locked",
+            "git's record of it is locked: \"for my own reasons\"".to_owned(),
         ),
     ];
     let mut wrong = Vec::new();
@@ -347,7 +352,7 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             Kept::Held(_) => "Held",
             Kept::Not(_) => "Not",
             Kept::Linked(_) => "Linked",
-            Kept::Locked => "Locked",
+            Kept::Locked(_) => "Locked",
         };
         if named != variant {
             wrong.push(format!("{reason:?} maps onto {named}, not {variant}"));

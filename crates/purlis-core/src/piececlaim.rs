@@ -356,9 +356,13 @@ fn lock_path(plane: &Path, ws: &str) -> PathBuf {
 const A_CLAIM_WAITS_AT_MOST: Duration = Duration::from_secs(5);
 
 /// Workspace `ws`'s claim lock, held. The line naming its holder is emptied before the lock is
-/// let go of (the field is dropped after this guard's own `drop`).
+/// let go of (the field is dropped after this guard's own `drop`). In a test build it holds the
+/// counted window the lock is held over (R-532): opened where it is taken, closed with it.
 #[derive(Debug)]
-pub(crate) struct Claims(crate::filelock::Held);
+pub(crate) struct Claims(
+    crate::filelock::Held,
+    crate::forklock::counting::ClaimsWindow,
+);
 
 impl Drop for Claims {
     fn drop(&mut self) {
@@ -371,6 +375,23 @@ impl Drop for Claims {
 /// Takes workspace `ws`'s claim lock, or says why not. The file is opened through no link.
 pub(crate) fn locked(plane: &Path, ws: &str) -> Result<Claims, String> {
     hold(plane, ws, None, A_CLAIM_WAITS_AT_MOST, Timestamp::now()).map_err(not_held)
+}
+
+/// **Workspace `ws`'s claim lock, taken for `who` at `now`** (design §3.4 steps 2-5): a take
+/// that loses the race once tries once more, as a removal's does (#8024). Under it a removal makes
+/// one small read and one append, and starts no process and asks no host (R-113).
+pub(crate) fn locked_for(
+    plane: &Path,
+    ws: &str,
+    who: &Who,
+    now: Timestamp,
+) -> Result<Claims, String> {
+    hold(plane, ws, Some(who), A_CLAIM_WAITS_AT_MOST, now)
+        .or_else(|why| match why.kind() {
+            std::io::ErrorKind::TimedOut => hold(plane, ws, Some(who), A_CLAIM_WAITS_AT_MOST, now),
+            _ => Err(why),
+        })
+        .map_err(not_held)
 }
 
 /// The sentence a lock that could not be held is refused in.
@@ -419,8 +440,10 @@ fn hold(
         }
     }
     let reader = file.try_clone()?;
+    let asked = std::time::Instant::now();
     match crate::filelock::lock_within(file, wait, "the branch folder claims") {
         Ok(held) => {
+            let window = crate::forklock::counting::claims_window(asked.elapsed());
             let mut line = serde_json::json!({
                 "pid": std::process::id(),
                 "since": now.to_string(),
@@ -434,7 +457,7 @@ fn hold(
                 .set_len(0)
                 .and_then(|()| on.seek(SeekFrom::Start(0)))
                 .and_then(|_| on.write_all(line.to_string().as_bytes()));
-            Ok(Claims(held))
+            Ok(Claims(held, window))
         }
         Err(why) if why.kind() == std::io::ErrorKind::TimedOut => {
             let mut said = Vec::new();

@@ -294,6 +294,30 @@ impl Records for StateRecords {
         let folders = RECORDS.map(|name| self.state.join(name));
         super::newer_version_in(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())
     }
+
+    fn being_removed(&self, _: &super::Folder) -> io::Result<bool> {
+        Err(Self::not_yet())
+    }
+
+    fn steps_of(&self, _: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        Err(Self::not_yet())
+    }
+
+    fn has_removed(&self, _: &Mark) -> io::Result<bool> {
+        Err(Self::not_yet())
+    }
+
+    fn settle_marker(&self, _: &Mark) -> io::Result<()> {
+        Err(Self::not_yet())
+    }
+
+    fn branch_for(&self, _: &Mark, _: super::BranchFate, _: jiff::Timestamp) -> io::Result<()> {
+        Err(Self::not_yet())
+    }
+
+    fn restoring(&self, _: &Mark) -> io::Result<bool> {
+        Err(Self::not_yet())
+    }
 }
 
 #[cfg(not(unix))]

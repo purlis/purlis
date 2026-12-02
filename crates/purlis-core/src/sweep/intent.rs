@@ -37,8 +37,8 @@ use std::sync::Arc;
 use purlis_same_user::PrivateDirectory;
 
 use super::{
-    Folder, IntentLine, Mark, Place, PlaceRoot, Records, Recovered, RemovedLine, STORE_V, Step,
-    StepKind, Trigger, UnreadableMark, Unrecorded,
+    BranchFate, Folder, IntentLine, Mark, Place, PlaceRoot, Records, Recovered, RemovedLine,
+    STORE_V, Step, StepKind, Trigger, UnreadableMark, Unrecorded,
 };
 use crate::filelock::Held;
 
@@ -50,6 +50,12 @@ pub const OPEN: &str = "open";
 
 /// The reserve's file in `<state>`.
 pub const RESERVE: &str = "reserve";
+
+/// **A mark's restore record** in [`DIR`] (design §3.7): `<mark>.restore.jsonl`, Restore's own
+/// file beside the mark's, which A2.2's `pending` retry reads (R-583).
+pub fn restore_file(id: ulid::Ulid) -> String {
+    format!("{id}.restore.jsonl")
+}
 
 /// **Where the store's writes go** (R-101, R-134): the disk, or a test's fake that counts each
 /// sync and plays a disk with no room left.
@@ -675,6 +681,86 @@ impl Records for StateRecords {
 
     fn unrecorded(&self) -> Option<Unrecorded> {
         None
+    }
+
+    fn being_removed(&self, folder: &Folder) -> io::Result<bool> {
+        being_removed(&self.state, folder)
+    }
+
+    fn steps_of(&self, id: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        match self.read(id)? {
+            None => Ok(None),
+            Some(MarkFile::Lines(lines)) => Ok(Some(lines.into_iter().map(|l| l.step).collect())),
+            // STUB(R-526): an unreadable record read as none.
+            Some(MarkFile::Unreadable(_)) => Ok(None),
+        }
+    }
+
+    /// Read whole: any line of the mark in its workspace's Removed, whatever its age. A month
+    /// file that cannot be read may hold it, so that is an error.
+    fn has_removed(&self, mark: &Mark) -> io::Result<bool> {
+        let read = super::removed::Removed::at(&self.state).read(
+            &mark.folder.ws,
+            jiff::Timestamp::UNIX_EPOCH,
+            std::time::Duration::MAX,
+        )?;
+        if let Some(unread) = read.files.first() {
+            return Err(io::Error::other(format!(
+                "Removed could not be read whole: {unread:?}"
+            )));
+        }
+        Ok(read.entries.iter().any(|entry| entry.id == mark.id))
+    }
+
+    fn settle_marker(&self, mark: &Mark) -> io::Result<()> {
+        match self.read(mark.id)? {
+            Some(MarkFile::Lines(lines)) => self.mark_as(mark.id, &lines),
+            Some(MarkFile::Unreadable(_)) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the intent record of {} cannot be read", mark.id),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn branch_for(&self, mark: &Mark, fate: BranchFate, now: jiff::Timestamp) -> io::Result<()> {
+        let removed = super::removed::Removed::at(&self.state);
+        self.spending_reserve(|| removed.branch_for(&mark.folder.ws, mark.id, fate, now))
+    }
+
+    /// Restore's own record, read as the intent record is: a torn tail dropped, a whole line
+    /// that does not parse an error, so no branch is deleted on what cannot be read.
+    fn restoring(&self, mark: &Mark) -> io::Result<bool> {
+        use std::io::Read as _;
+        let Some(dir) = self.removing(false)? else {
+            return Ok(false);
+        };
+        let mut bytes = Vec::new();
+        match dir
+            .open_file(&restore_file(mark.id))
+            .and_then(|mut file| file.read_to_end(&mut bytes))
+        {
+            Ok(_) => {}
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(why) => return Err(why),
+        }
+        let mut whole: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+        whole.pop();
+        let mut begun = false;
+        for line in whole
+            .iter()
+            .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+        {
+            // STUB(R-526): a line that does not parse passed over.
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
+                continue;
+            };
+            begun |= matches!(
+                value.get("step").and_then(serde_json::Value::as_str),
+                Some("restoring" | "restored")
+            );
+        }
+        Ok(begun)
     }
 }
 

@@ -5,8 +5,8 @@
 //! project's state already made and its reserve there, a state that will not take the mark (its
 //! open markers' place is a file) refuses the Remove before anything moves; a probe that writes
 //! nothing would let it through. Where the state takes it, the mark is held, `marked` is written
-//! and its marker made, and its end is recorded as `removed`, or `released` where the removal
-//! did not go.
+//! and its marker made, and its end is recorded as its `branch` outcome and `removed`, or `released` where the
+//! removal did not go.
 
 use purlis_core::sweep::intent::{MarkFile, StateRecords};
 use purlis_core::sweep::{Folder, StepKind};
@@ -53,13 +53,13 @@ fn a_terminal_remove_writes_its_mark_before_it_acts() {
             state.join("removing/open/alpha/api/one").is_file(),
             "being removed"
         );
-        marking.ended(went, now).unwrap();
-        let end = if went {
-            StepKind::Removed
+        marking.ended(&f.plane, went, now).unwrap();
+        let ends: &[StepKind] = if went {
+            &[StepKind::Marked, StepKind::Branch, StepKind::Removed]
         } else {
-            StepKind::Released
+            &[StepKind::Marked, StepKind::Released]
         };
-        assert_eq!(kinds(&records, id), [StepKind::Marked, end]);
+        assert_eq!(kinds(&records, id), ends);
         assert!(!state.join("removing/open/alpha/api/one").exists());
     }
 }

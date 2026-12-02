@@ -448,7 +448,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     crate::brokered::no_piece_removal_in_a_sandbox(&repo, &piece).into(),
                 ));
                 if let Some(marking) = marking {
-                    let _ = marking.ended(false, now);
+                    let _ = marking.ended(&root, false, now);
                 }
                 return Ok(1);
             }
@@ -477,22 +477,29 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                         say(purlis_core::repocmd::Say::Fail(why.into()));
                         return 1;
                     }
-                    piececmd::remove(
-                        &root,
-                        &ws,
-                        &repo,
-                        &piece,
-                        force,
-                        delete_branch,
-                        purlis_core::finished::Forge::asking(
-                            &purlis_core::finished::merged::of_the_plane(
-                                &root,
-                                &ws,
-                                &purlis_core::forge::Caller::command(),
+                    // A branch it deletes is kept under its mark's hidden ref (R-060).
+                    let mut remove = || {
+                        piececmd::remove(
+                            &root,
+                            &ws,
+                            &repo,
+                            &piece,
+                            force,
+                            delete_branch,
+                            purlis_core::finished::Forge::asking(
+                                &purlis_core::finished::merged::of_the_plane(
+                                    &root,
+                                    &ws,
+                                    &purlis_core::forge::Caller::command(),
+                                ),
                             ),
-                        ),
-                        &mut say,
-                    )
+                            &mut say,
+                        )
+                    };
+                    match &marking {
+                        Some(marking) => marking.removing(remove),
+                        None => remove(),
+                    }
                 }) {
                     Ok(code) => code,
                     Err(why) => {
@@ -501,7 +508,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     }
                 };
             if let Some(marking) = marking
-                && let Err(why) = marking.ended(code == 0, now)
+                && let Err(why) = marking.ended(&root, code == 0, now)
             {
                 say(purlis_core::repocmd::Say::Warn(
                     format!("the end of this removal was not recorded: {why}").into(),

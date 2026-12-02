@@ -36,6 +36,8 @@ mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the
 mod intent;
 mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;
 mod prune_dry_run_prints_from_swept;
+#[cfg(unix)]
+mod removal;
 mod removed;
 mod sweeper;
 mod the_follow_up_names_the_trigger_due_first;
