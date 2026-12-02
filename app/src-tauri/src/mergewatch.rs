@@ -113,6 +113,8 @@ pub(crate) struct Parts {
 pub(crate) struct MergeWatches {
     parts: Arc<Parts>,
     inner: Mutex<Inner>,
+    /// Whether a window was shown when a window's focus last changed: the app starts shown.
+    shown: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -134,6 +136,7 @@ impl MergeWatches {
         Arc::new(MergeWatches {
             parts: Arc::new(parts),
             inner: Mutex::default(),
+            shown: std::sync::atomic::AtomicBool::new(true),
         })
     }
 
@@ -271,7 +274,10 @@ impl MergeWatches {
         let focus = focus.poll();
         let mut inner = lock(&self.inner);
         let was = inner.focus.replace(focus).unwrap_or(Focus::Hidden);
-        let prompt = focus != Focus::Hidden && (was == Focus::Hidden || focus == Focus::WorkView);
+        // Showing prompts one read, and so does a Work view opening; a focus told again does not.
+        let prompt = focus != was
+            && focus != Focus::Hidden
+            && (was == Focus::Hidden || focus == Focus::WorkView);
         let watches: Vec<Arc<Shared>> = inner.watches.values().map(|w| w.shared()).collect();
         drop(inner);
         for watch in watches {
@@ -279,9 +285,15 @@ impl MergeWatches {
         }
     }
 
-    /// **A window came back into view** (R-214): every watched repo is read now.
-    pub(crate) fn shown_again(&self) {
-        self.prompt_where(|_| true);
+    /// **A window's focus changed** (R-214): when a window is shown again after none was,
+    /// every watched repo is read now. Focus moving between windows, or back from another app,
+    /// reads nothing, so the tier's pace holds.
+    pub(crate) fn window_focused(&self) {
+        let shown = (self.parts.shown)();
+        let was = self.shown.swap(shown, std::sync::atomic::Ordering::SeqCst);
+        if shown && !was {
+            self.prompt_where(|_| true);
+        }
     }
 
     /// **A merge purlis made, or a project opening** (R-214): clone `at`'s repo is read now.
@@ -325,18 +337,12 @@ impl MergeWatches {
     }
 }
 
-impl Drop for MergeWatches {
-    fn drop(&mut self) {
-        let watches = std::mem::take(&mut lock(&self.inner).watches);
-        drop(watches);
-    }
-}
-
-/// **One forge account's merge watch**: its Poller and its thread, stopped and joined when
-/// dropped.
+/// **One forge account's merge watch**: its Poller and its thread, told to stop when dropped.
+/// The thread is not joined: a drop comes on a sweep's thread when a project's last folder of a
+/// repo goes, and must not wait out a forge read. A read under way is made and handed on, and
+/// the loop ends at its next turn, reading nothing more.
 struct MergeWatch {
     shared: Arc<Shared>,
-    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 struct Shared {
@@ -374,21 +380,17 @@ impl MergeWatch {
             }),
             parts,
         });
-        let thread = {
+        let started = {
             let shared = Arc::clone(&shared);
             std::thread::Builder::new()
                 .name("purlis-merge-watch".into())
                 .spawn(move || watching(&shared))
         };
-        let thread = match thread {
-            Ok(thread) => Some(thread),
-            Err(why) => {
-                // Nothing is read: no merge is learned by the watch, and every folder stays.
-                tracing::warn!("purlis: a merge watch did not start ({why}); nothing is read");
-                None
-            }
-        };
-        MergeWatch { shared, thread }
+        if let Err(why) = started {
+            // Nothing is read: no merge is learned by the watch, and every folder stays.
+            tracing::warn!("purlis: a merge watch did not start ({why}); nothing is read");
+        }
+        MergeWatch { shared }
     }
 
     fn shared(&self) -> Arc<Shared> {
@@ -429,11 +431,6 @@ impl MergeWatch {
 impl Drop for MergeWatch {
     fn drop(&mut self) {
         self.shared.changed(|state, _| state.stopped = true);
-        if let Some(thread) = self.thread.take()
-            && thread.thread().id() != std::thread::current().id()
-        {
-            let _ = thread.join();
-        }
     }
 }
 
@@ -520,9 +517,8 @@ fn watching(shared: &Shared) {
             let caller = Caller::window()
                 .as_account(key.account.clone())
                 .background();
-            let mut read = None;
-            enter(&mut || read = Some(parts.lists.closed(&key, &caller, asking)));
-            let Some(read) = read else { continue };
+            let mut read = Err(ForgeError::new("the read was not made".to_owned()));
+            enter(&mut || read = parts.lists.closed(&key, &caller, asking));
             {
                 let mut state = lock(&shared.state);
                 if read.is_ok() {
@@ -576,14 +572,22 @@ impl Lists for OfTheForge {
 /// **Clone `at`'s repo, by its origin**, read as the first account signed in on its forge's
 /// host, as a window call that names none is. None where it has no forge or no sign-in there.
 fn resolved_by_origin(at: &CloneAt) -> Option<WatchKey> {
-    let repo = purlis_core::finished::repo_of(&at.plane, &at.ws, &at.repo).ok()?;
-    let account = purlis_core::forge::signin::accounts()?
-        .into_iter()
-        .find(|one| {
-            one.kind == repo.forge.kind
-                && one.host.eq_ignore_ascii_case(&repo.forge.host)
-                && one.state == purlis_core::forge::accounts::State::SignedIn
-        })?;
+    let repo = purlis_core::finished::repo_of(&at.plane, &at.ws, &at.repo)
+        .inspect_err(|why| {
+            tracing::info!(
+                "purlis: a clone's merges are not watched, as its forge is not known: {why}"
+            );
+        })
+        .ok()?;
+    let Some(accounts) = purlis_core::forge::signin::accounts() else {
+        tracing::info!("purlis: a clone's merges are not watched, as no sign-in could be read");
+        return None;
+    };
+    let account = accounts.into_iter().find(|one| {
+        one.kind == repo.forge.kind
+            && one.host.eq_ignore_ascii_case(&repo.forge.host)
+            && one.state == purlis_core::forge::accounts::State::SignedIn
+    })?;
     Some(WatchKey {
         account: Account {
             kind: account.kind,

@@ -30,9 +30,10 @@ use super::transport::{Call, Reply};
 use super::{ForgeError, Kind, LIST_TIMEOUT, quote};
 
 /// The closed-list request for the repo at `path`, its ETag kept without the page: a `304` is
-/// read from its status alone, and a changed page can be megabytes (design §4.5). `since` adds GitLab's `updated_after`;
-/// GitHub's list has no such filter, and the paging rule covers what one would. A GitHub path
-/// that is not `owner/name` is an error, never a request for some other route.
+/// read from its status alone, and a changed page can be megabytes (design §4.5). `since` adds
+/// GitLab's `updated_after`; GitHub's list has no such filter, and the paging rule covers what
+/// one would. A GitHub path that is not `owner/name` is an error, never a request for some
+/// other route.
 pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Call, ForgeError> {
     match kind {
         Kind::GitHub => {

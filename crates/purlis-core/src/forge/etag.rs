@@ -27,8 +27,8 @@ pub struct Stored {
     pub link: Option<String>,
     pub body: String,
     /// Whether `body` is the whole answer. `false` for a tag kept alone: a read that tells a
-    /// `304` by its status ([`super::transport::Conditional::keep_body`]), or an answer over
-    /// [`MOST_KEPT`]. A `304` for a read that wants the body is then asked again, unconditionally.
+    /// `304` by its status ([`super::transport::Conditional::keep_body`]). A `304` for a read that
+    /// wants the body is then asked again, unconditionally.
     #[serde(default = "whole")]
     pub whole: bool,
 }
@@ -37,9 +37,9 @@ fn whole() -> bool {
     true
 }
 
-/// **The most of an answer's body kept beside its ETag** (design §4.5): one larger is kept as its
-/// tag alone, so no stored answer is ever megabytes. A changed page of a busy repo's closed list
-/// measured 2.2 MB untrimmed (C1's review).
+/// **The most of an answer's body kept beside its ETag** (design §4.5): a larger answer a read
+/// wants whole is not kept at all, so no stored answer is ever megabytes. A changed page of a
+/// busy repo's closed list measured 2.2 MB untrimmed (C1's review).
 pub const MOST_KEPT: usize = 256 * 1024;
 
 /// An ETag store for one account.

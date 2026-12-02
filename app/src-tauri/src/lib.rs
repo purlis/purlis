@@ -5585,9 +5585,9 @@ fn heard_off_the_main_thread(window: &tauri::Window, heard: Heard) {
             |(window, heard): (tauri::Window, Heard)| match heard {
                 Heard::Focused(focused) => {
                     planewatch::window_focused(window.app_handle(), focused);
-                    // A window shown again reads every watched repo now (R-214).
-                    if let Some(watches) = mergewatch::app().filter(|_| focused) {
-                        watches.shown_again();
+                    // A window shown again after none was reads every watched repo now (R-214).
+                    if let Some(watches) = mergewatch::app() {
+                        watches.window_focused();
                     }
                     tabwindows::looked_at_again(&window);
                 }

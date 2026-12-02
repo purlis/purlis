@@ -398,8 +398,11 @@ impl Http {
             && reply.ok()
             && status == 200
             && let (Some(store), Some(etag)) = (&self.etags, reply.header("etag"))
+            // An answer wanted whole but too large to keep is not kept at all: a tag alone would
+            // cost every later read a `304` and the same request again.
+            && (!call.conditional.keep_body || reply.out.len() <= MOST_KEPT)
         {
-            let whole = call.conditional.keep_body && reply.out.len() <= MOST_KEPT;
+            let whole = call.conditional.keep_body;
             store.put(
                 call.path(),
                 Stored {

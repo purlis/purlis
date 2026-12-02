@@ -26,7 +26,8 @@ use crate::planes::{PlaneId, Planes};
 ///   adds nothing to the counts and totals (C94).
 /// - **Phase 1 fills no more** (design §13 V2): sizes are not measured, and the totals' sizes,
 ///   `Disk`, `RepoHead`, Removed and the notices are their empty values until phase 2's M1, D2,
-///   D3, F3 and C3. Nothing watches merges before C2, so `merge_watch` is `NotYet` (D28.11).
+///   D3, F3 and C3. C2's merge watch reads, but nothing hands what it heard to the model before
+///   C3.1, so `merge_watch` is `NotYet` (D28.11), never a time it was not read at.
 ///   `generation` is V2.5's, which steps it with each event.
 ///
 /// [`FolderState::NotRead`]: purlis_core::reposmodel::FolderState::NotRead

@@ -156,7 +156,7 @@ impl Poller {
     }
 
     /// **Read `key` at once** (R-214): its last read is set to never, so it is due at the next
-    /// `due` while any interval applies. Dropped, and answered `false`, for a key not watched and
+    /// `due` while any interval applies. Dropped, and answered `false`, for a key not watched or
     /// inside the floor after the last prompt honoured for it (R-215).
     pub fn prompt(&mut self, key: &WatchKey, now: u64) -> bool {
         let floor = self.floor;
