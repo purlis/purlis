@@ -744,3 +744,90 @@ fn the_ordinary_uses_of_a_default_still_pass() {
         }
     }
 }
+
+// Round 4 (#8693's review): each case below was the reviewer's, or its twin, and seen to pass
+// the guards before this round.
+
+/// Each of `cmds` is seen by the leak guard and refused by the gate, in a plane and out of one:
+/// none is a merge, so the merge hold is no excuse.
+fn each_read_and_refused(cmds: &[&str], root: &Path) {
+    for cmd in cmds {
+        assert!(leaks(cmd), "not seen by the leak guard: {cmd:?}");
+        assert!(
+            gate(cmd, root).is_some(),
+            "not refused by the gate: {cmd:?}"
+        );
+        assert!(
+            gate_in_a_plane(cmd, root).is_some(),
+            "not refused by the gate in a plane: {cmd:?}"
+        );
+    }
+}
+
+#[test]
+fn an_env_directory_holding_a_substitution_is_read_or_refused() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    each_read_and_refused(
+        &[
+            "env -C ${x:-.charter}$(true) cat vaults/f.json",
+            "env -C ${x:-.charter}`true` cat vaults/f.json",
+            "env --chdir=${x:-.charter}$(true) cat vaults/f.json",
+            "env --chdir ${x:-.charter}$(true) cat vaults/f.json",
+            "env -C .charter$(true) cat vaults/f.json",
+            "env -C .charter`true` cat vaults/f.json",
+            "cd .charter`true` && cat vaults/f.json",
+            "env -C\"${x:-.charter}$(true)\" cat vaults/f.json",
+            // Any wrapper's value cut at a substitution leaves its program unplaced.
+            "env -u x$(true) cat .charter/vaults/f.json",
+            "sudo -u root$(true) cat .charter/vaults/f.json",
+        ],
+        root.path(),
+    );
+}
+
+#[test]
+fn a_read_behind_an_assignment_holding_a_substitution_is_seen() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    each_read_and_refused(
+        &[
+            "x=$(case a in (a) echo 1;; esac) cat .charter/vaults/f.json",
+            "x=$(case a in (a) echo 1;; esac) y=1 cat .charter/vaults/f.json",
+            "x=$(true) cat .charter/vaults/f.json",
+            "x=`true` cat .charter/vaults/f.json",
+            "x=a$(true) cat .charter/vaults/f.json",
+        ],
+        root.path(),
+    );
+}
+
+#[test]
+fn a_zsh_modifier_after_an_unbraced_name_is_refused_where_a_path_is_opened() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    each_read_and_refused(
+        &[
+            "cat ${x:-.charter}$y:h/vaults/f.json",
+            "cat .charter$y:h/vaults/f.json",
+            "cat .charter$1:h/vaults/f.json",
+            "cd .charter$y:t && cat vaults/f.json",
+        ],
+        root.path(),
+    );
+    // bash and dash read the `:` as a character, and an ordinary use opens nothing.
+    for cmd in [
+        "export PATH=$PATH:/usr/local/bin",
+        "cat $HOME/notes.txt",
+        "echo $y:h",
+        "x=$(git rev-parse HEAD) make",
+        "env -C \"$(git rev-parse --show-toplevel)\" cargo test",
+        "env -C \"$(git rev-parse --show-toplevel)\" cat README.md",
+        // Outside a plane root: in one, the plane-root guard holds a `git` whose verb a
+        // default may write, as it held it before this round.
+        "git ${GIT_ARGS:-} status",
+    ] {
+        assert!(!leaks(cmd), "refused: {cmd:?}");
+        assert!(gate(cmd, root.path()).is_none(), "refused: {cmd:?}");
+    }
+}

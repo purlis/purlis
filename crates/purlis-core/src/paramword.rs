@@ -497,8 +497,16 @@ fn walk(src: &[char], depth: usize, dq: bool) -> Result<Vec<String>, Unread> {
             }
             ('$', Some(n)) if n.is_ascii_alphabetic() || n == '_' => {
                 k += 1 + name_len(&src[k + 1..]);
+                if zsh_modifier_at(src, k) {
+                    return Err(Unread::Unknown);
+                }
             }
-            ('$', Some(n)) if n.is_ascii_digit() || "@*#?-$!".contains(n) => k += 2,
+            ('$', Some(n)) if n.is_ascii_digit() || "@*#?-$!".contains(n) => {
+                k += 2;
+                if zsh_modifier_at(src, k) {
+                    return Err(Unread::Unknown);
+                }
+            }
             _ => {
                 push(&mut out, &c.to_string());
                 k += 1;
@@ -506,6 +514,17 @@ fn walk(src: &[char], depth: usize, dq: bool) -> Result<Vec<String>, Unread> {
         }
     }
     Ok(out)
+}
+
+/// Whether a zsh history modifier (`:h`, `:t`, `:r`, `:e`, `:a`, `:A`, …) stands at `k`, just
+/// past an unbraced `$name`: zsh applies it to the value, so `${x:-.charter}$y:h/vaults/f.json`
+/// opens `.charter/vaults/f.json` where `y` is `/a`, and what it gives cannot be read from the
+/// text (#8693 round 4). bash and dash read the `:` as a character.
+fn zsh_modifier_at(src: &[char], k: usize) -> bool {
+    src.get(k) == Some(&':')
+        && src
+            .get(k + 1)
+            .is_some_and(|m| "htreaAculqQPsgx&".contains(*m))
 }
 
 /// A line [`with_defaults_taken`] could not read to its end, so no guard can be shown what it

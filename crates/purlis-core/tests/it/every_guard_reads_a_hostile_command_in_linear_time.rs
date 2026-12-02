@@ -241,6 +241,20 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "an operand that is part of a word, its source a default, again and again",
             Box::new(|b| fill("gh pr create --body-file=${x:-a}${y:+'}'}/b ", b)),
         ),
+        // A wrapper's value or an assignment cut at a substitution reports the rest of its
+        // segment once, however many follow (#8693 round 4).
+        (
+            "a wrapper's directory cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("env {}cat b", fill("-C ${x:-a}$(true) ", b))),
+        ),
+        (
+            "assignments cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("{}cat b", fill("x=$(true) ", b))),
+        ),
+        (
+            "a wrapper's directory cut at a substitution, again and again",
+            Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),
+        ),
         (
             // A funsub in a `${…}` reads the word again from its `{`, as a `(` does (#7709,
             // round 3).

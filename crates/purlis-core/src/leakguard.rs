@@ -1803,6 +1803,17 @@ fn reason_in(
         if let Some(hit) = opens(&it.reads, dirs, sources) {
             return Some(hit);
         }
+        // A word in front of the program that the lexer cut at a substitution, an assignment or
+        // a wrapper's value (#8693 round 4: `env -C .charter$(true) cat vaults/f.json`,
+        // `x=$(case …) cat <vault>`): the substitution's words come next in the segment, so
+        // the word read as the program is not the one that runs, and every word after it is
+        // read as a file it may open, from the directory a `-C` names, as for an option no
+        // table places.
+        if it.taken.iter().any(|t| t.ends_with('$'))
+            && let Some(hit) = opens(&it.argv, dirs, sources)
+        {
+            return Some(hit);
+        }
         if it.prog.is_empty() {
             continue;
         }
@@ -2093,7 +2104,9 @@ const WORDS_READ_TO_THEIR_END: usize = 64;
 impl Sources {
     /// The sources of `text`'s words, read the way [`shellseg::segment_argv`] reads it.
     fn of_text(text: &str) -> Self {
-        if !text.contains('$') {
+        // A backtick is a `$(` too, so the test is after it is read as one (#8693 round 4:
+        // `env -C .charter`true` cat vaults/f.json`).
+        if !text.contains('$') && !text.contains('`') {
             return Self::default();
         }
         let text = shellseg::unbacktick(text);
