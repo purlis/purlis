@@ -769,23 +769,21 @@ impl Quarantine {
         if found.ok() { Ok(()) } else { Err(None) }
     }
 
-    /// **The branch tips the forge advertises now that `tip` merged and `against` lacks** (#8588):
-    /// an integration branch a merge of the default branch was made into, as the forge has it
-    /// now. What [`super::check_push_merged`] excepts a CI file for, where `tip` holds it as one of
-    /// them does. Only the forge's own tips count, read from it now and never named by a chat, and
-    /// only those in `tip`'s history: a merge of a branch the forge does not have, or of an older
-    /// commit of one that has moved on, excepts nothing. A tip already in `against` (an older
-    /// default branch) is not one: its CI files are what #8377 holds. Empty where the forge did
-    /// not answer or git could not, so nothing is excepted. One `git rev-list`, whatever the
-    /// number of branches.
+    /// **Which of `protected` `tip` merged and `against` lacks** (#8588, #8715): the tips of the
+    /// branches the forge protects ([`super::HeldForge::protected_tips`]), never one a chat named
+    /// or could make by pushing, that are in `tip`'s history: an integration branch a merge of the
+    /// default branch was made into, as the forge has it now. What [`super::check_push_merged`]
+    /// lets one of vouch for the CI files of a push. A tip already in `against` (an older default
+    /// branch) is not one: its CI files are what #8377 holds. A protected branch that has moved on
+    /// since it was merged is not in the history, so it vouches for nothing. Empty where git could
+    /// not answer, so nothing is vouched for. One `git rev-list`, whatever the number of branches.
     pub fn merged_tips(
         &self,
-        from: &dyn BaseObjects,
+        protected: &[HeadSha],
         against: &HeadSha,
         tip: &HeadSha,
     ) -> Vec<HeadSha> {
-        let (tips, _) = self.advertised_tips(from);
-        if tips.is_empty() {
+        if protected.is_empty() {
             return Vec::new();
         }
         let Ok(listed) = git::run(
@@ -800,9 +798,15 @@ impl Quarantine {
         }
         let mine: std::collections::HashSet<String> =
             listed.out.lines().map(str::to_ascii_lowercase).collect();
-        tips.into_iter()
-            .filter(|branch| mine.contains(&branch.as_str().to_ascii_lowercase()))
-            .filter(|branch| branch != tip)
+        let mut seen = std::collections::HashSet::new();
+        protected
+            .iter()
+            .filter(|branch| *branch != tip)
+            .filter(|branch| {
+                let id = branch.as_str().to_ascii_lowercase();
+                mine.contains(&id) && seen.insert(id)
+            })
+            .cloned()
             .collect()
     }
 

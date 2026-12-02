@@ -85,7 +85,8 @@ mod tip;
 pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
     ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
-    cannot_check_said, check_push, check_push_merged, check_push_since, too_large_to_show,
+    cannot_check_said, check_push, check_push_merged, check_push_since, check_push_vouched,
+    too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
@@ -337,6 +338,14 @@ pub trait HeldForge: Send + Sync {
     fn tag_at(&self, repo: &Repo, name: &TagName) -> Result<Option<HeadSha>, String>;
     /// The project's own `ci_config_path` (GitLab), read now.
     fn ci_config_path(&self, repo: &Repo) -> Result<Option<String>, String>;
+    /// **The tips of the branches the forge protects** in `repo`, read now (#8715): GitHub's
+    /// branch protection or rulesets, GitLab's protected branches. A branch a chat can make, or
+    /// leave behind, by pushing is not one, so only these may vouch for a CI file a merge carries
+    /// ([`check_push_vouched`]). At most one page of them; `Err` where the forge did not say or
+    /// cannot, and then nothing is vouched for.
+    fn protected_tips(&self, _repo: &Repo) -> Result<Vec<HeadSha>, String> {
+        Err("this forge does not say which of its branches are protected".to_owned())
+    }
     /// The forge's id for `repo`: what a fork is bound to, so a repo deleted and made again under
     /// the name is not the one the person was asked about.
     fn source_id(&self, repo: &Repo) -> Result<String, String>;

@@ -10,10 +10,11 @@
 //! - the base is **the tip the forge has of that branch**, or, for a branch the forge has no tip
 //!   for, **the default branch's tip** as the forge reports it for this push, so a new branch that
 //!   adds or changes a workflow against the default branch is in the diff;
-//! - a CI file the new tip holds **byte for byte as a branch it merged has it on the forge now**
-//!   (an integration branch a merge of the default branch was made into, #8588) is no change of
-//!   the push's, as one the branch's own old tip had is not ([`check_push_merged`]): such a merge
-//!   carries the integration branch's own workflows, which differ from the default branch's;
+//! - CI files the new tip holds **byte for byte as one protected branch it merged has them on the
+//!   forge now** (an integration branch a merge of the default branch was made into, #8588) are no
+//!   change of the push's, as one the branch's own old tip had is not ([`check_push_vouched`]):
+//!   such a merge carries the integration branch's own workflows, which differ from the default
+//!   branch's. Only a branch the forge protects vouches, and one vouches for all or none (#8715);
 //! - the same diff covers **every other way a ref moves**: a REST `POST …/git/refs`, a `PATCH`,
 //!   GraphQL's `createRef` and `updateRef`. Their target is a commit, and it is diffed the same
 //!   way: its **tree** against the base's, wherever the objects came from. GitHub shares objects
@@ -186,16 +187,53 @@ pub fn check_push_since(
     check_push_merged(kind, ci_config, trees, against, already, &[], tip)
 }
 
-/// **[`check_push_since`], less what `tip` merged from the forge's other branches** (#8588).
+/// **What the gate makes of a push** (#8588, #8715): [`check_push_since`], and, only where that
+/// would hold or refuse the push, [`check_push_merged`] with the tips of the forge's protected
+/// branches (`protected`, asked for then and never before) that `tip` merged. A refusal is
+/// looked at again too: a merge with more CI files than the ask can name is refused for their
+/// number before any is vouched for. Fails closed: a forge that does not say which branches are
+/// protected, a quarantine that cannot list `tip`'s history, no protected tip in it, or a second
+/// run that vouches for nothing or cannot compare leaves the first verdict as it was.
+pub fn check_push_vouched(
+    kind: Kind,
+    ci_config: Option<&str>,
+    quarantine: &super::Quarantine,
+    against: &HeadSha,
+    already: Option<&HeadSha>,
+    tip: &HeadSha,
+    protected: impl FnOnce() -> Result<Vec<HeadSha>, String>,
+) -> PushCheck {
+    let trees = quarantine.trees();
+    let checked = check_push_since(kind, ci_config, &trees, against, already, tip);
+    if !matches!(checked, PushCheck::Hold(_) | PushCheck::Refuse(_)) {
+        return checked;
+    }
+    let Ok(protected) = protected() else {
+        return checked;
+    };
+    let merged = quarantine.merged_tips(&protected, against, tip);
+    if merged.is_empty() {
+        return checked;
+    }
+    match check_push_merged(kind, ci_config, &trees, against, already, &merged, tip) {
+        PushCheck::NoCiFiles => PushCheck::NoCiFiles,
+        // Vouched for by none: the first verdict stands, whatever the second run made of it.
+        _ => checked,
+    }
+}
+
+/// **[`check_push_since`], less what `tip` merged from one protected branch** (#8588, #8715).
 ///
-/// `merged` are branch tips the forge advertises now that `tip` contains and the default branch
-/// does not ([`super::Quarantine::merged_tips`]): an integration branch a merge of `main` was
-/// made into, say. A CI file of `tip` that is byte for byte what one of them holds, mode included,
-/// is already on the forge as that branch has it, so it is no change of the push's own, as a file
-/// the push leaves as `already` had it is not. A file that matches none of them, nor `against`,
-/// nor `already`, is still the push's and still held: a conflict resolved by hand in a workflow,
-/// a workflow of a branch the forge does not have, or of an integration branch that has moved on
-/// since it was merged. Each of `merged` costs one tree diff, never a read per file.
+/// `merged` are the tips of branches the forge protects that `tip` contains and the default branch
+/// does not ([`super::Quarantine::merged_tips`]): an integration branch a merge of `main` was made
+/// into, say. Where **one** of them holds every CI file the push would otherwise be held for, byte
+/// for byte and mode included, and lacks every one the push deletes, those files are already on
+/// the forge as that branch has them, so they are no change of the push's own. Files are never
+/// vouched for by two branches at once: a workflow from one and another from a second is a tree
+/// neither has, and is held whole. A file no one of them accounts for is still the push's: a
+/// conflict resolved by hand in a workflow, a workflow of a branch the forge does not protect, or
+/// of one that has moved on since it was merged. Each of `merged` costs one tree diff, never a
+/// read per file.
 pub fn check_push_merged(
     kind: Kind,
     ci_config: Option<&str>,
@@ -248,21 +286,23 @@ pub fn check_push_merged(
         };
         files.retain(|path| moved.contains(path));
     }
-    for branch in merged {
-        if files.is_empty() {
-            break;
-        }
-        let differs = match trees.changed(branch, tip) {
-            Ok(differs) => differs,
-            Err(why) => {
-                return PushCheck::Refuse(format!(
-                    "purlis could not compare the push with the branch tip {} it merged: {why}",
-                    short(branch)
-                ));
+    if !files.is_empty() {
+        for branch in merged {
+            let differs = match trees.changed(branch, tip) {
+                Ok(differs) => differs,
+                Err(why) => {
+                    return PushCheck::Refuse(format!(
+                        "purlis could not compare the push with the protected branch tip {} it \
+                         merged: {why}",
+                        short(branch)
+                    ));
+                }
+            };
+            let differs: std::collections::HashSet<String> = differs.into_iter().collect();
+            if files.iter().all(|path| !differs.contains(path)) {
+                return PushCheck::NoCiFiles;
             }
-        };
-        let differs: std::collections::HashSet<String> = differs.into_iter().collect();
-        files.retain(|path| differs.contains(path));
+        }
     }
     if files.is_empty() {
         return PushCheck::NoCiFiles;

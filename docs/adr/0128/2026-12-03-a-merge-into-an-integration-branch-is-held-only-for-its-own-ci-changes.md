@@ -15,27 +15,51 @@ make from their own terminal (#8301, #8649, #8710).
 
 ## Decision
 
-A CI file the tip holds **byte for byte, mode included, as a branch the push merged has it on the
-forge now** is no change of the push's own, just as one the branch's old tip had is not
-(`check_push_merged`). The branches that count are those `Quarantine::merged_tips` names:
+Where **one protected branch the push merged** holds every CI file the push would otherwise be
+held for, byte for byte and mode included, and lacks every one the push deletes, those files are
+no change of the push's own, just as one the branch's old tip had is not (`check_push_vouched`,
+`check_push_merged`). The branches that count are those `Quarantine::merged_tips` names:
 
-- **the forge's own branch tips**, listed now (`ls-remote --heads` on the person's credential, at
-  most `KNOWN_AT_MOST`), never named by a chat;
+- **the branches the forge protects**, read now on the person's credential
+  (`HeldForge::protected_tips`): GitHub's `branches?protected=true`, which covers branch
+  protection and rulesets, and GitLab's branches whose `protected` is true, wildcard rules
+  included. At most one page of 100. A chat cannot make a branch protected by pushing it, so it
+  cannot leave a branch behind and have it vouch later. A forge that does not answer, or cannot say
+  (no adapter for it), vouches for nothing;
 - **only those in the tip's history and not in the default branch's tip** (one `git rev-list tip
   --not <default tip>`). A tip already in `main` is an older `main`, whose CI files #8377 holds.
 
-The forge's branches are listed only for a push the plain check would hold, and each merged tip
-costs one tree diff, never a process per file.
+**One branch vouches for all of them, or none is vouched for.** A workflow taken from one branch
+and another from a second makes a tree neither has, so it is held whole.
+
+The forge's protected branches are read only for a push the plain check would hold **or refuse**: a
+merge with more CI files than the ask can name (`MOST_ROW`) is refused for their number before any
+is vouched for, and is looked at again. Each merged protected tip costs one tree diff, never a
+process per file. A run of `check_push_merged` that vouches for nothing leaves the first verdict as
+it was.
 
 ## Still held
 
-- A CI file that matches neither the default branch's tip nor any merged branch's tip: a conflict in
-  a workflow resolved by hand, or a follow-up commit that edits one.
-- A merge of a branch the forge does not have: its tip is advertised by no one, so nothing is
+- A CI file that matches neither the default branch's tip nor the one protected branch that holds
+  the rest: a conflict in a workflow resolved by hand, or a follow-up commit that edits one.
+- **A branch the forge does not protect** (#8715). A stale branch cut before `main` fixed a
+  workflow, still on the forge and never merged, could otherwise be merged (`git merge -s ours`)
+  and its older workflows put back, or a workflow `main` added and it predates deleted, with no
+  ask: that undoes `main`'s fix.
+- **Workflows of two branches mixed** (#8715).
+- A merge of a branch the forge does not have: no forge names it as protected, so nothing is
   excepted.
-- A merge of an integration branch that has moved on since: its tip on the forge is no longer in the
+- A merge of a protected branch that has moved on since: its tip on the forge is no longer in the
   push's history, so nothing is excepted, and the chat merges again.
 - A forge that does not answer the listing: nothing is excepted.
+
+## What it leaves to the person
+
+Only a branch the person protects vouches. An integration branch such as `m75-policy` that has no
+protection or ruleset on the forge vouches for nothing, and a merge of `main` into it is held as
+before. Protecting it, even with a ruleset that only forbids deleting it, is what lets such merges
+go on. A protected branch that has gone stale still vouches for its own workflows: protection is
+the person's word that a branch's content is theirs.
 
 ## What it does not change
 

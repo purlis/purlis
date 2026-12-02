@@ -170,6 +170,23 @@ fn sha_in(value: &Value, what: &str) -> Result<HeadSha, String> {
     HeadSha::try_from(said).map_err(|_| format!("the forge gave no commit for {what}"))
 }
 
+/// **The tips of the branches of `listed` that `protected` keeps**, each the commit `tip` names:
+/// one the forge gave no commit for is an error, as is a reply that is no list.
+fn tips_of(
+    listed: &Value,
+    tip: impl Fn(&Value) -> &Value,
+    protected: impl Fn(&Value) -> bool,
+) -> Result<Vec<HeadSha>, String> {
+    let branches = listed
+        .as_array()
+        .ok_or_else(|| "the forge's list of branches is not a list".to_owned())?;
+    branches
+        .iter()
+        .filter(|branch| protected(branch))
+        .map(|branch| sha_in(tip(branch), "a protected branch"))
+        .collect()
+}
+
 /// **A ref name that is safe in a path**, by `git check-ref-format`'s rules: a branch is a chat's
 /// words, `quoted_path` keeps its slashes, and a `..` segment would walk the request out of the
 /// repository's `git/refs` to another route.
@@ -453,6 +470,18 @@ impl HeldForge for GitHubHeld {
     fn ci_config_path(&self, _: &Repo) -> Result<Option<String>, String> {
         // GitHub's CI files are by convention only: `.github/workflows` and its kin.
         Ok(None)
+    }
+
+    fn protected_tips(&self, repo: &Repo) -> Result<Vec<HeadSha>, String> {
+        // `protected=true` lists the branches branch protection or a ruleset covers.
+        let path = format!(
+            "{}/branches?protected=true&per_page=100",
+            Self::repo_path(repo)
+        );
+        let listed = self
+            .0
+            .get(self.0.person(), &path, "reading the protected branches")?;
+        tips_of(&listed, |branch| &branch["commit"]["sha"], |_| true)
     }
 
     fn source_id(&self, repo: &Repo) -> Result<String, String> {
@@ -777,6 +806,19 @@ impl HeldForge for GitLabHeld {
             return Err("the project's record does not say where its pipeline file is".to_owned());
         }
         Ok(text(&record, "ci_config_path").map(str::to_owned))
+    }
+
+    fn protected_tips(&self, repo: &Repo) -> Result<Vec<HeadSha>, String> {
+        // Each branch says whether a protected branch rule, wildcards included, covers it.
+        let path = format!("{}/repository/branches?per_page=100", Self::project(repo));
+        let listed = self
+            .0
+            .get(self.0.person(), &path, "reading the protected branches")?;
+        tips_of(
+            &listed,
+            |branch| &branch["commit"]["id"],
+            |branch| branch["protected"].as_bool() == Some(true),
+        )
     }
 
     fn source_id(&self, repo: &Repo) -> Result<String, String> {

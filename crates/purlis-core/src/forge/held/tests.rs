@@ -223,6 +223,12 @@ fn github_reads(method: &str, path: &str, _: &Call) -> Option<(u16, Value)> {
             ))
         }
         ("GET", "user") => Some((200, json!({"login": "ada"}))),
+        ("GET", "repos/acme/app/branches?protected=true&per_page=100") => Some((
+            200,
+            json!([{"name": "main", "protected": true, "commit": {"sha": sha('1').as_str()}},
+                   {"name": "m75-policy", "protected": true,
+                    "commit": {"sha": sha('5').as_str()}}]),
+        )),
         _ => None,
     }
 }
@@ -568,6 +574,13 @@ fn gitlab_reads(method: &str, path: &str, _: &Call) -> Option<(u16, Value)> {
             Some((200, json!({"id": sha('2').as_str()})))
         }
         ("GET", "user") => Some((200, json!({"username": "ada"}))),
+        ("GET", "projects/acme%2Fapp/repository/branches?per_page=100") => Some((
+            200,
+            json!([{"name": "main", "protected": true, "commit": {"id": sha('1').as_str()}},
+                   {"name": "stale", "protected": false, "commit": {"id": sha('4').as_str()}},
+                   {"name": "m75-policy", "protected": true,
+                    "commit": {"id": sha('5').as_str()}}]),
+        )),
         _ => None,
     }
 }
@@ -598,6 +611,26 @@ fn gitlab_reads_say_what_an_ask_shows() {
     assert_eq!(forge.source_id(&app).unwrap(), "9");
     assert_eq!(forge.account().unwrap(), "ada");
     assert!(forge.may_fork(&app).unwrap());
+}
+
+#[test]
+fn github_names_only_the_tips_of_branches_it_protects_and_fails_where_it_does_not_answer() {
+    let (forge, _, _) = build(Kind::GitHub, github_reads, vec![]);
+    assert_eq!(
+        forge.protected_tips(&repo("acme/app")).unwrap(),
+        vec![sha('1'), sha('5')]
+    );
+    assert!(forge.protected_tips(&repo("acme/other")).is_err());
+}
+
+#[test]
+fn gitlab_names_only_the_tips_of_branches_it_protects_and_fails_where_it_does_not_answer() {
+    let (forge, _, _) = build(Kind::GitLab, gitlab_reads, vec![]);
+    assert_eq!(
+        forge.protected_tips(&repo("acme/app")).unwrap(),
+        vec![sha('1'), sha('5')]
+    );
+    assert!(forge.protected_tips(&repo("acme/other")).is_err());
 }
 
 #[test]
