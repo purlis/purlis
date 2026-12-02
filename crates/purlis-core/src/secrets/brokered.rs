@@ -4036,6 +4036,10 @@ pub(crate) fn serve_recorded(
             );
         }
     };
+    // uv's cache marker, laid before the run, which may write no `.git` of its own (#8670). A
+    // marker not laid costs only a uv that will not start, so the run goes on without it.
+    #[cfg(unix)]
+    let _ = crate::sandbox::tools::lay_uv_cache_marker(beside.tmp());
     // The asker's environment, less the hook channel and what makes a program load code
     // ([`crate::sandbox::tools::loads_code`]), then the wrap's own (its proxy and its
     // temp directory), then every other vault's identity variables taken out. A run starts
@@ -5256,14 +5260,7 @@ pub(crate) fn profile_on(
     // The floor (#2071): every folder written and the network open, but what the chat's own
     // sandbox denies and holds.
     let mut profile = if confines.level == crate::sandbox::Level::Floor {
-        // The floor's profile has no temp folder of its own: the run's uv marker (#8670) is
-        // given back after its rules, as the full profile gives it back after its own.
-        let mut floor = seatbelt::floor_profile(denied, &confines.held, &own, ports, None)?;
-        for rule in seatbelt::uv_cache_marker_rules(tmp)? {
-            floor.push_str(&rule);
-            floor.push('\n');
-        }
-        floor
+        seatbelt::floor_profile(denied, &confines.held, &own, ports, None)?
     } else {
         seatbelt::profile(denied, &own, folder, tmp, ports, None)?
     };

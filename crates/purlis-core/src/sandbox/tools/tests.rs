@@ -2203,3 +2203,36 @@ fn idle3_which_the_idle_row_also_reaches_is_kept_as_a_row_of_its_own() {
 fn gnu_apl_which_the_apl_row_also_reaches_is_kept_as_a_row_of_its_own() {
     assert!(super::NOT_FOR_A_RUN_GRANT.contains(&"gnu-apl"));
 }
+
+/// **uv's cache marker is laid as a link to `/dev/null`, and uv's write goes through it**
+/// (#8670): uv opens the marker for writing, creating it if it is missing and emptying it, at
+/// every start. Written that way, the link stays a link to `/dev/null`, so the file git would
+/// read as a pointer holds nothing the run wrote.
+#[cfg(unix)]
+#[test]
+fn uv_s_cache_marker_is_laid_as_a_link_to_dev_null_that_uv_s_write_goes_through() {
+    let tmp = tempfile::tempdir().expect("a temp folder");
+    super::lay_uv_cache_marker(tmp.path()).expect("laid");
+    let marker = tmp.path().join(super::UV_CACHE_MARKER);
+    assert_eq!(
+        std::fs::read_link(&marker).expect("a link"),
+        Path::new("/dev/null")
+    );
+    // As uv opens it.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&marker)
+        .expect("uv's open");
+    assert_eq!(
+        std::fs::read_link(&marker).expect("still a link"),
+        Path::new("/dev/null")
+    );
+    // Laid again, as a second run in the same folder would, it is left as it is.
+    super::lay_uv_cache_marker(tmp.path()).expect("laid again");
+    assert_eq!(
+        std::fs::read_link(&marker).expect("a link"),
+        Path::new("/dev/null")
+    );
+}

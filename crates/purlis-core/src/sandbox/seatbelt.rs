@@ -316,37 +316,6 @@ fn pattern_rules(denial: &Denial, what: &str) -> Result<Option<Vec<String>>, &'s
     Ok(Some(rules))
 }
 
-/// A bucket of uv's cache, as uv names each one: `sdists-v9`, `wheels-v5`, `flat-index-v2`.
-const UV_BUCKET: &str = "[a-z][a-z0-9-]*-v[0-9]+";
-
-/// **uv's own `.git` marker in its cache under `tmp`** (#8670), given back after the
-/// [`PLANTED`] rule that denies a `.git` at any depth there. A brokered run, a persona's MCP
-/// server among them, has its home in its own temp folder
-/// ([`super::tools::home_of_its_own`]), so uv caches in `<tmp>/.cache/uv` and writes an empty
-/// `.git` file at the top of each bucket, so that no git finds a repository above it.
-///
-/// Only a regular file, exactly there: no git folder, link or second name, and no `.git`
-/// anywhere else in the temp folder, nor in a folder of uv's that is no bucket ([`UV_BUCKET`]).
-/// And each folder above it, the bucket, `uv` and `.cache`,
-/// is never removed or moved away, so a `.git` written there is never carried, with its
-/// folder, into one where purlis runs git. A `.git` moved or linked out by its own name is
-/// refused where it lands, by that folder's own [`planted_rules`].
-pub fn uv_cache_marker_rules(tmp: &Path) -> Result<Vec<String>, &'static str> {
-    let mut rules = Vec::new();
-    for name in super::both_firmlink_names(real(tmp)) {
-        let tmp = escaped(&name.display().to_string());
-        rules.push(format!(
-            "(allow file-write* (require-all (vnode-type REGULAR-FILE) (regex {})))",
-            string(&format!("^{tmp}/\\.cache/uv/{UV_BUCKET}/\\.git$"))?
-        ));
-        rules.push(format!(
-            "(deny file-write-unlink (regex {}))",
-            string(&format!("^{tmp}/\\.cache(/uv(/{UV_BUCKET})?)?$"))?
-        ));
-    }
-    Ok(rules)
-}
-
 /// `text` with every regular-expression character escaped.
 pub fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -905,10 +874,6 @@ pub fn profile(
                 escaped(&real(root).display().to_string())
             ))?
         ));
-    }
-    // uv's `.git` marker in its cache under the temp folder (#8670), after the rule it narrows.
-    for rule in uv_cache_marker_rules(tmp)? {
-        line(rule);
     }
     // The names of purlis's sockets never written nor linked, at every floor (round 5 of #7105),
     // before `own`'s rules so a chat's own server socket, which `served` gives back there, is

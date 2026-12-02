@@ -6608,12 +6608,12 @@ fn a_sandboxed_chat_is_served_no_forge_token_whatever_variable_its_tool_is_decla
     assert_eq!(stdout(&frames), "ran\n", "{frames:?}");
 }
 
-/// **A run's uv writes its cache's `.git` marker at both levels** (#8670): a persona's MCP
-/// server started through uv caches in the run's own temp folder, and at the floor, whose
-/// profile names no temp folder, its marker is given back as at the full sandbox. A `.git`
-/// anywhere else there, and the git config of the folder the run works in, stay denied.
+/// **A `.git` a run writes in its own temp folder is refused at both levels** (#8670, round 2 of
+/// #8689): a `.git` file is a pointer that sends git to a repository anywhere, its config with
+/// it, so not even uv's cache marker is the run's to write. purlis lays that marker before the
+/// run starts ([`crate::sandbox::tools::lay_uv_cache_marker`]); the run writes none.
 #[test]
-fn a_runs_uv_cache_marker_is_written_at_both_levels_and_its_folders_git_config_is_not() {
+fn a_git_a_run_writes_in_its_temp_folder_is_refused_at_both_levels() {
     use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
     let project = project();
     let root = project.path().canonicalize().unwrap();
@@ -6626,27 +6626,55 @@ fn a_runs_uv_cache_marker_is_written_at_both_levels_and_its_folders_git_config_i
         };
         let profile = profile_on(&confines, &[], &[], &work, &tmp, &[4242]).expect("a profile");
         let read = Profile::parse(&profile).expect("it reads");
-        let may = |what: FileOp, path: &Path| {
-            read.allows(&Op::File {
-                what,
-                path,
-                kind: Kind::Regular,
-            })
-        };
-        let marker = tmp.join(".cache/uv/sdists-v9/.git");
-        assert!(may(FileOp::Create, &marker), "{level:?}: {profile}");
-        assert!(!may(FileOp::Create, &tmp.join("x/.git")), "{level:?}");
-        assert!(
-            !may(FileOp::WriteData, &work.join(".git/config")),
-            "{level:?}"
-        );
+        for at in [
+            ".cache/uv/sdists-v9/.git",
+            ".cache/uv/wheels-v5/.git",
+            "x/.git",
+        ] {
+            let path = tmp.join(at);
+            for what in [FileOp::Create, FileOp::WriteData] {
+                assert!(
+                    !read.allows(&Op::File {
+                        what,
+                        path: &path,
+                        kind: Kind::Regular,
+                    }),
+                    "{level:?}: {what:?} {}",
+                    path.display()
+                );
+            }
+        }
         assert!(
             !read.allows(&Op::File {
-                what: FileOp::Unlink,
-                path: &tmp.join(".cache/uv/sdists-v9"),
-                kind: Kind::Directory,
+                what: FileOp::WriteData,
+                path: &work.join(".git/config"),
+                kind: Kind::Regular,
             }),
             "{level:?}"
         );
     }
+}
+
+/// **A run finds uv's cache marker already laid, as a link to `/dev/null`** (#8670): uv opens
+/// `<cache>/sdists-v9/.git` for writing at every start and stops if it cannot, and the run may
+/// write no `.git` of its own. purlis lays the marker in the run's cache before it starts, so
+/// uv's write lands in `/dev/null`, the link stays as it was, and git reads no pointer there.
+#[cfg(unix)]
+#[test]
+fn a_run_finds_uv_s_cache_marker_laid_as_a_link_to_dev_null() {
+    let project = project();
+    let want = wanted(
+        project.path(),
+        "team",
+        sh(
+            r#"m="$XDG_CACHE_HOME/uv/sdists-v9/.git"; readlink "$m"; : > "$m" && echo wrote; readlink "$m""#,
+        ),
+    );
+    let frames = served(&asker(project.path(), Some("devops")), want);
+    assert_eq!(frames.last(), Some(&Frame::Exit(0)), "{frames:?}");
+    assert_eq!(
+        stdout(&frames),
+        "/dev/null\nwrote\n/dev/null\n",
+        "{frames:?}"
+    );
 }
