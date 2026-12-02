@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796174964676,
+  "lastUpdate": 1796179620041,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -4724,6 +4724,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 37, 40, 41, 39, 43, 39, 43, 40, 43 ms; worst 43 ms; commit 738cc869b9250b775634e9faa366db067839e995, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "982a7bc873dd1254fe74e00335f1345668089fdd",
+          "message": "A3a: each removal has a trash place on its folder's own disk that chats can neither read nor write; a folder holding a mount point is kept (#8146) (#8606)\n\n* A3a tests: trash places by EXDEV, none under .worktrees, plain trash folders, mounts kept, both trash denials (#8146)\n\nOne test per R-ID of A3a: R-136 (each_exdev_moves_the_entry_to_the_next_trash_place,\nno_trash_entry_is_made_under_worktrees), R-139 (a_trash_folder_is_used_only_when_it_is_plain_and_purlis_s),\nR-140 (a_folder_holding_a_mount_point_is_kept_with_its_reason), R-137\n(both_trash_denials_hold_on_every_backend) and R-517 (a_chat_can_neither_read_nor_write_the_trash,\nand tried for real under Seatbelt and the Linux wrap).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* A3a: each removal has a trash place on its folder's own disk that no chat reads or writes; a folder holding a mount point is kept (#8146)\n\n- sweep::trash: the places, <state>/trash then <project>/<state folder>/trash, tried in order by\n  the rename's own EXDEV, a third EXDEV reporting another disk; an entry is <trash>/<mark>/<piece>\n  and a place left behind keeps no mark folder. The folder is checked with within_workspace, opened\n  O_NOFOLLOW, and moved by one renameat between held descriptors (the Rename seam). purlis makes\n  each trash folder 0700, checks it with no_link_on_the_way and O_NOFOLLOW opens before each use,\n  and writes .metadata_never_index on macOS.\n- sweep::mounts: the Mounts seam, Linux's /proc/self/mountinfo and a held-descriptor device walk\n  elsewhere; kept() answers the mount reason in the window's words, and fails closed.\n- purlis-same-user: HeldDirectory (a folder reached a part at a time, O_NOFOLLOW),\n  PrivateDirectory::rename_from and remove_dir. No unsafe.\n- sandbox: app_state_trash_held denies reading <data>/app-state/<key>/trash in every data home;\n  the project's trash is denied to reads and writes under every spelling of the state folder and\n  at $PURLIS_HOME. Both are fixed paths. The app-state read pin now leaves out the trash.\n- ADR 0067 amendment 2026-11-29 (design §8.4), plane-format's trash entry with its tier and the\n  two denials, and a changelog fragment.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* A3a: the new files of the trash places, the mounts check, HeldDirectory, the ADR 0067 amendment and the changelog fragment (#8146)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* A3a review: fail closed on a name that is not UTF-8, an empty mark folder counted whole, one fixed path for the app state's trash, $PURLIS_HOME's trash tested (#8146)\n\n- HeldDirectory::names errors on a name that is not UTF-8, so the mount walk never skips a folder;\n  PrivateDirectory::is_empty counts every entry for the mark folder's check.\n- A rename that fails for another reason than EXDEV takes its empty mark folder away too.\n- app_state_trash_held denies this project's trash alone, by its fixed path, as the ticket says.\n- both_trash_denials_hold_on_every_backend covers the trash where $PURLIS_HOME puts the state\n  (seen red with its denial taken out); the app-state read pin leaves out this key's trash only.\n- Kept::Unknown says the design's Unread words without a doubled stop; mounts' OnDisk is DiskDevices.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* A3a review tests: a swapped folder is put back, a mount at the folder itself keeps it, a loose trash folder or a never-index mark that is no file is refused, mount paths are the kernel's bytes (#8146)\n\nRed against the code as it stands (the move lands the impostor; fix-c's own mount answers None;\na 0755 trash folder is made 0700 and used). The two compile stubs (Refused::Swapped, parse over\nbytes) change no answer.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* A3a security review: a swapped folder is put back, a mount at the folder itself keeps it, a trash folder already there is judged as it is, a never-index mark must be a file, mount paths are the kernel's bytes (#8146)\n\n- move_in reads what landed again after the rename (fstatat, AT_SYMLINK_NOFOLLOW) and, for\n  anything but the same directory, renames it back, takes its mark folder away and answers\n  Refused::Swapped naming the mismatch.\n- Mounts counts a mount at the folder itself: MountInfo matches the folder too, and DeviceWalk\n  compares the folder's device with its parent's held descriptor first.\n- private_at sets 0700 only on a folder its own call made; one already there that others may\n  reach is refused, never tightened (removing/ and removed-folders/ included).\n- .metadata_never_index already there must be a regular file, read without following a link.\n- MountInfo parses /proc/self/mountinfo as bytes, a name that is not UTF-8 kept as it is.\n- purlis-same-user: PrivateDirectory::entry and rename_back, Entry and EntryKind. No unsafe.\n- Fake homes in the mount fixture under /nonexistent-home, as the spin-loop lint asks.\n- CI: the Seatbelt trash test runs in studio-confinement-macos (its file in the confinement\n  scope), and the Linux-wrap one in rust part 1 with the probe named.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* MUTATION, to be reverted: loosen both trash denials, to see the live Seatbelt and Linux-wrap trash tests red on CI (#8146)\n\nReads of <project>/<state folder>/trash are let through, and the app state's trash is not denied.\nThe next commit reverts this.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* A3a: leave the CI wiring of the live trash tests out, for the person to push (#8146)\n\nA push that changes CI files needs the person's second sign-in. The Linux-wrap test already runs\nin rust's general step, where it finds sandbox-probe beside the build; the Seatbelt one waits for\nthe studio-confinement-macos step the person can push.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n* Revert the MUTATION: both trash denials back as they were (#8146)\n\nThe mutation's run, 46777731543, recorded red where it should be: the Linux-wrap trash test\nunder the real wrap (rust part 3, job 143113679377: list and read of each trash place ok), and the\ncompiled-profile tests R-137 (part 2, job 143113679323), R-517 (part 4, job 143113679329) and the\nintegrity-state pin (part 1, job 143113679463).\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SVP2F56E5VHVDDQX0W5TEV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T01:41:02Z",
+          "tree_id": "7c7b1c75ac525834d8f9976379324b22f62b0f3d",
+          "url": "https://github.com/purlis/purlis/commit/982a7bc873dd1254fe74e00335f1345668089fdd"
+        },
+        "date": 1796179610803,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 41, 40, 40, 44, 41, 41, 43, 43 ms; worst 47 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 44, 44, 56, 44, 43, 42, 43, 42, 43 ms; worst 56 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 50, 46, 52, 51, 51, 50, 51, 52, 50 ms; worst 52 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 50, 50, 50, 50, 50, 49, 52, 49, 47 ms; worst 52 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 38, 57, 39, 37, 42, 41, 40, 42 ms; worst 57 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 39, 36, 41, 38, 40, 39, 38, 37 ms; worst 42 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 43, 44, 44, 44, 43, 44, 42, 45 ms; worst 46 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 43, 40, 42, 42, 41, 39, 42, 44, 47 ms; worst 58 ms; commit 982a7bc873dd1254fe74e00335f1345668089fdd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
