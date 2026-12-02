@@ -10603,6 +10603,22 @@ pub(crate) struct Own {
 }
 
 impl Own {
+    /// **Whether it waits on background commands alone** (#8623,
+    /// [`purlis_core::ownwork::OwnWork::on_commands_alone`]).
+    pub(crate) fn on_commands_alone(&self) -> bool {
+        self.work.is_some_and(|work| work.on_commands_alone())
+    }
+
+    /// **When one of its background commands last wrote output** (#8623), by its file's time of
+    /// change, where that file is conversation `conversation`'s own
+    /// ([`purlis_core::ownwork::last::shell_wrote_at`]).
+    pub(crate) fn commands_wrote_at(&self, conversation: &str) -> Option<std::time::SystemTime> {
+        self.pieces
+            .iter()
+            .filter_map(|piece| purlis_core::ownwork::last::shell_wrote_at(piece, conversation))
+            .max()
+    }
+
     /// Whether every piece of it is among `named`, by its id: what an ask that named them
     /// covers (SC-4d, #7633).
     pub(crate) fn all_named(&self, named: &[String]) -> bool {
