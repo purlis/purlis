@@ -466,6 +466,10 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // A project's chat moves, and putting one away (#2048): in memory.
             "chat_moves",
             "put_away_chat_move",
+            // The Repos view closed (V3, #8135): a window's hold on a plane let go, under
+            // `Viewers`' lock, in memory. It overtakes an async `repos_model` still out, so the
+            // window sends it only once its last ask has settled.
+            "repos_view_closed",
             // A move waiting on a sign-in prepared again (#3477): in memory, the preparing on its
             // own thread.
             "chat_move_signed_in",

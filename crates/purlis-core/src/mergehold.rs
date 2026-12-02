@@ -1042,10 +1042,11 @@ impl MergeForge for ByForge<'_> {
 
     fn merge_at(&self, key: &MergeKey, squash: bool) -> Result<Merged, String> {
         let pr = Self::pr(key);
+        // No commit text of purlis's: the forge writes what its own Merge button would (#8559).
         let how = crate::forge::pr::MergeAs {
             squash,
-            title: format!("Merge request {} of {}", key.number, key.repo.as_str()),
-            message: "Merged in purlis on the person's press.".to_owned(),
+            title: None,
+            message: None,
         };
         let head = key.head.as_str();
         let queued = self
@@ -1085,10 +1086,11 @@ impl MergeForge for ByForge<'_> {
                 self.path
             ));
         }
+        // No commit text of purlis's: the forge writes what its own Merge button would (#8559).
         let how = crate::forge::pr::MergeAs {
             squash,
-            title: format!("Merge request {} of {}", key.number, key.repo.as_str()),
-            message: "Merged in purlis on the person's press.".to_owned(),
+            title: None,
+            message: None,
         };
         self.backend
             .enqueue_at(&self.caller, &self.path, &pr, key.head.as_str(), &how)

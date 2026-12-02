@@ -25,7 +25,10 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use serde::Serialize;
 
+use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
+
+pub mod changed;
 
 /// **The model the Repos view draws** (design §7.1).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -489,6 +492,46 @@ pub enum Size {
     },
 }
 
+impl Size {
+    /// **A folder's size from its kept figures** (R-579, design §5.3): `NotMeasured` where it
+    /// has none; where a measure ran and a figure did not come, `Failed`, or, kept from before a
+    /// relaunch (`stale`), `NotMeasured`; else `Known`, `stale` until it is measured again. The
+    /// build outputs are those purlis may clear ([`crate::measure::Kind::clears`]).
+    pub fn of(kept: Option<&crate::measure::sizes::FolderSizes>, stale: bool) -> Size {
+        let Some(kept) = kept else {
+            return Size::NotMeasured;
+        };
+        let (Some(total), Some(build_outputs)) = (kept.total, kept.build_outputs) else {
+            return if stale {
+                Size::NotMeasured
+            } else {
+                Size::Failed
+            };
+        };
+        // No made-up time (D28.11): a figure whose time does not read is not measured.
+        let Some(measured_at) = i64::try_from(kept.measured_at)
+            .ok()
+            .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        else {
+            return Size::NotMeasured;
+        };
+        // Bytes cross as `f64` (design §7.1): exact to 2^53, some 9 PB.
+        #[expect(clippy::cast_precision_loss, reason = "bytes are f64 in the bindings")]
+        Size::Known {
+            total: total as f64,
+            build_outputs: build_outputs as f64,
+            measured_at,
+            stale,
+        }
+    }
+
+    /// Whether this size is one a figure waits on: not measured yet, or failed. A row with no
+    /// folder has nothing to measure.
+    pub fn unmeasured(&self) -> bool {
+        matches!(self, Size::NotMeasured | Size::Failed)
+    }
+}
+
 /// A disk's notice; its words are built from `disks` (design §5.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -558,6 +601,8 @@ pub struct Facts {
     pub other_disk: bool,
     /// Its failed removals, where any (design §3.9). Their mover is phase 3's B4.
     pub failures: Option<Failures>,
+    /// A pull request of its branch is open (design §2.1): rule 6's cause for commits ahead.
+    pub open_request: bool,
 }
 
 /// **How new a folder is** (design §3.3; D10.1, D14.3, C40).
@@ -617,34 +662,39 @@ pub struct Marked {
     pub by_you: bool,
     /// Where purlis set it aside, and why, before `removed` (rule 1a).
     pub set_aside: Option<SetAsideNote>,
+    /// The set-aside entry's path is no longer there (J-7).
+    pub path_gone: bool,
 }
 
 /// **The one state a folder is in** (design §2.2, R-030): the first rule that matches wins, in
 /// the order 0, 1a, 1, 1b, 2, 3, 4, 5, 6.
 ///
-/// Phase 2's F1.1 answers rules 0, 1a and 2 in full, and every other folder Unfinished: rules
-/// 1, 1b, 3, 4 and 5 are F1.2's and E1's (map #7990). Until F1.2 turns them on, a marked or
-/// gone folder is never Finished.
+/// Rule 5, Dormant, is phase 4's E1 (R-040): until it is inserted in its place, a folder that
+/// would be Dormant reads Unfinished, as rule 6 gives it.
 pub fn state(facts: &Facts) -> FolderState {
     // Rule 0: its first reading has not ended (C94).
     let Some(reading) = &facts.reading else {
         return FolderState::NotRead;
     };
-    // Rule 1a: an open mark that set it aside, before rule 1 (D17.8, C70).
-    if let Some(Marked {
-        set_aside: Some(note),
-        ..
-    }) = &facts.mark
-    {
-        return FolderState::Finished(Removal::SetAside {
-            why: note.why.clone(),
-            path: note.path.clone(),
-        });
+    if let Some(mark) = &facts.mark {
+        // Rule 1a: an open mark that set it aside, before rule 1 (D17.8, C70). A path gone
+        // since is only reported, by `reasons`: recovery settles it (R-629).
+        if let Some(note) = &mark.set_aside {
+            return FolderState::Finished(Removal::SetAside {
+                why: note.why.clone(),
+                path: note.path.clone(),
+            });
+        }
+        // Rule 1: an open removal (D7.14, C74). When the mark ends `released`, the facts read
+        // as they did before it.
+        return FolderState::Removing {
+            by_you: mark.by_you,
+        };
     }
-    // Rules 1 and 1b sit above rule 2, so an open removal or a gone registration is never
-    // Finished: the sweep never takes a gone registration (C3).
-    if facts.mark.is_some() || facts.gone {
-        return FolderState::Unfinished;
+    // Rule 1b: only git's record is left, so it is never Finished: no sweep takes a gone
+    // registration (D1.15, C3).
+    if facts.gone {
+        return FolderState::Gone;
     }
     // Rule 2: its commits reached its base and nothing keeps it (`kept` empty: not its files,
     // its own git state, a task, a link, an unread link or git's lock). Its needs-you facts
@@ -654,8 +704,101 @@ pub fn state(facts: &Facts) -> FolderState {
     {
         return FolderState::Finished(removal(facts, sweep));
     }
-    // Rule 6: everything else.
+    // Rule 3: anything that needs the person. A failed removal is never one: it is rule 2's
+    // `Failed` (D7.24).
+    if !facts.needs_you.is_empty() {
+        return FolderState::NeedsYou(facts.needs_you.clone());
+    }
+    // Rule 4: its task runs, or it is held and not finished by rule 2 (D2.6). A hold the
+    // sweep named a chat for, on a folder something else keeps, is held too.
+    let held = matches!(reading.finished, Some(Removal::Held { .. }));
+    if held
+        || reading
+            .kept
+            .iter()
+            .any(|kept| matches!(kept, Kept::Task(_) | Kept::Held(_)))
+    {
+        return FolderState::Working;
+    }
+    // Rule 6: everything else, its cause in `reasons` (C73).
     FolderState::Unfinished
+}
+
+/// **Why a folder is in its state, by kind** (C73, R-042): what keeps it, each cause once, in
+/// the order the sweep gave them, so M1's `WorkingKind` places each cause in its Working
+/// sub-group and F2.1 gives each its words (R-297). A gone registration says so; a set-aside
+/// entry says so, and that its path is gone where it is (J-7). Nothing is read or written: a
+/// set-aside entry whose path is gone is only reported here, and recovery settles it (R-629).
+///
+/// A finished folder's sub-status is its own reason, so a finished or removing folder, or one
+/// not read yet, has none here.
+pub fn reasons(facts: &Facts) -> Vec<ReasonKind> {
+    let mut kinds = Vec::new();
+    let mut add = |kind: ReasonKind| {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    };
+    match state(facts) {
+        FolderState::Finished(Removal::SetAside { .. }) => {
+            add(ReasonKind::SetAside);
+            if facts.mark.as_ref().is_some_and(|mark| mark.path_gone) {
+                add(ReasonKind::Gone);
+            }
+        }
+        FolderState::Gone => add(ReasonKind::Gone),
+        FolderState::NeedsYou(_) | FolderState::Working | FolderState::Unfinished => {
+            // A hold the sweep named on a finished folder something else keeps (rule 4).
+            if facts
+                .reading
+                .as_ref()
+                .is_some_and(|reading| matches!(reading.finished, Some(Removal::Held { .. })))
+            {
+                add(ReasonKind::Held);
+            }
+            for kept in facts.reading.iter().flat_map(|reading| &reading.kept) {
+                kept_kinds(kept, facts.open_request, &mut add);
+            }
+        }
+        FolderState::NotRead
+        | FolderState::Finished(_)
+        | FolderState::Removing { .. }
+        | FolderState::Dormant { .. } => {}
+    }
+    kinds
+}
+
+/// The kinds of one kept reason. Commits ahead with an open request are that request's: the
+/// person is waiting on it, not on the commits (UI.3).
+fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind)) {
+    match kept {
+        Kept::Task(_) => add(ReasonKind::TaskRunning),
+        Kept::Held(_) => add(ReasonKind::Held),
+        Kept::Linked(_) => add(ReasonKind::LinkedInto),
+        Kept::Locked(_) => add(ReasonKind::Locked),
+        Kept::Not(not) => not_kinds(not, open_request, add),
+    }
+}
+
+fn not_kinds(not: &NotFinished, open_request: bool, add: &mut impl FnMut(ReasonKind)) {
+    match not {
+        NotFinished::Ahead | NotFinished::AheadUnasked(_) if open_request => {
+            add(ReasonKind::OpenRequest);
+        }
+        NotFinished::Ahead => add(ReasonKind::Ahead),
+        NotFinished::AheadUnasked(_) => add(ReasonKind::AheadUnasked),
+        NotFinished::Unread(_) => add(ReasonKind::Unread),
+        NotFinished::Uncommitted(_) => add(ReasonKind::Uncommitted),
+        NotFinished::ClosedNotOnOrigin(_) => add(ReasonKind::ClosedNotOnOrigin),
+        NotFinished::Ignored(_) => add(ReasonKind::Ignored),
+        NotFinished::LinkedInto(_) => add(ReasonKind::LinkedInto),
+        NotFinished::OwnState(_) => add(ReasonKind::OwnState),
+        NotFinished::Several(each) => {
+            for one in each {
+                not_kinds(one, open_request, add);
+            }
+        }
+    }
 }
 
 /// **How a finished folder stands** (design §2.2's sub-status), from its facts and the sweep's
@@ -759,18 +902,50 @@ impl FirstReadings {
 }
 
 /// **What `rows` add up to** (C94): each read row counted once, in its state's count; a row
-/// not read yet adds nothing.
+/// not read yet is in no count, and leaves every size total unknown (D28.20).
 ///
-/// Phase 1 counts the rows and the unmeasured ones; the sizes and what can go are phase 2's
-/// M1 (map #7990). A finished row that would go now (`Due` or `Proposed`) counts in
-/// `finished_can_go`, a held one in `finished_held`, and a set-aside one in `set_aside`; each
-/// is in `finished` too. A removing row is in no count.
-pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Totals) {
+/// A finished row that would go now (`Due` or `Proposed`) counts in `finished_can_go`, a held
+/// one in `finished_held`, and a set-aside one in `set_aside`; each is in `finished` too. A
+/// removing row is in no count.
+///
+/// **The sizes** (D2, design §7.1, C36). `unmeasured` counts the read rows whose size is
+/// [`Size::unmeasured`]: a row with no folder has nothing to measure. `can_go` is
+/// `can_go_finished + can_go_build_outputs`:
+/// - `can_go_finished`, the measured size of every Finished folder whose
+///   [`Removal::goes_now`] is true, so a held or restored folder not worked in since is out;
+/// - `can_go_build_outputs`, the build outputs ([`Kind::Harness`] never among them) of every
+///   other read folder that is there, is not being removed or set aside, and that no chat is
+///   mid-turn in, as `mid_turn` says.
+///
+/// A removing row's bytes are out of every total, and its size is not waited on; a set-aside
+/// row's bytes are `set_aside_bytes`, never `bytes` (R-033).
+///
+/// `bytes` is never a partial figure (D28.20): a gone registration has no folder and adds nothing.
+/// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
+/// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
+/// sweep), and so is `bytes`, whatever that row's kept size (D28.20): it may turn out to be
+/// removing or set aside.
+/// `dormant` and its figures are phase 4's E1 and E2.
+///
+/// [`Kind::Harness`]: crate::measure::Kind::Harness
+pub fn tally<'a>(
+    rows: impl IntoIterator<Item = &'a FolderRow>,
+    mid_turn: &dyn Fn(&FolderRow) -> bool,
+) -> (Counts, Totals) {
     let mut counts = Counts::default();
     let mut totals = Totals::default();
+    let mut bytes = Some(0.0);
+    let mut finished = Some(0.0);
+    let mut outputs = Some(0.0);
+    let mut not_read = false;
     for row in rows {
         let count = match &row.state {
-            FolderState::NotRead => continue,
+            // Not read yet (C94): in no count. It may turn out to be removing or set aside, so
+            // no size total is known until it is read (D28.20), whatever its kept size.
+            FolderState::NotRead => {
+                not_read = true;
+                continue;
+            }
             FolderState::NeedsYou(_) => Some(&mut counts.needs_you),
             FolderState::Working => Some(&mut counts.working),
             FolderState::Unfinished => Some(&mut counts.unfinished),
@@ -781,8 +956,8 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Tota
                     Removal::Due | Removal::Proposed(_) => counts.finished_can_go += 1,
                     Removal::Held { .. } => counts.finished_held += 1,
                     Removal::SetAside { .. } => counts.set_aside += 1,
-                    // Left out of what can go now: not worked in, young, on another disk,
-                    // retrying or failed (design §2.2); M1 decides each against `can_go`.
+                    // Left out of Remove N: not worked in, young, on another disk, retrying or
+                    // failed (design §2.2). `can_go_finished` reads `goes_now` alone.
                     Removal::NotWorkedIn { .. }
                     | Removal::Young { .. }
                     | Removal::OtherDisk
@@ -799,11 +974,55 @@ pub fn tally<'a>(rows: impl IntoIterator<Item = &'a FolderRow>) -> (Counts, Tota
             *count += 1;
         }
         totals.folders += 1;
-        if !matches!(row.size, Size::Known { .. }) {
+        // A removing row is drawn, but its bytes are out of the totals and its size is not
+        // waited on (R-033, D15.1).
+        if matches!(row.state, FolderState::Removing { .. }) {
+            continue;
+        }
+        let figures = match &row.size {
+            Size::NoFolder => continue,
+            Size::NotMeasured | Size::Failed => None,
+            Size::Known {
+                total,
+                build_outputs,
+                ..
+            } => Some((*total, *build_outputs)),
+        };
+        if figures.is_none() {
             totals.unmeasured += 1;
         }
+        match &row.state {
+            // A set-aside entry's bytes are its own figure (R-033): not the folders' bytes, and
+            // nothing in it is a build output that can go.
+            FolderState::Finished(Removal::SetAside { .. }) => {
+                if let Some((total, _)) = figures {
+                    totals.set_aside_bytes += total;
+                }
+                continue;
+            }
+            FolderState::Finished(removal) if removal.goes_now() => {
+                finished = add(finished, figures.map(|(total, _)| total));
+            }
+            _ if mid_turn(row) => {}
+            _ => outputs = add(outputs, figures.map(|(_, outputs)| outputs)),
+        }
+        bytes = add(bytes, figures.map(|(total, _)| total));
     }
+    if not_read {
+        bytes = None;
+        finished = None;
+        outputs = None;
+    }
+    totals.bytes = bytes;
+    totals.can_go_finished = finished;
+    totals.can_go_build_outputs = outputs;
+    totals.can_go = add(finished, outputs);
     (counts, totals)
+}
+
+/// `sum` and `one`, unknown while either is.
+fn add(sum: Option<f64>, one: Option<f64>) -> Option<f64> {
+    Some(sum? + one?)
 }
 
 #[cfg(test)]

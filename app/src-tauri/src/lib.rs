@@ -204,6 +204,7 @@ mod loginitems;
 mod mcpfailed;
 mod measure;
 mod memories;
+mod mergewatch;
 pub mod nativecrash;
 mod nativewindow;
 mod navguard;
@@ -247,6 +248,7 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+mod reposevents;
 mod reposmodel;
 mod restored;
 mod restoring;
@@ -3402,6 +3404,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
     let _ = window.hide();
+    crate::measure::windows_changed(window.app_handle());
 }
 
 /// Whether the window is on screen. The scenario tests ask; nothing in the UI does.
@@ -3790,6 +3793,9 @@ fn commands() -> Builder<tauri::Wry> {
         // The Repos view's read model (#8131): core's own types, exported from their one
         // definition (D28.1) before `repos_model` answers it (V2.4).
         .typ::<purlis_core::reposmodel::ReposModel>()
+        // What the Repos view's event carries, and its name (V2.5).
+        .typ::<purlis_core::reposmodel::changed::ReposModelChanged>()
+        .constant("REPOS_MODEL_CHANGED", windows::REPOS_MODEL_CHANGED)
         // What `activity-line` carries (#1495).
         .typ::<activity::ActivityHeard>()
         // The event a launch without the session bus is told the bus answers on (`portal.rs`),
@@ -4416,6 +4422,10 @@ pub fn run() {
                         if let Some(watch) = window.try_state::<branchwatch::BranchWatch>() {
                             watch.forget(window.label());
                         }
+                        // Nor is it sent its projects' Repos view any more (V2.5).
+                        if let Some(viewers) = window.try_state::<reposevents::Viewers>() {
+                            viewers.forget(window.label());
+                        }
                         // Nor the theme folders it draws from (#2324).
                         themewatch::forget(window.label());
                         // And its ⌘⇧F searches stop (FM-8).
@@ -4809,7 +4819,10 @@ pub fn run() {
                 branchwatch::BranchWatch::new(
                     {
                         let app = app.handle().clone();
-                        std::sync::Arc::new(move |window: &str, branches| {
+                        std::sync::Arc::new(move |window: &str, branches: Vec<_>| {
+                            // The one watch per repo tells the measure workers too: no second
+                            // recursive watch (D2, R-252, C27).
+                            measure::branches_moved(&branches);
                             let _ = app.emit_to(
                                 window,
                                 branchwatch::CHANGED,
@@ -4853,6 +4866,8 @@ pub fn run() {
             // until a window says, and an empty answer means "not looking", so a notification
             // is sent rather than suppressed.
             app.manage(Showing::default());
+            // Which windows hold a project's Repos view open (V2.5, R-305).
+            app.manage(reposevents::Viewers::default());
             app.manage(tabwindows::Places::default());
             // The clipboard a vault's Copy writes to, and what it wrote, for the clear a minute
             // later and the one at exit.
@@ -4986,6 +5001,17 @@ pub fn run() {
                     }
                 });
             app.manage(batches.clone());
+            // The merge watches (C2): one per forge account, on the one clock every project's
+            // sweeper waits on, hidden until a window says what it shows. What a changed list
+            // makes due is C3.1's; until then each answer is handed on unread.
+            let app_clock: std::sync::Arc<dyn purlis_core::forge::budget::Time> =
+                std::sync::Arc::new(purlis_core::forge::budget::SystemClock::new());
+            let merge_watches = mergewatch::MergeWatches::for_the_app(
+                std::sync::Arc::clone(&app_clock),
+                std::sync::Arc::new(|_, _| {}),
+            );
+            mergewatch::hold_for_the_app(&merge_watches);
+            app.manage(std::sync::Arc::clone(&merge_watches));
             // The registry is managed BEFORE a plane is opened, because opening one starts
             // programs, and a program that dies at once tells the board, which tells the
             // window, which asks this registry what the chat is called.
@@ -5368,8 +5394,22 @@ pub fn run() {
                         );
                     })
                 })
-                // Each project held reads its folders on a sweeper of its own (V2.3).
-                .telling_sweeper(sweeper::every_held_project())
+                // Each project held reads its folders on a sweeper of its own (V2.3), and what
+                // moves in its Repos view follows to the windows holding the view (V2.5); its
+                // listings tell the merge watches, and its fresh sweeps answer from them (C2).
+                .telling_sweeper(sweeper::every_held_project(
+                    app_clock,
+                    {
+                        let window = app.handle().clone();
+                        std::sync::Arc::new(
+                            move |plane: &PlaneId,
+                                  event: &purlis_core::reposmodel::changed::ReposModelChanged| {
+                                windows::emit_repos_model_changed(&window, plane, event);
+                            },
+                        )
+                    },
+                    merge_watches,
+                ))
                 .telling_activity({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |heard: activity::ActivityHeard| {
@@ -5573,6 +5613,10 @@ fn heard_off_the_main_thread(window: &tauri::Window, heard: Heard) {
             |(window, heard): (tauri::Window, Heard)| match heard {
                 Heard::Focused(focused) => {
                     planewatch::window_focused(window.app_handle(), focused);
+                    // A window shown again after none was reads every watched repo now (R-214).
+                    if let Some(watches) = mergewatch::app() {
+                        watches.window_focused();
+                    }
                     tabwindows::looked_at_again(&window);
                 }
                 Heard::Placed => {

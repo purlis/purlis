@@ -17,7 +17,7 @@ use std::time::Duration;
 use purlis_core::forge::backend::Transports;
 use purlis_core::forge::budget::{Clock, HOURLY_ALLOWANCE, VirtualClock};
 use purlis_core::forge::http::{ApiRoot, TokenSource};
-use purlis_core::forge::poll::{self, Focus, Poller};
+use purlis_core::forge::poll::{self, Focus, Poller, WatchKey};
 use purlis_core::forge::route::{HostScope, Resolver, SignIn};
 use purlis_core::forge::transport::Call;
 use purlis_core::forge::{Account, Caller, Forge, ForgeError, Kind};
@@ -166,12 +166,20 @@ fn an_hour(kind: Kind, focus: Focus, watches: Vec<Call>, remaining: u64) -> (See
     let forge = Forge::default_of(kind);
     let caller = Caller::window().as_account(account(kind)).background();
     let meter = resolver.meter(&account(kind));
-    let mut poller = Poller::new(watches);
+    let mut poller = Poller::new(Duration::ZERO);
+    for call in watches {
+        // Keyed by each call's own path: one watch per read.
+        let key = WatchKey {
+            account: account(kind),
+            path: call.path().to_string(),
+        };
+        poller.watch(key, call);
+    }
     let mut now = START;
     while now < START + 3_600 {
         clock.set_wall(now * 1_000);
         let every = poll::interval(focus, poller.len(), &meter.usage(), now);
-        for call in poller.due(now, every) {
+        for (_, call) in poller.due(now, every) {
             let transport = resolver.for_caller(&caller).unwrap();
             let reply = transport.send(&forge, &call).expect("the stand-in answers");
             assert!(reply.ok(), "{reply:?}");

@@ -22,6 +22,7 @@ import {
   tabInto,
   untilFocused,
   untilFocusWithin,
+  untilSettled,
 } from "./stories.testkit";
 import { panelRoot } from "./ui/panel/Panel";
 
@@ -357,7 +358,10 @@ export const HeldAcrossTheGapToTheCard: Story = {
 
       // The gap between the row and its card. On the tree family (#3198) part of it is the
       // tree's own inset, which is the list's, and past it the view's inset, which is not; where
-      // the middle of the gap falls is the theme's spacing.
+      // the middle of the gap falls is the theme's spacing. Read once the card is in its place:
+      // it arrives from a quarter of a rem nearer the row, so read while it moves, the middle of
+      // the gap fell anywhere within two pixels, on the list or off it from run to run (#8557).
+      await untilSettled(card);
       const from = (row as HTMLElement).getBoundingClientRect();
       const to = card.getBoundingClientRect();
       await expect(to.left - from.right).toBeGreaterThan(1);

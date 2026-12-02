@@ -216,6 +216,7 @@ fn a_folder_with_its_own_git_state_is_kept_by_tidy_remove_and_prune() {
                 dry_run: false,
                 keep_branches: false,
                 forge: Forge::none(),
+                records: &purlis_core::sweep::Memory::new().unwrap(),
             },
             &prune::Asker {
                 who: &Who::here(None, None, None),
@@ -280,9 +281,10 @@ fn a_locked_folder_is_never_finished() {
         .filter(|(folder, _)| *folder == locked)
         .map(|(_, why)| why)
         .collect();
-    assert_eq!(kept, [&Kept::Locked]);
+    // Kept with the reason git holds (C45).
+    assert_eq!(kept, [&Kept::Locked(Some("on a stick".to_owned()))]);
     let facts = Facts {
-        reading: Some(reposmodel::Reading::from(Err(Kept::Locked))),
+        reading: Some(reposmodel::Reading::from(Err(Kept::Locked(None)))),
         ..Facts::default()
     };
     assert_eq!(reposmodel::state(&facts), FolderState::Unfinished);

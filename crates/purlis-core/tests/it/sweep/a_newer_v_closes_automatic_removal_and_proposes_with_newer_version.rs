@@ -36,6 +36,35 @@ impl Records for Stores {
     fn newer_version(&self) -> std::io::Result<bool> {
         sweep::newer_version_in(&[&self.removed, &self.removing])
     }
+    fn unreadable_marks(&self, _: &str) -> std::io::Result<Vec<sweep::UnreadableMark>> {
+        Ok(Vec::new())
+    }
+    fn unrecorded(&self) -> Option<sweep::Unrecorded> {
+        None
+    }
+    fn being_removed(&self, _: &sweep::Folder) -> std::io::Result<bool> {
+        Ok(false)
+    }
+    fn steps_of(&self, _: ulid::Ulid) -> std::io::Result<Option<Vec<Step>>> {
+        Ok(None)
+    }
+    fn has_removed(&self, _: &Mark) -> std::io::Result<bool> {
+        Ok(false)
+    }
+    fn settle_marker(&self, _: &Mark) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn branch_for(
+        &self,
+        _: &Mark,
+        _: sweep::BranchFate,
+        _: jiff::Timestamp,
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn restoring(&self, _: &Mark) -> std::io::Result<bool> {
+        Ok(false)
+    }
 }
 
 fn because_of_each(v_removed: u32, v_removing: u32) -> Vec<Removal> {

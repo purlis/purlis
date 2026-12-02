@@ -356,9 +356,13 @@ fn lock_path(plane: &Path, ws: &str) -> PathBuf {
 const A_CLAIM_WAITS_AT_MOST: Duration = Duration::from_secs(5);
 
 /// Workspace `ws`'s claim lock, held. The line naming its holder is emptied before the lock is
-/// let go of (the field is dropped after this guard's own `drop`).
+/// let go of (the field is dropped after this guard's own `drop`). In a test build it holds the
+/// counted window the lock is held over (R-532): opened where it is taken, closed with it.
 #[derive(Debug)]
-pub(crate) struct Claims(crate::filelock::Held);
+pub(crate) struct Claims(
+    crate::filelock::Held,
+    crate::forklock::counting::ClaimsWindow,
+);
 
 impl Drop for Claims {
     fn drop(&mut self) {
@@ -371,6 +375,23 @@ impl Drop for Claims {
 /// Takes workspace `ws`'s claim lock, or says why not. The file is opened through no link.
 pub(crate) fn locked(plane: &Path, ws: &str) -> Result<Claims, String> {
     hold(plane, ws, None, A_CLAIM_WAITS_AT_MOST, Timestamp::now()).map_err(not_held)
+}
+
+/// **Workspace `ws`'s claim lock, taken for `who` at `now`** (design §3.4 steps 2-5): a take
+/// that loses the race once tries once more, as a removal's does (#8024). Under it a removal makes
+/// one small read and one append, and starts no process and asks no host (R-113).
+pub(crate) fn locked_for(
+    plane: &Path,
+    ws: &str,
+    who: &Who,
+    now: Timestamp,
+) -> Result<Claims, String> {
+    hold(plane, ws, Some(who), A_CLAIM_WAITS_AT_MOST, now)
+        .or_else(|why| match why.kind() {
+            std::io::ErrorKind::TimedOut => hold(plane, ws, Some(who), A_CLAIM_WAITS_AT_MOST, now),
+            _ => Err(why),
+        })
+        .map_err(not_held)
 }
 
 /// The sentence a lock that could not be held is refused in.
@@ -419,8 +440,10 @@ fn hold(
         }
     }
     let reader = file.try_clone()?;
+    let asked = std::time::Instant::now();
     match crate::filelock::lock_within(file, wait, "the branch folder claims") {
         Ok(held) => {
+            let window = crate::forklock::counting::claims_window(asked.elapsed());
             let mut line = serde_json::json!({
                 "pid": std::process::id(),
                 "since": now.to_string(),
@@ -434,7 +457,7 @@ fn hold(
                 .set_len(0)
                 .and_then(|()| on.seek(SeekFrom::Start(0)))
                 .and_then(|_| on.write_all(line.to_string().as_bytes()));
-            Ok(Claims(held))
+            Ok(Claims(held, window))
         }
         Err(why) if why.kind() == std::io::ErrorKind::TimedOut => {
             let mut said = Vec::new();
@@ -574,7 +597,17 @@ pub fn take_telling(
             who,
             now,
         )
-        .map(|_| ())
+        .map(|_| {
+            // A claim taken: whoever holds the project reads the folder again (R-301, D28.15).
+            crate::foldermoved::moved(
+                plane,
+                &crate::sweep::Folder {
+                    ws: at.workspace.clone(),
+                    repo: at.repo.clone(),
+                    piece: at.piece.clone(),
+                },
+            );
+        })
         .ok_or_else(|| refused("purlis could not record that this chat works there".to_owned())),
     }
 }
@@ -719,6 +752,120 @@ pub fn removing(
 }
 
 /// [`removing`], each take of the claim lock waiting `wait` at most.
+/// **What a removal's claim on its folder took** ([`take_for_removal`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Took {
+    /// This chat claimed it for the removal.
+    Here,
+    /// This chat held it already.
+    Before,
+    /// Nothing: the person's own removal, or a chat with no id.
+    Nothing,
+}
+
+impl Took {
+    /// Whether the removal's end lets go of this chat's own claim with a `released` line: the
+    /// one the removal took, whether or not the folder went (a claim the chat held before stays
+    /// its own); and, once the folder is gone, any it held, so it does not come back with a
+    /// folder cut again under the name.
+    pub(crate) fn releases(self, went: bool) -> bool {
+        self == Took::Here || (self == Took::Before && went)
+    }
+}
+
+/// Why [`take_for_removal`] took no claim.
+pub(crate) enum NotTaken {
+    /// Another live chat holds the folder, as said.
+    Held(String),
+    /// The claim could not be written, as said.
+    Unrecorded(String),
+}
+
+/// **Judges and claims `at` for a removal `judged` as it is** (#3901, #8024), the caller
+/// holding the workspace's claims lock: a chat that removes a folder no live chat holds takes it
+/// first, as any write does, so no second chat writes there while it goes; one another live chat
+/// holds is refused. The person's own removal takes nothing.
+pub(crate) fn take_for_removal(
+    plane: &Path,
+    at: &Located,
+    who: &Who,
+    judged: Judged<'_>,
+    now: Timestamp,
+) -> Result<Took, NotTaken> {
+    let Judged::ByAChat(live) = judged else {
+        return Ok(Took::Nothing);
+    };
+    match writer(plane, at, who.chat.as_deref(), live, Act::Remove) {
+        Writer::Refused(why) => Err(NotTaken::Held(why)),
+        Writer::Free if who.chat.is_some() => pieces::record(
+            plane,
+            &at.workspace,
+            Event::Claimed,
+            &at.repo,
+            &at.piece,
+            None,
+            who,
+            now,
+        )
+        .map(|_| Took::Here)
+        .ok_or_else(|| {
+            NotTaken::Unrecorded("purlis could not record that this chat works there".to_owned())
+        }),
+        Writer::Yours => Ok(Took::Before),
+        Writer::Free => Ok(Took::Nothing),
+    }
+}
+
+/// **Lets go of what [`take_for_removal`] took**, where [`Took::releases`] says so, with a
+/// `released` line written under the claims lock, and only there. Best-effort: where the lock
+/// cannot be had or the line written, the folder stays held until its chat declares it done or
+/// ends.
+pub(crate) fn let_go(
+    plane: &Path,
+    at: &Located,
+    who: &Who,
+    took: Took,
+    went: bool,
+    now: Timestamp,
+) {
+    let_go_within(plane, at, who, took, went, now, A_CLAIM_WAITS_AT_MOST);
+}
+
+/// [`let_go`], waiting at most `wait` for the claims lock.
+fn let_go_within(
+    plane: &Path,
+    at: &Located,
+    who: &Who,
+    took: Took,
+    went: bool,
+    now: Timestamp,
+    wait: Duration,
+) {
+    if !took.releases(went) {
+        return;
+    }
+    // Under the claims lock or not at all: a line written beside another's check-and-claim
+    // could land between its read and its append.
+    let Ok(_one_at_a_time) = hold(plane, &at.workspace, Some(who), wait, now) else {
+        tracing::warn!(
+            "purlis: a claim on {} · {} was not let go of: the claims lock could not be had",
+            at.repo,
+            at.piece
+        );
+        return;
+    };
+    let _ = pieces::record(
+        plane,
+        &at.workspace,
+        Event::Released,
+        &at.repo,
+        &at.piece,
+        None,
+        who,
+        now,
+    );
+}
+
 fn removing_within(
     plane: &Path,
     at: &Located,
@@ -747,40 +894,15 @@ fn removing_within(
     // Under the lock only the judging and the claim (#8024): the removal itself, with its git
     // and its forge's answer, runs outside it. A chat that removes a folder no live chat holds
     // takes it first, as any write does, so no second chat writes there while it goes.
-    let mut claimed_here = false;
-    let mut held_before = false;
-    {
+    let took = {
         let _one_at_a_time = take_the_lock().map_err(refused)?;
-        if let Judged::ByAChat(live) = judged {
-            match writer(plane, at, who.chat.as_deref(), live, Act::Remove) {
-                Writer::Refused(why) => return Err(why),
-                Writer::Free if who.chat.is_some() => {
-                    pieces::record(
-                        plane,
-                        &at.workspace,
-                        Event::Claimed,
-                        &at.repo,
-                        &at.piece,
-                        None,
-                        who,
-                        now,
-                    )
-                    .ok_or_else(|| {
-                        refused("purlis could not record that this chat works there".to_owned())
-                    })?;
-                    claimed_here = true;
-                }
-                Writer::Yours => held_before = true,
-                Writer::Free => {}
-            }
-        }
-    }
+        take_for_removal(plane, at, who, judged, now).map_err(|not| match not {
+            NotTaken::Held(why) => why,
+            NotTaken::Unrecorded(why) => refused(why),
+        })?
+    };
     let code = remove();
-    // A `released` line lets go of this chat's own claim: the one this call took, where the
-    // removal did not happen (a claim the chat held before the call stays its own); and, once
-    // the folder is gone, any it held, so it does not come back with a folder cut again under
-    // the name.
-    let release = claimed_here || (held_before && code == 0);
+    let release = took.releases(code == 0);
     if code != 0 && !release {
         return Ok(code);
     }

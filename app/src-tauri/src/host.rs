@@ -609,6 +609,21 @@ pub trait SessionHost: Send + Sync {
         Err(MOVES_NO_CHAT.to_owned())
     }
 
+    /// **Whether who is open in this project is the session host's to say** (H1.1, R-630): where
+    /// its chats run in a host, the sweeper asks it ([`SessionHost::ask_who_is_open`]) rather
+    /// than the window, which knows only once its chats are back. None here, by default.
+    fn answers_who_is_open(&self) -> bool {
+        false
+    }
+
+    /// **Asks the session host who is open in this project** (H1.1): `said` is told once, from
+    /// any thread, with the chats it runs there or why it could not say. Never waits: the call
+    /// runs on the link's own runtime, and the asker bounds the wait. Called under no lock of the
+    /// project's. One that runs no chats in a host has no link to ask over.
+    fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
+        said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
+    }
+
     /// Sends what a pane typed to the program: bytes, written to its pty as they are. Text is
     /// its UTF-8; a mouse report in the default encoding is bytes that are not text at all
     /// (charter#493).
@@ -1031,6 +1046,15 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **The policy chat `number`, left running, started under, as its host kept it** (1.105,
+    /// #7729, R11): `PURLIS_POLICY` as its launch spelled it. What its re-attached forge route is
+    /// held to and its Notice says. `None` where its host keeps none (a host before 1.105, or a
+    /// start it composed): no recorded start. Read before it is reattached.
+    fn start_policy_left(&self, number: u32) -> Option<String> {
+        let _ = number;
+        None
+    }
+
     /// Every chat this plane left running in the host that nothing reattached is closed
     /// (#2006): what a put back that settled leaves no tab for, so nothing runs unseen.
     fn close_what_was_not_reattached(&self) {}
@@ -1298,6 +1322,8 @@ pub(crate) mod pretend {
         pools_held_left: Mutex<Vec<(u32, Vec<std::path::PathBuf>)>>,
         /// How each chat left running is sandboxed, as its host recorded it (#2636).
         ran_in: Mutex<Vec<(u32, Option<purlis_session_protocol::session::RunSandbox>)>>,
+        /// The policy each chat left running started under, as its host kept it (#7729).
+        start_policies_left: Mutex<Vec<(u32, String)>>,
         /// The run each chat left running is in, where a test said ([`Pretend::left_in_run`]).
         runs_left: Mutex<Vec<(u32, String)>>,
         /// What each session shows, where a test said ([`Pretend::shows`]): what a view of it
@@ -1553,6 +1579,11 @@ pub(crate) mod pretend {
         /// kept it.
         pub fn left_holding(&self, number: u32, held: Vec<std::path::PathBuf>) {
             lock(&self.seen.pools_held_left).push((number, held));
+        }
+
+        /// Chat `number`, left running, started under `policy`, as its host kept it (#7729).
+        pub fn left_started_under(&self, number: u32, policy: &str) {
+            lock(&self.seen.start_policies_left).push((number, policy.to_owned()));
         }
 
         /// [`Self::leaves_running`], its run sandboxed as `ran` says, as the host recorded it:
@@ -2267,6 +2298,12 @@ pub(crate) mod pretend {
                 .iter()
                 .find(|(one, _)| *one == number)
                 .map(|(_, held)| held.clone())
+        }
+        fn start_policy_left(&self, number: u32) -> Option<String> {
+            lock(&self.seen.start_policies_left)
+                .iter()
+                .find(|(one, _)| *one == number)
+                .map(|(_, policy)| policy.clone())
         }
         fn ran_in(&self, number: u32) -> Option<purlis_session_protocol::session::RunSandbox> {
             lock(&self.seen.ran_in)

@@ -113,6 +113,40 @@ pub fn emit_for_plane<R: Runtime, S: Serialize + Clone>(
     }
 }
 
+/// **The Repos view's event** (V2.5, design §7.2): what moved in a project's model, sent by
+/// [`emit_repos_model_changed`] alone. Named here and nowhere else in the app, and never in the
+/// session host: folders are local only, so it never crosses the link (R-282, D9.4).
+pub const REPOS_MODEL_CHANGED: &str = "repos-model-changed";
+
+/// **Sends the Repos view's event to the windows holding `plane`'s Repos view open** (R-305),
+/// the one place it is sent: of `plane`'s window set ([`Showing::window_set`]), only those
+/// [`crate::reposevents::Viewers`] says asked `repos_model`. Unlike [`emit_for_plane`], a plane
+/// no window has said it holds is sent nothing: rows and the head are for a window drawing the
+/// view, and one that is not would only drop them. Answers how many windows it sent to.
+pub fn emit_repos_model_changed<R: Runtime>(
+    app: &AppHandle<R>,
+    plane: &PlaneId,
+    event: &purlis_core::reposmodel::changed::ReposModelChanged,
+) -> usize {
+    let Some(viewers) = app.try_state::<crate::reposevents::Viewers>() else {
+        return 0;
+    };
+    let set = app
+        .try_state::<Showing>()
+        .map(|showing| showing.window_set(plane))
+        .unwrap_or_default();
+    let mut sent = 0;
+    for label in set.iter().filter(|label| viewers.is_holding(label, plane)) {
+        if app
+            .emit_to(label.as_str(), REPOS_MODEL_CHANGED, event)
+            .is_ok()
+        {
+            sent += 1;
+        }
+    }
+    sent
+}
+
 /// Every charter window there is, by label, the main window first — less `going`, a window
 /// that is being destroyed and may still be listed while it is.
 fn labels<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) -> Vec<String> {
@@ -128,6 +162,8 @@ fn labels<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) -> Vec<String> {
 /// Tells every window which windows there are now.
 pub(crate) fn tell_windows_changed<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) {
     let _ = app.emit(WINDOWS_CHANGED, labels(app, going));
+    // And the measure workers, which pause while every window is hidden (D2, R-254).
+    crate::measure::windows_changed_but(app, going);
 }
 
 /// Writes the arrangement down, as a window's own report of its tabs does.
@@ -148,6 +184,7 @@ pub fn raise<R: Runtime>(app: &AppHandle<R>, label: &str) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+    crate::measure::windows_changed(app);
 }
 
 /// Makes a split window, from the main window's own entry in `tauri.conf.json` so it has the
@@ -353,6 +390,7 @@ pub fn close_requested<R: Runtime>(window: &tauri::Window<R>, api: &tauri::Close
     if window.label() == MAIN || !is_charter_window(window.label()) {
         api.prevent_close();
         let _ = window.hide();
+        crate::measure::windows_changed(window.app_handle());
         return;
     }
     let app = window.app_handle();
