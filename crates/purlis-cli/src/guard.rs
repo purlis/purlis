@@ -175,9 +175,14 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
     // app started, the session host decides a merge, and an ask hands its request to the app,
     // which asks the person. After the refusals, and ahead of A4, which leaves a merge the hold
     // stands for to it, attended or not (R-145).
+    // A refusal an unaccepted policy causes names it, as every other one does (ADR 0130 §7).
     match judged_merge(&command, &cwd) {
         Some(MergeJudged::Refused(verdict)) => {
-            return crate::hooks::Answered::of(Answer::Deny(verdict));
+            return crate::hooks::Answered::of(Answer::Deny(verdict.caused_by(
+                &policy,
+                Family::GuardsMerge,
+                on,
+            )));
         }
         Some(MergeJudged::Logged(verdict)) => {
             log_verdict(&root, chat.as_deref(), Family::GuardsMerge, &verdict)

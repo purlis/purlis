@@ -168,15 +168,12 @@ pub(crate) async fn forget_lost_owner_records(
 ) -> Result<AnswersShown, String> {
     planes.held(&plane)?;
     let root = plane.root().to_path_buf();
+    let press = answers::Press::of_the_persons_press();
     crate::answer(
         "forget_lost_owner_records",
         "forgetting the lost owner records",
         move || {
-            purlis_core::policy::owner::forget_lost_records(
-                &answers::Press::of_the_persons_press(),
-                &root,
-            )
-            .map_err(|why| {
+            purlis_core::policy::owner::forget_lost_records(&press, &root).map_err(|why| {
                 format!("purlis could not forget the lost owner records, so nothing changed: {why}")
             })?;
             Ok(read(&root))

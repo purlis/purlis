@@ -972,14 +972,16 @@ pub(crate) fn manifest_at_head_for_tests(root: &Path) -> Result<Option<String>, 
 /// cannot read, git is asked.
 pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed> {
     use crate::worktree::git::run_as_written;
-    if let Some(answers) = in_process(root, files) {
+    if let Some(answers) = in_process(root, files, None) {
         return answers;
     }
     let every = |answer: Committed| vec![answer; files.len()];
+    // Where git does not find and read the `.git` purlis found (a `HEAD` that names nothing,
+    // another user's repository, a link purlis will not follow), it does not read as the plane's.
     let Ok(held) = held_repository(root) else {
         return every(Committed::Unread {
             file: None,
-            why: "git could not say where the plane is in its repository".to_owned(),
+            why: "git does not read the plane's .git as its repository".to_owned(),
         });
     };
     let git_dir = held
@@ -1036,7 +1038,14 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
 
 /// [`committed_files`] at the commit `head` the caller already resolved, so a caller that reads
 /// more from the same commit never meets a `HEAD` that moved in between.
+///
+/// Read in this process where `head` is the commit `HEAD` names and gitoxide opens the
+/// repository as git would ([`in_process`]), as [`committed_files`] is: a host's decision reads
+/// it at every ask, and each git it starts is a wait.
 pub fn committed_files_at(root: &Path, head: &str, files: &[&[&'static str]]) -> Vec<Committed> {
+    if let Some(answers) = in_process(root, files, Some(head)) {
+        return answers;
+    }
     match at_commit(root, head, files) {
         Ok(answers) => answers,
         Err(why) => vec![Committed::Unread { file: None, why }; files.len()],
@@ -1296,7 +1305,13 @@ fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<C
 /// plane's folder ([`crate::worktree::git::head::Head::path_of`]), and then [`verified`] as
 /// git's answer is. `None`, so git is asked, where it does not open, does not name the folder or
 /// an object does not read.
-fn in_process(root: &Path, files: &[&[&'static str]]) -> Option<Vec<Committed>> {
+///
+/// Where `only` names a commit, only that commit is read: `None` where `HEAD` names another.
+fn in_process(
+    root: &Path,
+    files: &[&[&'static str]],
+    only: Option<&str>,
+) -> Option<Vec<Committed>> {
     fn put(repo: &gix::Repository, id: gix::ObjectId, answer: &mut Vec<u8>) -> Option<()> {
         let object = repo.find_object(id).ok()?;
         let kind = std::str::from_utf8(object.kind.as_bytes()).ok()?;
@@ -1318,6 +1333,9 @@ fn in_process(root: &Path, files: &[&[&'static str]]) -> Option<Vec<Committed>> 
     let repo = head.repo();
     let commit = head.commit();
     let named = commit.to_hex().to_string();
+    if only.is_some_and(|only| only != named) {
+        return None;
+    }
     let mut answer = Vec::new();
     put(repo, commit, &mut answer)?;
     let mut tree = repo.find_commit(commit).ok()?.tree().ok()?;

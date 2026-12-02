@@ -477,6 +477,7 @@ fn the_broker_takes_no_ask_that_names_a_ref() {
         fields,
         [
             "act",
+            "amend",
             "base",
             "branch",
             "delete_branch",
@@ -491,6 +492,7 @@ fn the_broker_takes_no_ask_that_names_a_ref() {
             "repo",
             "repos",
             "sign",
+            "skip_hooks",
             "step",
             "vision",
         ]

@@ -289,6 +289,11 @@ pub(super) fn head_sha(root: &Path) -> Option<String> {
 }
 
 fn head_commit(root: &Path) -> Tip {
+    // In this process where gitoxide opens the repository as git would read it, owned by this
+    // user (#8068), as the committed files are read: a host's decision reads it twice at every ask.
+    if let Some(head) = crate::worktree::git::head::open(root) {
+        return Tip::Commit(head.commit().to_hex().to_string());
+    }
     // Held to the repository purlis found, as [`crate::enforcement::committed_files`] reads it.
     let Ok(held) = crate::enforcement::held_repository(root) else {
         return Tip::Unread;

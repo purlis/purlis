@@ -1737,7 +1737,7 @@ fn a_repository_git_finds_another_users_is_unread_not_read() {
     std::fs::write(
         &stand_in,
         format!(
-            "#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec '{}' \"$@\"\n",
+            "#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null exec '{}' \"$@\"\n",
             crate::worktree::git::real_binary().display()
         ),
     )

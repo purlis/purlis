@@ -70,6 +70,7 @@ const HOMONYMS: &[(&str, &str)] = &[
     ("Reason", "src/secrets/ask.rs"),
     ("Reason", "src/state/run.rs"),
     ("Reason", "src/forge/backend.rs"),
+    ("Reason", "src/policy/press.rs"),
     ("Act", "src/fence.rs"),
     ("Act", "src/dispatchgrant.rs"),
     ("Act", "src/piececlaim.rs"),
@@ -85,6 +86,7 @@ const HOMONYMS: &[(&str, &str)] = &[
     ("Commit", "src/artifact/discuss.rs"),
     ("Commit", "src/artifact/history.rs"),
     ("Commit", "src/skills/source.rs"),
+    ("Commit", "src/policy/press.rs"),
     ("Disk", "src/planeroot.rs"),
     ("Disk", "src/sandbox/grant/tests.rs"),
 ];

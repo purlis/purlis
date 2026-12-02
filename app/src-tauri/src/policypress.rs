@@ -582,7 +582,16 @@ pub(crate) fn pressed(
     shown: &str,
     others: impl FnOnce() -> Others,
 ) -> Result<PolicyState, String> {
-    let pressed = both_kept(root, shown, false, |settings| kept.accept(root, settings));
+    // Every answer is followed by the list, evaluated again (ADR 0130 §2): one refused before
+    // the list's own press, because the project changed since it was shown, too.
+    let mut listed = false;
+    let pressed = both_kept(root, shown, false, |settings| {
+        listed = true;
+        kept.accept(root, settings)
+    });
+    if !listed {
+        kept.evaluate(root);
+    }
     evaluate_each(others());
     pressed?;
     Ok(state_of(root))
@@ -711,9 +720,14 @@ fn new_key_pressed(
     shown: &str,
     others: impl FnOnce() -> Others,
 ) -> Result<PolicyState, String> {
+    let mut listed = false;
     let pressed = both_kept(root, shown, true, |settings| {
+        listed = true;
         kept.accept_with_new_key(root, settings)
     });
+    if !listed {
+        kept.evaluate(root);
+    }
     evaluate_each(others());
     pressed?;
     Ok(state_of(root))
