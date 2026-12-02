@@ -469,8 +469,10 @@ pub fn holding(
     }
     if let Some(base) = merged {
         // Into its own base, as the clone records it; any other, or one either side cannot
-        // name, keeps the branch (R-065).
-        let own = worktree::recorded_base(&clone, branch);
+        // name, keeps the branch (R-065). A base recorded as a remote-tracking branch
+        // (`origin/x`, #8365) is the forge's branch `x`.
+        let own =
+            worktree::recorded_base(&clone, branch).map(|own| worktree::base_branch(&clone, &own));
         return Ok(match (base, own) {
             (Some(into), Some(own)) if into == own => Found::Merged(number),
             _ => Found::MergedElsewhere(number),
