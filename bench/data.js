@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796194278675,
+  "lastUpdate": 1796195212276,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65520,6 +65520,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1634835,
             "unit": "ms",
             "extra": "median of 5 runs: 100.725, 101.119, 101.163, 101.315, 102.443 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ae169d1d4842ea7202edb66fbd098c800620031b",
+          "message": "V3: the unmounted ReposView lists mark and name from repos_model, with its reading and empty lines (#8135) (#8608)\n\n* V3: the unmounted ReposView's tests, red first (#8135)\n\nThe typed 168-folder fixture, the window tests for R-304's window side\nand the reading lines, the W1/W2 cost row, and ReposView.stories.tsx's\nOneRepo, Reading, Empty, NoFolders and the two 200%-text stories, over\na stub view that draws nothing.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: the list family's busy list and a row's mark heard, tests first (#8135)\n\nA list whose rows are still read is aria-busy, and a list row's RowLead\ngiven words is heard as the row's description. The window test reads a\nFinished row by its name and description; the OneRepo play does too.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: the unmounted ReposView lists mark and name from repos_model (#8135)\n\nReposView asks repos_model once it listens for repos-model-changed, and\nfollows the events in generation order (reposViewFollow.ts): held while\nthe ask is out, dropped at or below the answer, asked again once on a\ngap (R-304's window side, design §7.2, D28.18). One flat list of each\nfolder's mark and name: Finished is CircleCheck named \"Finished\",\nUnfinished is Pause named \"Not finished\" (D21.2), NotRead rows last\nunder \"N not read yet\" with no mark (R-347, C94). While Reading, the\nlist reads \"Reading 40 of 133 branches…\" and is aria-busy, before the\nfirst listing too (D28.12); read, its empty lines are design UI.8's\n(R-341, R-436), and Add a repo… opens the workspace's Repos settings.\n\nThe list family writes aria-busy, which React Aria's grid drops, and a\nlist row's RowLead said is the row's description.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: a failed repos_model ask is asked again by the next event, test first (#8135)\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: the self-review's fixes (#8135)\n\nA failed repos_model ask no longer leaves the view holding every event:\nthe next event asks again (reposViewFollow's out flag). An event that\nupserts one new row twice places it once. A folder's own name is split\non either separator. A workspace the model does not name has no repos.\nA tree row's RowLead said is heard too, as the docs now say.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: the view's close, tests first (#8135)\n\nViewers forgets one window's hold on one plane when it closes the view,\nand the unmounted ReposView sends repos_view_closed once.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: the Repos view tells the app it is closed (#8135)\n\nrepos_view_closed (class Window, in memory, synchronous so it lands\nafter the ask it follows) lets Viewers forget the window's hold on the\nplane, the close V2.5's Viewers left to V3; M5's view-open level follows\nViewers, so there is no separate command for it. ReposView sends it as\nit unmounts. Served on a link, as repos_model is; bindings regenerated.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: ReposView's story baselines, from #8608's own stories run (#8135)\n\n144 pictures (6 stories, 12 cells, Chromium and WebKit) drawn by run\n46796489258 and pulled with tools/story-baselines-pull.mjs 8608,\nreviewed: marks before names, the not-read line over unmarked rows,\nthe reading line, both empty states, and the 200%-text cut.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: #8608's review, tests first (#8135)\n\nA failed first ask is asked again on a timer that waits twice as long\neach time and stops with the view; the close waits for the ask it\nfollows; a mark is the lead's own icon; NoFolders is one sentence; and\nbefore anything is counted the line reads \"Reading branches…\".\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: #8608's review (#8135)\n\n- A failed ask is asked again on a timer, 1 s doubling up to 30 s,\n  cleared as the view goes, as well as at the next event: the first\n  ask can fail before the window holds the view, and then no event\n  comes (reposViewFollow.retried).\n- The close is sent once the last ask has settled: repos_model answers\n  off the window's thread and the close on it, so the close could\n  overtake it. Both comments that said otherwise are corrected.\n- A mark is the lead's own icon (role img, named by its state), so\n  list.css sizes it to the text, at 200% too.\n- NoFolders is one sentence; before anything is counted the reading\n  line says \"Reading branches…\", the list still busy.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n* V3: ReposView's baselines again, after #8608's review (#8135)\n\n120 pictures redrawn by run 46805955804 (Empty's 24 already matched),\npulled with tools/story-baselines-pull.mjs 8608 and reviewed: each mark\nnow the lead's own icon at the text's size, at 200% too, and NoFolders\none sentence.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T542KS1RBVRFDS34C3G2EA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T06:20:56Z",
+          "tree_id": "9b95f64bc46423fc1ca00ecab95a78997dd0ecbe",
+          "url": "https://github.com/purlis/purlis/commit/ae169d1d4842ea7202edb66fbd098c800620031b"
+        },
+        "date": 1796195203987,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3718625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.363, 0.370, 0.372, 0.374, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.331606999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.278, 16.320, 16.332, 16.561, 16.786 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.567213,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.200, 101.277, 101.567, 101.827, 102.373 ms"
           }
         ]
       }
