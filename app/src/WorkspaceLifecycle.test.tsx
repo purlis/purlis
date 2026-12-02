@@ -1126,6 +1126,33 @@ describe("renaming a workspace (charter#367)", () => {
     );
   });
 
+  it("keeps a narrowed workspace's narrowing under its new name when it is not the one in front", async () => {
+    const kept = { workspace: "beta", repo: "web", piece: null };
+    const { calls } = core({ kept: [kept] });
+    render(<App />);
+    await settled();
+    await waitFor(() =>
+      expect(calls("window_focus").at(-1)?.args).toMatchObject({ focus: null, focuses: [kept] }),
+    );
+
+    await menuOn("beta");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename workspace beta" });
+    const box = within(dialog).getByLabelText("New name");
+    await userEvent.clear(box);
+    await userEvent.type(box, "gamma");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename workspace" }));
+
+    // alpha, in front, stays on its whole; gamma's value is what beta's was.
+    await waitFor(() =>
+      expect(calls("window_focus").at(-1)?.args).toEqual({
+        plane: PLANE,
+        focus: null,
+        focuses: [{ ...kept, workspace: "gamma" }],
+      }),
+    );
+  });
+
   it("does not offer to rename a workspace to the name it already has", async () => {
     core();
     render(<App />);

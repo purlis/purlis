@@ -207,11 +207,16 @@ export const TwoWorkspaces: Story = {
   play: async ({ canvasElement }) => {
     await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
     await press(canvasElement, "Go to docs");
+    // docs is in front on its whole: no narrowing feeds the watch, and smart-ide's is kept.
+    await waitFor(() => expect(core?.said.at(-1)).toEqual({ focus: null, focuses: [X] }));
     await focusTheClone(canvasElement, "handbook");
     await filesListOnly(canvasElement, "handbook", null);
 
+    const before = core?.said.length ?? 0;
     await press(canvasElement, "Relaunch");
-    // smart-ide is in front again, narrowed to X; docs comes back to its own folder.
+    // smart-ide is in front again, narrowed to X, which is the first thing the launch says.
+    await waitFor(() => expect(core?.said.length).toBeGreaterThan(before));
+    await expect(core?.said[before]?.focus).toEqual(X);
     await filesListOnly(canvasElement, X.repo, X.piece);
     await press(canvasElement, "Go to docs");
     await filesListOnly(canvasElement, "handbook", null);
@@ -245,14 +250,21 @@ export const TheExplorersOwnPick: Story = {
 };
 
 /** **A new branch narrows to its folder through `narrow`**: `worktree_add` answers with the
- *  folder it cut; the window's `newBranch` narrows to it, as the record is told, and Files lists the new folder before its
- *  repo's listing names it (`a_new_branch_narrows_to_its_folder_through_narrow`, R-376). */
+ *  folder it cut; the window's `newBranch` narrows to it once, the sidebar leaving Search for
+ *  Files, and Files lists the new folder before its repo's listing names it
+ *  (`a_new_branch_narrows_to_its_folder_through_narrow`, R-376). */
 export const ANewBranch: Story = {
+  args: { sidebar: "search" },
   play: async ({ canvasElement }) => {
     await press(canvasElement, "New branch in purlis");
-    // The window told the record the folder it cut: narrowed through `narrow`, by `newBranch`.
+    // Narrowed once to the folder it cut, through `narrow`: the record is told it once, and the
+    // sidebar leaves Search for Files, which only `narrow` does.
     const cutPlace = { workspace: "smart-ide", repo: "purlis", piece: CUT.piece };
     await waitFor(() => expect(core?.said.at(-1)?.focus).toEqual(cutPlace));
+    await expect(core?.said.filter((one) => one.focus?.piece === CUT.piece)).toHaveLength(1);
+    await waitFor(() =>
+      expect(within(sidebar(canvasElement) as HTMLElement).queryByTestId("search-view")).toBeNull(),
+    );
     const side = within(sidebar(canvasElement) as HTMLElement);
     await side.findByRole("row", { name: new RegExp(`^${fileOf("purlis", CUT.piece)}`) });
     await atRest(canvasElement);

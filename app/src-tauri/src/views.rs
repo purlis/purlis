@@ -721,7 +721,6 @@ pub(crate) fn window_focus(
 ) -> Result<(), String> {
     use tauri::Manager as _;
     let focus = focus.map(held_focus).transpose()?;
-    let focuses = held_focuses(focuses)?;
     // The branch watch hears the cockpit's refs too (#1152), so its count follows a commit
     // that writes no file in its folder.
     let cockpit = focus
@@ -732,21 +731,26 @@ pub(crate) fn window_focus(
             repo: focus.repo.clone(),
             piece: focus.piece.clone(),
         });
-    planes.held(&plane)?.chats().hold_focus(focus, focuses);
+    // The front's watch is fed first: nothing about another workspace's narrowing stops it.
     window
         .state::<crate::branchwatch::BranchWatch>()
         .focus(window.label(), cockpit);
+    let focuses = held_focuses(focuses)?;
+    planes.held(&plane)?.chats().hold_focus(focus, focuses);
     Ok(())
 }
 
-/// Every workspace's narrowing as the window said it, keyed by its workspace: one entry each,
-/// and each held to the names purlis mints.
+/// Every workspace's narrowing as the window said it, keyed by its workspace: one entry each.
+/// **An entry purlis would not mint is dropped**, as the record drops one on the way in
+/// (`reopen::focuses_held`), and the others are kept.
 fn held_focuses(
     focuses: Vec<Focused>,
 ) -> Result<std::collections::BTreeMap<String, purlis_core::reopen::Focus>, String> {
     let mut each = std::collections::BTreeMap::new();
     for focus in focuses {
-        let focus = held_focus(focus)?;
+        let Ok(focus) = held_focus(focus) else {
+            continue;
+        };
         if each.insert(focus.workspace.clone(), focus).is_some() {
             return Err("A workspace has one narrowing, and the window named two.".to_owned());
         }
@@ -799,7 +803,10 @@ mod tests {
         let each = held_focuses(vec![focused("alpha", "svc"), focused("beta", "web")]).unwrap();
         assert_eq!(each.keys().collect::<Vec<_>>(), ["alpha", "beta"]);
         assert!(held_focuses(vec![focused("alpha", "svc"), focused("alpha", "web")]).is_err());
-        assert!(held_focuses(vec![focused("alpha", "a/b")]).is_err());
+        // One entry purlis would not mint is dropped, as the record drops it on the way in, and
+        // the others are kept: it never costs the front workspace its watch (review of #8701).
+        let kept = held_focuses(vec![focused("alpha", "svc"), focused("beta", "a/b")]).unwrap();
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["alpha"]);
     }
 
     #[test]

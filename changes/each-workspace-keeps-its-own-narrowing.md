@@ -6,4 +6,4 @@
   opens the sidebar on Files, from hidden or from another view, and a new narrowing replaces the
   last one. Picking the workspace itself widens again, without reading its files again. Picking a
   branch in the Explorer and the folder a new branch is cut into both narrow the same way. A
-  copy of the project, a backup restore among them, starts with no narrowing.
+  copy of the project, a backup restore among them, keeps only the front workspace's narrowing.
