@@ -408,6 +408,30 @@ impl RoutedSessions {
         let_go_of_what_the_fetch_made(&self.shared, &self.chats_kept, pool, held_before);
     }
 
+    /// Pool `pool`'s replacing lock, which a fetch's let-go holds while it checks and lets go
+    /// (#8549's re-review).
+    #[cfg(test)]
+    pub(crate) fn pools_lock(&self, pool: &str) -> Arc<Mutex<()>> {
+        replacing_of(&self.shared, pool)
+    }
+
+    /// Whether a restart's put back is under way ([`Shared::putting_back`]).
+    #[cfg(test)]
+    pub(crate) fn is_putting_back(&self) -> bool {
+        self.shared.putting_back.load(Ordering::SeqCst)
+    }
+
+    /// What a fetch's let-go does once its check found nothing on the link (#8549): `pool`'s own
+    /// host forgotten and its link let go of. The caller holds the pool's lock, as the let-go does.
+    #[cfg(test)]
+    pub(crate) fn a_fetch_lets_go_of_the_pools_host(&self, pool: &str) {
+        let made = lock(&self.shared.pools).remove(pool);
+        lock(&self.shared.current).remove(pool);
+        if let Some(made) = made {
+            made.let_go_of_its_link();
+        }
+    }
+
     /// Waits for the put back's let-go pass ([`SessionHost::browsers_put_back`]) to have run.
     #[cfg(test)]
     pub(crate) fn let_go_has_run(&self) {
@@ -739,7 +763,14 @@ impl RoutedSessions {
     /// goes there. One made already, as a chat kept there was settled (#4590), is the pool's, and
     /// what it left is handed over with the rest.
     fn ask_a_pool_moved_off(&self, pool: &str) {
-        if lock(&self.shared.pools).contains_key(pool) || !(self.runs_now)(pool) {
+        // Read under the pool's lock, which a fetch's let-go holds (#8549's re-review): a host it
+        // is letting go of is gone by the time this reads, and this asks the runner itself.
+        let has_one = {
+            let replacing = replacing_of(&self.shared, pool);
+            let _no_let_go_meanwhile = lock(&replacing);
+            lock(&self.shared.pools).contains_key(pool)
+        };
+        if has_one || !(self.runs_now)(pool) {
             return;
         }
         match made_for(&self.shared, &self.to_a_pool, pool, pool) {
@@ -1201,7 +1232,9 @@ fn let_go_of_what_the_fetch_made(
     held_before: &HostsOfAPool,
 ) {
     let now = HostsOfAPool::of(shared, pool);
-    if let Some(made) = now.own.filter(|own| !held_before.holds(own)) {
+    if let Some(made) = now.own.filter(|own| !held_before.holds(own))
+        && !handed_to_the_put_back(shared, pool, &made)
+    {
         let_go_unless_used_fetching(shared, chats_kept, pool, pool, || {
             let mut pools = lock(&shared.pools);
             if pools.get(pool).is_some_and(|own| Arc::ptr_eq(own, &made)) {
@@ -1228,6 +1261,24 @@ fn let_go_of_what_the_fetch_made(
             }
         });
     }
+}
+
+/// **The pool's own host a fetch made, handed to the put back under way** (#8549's re-review):
+/// the put back may read its browsers, so it lets it go as one it made, once it has said what it
+/// took back. `false`, and nothing handed, where no put back is under way. The flag is read under
+/// the lock of what the put back takes, so it never takes that before the host is in it.
+fn handed_to_the_put_back(shared: &Shared, pool: &str, made: &Arc<dyn SessionHost>) -> bool {
+    let mut put_back_made = lock(&shared.put_back_made);
+    if !shared.putting_back.load(Ordering::SeqCst) {
+        return false;
+    }
+    if !put_back_made
+        .iter()
+        .any(|(of, host)| of == pool && Arc::ptr_eq(host, made))
+    {
+        put_back_made.push((pool.to_owned(), Arc::clone(made)));
+    }
+    true
 }
 
 fn fetch_back_all(
@@ -2321,7 +2372,12 @@ impl SessionHost for RoutedSessions {
             let named = kept.runner.clone().unwrap_or_else(|| pool.clone());
             Some((pool, named))
         }));
-        self.shared.putting_back.store(false, Ordering::SeqCst);
+        let put_back_made: Vec<(String, Arc<dyn SessionHost>)> = {
+            // A fetch hands its host over under this lock while the flag is up (#8549).
+            let mut put_back_made = lock(&self.shared.put_back_made);
+            self.shared.putting_back.store(false, Ordering::SeqCst);
+            std::mem::take(&mut *put_back_made)
+        };
         let took_back_from = |pool: &str, runner: Option<&str>| {
             kept.iter()
                 .any(|kept| kept.pool.as_deref() == Some(pool) && kept.runner.as_deref() == runner)
@@ -2330,11 +2386,10 @@ impl SessionHost for RoutedSessions {
             .into_iter()
             .filter(|one| !took_back_from(&one.pool, one.runner.as_deref()))
             .collect();
-        let put_back_made: Vec<(String, Arc<dyn SessionHost>)> =
-            std::mem::take(&mut *lock(&self.shared.put_back_made))
-                .into_iter()
-                .filter(|(pool, _)| !took_back_from(pool, None))
-                .collect();
+        let put_back_made: Vec<(String, Arc<dyn SessionHost>)> = put_back_made
+            .into_iter()
+            .filter(|(pool, _)| !took_back_from(pool, None))
+            .collect();
         if held.is_empty() && put_back_made.is_empty() {
             return;
         }

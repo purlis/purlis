@@ -1679,6 +1679,79 @@ fn a_fetch_across_a_put_back_that_takes_a_browser_back_keeps_that_link() {
     );
 }
 
+/// **A restart asks a pool no workspace runs on any more itself where a fetch lets go of the host
+/// it made there meanwhile** (#8549's re-review): the restart reads whether the pool has a host
+/// under the pool's lock, which the fetch's let-go holds, so it never counts on a host about to go.
+/// The browser left there reaches the put back.
+#[test]
+fn a_restart_asks_a_moved_off_pool_whose_fetch_host_goes_as_it_asks() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    let _ = sessions.fetches_back_from("builds", "w");
+    assert_eq!(
+        link_ids(&window, "builds", &root).len(),
+        1,
+        "the fetch made the pool's host"
+    );
+
+    let pools_lock = sessions.pools_lock("builds");
+    std::thread::scope(|scope| {
+        let letting_go = pools_lock.lock().expect("the pool's lock");
+        let restart = scope.spawn(|| sessions.close_what_was_not_reattached());
+        until("the put back is under way", || sessions.is_putting_back());
+        // Time for a restart that reads the pool's hosts without its lock to have read them.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        sessions.a_fetch_lets_go_of_the_pools_host("builds");
+        drop(letting_go);
+        restart.join().expect("the restart asks");
+    });
+
+    assert_eq!(
+        placed(&sessions.browsers_left()),
+        [(Some("builds"), None, program.as_str())],
+        "the browser left there reaches the put back"
+    );
+}
+
+/// **A host a fetch made of a pool no workspace runs on any more, whose fetch ended during the
+/// put back, is let go of once the put back is over** (#8549's re-review): it is handed to the
+/// put back, which lets it go as one it made when no browser was taken back over it.
+#[test]
+fn a_fetch_that_ends_during_the_put_back_hands_its_host_to_the_put_back() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    let held_before = sessions.hosts_of("builds");
+    let _ = sessions.fetches_back_from("builds", "w");
+    let made = link_ids(&window, "builds", &root);
+    assert_eq!(made.len(), 1, "the fetch reached the pool's runner");
+    sessions.close_what_was_not_reattached();
+    sessions.a_fetch_ends("builds", &held_before);
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        made,
+        "kept while the put back is under way"
+    );
+
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+
+    until("the browser is ended on the pool's runner", || {
+        pool.old_browsers.started()[0].shown().stopped
+    });
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link to the pool's runner is kept once the put back is over"
+    );
+}
+
 /// **A host a fetch made of a pool no workspace runs on any more is kept while a chat started there
 /// runs over it** (#8549's review, D-8533-2): the start took the host the fetch made, so the fetch's
 /// end lets go of nothing.

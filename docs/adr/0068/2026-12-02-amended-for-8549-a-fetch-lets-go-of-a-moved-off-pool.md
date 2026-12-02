@@ -19,9 +19,18 @@ longer does.
    - **A live chat, a move or a start** (`a_chat_may_run_over`). A start that took the host the
      fetch made is one of these.
    - **The put back, from the restart's ask until it has said which browsers it took back.**
-     Every link of a pool no workspace runs on now counts as used for that span. A fetch that
-     made the pool's host before the restart asked the pool hands that host to the put back,
-     which may take a browser back over it.
+     The routing keeps one flag for this, not one per pool. While it is up, every link of every
+     pool no workspace runs on now counts as used. A fetch that made a pool's host before the
+     restart asked that pool leaves the host to the put back, which may take a browser back over
+     it. A fetch that ends while the flag is up hands the pool's own host it made to the put back,
+     as one the put back made (D-8533-1). The put back lets it go once it has said what it took
+     back, unless a browser was taken back over it. The fetch reads the flag, and the put back
+     lowers it, under the lock of that list, so no host is handed over after the put back has
+     taken the list. A host asked of a draining runner is not handed over.
+   - **The restart reads whether a pool has a host under the pool's lock.** A fetch's let-go holds
+     that lock while it checks and lets go. So the restart never skips asking a pool because of a
+     host that is about to go: it waits, finds none, and asks the runner itself. The order stays
+     the fetch lock, then the pool's lock, then the map of hosts.
    - **A browser the put back took back**, or left running for want of a driver. The link it was
      found on, by the pool's name or `<pool>/<runner>`, counts as used for as long as the window
      runs, since nothing tells the routing when that browser ends. That pool's runner may then
@@ -30,4 +39,4 @@ longer does.
    The fetch already holds the fetch lock, so the check and the let-go each run under the pool's
    lock inside it. That is the order D-8533-2 keeps: the fetch lock, then the pool's lock. A chat
    that stayed on a draining runner keeps that runner's link, and the pool's runner now, which the
-   fetch reached, is let go of. *D-8549-2, decided in implementation, widened by the review.*
+   fetch reached, is let go of. *D-8549-2, decided in implementation, widened by the review and the re-review.*
