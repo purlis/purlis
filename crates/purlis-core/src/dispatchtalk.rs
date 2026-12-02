@@ -132,9 +132,13 @@ pub fn down(sender: u32, to: u32, record: Option<&HandedFrom>) -> Result<&Handed
     crate::dispatched::owned(sender, to, record)
 }
 
-/// What a task that already has a question open is told when it asks another.
+/// What a task that already has a question open is told when it asks another: by design one
+/// question at a time, so the sentence says what closes the open one (#8583).
 pub const ALREADY_ASKING: &str = "this chat already has a question waiting for its asking \
-    chat's answer, and is paused on it. Nothing was sent.";
+    chat's answer, and is paused on it. Nothing was sent. That question closes when its asking \
+    chat answers it, or passes it on to the person, who answers it in the Inbox; the answer is \
+    handed to this chat's next turn, so end this turn. To say more meanwhile, send a progress \
+    note: `purlis dispatch note`.";
 
 /// What a chat no dispatch started is told when it sends a message up.
 pub const NO_ASKING_CHAT: &str = "this chat was not started as a dispatched task, so it has no \
