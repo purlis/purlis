@@ -446,6 +446,11 @@ struct Lexer {
     /// across words, so that each character is read at most twice and a line of unclosed `${`
     /// costs its length, not its square (#7709, round 2).
     braces_read_to: usize,
+    /// Up to where (exclusive) a `${` that held a substitution, and so was read again the old
+    /// way, may still be open to the shell ([`crate::paramword::closing_brace`]), or
+    /// `usize::MAX` where its end cannot be found for certain. A comment the old reading drops
+    /// before there may be none to the shell, so the line cannot be read (#7849, #8598 round 2).
+    contested_to: usize,
     /// Whether the word held an unquoted blank inside its `${…}` ([`Tok::split_in_braces`]).
     split_in_braces: bool,
     /// Whether the word held an unquoted `;`, `&`, `|`, `<` or `>` inside its `${…}`, outside a
@@ -535,6 +540,7 @@ impl Lexer {
             brace_mark: None,
             braces_off: false,
             braces_read_to: 0,
+            contested_to: 0,
             split_in_braces: false,
             operator_in_braces: false,
             in_braces: Vec::new(),
@@ -644,6 +650,12 @@ impl Lexer {
                         }
                         continue;
                     } else if self.commenters().contains(c) {
+                        if self.instream.i <= self.contested_to {
+                            // Inside a `${` the shell may still be reading, a `#` is no comment:
+                            // what the old reading drops here the shell may run. Neither reading
+                            // is the shell's, so no guard can read the line (#8598 round 2).
+                            met_a_string_too_deep();
+                        }
                         self.instream.readline();
                     } else if c == ESCAPE {
                         escapedstate = St::Word;
@@ -752,6 +764,16 @@ impl Lexer {
                         })
                         && let Some(mark) = self.brace_mark.take()
                     {
+                        // The shell reads a `${` across lines whatever it holds, and a `#` in it
+                        // begins no comment, where the old reading drops the rest of the line
+                        // (#8598 round 2). Where its end is not found, the old reading is not
+                        // trusted to the end of the input.
+                        let body = mark.at.saturating_sub(mark.pushed.len());
+                        if nextchar.is_some() && body >= self.contested_to {
+                            self.contested_to =
+                                crate::paramword::closing_brace(&self.instream.s, body)
+                                    .unwrap_or(usize::MAX);
+                        }
                         self.braces_read_to = self.braces_read_to.max(self.instream.i);
                         self.instream.i = mark.at;
                         self.pushback_chars = mark.pushed;

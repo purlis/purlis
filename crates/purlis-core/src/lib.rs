@@ -202,6 +202,7 @@ pub mod ownwork;
 pub mod panel;
 pub mod panelinks;
 pub mod panicend;
+pub mod paramword;
 pub mod personacmd;
 pub mod personagate;
 pub mod personagrant;

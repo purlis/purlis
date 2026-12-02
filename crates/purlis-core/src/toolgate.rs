@@ -613,8 +613,18 @@ fn judged_in_its_directory(
     // Every arm reads the line twice where a `${…}` held a blank
     // ([`shellseg::on_either_reading`], #7709, round 4); an arm that only logs may log the same
     // refusal on both readings, and it is logged once.
+    // And once more with each default taken ([`crate::paramword::with_defaults_taken`], #7752):
+    // a program, a verb or a flag a `${…}` writes is one bash may run (`${x:-git} commit
+    // --no-verify`), and no arm reads a word's default for itself.
     let refused = match shellseg::too_deep_within(|| {
-        shellseg::on_either_reading(|| arms(call, plane, &gate))
+        shellseg::on_either_reading(|| arms(call, plane, &gate)).or_else(|| {
+            let taken = crate::paramword::with_defaults_taken(call.command)?;
+            let call = Call {
+                command: &taken,
+                ..*call
+            };
+            shellseg::on_either_reading(|| arms(&call, plane, &gate))
+        })
     }) {
         (verdict, true) => caps_refuse(too_deep()).or(verdict),
         (verdict, false) => verdict,

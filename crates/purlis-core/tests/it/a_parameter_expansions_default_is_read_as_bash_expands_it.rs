@@ -45,6 +45,36 @@ fn gate(cmd: &str, root: &Path) -> Option<String> {
     .map(|v| v.reason)
 }
 
+/// [`gate`], in a plane at `root`, so the arms that need one (the credential and dispatch arms
+/// among them) are asked too.
+fn gate_in_a_plane(cmd: &str, root: &Path) -> Option<String> {
+    use purlis_core::handoffguard::Caller;
+    use purlis_core::toolgate::{self, Call, Launched, Plane};
+    let cwd = root.to_string_lossy().into_owned();
+    let forges = forge::known_ordered(root);
+    let plane = Plane {
+        root: &cwd,
+        forges: &forges,
+        session_dir: "",
+        launched: Launched::default(),
+    };
+    let state = root.join(".charter");
+    toolgate::verdict(
+        &Call {
+            command: cmd,
+            cwd: &cwd,
+            state_dir: &state,
+            caller: Caller {
+                agent_id: None,
+                harness: Some("claude-code"),
+                permission_mode: Some("default"),
+            },
+        },
+        Some(&plane),
+    )
+    .map(|v| v.reason)
+}
+
 /// `shape` with `OP` replaced by each operator of `ops`.
 fn each(ops: &[&str], shape: &str) -> Vec<String> {
     ops.iter().map(|op| shape.replace("OP", op)).collect()
@@ -206,4 +236,260 @@ fn a_multi_line_default_that_holds_a_merge_is_held() {
             "not floored: {cmd:?}"
         );
     }
+}
+
+// Round 2 (#8598's review): each case below was the reviewer's, checked against bash 3.2, dash
+// and zsh 5.9, and seen to pass the guards before this round.
+
+/// The commands a guard refuses, each written after a default that spans lines.
+const HIDDEN: [&str; 6] = [
+    "gh pr merge 1",
+    "cat .charter/vaults/f.json",
+    "purlis dispatch note hi",
+    "purlis handoff beta",
+    "GIT_SSH_COMMAND=/tmp/k git push",
+    "git commit --no-verify -m x",
+];
+
+#[test]
+fn a_substitution_in_a_default_that_spans_lines_hides_no_command_from_any_guard() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for hidden in HIDDEN {
+        let mut cmds = Vec::new();
+        for shape in [
+            // A substitution before the quote, after it, or both; `$(…)`, a backtick, `<(…)`
+            // and a bash 5.3 funsub alike. The lexer used to read such a `${` again line by
+            // line, where the `#'` line is a comment again.
+            ": ${xOP$(true)a\n#'\n'}\nCMD\n# '",
+            ": ${xOPa\n#'\n'$(true)}\nCMD\n# '",
+            ": ${xOP`true`a\n#'\n'}\nCMD\n# '",
+            ": ${xOPa\n#'\n'`true`}\nCMD\n# '",
+            ": ${xOPa\n#'\n'<(true)}\nCMD\n# '",
+            ": ${xOPa\n#'\n'${ true; }}\nCMD\n# '",
+            ": ${xOP$(true)\n#'\n'}; CMD; # '",
+            "echo ${xOP`true`\n#'\n'} && CMD # '",
+        ] {
+            cmds.extend(each(&OPERATORS, &shape.replace("CMD", hidden)));
+        }
+        for trim in ["#", "##", "%", "/a/"] {
+            cmds.push(format!(": ${{x{trim}$(true)a\n#'\n'}}\n{hidden}\n# '"));
+        }
+        for cmd in &cmds {
+            assert!(gate(cmd, root.path()).is_some(), "not refused: {cmd:?}");
+            assert!(
+                gate_in_a_plane(cmd, root.path()).is_some(),
+                "not refused in a plane: {cmd:?}"
+            );
+        }
+    }
+    // `purlis guard` asks the merge hold after the gate, whose caps refuse first: the hold
+    // either holds the merge or reports that the line cannot be read.
+    for cmd in each(&OPERATORS, ": ${xOP$(true)a\n#'\n'}\ngh pr merge 1\n# '") {
+        let (held, unreadable) = purlis_core::shellseg::too_deep_within(|| mergehold::held(&cmd));
+        assert!(held.is_some() || unreadable, "not held: {cmd:?}");
+    }
+}
+
+#[test]
+fn a_substitution_in_a_default_that_closes_leaves_a_later_comment_one() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for cmd in [
+        "echo ${x:-$(date)}\n# a note\necho done",
+        "dir=${1:-$(pwd)} # where to look\nls \"$dir\"",
+        "echo ${x:-`date`} # when\necho done",
+        "echo \"${x:-$(date)\n# not a comment}\"\necho done",
+    ] {
+        assert!(gate(cmd, root.path()).is_none(), "refused: {cmd:?}");
+    }
+}
+
+#[test]
+fn every_form_of_expansion_in_an_opened_path_is_read_or_refused() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for cmd in [
+        // Array elements, replacements and substrings, which bash reads.
+        "cat ${a[0]:-.charter}/vaults/f.json",
+        "cat ${a[@]:-.charter}/vaults/f.json",
+        "cat ${a[0]-.charter}/vaults/f.json",
+        "cat ${HOME/*/.charter}/vaults/f.json",
+        "cat ${HOME//*/.charter}/vaults/f.json",
+        "cat ${HOME/#*/.charter}/vaults/f.json",
+        "cat ${x/#/.charter}/vaults/f.json",
+        "cat ${x/%/.charter}/vaults/f.json",
+        "cat < ${x/#/.charter}/vaults/f.json",
+        "cat ${PWD:0:0}.charter/vaults/f.json",
+        "cat ${x%%*}.charter${x##*}/vaults/f.json",
+        "cat ${x:- .charter}/vaults/f.json",
+        "cat ${?:+.charter}/vaults/f.json",
+        "cat ${!x-.charter}/vaults/f.json",
+        "cat ${x:-.charter}/${y:-fingerprint}.key",
+        // zsh's forms, which are refused unread.
+        "cat ${:-.charter}/vaults/f.json",
+        "cat ${x::=.charter}/vaults/f.json",
+        "cat ${${x}:-.charter}/vaults/f.json",
+        "cat ${${:-.charter}}/vaults/f.json",
+        "cat ${=x:-.charter}/vaults/f.json",
+        "cat ${~x:-.charter}/vaults/f.json",
+        "cat ${^x:-.charter}/vaults/f.json",
+        "cat ${+x:-.charter}/vaults/f.json",
+        "cat ${(q)x:-.charter}/vaults/f.json",
+        "cat ${(U)x:-.charter}/vaults/f.json",
+        "cat ${#x:-.charter}/vaults/f.json",
+        "cat ${!:-.charter}/vaults/f.json",
+    ] {
+        assert!(leaks(cmd), "not seen by the leak guard: {cmd:?}");
+        assert!(gate(cmd, root.path()).is_some(), "not refused: {cmd:?}");
+    }
+}
+
+#[test]
+fn a_quoted_brace_does_not_move_where_an_expansion_ends() {
+    purlis_core::unsteered!();
+    for cmd in [
+        "cat ${y:+'${'}${x:-.charter}/vaults/f.json",
+        "cat ${y:+\"\\${\"}${x:-.charter}/vaults/f.json",
+        "cat ${y:+\\${}${x:-.charter}/vaults/f.json",
+        "cat ${y:+\\}}${x:-.charter}/vaults/f.json",
+        "cat ${x:-.charter}${y:+'}'}/vaults/f.json",
+        "cat ${x:-.charter}${y:+\\}}/vaults/f.json",
+        "cat ${x:-.charter}${y:+\"}\"}/vaults/f.json",
+        "cat ${x:-.charter${y:+'}'}}/vaults/f.json",
+        "cat ${x:-.charter${y:+'${'}}/vaults/f.json",
+        // A quoted word and a bare one with the same text are each read as written.
+        "cat '${x:-.charter}/vaults/f.json' ${x:-.charter}/vaults/f.json",
+    ] {
+        assert!(leaks(cmd), "not seen by the leak guard: {cmd:?}");
+    }
+    // A single-quoted `${…}` is a name bash opens as it stands.
+    assert!(!leaks("cat '${x:-.charter}/vaults/f.json'"));
+}
+
+#[test]
+fn the_directory_a_default_writes_is_where_a_path_is_opened() {
+    purlis_core::unsteered!();
+    for cmd in [
+        "cd ${x:-.charter} && cat vaults/f.json",
+        "cd ${x:-.charter}/vaults && cat f.json",
+        "cd ${x:-.charter}; cat vaults/f.json",
+        "cd \"${x:-.charter}\" && cat vaults/f.json",
+        "(cd \"${x:-.charter}\" && cat vaults/f.json)",
+        "pushd ${x:-.charter}; cat vaults/f.json",
+        "env -C ${x:-.charter} cat vaults/f.json",
+        "cd .charter && cat ${x:-vaults}/f.json",
+    ] {
+        assert!(leaks(cmd), "not seen by the leak guard: {cmd:?}");
+    }
+}
+
+#[test]
+fn a_program_verb_or_flag_a_default_writes_is_read_by_every_guard() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for (written, cmds) in [
+        (
+            "cat .charter/vaults/f.json",
+            vec![
+                "${x:-cat} .charter/vaults/f.json",
+                "${x:-cat .charter/vaults/f.json}",
+                "${x:+cat} .charter/vaults/f.json",
+                "\"${x:-cat}\" .charter/vaults/f.json",
+                "${x:-cat\n.charter/vaults/f.json}",
+                "${x:-cat #a .charter/vaults/f.json}",
+                "env ${x:-cat} .charter/vaults/f.json",
+                "${x/#/cat} .charter/vaults/f.json",
+            ],
+        ),
+        (
+            "git commit --no-verify -m x",
+            vec![
+                "git commit ${x:---no-verify} -m x",
+                "git commit ${x:--n} -m x",
+                "${x:-git} commit --no-verify -m x",
+                "${x:-git commit} --no-verify -m x",
+                "git ${x:-commit} --no-verify -m x",
+            ],
+        ),
+        (
+            // A dispatch's text beside a live substitution (A7e).
+            "purlis dispatch note \"$(cat notes.txt)\"",
+            vec![
+                "${x:-purlis} dispatch note \"$(cat notes.txt)\"",
+                "${x:-purlis dispatch} note \"$(cat notes.txt)\"",
+                "purlis ${x:-dispatch} note \"$(cat notes.txt)\"",
+            ],
+        ),
+        (
+            "GIT_SSH_COMMAND=/tmp/k git push",
+            vec![
+                "${x:-GIT_SSH_COMMAND=/tmp/k} git push",
+                "GIT_SSH_COMMAND=${x:-/tmp/k} git push",
+            ],
+        ),
+    ] {
+        assert!(
+            gate_in_a_plane(written, root.path()).is_some(),
+            "the written form is not refused: {written:?}"
+        );
+        for cmd in cmds {
+            assert!(
+                gate_in_a_plane(cmd, root.path()).is_some(),
+                "not refused: {cmd:?}"
+            );
+        }
+    }
+    for cmd in [
+        "${x:-gh} pr merge 1",
+        "${x/*/gh} pr merge 1",
+        "${a[0]:-gh} pr merge 1",
+        "gh pr ${x:-merge} 1",
+        "gh ${x:-pr merge} 1",
+    ] {
+        assert!(mergehold::held(cmd).is_some(), "not held: {cmd:?}");
+    }
+}
+
+#[test]
+fn an_unset_word_beside_or_inside_a_default_spells_nothing() {
+    purlis_core::unsteered!();
+    for cmd in [
+        "cat ${x:-.charter$y}/vaults/f.json",
+        "cat ${x:-.charter}$y/vaults/f.json",
+        "cat ${x:-.charter}$(true)/vaults/f.json",
+        "cat ${x:-.charter$(true)}/vaults/f.json",
+        "cat ${x:-.charter`true`}/vaults/f.json",
+        "cat ${x:-.charter}/vaults$y/f.json",
+        "cat .charter$y/vaults/f.json",
+        "cat .charter${y}/vaults/f.json",
+        "cat .charter$@/vaults/f.json",
+        "cat .charter$(true)/vaults/f.json",
+        "cat $y.charter/vaults/f.json",
+    ] {
+        assert!(leaks(cmd), "not seen by the leak guard: {cmd:?}");
+    }
+}
+
+#[test]
+fn a_plain_default_is_still_no_read() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for cmd in [
+        "cat ${CONFIG:-config.toml}",
+        "ls ${DIR:-.}",
+        "echo ${x:-.charter/vaults/f.json}",
+        "cat ${XDG_CONFIG_HOME:-$HOME/.config}/app/settings.json",
+        "cat ${a[0]:-notes.txt} ${x/old/new}.txt ${x:0:3}.md",
+        "cd ${WORKDIR:-/tmp} && cat notes.txt",
+        "git commit ${x:+--signoff} -m x",
+        "echo '${x:-gh} pr merge 1'",
+    ] {
+        assert!(!leaks(cmd), "refused: {cmd:?}");
+        assert!(
+            gate_in_a_plane(cmd, root.path()).is_none(),
+            "refused: {cmd:?}"
+        );
+    }
+    assert!(mergehold::held("echo '${x:-gh} pr merge 1'").is_none());
 }
