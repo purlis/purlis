@@ -2938,7 +2938,7 @@ file `memstore.write` could have written in its new store.
 | `session` | string or null | required key | `session.current()` at write time | stable | `charter/pieces.py:109` |
 | `host` | string | required | short hostname, as a label: the file is named by the device id (FD-25) | stable | `charter/pieces.py:110` |
 | `persona` | string or null | required key | `persona.resolve_active()` | stable | `charter/pieces.py:111` |
-| `reason` | string | present only when given | a `done`/`abandoned` reason | stable | `charter/pieces.py:113` |
+| `reason` | string | present only when given | a `done`/`abandoned` reason; on a `removed` line a removal under the intent record writes (A2.2), its mark's id, so a roll-forward writes it once | stable | `charter/pieces.py:113`, `sweep::removing::finish` |
 | `chat` | string | present only where a chat speaks | the chat's stable id (ADR 0066), naming a branch folder's one live writer (#3901); see below | stable | `pieces::record`, `piececlaim` |
 | `originated` | bool | present, `true`, only on a `claimed` line the app wrote for a chat's cut | every remote of the clone was fetched first, each fetch succeeded, and the branch name was on none of them, so the chat originated the name (#8356); see below | stable | `pieces::record_originated`, `piececmd::add_for_a_chat` |
 
@@ -2980,7 +2980,10 @@ folder.
 The check and the claim a brokered write makes hold an advisory lock on
 `workspaces/<ws>/pieces/.claims.lock`, taken by the app and the command line alike, and only
 for the check and the line it appends: a removal is judged, and a free folder claimed, under
-it, and the folder is removed outside it (#8024). While it is held the file holds one JSON
+it, and the folder is removed outside it (#8024). A removal under the intent record (A2.2)
+holds it for design §3.4's steps 2 to 5 alone: the claim holder read, the open marker looked
+for, the mark's lock taken and `marked` appended, with no process run and no host asked while
+it is held (R-113, R-532). While it is held the file holds one JSON
 object naming its holder, `{"pid": 4242, "chat": 12, "since": "2026-11-28T12:00:00Z"}` (`chat`
 only where a chat asked), written by each taker over the last and emptied before it lets go.
 It is read only to name the last holder it records in a refusal from a taker that waited too
@@ -10137,14 +10140,33 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `sweep::IntentLine`; the kinds are `marked` (everything the Removed line needs: `ts`, `ws`,
     `repo`, `piece`, `branch`, `judged_tip`, `base`, `fate`, `last_commit`, `checkout_bytes`,
     `why`, `trigger` with `trigger_request` for a merge seen, `title`, `by`, `writer.pid`),
-    `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`, `in_place`, `deleting`,
-    `emptied`, `forward_failed`, `delete_asked`, `clearing`, `clearing_entry` and `cleared`.
+    `git_removing` (`ts`), `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`,
+    `in_place`, `deleting`, `emptied`, `forward_failed`, `delete_asked`, `clearing`,
+    `clearing_entry` and `cleared`. `git_removing` (A2.2) is written before today's guarded
+    removal runs git on the folder, the stand-in for steps 7 to 11 until A3b's `moved`: where it
+    cannot be written, git is not run. A mark whose last step is `git_removing` is never
+    released by recovery; the next run that can take its lock finishes it from step 12 where
+    its folder is gone, releases it where the folder is still at its place, and leaves it where
+    that cannot be told. An older purlis reads it as a line it does not know, and sets the mark
+    aside.
     Every append reads the last byte first and writes `\n` before its line where the file does
     not end in one, is followed by `sync_data`, and the file's first line also syncs the folder;
     a write cut short is taken back to the length before it. A line counts only with its
     newline: a torn tail is dropped. A whole line that does not parse makes the mark unreadable:
     its folder is set aside as `Unreadable` and nothing automatic touches it. A line of another
-    `v` makes the version check answer that a newer purlis manages the project.
+    `v` makes the version check answer that a newer purlis manages the project. A `branch`
+    line's `fate` is `kept`, `deleted`, `gone` or `pending` (A2.2): `pending` where git's lock
+    on the branch was held through every retry, its delete owed. The next run that can take the
+    mark's lock retries it while the mark has not expired, and appends the outcome it reaches,
+    or `kept` where a Restore of the mark began. The Removed line says `kept` for a `pending`
+    one. A mark that stopped after its `branch` line is finished by the next run that can take
+    its lock; where a removal's registration could not be cleared, its `branch` line says
+    `kept`, with why.
+  - `<mark>.restore.jsonl`, one per mark a Restore has begun on (design §3.7): JSON Lines, each
+    `{"v":1,"mark":<id>,"step":<kind>, …}`. A2.2 reads it and writes none: a line whose `step`
+    is `restoring` or `restored` ends the mark's `pending` delete as `kept`, a line of another
+    `step` is passed over, a torn tail is dropped, and a whole line that does not parse makes
+    it unreadable, so the delete stays owed. Its writer is Restore's.
   - `<mark>.lock`, an empty file whose `flock` whichever process acts on the mark holds for as
     long as it acts. Liveness is this lock alone: `writer.pid` is for `purlis doctor` only, and no
     clock is read.
@@ -10153,18 +10175,22 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     not `released` or `deleted`, and not `set_aside` at a place that is gone). A chat's check of a
     folder is one `stat` of it (`sweep::intent::being_removed`). `recover` rebuilds `open/` from the
     mark files, adding or removing a marker only for a mark whose lock it can take, and settles a
-    mark left at `marked` with `released`.
+    mark left at `marked` alone with `released`.
 - **Private:** the folders are `0700` and the files `0600`, this user's alone, opened through
   their folder's held descriptor and never through a link (`purlis_same_user::PrivateDirectory`).
   A chat's sandbox reads app state and never writes it. Unix only (D27.2).
-- **Status:** **internal**. Written by `purlis worktree prune`, at the person's terminal and
-  brokered by the app, which runs recovery's first jobs before it removes (A2.1). The sweeper
-  reads it and writes no mark before phase 3. The steps between `marked` and `removed`, the trash
-  and recovery's full table are A2.2's to A4.2's.
+- **Status:** **internal**. Written by `purlis worktree prune` and `purlis worktree remove`, at
+  the person's terminal and brokered by the app, which runs recovery's first jobs before it
+  removes (A2.1), and by the person's Remove. The sweeper reads it and writes no mark before
+  phase 3. A2.2 writes steps 1 to 6 and 12 to 15: `marked` under the workspace's claims lock,
+  `released` where step 6 finds a holder, a task or a link, `git_removing` before git acts, then
+  `branch` and `removed`. The steps between (`moved` and the trash) and recovery's full table
+  are A3b's to A4.2's.
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
-- **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`) and
-  `sweep::intent::recover`: only the person's processes.
+- **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
+  `settle_marker`) and `sweep::intent::recover`: only the person's processes. The restore
+  record is Restore's to write.
 - **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
   with their `<mark>.lock`, is R1.2's.
 - **Git:** outside every project, in the data home.

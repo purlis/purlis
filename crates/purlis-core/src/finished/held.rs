@@ -84,33 +84,39 @@ pub(crate) fn held(
     }
 }
 
-/// **A holding chat, as it is said**: its title as one plain line, with nothing a reader would
-/// not see, at most [`A_TITLE_SAYS_AT_MOST`] characters cut at a word; else its number.
-/// The title is chat-chosen text (D28.14): data, never read for meaning.
+/// **A holding chat, as it is said**: its title as one plain line ([`one_line`]); else its
+/// number. The title is chat-chosen text (D28.14): data, never read for meaning.
 fn said(title: Option<&str>, number: Option<u32>) -> String {
-    let words: Vec<String> = title
-        .map(|title| {
-            // A control character (a line end, a tab, a bell) parts words; what draws as
-            // nothing, or turns the text around, goes.
-            let spaced: String = title
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    if words.is_empty() {
-        return match number {
+    match title.and_then(one_line) {
+        Some(title) => title,
+        None => match number {
             Some(number) => format!("chat {number}"),
             None => "a chat".to_owned(),
-        };
+        },
+    }
+}
+
+/// **Text anyone could write, as one plain line** (D28.14): a chat's title, or the reason git
+/// holds for a lock (C45). Its control characters part words, what draws as nothing or turns
+/// the text around goes, and it is cut at a word to at most [`A_TITLE_SAYS_AT_MOST`]
+/// characters. `None` where nothing is left to say.
+pub(crate) fn one_line(text: &str) -> Option<String> {
+    // A control character (a line end, a tab, a bell) parts words; what draws as nothing, or
+    // turns the text around, goes.
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let words: Vec<String> = purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    if words.is_empty() {
+        return None;
     }
     let whole = words.join(" ");
     if whole.chars().count() <= A_TITLE_SAYS_AT_MOST {
-        return whole;
+        return Some(whole);
     }
     // Cut: one character of the most is the ellipsis's.
     let room = A_TITLE_SAYS_AT_MOST - 1;
@@ -130,7 +136,7 @@ fn said(title: Option<&str>, number: Option<u32>) -> String {
         out = words[0].chars().take(room).collect();
     }
     out.push('…');
-    out
+    Some(out)
 }
 
 #[cfg(test)]

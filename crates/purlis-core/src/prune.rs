@@ -101,6 +101,7 @@ pub fn records_for(
 pub struct Marking {
     records: Box<dyn crate::sweep::Records>,
     mark: crate::sweep::Mark,
+    marked: crate::sweep::Marked,
     held: crate::filelock::Held,
 }
 
@@ -110,20 +111,70 @@ impl Marking {
         self.mark.id
     }
 
-    /// Records how the removal ended, at `now`: `removed` where it `went`, `released` where it
-    /// did not, its folder in place; then lets go of the mark. An end that cannot be written is
-    /// an error, and the mark is left for recovery.
-    pub fn ended(self, went: bool, now: Timestamp) -> std::io::Result<()> {
+    /// Runs `work`, the removal, as this mark's (R-060), once its `git_removing` line is
+    /// written at `now`: a branch it deletes is kept under the mark's hidden ref
+    /// ([`worktree::standing::under_mark`]). Where that line cannot be written nothing is run,
+    /// and why is the error: a mark past it is never released while its folder may be gone.
+    pub fn removing<T>(&self, now: Timestamp, work: impl FnOnce() -> T) -> std::io::Result<T> {
+        self.records.step(
+            &self.mark,
+            crate::sweep::Step::GitRemoving {
+                ts: now.to_string(),
+            },
+        )?;
+        Ok(worktree::standing::under_mark(self.mark.id, work))
+    }
+
+    /// Records how the removal ended, at `now`, at `root`: where it `went`, or its folder is
+    /// gone all the same, its branch's outcome (`deleted` where the mark's hidden ref holds it,
+    /// `gone` where it is gone with none, else `kept`), its Removed line and `removed`; where
+    /// its folder is still in place, `released`. Then lets go of the mark. Where whether its
+    /// folder is there cannot be told, nothing is written and it is an error, as is an end
+    /// that cannot be written: the mark is left for the next run that can take its lock.
+    pub fn ended(self, root: &Path, went: bool, now: Timestamp) -> std::io::Result<()> {
+        use crate::sweep::{BranchFate, BranchOutcome, Step};
         let ts = now.to_string();
-        let step = if went {
-            crate::sweep::Step::Removed { ts }
+        let went = went
+            || match crate::sweep::folder_stands(root, &self.mark.folder) {
+                Some(stands) => !stands,
+                None => {
+                    return Err(std::io::Error::other(
+                        "whether its folder is still there cannot be told, so its end is left \
+                         for the next run",
+                    ));
+                }
+            };
+        let written = if went {
+            let m = &self.marked;
+            let outcome = if m.branch.is_empty()
+                || worktree::standing::tip(root, &m.ws, &m.repo, &m.branch).is_some()
+            {
+                BranchOutcome::Kept
+            } else if worktree::standing::hidden_tip(root, &m.ws, &m.repo, self.mark.id).is_some() {
+                BranchOutcome::Deleted
+            } else {
+                BranchOutcome::Gone
+            };
+            let fate: BranchFate = outcome.fate();
+            self.records
+                .step(
+                    &self.mark,
+                    Step::Branch {
+                        fate: outcome,
+                        why: None,
+                    },
+                )
+                .and_then(|()| self.records.removed(&m.removed_line(self.mark.id, fate)))
+                .and_then(|()| self.records.step(&self.mark, Step::Removed { ts }))
         } else {
-            crate::sweep::Step::Released {
-                ts,
-                why: "the removal did not go".to_owned(),
-            }
+            self.records.step(
+                &self.mark,
+                Step::Released {
+                    ts,
+                    why: "the removal did not go".to_owned(),
+                },
+            )
         };
-        let written = self.records.step(&self.mark, step);
         drop(self.held);
         written
     }
@@ -132,7 +183,9 @@ impl Marking {
 /// **Marks the terminal's removal of `folder`** before it acts (B-11): the records
 /// [`records_for`] picks, the mark's lock taken, and `marked` written with the folder's branch,
 /// tip and recorded base, as the person's own removal (`you`), its branch's fate `deleted`
-/// where the removal `deletes_branch`. `Ok(None)` where nothing is
+/// where the removal `deletes_branch`. The check and the mark are taken under the workspace's
+/// claims lock, as `who`, as the sweep's are (design §3.4's steps 3 and 4): a folder whose open
+/// marker stands is being removed already, and refused. `Ok(None)` where nothing is
 /// recorded (no data home, or a chat's with no app); `Err` with why where the mark cannot be
 /// held or written, and the removal is refused, its folder and branch in place.
 pub fn mark_removal(
@@ -140,6 +193,7 @@ pub fn mark_removal(
     folder: &crate::sweep::Folder,
     deletes_branch: bool,
     a_chat: bool,
+    who: &crate::pieces::Who,
     now: Timestamp,
 ) -> Result<Option<Marking>, String> {
     use crate::sweep::{BranchFate, LastCommit, Mark, Marked, RemovedWhy, Step, Trigger, Writer};
@@ -170,6 +224,16 @@ pub fn mark_removal(
         id: crate::sweep::mark_id_at(now).map_err(|why| why.to_string())?,
         folder: folder.clone(),
     };
+    // Under the claims lock: one small read and the mark, nothing else (R-113).
+    let claims = crate::piececlaim::locked_for(root, ws, who, now)?;
+    if records
+        .being_removed(folder)
+        .map_err(|why| why.to_string())?
+    {
+        return Err(format!(
+            "purlis is already removing {repo} · {piece}, so this removal was not started"
+        ));
+    }
     let held = records
         .lock_mark(&mark)
         .map_err(|why| why.to_string())?
@@ -202,11 +266,13 @@ pub fn mark_removal(
         },
     };
     records
-        .step(&mark, Step::Marked(Box::new(marked)))
+        .step(&mark, Step::Marked(Box::new(marked.clone())))
         .map_err(|why| why.to_string())?;
+    drop(claims);
     Ok(Some(Marking {
         records,
         mark,
+        marked,
         held,
     }))
 }
