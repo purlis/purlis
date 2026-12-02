@@ -550,7 +550,7 @@ pub struct Connection {
 }
 
 /// The pool of what a connection's links name: a pool, or `<pool>/<runner>` (#4271).
-fn pool_named(named: &str) -> &str {
+pub(crate) fn pool_named(named: &str) -> &str {
     named.split_once('/').map_or(named, |(pool, _)| pool)
 }
 

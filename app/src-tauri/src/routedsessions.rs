@@ -51,6 +51,7 @@ use chatskept::{ChatsKept, OnThisMachine};
 use crate::host::{
     Composed, Ends, Named, Opening, Readiness, Reconnecting, SessionHost, Sink, Watching, Whole,
 };
+use crate::hostedsessions::pool_named;
 
 /// Which pool a chat of a workspace runs on, with what its start chose (#4536), as this machine's
 /// store orders the levels now: `None` for this machine, or the refusal where the level that
@@ -2526,7 +2527,7 @@ impl SessionHost for RoutedSessions {
         // asked one is kept until the put back has read its browsers (#8484).
         let asked = lock(&self.shared.asked).clone();
         for (named, (made, host)) in asked {
-            let pool = named.split('/').next().unwrap_or_default();
+            let pool = pool_named(&named);
             if routed.contains(pool)
                 && !lock(&self.shared.left).iter().any(|left| left.made == made)
             {
@@ -2606,12 +2607,11 @@ impl SessionHost for RoutedSessions {
         let asked: Vec<(String, NumberedHost)> = {
             let mut asked = lock(&self.shared.asked);
             let all = asked.clone();
-            asked
-                .retain(|runner, _| !routed.contains(runner.split('/').next().unwrap_or_default()));
+            asked.retain(|runner, _| !routed.contains(pool_named(runner)));
             all.into_iter().collect()
         };
         for (runner, (made, host)) in asked {
-            let pool = runner.split('/').next().unwrap_or_default();
+            let pool = pool_named(&runner);
             if !stayed.iter().any(|(_, _, (kept, _))| *kept == made)
                 && !read_already(pool, Some(&runner))
             {
