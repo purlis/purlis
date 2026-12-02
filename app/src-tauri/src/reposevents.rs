@@ -187,6 +187,12 @@ impl Emitter {
         self.time.wake();
     }
 
+    /// How many times it has been told that something may have changed, so far.
+    #[cfg(test)]
+    pub(crate) fn told(&self) -> usize {
+        self.state().told
+    }
+
     /// Waits until it has been told `n` times that something may have changed.
     #[cfg(test)]
     pub(crate) fn until_told(&self, n: usize) {

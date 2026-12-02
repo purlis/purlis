@@ -11,8 +11,11 @@ use purlis_core::reposmodel::{
     self, CloneState, Facts, FirstReadings, FolderRow, MergeWatchState, ReadState, Reading,
     RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
 };
-use purlis_core::sweep::ListedFolder;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 use purlis_core::sweep::sweeper::{Listing, Seen};
+use purlis_core::sweep::{Folder, ListedFolder};
 
 use crate::planes::{PlaneId, Planes};
 use crate::reposevents::Viewers;
@@ -24,18 +27,69 @@ use crate::reposevents::Viewers;
 /// - **A workspace not listed yet** is `Reading { done: 0, of: 0 }` with no rows: nothing is
 ///   known of its folders until git has listed them on the sweeper's thread.
 /// - **A listed folder whose first reading has not ended** is [`FolderState::NotRead`], and
-///   adds nothing to the counts and totals (C94).
-/// - **Phase 1 fills no more** (design §13 V2): sizes are not measured, and the totals' sizes,
-///   `Disk`, `RepoHead`, Removed and the notices are their empty values until phase 2's M1, D2,
-///   D3, F3 and C3. Nothing watches merges before C2, so `merge_watch` is `NotYet` (D28.11).
+///   is in no count, and leaves every size total unknown until it is read (C94, D28.20).
+/// - **Sizes are the measure worker's** (D2, [`Measured`], [`of_held`]): a gone folder is
+///   `NoFolder`, one it has not measured `NotMeasured`. The totals' `can_go_build_outputs`
+///   leaves out each folder a chat is mid-turn in.
+/// - **Phase 1 fills no more** (design §13 V2): `Disk`, `RepoHead`, Removed and the notices are
+///   their empty values until phase 2's D3, F3 and C3. Nothing watches merges before C2, so
+///   `merge_watch` is `NotYet` (D28.11).
 ///   `generation` is the last event's, which [`answer`] sets.
 ///
 /// [`FolderState::NotRead`]: purlis_core::reposmodel::FolderState::NotRead
+#[cfg(test)]
 pub(crate) fn assembled(seen: Option<&Seen>) -> ReposModel {
+    assembled_with(seen, &Measured::default())
+}
+
+/// **`held`'s model, as known**: what its sweeper has seen, with the sizes its measure worker
+/// knows and who is mid-turn ([`Measured`]). What `repos_model` answers and each
+/// Repos view event carries.
+pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
+    let measured = Measured {
+        sizes: held.measure_sizes(),
+        mid_turn: held.mid_turn_folders(),
+    };
+    assembled_with(held.sweeper_seen().as_ref(), &measured)
+}
+
+/// **What the measure worker knows**, beside what the sweeper has seen (D2).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Measured {
+    /// Each folder's size, as measured.
+    pub(crate) sizes: BTreeMap<Folder, Size>,
+    /// The folders a chat is mid-turn in.
+    pub(crate) mid_turn: MidTurn,
+}
+
+/// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of
+/// them (at a clone, the workspace or the plane root), possibly in any.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct MidTurn {
+    pub(crate) folders: Vec<PathBuf>,
+    pub(crate) everywhere: bool,
+}
+
+impl Measured {
+    /// Whether a chat may be mid-turn in `row`'s folder: one works at it or below it, or one in
+    /// its turn is somewhere that could be any folder.
+    fn mid_turn_in(&self, row: &FolderRow) -> bool {
+        self.mid_turn.everywhere
+            || row.path.as_deref().is_some_and(|path| {
+                self.mid_turn
+                    .folders
+                    .iter()
+                    .any(|at| at.starts_with(Path::new(path)))
+            })
+    }
+}
+
+/// **[`assembled`], with the sizes the measure worker knows** and who is mid-turn.
+pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposModel {
     let workspaces = seen.map_or_else(Vec::new, |seen| {
         seen.workspaces
             .iter()
-            .map(|ws| workspace(seen, ws))
+            .map(|ws| workspace(seen, ws, measured))
             .collect()
     });
     ReposModel {
@@ -49,7 +103,7 @@ pub(crate) fn assembled(seen: Option<&Seen>) -> ReposModel {
 }
 
 /// One workspace, as its last listing and the answers heard since say.
-fn workspace(seen: &Seen, ws: &str) -> WorkspaceRepos {
+fn workspace(seen: &Seen, ws: &str, measured: &Measured) -> WorkspaceRepos {
     let (read, repos) = match seen.listings.get(ws) {
         None => (ReadState::Reading { done: 0, of: 0 }, Vec::new()),
         Some(listing) => {
@@ -65,13 +119,15 @@ fn workspace(seen: &Seen, ws: &str) -> WorkspaceRepos {
             let repos = listing
                 .repos
                 .iter()
-                .map(|repo| repo_folders(seen, listing, repo))
+                .map(|repo| repo_folders(seen, listing, repo, measured))
                 .collect();
             (first.state(), repos)
         }
     };
-    let (counts, totals) =
-        reposmodel::tally(repos.iter().flat_map(|repo: &RepoFolders| &repo.folders));
+    let (counts, totals) = reposmodel::tally(
+        repos.iter().flat_map(|repo: &RepoFolders| &repo.folders),
+        &|row| measured.mid_turn_in(row),
+    );
     WorkspaceRepos {
         workspace: ws.to_owned(),
         read,
@@ -85,14 +141,14 @@ fn workspace(seen: &Seen, ws: &str) -> WorkspaceRepos {
 }
 
 /// One repo's rows, in the order git listed its folders.
-fn repo_folders(seen: &Seen, listing: &Listing, repo: &str) -> RepoFolders {
+fn repo_folders(seen: &Seen, listing: &Listing, repo: &str, measured: &Measured) -> RepoFolders {
     let folders: Vec<FolderRow> = listing
         .folders
         .iter()
         .filter(|listed| listed.folder.repo == repo)
-        .filter_map(|listed| row(seen, listed))
+        .filter_map(|listed| row(seen, listed, measured))
         .collect();
-    let (_, subtotal) = reposmodel::tally(&folders);
+    let (_, subtotal) = reposmodel::tally(&folders, &|row| measured.mid_turn_in(row));
     RepoFolders {
         repo: repo.to_owned(),
         clone: CloneState::Cloned,
@@ -104,7 +160,7 @@ fn repo_folders(seen: &Seen, listing: &Listing, repo: &str) -> RepoFolders {
 
 /// A listed folder's row: its state from what was heard of it, by `state()`. `None` only where
 /// it lacks what its kind is keyed by, which a listed folder never does.
-fn row(seen: &Seen, listed: &ListedFolder) -> Option<FolderRow> {
+fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured) -> Option<FolderRow> {
     let folder = &listed.folder;
     let kind = match listed.branch {
         Some(_) => RowKind::Branch,
@@ -140,7 +196,11 @@ fn row(seen: &Seen, listed: &ListedFolder) -> Option<FolderRow> {
         size: if listed.gone {
             Size::NoFolder
         } else {
-            Size::NotMeasured
+            measured
+                .sizes
+                .get(folder)
+                .cloned()
+                .unwrap_or(Size::NotMeasured)
         },
         untouched_since: None,
         owner: None,
@@ -186,7 +246,7 @@ pub(crate) fn asked(
     let held = planes.held(plane)?;
     viewers.holds(window, plane);
     Ok(move || {
-        let (generation, model) = held.repos_answered(|| assembled(held.sweeper_seen().as_ref()));
+        let (generation, model) = held.repos_answered(|| of_held(&held));
         Ok(ReposModel {
             generation,
             ..model

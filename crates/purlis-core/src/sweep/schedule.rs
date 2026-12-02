@@ -31,6 +31,9 @@ use crate::forge::budget::Time;
 pub struct Timestamp(u64);
 
 impl Timestamp {
+    /// The clock's first moment: before any it reads.
+    pub const ZERO: Timestamp = Timestamp(0);
+
     /// The moment `time`'s monotonic clock reads now.
     pub fn read(time: &dyn Time) -> Self {
         Self(time.monotonic())
@@ -58,7 +61,7 @@ impl Timestamp {
     }
 
     /// The moment `by` later, at the clock's end at most.
-    fn after(self, by: Duration) -> Self {
+    pub(crate) fn after(self, by: Duration) -> Self {
         Self(
             self.0
                 .saturating_add(u64::try_from(by.as_millis()).unwrap_or(u64::MAX)),
