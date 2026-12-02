@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796219661491,
+  "lastUpdate": 1796222730685,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66066,6 +66066,48 @@ window.BENCHMARK_DATA = {
             "value": 100.89698999999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.125, 100.467, 100.897, 101.731, 101.783 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "891274ff80853c77b05a60e262fb846ccc45ec47",
+          "message": "Operator: a Pool's status is written only over the Pool as it was read (#8640) (#8656)\n\n* Operator: a Pool's status is written only over the Pool as it was read (#8640)\n\nThe pool status loop wrote a Pool's status as a merge patch worked out\nfrom the Pool as it last read it, with no precondition, so a write from an\nolder read replaced whatever was written in between: the twin of #8554.\npool_status_patch now takes the read Pool and names its resourceVersion,\nso the cluster refuses a stale write with a conflict; the watch then\nbrings the Pool as it is, and the status is worked out again from that.\nA conflict is logged at debug, since it is now expected.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V5ZVS8K088KHZ3JB4Q90RZ\nPurlis-Persona: steward\n\n* Operator: one helper names the read version on a Claim's and a Pool's status patch\n\nFrom the review of #8640: the stamping of resourceVersion was spelled two\nways, and the pool loop's conflict used a literal where CONFLICT exists. A\nPool read with no version is shown to name none.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V5ZVS8K088KHZ3JB4Q90RZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T14:00:04Z",
+          "tree_id": "0a004d9bed80eac4b2d6bac8515756ffe5442d54",
+          "url": "https://github.com/purlis/purlis/commit/891274ff80853c77b05a60e262fb846ccc45ec47"
+        },
+        "date": 1796222720281,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.516567,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.515, 0.516, 0.517, 0.518, 0.533 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.471895500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.167, 16.317, 16.472, 16.495, 16.519 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3245295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.980, 100.564, 101.325, 101.625, 102.327 ms"
           }
         ]
       }
