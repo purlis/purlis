@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796250357500,
+  "lastUpdate": 1796250674409,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66318,6 +66318,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6568895,
             "unit": "ms",
             "extra": "median of 5 runs: 101.004, 101.267, 101.657, 101.684, 103.332 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "185501722d3fe7316297ca860cbefba95263be8e",
+          "message": "Merge guard round 4: no over-refusals, linear cost, read/mapfile options by their own tables (#8643) (#8686)\n\n* Merge guard: hold a merge whose words the shell joins or splits (#7750, #7751)\n\nAn expansion of IFS splits the word it stands in, so gh${IFS}pr${IFS}merge\nran a merge the floor read as one program word. A program filled in from a\nvalue the same line sets (x=\"$(echo gh pr merge 5)\"; $x) was read as each\nCLI with no words after it, so the words the shell split off were never seen.\n\nThe floor now also reads a line with each IFS expansion spelled as a blank,\nand treats as unreadable (a merge) a program word, a find -exec program or a\ngit push word that the shell splits from a value the line may set: a name the\nline spells outside an expansion, one the shell sets itself (REPLY, _, ...),\na positional parameter, an indirect or flagged expansion, or any line that\nnames IFS or may plant a program. A value from the environment the command\nstarted with ($EDITOR notes.md, cargo test $ARGS) is read as before.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SEY7V8K3ZHM5WBCR41VHEZ\nPurlis-Persona: steward\n\n* Read what a line sets before reading its split words (#8592 round 2)\n\nThe merge guard floor now reads each name a line sets (a literal, a ref,\nor unreadable), chained through every inner line it reads, and reads a\nsegment again with those values filled in. It holds a split value it\ncannot read as a program or a wrapper word, a redirection or empty\nexpansion before the program, nested and zsh splitting forms, names in\ndecoded text, names the shell sets from the line, unquoted heredocs into\na shell, operator-carved blanks, and push options the line sets.\n\nPer the ruling on #8595, a shell whose script comes from stdin, a process\nsubstitution or a file the line writes is held unless the guard reads\nthat script (a literal echo, a printf of only %s and newlines rendered\nexactly, a quoted heredoc, a literal here-string).\n\nRemoves round 1 over-refusals: a value set to a literal is read as its\nwords, a branch or ref in a push passes, and IFS is matched as a name.\n\nCloses #7750, closes #7751, closes #8595.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TPBHWG41SXFM551NRYDS48\nPurlis-Persona: steward\n\n* Merge guard round 3: no over-refusals, linear cost, the remaining bypasses held (#8643)\n\nMust-pass: a NAME= word a program takes (make CC=$CC, docker -e T=$T, env PATH=$PATH:/x)\nsets nothing on the line; a literal value with a blank is filled in and read exactly\n(FLAGS=\"-D warnings\"; cargo clippy -- $FLAGS); a script written from a quoted heredoc and\nrun is read; xargs sh -c with a literal script is read.\n\nLinear: expansion offsets are bytes (no char_offset per expansion), literal values are\nshared (Rc) not cloned per use, readings are built left to right under a byte budget, nested\n${x${x… is read in place, names inside expansions are found in one pass.\n\nHeld: a name split across $'…'/$\"…\" or taken from a value; the #8595 shell behind\nenv/command/exec/nice/time/timeout/nohup/xargs/$SHELL/$0, subshells, compounds, >(bash),\nexec 3< <(…) and /dev/fd, BASH_ENV/ENV/ZDOTDIR and --rcfile; a file the line may write by\nany path, glob, cd or chmod; xcrun/npx before git push with an option; an unread value\nanywhere in a push word that may be an option; prompts (PS0-4, PROMPT_COMMAND, zsh's)\nset any unreadable way or as an array.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V4B90WXXFTSJPGT3YHSZBP\nPurlis-Persona: steward\n\n* Merge guard: read read/mapfile options by each builtin's own table (#8668)\n\nThe option scan took every option ending in t or s as taking a value, so\nthe name after mapfile -t or read -s was skipped and a name spelled across\na quoting boundary (a$'b') passed. Each builtin's options are now read by\nits own table, bundles such as -rs and -t5 included, and an option the\ntable doesn't name leaves the line unreadable.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VG6BGNVNWCJ7NX4JEGXDBS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T20:30:10Z",
+          "tree_id": "9fcdb51109e3949d990c8a0d4ce9ec764dd2a9d5",
+          "url": "https://github.com/purlis/purlis/commit/185501722d3fe7316297ca860cbefba95263be8e"
+        },
+        "date": 1796250665409,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5594254999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.547, 0.559, 0.559, 0.561, 0.564 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2828985,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.237, 16.275, 16.283, 16.324, 16.330 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3115085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.650, 101.151, 101.312, 102.598, 103.020 ms"
           }
         ]
       }
