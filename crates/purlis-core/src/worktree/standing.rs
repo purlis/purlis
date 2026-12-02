@@ -398,6 +398,13 @@ pub fn removal_id() -> Option<ulid::Ulid> {
         .or_else(|| crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok())
 }
 
+/// **The mark of the removal running on this thread**, inside [`under_mark`]; `None` outside
+/// one. What a path that clears a gone folder compares a folder's open marker with, so that a
+/// removal's own work is never held by its own mark (A2.3, R-131).
+pub fn current_mark() -> Option<ulid::Ulid> {
+    MARK.with(std::cell::Cell::get)
+}
+
 thread_local! {
     /// The mark of the removal running on this thread, inside [`under_mark`].
     static MARK: std::cell::Cell<Option<ulid::Ulid>> = const { std::cell::Cell::new(None) };

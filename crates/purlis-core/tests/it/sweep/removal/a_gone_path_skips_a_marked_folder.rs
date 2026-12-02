@@ -125,8 +125,18 @@ fn recovery_unlocks_a_registration_whose_lock_names_an_ended_mark_and_only_that_
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let (_state, records) = project_state(&f);
+    // Each folder is cut before its mark: no folder is cut where a mark is open.
+    for piece in ["ended", "running", "theirs"] {
+        cut(&f, piece);
+    }
     let lock = |piece: &str, reason: &str| {
-        let path = cut(&f, piece);
+        let path = f
+            .plane
+            .join("workspaces")
+            .join(&f.ws)
+            .join(".worktrees")
+            .join(&f.repo)
+            .join(piece);
         git(
             &f.clone,
             &[
@@ -159,10 +169,10 @@ fn recovery_unlocks_a_registration_whose_lock_names_an_ended_mark_and_only_that_
     }
     lock("ended", &sweep::lock_reason(ended.id));
     // A mark still open, its holder acting on it.
-    let open = mark("open", 2);
-    let _open_held = records.lock_mark(&open).unwrap().expect("free");
-    records.step(&open, marked_by_another(&open)).unwrap();
-    lock("open", &sweep::lock_reason(open.id));
+    let running = mark("running", 2);
+    let _open_held = records.lock_mark(&running).unwrap().expect("free");
+    records.step(&running, marked_by_another(&running)).unwrap();
+    lock("running", &sweep::lock_reason(running.id));
     // Someone else's lock.
     lock("theirs", "on a USB disk");
 
@@ -170,8 +180,8 @@ fn recovery_unlocks_a_registration_whose_lock_names_an_ended_mark_and_only_that_
 
     assert_eq!(registered(&f, "ended").and_then(|p| p.locked), None);
     assert_eq!(
-        registered(&f, "open").and_then(|p| p.locked),
-        Some(sweep::lock_reason(open.id))
+        registered(&f, "running").and_then(|p| p.locked),
+        Some(sweep::lock_reason(running.id))
     );
     assert_eq!(
         registered(&f, "theirs").and_then(|p| p.locked).as_deref(),

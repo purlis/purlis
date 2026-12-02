@@ -405,6 +405,9 @@ pub enum PruneKept {
     GoneTaskRunning(finished::Folder),
     /// Its folder is gone, and its branch is not finished.
     GoneNotFinished(finished::Folder, NotFinished),
+    /// Its folder is gone, and another removal holds it, or whether one does cannot be told
+    /// (A2.3, R-131): that removal clears it.
+    BeingRemoved(finished::Folder),
     /// git's registration of it is locked, for a reason that is not purlis's (C45), as git
     /// holds it: raw, until [`Kept`] cleans it.
     Locked(Option<String>),
@@ -431,6 +434,9 @@ impl From<PruneKept> for Kept {
             PruneKept::NotFinished(not) => Self::Not(not),
             PruneKept::GoneTaskRunning(folder) => Self::Task(clears(&folder)),
             PruneKept::GoneRecordAlone(folder) => Self::Not(NotFinished::Unread(clears(&folder))),
+            PruneKept::BeingRemoved(_) => Self::Not(NotFinished::Unread(
+                "purlis is already removing it, or could not tell whether it is".to_owned(),
+            )),
             PruneKept::GoneNotFinished(folder, not) => Self::Not(NotFinished::Unread(format!(
                 "{}, and {}",
                 clears(&folder),
@@ -527,6 +533,105 @@ pub(crate) fn folder_stands(plane: &std::path::Path, folder: &Folder) -> Option<
         Ok(_) => Some(true),
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => Some(false),
         Err(_) => None,
+    }
+}
+
+/// **Takes off purlis's leftover registration locks in `ws`** (A2.3, R-131): each lock of git's
+/// whose reason names a mark that has ended, and whose mark's lock can be taken; never one that
+/// names an open mark, nor anyone else's. A run that removes does it before it reads.
+#[cfg(unix)]
+pub fn unlock_ended(plane: &std::path::Path, ws: &str, records: &dyn Records) {
+    removing::unlock_ended(plane, ws, records);
+}
+
+/// **Whether `folder` of the project at `plane` is being removed** (A2.3, R-106, D7.9): one
+/// `stat` of its open marker in the project's app state. `Ok(false)` where the project has no
+/// app state on this machine, so no mark of it can be open; `Err` where it cannot be told,
+/// which every caller takes as held (fail closed).
+pub fn being_removed(plane: &std::path::Path, folder: &Folder) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        match crate::appstate::dir(plane) {
+            Some(state) => intent::being_removed(&state, folder),
+            None => Ok(false),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows records no removal yet (D27.2): no marker is ever made there.
+        let _ = (plane, folder);
+        Ok(false)
+    }
+}
+
+/// **The mark id `folder`'s open marker holds**, where it stands ([`being_removed`]): what a
+/// path that clears a gone folder reads, so that a removal's own work under its mark
+/// ([`crate::worktree::standing::under_mark`]) is not held by its own marker. `Err` where it
+/// cannot be read (fail closed).
+pub fn marker_held_by(plane: &std::path::Path, folder: &Folder) -> std::io::Result<Option<String>> {
+    #[cfg(unix)]
+    {
+        match crate::appstate::dir(plane) {
+            Some(state) => intent::marker_held_by(&state, folder),
+            None => Ok(None),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (plane, folder);
+        Ok(None)
+    }
+}
+
+/// **A folder purlis is removing, as each reader is told it** (A2.3, R-130, design §3.4 and
+/// UI.8): its words word for word from the design's sentences for each reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeingRemoved {
+    pub folder: Folder,
+}
+
+/// What the person's own terminal is told where its removal meets a folder being removed
+/// (R-129): it exits 0, since the removal it asked for is happening.
+pub const ALREADY_REMOVING: &str = "purlis is already removing this folder.";
+
+impl BeingRemoved {
+    /// **What a chat is told** (R-130, D24.4): the clause that sends it to Repos only once the
+    /// Repos view is mounted ([`view_is_mounted`]).
+    pub fn to_a_chat(&self) -> String {
+        let said = "purlis is removing this folder: its work is merged, or kept on its branch. \
+                    Nothing can be written here now. Work on a new branch.";
+        if view_is_mounted() {
+            format!("{said} If you need this folder, ask the person to restore it from Repos.")
+        } else {
+            said.to_owned()
+        }
+    }
+
+    /// **What the window says where a chat's start reaches it** (R-130, UI.8): no Repos in it,
+    /// mounted or not.
+    pub fn in_window(&self) -> String {
+        "purlis is removing this folder. Start the chat on a new branch.".to_owned()
+    }
+
+    /// **A chat's refusal**: the folder, by its repo and name, then [`Self::to_a_chat`]. Both
+    /// names are a branch folder's, which purlis checked: no chat-chosen text is in it.
+    pub fn refusal(&self) -> String {
+        format!(
+            "{}'s branch folder '{}': {}",
+            self.folder.repo,
+            self.folder.piece,
+            self.to_a_chat()
+        )
+    }
+
+    /// **A chat's refusal where whether it is being removed cannot be told** (fail closed): the
+    /// folder, why, and the same way on.
+    pub fn unread(folder: &Folder, why: &std::io::Error) -> String {
+        format!(
+            "{}'s branch folder '{}': purlis could not tell whether it is removing this folder \
+             ({why}), so nothing can be written here now. Work on a new branch.",
+            folder.repo, folder.piece
+        )
     }
 }
 

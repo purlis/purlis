@@ -1330,6 +1330,11 @@ fn claim(
             lines: vec![Say::Fail(why.into())],
             code: crate::hookwire::CLAIM_HELD,
         },
+        // And where purlis is removing the folder (R-128): the chat's sentence, naming it.
+        Err(crate::piececlaim::Refusal::BeingRemoved(why)) => Answer::Said {
+            lines: vec![Say::Fail(why.into())],
+            code: crate::hookwire::BEING_REMOVED,
+        },
         Err(crate::piececlaim::Refusal::Otherwise(why)) => Answer::No { why },
     }
 }

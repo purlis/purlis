@@ -2982,6 +2982,11 @@ impl Chats {
         size: Size,
         why: Why,
     ) -> Result<u32, String> {
+        // A folder purlis is removing starts no chat (A2.3, R-127): refused before anything
+        // runs where its mark is already there.
+        if let Some(refused) = self.held_by_a_removal(chat) {
+            return Err(refused);
+        }
         let session = purlis_core::opening::phase("open_session", || {
             self.open_it(
                 chat,
@@ -3004,8 +3009,29 @@ impl Chats {
                 ready.first_message.as_deref(),
             )
         })?;
+        // And read again now the chat is registered as open, under the lock a mark is taken
+        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
+        // two one always sees the other. Refused here, the session is closed.
+        if let Some(refused) = self.held_by_a_removal(chat) {
+            if let Err(why) = self.close(session) {
+                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
+            }
+            return Err(refused);
+        }
         self.floorless_at(session, ready.floorless.clone());
         Ok(session)
+    }
+
+    /// **What the window says where `chat` may not start in its branch folder** (A2.3, R-127,
+    /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
+    /// chat outside a branch folder, or one free to start there.
+    fn held_by_a_removal(&self, chat: &Chat) -> Option<String> {
+        let at = purlis_core::worktree::locate(&self.project, chat.cwd.as_deref()?)?;
+        let who =
+            purlis_core::pieces::Who::here(None, None, None).for_chat(chat.identity.id.clone());
+        purlis_core::piececlaim::starting(&self.project, &at, &who, jiff::Timestamp::now())
+            .err()
+            .map(|not| not.in_window())
     }
 
     /// Says why chat `session` runs with no sandbox where the floor could not be applied
@@ -11276,3 +11302,7 @@ mod windows_tests;
 #[cfg(test)]
 #[path = "chats/tests/switching.rs"]
 mod switching_tests;
+
+#[cfg(all(test, unix))]
+#[path = "chats/tests/a_start_in_a_folder_being_removed.rs"]
+mod a_start_in_a_folder_being_removed_tests;

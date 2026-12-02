@@ -66,7 +66,8 @@ fn a_re_cut_folder_s_claim_survives_a_roll_forward() {
             "again",
         ],
     );
-    let now = "2026-11-29T10:00:00Z".parse().unwrap();
+    // Claimed before the roll-forward's own clock, so its late `removed` reads after the claim.
+    let now = "2025-11-24T15:00:00Z".parse().unwrap();
     pieces::record(
         &f.plane,
         &f.ws,

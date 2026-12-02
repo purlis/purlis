@@ -190,6 +190,8 @@ impl Project {
             .current_dir(&self.root)
             .env_clear()
             .env("CHARTER_ROOT", &self.root)
+            // Fenced to this test's own folder, wherever the temporary folder is.
+            .env(purlis_core::fence::VAR, &self.base)
             .env("HOME", &self.home)
             .env("CHARTER_CONFIG_HOME", self.home.join(".config"))
             .env("PATH", "/usr/bin:/bin")
@@ -222,6 +224,8 @@ impl Project {
             .current_dir(&self.root)
             .env_clear()
             .env("CHARTER_ROOT", &self.root)
+            // Fenced to this test's own folder, wherever the temporary folder is.
+            .env(purlis_core::fence::VAR, &self.base)
             .env("HOME", &self.home)
             .env("CHARTER_CONFIG_HOME", self.home.join(".config"))
             .env("CHARTER_HARNESS", "claude-code")
@@ -357,6 +361,14 @@ fn a_prune_elsewhere_skips_a_marked_folder() {
     // The removal in flight has the folder off its place; git still lists its registration.
     std::fs::remove_dir_all(&p.p1).expect("gone");
     let ran = p.purlis(&["worktree", "prune", "--workspace", "alpha"]);
+    // The prune ran, and kept the folder it found held (no vacuous pass on a refused run).
+    assert_eq!(
+        ran.status.code(),
+        Some(0),
+        "{}\n{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
     assert!(
         p.registered("p1"),
         "a prune in another process cleared a marked folder's registration: {}\n{}",

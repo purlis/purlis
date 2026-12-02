@@ -2385,7 +2385,8 @@ pub enum GitWork {
     /// where no live chat holds it, as a brokered write does ([`crate::piececlaim::take`]). It
     /// answers an empty `Said` with exit 0 where the chat may write, and a `Said` with exit
     /// [`CLAIM_HELD`] and the refusal as its one line where another live chat holds the folder:
-    /// the one answer the asking guard refuses on. Any `No` (a chat the app does not have open,
+    /// one answer the asking guard refuses on, beside [`BEING_REMOVED`] where purlis is removing
+    /// the folder. Any `No` (a chat the app does not have open,
     /// a name that cannot be a branch folder, a claim it could not judge) lets the git run, as
     /// no answer does. Asked with [`GitAsk::alive`] off: the guard's wait is bounded, and a
     /// liveness line would only spend it. A kind of its own, so an app that does not know it
@@ -2401,6 +2402,13 @@ pub enum GitWork {
 /// the folder: the one answer the guard on a chat's own git refuses on (#3931, the review of
 /// #4129). Not 1, which any failure could say.
 pub const CLAIM_HELD: u8 = 3;
+
+/// The exit status a [`GitWork::WorktreeClaim`] is answered with where purlis is removing the
+/// folder (A2.3, R-128, D12.2), or cannot tell whether it is (fail closed): the guard on a
+/// chat's own git refuses on it too, with the one line the answer carries. An app older than
+/// this answers no such status, and its guard lets the git run, as no answer does: the
+/// removal's safety never rests on the guard.
+pub const BEING_REMOVED: u8 = 4;
 
 /// What plain git would do in a branch folder, as a [`GitWork::WorktreeClaim`] names it.
 ///

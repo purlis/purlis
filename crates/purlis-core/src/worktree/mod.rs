@@ -349,6 +349,23 @@ pub enum Refusal {
         terminal: String,
         window: String,
     },
+    /// **purlis is removing a folder at this place** (A2.3, design §3.4): its open marker
+    /// stands, so nothing cuts a folder there again or clears it until that removal ends.
+    #[error(
+        "purlis is already removing {repo}'s branch folder '{piece}', so nothing was done \
+         there. Use another name, or wait for the removal to end"
+    )]
+    BeingRemoved { repo: String, piece: String },
+    /// Whether purlis is removing a folder at this place cannot be told: held (fail closed).
+    #[error(
+        "purlis could not tell whether it is removing {repo}'s branch folder '{piece}' \
+         ({why}), so nothing was done there"
+    )]
+    BeingRemovedUnread {
+        repo: String,
+        piece: String,
+        why: String,
+    },
     #[error("could not {what} {path}: {why}")]
     Io {
         what: &'static str,
@@ -368,6 +385,14 @@ impl Refusal {
     pub fn in_window(&self) -> String {
         match self {
             Self::BadWorkspace(ws) => format!("'{ws}' does not name a workspace in this project."),
+            // UI.8's start sentence: a branch cut at a folder being removed is a start there.
+            Self::BeingRemoved { .. } => {
+                "purlis is removing this folder. Start the chat on a new branch.".to_owned()
+            }
+            Self::BeingRemovedUnread { piece, why, .. } => format!(
+                "purlis could not tell whether it is removing the folder '{piece}' ({why}), so \
+                 it did nothing there. Start the chat on a new branch."
+            ),
             Self::BadPiece(name) => format!(
                 "'{name}' cannot name a branch's folder: use letters, digits, '.', '_' and '-', \
                  starting with a letter or digit."
@@ -1017,6 +1042,9 @@ pub fn add_vetted(
     })?;
     let asked = branch.unwrap_or(piece);
     name::branch_name_ok(asked)?;
+    // A folder another removal has the place of is never cut there again (A2.3): that
+    // removal, rolled forward, would take the new folder for its own.
+    not_marked(plane, ws, repo, piece)?;
 
     let clone = clone_dir(plane, ws, repo)?;
 
@@ -1251,6 +1279,8 @@ fn remove_as(
     let removed = if exists {
         remove_present(&path, &clone, piece, force, delete_branch, branch_stays)
     } else {
+        // A gone folder another removal holds is that removal's to clear (R-131).
+        not_marked(plane, ws, repo, piece)?;
         clear_stale(plane, ws, repo, piece, &clone)
     };
     if removed.is_ok() {
@@ -1279,10 +1309,40 @@ pub fn clear_gone(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<boo
             ),
         });
     }
+    // A gone folder another removal holds is that removal's to clear (R-131).
+    not_marked(plane, ws, repo, piece)?;
     match clear_stale(plane, ws, repo, piece, &clone) {
         Ok(_) => Ok(true),
         Err(Refusal::NoSuchPiece { .. }) => Ok(false),
         Err(other) => Err(other),
+    }
+}
+
+/// **`Ok` where no other removal holds the folder `piece`** (A2.3, R-131): its open marker is
+/// not there, or it is this thread's own removal's ([`standing::current_mark`]). A marker
+/// that cannot be read holds it (fail closed).
+fn not_marked(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<(), Refusal> {
+    let folder = crate::sweep::Folder {
+        ws: ws.to_owned(),
+        repo: repo.to_owned(),
+        piece: piece.to_owned(),
+    };
+    match crate::sweep::marker_held_by(plane, &folder) {
+        Ok(None) => Ok(()),
+        Ok(Some(held))
+            if standing::current_mark().is_some_and(|mine| held.trim() == mine.to_string()) =>
+        {
+            Ok(())
+        }
+        Ok(Some(_)) => Err(Refusal::BeingRemoved {
+            repo: repo.to_owned(),
+            piece: piece.to_owned(),
+        }),
+        Err(why) => Err(Refusal::BeingRemovedUnread {
+            repo: repo.to_owned(),
+            piece: piece.to_owned(),
+            why: why.to_string(),
+        }),
     }
 }
 
@@ -1336,6 +1396,56 @@ pub(crate) fn clear_registration(
     }
     clear_stale(plane, ws, repo, piece, &clone)?;
     crate::pieceupdate::forget_notes(plane, &clone.join(".git").join("worktrees").join(piece));
+    Ok(true)
+}
+
+/// **Takes git's lock off the registration of `piece`** where purlis's `mark` wrote it
+/// (A2.3, R-131): `Ok(false)` where git lists it no more or it is not locked; a lock for any
+/// other reason is a refusal, and is left.
+pub(crate) fn unlock_registration(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    mark: ulid::Ulid,
+) -> Result<bool, Refusal> {
+    relocation_refusal(plane)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let Some(found) = list(plane, ws, repo)?
+        .into_iter()
+        .find(|p| p.piece == piece)
+    else {
+        return Ok(false);
+    };
+    let Some(reason) = &found.locked else {
+        return Ok(false);
+    };
+    if crate::sweep::purlis_locked(reason) != Some(mark) {
+        return Err(Refusal::Stuck {
+            what: "worktree unlock".into(),
+            terminal: format!(
+                "git's record of '{piece}' is locked by something other than this removal, so \
+                 purlis left it as it is"
+            ),
+            window: format!(
+                "Something other than this removal locked git's record of '{piece}', so purlis \
+                 left it as it is."
+            ),
+        });
+    }
+    let at = within_workspace(plane, ws, &found.path)?;
+    let unlocked = git::run(
+        &clone,
+        &["worktree", "unlock", "--", &at.display().to_string()],
+        git::READ,
+    )?;
+    if !unlocked.ok() {
+        return Err(Refusal::Stuck {
+            what: "worktree unlock".into(),
+            terminal: unlocked.err.trim().to_owned(),
+            window: format!("git would not unlock its record of '{piece}'."),
+        });
+    }
     Ok(true)
 }
 

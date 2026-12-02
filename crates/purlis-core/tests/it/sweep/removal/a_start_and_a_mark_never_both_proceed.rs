@@ -69,6 +69,7 @@ pub struct Outcome {
     pub removed: bool,
     /// The steps of the folder's marks, each mark's in order.
     pub marks: Vec<Vec<StepKind>>,
+    #[expect(dead_code, reason = "shown in a failing assertion's Debug")]
     pub said: Vec<String>,
 }
 
