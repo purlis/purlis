@@ -1141,17 +1141,80 @@ impl ForgeRoutes {
         Ok(again)
     }
 
+    /// **A chat started again while a run of its own still has a route** (#8673): a restart on
+    /// its conversation, which keeps the old run open until the new one has started. The new
+    /// run is held to a route as the old one has (one that covers its lane's repo, where the old
+    /// one did), as a lane is held to its parent's ([`Self::guard_handed`]): started once more
+    /// after [`ROUTE_RETRY_AFTER`] where it falls short, and refused if it still does, so the
+    /// chat runs on as it was and its restart stays owed. A restart owed to hand a chat put back
+    /// a route of its own (#7962) came at once for every such chat after a relaunch, and a route
+    /// read that failed among them started the chat with none, its `gh` saying it "was started
+    /// with no forge access", owed nothing more. Only a repo the pin still allows holds it: one
+    /// an administrator pinned since is no route this start could be given (D3g). Where no run
+    /// of the chat has such a route, a chat another chat started is held to that chat
+    /// ([`Self::guard_handed`]) and any other starts as [`Self::guard`] starts it.
+    pub fn guard_again(
+        &self,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        chain: Option<&str>,
+        handed: Option<&Handed>,
+    ) -> Result<RouteGuard<'_>, String> {
+        let lane = handed.and_then(|handed| handed.lane.as_ref());
+        // A route's repos are named without a port: a forge's own (443) is the one asked.
+        let pin = (self.seams.pin)(project);
+        let unpinned = |(host, _): &(String, String)| {
+            purlis_core::forge::pin::pinned_forge(pin.as_ref(), host, 443).is_none()
+        };
+        let Some(wanted) = self.wanted_of_chat(chat, lane, Some(run), &unpinned) else {
+            return match handed {
+                Some(handed) => self.guard_handed(chat, run, project, chain, handed),
+                None => Ok(self.guard(chat, run, project, chain)),
+            };
+        };
+        let first = self.guard(chat, run, project, chain);
+        if wanted.met_by(first.params.as_ref()) {
+            return Ok(first);
+        }
+        drop(first);
+        std::thread::sleep(ROUTE_RETRY_AFTER);
+        let again = self.guard(chat, run, project, chain);
+        if wanted.met_by(again.params.as_ref()) {
+            return Ok(again);
+        }
+        Err(NO_ROUTE_LIKE_ITS_EARLIER_RUN.to_owned())
+    }
+
     /// What a chat `handed` names as its parent holds it to: `None` where the parent has no
     /// live route, or none that covers the lane's repo.
     fn wanted_of(&self, handed: &Handed) -> Option<Wanted> {
         let parent = handed.parent.as_deref()?;
+        self.wanted_of_chat(parent, handed.lane.as_ref(), None, &|_| true)
+    }
+
+    /// What the live routes of chat `chat` (by its stable id), other than run `except`'s, hold a
+    /// route to, counting only the repos `counts` keeps: `None` where it has none, or none that
+    /// covers `lane`.
+    fn wanted_of_chat(
+        &self,
+        chat: &str,
+        lane: Option<&(String, String)>,
+        except: Option<&str>,
+        counts: &dyn Fn(&(String, String)) -> bool,
+    ) -> Option<Wanted> {
         let live = self.live();
-        let mut routes = live.values().filter(|live| live.chat == parent).peekable();
-        routes.peek()?;
-        match &handed.lane {
+        let mut repos = live
+            .iter()
+            .filter(|(run, live)| live.chat == chat && Some(run.as_str()) != except)
+            .flat_map(|(_, live)| live.repos.iter())
+            .filter(|repo| counts(repo))
+            .peekable();
+        repos.peek()?;
+        match lane {
             None => Some(Wanted::AnyRoute),
-            Some(lane) => routes
-                .any(|live| live.repos.iter().any(|repo| same_repo(repo, lane)))
+            Some(lane) => repos
+                .any(|repo| same_repo(repo, lane))
                 .then(|| Wanted::Repo(lane.clone())),
         }
     }
@@ -2056,17 +2119,6 @@ pub fn routes() -> Option<&'static ForgeRoutes> {
     ROUTES.get()
 }
 
-/// A run starts (`chats.rs`): its route, held by a guard that stops it unless the chat opens.
-/// **Slice B puts the params in the run's environment**; until it merges nothing is handed over.
-pub fn guard(
-    chat: &str,
-    run: &str,
-    project: &Path,
-    chain: Option<&str>,
-) -> Option<RouteGuard<'static>> {
-    Some(routes()?.guard(chat, run, project, chain))
-}
-
 /// **Who started a chat, as its route is held to** ([`ForgeRoutes::guard_handed`], #7870).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Handed {
@@ -2126,16 +2178,16 @@ pub fn lane_of(folder: &Path) -> Option<(String, String)> {
 /// sign-in read or a listener that several starts asked of at once to settle.
 pub const ROUTE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// A chat another chat started (`chats.rs`): a route of its own wherever its parent has one
-/// ([`ForgeRoutes::guard_handed`]), or the reason it is not started.
-pub fn guard_handed(
+/// A chat started, not put back (`chats.rs`): a route held to the one its earlier run still has,
+/// or to its parent's ([`ForgeRoutes::guard_again`]), or the reason it is not started.
+pub fn guard_again(
     chat: &str,
     run: &str,
     project: &Path,
     chain: Option<&str>,
-    handed: &Handed,
+    handed: Option<&Handed>,
 ) -> Option<Result<RouteGuard<'static>, String>> {
-    Some(routes()?.guard_handed(chat, run, project, chain, handed))
+    Some(routes()?.guard_again(chat, run, project, chain, handed))
 }
 
 /// What a chat is told when the chat that started it has a forge route and its own could not be
@@ -2144,6 +2196,13 @@ pub const NO_ROUTE_LIKE_ITS_PARENT: &str = "purlis could not make this chat a fo
     though the chat that started it has one, so it was not started: without one it could not \
     fetch, update or push. Start it again; if it is refused again, check your sign-in under \
     Settings › You › Accounts.";
+
+/// What a chat started again is told when its earlier run has a forge route and the new run's
+/// could not be made (#8673): it was not started again, so its program runs on as it was.
+pub const NO_ROUTE_LIKE_ITS_EARLIER_RUN: &str = "purlis could not make this chat's new start a \
+    forge route, though the run it replaces has one, so it was not started again and runs on as \
+    it was. Restart it again; if it is refused again, check your sign-in under Settings › You › \
+    Accounts.";
 
 /// A chat put back from the session host (`chats.rs`): the route the app's own git takes for it
 /// ([`ForgeRoutes::guard_reattached`]), with nothing handed to its program.

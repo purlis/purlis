@@ -5579,18 +5579,25 @@ impl Chats {
                             crate::forgeroute::guard_reattached(chat_id, run, project, chain)
                                 .map(Ok)
                         }
-                        // A chat another chat started has a route wherever that chat has one, or
-                        // is not started (#7870).
-                        Some(from) => {
-                            let handed = crate::forgeroute::Handed {
+                        // A chat started again while its earlier run has a route (a restart,
+                        // which keeps the old run open until this one starts) gets one too, or
+                        // is not started again (#8673). A chat another chat started has a route
+                        // wherever that chat has one, or is not started (#7870).
+                        from => {
+                            let handed = from.as_ref().map(|from| crate::forgeroute::Handed {
                                 parent: from.id.clone(),
                                 lane: chat.cwd.as_deref().and_then(crate::forgeroute::lane_of),
                                 // No id until this start minted one: never started before.
                                 first_start: chat.identity.id.is_none(),
-                            };
-                            crate::forgeroute::guard_handed(chat_id, run, project, chain, &handed)
+                            });
+                            crate::forgeroute::guard_again(
+                                chat_id,
+                                run,
+                                project,
+                                chain,
+                                handed.as_ref(),
+                            )
                         }
-                        None => crate::forgeroute::guard(chat_id, run, project, chain).map(Ok),
                     }
                 })
                 .transpose()
