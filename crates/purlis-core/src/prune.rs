@@ -289,8 +289,10 @@ pub fn refused_for_records(why: &str) -> String {
     )
 }
 
-/// **Who is open as a terminal can tell it, with no app** (R-061): no chat is known to stand in
-/// a folder, and a claimed folder is kept, since whose claims are live cannot be told.
+/// **Who is open as a terminal can tell it, with no app** (R-061, R-156, D28.25), the person's
+/// run and a chat's alike: with no app, no purlis chat stands in a folder through the app, so
+/// none is read as standing in one; and `live` is `None`, so a folder any chat has claimed is
+/// kept, since whose claims are live cannot be told.
 pub fn by_a_terminal() -> crate::dispatchplace::OpenChats {
     crate::dispatchplace::OpenChats {
         live: None,
