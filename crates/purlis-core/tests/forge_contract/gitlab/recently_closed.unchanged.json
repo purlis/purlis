@@ -1,0 +1,32 @@
+{
+  "source": "Recorded from gitlab.com on 2026-12-01 at 10:04:01Z (curl, REST API v4, unauthenticated): a conditional re-read of recently_closed.json's page with If-None-Match, two seconds after it, which GitLab answered 304 Not Modified with no body. The measurement R-231 asks about, for GitLab: this one 304, whose RateLimit-Observed went from 2 on the page to 3, so gitlab.com counts a 304 against the unauthenticated limit; how often a 304 comes at the poll's interval stays C2.2's day of measurement.",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/gitlab-org%2Fcli/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "",
+        "err": "",
+        "status": 304,
+        "headers": [
+          [
+            "etag",
+            "W/\"31e3f0dc05a5f7ef956600e6f919bd1e\""
+          ],
+          [
+            "ratelimit-observed",
+            "3"
+          ]
+        ]
+      }
+    }
+  ]
+}

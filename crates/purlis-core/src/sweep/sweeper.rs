@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::dispatchplace::OpenChats;
+use crate::dispatchplace::{HostUnknown, OpenChats};
 use crate::filelock;
 use crate::forge::budget::Time;
 use crate::forklock::counting::{self, Carried};
@@ -37,9 +37,11 @@ use crate::pieces::Who;
 use crate::worktree::git;
 
 use super::{
-    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mark, Mode,
-    Pending, Records, Removal, RemovedLine, Schedule, Scope, Step, Swept, Timestamp, Trigger,
+    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mode, Pending,
+    Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
 };
+#[cfg(not(unix))]
+use super::{Mark, RemovedLine, Step};
 
 /// The lock file in the project's app state (`<data>/app-state/<clone key>/`).
 pub const LOCK_FILE: &str = "sweeper.lock";
@@ -53,6 +55,113 @@ pub const RECORDS: [&str; 2] = ["removed-folders", "removing"];
 pub trait WhoIsOpen: Send + Sync {
     /// The chats open now. Read at the start of each run and again for each folder.
     fn open_chats(&self) -> OpenChats;
+}
+
+/// **What the session host said of who is open** (H1.1, R-630): told once, from any thread,
+/// with its chats, or why they are not known.
+pub type Said = Box<dyn FnOnce(Result<OpenChats, HostUnknown>) + Send>;
+
+/// **The session host's side of who is open, bounded** (H1.1, R-630, D24.12): a call to the host
+/// is started by the asker and waited for on the shared clock ([`Time::wait_until_or`]) at most
+/// `within`, `sweep::Limits.host_answer_within`. Past it, who is open reads not known with
+/// [`HostUnknown::NotAnswered`], and the sweeper's thread goes on.
+///
+/// **One call at a time.** A read while a call is under way waits for that call's answer, until
+/// that call's own bound. A read once a call has gone unanswered past its bound reads not known at
+/// once and asks nothing more, so a hung host costs the run one bound, not one for each folder
+/// read; once that call is answered or lost, or a whole further bound has passed with no word of
+/// it, as the next run finds it, the next read asks again, and a late answer is never taken for
+/// who is open now. A call the host never answers costs it at most one more call each two bounds.
+///
+/// **A shared answer is never older than a read on the same thread** (R-070). Only reads made
+/// at once, from other threads, share a call, and so take an answer to a call sent before they
+/// began. The sweeper reads who is open from its one thread, each read after the last has
+/// returned, which it does only once that call is answered or past its bound: a read after a
+/// run's mark therefore never joins a call sent before it, and asks again. A second reader on
+/// another thread that needs who is open as of its own read is to ask through an `AskTheHost`
+/// of its own.
+pub struct AskTheHost {
+    time: Arc<dyn Time>,
+    within: u64,
+    asking: Mutex<Option<Arc<Asking>>>,
+}
+
+/// One call to the host, and what it said once it has.
+struct Asking {
+    by: u64,
+    said: Mutex<Option<Result<OpenChats, HostUnknown>>>,
+}
+
+impl Asking {
+    fn said(&self) -> Option<Result<OpenChats, HostUnknown>> {
+        self.said
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl AskTheHost {
+    /// Waits on `time`, at most `within` for each call.
+    pub fn new(time: Arc<dyn Time>, within: std::time::Duration) -> AskTheHost {
+        AskTheHost {
+            time,
+            within: u64::try_from(within.as_millis()).unwrap_or(u64::MAX),
+            asking: Mutex::new(None),
+        }
+    }
+
+    /// Who is open, as the host says it within its bound: `ask` starts the call and hands the
+    /// host's answer to the [`Said`] it is given, whenever it comes. Called with no lock held but
+    /// this one's own, which is let go before `ask` runs and before the wait.
+    pub fn open_chats(&self, ask: impl FnOnce(Said)) -> OpenChats {
+        let (asking, new) = {
+            let mut held = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*held {
+                Some(asking)
+                    if asking.said().is_none()
+                        && self.time.monotonic() < asking.by.saturating_add(self.within) =>
+                {
+                    if self.time.monotonic() >= asking.by {
+                        return not_answered(HostUnknown::NotAnswered);
+                    }
+                    (Arc::clone(asking), false)
+                }
+                _ => {
+                    let asking = Arc::new(Asking {
+                        by: self.time.monotonic().saturating_add(self.within),
+                        said: Mutex::new(None),
+                    });
+                    *held = Some(Arc::clone(&asking));
+                    (asking, true)
+                }
+            }
+        };
+        if new {
+            let (told, time) = (Arc::clone(&asking), Arc::clone(&self.time));
+            ask(Box::new(move |said| {
+                let mut kept = told.said.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.get_or_insert(said);
+                drop(kept);
+                time.wake();
+            }));
+        }
+        self.time
+            .wait_until_or(asking.by, &|| asking.said().is_some());
+        match asking.said() {
+            Some(Ok(open)) => open,
+            Some(Err(why)) => not_answered(why),
+            None => not_answered(HostUnknown::NotAnswered),
+        }
+    }
+}
+
+/// Who is open, not known, because the session host did not say, for `why`.
+fn not_answered(why: HostUnknown) -> OpenChats {
+    OpenChats {
+        unknown_why: Some(why),
+        ..not_known()
+    }
 }
 
 /// **How this app stands to its project's sweeper** (design §3.2, §3.9).
@@ -135,14 +244,17 @@ impl Lock {
     }
 }
 
-/// **The records a phase-1 run reads** (design §3.4, §3.6): only the version check, over the
-/// project's Removed and intent record. Nothing writes them before phase 2's R1, so every write
-/// and every read of a mark is refused: an error, never "nothing open" (D26.11).
+#[cfg(not(unix))]
+/// **The records a run reads where the intent record is not built** (Windows, D27.2): only the
+/// version check, over the project's Removed and intent record. Every write and every read of a
+/// mark is refused: an error, never "nothing open" (D26.11). On unix it is
+/// [`super::intent::StateRecords`].
 #[derive(Debug, Clone)]
 pub struct StateRecords {
     pub state: PathBuf,
 }
 
+#[cfg(not(unix))]
 impl StateRecords {
     fn not_yet() -> io::Error {
         io::Error::new(
@@ -152,6 +264,7 @@ impl StateRecords {
     }
 }
 
+#[cfg(not(unix))]
 impl Records for StateRecords {
     fn step(&self, _: &Mark, _: Step) -> io::Result<()> {
         Err(Self::not_yet())
@@ -169,11 +282,32 @@ impl Records for StateRecords {
         Err(Self::not_yet())
     }
 
+    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<super::UnreadableMark>> {
+        Err(Self::not_yet())
+    }
+
+    fn unrecorded(&self) -> Option<super::Unrecorded> {
+        None
+    }
+
     fn newer_version(&self) -> io::Result<bool> {
         let folders = RECORDS.map(|name| self.state.join(name));
         super::newer_version_in(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())
     }
 }
+
+#[cfg(not(unix))]
+impl StateRecords {
+    /// The records in `state`.
+    pub fn at(state: &Path) -> Self {
+        Self {
+            state: state.to_path_buf(),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub use super::intent::StateRecords;
 
 /// **What [`run_once`] runs with**: the project, who is open, the records, the isolation of its
 /// git and the limits.
@@ -299,9 +433,7 @@ impl Steps for Real {
             &Run {
                 plane: &self.plane,
                 open: &*self.open,
-                records: &StateRecords {
-                    state: self.state.clone(),
-                },
+                records: &StateRecords::at(&self.state),
                 isolation: &self.isolation,
                 limits: &limits,
                 stopped,

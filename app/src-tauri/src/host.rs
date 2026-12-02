@@ -609,6 +609,21 @@ pub trait SessionHost: Send + Sync {
         Err(MOVES_NO_CHAT.to_owned())
     }
 
+    /// **Whether who is open in this project is the session host's to say** (H1.1, R-630): where
+    /// its chats run in a host, the sweeper asks it ([`SessionHost::ask_who_is_open`]) rather
+    /// than the window, which knows only once its chats are back. None here, by default.
+    fn answers_who_is_open(&self) -> bool {
+        false
+    }
+
+    /// **Asks the session host who is open in this project** (H1.1): `said` is told once, from
+    /// any thread, with the chats it runs there or why it could not say. Never waits: the call
+    /// runs on the link's own runtime, and the asker bounds the wait. Called under no lock of the
+    /// project's. One that runs no chats in a host has no link to ask over.
+    fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
+        said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
+    }
+
     /// Sends what a pane typed to the program: bytes, written to its pty as they are. Text is
     /// its UTF-8; a mouse report in the default encoding is bytes that are not text at all
     /// (charter#493).
@@ -1072,6 +1087,13 @@ pub trait SessionHost: Send + Sync {
     fn browsers_left(&self) -> Vec<LeftBrowser> {
         Vec::new()
     }
+
+    /// **The put back took back `kept` of the browsers [`Self::browsers_left`] answered, and
+    /// ended the rest** (#8533): a link held only for what was ended may be let go of now.
+    /// Nothing, where a host holds no such link.
+    fn browsers_put_back(&self, kept: &[LeftBrowser]) {
+        let _ = kept;
+    }
 }
 
 /// **A browser left in a session host from before this window** (#2025), and the pool whose
@@ -1343,6 +1365,8 @@ pub(crate) mod pretend {
         says_nothing_left: std::sync::atomic::AtomicBool,
         /// How many times the way to this runner was let go of.
         let_go: Mutex<usize>,
+        /// How many times the project's link to it was let go of (#8533).
+        links_let_go: Mutex<usize>,
         /// Each move asked of it (#2048): `ahead`, `in` or `out`, the pool and the workspace.
         moved: Mutex<Vec<(&'static str, String, String)>>,
         fetching: AtomicU32,
@@ -1472,6 +1496,11 @@ pub(crate) mod pretend {
         /// How many times the way to this runner was let go of.
         pub fn let_go(&self) -> usize {
             *lock(&self.seen.let_go)
+        }
+
+        /// How many times the project's link to this runner was let go of (#8533).
+        pub fn links_let_go(&self) -> usize {
+            *lock(&self.seen.links_let_go)
         }
 
         /// The most fetches back that ran at once.
@@ -1991,6 +2020,9 @@ pub(crate) mod pretend {
         }
         fn let_go_of_runner(&self) {
             *lock(&self.seen.let_go) += 1;
+        }
+        fn let_go_of_its_link(&self) {
+            *lock(&self.seen.links_let_go) += 1;
         }
         fn fetch_back(&self, workspace: &str, pool: &str) -> Vec<String> {
             let now = self.seen.fetching.fetch_add(1, Ordering::SeqCst) + 1;

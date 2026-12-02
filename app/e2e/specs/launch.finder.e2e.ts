@@ -181,9 +181,12 @@ describe("an app opened from Finder", () => {
   });
 
   it("gives the chat charter's own directory, then its inherited PATH, then where a shell finds things", () => {
-    const path = theNewestChatsPath();
+    // A persona's tool shims come before everything (#1407), and a chat with no forge route
+    // always has one: its guarded `gh` stand-in (#8359). They are not what this test is about.
+    const all = theNewestChatsPath();
+    const path = all.slice(all.findIndex((dir) => !/\/app\/tools\//.test(dir)));
     const home = given("CHARTER_FINDER_HOME");
-    // FIRST: nothing the app ships runs on a Python fallback (ADR 0025), so a bare `charter`
+    // FIRST after the shims: nothing the app ships runs on a Python fallback (ADR 0025), so a bare `charter`
     // in a chat is the one this app was built with (the next test).
     expect(path[0]).toBe(dirname(built("purlis-app")));
     // Then strictly additive: what the app inherited, in its own order.

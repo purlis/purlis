@@ -2755,10 +2755,10 @@ pub struct Docker {
     /// unless a caller holds it to another time ([`Docker::within`]). A run that changes
     /// something (a make, a start, a removal) takes as long as it takes; a pull is held to
     /// `pulls_within`.
-    reads_within: std::time::Duration,
+    reads_within: crate::boundedrun::Within,
     /// How long a download of a runner image may take: [`PULL_WITHIN`] unless a caller holds it
     /// to another time ([`Docker::pulls_within`]).
-    pulls_within: std::time::Duration,
+    pulls_within: crate::boundedrun::Within,
     /// The socket of a pool's forward to an engine on another machine (#6266), where this
     /// `docker` is that pool's: each run's engine.
     forwarded: Option<std::path::PathBuf>,
@@ -3178,8 +3178,8 @@ impl Docker {
         Docker {
             program: program.into(),
             settings_in: None,
-            reads_within: READS_WITHIN,
-            pulls_within: PULL_WITHIN,
+            reads_within: READS_WITHIN.into(),
+            pulls_within: PULL_WITHIN.into(),
             forwarded: None,
             reach: None,
             tls: None,
@@ -3207,16 +3207,16 @@ impl Docker {
     /// [`READS_WITHIN`] (#2052, #3546): a read still going when it is up is ended and refused.
     /// A pull or a make takes as long as it takes.
     #[must_use]
-    pub fn within(mut self, within: std::time::Duration) -> Docker {
-        self.reads_within = within;
+    pub fn within(mut self, within: impl Into<crate::boundedrun::Within>) -> Docker {
+        self.reads_within = within.into();
         self
     }
 
     /// **This `docker`, each download of a runner image held to `within`** rather than
     /// [`PULL_WITHIN`] (#8489): one still going when it is up is ended and refused.
     #[must_use]
-    pub fn pulls_within(mut self, within: std::time::Duration) -> Docker {
-        self.pulls_within = within;
+    pub fn pulls_within(mut self, within: impl Into<crate::boundedrun::Within>) -> Docker {
+        self.pulls_within = within.into();
         self
     }
 
@@ -3487,7 +3487,7 @@ impl Docker {
             args,
             None,
             most,
-            Some(self.reads_within),
+            Some(&self.reads_within),
         )
     }
 
@@ -3499,7 +3499,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<String, Refused> {
         self.ran_prepared(prepared, args, input, most, within)
             .map_err(Refused::from)
@@ -3512,7 +3512,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<String, Failed> {
         let ran = self.spawned(prepared, args, input, most, within)?;
         let first = || args.first().map(String::as_str).unwrap_or_default();
@@ -3537,7 +3537,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<crate::boundedrun::Ran, Failed> {
         // A start makes many of these: at `debug`, so the log's `info` is the start's own steps.
         let step = purlis_session_protocol::steps::begin_debug(docker_step(args));
@@ -3550,7 +3550,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<crate::boundedrun::Ran, Failed> {
         let mut command = std::process::Command::new(&self.program);
         command.envs(prepared.env.iter().map(|(name, value)| (name, value)));
@@ -3559,13 +3559,17 @@ impl Docker {
         }
         command.args(args);
         let first = || args.first().map(String::as_str).unwrap_or_default();
-        let ran = crate::boundedrun::run_within(&mut command, input, most, MOST_SAID, within)
+        let ran = crate::boundedrun::run_until(&mut command, input, most, MOST_SAID, within)
             .map_err(|why| {
             use crate::boundedrun::Unanswered;
             if let Unanswered::NotFinished(why) = &why
                 && why.kind() == std::io::ErrorKind::TimedOut
             {
-                let secs = within.unwrap_or_default().as_secs().max(1);
+                let secs = within
+                    .map(crate::boundedrun::Within::said)
+                    .unwrap_or_default()
+                    .as_secs()
+                    .max(1);
                 return Failed::Late(refused(format!(
                     "docker {} did not answer within {}, so purlis ended it: the Docker engine \
                      may be stuck",
@@ -3614,7 +3618,7 @@ impl Docker {
             &["pull".into(), "--quiet".into(), image.as_str().into()],
             None,
             MOST_INSPECTED,
-            Some(self.pulls_within),
+            Some(&self.pulls_within),
         );
         match ran {
             Ok(_) => {
@@ -3623,7 +3627,7 @@ impl Docker {
             }
             Err(Failed::Late(_)) => {
                 step.found(purlis_session_protocol::steps::Cause::TimedOut);
-                Err(Pulled::Late(self.pulls_within))
+                Err(Pulled::Late(self.pulls_within.said()))
             }
             Err(Failed::Refused(why)) => Err(Pulled::Refused(why)),
         }
@@ -3873,7 +3877,7 @@ impl Docker {
                 &args,
                 None,
                 MOST_SAID,
-                Some(self.reads_within),
+                Some(&self.reads_within),
             )
             .map_err(Refused::from)?;
         if !ran.status.success() {
@@ -3934,7 +3938,13 @@ impl Docker {
         let Ok(prepared) = self.prepared() else {
             return Room::Unknown;
         };
-        let Ok(ran) = self.spawned(&prepared, &args, None, MOST_SAID, Some(PROBE_WITHIN)) else {
+        let Ok(ran) = self.spawned(
+            &prepared,
+            &args,
+            None,
+            MOST_SAID,
+            Some(&PROBE_WITHIN.into()),
+        ) else {
             return Room::Unknown;
         };
         let said = String::from_utf8_lossy(&ran.said);
@@ -5128,7 +5138,7 @@ impl Docker {
                 &to.copy_profiles_args(from, desktop, skip),
                 None,
                 MOST_INSPECTED,
-                Some(CARRIED_WITHIN),
+                Some(&CARRIED_WITHIN.into()),
             )
             .map(|_| ());
         if let Err(Failed::Late(_)) = &ran {
@@ -5198,7 +5208,7 @@ impl Docker {
             args,
             None,
             MOST_INSPECTED,
-            Some(CONVERSATIONS_WITHIN),
+            Some(&CONVERSATIONS_WITHIN.into()),
         );
         if let Err(Failed::Late(_)) = &ran {
             let _ = self.run(

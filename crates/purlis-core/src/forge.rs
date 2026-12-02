@@ -45,6 +45,7 @@ pub mod budget;
 pub mod checks;
 pub mod cli;
 pub mod cliimport;
+pub mod closed;
 pub mod confirmed;
 pub mod createdbranches;
 pub mod credential;
