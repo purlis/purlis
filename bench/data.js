@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796208673978,
+  "lastUpdate": 1796209363767,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65814,6 +65814,48 @@ window.BENCHMARK_DATA = {
             "value": 101.123029,
             "unit": "ms",
             "extra": "median of 5 runs: 100.777, 100.935, 101.123, 101.164, 102.910 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "88a74a4dda1415383b71abba6381fdc6e5d9141d",
+          "message": "Repos view A2.2: steps 1-6 and 12-15 remove a finished folder under the claims lock (#8142) (#8633)\n\n* A2.2 (#8142): the tests of removal under the claims lock, against stubbed steps\n\nRed first: every R-ID test below, with the behaviour it tests stubbed out in\nthe code (each stub is marked STUB(R-...)), so each fails here for its own\nreason; the next commit restores the steps.\n\n- R-113: steps 2-5 start no process and ask no host (spy over the claims\n  lock); a foreign lock kept with its reason; an open marker refuses.\n- R-114 step 6: a holder, task, link, unreadable task record, or unknown\n  who-is-open found after the mark releases it.\n- R-582: step 12 clears its own registration alone.\n- R-583: each branch outcome recorded; a Restore ends a pending delete.\n- R-117: a crash in steps 14 and 15 rolls forward once.\n- R-132: ten concurrent removals all finish.\n- R-532/R-480: the claims lock is held over no process.\n- R-070: a chat opening after the first read keeps the folder.\n- R-060: every removal path takes the mark, the line and the hidden ref.\n- R-526: torn and foreign lines in the records step 12-15 read.\n- Fail closed: unknown holder, NotAnswered, unreadable record, mark lock\n  held by another.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TD2D87V1AYDFWXGBP2E039\nPurlis-Persona: steward\n\n* A2.2 (#8142): steps 1-6 and 12-15 remove a finished folder under the claims lock\n\nRestores every step the previous commit stubbed, so its tests go green:\n\n- Steps 2-5 hold the workspace's claims lock (piececlaim::locked_for)\n  over one small read and one append: the claim holder read against who was\n  open before the lock, the open marker looked for, the mark's lock and\n  marked. No process and no host call inside it (counted by a window\n  at the lock's take and release, and a host-call counter on the open-chat\n  seam). A registration git locked for another reason is kept with it.\n- Step 6 reads who is open, the claim, the task record and the links again\n  in place; any hit ends the mark released.\n- Steps 7-11 are A3b's: today's guarded removal stands in, in its checked\n  folder.\n- Steps 12-15 read before they write: its own registration unlocked and\n  cleared alone, the branch by the one delete function with its outcome\n  (now with pending), the Removed line, then removed in the piece log\n  (reason: the mark id), the intent record and the marker. The next run of\n  this process rolls forward a mark it owns and retries a pending delete\n  unless a Restore began, until the mark expires.\n- The terminal's remove and a chat's brokered remove write the branch\n  outcome and the Removed line, and keep a deleted branch under the\n  mark's hidden ref.\n- R-132's gate is relative: no run waits half as long as the quickest\n  whole run (red at 4.9 s against 2.0 s with the lock held over the\n  delete). Its runs are timed through forge::budget's clock.\n- plane-format.md: pending, the restore record A2.2 reads, the piece log\n  reason, the claims lock's span. A changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TD2D87V1AYDFWXGBP2E039\nPurlis-Persona: steward\n\n* A2.2 (#8142): what the review of the removal found\n\n- A brokered run's steps 12-15 run inside the checked clone with the run's\n  isolation, and a chat's brokered Remove marks, removes and ends inside\n  its checked folder: no git of a chat's ask runs unpinned.\n- The roll-forward is decided by the mark's lock alone, never its writer's\n  pid (plane-format's liveness rule), so a mark a prune or an app left\n  after its branch line is finished by the next run.\n- A registration step 12 cannot clear keeps the branch, saying why, and the\n  removal is still recorded, never lost.\n- The terminal's and the broker's mark are taken under the claims lock and\n  refuse a folder whose open marker stands.\n- A chat's removal claims its folder after step 6, its holder judged and\n  its claim appended in one window of the claims lock (piececlaim's\n  take_for_removal and let_go, shared with piececlaim::removing), and lets\n  it go when the removal ends.\n- A mark whose removed is written only lets go of its own marker; it is\n  never finished again.\n\nEach new test was seen red against its fix taken out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TD2D87V1AYDFWXGBP2E039\nPurlis-Persona: steward\n\n* A2.2 (#8142): the tests of a line before git acts, against stubs\n\n- a_crash_or_a_full_disk_after_git_removes_the_folder_is_rolled_forward:\n  the sweep's removal with its branch line failing (a crash, a full\n  disk), its git_removing line refused, and the terminal's stopped\n  after git removed the folder or refused its line.\n- a_mark_that_stopped_at_git_removing_is_finished_or_released_by_where_its_folder_is.\n- the_pending_delete_retry_runs_in_the_checked_clone_as_the_other_brokered_steps_do.\n- every_removal_path_takes_the_mark_the_line_and_the_hidden_ref now\n  wants git_removing on all five paths.\n\nThe git_removing step kind, Memory::full_disk_at, and Marking::removing\ntaking now and answering a Result are here, the line itself STUB'd (not\nwritten), so each test is red for its own reason. The next commit writes\nit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TD2D87V1AYDFWXGBP2E039\nPurlis-Persona: steward\n\n* A2.2 (#8142): a git_removing line before git acts; the pending-delete retry in the checked clone\n\n- Every removal path writes git_removing before today's guarded removal\n  runs git: the sweep's, the terminal's and a chat's brokered one\n  (Marking::removing). Where it cannot be written, git is not run. A mark\n  past it is never released by recovery: the next run that can take its\n  lock finishes it from step 12 where its folder is gone, releases it\n  where the folder stands, and leaves it where that cannot be told. A\n  failed git removal is decided the same way, as is Marking::ended.\n- The pending-delete retry runs in the checked clone, as the other\n  brokered steps do.\n- Step 6 reads the task record and the links first, the holder last.\n- A full disk in steps 12 to 15 fails the removal as DiskFull, not Git.\n- piececlaim's let_go writes released only under the claims lock.\n- ten_concurrent_removals_all_finish asserts counts (git started, none\n  under the claims lock), not a wall-clock bound.\n- The step-6 arrival tests bring a task or a link as marked is written,\n  now that who is open is read last.\n- plane-format.md names git_removing and what reads it.\n\nRed first: fa7b179 (and each nit's test, seen red before its fix).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TD2D87V1AYDFWXGBP2E039\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T10:02:44Z",
+          "tree_id": "7b48727e6dc50ad7c6dcd67c6e468f2ca2d1aa6b",
+          "url": "https://github.com/purlis/purlis/commit/88a74a4dda1415383b71abba6381fdc6e5d9141d"
+        },
+        "date": 1796209352211,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.363658,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.353, 0.357, 0.364, 0.371, 0.373 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.32996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.178, 16.255, 16.330, 16.342, 16.572 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.626904,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.273, 100.504, 100.627, 101.677, 102.718 ms"
           }
         ]
       }
