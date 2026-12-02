@@ -616,6 +616,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                             &purlis_core::forge::Caller::command(),
                         ),
                     ),
+                    stand_at: &[],
                     records: &*records,
                 },
                 &purlis_core::prune::Asker {

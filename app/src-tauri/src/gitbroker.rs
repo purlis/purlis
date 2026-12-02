@@ -98,6 +98,14 @@ pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         unsandboxed: held.chats().started_unsandboxed(chat),
         // The project's git is held whole only where this window compiled the chat's sandbox
         // and the chat runs in it.
+        // Where each open chat stands, as the sweep's who is open reads it (A2.4): a folder
+        // one stands in is never pruned for a chat.
+        stand_at: held
+            .chats()
+            .open_now()
+            .into_iter()
+            .filter_map(|open| open.cwd)
+            .collect(),
         roots_git_held: held.chats().runs_sandboxed(chat)
             && confines.as_ref().and_then(|c| c.roots_git.as_deref())
                 == Some(held.root().join(".git").as_path()),

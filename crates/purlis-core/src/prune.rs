@@ -38,6 +38,10 @@ pub struct Asked<'a> {
     pub forge: finished::Forge<'a>,
     /// The intent record and Removed, or why nothing is recorded ([`records_for`]).
     pub records: &'a dyn crate::sweep::Records,
+    /// Where each open chat stands, as the app reads it for a chat's prune it runs
+    /// ([`crate::gitbroker::Asker::stand_at`]): a folder holding one is kept. Empty from a
+    /// terminal, where no app says.
+    pub stand_at: &'a [std::path::PathBuf],
 }
 
 /// **The records a prune writes** (R-061, R-135, B-11, R-107), for the project at `root`, at
@@ -325,6 +329,8 @@ pub fn prune(
         say(line);
     };
     let live = asker.live.map(<[piececlaim::Live]>::to_vec);
+    // STUB(R-133, follow-up 219): where open chats stand is not read yet.
+    let _ = asked.stand_at;
     let open = move || crate::dispatchplace::OpenChats {
         live: live.clone(),
         stand_at: Vec::new(),

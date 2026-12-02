@@ -148,6 +148,7 @@ fn asker(cwd: Option<&Path>) -> Asker {
         persona: Some("steward".to_owned()),
         harnessed: true,
         unsandboxed: false,
+        stand_at: Vec::new(),
         roots_git_held: false,
         policy: None,
         unreadable: Vec::new(),

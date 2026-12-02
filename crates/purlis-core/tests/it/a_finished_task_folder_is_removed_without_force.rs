@@ -46,6 +46,7 @@ fn from_a_chat(f: &support::Fixture, cut: &Cut, delete: bool) -> (Answer, String
             persona: None,
             harnessed: true,
             unsandboxed: false,
+            stand_at: Vec::new(),
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),

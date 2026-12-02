@@ -397,6 +397,7 @@ fn pruned(f: &support::Fixture, dry_run: bool) -> (u8, Vec<String>) {
             dry_run,
             keep_branches: false,
             forge: purlis_core::finished::Forge::none(),
+            stand_at: &[],
             records: &sweep::Memory::new().unwrap(),
         },
         &purlis_core::prune::Asker {
@@ -466,6 +467,7 @@ fn a_chat_s_prune_is_run_by_the_app_s_broker() {
         persona: None,
         harnessed: true,
         unsandboxed: false,
+        stand_at: Vec::new(),
         roots_git_held: false,
         policy: None,
         unreadable: Vec::new(),

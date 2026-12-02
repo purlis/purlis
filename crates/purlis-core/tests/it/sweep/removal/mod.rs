@@ -13,6 +13,7 @@ use purlis_core::sweep::{self, Folder, Judge, Mark, Memory, Mode, Scope, Step, S
 
 use super::super::support;
 
+mod a_brokered_prune_keeps_a_folder_a_chat_stands_in;
 mod a_brokered_prune_writes_only_what_the_app_read;
 mod a_chat_opening_after_the_first_read_keeps_the_folder;
 mod a_crash_in_steps_fourteen_and_fifteen_rolls_forward_once;

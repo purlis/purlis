@@ -216,6 +216,7 @@ fn a_folder_with_its_own_git_state_is_kept_by_tidy_remove_and_prune() {
                 dry_run: false,
                 keep_branches: false,
                 forge: Forge::none(),
+                stand_at: &[],
                 records: &purlis_core::sweep::Memory::new().unwrap(),
             },
             &prune::Asker {

@@ -67,6 +67,7 @@ fn pruned_by(
             dry_run,
             keep_branches,
             forge: purlis_core::finished::Forge::none(),
+            stand_at: &[],
             records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
@@ -333,6 +334,7 @@ fn pruned_for_a_chat(
             persona: None,
             harnessed: true,
             unsandboxed: false,
+            stand_at: Vec::new(),
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
@@ -457,6 +459,7 @@ fn pruned_asking(
             dry_run,
             keep_branches: false,
             forge: Forge::asking(forge),
+            stand_at: &[],
             records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
@@ -796,7 +799,31 @@ fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_i
     let linking = plain(&f, "linking");
     std::os::unix::fs::symlink(linked.join("two"), linking.join("two-link")).unwrap();
 
-    assert!(removed_from_the_explorer(&f, "held", Forge::none()).is_err());
+    // Chat 9 is open: the window's Remove asks who is, and its claim holds the folder.
+    let nine_open = || purlis_core::dispatchplace::OpenChats {
+        live: Some(vec![purlis_core::piececlaim::Live {
+            id: "chat-id-9".to_owned(),
+            chat: Some(9),
+            back: true,
+            title: None,
+        }]),
+        ..purlis_core::dispatchplace::OpenChats::nobody()
+    };
+    let removed = purlis_core::dispatchplace::remove_from_the_explorer(
+        &f.plane,
+        &f.ws,
+        &f.repo,
+        "held",
+        false,
+        || false,
+        Forge::none(),
+        &purlis_core::dispatchplace::ExplorerRemove {
+            open: &nine_open,
+            isolation: &purlis_core::worktree::git::Isolated::default(),
+            now: jiff::Timestamp::now(),
+        },
+    );
+    assert!(removed.is_err(), "{removed:?}");
     assert!(held.is_dir());
     assert!(removed_from_the_explorer(&f, "linked", Forge::none()).is_err());
     assert!(linked.is_dir());
@@ -974,6 +1001,7 @@ fn a_chats_remove_delete_branch_on_a_gone_folder_deletes_its_branch_config_and_a
             persona: None,
             harnessed: true,
             unsandboxed: false,
+            stand_at: Vec::new(),
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
