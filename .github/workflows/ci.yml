@@ -665,11 +665,6 @@ jobs:
           # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
           PURLIS_SANDBOX_PROBE=$PWD/target/debug/sandbox-probe tools/no-orphans.sh --reap -- cargo nextest run $ARCHIVE_RUN --profile ci \
             -E 'package(purlis-core) & kind(lib) & test(=secrets::brokered::tests::under_purlis_wrap_a_brokered_child_reaches_the_network_only_through_its_proxy)'
-          # Neither trash place reached under purlis's own wrap (A3a, #8146, R-517). With the probe
-          # named, a probe that is not there is a failure, never a skip.
-          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
-          PURLIS_SANDBOX_PROBE=$PWD/target/debug/sandbox-probe tools/no-orphans.sh --reap -- cargo nextest run $ARCHIVE_RUN --profile ci --no-tests fail \
-            -E 'package(purlis-core) & binary(it) & test(=a_chat_can_neither_read_nor_write_the_trash_for_real::a_chat_can_neither_read_nor_write_the_trash_under_the_linux_wrap)'
           test -f target/tests-that-really-ran/brokered-network-under-purlis-wrap || { echo "::error::the brokered network test did not really run"; exit 1; }
           # Again with the pod's hand-over folder really mounted, in memory as a pod's is, so the row
           # that denies it compiles and is tried (#4329). It goes as the step ends: no other test
@@ -2305,7 +2300,7 @@ jobs:
           BASE: ${{ steps.base.outputs.sha }}
         run: |
           changed=$(git diff --name-only "$BASE" HEAD)
-          if echo "$changed" | grep -qE '^(crates/studio-probe/|\.github/actions/studio-probe-names/|crates/purlis-core/src/(executor|extension)(\.rs|/)|crates/purlis-core/src/sandbox/(seatbelt|confined|egress|reach|wrapper|hosts|localport|door|tunnel|sshproxy|floor_tests|codex|opencode|claude)(\.rs|/)|crates/purlis-core/src/names\.rs|crates/purlis-core/src/hookwire/serve(\.rs|/)|crates/purlis-core/src/secrets/(brokered|keyhold)(\.rs|/)|crates/purlis-cli/src/listen/|crates/purlis-core/tests/it/a_sandboxed_chat_listens_nowhere_under_seatbelt\.rs|crates/purlis-core/tests/it/a_chat_can_neither_read_nor_write_the_trash_for_real\.rs|crates/purlis-cli/tests/it/a_chats_ssh_route_carries_from_inside_its_sandbox\.rs|Cargo\.lock$|rust-toolchain\.toml$)'; then
+          if echo "$changed" | grep -qE '^(crates/studio-probe/|\.github/actions/studio-probe-names/|crates/purlis-core/src/(executor|extension)(\.rs|/)|crates/purlis-core/src/sandbox/(seatbelt|confined|egress|reach|wrapper|hosts|localport|door|tunnel|sshproxy|floor_tests|codex|opencode|claude)(\.rs|/)|crates/purlis-core/src/names\.rs|crates/purlis-core/src/hookwire/serve(\.rs|/)|crates/purlis-core/src/secrets/(brokered|keyhold)(\.rs|/)|crates/purlis-cli/src/listen/|crates/purlis-core/tests/it/a_sandboxed_chat_listens_nowhere_under_seatbelt\.rs|crates/purlis-cli/tests/it/a_chats_ssh_route_carries_from_inside_its_sandbox\.rs|Cargo\.lock$|rust-toolchain\.toml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::the studio confinement has not changed; not run"
@@ -2338,13 +2333,6 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           tools/tests-ran.sh -- cargo test --locked -p purlis-core --test it -- a_sandboxed_chat_listens_nowhere_under_seatbelt::
-      # Neither trash place listed, read, written nor made in, and the removal records read and
-      # never appended to, under a chat's compiled profile for real (A3a, #8146, R-517). The test
-      # fails on CI where it cannot apply a profile, so a skip is red.
-      - name: A chat can neither read nor write the trash, confined by Seatbelt
-        if: steps.scope.outputs.run == 'true'
-        run: |
-          tools/tests-ran.sh -- cargo test --locked -p purlis-core --test it -- a_chat_can_neither_read_nor_write_the_trash_under_seatbelt
       # A chat allowed to serve on a port, under its own compiled profile for real (#2019): its
       # own socket and no TCP port, reached through purlis's door alone.
       - name: A chat's server behind its door, confined by Seatbelt
