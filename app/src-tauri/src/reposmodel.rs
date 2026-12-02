@@ -38,8 +38,9 @@ use crate::reposevents::Viewers;
 ///   `NoFolder`, one it has not measured `NotMeasured`. The totals' `can_go_build_outputs`
 ///   leaves out each folder a chat is mid-turn in.
 /// - **Phase 1 fills no more** (design §13 V2): `Disk`, `RepoHead`, Removed and the notices are
-///   their empty values until phase 2's D3, F3 and C3. Nothing watches merges before C2, so
-///   `merge_watch` is `NotYet` (D28.11).
+///   their empty values until phase 2's D3, F3 and C3. C2's merge watch reads, but nothing
+///   hands what it heard to the model before C3.1, so `merge_watch` is `NotYet` (D28.11), never
+///   a time it was not read at.
 ///   `generation` is the last event's, which [`answer`] sets.
 ///
 /// [`FolderState::NotRead`]: purlis_core::reposmodel::FolderState::NotRead

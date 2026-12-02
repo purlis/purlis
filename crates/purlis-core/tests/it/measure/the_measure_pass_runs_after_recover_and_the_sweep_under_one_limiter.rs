@@ -141,6 +141,7 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
         measure: Some(Arc::clone(&worker)),
         data: None,
         status: None,
+        listed: None,
     })
     .unwrap();
     let walks = || {

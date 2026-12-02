@@ -839,6 +839,7 @@ async fn a_send_whose_last_bytes_went_but_whose_shut_is_slow_is_shut_and_not_sai
     std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
     let stalls_after = purlis_session_protocol::code::STALLS_AFTER;
     let mut stream = ShutsSlowly::after(stalls_after * 3);
+    let all_gone = std::sync::atomic::AtomicBool::new(false);
 
     let written = write_the_bundle(
         &mut stream,
@@ -846,8 +847,11 @@ async fn a_send_whose_last_bytes_went_but_whose_shut_is_slow_is_shut_and_not_sai
         1 << 20,
         stalls_after,
         &purlis_session_protocol::code::Moved::default(),
+        &all_gone,
     )
     .await;
+    // Every byte went before the shut: a Cancel now waits for the host's answer (#8527).
+    assert!(all_gone.load(Ordering::SeqCst));
 
     assert!(written.is_ok(), "{written:?}");
     assert_eq!(stream.took.len(), 64 * 1024);
@@ -891,12 +895,14 @@ async fn a_send_whose_bytes_stop_going_is_still_said_stalled() {
     let bundle = home.path().join("a.bundle");
     std::fs::write(&bundle, vec![b'x'; 64 * 1024]).unwrap();
 
+    let all_gone = std::sync::atomic::AtomicBool::new(false);
     let stalled = write_the_bundle(
         &mut TakesNothing,
         Some(bundle),
         1 << 20,
         purlis_session_protocol::code::STALLS_AFTER,
         &purlis_session_protocol::code::Moved::default(),
+        &all_gone,
     )
     .await
     .unwrap_err();
@@ -906,6 +912,8 @@ async fn a_send_whose_bytes_stop_going_is_still_said_stalled() {
         Some(purlis_session_protocol::steps::Cause::Stalled),
         "{stalled:?}"
     );
+    // Its bytes never all went: a Cancel still ends it at once.
+    assert!(!all_gone.load(Ordering::SeqCst));
 }
 
 /// **A send that finishes as Cancel comes keeps its outcome** (#8512): the runner took it whole,
@@ -952,7 +960,7 @@ fn a_cancel_during_a_fetch_ends_it_at_once() {
     let ended = Instant::now();
     presses.join().unwrap();
 
-    assert_eq!(cancelled.unwrap_err(), String::from(Cancelled));
+    assert_eq!(cancelled.unwrap_err(), String::from(Cancelled::Midway));
     let pressed = pressed.lock().unwrap().expect("Cancel was pressed");
     // The runner bundles for 3 s: the fetch ended long before it would have.
     assert!(
@@ -984,6 +992,7 @@ fn a_transfer_out_of_its_time_is_stopped() {
     let late = link.transfer_until::<(), String>(
         link.next_transfer(),
         Instant::now() + Duration::from_millis(200),
+        None,
         async move {
             let _held = held;
             std::future::pending::<()>().await;
@@ -993,4 +1002,210 @@ fn a_transfer_out_of_its_time_is_stopped() {
 
     assert!(late.unwrap_err().contains("in time"));
     until("the transfer is stopped", || let_go.load(Ordering::SeqCst));
+}
+
+/// A runner that is taking a send when the person presses Cancel (#8527): `taking` is set once
+/// it has the whole send and its end, as only then does a host take one; it answers `after` the
+/// Cancel is `pressed`, or, where `after` is `None`, not before the test lets it go (`released`).
+#[derive(Clone)]
+struct TakesAsCancelComes {
+    taking: Arc<std::sync::atomic::AtomicBool>,
+    pressed: Arc<std::sync::atomic::AtomicBool>,
+    after: Option<Duration>,
+    released: Arc<std::sync::atomic::AtomicBool>,
+    takes: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl TakesAsCancelComes {
+    fn answering(after: Option<Duration>) -> Self {
+        TakesAsCancelComes {
+            taking: Arc::default(),
+            pressed: Arc::default(),
+            after,
+            released: Arc::default(),
+            takes: Arc::default(),
+        }
+    }
+
+    /// The person presses Cancel once the runner is taking the send.
+    fn presses_cancel_as_it_takes(
+        &self,
+        cancel: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> std::thread::JoinHandle<Instant> {
+        let (taking, pressed, cancel) = (
+            Arc::clone(&self.taking),
+            Arc::clone(&self.pressed),
+            Arc::clone(cancel),
+        );
+        std::thread::spawn(move || {
+            until("the runner takes the send", || {
+                taking.load(Ordering::SeqCst)
+            });
+            cancel.store(true, Ordering::SeqCst);
+            pressed.store(true, Ordering::SeqCst);
+            Instant::now()
+        })
+    }
+}
+
+impl purlis_host::Code for TakesAsCancelComes {
+    fn take(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _bundle: Option<&Path>,
+        refs: &[CodeRef],
+        _checkout: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        self.taking.store(true, Ordering::SeqCst);
+        until("the person presses Cancel", || {
+            self.pressed.load(Ordering::SeqCst)
+        });
+        match self.after {
+            Some(after) => std::thread::sleep(after),
+            // Held until the test is done with it, never past its patience.
+            None => {
+                let deadline = Instant::now() + PATIENCE;
+                while !self.released.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        self.takes.fetch_add(1, Ordering::SeqCst);
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _project: &Path,
+        _repo: &str,
+        _have: &[String],
+        _into: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **A Cancel once every byte and the end of a start's send have gone waits for the runner's
+/// answer, and keeps it** (#8527): the runner has the whole send and takes it whatever the window
+/// does, so the send is never said cancelled when it was taken. Its `code_send` line ends `done`.
+#[test]
+fn a_cancel_after_a_send_has_all_gone_keeps_the_runners_answer() {
+    use purlis_session_protocol::steps::{self, StartId};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    // It answers well after the first look for a Cancel, and well within the answer wait.
+    let host = TakesAsCancelComes::answering(Some(LOOKS_FOR_A_CANCEL_EVERY * 5));
+    let link = a_link_moving_code_with(&runtime, home.path(), host.clone());
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 << 10]).unwrap();
+    let refs = vec![CodeRef {
+        name: "refs/heads/main".into(),
+        oid: "0123456789abcdef0123456789abcdef01234567".into(),
+    }];
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let presses = host.presses_cancel_as_it_takes(&cancel);
+
+    let starting = steps::starting(StartId::mint());
+    let sent = cancelled_by(cancel, || {
+        link.send_code(PROJECT, REPO, refs.clone(), None, Some(&bundle))
+    });
+    drop(starting);
+    presses.join().unwrap();
+
+    assert_eq!(sent, Ok(refs));
+    assert_eq!(host.takes.load(Ordering::SeqCst), 1);
+    let line = code_send_line(&logged);
+    assert!(line.contains("done"), "{line}");
+}
+
+/// **A Cancel once a start's send has all gone, whose runner does not answer within the wait
+/// for an answer, is said as a send the runner may have taken** (#8527): never as one that did not
+/// happen. Its `code_send` line ends `gave_up`, as a wait that ran out on work that may finish.
+#[test]
+fn a_cancel_after_a_send_has_all_gone_whose_runner_does_not_answer_says_it_may_have_taken_it() {
+    use purlis_session_protocol::steps::{self, Name, StartId};
+    let logged = Logged::default();
+    let (runtime, _logs_here) = logging_to(&logged);
+    let home = tempfile::tempdir().unwrap();
+    let host = TakesAsCancelComes::answering(None);
+    let link = a_link_moving_code_with(&runtime, home.path(), host.clone());
+    let bundle = home.path().join("a.bundle");
+    std::fs::write(&bundle, vec![b'x'; 64 << 10]).unwrap();
+    let held = SendHeld {
+        answered_after_a_cancel: Duration::from_millis(500),
+        ..link.held_for_a_start(Some(&bundle)).unwrap()
+    };
+    let given = held.given;
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let presses = host.presses_cancel_as_it_takes(&cancel);
+
+    let starting = steps::starting(StartId::mint());
+    let sent = cancelled_by(cancel, || {
+        link.send_in_its_step(
+            steps::begin(Name::CodeSend),
+            Some(&bundle),
+            held,
+            move |client, transfer| {
+                Box::pin(async move {
+                    client
+                        .take_code_held(PROJECT, REPO, transfer, Vec::new(), None, given)
+                        .await
+                })
+            },
+        )
+    });
+    let ended = Instant::now();
+    host.released.store(true, Ordering::SeqCst);
+    drop(starting);
+    let pressed = presses.join().unwrap();
+
+    let not_sent = sent.unwrap_err();
+    assert!(not_sent.cancelled, "{not_sent:?}");
+    assert!(not_sent.reached, "{not_sent:?}");
+    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
+    // Its wait is the one it was given after the Cancel: the runner is still taking it.
+    assert!(
+        ended.duration_since(pressed) < Duration::from_secs(5),
+        "the send ran on {:?} after Cancel",
+        ended.duration_since(pressed)
+    );
+    let line = code_send_line(&logged);
+    assert!(line.contains("gave_up"), "{line}");
+}
+
+/// **A send whose last byte goes as the Cancel is seen is never said cancelled** (#8527): its
+/// transfer is mid-way through writing its last byte when the Cancel is looked at, so it is
+/// stopped, and only then is every byte gone. The runner may take it, so it is said so.
+#[test]
+fn a_send_whose_last_byte_goes_as_the_cancel_is_seen_says_the_runner_may_have_taken_it() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let link = a_link_moving_code(&runtime, home.path());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let all_gone = AllGone {
+        gone: Arc::default(),
+        answered_within: Duration::from_secs(5),
+    };
+    let gone = Arc::clone(&all_gone.gone);
+
+    let cancelled = cancelled_by(cancel, || {
+        link.transfer_until::<(), NotSent>(
+            link.next_transfer(),
+            Instant::now() + Duration::from_secs(600),
+            Some(all_gone),
+            async move {
+                // One poll that ends past the first look for a Cancel: an abort waits it out.
+                std::thread::sleep(LOOKS_FOR_A_CANCEL_EVERY * 3);
+                gone.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+                Ok(())
+            },
+        )
+    });
+
+    let not_sent = cancelled.unwrap_err();
+    assert!(not_sent.reached, "{not_sent:?}");
+    assert!(not_sent.why.contains("may have taken it"), "{not_sent:?}");
 }

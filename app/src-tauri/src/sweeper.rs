@@ -56,13 +56,18 @@ impl Measuring {
     }
 }
 
-/// **The app's**: every project's sweeper on the one system clock this makes, reading who is
-/// open from the window, each with its measure worker, keeping its readings in the data home,
-/// and asking the app's one StateCache while a window holds the Repos view open. Each project's
-/// Repos view's model follows to the window through `sends` (V2.5).
-pub(crate) fn every_held_project(sends: crate::reposevents::Sends) -> Starts {
+/// **The app's**: every project's sweeper on the app's one clock `time`, reading who is open
+/// from the window, each with its measure worker, keeping its readings in the data home, and
+/// asking the app's one StateCache while a window holds the Repos view open. Each project's
+/// Repos view's model follows to the window through `sends` (V2.5); each answers from its
+/// project's RequestCache in `watches` and tells them each listing (C2).
+pub(crate) fn every_held_project(
+    time: Arc<dyn Time>,
+    sends: crate::reposevents::Sends,
+    watches: Arc<crate::mergewatch::MergeWatches>,
+) -> Starts {
     starting(
-        Arc::new(purlis_core::forge::budget::SystemClock::new()),
+        time,
         None,
         None,
         None,
@@ -71,6 +76,7 @@ pub(crate) fn every_held_project(sends: crate::reposevents::Sends) -> Starts {
             data: Data::Home,
             sends: Some(sends),
             measuring: Some(Measuring::real()),
+            watches: Some(watches),
             ..Hands::default()
         },
     )
@@ -121,6 +127,8 @@ pub(crate) struct Hands {
     pub(crate) sends: Option<crate::reposevents::Sends>,
     /// What its measure worker measures with (D2); `None` starts none.
     pub(crate) measuring: Option<Measuring>,
+    /// The merge watches its listings tell and its RequestCache comes from (C2).
+    pub(crate) watches: Option<Arc<crate::mergewatch::MergeWatches>>,
 }
 
 /// **A test's**: on `time`, counting its work in `counts`, with its app state in `state`, and
@@ -133,6 +141,27 @@ pub(crate) fn counted(
     open: Option<Arc<dyn WhoIsOpen>>,
 ) -> Starts {
     starting(time, Some(counts), open, Some(state), Hands::default())
+}
+
+/// **[`counted`], telling `watches`**: a test of the merge watch's side of the sweeper.
+#[cfg(test)]
+pub(crate) fn counted_watching(
+    time: Arc<dyn Time>,
+    counts: purlis_core::forklock::counting::Carried,
+    state: std::path::PathBuf,
+    open: Option<Arc<dyn WhoIsOpen>>,
+    watches: Arc<crate::mergewatch::MergeWatches>,
+) -> Starts {
+    starting(
+        time,
+        Some(counts),
+        open,
+        Some(state),
+        Hands {
+            watches: Some(watches),
+            ..Hands::default()
+        },
+    )
 }
 
 /// **[`counted`], its Repos view's model following through `sends`** (V2.5), on the same clock
@@ -276,6 +305,23 @@ fn starting(
                 held: told.clone(),
             }) as Arc<dyn Status>
         });
+        // Its project's RequestCache (R-087, R-222), and the listings its merge watch learns
+        // the clones with folders from; a project with no merge watch answers from an empty one.
+        let cache = hands.watches.as_ref().map_or_else(
+            || Arc::new(purlis_core::finished::RequestCache::new(Arc::clone(&time))),
+            |watches| watches.cache(&root),
+        );
+        let listed = hands.watches.as_ref().map(|watches| {
+            let told = TellsTheWatches {
+                watches: Arc::clone(watches),
+                plane: root.clone(),
+            };
+            Arc::new(
+                move |ws: &str, listing: &purlis_core::sweep::sweeper::Listing| {
+                    told.watches.listed(&told.plane, ws, listing);
+                },
+            ) as purlis_core::sweep::sweeper::Listed
+        });
         let built = Built {
             plane: root.clone(),
             state: Box::new(move || {
@@ -291,6 +337,7 @@ fn starting(
                     isolation: crate::gitbroker::isolation(),
                     state,
                     measure: real_measure.clone(),
+                    cache: Arc::clone(&cache),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),
@@ -306,6 +353,7 @@ fn starting(
             measure,
             data,
             status,
+            listed,
         };
         // Only a test hands it a scope; the app's counts in none.
         #[cfg(test)]
@@ -347,6 +395,19 @@ impl Status for TellingStatus {
         if let Some(held) = self.held.upgrade() {
             held.repos_model_moved();
         }
+    }
+}
+
+/// What a sweeper's listings are told to: its project's merge watches. Once the sweeper ends,
+/// its project is let go of, and none of its clones is watched.
+struct TellsTheWatches {
+    watches: Arc<crate::mergewatch::MergeWatches>,
+    plane: std::path::PathBuf,
+}
+
+impl Drop for TellsTheWatches {
+    fn drop(&mut self) {
+        self.watches.let_go(&self.plane);
     }
 }
 
