@@ -64,6 +64,19 @@ pub struct Tally {
     pub stamp_reads: usize,
     /// Asks of the app's state cache for its folders' states ([`note_a_state_ask`]).
     pub state_asks: usize,
+    /// Times a workspace's claims lock was taken and let go of on a counted thread
+    /// ([`claims_window`], R-532): each opens and closes one window.
+    pub claims_windows: usize,
+    /// Programs started while this thread held a workspace's claims lock (R-532): the count
+    /// row "the claims lock held over 0 process starts".
+    pub started_under_claims: usize,
+    /// Asks of who is open, the session host's answer among them ([`note_a_host_call`]).
+    pub host_calls: usize,
+    /// Asks of who is open made while this thread held a workspace's claims lock (R-532).
+    pub host_calls_under_claims: usize,
+    /// The longest a counted thread waited for a workspace's claims lock, in microseconds
+    /// (R-532): evidence against design §12's 100 ms, never a gate.
+    pub claims_wait_most_us: usize,
     /// What each program started was asked to run, its program and arguments, in the order the
     /// starts were noted: for a test to print what a count is made of.
     pub programs: Vec<String>,
@@ -83,6 +96,15 @@ impl Tally {
             wakeups: self.wakeups.saturating_sub(before.wakeups),
             stamp_reads: self.stamp_reads.saturating_sub(before.stamp_reads),
             state_asks: self.state_asks.saturating_sub(before.state_asks),
+            claims_windows: self.claims_windows.saturating_sub(before.claims_windows),
+            started_under_claims: self
+                .started_under_claims
+                .saturating_sub(before.started_under_claims),
+            host_calls: self.host_calls.saturating_sub(before.host_calls),
+            host_calls_under_claims: self
+                .host_calls_under_claims
+                .saturating_sub(before.host_calls_under_claims),
+            claims_wait_most_us: self.claims_wait_most_us,
             programs: self
                 .programs
                 .get(before.programs.len()..)
@@ -104,6 +126,11 @@ struct Counts {
     wakeups: AtomicUsize,
     stamp_reads: AtomicUsize,
     state_asks: AtomicUsize,
+    claims_windows: AtomicUsize,
+    started_under_claims: AtomicUsize,
+    host_calls: AtomicUsize,
+    host_calls_under_claims: AtomicUsize,
+    claims_wait_most_us: AtomicUsize,
     programs: std::sync::Mutex<Vec<String>>,
 }
 
@@ -122,6 +149,11 @@ impl Counts {
             wakeups: self.wakeups.load(Ordering::Relaxed),
             stamp_reads: self.stamp_reads.load(Ordering::Relaxed),
             state_asks: self.state_asks.load(Ordering::Relaxed),
+            claims_windows: self.claims_windows.load(Ordering::Relaxed),
+            started_under_claims: self.started_under_claims.load(Ordering::Relaxed),
+            host_calls: self.host_calls.load(Ordering::Relaxed),
+            host_calls_under_claims: self.host_calls_under_claims.load(Ordering::Relaxed),
+            claims_wait_most_us: self.claims_wait_most_us.load(Ordering::Relaxed),
             programs: self
                 .programs
                 .lock()
@@ -134,6 +166,8 @@ impl Counts {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static HELD: std::cell::RefCell<Option<Arc<Counts>>> = const { std::cell::RefCell::new(None) };
+    /// How many claims locks this thread holds now ([`claims_window`]).
+    static UNDER_CLAIMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// **`work`, counted**: run in a scope of its own on this thread, with what it did on this
@@ -220,6 +254,9 @@ pub(crate) fn note_a_start(command: &std::process::Command) {
     HELD.with_borrow(|held| {
         if let Some(counts) = held {
             counts.started.fetch_add(1, Ordering::Relaxed);
+            if UNDER_CLAIMS.get() > 0 {
+                counts.started_under_claims.fetch_add(1, Ordering::Relaxed);
+            }
             let argv = std::iter::once(command.get_program())
                 .chain(command.get_args())
                 .map(|part| part.to_string_lossy())
@@ -289,6 +326,58 @@ pub fn note_a_stamp_read() {
 pub fn note_a_state_ask() {
     #[cfg(any(test, feature = "test-support"))]
     note(|counts| &counts.state_asks);
+}
+
+/// **Who is open is being asked** (R-532): the open-chat seam's host-call counter. The sweep's
+/// one way of asking ([`crate::sweep::who_is_open`]) notes it, so the session host's answer
+/// (H1.1) counts as a host call, and one asked while this thread holds a claims lock counts
+/// apart.
+pub fn note_a_host_call() {
+    #[cfg(any(test, feature = "test-support"))]
+    HELD.with_borrow(|held| {
+        if let Some(counts) = held {
+            counts.host_calls.fetch_add(1, Ordering::Relaxed);
+            if UNDER_CLAIMS.get() > 0 {
+                counts
+                    .host_calls_under_claims
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
+}
+
+/// **The claims lock's counted window** (R-532, D24.2): opened where a workspace's claims lock
+/// is taken, after waiting `waited` for it, and closed when the [`ClaimsWindow`] is dropped,
+/// where the lock is let go of. While it is open, each program this thread starts and each ask
+/// of who is open counts under the claims lock too. Outside a test build it holds nothing.
+pub(crate) fn claims_window(waited: std::time::Duration) -> ClaimsWindow {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        UNDER_CLAIMS.set(UNDER_CLAIMS.get() + 1);
+        HELD.with_borrow(|held| {
+            if let Some(counts) = held {
+                counts.claims_windows.fetch_add(1, Ordering::Relaxed);
+                let us = usize::try_from(waited.as_micros()).unwrap_or(usize::MAX);
+                counts.claims_wait_most_us.fetch_max(us, Ordering::Relaxed);
+            }
+        });
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = waited;
+    ClaimsWindow { _private: () }
+}
+
+/// An open claims-lock window ([`claims_window`]): dropped where the lock is let go of.
+#[derive(Debug)]
+pub(crate) struct ClaimsWindow {
+    _private: (),
+}
+
+impl Drop for ClaimsWindow {
+    fn drop(&mut self) {
+        #[cfg(any(test, feature = "test-support"))]
+        UNDER_CLAIMS.set(UNDER_CLAIMS.get().saturating_sub(1));
+    }
 }
 
 #[cfg(all(test, unix))]

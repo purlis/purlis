@@ -5,7 +5,7 @@
 //! fails there and every write before it is held; and a mark's lock it holds makes a second
 //! `lock_mark` answer held, until the first is let go.
 
-use purlis_core::sweep::{BranchFate, Folder, Mark, Memory, Records, Step, StepKind};
+use purlis_core::sweep::{BranchOutcome, Folder, Mark, Memory, Records, Step, StepKind};
 
 use super::{WS, line_at};
 
@@ -26,7 +26,7 @@ fn steps() -> Vec<Step> {
         example.marked.step,
         example.moved.step,
         Step::Branch {
-            fate: BranchFate::Deleted,
+            fate: BranchOutcome::Deleted,
             why: None,
         },
         Step::Removed { ts: ts() },

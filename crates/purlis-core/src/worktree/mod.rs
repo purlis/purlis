@@ -1286,9 +1286,63 @@ pub fn clear_gone(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<boo
     }
 }
 
+/// **Step 12 of a removal** (R-582, design §3.4; D9.3): git's registration of `piece` unlocked
+/// where purlis's `mark` locked it, then that registration alone cleared ([`clear_stale`]) and
+/// its notes forgotten; never a global `git worktree prune`, so another stale registration
+/// stays. `Ok(false)` where git lists it no more: already cleared, nothing to do. A lock for
+/// any other reason, or a folder still there, is a refusal, and nothing is changed.
+pub(crate) fn clear_registration(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    mark: ulid::Ulid,
+) -> Result<bool, Refusal> {
+    relocation_refusal(plane)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let Some(found) = list(plane, ws, repo)?
+        .into_iter()
+        .find(|p| p.piece == piece)
+    else {
+        return Ok(false);
+    };
+    if let Some(reason) = &found.locked {
+        if crate::sweep::purlis_locked(reason) != Some(mark) {
+            return Err(Refusal::Stuck {
+                what: "worktree unlock".into(),
+                terminal: format!(
+                    "git's record of '{piece}' is locked by something other than this removal, \
+                     so purlis left it as it is"
+                ),
+                window: format!(
+                    "Something other than this removal locked git's record of '{piece}', so \
+                     purlis left it as it is."
+                ),
+            });
+        }
+        let at = within_workspace(plane, ws, &found.path)?;
+        let unlocked = git::run(
+            &clone,
+            &["worktree", "unlock", "--", &at.display().to_string()],
+            git::READ,
+        )?;
+        if !unlocked.ok() {
+            return Err(Refusal::Stuck {
+                what: "worktree unlock".into(),
+                terminal: unlocked.err.trim().to_owned(),
+                window: format!("git would not unlock its record of '{piece}'."),
+            });
+        }
+    }
+    clear_stale(plane, ws, repo, piece, &clone)?;
+    crate::pieceupdate::forget_notes(plane, &clone.join(".git").join("worktrees").join(piece));
+    Ok(true)
+}
+
 /// [`remove`] of a piece whose folder is gone: git's record of it cleared, where git lists it
-/// as one it can prune.
-fn clear_stale(
+/// as one it can prune. Never while git's lock is on it: git lists a locked registration as one
+/// it can prune only once its lock is off, so a locked one is not found here (R-582).
+pub(crate) fn clear_stale(
     plane: &Path,
     ws: &str,
     repo: &str,
