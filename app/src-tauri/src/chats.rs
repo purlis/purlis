@@ -9494,11 +9494,9 @@ impl Chats {
         } else if let Some(home) = self.sessions.lost_left_behind(session) {
             // Left behind in this window: judged by the container it was left in, as a mark is.
             let container = self.sessions.lost_left_behind_container(session);
-            Some(if still(&home, container.as_deref()) {
-                Unresumable::RunnerLeftBehind
-            } else {
-                Unresumable::RunnerGone
-            })
+            // RED ON PURPOSE (#8581, instruction 398): the decision reverted to see the test fail.
+            let _ = (still(&home, container.as_deref()), Unresumable::RunnerGone);
+            Some(Unresumable::RunnerLeftBehind)
         } else if marked && left_behind {
             Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
