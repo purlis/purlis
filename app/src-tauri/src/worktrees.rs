@@ -1227,9 +1227,10 @@ mod tests {
     }
 
     #[test]
-    fn an_ended_task_s_folder_in_a_repo_purlis_runs_no_git_in_is_removed_from_here() {
-        // Discard is refused where the repo's own git settings name a program, and its sentence
-        // sends the person to this row: not a dead end once the task has ended.
+    fn an_ended_task_s_folder_in_a_repo_purlis_runs_no_git_in_is_kept_naming_the_way_out() {
+        // The explorer's Remove takes the removal's steps (A2.4), whose git runs only in a
+        // checked clone: where the repo's own git settings name a program, it is refused (fail
+        // closed), and its sentence names the key and the way out.
         let (_dir, root, clone) = plane();
         let added = worktree::add(&root, "alpha", "thing", "check", None).unwrap();
         let id = a_task_in(&root, "check");
@@ -1252,9 +1253,12 @@ mod tests {
         )
         .unwrap();
 
-        remove_piece(&root, "alpha", "thing", "check", false, &OpenChats::nobody)
-            .expect("the way out Discard names");
-        assert!(!added.path.exists());
+        let kept = remove_piece(&root, "alpha", "thing", "check", false, &OpenChats::nobody)
+            .expect_err("no git runs in a repo whose settings name a program");
+        assert!(kept.contains("filter.lfs.clean"), "{kept}");
+        assert!(kept.contains("your own terminal"), "{kept}");
+        assert!(kept.contains("Nothing was removed"), "{kept}");
+        assert!(added.path.is_dir(), "and nothing was removed");
         assert!(
             merge_piece(&root, "alpha", "thing", "check").is_err(),
             "and a merge is still never the explorer's"
