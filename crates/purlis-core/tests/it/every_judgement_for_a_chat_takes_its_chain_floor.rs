@@ -109,7 +109,10 @@ fn the_guard_sees_each_way_a_site_reads_the_chain_policy() {
         "        .and_then(|from| {\n            from\n                .policy\n                .as_deref()\n        })",
         "let purlis_core::reopen::HandedFrom {\n    policy,\n    ..\n} = from;",
     ] {
-        assert!(reads(read), "the guard missed a read of the chain policy: {read}");
+        assert!(
+            reads(read),
+            "the guard missed a read of the chain policy: {read}"
+        );
     }
     for not_a_read in [
         "policy: purlis_core::reopen::chain_floor(chat.from.as_ref()).map(str::to_owned),",
@@ -119,7 +122,10 @@ fn the_guard_sees_each_way_a_site_reads_the_chain_policy() {
         "// a comment that says from.policy",
         "    /// a doc line that says `from.policy`",
     ] {
-        assert!(!reads(not_a_read), "the guard took this for a read: {not_a_read}");
+        assert!(
+            !reads(not_a_read),
+            "the guard took this for a read: {not_a_read}"
+        );
     }
 }
 
