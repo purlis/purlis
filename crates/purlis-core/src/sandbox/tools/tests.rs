@@ -505,26 +505,26 @@ fn a_declared_tool_named_bare_or_by_its_program_runs_as_that_program() {
     let file = vec!["KUBECONFIG=kubeconfig".to_owned()];
     let armed = armed_kubectl();
     for named in ["kubectl", "/opt/tools/bin/kubectl"] {
-        let ready = super::declared(&armed, &[kubectl()], "devops", &asked(named, &file))
+        let ready = super::declared(None, &armed, &[kubectl()], "devops", &asked(named, &file))
             .expect("declared");
         assert_eq!(ready.program, PathBuf::from("/opt/tools/bin/kubectl"));
     }
     // Another program of the same name, as a chat's PATH or a path might name it, is not.
-    let other = super::declared(&armed, &[kubectl()], "devops", &asked("./kubectl", &file))
+    let other = super::declared(None, &armed, &[kubectl()], "devops", &asked("./kubectl", &file))
         .expect_err("not the tool's program");
     assert!(
         other.contains("is devops's tool, and it is not armed"),
         "{other}"
     );
     let elsewhere =
-        super::declared(&armed, &[], "devops", &asked("/tmp/x/kubectl", &file)).expect_err("no");
+        super::declared(None, &armed, &[], "devops", &asked("/tmp/x/kubectl", &file)).expect_err("no");
     assert!(elsewhere.contains("kubectl is not one"), "{elsewhere}");
 }
 
 #[test]
 fn a_tool_declared_and_not_armed_here_says_what_arms_it() {
     let file = vec!["KUBECONFIG=kubeconfig".to_owned()];
-    let why = super::declared(&[], &[kubectl()], "devops", &asked("kubectl", &file))
+    let why = super::declared(None, &[], &[kubectl()], "devops", &asked("kubectl", &file))
         .expect_err("not armed");
     assert!(
         why.contains("kubectl is devops's tool, and it is not armed in this chat"),
@@ -550,7 +550,7 @@ fn an_undeclared_program_is_refused_naming_the_tool_to_declare_and_a_shell_never
         dotenv: &[],
         program: "curl",
     };
-    let why = super::declared(&armed_kubectl(), &[kubectl()], "devops", &curl).expect_err("no");
+    let why = super::declared(None, &armed_kubectl(), &[kubectl()], "devops", &curl).expect_err("no");
     assert!(
         why.contains(
             "[sandbox.personas.devops] tools = { curl = { vault = \"team\", as = \"<VARIABLE> \
@@ -570,7 +570,7 @@ fn an_undeclared_program_is_refused_naming_the_tool_to_declare_and_a_shell_never
         program: "/bin/bash",
         ..curl
     };
-    let why = super::declared(&armed_kubectl(), &[], "devops", &bash).expect_err("no");
+    let why = super::declared(None, &armed_kubectl(), &[], "devops", &bash).expect_err("no");
     assert!(why.contains("bash cannot be one"), "{why}");
 }
 
@@ -580,9 +580,9 @@ fn a_tool_runs_with_its_own_vault_and_hand_over_and_nothing_more() {
     let own = vec!["KUBECONFIG=kubeconfig".to_owned()];
     let other_key = vec!["KUBECONFIG=admin".to_owned()];
     let two = vec![own[0].clone(), "OTHER=admin".to_owned()];
-    assert!(super::declared(&armed, &[], "devops", &asked("kubectl", &own)).is_ok());
+    assert!(super::declared(None, &armed, &[], "devops", &asked("kubectl", &own)).is_ok());
     for file in [&other_key, &two, &Vec::new()] {
-        let why = super::declared(&armed, &[], "devops", &asked("kubectl", file))
+        let why = super::declared(None, &armed, &[], "devops", &asked("kubectl", file))
             .expect_err("not its hand-over");
         assert!(why.contains("a chat runs it with exactly that"), "{why}");
         assert!(
@@ -595,12 +595,12 @@ fn a_tool_runs_with_its_own_vault_and_hand_over_and_nothing_more() {
         file: &[],
         ..asked("kubectl", &[])
     };
-    assert!(super::declared(&armed, &[], "devops", &as_env).is_err());
+    assert!(super::declared(None, &armed, &[], "devops", &as_env).is_err());
     let another_vault = super::Asked {
         vault: "team",
         ..asked("kubectl", &own)
     };
-    assert!(super::declared(&armed, &[], "devops", &another_vault).is_err());
+    assert!(super::declared(None, &armed, &[], "devops", &another_vault).is_err());
 }
 
 #[test]
@@ -882,7 +882,7 @@ fn a_tool_handed_several_values_runs_only_with_exactly_its_declared_set() {
     let strings = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     let ask = |vault: &str, file: &[&str], env: &[&str], dotenv: &[&str]| {
         let (file, env, dotenv) = (strings(file), strings(env), strings(dotenv));
-        super::declared(
+        super::declared(None, 
             &armed,
             &[kibana()],
             "logs",

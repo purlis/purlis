@@ -579,6 +579,74 @@ fn allowed_here(
     (asked && standing(root, name, &now, true) == Standing::Allowed).then_some((hosts, tools))
 }
 
+/// **What keeps `tool`, listed for `persona`, from being armed for a chat on this machine**
+/// (#8669): each of the conditions a chat's start arms it on that fails here now, as a
+/// sentence naming the press or setting that fixes it. Policy first, then the program, then
+/// the persona's Allow, which is a press of its own: a vault's Allow arms no tool. Empty where
+/// every condition holds now, so only a start since then arms it.
+pub fn why_tool_is_not_armed(
+    root: &Path,
+    personas: &BTreeMap<String, Grants>,
+    persona: &str,
+    tool: &super::tools::Tool,
+    locks: &Locks,
+) -> Vec<String> {
+    use super::tools::ProgramHere;
+    let name = &tool.name;
+    if let Some(why) = locks.refuses_tool(persona, name) {
+        return vec![why];
+    }
+    let mut failing = Vec::new();
+    let program = super::tools::program_here(root, tool);
+    if let ProgramHere::Refused(why) = &program {
+        failing.push(format!("{persona}'s tool {name} runs nothing: {why}"));
+    }
+    let allow = super::tools::ALLOW_IS_ASKED;
+    match of(personas, Some(persona)) {
+        Some(grants) => {
+            let hosts = reached(grants, locks);
+            let (tools, _) = reached_tools(root, persona, grants, locks);
+            let now = digest_of(&hosts, &tools, is_default(root, persona));
+            match standing(root, persona, &now, true) {
+                Standing::Allowed => {}
+                Standing::NotAllowed => failing.push(format!(
+                    "{persona}'s hosts and tools are not allowed on this machine. That Allow is \
+                     its own press, apart from any vault's: press Allow on {persona}'s hosts and \
+                     tools ({allow})"
+                )),
+                Standing::Waiting => failing.push(format!(
+                    "{persona}'s hosts and tools were allowed on this machine, and the list has \
+                     changed since, so that Allow grants nothing: allow the list as it is now \
+                     ({allow})"
+                )),
+            }
+        }
+        None => failing.push(format!(
+            "the project's settings no longer list a tool for {persona}"
+        )),
+    }
+    match program {
+        ProgramHere::Nowhere(searched) => {
+            let searched: Vec<String> = searched
+                .iter()
+                .map(|dir| dir.display().to_string())
+                .collect();
+            failing.push(format!(
+                "no program named {name} was found on this machine: purlis searched {}. Put it \
+                 in one of those folders",
+                searched.join(", ")
+            ));
+        }
+        ProgramHere::OnlyWhereAChatWrites(found) => failing.push(format!(
+            "{name} was found only at {}, in a folder a chat may write, and such a program is \
+             never run with a vault. Move it to a folder no chat writes, such as ~/.local/bin",
+            found.display()
+        )),
+        ProgramHere::Found | ProgramHere::Refused(_) => {}
+    }
+    failing
+}
+
 /// One persona's hosts as the arrival Notice and Settings show them on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {

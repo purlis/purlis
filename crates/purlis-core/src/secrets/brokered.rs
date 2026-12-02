@@ -3326,7 +3326,9 @@ pub fn armed_as(asker: &Asker, wanted: &Wanted) -> Result<String, String> {
     {
         return Err(why);
     }
+    // On a runner's host: the Allow is its desktop's, so the refusal names every condition.
     let ready = crate::sandbox::tools::declared(
+        None,
         &confines.tools,
         &listed,
         persona,
@@ -3718,6 +3720,9 @@ pub(crate) fn serve_recorded(
     // values the person approved (#3441).
     let mut its_entry_sets: Vec<(String, String)> = Vec::new();
     let declared = crate::sandbox::tools::declared(
+        // A tool not armed is judged against this machine's Allow, unless the run's values came
+        // from its desktop, which holds that Allow (#8669).
+        handed.is_none().then_some(asker.root.as_path()),
         &confines.tools,
         &listed,
         persona,

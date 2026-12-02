@@ -268,6 +268,7 @@ fn a_login_is_armed_with_no_program_of_its_own_whatever_its_name_finds() {
 fn a_login_run_as_a_command_runs_nothing_and_names_the_browser_tool() {
     let armed = armed();
     let ready = declared(
+        None,
         &armed,
         &[shop_login()],
         "qa",
@@ -312,7 +313,7 @@ fn a_login_is_asked_for_with_exactly_its_vault_and_files() {
             ..asked("shop-login", &files)
         },
     ] {
-        let why = declared(&armed, &[shop_login()], "qa", &asked).expect_err("refused");
+        let why = declared(None, &armed, &[shop_login()], "qa", &asked).expect_err("refused");
         assert!(
             why.contains(
                 "purlis secret exec qa --file BROWSER_LOGIN_PASS=password --file \
@@ -326,7 +327,7 @@ fn a_login_is_asked_for_with_exactly_its_vault_and_files() {
 #[test]
 fn an_undeclared_browser_login_is_refused() {
     let files = files();
-    let why = declared(&[], &[], "qa", &asked("shop-login", &files)).expect_err("undeclared");
+    let why = declared(None, &[], &[], "qa", &asked("shop-login", &files)).expect_err("undeclared");
     assert!(
         why.contains(
             "a chat runs only qa's declared tools with a vault, and shop-login is not one"
@@ -335,7 +336,7 @@ fn an_undeclared_browser_login_is_refused() {
     );
     // Declared and not allowed on this machine, or forbidden by policy: not armed, so refused.
     let why =
-        declared(&[], &[shop_login()], "qa", &asked("shop-login", &files)).expect_err("not armed");
+        declared(None, &[], &[shop_login()], "qa", &asked("shop-login", &files)).expect_err("not armed");
     assert!(why.contains("it is not armed in this chat"), "{why}");
 }
 

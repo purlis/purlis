@@ -646,6 +646,40 @@ pub fn refused_here(root: &Path, tool: &Tool) -> Option<String> {
     refused_at(tool, &found, &real)
 }
 
+/// **Where `tool`'s program stands on this machine** (#8669), as [`refused_here`] searches for
+/// it: what a refusal says when the tool is not armed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgramHere {
+    /// Found where no chat writes, and one a tool may be (or the tool runs no program).
+    Found,
+    /// Found, and one no tool may be: why.
+    Refused(String),
+    /// Found only in a folder a chat may write, here.
+    OnlyWhereAChatWrites(PathBuf),
+    /// Not found in any of these folders, the search path a chat's start searches.
+    Nowhere(Vec<PathBuf>),
+}
+
+/// [`ProgramHere`] for `tool` in the project at `root`.
+pub fn program_here(root: &Path, tool: &Tool) -> ProgramHere {
+    if tool.runs_no_program() {
+        return ProgramHere::Found;
+    }
+    let mut written = vec![root.to_path_buf()];
+    written.extend(temp_folders());
+    written.extend(any_chat_writes(root));
+    let search = search_dirs();
+    match found_in(&tool.name, &search, &written) {
+        Some((found, real)) => {
+            refused_at(tool, &found, &real).map_or(ProgramHere::Found, ProgramHere::Refused)
+        }
+        None => match found_in(&tool.name, &search, &[]) {
+            Some((found, _)) => ProgramHere::OnlyWhereAChatWrites(found),
+            None => ProgramHere::Nowhere(search),
+        },
+    }
+}
+
 /// Whether `name` is one of [`REFUSED_NAMES`], or starts with one of [`REFUSED_PREFIXES`],
 /// whatever its case.
 fn runs_what_it_is_told(name: &str) -> bool {
@@ -1668,6 +1702,44 @@ pub struct Asked<'a> {
     pub program: &'a str,
 }
 
+/// **Why `tool`, listed for `persona`, is not armed in this chat** (#8669): where `here`, the
+/// project on this machine, is known, each condition that fails there now and what fixes it
+/// ([`super::persona::why_tool_is_not_armed`]), or, where every one holds now, that only a
+/// start since arms it. Without it (a runner, whose Allow is its desktop's), every condition.
+fn not_armed(here: Option<&Path>, persona: &str, tool: &Tool, terminal: &str) -> String {
+    let named = &tool.name;
+    let opening = format!("{named} is {persona}'s tool, and it is not armed in this chat");
+    let failing = here.map(|root| {
+        let said = super::Plane::read(root).said();
+        let personas = said.policy.or(said.unset).map(|p| p.personas).unwrap_or_default();
+        super::persona::why_tool_is_not_armed(
+            root,
+            &personas,
+            persona,
+            tool,
+            &super::policy::Locks::of(root),
+        )
+    });
+    match failing {
+        Some(failing) if failing.is_empty() => format!(
+            "{opening}, because it started before {named} could be: {persona}'s hosts and tools \
+             are allowed on this machine, policy allows persona tools, and {named} is found \
+             outside every folder a chat may write. Start the chat again, {terminal}."
+        ),
+        Some(failing) => format!(
+            "{opening}: {}. Then start the chat again ({}), {terminal}.",
+            failing.join("; and "),
+            tool.whole()
+        ),
+        None => format!(
+            "{opening}: it runs only once {persona}'s hosts and tools are allowed on this machine \
+             ({ALLOW_IS_ASKED}), policy allows persona tools, and {named} is found outside every \
+             folder a chat may write. Start the chat again once it is ({}), {terminal}.",
+            tool.whole()
+        ),
+    }
+}
+
 /// Whether `named`, as a chat named a program, is `ready`'s: its plain name, or its program's
 /// absolute path as found or as the kernel names it.
 fn names(ready: &Ready, named: &str) -> bool {
@@ -1707,6 +1779,7 @@ fn same_hand_overs(asked: &[String], want: &[String]) -> bool {
 /// chat no longer runs an arbitrary program with its persona's vault. The person's own terminal
 /// and a chat the app did not start sandboxed never come here.
 pub fn declared<'a>(
+    here: Option<&Path>,
     armed: &'a [Ready],
     listed: &[Tool],
     persona: &str,
@@ -1719,13 +1792,7 @@ pub fn declared<'a>(
     let terminal = "or run the command in your own terminal, where purlis limits nothing";
     let Some(ready) = armed.iter().find(|ready| names(ready, asked.program)) else {
         if let Some(tool) = listed.iter().find(|tool| tool.name == named) {
-            return Err(format!(
-                "{named} is {persona}'s tool, and it is not armed in this chat: it runs only once \
-                 {persona}'s hosts and tools are allowed on this machine ({ALLOW_IS_ASKED}), \
-                 policy allows persona tools, and {named} is found \
-                 outside every folder a chat may write. Start the chat again once it is ({}), {terminal}.",
-                tool.whole()
-            ));
+            return Err(not_armed(here, persona, tool, terminal));
         }
         if let Some(why) = refused_name(&named) {
             return Err(format!(
@@ -4927,6 +4994,9 @@ mod tests;
 
 #[cfg(all(test, unix))]
 mod login_tests;
+
+#[cfg(all(test, unix))]
+mod not_armed_tests;
 
 #[cfg(test)]
 mod args_tests;
