@@ -329,11 +329,12 @@ pub fn prune(
         say(line);
     };
     let live = asker.live.map(<[piececlaim::Live]>::to_vec);
-    // STUB(R-133, follow-up 219): where open chats stand is not read yet.
-    let _ = asked.stand_at;
+    // Who is open as the sweep reads it: the live chats' claims and where each open chat
+    // stands, so a chat standing in a folder with no claim on it keeps it (A2.4).
+    let stand_at = asked.stand_at.to_vec();
     let open = move || crate::dispatchplace::OpenChats {
         live: live.clone(),
-        stand_at: Vec::new(),
+        stand_at: stand_at.clone(),
         unnamed: false,
         unknown: false,
         unknown_why: None,

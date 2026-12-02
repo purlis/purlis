@@ -337,11 +337,7 @@ fn remove_one(
     // Step 9, judged again in place before anything moves (A2.4, #8020): what is not finished
     // now, or a tip that moved since it was judged, ends the mark `released`, and the folder
     // and every file in it stay. A3b.1 completes it with git's lock and the manifests.
-    // STUB(R-133, #8020): step 9 not run yet.
-    if let Some(kept) = None::<PruneKept>.or_else(|| {
-        let _ = judged_in_place;
-        None
-    }) {
+    if let Some(kept) = judged_in_place(plane, asked, one, &marked, broker) {
         release(asked.records, &mark, now, Kept::from(kept.clone()).why());
         piececlaim::let_go(plane, &at, who, took, false, now);
         return Went::Kept(kept);

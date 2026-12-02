@@ -1040,8 +1040,8 @@ mod tests {
 
     #[test]
     fn a_removal_is_refused_in_the_windows_words_and_removes_nothing() {
-        // The core's refusal, in the sentence the window has for it: `charter worktree
-        // remove` keeps its own, which names `--force`, and the window's answer to the same
+        // The removal's steps keep a folder that is not finished (A2.4, #8020), and the window
+        // says what kept it, in its own words: no `--force`, since the window's answer to the
         // refusal is its discard row, not a flag.
         let (_dir, root, _clone) = plane();
         let added = worktree::add(&root, "alpha", "thing", "piece", None).unwrap();
@@ -1049,11 +1049,14 @@ mod tests {
 
         let through = remove_piece(&root, "alpha", "thing", "piece", false, &OpenChats::nobody)
             .expect_err("a dirty piece is refused");
-        let core = worktree::remove(&root, "alpha", "thing", "piece", false, false)
-            .expect_err("the same refusal");
 
-        assert_eq!(through, core.in_window());
         assert!(through.contains("uncommitted"), "{through}");
+        assert!(
+            through.contains("wip.txt"),
+            "it names what kept it: {through}"
+        );
+        assert!(through.contains("Nothing was removed"), "{through}");
+        assert!(!through.contains("--force"), "{through}");
         in_the_windows_words(&through);
         assert!(added.path.is_dir(), "and nothing was removed");
         in_the_windows_words(

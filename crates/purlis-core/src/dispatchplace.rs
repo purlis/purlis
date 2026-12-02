@@ -1355,8 +1355,7 @@ pub fn remove_from_the_explorer(
     let read = explorer_reads(root, &at, false, force, no_discard_there, forge)?;
     let there = worktree::path_for(root, workspace, repo, piece)
         .is_ok_and(|folder| folder.symlink_metadata().is_ok());
-    // STUB(R-133, #8005, #8020): the explorer does not take the steps yet.
-    if false && !force && there {
+    if !force && there {
         return removed_by_the_steps(root, &at, forge, asked);
     }
     let commits = match read {
