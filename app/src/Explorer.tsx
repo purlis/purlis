@@ -476,6 +476,32 @@ export const Explorer = memo(function Explorer({
     onWs ? [...tops, ...repos.map((repo) => ({ repo, piece: null, folder: "" }))] : tops,
     expandedNow,
   );
+  /**
+   * **The whole workspace stays held while it is narrowed** (R-559, N1 #8178; design §12, C35):
+   * the folders its own Files would read, its own folder and any repo row opened there, are still
+   * read and watched while Files lists a branch or a repo's own folder, and so are its closed
+   * repos' counts. A widen then asks the core for no tree it already holds, and what moved
+   * meanwhile was heard. A fixed set: it does not grow with the workspace's branch folders.
+   */
+  const wideOpen =
+    has("files") && !atRoot && filesWorkspace !== undefined && filesTop !== undefined && !onWs
+      ? openFolders(
+          filesWorkspace,
+          [WS_TOP, ...repos.map((repo) => ({ repo, piece: null, folder: "" }))],
+          new Set(
+            [
+              ...expanded,
+              fileFold(filesWorkspace, WS_TOP),
+              ...(repos.length === 1
+                ? [
+                    fileFold(filesWorkspace, { repo: repos[0], piece: null, folder: "" }),
+                    fileFold(filesWorkspace, { ...WS_TOP, folder: REPOS_FOLDER }),
+                  ]
+                : []),
+            ].filter((key) => !shut.has(key)),
+          ),
+        ).filter((ref) => !(isWsRef(ref) && ref.folder === REPOS_FOLDER))
+      : [];
   // Nothing of the plane root is compared (issue 1916), so no status is read for it; nor of a
   // workspace's own files (#5375), which are no branch.
   const branches: BranchRef[] = atRoot
@@ -491,8 +517,13 @@ export const Explorer = memo(function Explorer({
   // status for it (#3489): every closed row's count is one ask, which the core answers from what
   // it keeps per clone until the clone moves. An opened repo's status is read as a branch's is.
   const closedRepos =
-    has("files") && onWs
-      ? repos.filter((repo) => !branches.some((one) => one.repo === repo && one.piece === null))
+    has("files") && (onWs || wideOpen.length > 0)
+      ? repos.filter(
+          (repo) =>
+            !(onWs ? open : wideOpen).some(
+              (one) => one.repo === repo && one.piece === null && one.folder === "",
+            ),
+        )
       : [];
   const repoChanges = useRepoChanges(plane, workspace, closedRepos);
   const closedMarks = useMemo(
@@ -533,7 +564,12 @@ export const Explorer = memo(function Explorer({
   const reads = useBranchFolders(
     plane,
     filesWorkspace,
-    onWs ? open.filter((ref) => !(isWsRef(ref) && ref.folder === REPOS_FOLDER)) : open,
+    onWs
+      ? open.filter((ref) => !(isWsRef(ref) && ref.folder === REPOS_FOLDER))
+      : [
+          ...open,
+          ...wideOpen.filter((ref) => !open.some((one) => folderKey(one) === folderKey(ref))),
+        ],
   );
   // What the chats are touching (#4730): held outside the explorer, which a touch does not
   // draw again. Each row reads its own mark, worked out once per touch for each branch read here.
