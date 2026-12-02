@@ -870,13 +870,24 @@ impl ChatPolicy {
     /// and GraphQL merges, auto-merge and the merge queue of [`graphql::merge_mutation`] and
     /// [`rest::merge_class`], each still tied to a recorded repo of the chat by the same checks
     /// as any write. A request that is anything else is decided exactly as [`Self::decide`] does.
+    ///
+    /// **A merge is carried only pinned to its head** (#8712): a REST merge names its `sha`, and a
+    /// GraphQL merge its `expectedHeadOid` (GitLab: `sha`) ([`graphql::merges_unpinned`]). One
+    /// that does not is [`Refusal::Merge`], and falls back to the hold.
     pub fn decide_merging(
         &self,
         head: &RequestHead,
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Decision {
-        self.decide_as(head, body, objects, true)
+        let decided = self.decide_as(head, body, objects, true);
+        if let Decision::Allow(allowed) = &decided
+            && matches!(allowed.class, Class::GraphqlMutation(_))
+            && graphql::merges_unpinned(allowed.kind, body)
+        {
+            return Decision::Refuse(Refusal::Merge);
+        }
+        decided
     }
 
     /// **The merge a GraphQL merge mutation asks for, to be held for the person** (#7543): what
@@ -898,7 +909,9 @@ impl ChatPolicy {
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Option<Result<crate::heldact::Requested, &'static str>> {
-        let Decision::Allow(allowed) = self.decide_merging(head, body, objects) else {
+        // The merge routes as they open, before the pin [`Self::decide_merging`] asks of a merge
+        // it carries: the person's press merges the head it showed them, pinned or not.
+        let Decision::Allow(allowed) = self.decide_as(head, body, objects, true) else {
             return None;
         };
         let Class::GraphqlMutation(name) = &allowed.class else {
