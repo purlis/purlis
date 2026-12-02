@@ -11742,6 +11742,11 @@ export type PolicyPrerequisite = {
 	 *  keep the shipped `watch` until the press, and the window says so.
 	 */
 	nothing_kept: boolean,
+	/**
+	 *  Under Broken, what the keyring said where it did not take the acceptance's seal (#8684),
+	 *  with no secret: purlis keeps it again on its own once the keyring answers.
+	 */
+	seal_not_kept: string | null,
 	/**  The project's policy as it stands, from the same read: the waiting rows among it. */
 	policy: PolicyState,
 };
