@@ -467,6 +467,29 @@ fn done_by_the_owner_ends_its_record_and_the_next_chat_owns_the_folder() {
     assert_eq!(holder_of(&root, &p1()).as_deref(), Some(STRANGER));
 }
 
+/// Q339.9: only `done` and removal end a record. The owner's own abandon through the app is
+/// declared (#8357), and the folder stays its own.
+#[test]
+fn the_owners_abandon_ends_no_record() {
+    let m = machine();
+    let root = plane(&m, STRICT);
+    let task = broker_asker(&root, 4, TASK, &[(TASK, 4)]);
+    assert_eq!(held_with(&claimed(&root, &task, ClaimAct::Commit)), None);
+    assert_eq!(holder_of(&root, &p1()).as_deref(), Some(TASK));
+    let said = asked(
+        &root,
+        &task,
+        "alpha",
+        GitWork::WorktreeAbandon {
+            repo: "widget".to_owned(),
+            piece: "p1".to_owned(),
+            reason: "superseded".to_owned(),
+        },
+    );
+    assert!(matches!(&said, Answer::Said { code: 0, .. }), "{said:?}");
+    assert_eq!(holder_of(&root, &p1()).as_deref(), Some(TASK));
+}
+
 /// Q339.9: nobody else can end the record, by a `done` of its own or by removing the folder.
 #[test]
 fn done_or_removal_by_another_chat_ends_nothing() {
