@@ -4429,6 +4429,44 @@ fn a_dispatch_held_for_a_grant_asked_again_with_its_token_hears_the_same_hold_an
     assert_eq!(held.dispatch_grants().waiting(asking).len(), 1);
 }
 
+/// #8412: a dispatch held for a grant that the person kept blocked is no longer answered
+/// "held" for its start token: run again within the minute a hold is answered again, it is
+/// decided afresh, and the person's no holds for it. Before, it was told it was held while
+/// nothing was, and waited on an answer that never came.
+#[test]
+fn a_held_dispatch_the_person_kept_blocked_run_again_with_its_token_is_decided_afresh() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+    let run = || {
+        dispatch_with_its_token(
+            &held,
+            &id,
+            &tickets,
+            asking,
+            Some("devops"),
+            "check the cluster",
+            token,
+        )
+    };
+    assert!(matches!(run(), Answer::NeedsGrant { .. }));
+    let pending = held.dispatch_grants().waiting(asking)[0].id;
+    assert!(held.dispatch_grants().keep_blocked(pending));
+    eventually(|| (!told_on_its_next_turn(&held, asking).is_empty()).then_some(()))
+        .expect("the asking chat is told");
+
+    assert_eq!(
+        run(),
+        Answer::No {
+            why: crate::dispatchgrants::kept_blocked_said("devops")
+        }
+    );
+}
+
 #[test]
 fn a_dispatch_naming_no_such_persona_or_a_draft_is_refused_in_a_sentence_and_starts_nothing() {
     let plane = a_plane_with_personas();
@@ -12646,6 +12684,9 @@ mod older_reporting_handoff;
 
 /// A dispatch waits while the machine is short on memory (#1467).
 mod waits_on_memory;
+
+/// A dispatch whose chat has not started is listed, cancelled and named alike (#8371).
+mod never_started;
 
 /// Tasks across a restart, and a task whose asking chat has gone (#1513).
 mod across_restart;

@@ -182,6 +182,38 @@ impl<A: Clone> Starts<A> {
     }
 }
 
+impl<A> Starts<A> {
+    /// **What became of a held start** (#8412): chat `chat`'s dispatch of `token`, held for
+    /// the person or waiting on memory, has now been answered `answer`, kept for `kept_for`
+    /// as a start's answer is. A task it started is kept as any start is, so the same
+    /// dispatch run again finds it. A start of the token under way now is left to answer
+    /// for itself.
+    pub fn record(&self, chat: u32, token: &str, answer: A, kept_for: Duration) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (chat, token.to_owned());
+        if matches!(kept.get(&key), Some(Entry::Starting)) {
+            return;
+        }
+        let now = Instant::now();
+        let_go_of_the_oldest(&mut kept, now);
+        kept.insert(key, Entry::Answered(answer, now, kept_for));
+    }
+
+    /// **A held start was decided and started nothing** (#8412): the person kept it blocked,
+    /// it was refused once decided again, or it waited on memory past the bound. What its
+    /// token was answered goes, so the same dispatch run again is decided afresh. A start of
+    /// the token under way now is left alone, and so is an answer `started` says started a
+    /// task: a run of the same dispatch since may have started it, and that start is what the
+    /// token answers for as long as any start's answer is kept, so it is never started twice.
+    pub fn forget(&self, chat: u32, token: &str, started: impl Fn(&A) -> bool) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (chat, token.to_owned());
+        if matches!(kept.get(&key), Some(Entry::Answered(answer, ..)) if !started(answer)) {
+            kept.remove(&key);
+        }
+    }
+}
+
 /// Makes room for one more: every answer past how long it is kept (and past
 /// [`HANDED_TO_WAITERS_FOR`]) is let go, and then, while [`MOST_KEPT`] are kept still, the
 /// oldest answer.

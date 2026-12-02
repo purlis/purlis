@@ -69,6 +69,7 @@ fn dry_run_of_the_mixed_workspace(keep_branches: bool) -> String {
             dry_run: true,
             keep_branches,
             forge: purlis_core::finished::Forge::none(),
+            records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
             who: &who,

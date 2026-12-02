@@ -38,9 +38,11 @@ use crate::pieces::Who;
 use crate::worktree::git;
 
 use super::{
-    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mark, Mode,
-    Pending, Records, Removal, RemovedLine, Schedule, Scope, Step, Swept, Timestamp, Trigger,
+    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mode, Pending,
+    Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
 };
+#[cfg(not(unix))]
+use super::{Mark, RemovedLine, Step};
 
 /// The lock file in the project's app state (`<data>/app-state/<clone key>/`).
 pub const LOCK_FILE: &str = "sweeper.lock";
@@ -136,14 +138,17 @@ impl Lock {
     }
 }
 
-/// **The records a phase-1 run reads** (design §3.4, §3.6): only the version check, over the
-/// project's Removed and intent record. Nothing writes them before phase 2's R1, so every write
-/// and every read of a mark is refused: an error, never "nothing open" (D26.11).
+#[cfg(not(unix))]
+/// **The records a run reads where the intent record is not built** (Windows, D27.2): only the
+/// version check, over the project's Removed and intent record. Every write and every read of a
+/// mark is refused: an error, never "nothing open" (D26.11). On unix it is
+/// [`super::intent::StateRecords`].
 #[derive(Debug, Clone)]
 pub struct StateRecords {
     pub state: PathBuf,
 }
 
+#[cfg(not(unix))]
 impl StateRecords {
     fn not_yet() -> io::Error {
         io::Error::new(
@@ -153,6 +158,7 @@ impl StateRecords {
     }
 }
 
+#[cfg(not(unix))]
 impl Records for StateRecords {
     fn step(&self, _: &Mark, _: Step) -> io::Result<()> {
         Err(Self::not_yet())
@@ -170,11 +176,32 @@ impl Records for StateRecords {
         Err(Self::not_yet())
     }
 
+    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<super::UnreadableMark>> {
+        Err(Self::not_yet())
+    }
+
+    fn unrecorded(&self) -> Option<super::Unrecorded> {
+        None
+    }
+
     fn newer_version(&self) -> io::Result<bool> {
         let folders = RECORDS.map(|name| self.state.join(name));
         super::newer_version_in(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())
     }
 }
+
+#[cfg(not(unix))]
+impl StateRecords {
+    /// The records in `state`.
+    pub fn at(state: &Path) -> Self {
+        Self {
+            state: state.to_path_buf(),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub use super::intent::StateRecords;
 
 /// **What [`run_once`] runs with**: the project, who is open, the records, the isolation of its
 /// git and the limits.
@@ -374,9 +401,7 @@ impl Steps for Real {
             &Run {
                 plane: &self.plane,
                 open: &*self.open,
-                records: &StateRecords {
-                    state: self.state.clone(),
-                },
+                records: &StateRecords::at(&self.state),
                 isolation: &self.isolation,
                 limits: &limits,
                 stopped,
