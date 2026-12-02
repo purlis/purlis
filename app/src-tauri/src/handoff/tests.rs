@@ -11570,6 +11570,8 @@ fn a_question_pauses_the_task_and_the_asking_chats_answer_resumes_it() {
     assert!(matches!(
         asks(&held, &id, task, question("And another?")),
         Answer::No { why } if why.contains("already has a question waiting")
+            // And what closes it (#8583): never a dead end.
+            && why.contains("closes when its asking chat answers it")
     ));
     // The asking chat is shown the question: by its wait, once, and on its next turn.
     let waited = asks(

@@ -1209,21 +1209,79 @@ fn a_line_that_is_not_one_is_refused_before_anything_is_asked() {
 }
 
 #[test]
-fn a_vault_the_persona_may_not_use_is_still_asked_and_never_answered_filled_at_once() {
-    // `others` holds the key, and the persona may not use it: a chat learns nothing of what a
-    // vault it could not list holds.
+fn a_vault_the_persona_may_not_use_asks_for_its_allow_and_never_a_fill_nor_filled_at_once() {
+    // #8583: `others` holds the key, and the persona may not use it. The person is asked to allow
+    // the vault, on its own Notice, never offered a fill they can only decline; and a chat
+    // learns nothing of what a vault it could not list holds: a key it lacks is said the same.
     let project = project_with_needs();
     let root = project.path();
     std::fs::write(root.join("others.json"), r#"{"HELD": "x"}"#).unwrap();
     let asks = Asks::new(root);
+    for key in ["HELD", "LACKED"] {
+        let said = raised_now(root, &asks, &line(7, key, Some("others")));
+        assert_eq!(
+            said,
+            Ok(Said::AllowAsked {
+                vault: "others".into(),
+                key: key.into()
+            })
+        );
+        let (said, code) = said.unwrap().line(root);
+        assert!(said.contains("Allow notice is waiting"), "{said}");
+        assert_eq!(code, crate::secrets::brokered::WAITING_ON_THE_PERSON);
+    }
+    assert!(asks.open().is_empty(), "no fill is asked");
+    // Allowed for the persona, as the Notice's Allow keeps it: the key it holds answers filled.
+    crate::sandbox::local::grant_vault(root, "others", "devops").unwrap();
     assert_eq!(
         raised_now(root, &asks, &line(7, "HELD", Some("others"))),
-        Ok(Said::Pending {
+        Ok(Said::Filled {
             vault: "others".into(),
             key: "HELD".into()
         })
     );
-    // And the person cannot fill into it for this persona, nor over the value it holds.
+}
+
+#[test]
+fn with_the_vaults_family_off_an_untagged_vault_is_no_allow_to_ask_for() {
+    // #8583's self-review: `vaults = "off"` lets the persona use any registered vault, so a key
+    // it lacks is asked for a fill, as before, and no Allow is asked for.
+    let project = project_with_needs();
+    let root = project.path();
+    // As a chat's process reads it: what the app answered, on this test's thread alone.
+    crate::enforcement::set_in_the_app_for_this_test(false);
+    crate::enforcement::answered_by_the_app(Some(crate::enforcement::Resolved::of(
+        &crate::enforcement::Settings::from_text(Some("[policy]\nvaults = \"off\"\n")),
+        &crate::sandbox::policy::Locks::none(),
+    )));
+    let asks = Asks::new(root);
+    let said = raised_now(root, &asks, &line(7, "LACKED", Some("others")));
+    crate::enforcement::answered_by_the_app(None);
+    crate::enforcement::set_in_the_app_for_this_test(true);
+    assert_eq!(
+        said,
+        Ok(Said::Pending {
+            vault: "others".into(),
+            key: "LACKED".into()
+        })
+    );
+    assert_eq!(asks.open().len(), 1, "a fill is asked");
+}
+
+#[test]
+fn a_fill_into_a_vault_the_persona_may_not_use_is_refused() {
+    // An ask raised some other way than a chat's line (a brokered run's miss) for a vault the
+    // persona may not use: the person cannot fill into it for this persona.
+    let project = project_with_needs();
+    let root = project.path();
+    let asks = Asks::new(root);
+    held_for_nothing(
+        &asks,
+        Need {
+            vault: "others".into(),
+            ..need(7, "NEW")
+        },
+    );
     let refused = asks
         .answer(
             &ctx(root),
@@ -1244,7 +1302,13 @@ fn a_link_into_a_vault_the_persona_may_not_use_is_refused_as_a_fill_is() {
     let project = project_with_needs();
     let root = project.path();
     let asks = Asks::new(root);
-    raised_now(root, &asks, &line(7, "NEW", Some("others"))).expect("asked");
+    held_for_nothing(
+        &asks,
+        Need {
+            vault: "others".into(),
+            ..need(7, "NEW")
+        },
+    );
     let refused = asks
         .answer(
             &ctx(root),

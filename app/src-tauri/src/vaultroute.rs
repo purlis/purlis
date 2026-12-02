@@ -412,6 +412,67 @@ pub fn refused(
     }
 }
 
+/// **A refusal the app makes itself, of a vault `asker`'s persona may not use** (#8583): a
+/// browser login's, or a Secret ask's. The vault's Notice is raised as [`refused`] raises it, once
+/// per chat and vault, and `why` says where it is, so the chat is never told to have the person
+/// press an Allow that no Notice offers. The app reads the vault for the chat here, sandboxed or
+/// not, so the Notice is raised either way. Where the person kept the vault blocked for this chat,
+/// nothing is raised, and `why` says that instead.
+pub fn refused_said(
+    plane: &PlaneId,
+    refusals: &Refusals,
+    asker: &brokered::Asker,
+    vault: &str,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+    why: &str,
+) -> String {
+    refused(plane, refusals, asker, false, vault, tell);
+    if refusals.holds(asker.chat, vault) {
+        format!("{why} {}", waiting_said(vault))
+    } else if refusals.kept_blocked(asker.chat, vault) {
+        format!(
+            "{why} The person kept vault {vault} blocked for this chat, so no notice is raised \
+             again: go on without it."
+        )
+    } else {
+        why.to_owned()
+    }
+}
+
+/// **A Secret ask into a vault the chat's persona may not use raises that vault's Allow Notice**
+/// (#8583), as [`refused_said`] does, in place of a fill: `said` is the core's answer to the
+/// chat's `secret_ask` line. Where the person kept the vault blocked for this chat, nothing is
+/// raised, and the chat hears its ask declined by them.
+pub fn allow_asked(
+    plane: &PlaneId,
+    refusals: &Refusals,
+    asker: &brokered::Asker,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+    said: purlis_core::secrets::ask::Said,
+) -> purlis_core::secrets::ask::Said {
+    use purlis_core::secrets::ask::{DECLINED_BY_THE_PERSON, Said};
+    let Said::AllowAsked { vault, key } = said else {
+        return said;
+    };
+    refused(plane, refusals, asker, false, &vault, tell);
+    if refusals.kept_blocked(asker.chat, &vault) {
+        return Said::Declined {
+            vault,
+            key,
+            reason: DECLINED_BY_THE_PERSON.to_owned(),
+        };
+    }
+    Said::AllowAsked { vault, key }
+}
+
+/// Where the Notice [`refused_said`] raised waits, as the chat is told it.
+pub fn waiting_said(vault: &str) -> String {
+    format!(
+        "purlis has raised that notice for vault {vault}: it is waiting in the window, on this \
+         chat's tab and in the Inbox, and nothing more is needed from this chat to raise it."
+    )
+}
+
 /// What a press on the Notice answered: the sentence it then says.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct VaultAnswered {

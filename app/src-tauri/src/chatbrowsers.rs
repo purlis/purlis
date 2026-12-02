@@ -5187,7 +5187,8 @@ fn login_of(held: &crate::planes::Held, session: u32, name: &str) -> ReadLogin {
         name,
         unconfined,
         Some(&secret_missing(held, &asker, &moved)),
-    )?;
+    )
+    .map_err(|why| vault_noticed(held, &asker, name, unconfined, &why))?;
     // Kept under the chat's profile on this device, bound to the login as declared and allowed
     // (#2021), and opened from it where a store of it is there.
     let kept = held.chats().profile_of(session).map(|profile| KeptLogin {
@@ -5228,6 +5229,30 @@ fn login_of(held: &crate::planes::Held, session: u32, name: &str) -> ReadLogin {
         identity,
         granted: false,
     })
+}
+
+/// **What chat `asker` is told of its browser login `name`'s refusal `why`** (#8583): where only
+/// the login's vault is refused, that vault's Allow Notice is raised for the chat, as a brokered
+/// run's refusal raises it, and `why` says it is waiting. The refusal itself stands: the login
+/// goes ahead only on the chat's next call, once the person has pressed Allow.
+fn vault_noticed(
+    held: &crate::planes::Held,
+    asker: &purlis_core::secrets::brokered::Asker,
+    name: &str,
+    unconfined: bool,
+    why: &str,
+) -> String {
+    match purlis_core::secrets::brokered::login_vault_refused(asker, name, unconfined) {
+        Some(vault) => crate::vaultroute::refused_said(
+            held.plane_id(),
+            held.vault_refusals(),
+            asker,
+            &vault,
+            &**held.vault_refused_teller(),
+            why,
+        ),
+        None => why.to_owned(),
+    }
 }
 
 /// **Whether `persona` declares browser login `name` and this machine allowed it**, as a chat

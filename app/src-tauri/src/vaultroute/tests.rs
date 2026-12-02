@@ -959,3 +959,176 @@ fn keep_blocked_on_a_vault_both_tagged_and_allowed_points_at_the_tag_which_remov
          to stop them. It is in Settings › Sandbox › Network › Allowed too."
     );
 }
+
+// ---- a refusal the app makes itself: a browser login's (#8583) ------------------------------
+
+/// Chat 3 as steward, its start having armed browser login `qa-login`, whose password is `devops`'s
+/// `pass`: a vault tagged for devops, not steward. The vault holds that value.
+fn a_login_chat(root: &std::path::Path) -> brokered::Asker {
+    use purlis_core::sandbox::tools::{Handed, Ready, Tool, login};
+    std::fs::write(root.join("d.json"), r#"{"pass": "p4ss-word"}"#).expect("the vault's file");
+    let tool = Tool {
+        login: Some(login::Login {
+            url: "https://qa.example.test/login".to_owned(),
+            origin: "https://qa.example.test".to_owned(),
+            form: None,
+        }),
+        ..Tool::one("qa-login", "devops", login::PASS_VAR, Handed::File, "pass")
+    };
+    let mut chat = asker(root, Some("steward"));
+    chat.confines = Some(sandbox::Confines {
+        tools: vec![Ready {
+            tool,
+            program: std::path::PathBuf::new(),
+        }],
+        ..sandbox::Confines::default()
+    });
+    chat
+}
+
+/// What the app tells chat `chat` of its login `qa-login`, refused, as `login_of` does.
+fn login_refusal_said(
+    root: &std::path::Path,
+    refusals: &Refusals,
+    chat: &brokered::Asker,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+) -> String {
+    let why = brokered::login_for(chat, "qa-login", false).expect_err("refused");
+    let vault = brokered::login_vault_refused(chat, "qa-login", false).expect("for its vault");
+    refused_said(&plane(root), refusals, chat, &vault, tell, &why)
+}
+
+#[test]
+fn a_login_refused_its_vault_raises_the_vaults_allow_notice_once_and_says_it_is_waiting() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+
+    let first = login_refusal_said(root, &refusals, &chat, &tell);
+    assert!(
+        first.contains("press Allow on this chat's vault notice"),
+        "{first}"
+    );
+    assert!(first.ends_with(&waiting_said("devops")), "{first}");
+    let raised = heard.lock().unwrap().clone();
+    assert_eq!(raised.len(), 1, "one Notice: {raised:?}");
+    assert_eq!(raised[0].vault, "devops");
+    assert_eq!(raised[0].persona, "steward");
+    assert_eq!(raised[0].session, 3);
+    assert_eq!(refusals.of(3).len(), 1);
+
+    // The chat tries again, as the reporter did four times: no second Notice, the same words.
+    let again = login_refusal_said(root, &refusals, &chat, &tell);
+    assert_eq!(again, first);
+    assert_eq!(heard.lock().unwrap().len(), 1, "no duplicate Notice");
+    assert_eq!(refusals.of(3).len(), 1);
+}
+
+#[test]
+fn allow_on_a_logins_vault_notice_lets_the_login_go_ahead() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (_, tell) = told();
+    login_refusal_said(root, &refusals, &chat, &tell);
+
+    let heard = Audits::default();
+    let Ok(Allowed::Made { grant, .. }) =
+        allow(root, &refusals, &steward(), "devops", &auditing(&heard), 1)
+    else {
+        panic!("allowed");
+    };
+    assert_eq!(grant.target(), "devops for steward");
+    assert_eq!(refusals.of(3), [], "the Notice is answered");
+    assert_eq!(
+        brokered::login_vault_refused(&chat, "qa-login", false),
+        None
+    );
+    // Every check of the login's, short of reading its value (whose read seals what it hands,
+    // and is the core's to test), now passes.
+    brokered::login_allowed(&chat, "qa-login", false).expect("the login goes ahead");
+}
+
+#[test]
+fn a_login_whose_vault_the_person_kept_blocked_raises_nothing_and_says_so() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    refusals.keep_blocked(3, "devops");
+
+    let said = login_refusal_said(root, &refusals, &chat, &tell);
+    assert!(
+        said.ends_with("kept vault devops blocked for this chat, so no notice is raised again: go on without it."),
+        "{said}"
+    );
+    assert!(heard.lock().unwrap().is_empty(), "nothing raised");
+}
+
+// ---- a Secret ask into a vault the persona may not use (#8583) -------------------------------
+
+#[test]
+fn a_secret_ask_into_a_vault_the_persona_may_not_use_raises_the_vaults_allow_notice_once() {
+    use purlis_core::secrets::ask::Said;
+    let project = project();
+    let root = project.path();
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    let asked = || Said::AllowAsked {
+        vault: "devops".to_owned(),
+        key: "pass".to_owned(),
+    };
+    let chat = asker(root, Some("steward"));
+    for _ in 0..2 {
+        assert_eq!(
+            allow_asked(&plane(root), &refusals, &chat, &tell, asked()),
+            asked()
+        );
+    }
+    let raised = heard.lock().unwrap().clone();
+    assert_eq!(raised.len(), 1, "one Notice: {raised:?}");
+    assert_eq!((raised[0].session, raised[0].vault.as_str()), (3, "devops"));
+    // Any other answer is the core's, untouched, and raises nothing.
+    let filled = Said::Filled {
+        vault: "loose".to_owned(),
+        key: "pass".to_owned(),
+    };
+    assert_eq!(
+        allow_asked(&plane(root), &refusals, &chat, &tell, filled.clone()),
+        filled
+    );
+    assert_eq!(heard.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_secret_ask_into_a_vault_the_person_kept_blocked_is_declined_and_raises_nothing() {
+    use purlis_core::secrets::ask::{DECLINED_BY_THE_PERSON, Said};
+    let project = project();
+    let root = project.path();
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    refusals.keep_blocked(3, "devops");
+    let said = allow_asked(
+        &plane(root),
+        &refusals,
+        &asker(root, Some("steward")),
+        &tell,
+        Said::AllowAsked {
+            vault: "devops".to_owned(),
+            key: "pass".to_owned(),
+        },
+    );
+    assert_eq!(
+        said,
+        Said::Declined {
+            vault: "devops".to_owned(),
+            key: "pass".to_owned(),
+            reason: DECLINED_BY_THE_PERSON.to_owned(),
+        }
+    );
+    assert!(heard.lock().unwrap().is_empty());
+}

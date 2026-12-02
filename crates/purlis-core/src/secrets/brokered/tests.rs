@@ -4337,6 +4337,33 @@ fn a_browser_login_is_refused_for_anything_but_its_armed_tool() {
     assert!(!why.contains("n0t-yours") && !why.contains(TOKEN), "{why}");
 }
 
+/// #8583: a login refused for its vault alone names that vault, for the app to raise its Allow
+/// Notice; a login refused for anything else, or not refused, names none.
+#[test]
+fn a_login_refused_for_its_vault_alone_names_the_vault_to_allow() {
+    let project = project();
+    let mut asker = asker(project.path(), Some("devops"));
+    assert_eq!(
+        login_vault_refused(&asker, "shop-login", false),
+        None,
+        "a login the chat has none of"
+    );
+    asker.confines.as_mut().unwrap().tools = vec![shop_login_armed("team", "TOKEN", None)];
+    assert_eq!(
+        login_vault_refused(&asker, "shop-login", false),
+        None,
+        "a vault its persona may use"
+    );
+    asker.confines.as_mut().unwrap().tools = vec![shop_login_armed("other", "TOKEN", None)];
+    assert_eq!(
+        login_vault_refused(&asker, "shop-login", false).as_deref(),
+        Some("other")
+    );
+    // Allowed for the persona on this machine, as the Notice's Allow keeps it: nothing to raise.
+    crate::sandbox::local::grant_vault(project.path(), "other", "devops").unwrap();
+    assert_eq!(login_vault_refused(&asker, "shop-login", false), None);
+}
+
 /// A login's own folder is given back to its run, read and write, after the vaults directory's
 /// denial: the run reaches it, and every chat stays denied it.
 #[test]
