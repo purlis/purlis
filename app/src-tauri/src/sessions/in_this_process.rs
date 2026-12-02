@@ -219,6 +219,11 @@ impl SessionHost for Sessions {
         // **The chat is what charter's per-session state is keyed on** (charter-app#63), so
         // its number goes in whether or not there is a socket to report to: an app whose
         // channel would not open still owns fifty ptys that each need a key of their own.
+        let seal = self
+            .reporting
+            .as_ref()
+            .and_then(|reporting| reporting.seals.as_ref())
+            .and_then(|seals| seals(id));
         let spec =
             purlis_core::chatspec::spec(
                 std::env::vars_os(),
@@ -240,6 +245,7 @@ impl SessionHost for Sessions {
                         |(reporting, token)| purlis_core::chatspec::Reporting {
                             socket: &reporting.socket,
                             token: token.expose(),
+                            seal: seal.as_deref(),
                         },
                     ),
                     prompt_key: opening
@@ -1463,6 +1469,7 @@ mod tests {
         let sessions = Sessions::reporting_to(Some(Reporting {
             socket: PathBuf::from("/nowhere/hooks.sock"),
             tokens: Arc::clone(&tokens),
+            seals: None,
         }));
         (sessions, tokens)
     }

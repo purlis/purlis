@@ -111,8 +111,10 @@ fn as_the_app(root: &std::path::Path, ask: &Ask) -> Answer {
     // `guards.forge`, the refusal Record this repo follows.
     if matches!(ask, Ask::Policy(_)) {
         let settings = Settings::from_text(Some("[policy]\ntemplate = \"strict\"\n"));
+        let resolved = Resolved::of(&settings, &Locks::default());
         return Answer::Policy {
-            spelled: Resolved::of(&settings, &Locks::default()).spelled(),
+            spelled: resolved.spelled(),
+            unaccepted: resolved.unaccepted_keys(),
         };
     }
     let Ask::WindowOnly(asked) = ask else {

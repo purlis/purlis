@@ -51,7 +51,7 @@ fn before_c2(events: &[Event], chat: &str) -> Vec<Finish> {
             }
             crate::eventlog::stops::BLOCK => {
                 if let Ok(block) = serde_json::from_value::<Block>(event.body.clone()) {
-                    turn.blocked(block, &harness);
+                    turn.blocked(block.clone(), &block, &harness);
                 }
             }
             crate::eventlog::stops::ASK_ANSWERED => {

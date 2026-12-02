@@ -211,7 +211,13 @@ pub async fn save_project_settings(
     let held = planes.held(&plane)?;
     let saving = std::sync::Arc::clone(&held);
     let saved = tauri::async_runtime::spawn_blocking(move || {
-        save(saving.root(), saving.hooks(), which, base.as_deref(), change)
+        save(
+            saving.root(),
+            saving.hooks(),
+            which,
+            base.as_deref(),
+            change,
+        )
     })
     .await
     .map_err(|err| format!("saving the settings did not finish: {err}"))??;

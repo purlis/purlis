@@ -233,7 +233,7 @@ fn each_new_clone_kind_has_its_label_and_says_what_its_press_does() {
         to: "github.com/acme/api".to_owned(),
     };
     assert_eq!(one.label(), "Use one address");
-    let said = one.says();
+    let said = one.says(None);
     // The row shows the address it will set, and the two it found (Q4).
     for shown in [
         "workspaces/ws/api",
@@ -249,7 +249,7 @@ fn each_new_clone_kind_has_its_label_and_says_what_its_press_does() {
         repo: "github.com/acme/private".to_owned(),
     };
     assert_eq!(clone.label(), "Clone it");
-    let said = clone.says();
+    let said = clone.says(None);
     // Host, owner, repo and the destination folder, and plainly the person's own sign-in.
     for shown in ["github.com", "acme", "private", "workspaces/ws"] {
         assert!(said.contains(shown), "{said}");
@@ -461,7 +461,7 @@ fn record_this_repo_is_raised_for_an_unrecorded_clone_and_its_press_records_that
         }
     );
     assert_eq!(control.label(), "Record this repo");
-    let says = control.says();
+    let says = control.says(None);
     assert!(
         says.contains("github.com/acme/api") && says.contains("`purlis discover`"),
         "{says}"
@@ -682,7 +682,11 @@ fn use_one_address_shows_its_address_and_trust_stays_a_second_press() {
     let Control::OneAddress { to, .. } = &shown else {
         panic!("{shown:?}");
     };
-    assert!(shown.says().contains(to.as_str()), "{}", shown.says());
+    assert!(
+        shown.says(None).contains(to.as_str()),
+        "{}",
+        shown.says(None)
+    );
     raise(root, 4, shown.clone());
 
     let set = use_one_address(&HostScope::for_a_test(), home.path(), root, &shown).unwrap();
@@ -836,7 +840,7 @@ fn record_this_repo_names_what_a_chat_can_do_to_an_origin() {
         clone: "api".to_owned(),
         place: "github.com/acme/api".to_owned(),
     };
-    let says = control.says();
+    let says = control.says(None);
     // As Trust this clone says it: whoever can write the clone can set where it points.
     assert!(says.contains("A chat can set a clone's origin"), "{says}");
 }

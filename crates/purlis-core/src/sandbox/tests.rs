@@ -3962,7 +3962,10 @@ fn a_branch_folders_git_is_held_from_the_edit_tool_by_one_glob_however_many_fold
     // One glob holds them all: the plane's (#6961), or else the `.worktrees` folder's (#8532).
     for n in [0, 1, 59] {
         let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
-        for rule in [format!("/{}", git.display()), format!("/{}/**", git.display())] {
+        for rule in [
+            format!("/{}", git.display()),
+            format!("/{}/**", git.display()),
+        ] {
             assert!(
                 claude::tool_holds(&many.deny, "Edit", &rule),
                 "Edit({rule}) is not held: {:?}",

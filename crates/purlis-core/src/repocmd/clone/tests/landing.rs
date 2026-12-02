@@ -1101,7 +1101,7 @@ fn only_the_chat_without_a_cli_arm_raises_clone_it() {
             repo: format!("{HOST}/acme/widget"),
         }
     );
-    let row = raised[0].control.says();
+    let row = raised[0].control.says(None);
     for shown in [HOST, "acme", "widget", "workspaces/alpha", "your sign-in"] {
         assert!(row.contains(shown), "{row}");
     }

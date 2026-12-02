@@ -512,7 +512,7 @@ impl Budget {
     /// hook, [`BUDGET`] for the rest.
     pub(crate) fn start(word: &str) -> Self {
         Self {
-            ends: Instant::now() + budget_of(usual_for(word)),
+            ends: Instant::now() + budget(word),
         }
     }
 
@@ -543,14 +543,14 @@ fn budget_of(usual: Duration) -> Duration {
     usual
 }
 
-/// The usual budget of the `PreToolUse` hook `word` names: [`BASH_BUDGET`] for the Bash hook,
-/// [`BUDGET`] for the rest.
-fn usual_for(word: &str) -> Duration {
-    if word == crate::GUARDED_TOOL_HOOK {
+/// The budget of the `PreToolUse` hook `word` names: [`BASH_BUDGET`] for the Bash hook,
+/// [`BUDGET`] for the rest ([`budget_of`]).
+fn budget(word: &str) -> Duration {
+    budget_of(if word == crate::GUARDED_TOOL_HOOK {
         BASH_BUDGET
     } else {
         BUDGET
-    }
+    })
 }
 
 /// What the hook knows, for the sentence it ends with if it runs out of time: the process-wide

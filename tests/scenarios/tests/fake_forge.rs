@@ -69,8 +69,8 @@ fn the_person() -> Caller {
 fn how() -> MergeAs {
     MergeAs {
         squash: true,
-        title: "Merge it".into(),
-        message: "by the test".into(),
+        title: Some("Merge it".into()),
+        message: Some("by the test".into()),
     }
 }
 
