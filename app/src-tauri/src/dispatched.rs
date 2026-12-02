@@ -375,6 +375,18 @@ impl Drop for Parked {
 /// that ended, a command that hung up, a project that was let go.
 const A_WAIT_LOOKS_EVERY: Duration = Duration::from_millis(500);
 
+/// **What task `task` is said to be, where it is `state`**: [`dispatched::State::say`], but for
+/// a task waiting on its own work that was noted as having no output (#8623), which is said to
+/// have had none, and for how long ([`purlis_core::silence::no_output_said`]).
+pub(crate) fn said_of(held: &Held, task: u32, state: dispatched::State) -> String {
+    match held.tasks().quiet().no_output_for(task) {
+        Some(minutes) if state == dispatched::State::WaitingOnItsOwnWork => {
+            purlis_core::silence::no_output_said(minutes)
+        }
+        _ => state.say(),
+    }
+}
+
 /// Chat `chat` as the app knows it now, for a module beside this one (#1981).
 pub(crate) fn seen_now(held: &Held, chat: u32) -> Seen {
     seen(held, chat)
@@ -2668,7 +2680,7 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
         let mut ledger = tasks.ledger();
         let ended = ledger.waited(of, &from, seen).or(hibernated).or_else(|| {
             (hung_up || Instant::now() >= until).then(|| Waited::Running {
-                state: ledger.state(of, &from, seen).say(),
+                state: said_of(&held, of, ledger.state(of, &from, seen)),
             })
         });
         if let Some(what) = ended {
@@ -2778,7 +2790,11 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 {
                     listed.said.clone()
                 }
-                (true, _) => ledger.state(listed.session, from, seen_now).say(),
+                (true, _) => said_of(
+                    held,
+                    listed.session,
+                    ledger.state(listed.session, from, seen_now),
+                ),
                 (false, _) => listed.said.clone(),
             };
             let last_note = ledger.last_note(listed.session);
