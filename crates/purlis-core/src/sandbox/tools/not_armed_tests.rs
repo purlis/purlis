@@ -144,13 +144,13 @@ fn a_tool_policy_forbids_says_so_and_who_set_it_and_nothing_else() {
 }
 
 #[test]
-fn a_tool_whose_program_is_nowhere_says_where_purlis_searched() {
+fn a_tool_whose_program_is_nowhere_says_which_folders_were_searched() {
     let here = Here::new(Locks::none());
     here.allow();
     let why = here.refusal();
     assert!(
         why.contains(&format!(
-            "no program named kubectl was found on this machine: purlis searched {}",
+            "no program named kubectl was found on this machine: the folders searched were {}",
             here.machine.display()
         )),
         "{why}"

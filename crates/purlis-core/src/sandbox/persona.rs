@@ -632,8 +632,8 @@ pub fn why_tool_is_not_armed(
                 .map(|dir| dir.display().to_string())
                 .collect();
             failing.push(format!(
-                "no program named {name} was found on this machine: purlis searched {}. Put it \
-                 in one of those folders",
+                "no program named {name} was found on this machine: the folders searched \
+                 were {}. Put it in one of those folders",
                 searched.join(", ")
             ));
         }
