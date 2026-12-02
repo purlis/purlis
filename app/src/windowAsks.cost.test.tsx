@@ -162,13 +162,16 @@ type Measured = {
  *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
  *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
  *   that ended, so a read the window took for short would show here as the chat named again.
- * - **A pane given another chat** (a press on its tab): 12 asks. The terminal is kept and the
+ * - **A pane given another chat** (a press on its tab): 13 asks. The terminal is kept and the
  *   chat's notices are mounted anew, by the chat (`ChatNotices`, #1486): each notice's read once,
- *   in the window's store (`reads.ts`, W4b, #7913), no listen, and the gauge twice. Before W4b,
+ *   in the window's store (`reads.ts`, W4b, #7913), no listen, and the gauge twice. The known
+ *   gaps notice (`chat_known_gaps`, M75-37, #7046) came with m75-policy's merge of main: one read
+ *   for each pane, 12 before it. Before W4b,
  *   13: the hibernated band and the hibernated screen under it each read `chat_hibernated`, now
  *   one key they share. Before W1, 33: each notice's ten listens and ten unlistens too, which the
  *   window's one listener per event keeps through the notices' remount.
- * - **A chat started** from a split: 38 asks, the picker's reads, the start, the step it is on
+ * - **A chat started** from a split: 40 asks (38 before the known gaps notice, one read for
+ *   each of the two panes), the picker's reads, the start, the step it is on
  *   (`start_chat_step`, asked at once as Start is pressed, #7865), and two panes' notices, the new chat's and the first chat's, which the split mounts again beside it. Before
  *   W4b, 39: `chat_hibernated` twice for each pane. Before W1, 70: the 30 more were the notices'
  *   20 listens and 10 unlistens. The two panes' `signing_waiting`, shared since H6, is one ask:
@@ -377,6 +380,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   },
   paneMount: {
     chat_hibernated: 1,
+    chat_known_gaps: 1,
     chat_lost_with_the_host: 1,
     chat_skills_missing: 1,
     chat_usage: 2,
@@ -391,6 +395,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   chatStart: {
     asks_waiting: 1,
     chat_hibernated: 2,
+    chat_known_gaps: 2,
     chat_lost_with_the_host: 2,
     chat_order: 1,
     chat_skills_missing: 2,
