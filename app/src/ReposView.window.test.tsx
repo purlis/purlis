@@ -1,12 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { REPOS_MODEL_CHANGED, type ReposModel, type ReposModelChanged } from "./bindings";
-import { ReposView } from "./ReposView";
+import { FIRST_RETRY_MS, ReposView } from "./ReposView";
 import {
   FINISHED,
   NOT_READ,
@@ -30,6 +30,7 @@ import {
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.useRealTimers();
 });
 
 /** A stand-in core whose `repos_model` answers are the test's to give, one ask at a time. */
@@ -187,6 +188,57 @@ describe("the view follows the core's model in generation order (R-304, design Â
   });
 });
 
+describe("a failed ask is asked again (#8608's review)", () => {
+  it("a_failed_first_ask_is_asked_again_on_a_timer_with_no_event", async () => {
+    // The project still opening: `repos_model` refuses before the window holds the view, so no
+    // event will come to ask again.
+    vi.useFakeTimers();
+    let asks = 0;
+    mockIPC(
+      (cmd) => {
+        if (cmd !== "repos_model") return undefined;
+        asks += 1;
+        if (asks === 1) throw new Error("the project is still opening");
+        return modelOf(["a"], 0);
+      },
+      { shouldMockEvents: true },
+    );
+    render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(asks).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_RETRY_MS - 1));
+    expect(asks).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(asks).toBe(2);
+    expect(names()).toEqual(["a"]);
+  });
+
+  it("a_retry_waits_longer_each_time_and_stops_when_the_view_goes", async () => {
+    vi.useFakeTimers();
+    let asks = 0;
+    mockIPC(
+      (cmd) => {
+        if (cmd !== "repos_model") return undefined;
+        asks += 1;
+        throw new Error("the project is still opening");
+      },
+      { shouldMockEvents: true },
+    );
+    const { unmount } = render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_RETRY_MS));
+    expect(asks).toBe(2);
+    // The second wait is twice the first.
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_RETRY_MS * 2 - 1));
+    expect(asks).toBe(2);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(asks).toBe(3);
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_RETRY_MS * 64));
+    expect(asks).toBe(3);
+  });
+});
+
 describe("the view tells the app it is closed (R-305, V2.5's Viewers)", () => {
   it("unmounted_the_view_tells_the_app_once_that_it_is_closed", async () => {
     const sent: { cmd: string; plane: unknown }[] = [];
@@ -209,6 +261,30 @@ describe("the view tells the app it is closed (R-305, V2.5's Viewers)", () => {
       ]),
     );
     expect(sent.map((one) => one.cmd)).toEqual(["repos_model", "repos_view_closed"]);
+  });
+
+  it("the_close_waits_for_the_ask_it_follows", async () => {
+    // `repos_model` answers off the window's thread and the close on it, so a close sent at
+    // once could land first and leave the window holding the plane.
+    const answers: ((model: ReposModel) => void)[] = [];
+    const sent: string[] = [];
+    mockIPC(
+      (cmd) => {
+        if (cmd.startsWith("plugin:")) return undefined;
+        sent.push(cmd);
+        if (cmd === "repos_model") return new Promise<ReposModel>((answer) => answers.push(answer));
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const { unmount } = render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    unmount();
+    await act(async () => {});
+    expect(sent).toEqual(["repos_model"]);
+
+    await act(async () => answers[0](modelOf(["a"], 0)));
+    await waitFor(() => expect(sent).toEqual(["repos_model", "repos_view_closed"]));
   });
 });
 
@@ -248,6 +324,29 @@ describe("the reading line counts its branches (R-341, R-408, R-634)", () => {
     );
     expect(screen.queryByText("No repos in this workspace")).toBeNull();
     expect(screen.queryByText(/No branch folders/)).toBeNull();
+    // Nothing is counted yet, so the line says no count (ruled on #8608's review).
+    expect(screen.getByTestId("repos-reading")).toHaveTextContent(/^Reading branchesâ€¦$/);
+  });
+
+  it("with_repos_and_no_folders_the_view_says_one_sentence", async () => {
+    const core = aCore();
+    render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
+    await core.answer(1, aModel([aWorkspace([aRepo("purlis", [])])]));
+    await waitFor(() =>
+      expect(screen.getByText("No branch folders. Chats cut one as they start.")).toBeTruthy(),
+    );
+  });
+
+  it("a_rows_mark_is_its_icon_named_by_its_state_in_the_lead_itself", async () => {
+    // `list.css` sizes a lead's own icon (`[data-part="lead"] > svg`) to the text: a mark in a
+    // wrapper would draw at 24 px whatever the text's size.
+    const core = aCore();
+    render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
+    await core.answer(1, modelOf(["a"], 0));
+    await waitFor(() => expect(names()).toEqual(["a"]));
+    const mark = screen.getByRole("img", { name: "Not finished" });
+    expect(mark.tagName.toLowerCase()).toBe("svg");
+    expect(mark.parentElement).toHaveAttribute("data-part", "lead");
   });
 
   it("a_folder_not_read_has_no_mark", async () => {

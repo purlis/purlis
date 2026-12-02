@@ -261,7 +261,7 @@ async function with_no_folders_the_view_says_chats_cut_them(canvas: Canvas) {
   const story = within(canvas);
   await waitFor(() => expect(story.getByTestId("repos-empty")).toBeVisible());
   await expect(story.getByTestId("repos-empty")).toHaveTextContent(
-    /^No branch folders\. ?Chats cut one as they start\.$/,
+    /^No branch folders\. Chats cut one as they start\.$/,
   );
   await expect(story.queryByRole("button")).toBeNull();
   await expect(story.queryByText("No repos in this workspace")).toBeNull();
