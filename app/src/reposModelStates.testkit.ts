@@ -26,6 +26,7 @@ export const EVERY_STATE: FolderState[] = [
   { kind: "finished", of: { kind: "due" } },
   { kind: "finished", of: { kind: "proposed", of: { kind: "turned_off", of: { by: "local" } } } },
   { kind: "finished", of: { kind: "proposed", of: { kind: "setting_unsaved", of: "full" } } },
+  { kind: "finished", of: { kind: "proposed", of: { kind: "not_chosen_yet" } } },
   { kind: "finished", of: { kind: "not_worked_in", of: { restored: true } } },
   { kind: "finished", of: { kind: "young", of: { until: at(86_400), restored: false } } },
   { kind: "finished", of: { kind: "held", of: { by: "Fix the merge queue" } } },

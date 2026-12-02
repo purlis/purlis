@@ -7,12 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import {
-  REPOS_MODEL_CHANGED,
-  type FolderState,
-  type ReposModel,
-  type ReposModelChanged,
-} from "./bindings";
+import { REPOS_MODEL_CHANGED, type ReposModel, type ReposModelChanged } from "./bindings";
 import { ReposView } from "./ReposView";
 import { aFolder, aModel, aRepo, aWorkspace, anEvent } from "./ReposView.fixtures";
 import { EVERY_STATE } from "./reposModelStates.testkit";
@@ -114,11 +109,7 @@ describe("the tracer runs end to end (K1, design §13)", () => {
  * being read beside one read, with an event that upserts every row and names one gone.
  */
 function typed(): { model: ReposModel; event: ReposModelChanged } {
-  const states: FolderState[] = [
-    ...EVERY_STATE,
-    { kind: "finished", of: { kind: "proposed", of: { kind: "not_chosen_yet" } } },
-  ];
-  const rows = states.map((state, n) =>
+  const rows = EVERY_STATE.map((state, n) =>
     aFolder("api", `b${n}`, state, {
       title: n === 0 ? "A title" : null,
       bytes: n === 1 ? 1 : null,

@@ -29,7 +29,9 @@ timer tick, and the live `repos_model` answer drawn in the story. Each would sta
 the person's plane, beside the purlis that runs every lane, and that risks the plane's locks and
 sockets. They are checked on the person's own app once a dev release carries V3, or at X1 when
 the view mounts. [The live run](#the-live-run) has the details. Track (c) may build on the view
-once the dry run is posted on the epic.
+once the dry run's counts are posted on the epic,
+[#8127](https://github.com/purlis/purlis/issues/8127). K1's ticket, #8136, is closed by hand then,
+not by this pull request.
 
 | Item | Rule | Holds | Evidence |
 |---|---|---|---|
@@ -102,7 +104,7 @@ A second case draws `repos_model`'s recorded answer directly and gets the same v
 `the_window_fixture_matches_what_the_app_sends` reads the app's JSON field for field against V3's
 typed fixture. The typed side is built with V3's own builders (`aFolder`, `aRepo`, `aWorkspace`,
 `aModel`, `anEvent`). It has a row in every folder state core serializes (`EVERY_STATE`, the
-states core's `reposModel.rows.json` holds) and in the tracer's Finished · proposed, a workspace
+states core's `reposModel.rows.json` holds, Finished · proposed · not chosen yet among them), a workspace
 being read beside one read, and an event with every row upserted and one gone.
 
 The check is `unlike()` in `app/src/reposModelShape.testkit.ts`:
@@ -119,6 +121,7 @@ The check is `unlike()` in `app/src/reposModelShape.testkit.ts`:
 |---|---|---|
 | `the_window_fixture_matches_what_the_app_sends` | The ticket's mutation dropped `generation` from the typed fixture (`aModel` and `anEvent`). The test failed with `model.generation: sent, not in the typed fixture` and `events[0].generation: …`. | restored: green |
 | same, after review | `held`'s `of.by` was renamed `who` in the JSON. The test failed, naming the row's `state`. | restored: green |
+| same, after #8639's review | With the typed side's own Finished · proposed · not chosen yet taken out, the test failed on `on-base`'s and `squashed`'s `state`. | that state added to core's `every_folder_state()` (so `reposModel.rows.json` and the 168-folder `model.json`, now on an 18-state cycle) and to `EVERY_STATE`: green |
 | `a_field_the_app_sends_and_the_fixture_lacks_is_named` | This is the check's own positive control, and it runs on every build. | green |
 
 The same check runs on the live answer when `REPOS_LIVE_JSON` names a saved file. In that case
@@ -258,7 +261,7 @@ nothing. It builds `purlis` at `5bb41894f6` (the last main before V1.2) and at `
 into a new temp folder. It runs `purlis worktree prune --dry-run -w smart-ide` with each build and
 diffs their sorted `Kept <folder>: <why>` lines, then prints the "Would remove …" line and the
 counts of Kept lines, by why. It also counts the folders before and after both dry runs; no folder
-gone is the dry run's own evidence that it removes nothing. Post on the epic: the counts, the folder
+gone is the dry run's own evidence that it removes nothing. Post on the epic, #8127: the counts, the folder
 count before and after, and whether the `Kept` lines match.
 
 **Deferred: the folder count across a timer tick, and the live answer in the story.** Both need a
