@@ -249,18 +249,32 @@ fn a_task_unheard_for_its_quiet_limit_is_noted_to_the_chat_that_asked_and_on_its
 
     // Past it: purlis's note, on its tab and for the chat that asked. Nothing ends.
     crate::silence::look(&held, Instant::now() + Duration::from_secs(16 * 60));
-    let said = held.tasks().quiet().note_of(task).expect("noted");
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
     assert!(
-        said.starts_with(&format!(
-            "task 'check prod' (chat {task}) has shown no activity for"
+        shown.starts_with(&format!(
+            "purlis notes that task 'check prod' (chat {task}) has shown no activity for"
         )),
-        "{said}"
+        "{shown}"
+    );
+    assert!(
+        shown.ends_with(
+            "It is still running, and nothing is ended for it by purlis. The chat \
+             that asked was told too."
+        ),
+        "{shown}"
     );
     let words = held.tasks().ledger().talk.from_person(steward);
     assert_eq!(words.len(), 1, "{words:?}");
+    let told = purlis_core::dispatchtalk::person_said(&words[0]);
     assert!(
-        purlis_core::dispatchtalk::person_said(&words[0]).contains(&said),
-        "{words:?}"
+        told.starts_with(&format!(
+            "⬢ purlis: task 'check prod' (chat {task}) has shown no activity for"
+        )),
+        "{told}"
+    );
+    assert!(
+        told.contains("It is still running, and purlis ends nothing for it."),
+        "{told}"
     );
     assert!(open_chats(&held).contains(&task), "it ends nothing");
 

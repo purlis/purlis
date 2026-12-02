@@ -119,8 +119,8 @@ impl Note {
                 minutes_said(*minutes)
             ),
             _ => format!(
-                "purlis notes that {}. It is still running: purlis ends nothing for it, and the \
-                 chat that asked was told too.",
+                "purlis notes that {}. It is still running, and nothing is ended for it by \
+                 purlis. The chat that asked was told too.",
                 self.said(name, chat)
             ),
         }
@@ -439,8 +439,8 @@ mod tests {
         assert_eq!(
             Note::Quiet { minutes: 15 }.in_window("check prod", 9),
             "purlis notes that task 'check prod' (chat 9) has shown no activity for 15 \
-             minutes. It is still running: purlis ends nothing for it, and the chat that asked \
-             was told too."
+             minutes. It is still running, and nothing is ended for it by purlis. The chat that \
+             asked was told too."
         );
     }
 
