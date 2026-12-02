@@ -179,6 +179,9 @@ describe("what a branch changed, in the explorer", () => {
     const asked = core(TOP, { now: CHANGED });
     draw();
     await named("^README.md");
+    // The branch's own folder and the clone's, which is held for a widen (R-559): both read.
+    await waitFor(() => expect(asked.filter((one) => one === "tree:")).toHaveLength(2));
+    const before = asked.length;
 
     await userEvent.click(screen.getByRole("button", { name: "Changed only" }));
 
@@ -193,7 +196,7 @@ describe("what a branch changed, in the explorer", () => {
         "file:svc/one:README.md",
       ]),
     );
-    expect(asked.filter((one) => one.startsWith("tree:"))).toEqual(["tree:"]);
+    expect(asked.slice(before).filter((one) => one.startsWith("tree:"))).toEqual([]);
   });
 
   it("says when a branch changed nothing", async () => {

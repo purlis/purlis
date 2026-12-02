@@ -148,6 +148,10 @@ const row = (id: string) => {
 };
 const named = (name: string) => within(tree()).findByRole("row", { name: new RegExp(name) });
 
+/** The reads of the picked branch's folders: the workspace's one clone's own folder (`:`), which
+ *  the window holds while it is narrowed so a widen reads it not again (R-559), left out. */
+const ofTheBranch = (asked: readonly string[]) => asked.filter((key) => !key.startsWith(":"));
+
 describe("a branch's files in the explorer", () => {
   it("reads a folder only when it is opened, and opens a file in its tab", async () => {
     const asked = core({
@@ -157,12 +161,14 @@ describe("a branch's files in the explorer", () => {
     const opened = draw();
     // The picked branch's own folder is the section's first level, read at once.
     await named("^src");
-    expect(asked).toEqual(["one:"]);
+    expect(ofTheBranch(asked)).toEqual(["one:"]);
+    // The wide view's own first level, held while narrowed, is read once (R-559).
+    await waitFor(() => expect(asked.filter((key) => key === ":")).toEqual([":"]));
 
     await userEvent.click(await named("^src"));
     await userEvent.click(await named("^lib.rs"));
 
-    expect(asked).toEqual(["one:", "one:src"]);
+    expect(ofTheBranch(asked)).toEqual(["one:", "one:src"]);
     expect(opened).toHaveBeenCalledWith(
       { workspace: "alpha", repo: "svc", piece: "one" },
       "src/lib.rs",
@@ -277,7 +283,7 @@ describe("a branch's files in the explorer", () => {
     );
 
     expect(await named("^new.rs")).toBeInTheDocument();
-    expect(asked).toEqual(["one:", "one:"]);
+    expect(ofTheBranch(asked)).toEqual(["one:", "one:"]);
 
     // And a file removed goes.
     folders["one:"] = [entry("new.rs")];
@@ -435,7 +441,7 @@ describe("a branch's files in the explorer", () => {
     await userEvent.click(folder);
 
     expect(await named("^inside.md")).toBeInTheDocument();
-    expect(asked).toEqual(["one:", "one:a\nb"]);
+    expect(ofTheBranch(asked)).toEqual(["one:", "one:a\nb"]);
   });
 
   it("draws a folder's first entries and counts the rest it holds", async () => {
