@@ -28,6 +28,7 @@ fn while_who_is_open_is_unknown_every_folder_is_held() {
 
     let unknown = || OpenChats {
         unknown: true,
+        unknown_why: None,
         ..OpenChats::nobody()
     };
     let (held, _) = swept_with(

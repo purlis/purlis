@@ -38,6 +38,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use purlis_core::dispatchplace::{HostUnknown, OpenChats};
 use purlis_core::engine::Size;
 use purlis_core::machine::StartChoice;
 
@@ -103,6 +104,66 @@ pub struct RoutedSessions {
     every_start_on: Option<String>,
     /// The workspace each of those starts is kept under ([`Self::every_start_in`]).
     every_start_in: Option<String>,
+}
+
+/// What this machine's host and each pool's said of who is open, while some have not
+/// ([`RoutedSessions::ask_who_is_open`]).
+struct Joined {
+    left: usize,
+    said: Option<purlis_core::sweep::sweeper::Said>,
+    answer: Result<OpenChats, HostUnknown>,
+}
+
+/// **One [`Said`](purlis_core::sweep::sweeper::Said) for each of `hosts` hosts**, joined into
+/// `said`: told once every one has said, with the chats of all of them, or as soon as one cannot
+/// say, with its cause.
+fn joined(
+    hosts: usize,
+    said: purlis_core::sweep::sweeper::Said,
+) -> impl Fn() -> purlis_core::sweep::sweeper::Said {
+    let joined = Arc::new(Mutex::new(Joined {
+        left: hosts,
+        said: Some(said),
+        answer: Ok(OpenChats::nobody()),
+    }));
+    move || -> purlis_core::sweep::sweeper::Said {
+        let joined = Arc::clone(&joined);
+        Box::new(move |answer| {
+            let done = {
+                let mut joined = lock(&joined);
+                joined.answer = match (
+                    std::mem::replace(&mut joined.answer, Ok(OpenChats::nobody())),
+                    answer,
+                ) {
+                    (Err(why), _) | (Ok(_), Err(why)) => Err(why),
+                    (Ok(so_far), Ok(more)) => Ok(both(so_far, more)),
+                };
+                joined.left -= 1;
+                // Not known once any host cannot say: told then, with its cause, rather than
+                // once a host that never answers has, which would read only as not answered.
+                (joined.left == 0 || joined.answer.is_err())
+                    .then(|| joined.said.take().map(|said| (said, joined.answer.clone())))
+                    .flatten()
+            };
+            if let Some((said, answer)) = done {
+                said(answer);
+            }
+        })
+    }
+}
+
+/// Who is open in two hosts: the chats of both, and not known where either does not know.
+fn both(one: OpenChats, other: OpenChats) -> OpenChats {
+    OpenChats {
+        live: one.live.zip(other.live).map(|(mut one, other)| {
+            one.extend(other);
+            one
+        }),
+        stand_at: one.stand_at.into_iter().chain(other.stand_at).collect(),
+        unnamed: one.unnamed || other.unnamed,
+        unknown: one.unknown || other.unknown,
+        unknown_why: one.unknown_why.or(other.unknown_why),
+    }
 }
 
 /// A host, with the number that names it.
@@ -1255,6 +1316,23 @@ impl Numbered for Composed {
 }
 
 impl SessionHost for RoutedSessions {
+    /// Where this machine's chats run, which a pool's host is beside.
+    fn answers_who_is_open(&self) -> bool {
+        self.here.answers_who_is_open()
+    }
+
+    /// **Who is open, from this machine's host and every pool's** (H1.1): one answer once each
+    /// has said, the chats of all of them; the first that cannot say makes it not known at once,
+    /// by its cause, whatever the others have not said yet.
+    fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
+        let pools = self.pools();
+        let one = joined(pools.len() + 1, said);
+        for pool in pools {
+            pool.ask_who_is_open(one());
+        }
+        self.here.ask_who_is_open(one());
+    }
+
     /// On this machine: a start the window composed (a shell, or a program that is no harness
     /// a runner composes) runs where the window composed it.
     fn open(

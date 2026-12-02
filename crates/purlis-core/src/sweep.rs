@@ -1382,6 +1382,9 @@ pub struct Limits {
     pub working_tree_reread: Duration,
     /// The most folders read at once: the reading pool and the sweeper's limiter (§3.1, §3.2).
     pub readers: usize,
+    /// The longest the sweeper waits for the session host to say who is open (H1.1, R-630):
+    /// its answer is a local read it already holds. Past it, who is open is not known.
+    pub host_answer_within: Duration,
     /// The reserve kept on each volume the records are written to, in bytes: spent to finish
     /// the mark in hand on a full disk (R-134, design §3.4).
     pub reserve: u64,
@@ -1415,15 +1418,22 @@ impl Default for Limits {
             measure_at_most_every: MINUTE.saturating_mul(2),
             working_tree_reread: MINUTE.saturating_mul(10),
             readers: 8,
+            host_answer_within: Duration::from_secs(2),
             reserve: 1 << 20,
         }
     }
 }
 
+/// **A trash place's folder** (A3a, design §3.5): `<state>/trash` and
+/// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
+pub const TRASH: &str = "trash";
+
 #[cfg(unix)]
 pub mod intent;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
+#[cfg(unix)]
+pub mod mounts;
 mod reading;
 #[cfg(unix)]
 pub mod removed;
@@ -1432,6 +1442,8 @@ mod schedule;
 #[cfg(unix)]
 pub mod small;
 pub mod sweeper;
+#[cfg(unix)]
+pub mod trash;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;

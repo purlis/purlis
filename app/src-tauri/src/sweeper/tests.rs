@@ -18,6 +18,8 @@ use tauri::Manager;
 
 use crate::planes::{PlaneId, Planes};
 
+mod in_the_host;
+
 fn git(dir: &Path, args: &[&str]) {
     let ran = purlis_core::forklock::output(
         std::process::Command::new("git")
