@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use serde::Serialize;
 
+use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 /// **The model the Repos view draws** (design §7.1).
@@ -598,6 +599,8 @@ pub struct Facts {
     pub other_disk: bool,
     /// Its failed removals, where any (design §3.9). Their mover is phase 3's B4.
     pub failures: Option<Failures>,
+    /// A pull request of its branch is open (design §2.1): rule 6's cause for commits ahead.
+    pub open_request: bool,
 }
 
 /// **How new a folder is** (design §3.3; D10.1, D14.3, C40).
@@ -657,34 +660,39 @@ pub struct Marked {
     pub by_you: bool,
     /// Where purlis set it aside, and why, before `removed` (rule 1a).
     pub set_aside: Option<SetAsideNote>,
+    /// The set-aside entry's path is no longer there (J-7).
+    pub path_gone: bool,
 }
 
 /// **The one state a folder is in** (design §2.2, R-030): the first rule that matches wins, in
 /// the order 0, 1a, 1, 1b, 2, 3, 4, 5, 6.
 ///
-/// Phase 2's F1.1 answers rules 0, 1a and 2 in full, and every other folder Unfinished: rules
-/// 1, 1b, 3, 4 and 5 are F1.2's and E1's (map #7990). Until F1.2 turns them on, a marked or
-/// gone folder is never Finished.
+/// Rule 5, Dormant, is phase 4's E1 (R-040): until it is inserted in its place, a folder that
+/// would be Dormant reads Unfinished, as rule 6 gives it.
 pub fn state(facts: &Facts) -> FolderState {
     // Rule 0: its first reading has not ended (C94).
     let Some(reading) = &facts.reading else {
         return FolderState::NotRead;
     };
-    // Rule 1a: an open mark that set it aside, before rule 1 (D17.8, C70).
-    if let Some(Marked {
-        set_aside: Some(note),
-        ..
-    }) = &facts.mark
-    {
-        return FolderState::Finished(Removal::SetAside {
-            why: note.why.clone(),
-            path: note.path.clone(),
-        });
+    if let Some(mark) = &facts.mark {
+        // Rule 1a: an open mark that set it aside, before rule 1 (D17.8, C70). A path gone
+        // since is only reported, by `reasons`: recovery settles it (R-629).
+        if let Some(note) = &mark.set_aside {
+            return FolderState::Finished(Removal::SetAside {
+                why: note.why.clone(),
+                path: note.path.clone(),
+            });
+        }
+        // Rule 1: an open removal (D7.14, C74). When the mark ends `released`, the facts read
+        // as they did before it.
+        return FolderState::Removing {
+            by_you: mark.by_you,
+        };
     }
-    // Rules 1 and 1b sit above rule 2, so an open removal or a gone registration is never
-    // Finished: the sweep never takes a gone registration (C3).
-    if facts.mark.is_some() || facts.gone {
-        return FolderState::Unfinished;
+    // Rule 1b: only git's record is left, so it is never Finished: no sweep takes a gone
+    // registration (D1.15, C3).
+    if facts.gone {
+        return FolderState::Gone;
     }
     // Rule 2: its commits reached its base and nothing keeps it (`kept` empty: not its files,
     // its own git state, a task, a link, an unread link or git's lock). Its needs-you facts
@@ -694,8 +702,101 @@ pub fn state(facts: &Facts) -> FolderState {
     {
         return FolderState::Finished(removal(facts, sweep));
     }
-    // Rule 6: everything else.
+    // Rule 3: anything that needs the person. A failed removal is never one: it is rule 2's
+    // `Failed` (D7.24).
+    if !facts.needs_you.is_empty() {
+        return FolderState::NeedsYou(facts.needs_you.clone());
+    }
+    // Rule 4: its task runs, or it is held and not finished by rule 2 (D2.6). A hold the
+    // sweep named a chat for, on a folder something else keeps, is held too.
+    let held = matches!(reading.finished, Some(Removal::Held { .. }));
+    if held
+        || reading
+            .kept
+            .iter()
+            .any(|kept| matches!(kept, Kept::Task(_) | Kept::Held(_)))
+    {
+        return FolderState::Working;
+    }
+    // Rule 6: everything else, its cause in `reasons` (C73).
     FolderState::Unfinished
+}
+
+/// **Why a folder is in its state, by kind** (C73, R-042): what keeps it, each cause once, in
+/// the order the sweep gave them, so M1's `WorkingKind` places each cause in its Working
+/// sub-group and F2.1 gives each its words (R-297). A gone registration says so; a set-aside
+/// entry says so, and that its path is gone where it is (J-7). Nothing is read or written: a
+/// set-aside entry whose path is gone is only reported here, and recovery settles it (R-629).
+///
+/// A finished folder's sub-status is its own reason, so a finished or removing folder, or one
+/// not read yet, has none here.
+pub fn reasons(facts: &Facts) -> Vec<ReasonKind> {
+    let mut kinds = Vec::new();
+    let mut add = |kind: ReasonKind| {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    };
+    match state(facts) {
+        FolderState::Finished(Removal::SetAside { .. }) => {
+            add(ReasonKind::SetAside);
+            if facts.mark.as_ref().is_some_and(|mark| mark.path_gone) {
+                add(ReasonKind::Gone);
+            }
+        }
+        FolderState::Gone => add(ReasonKind::Gone),
+        FolderState::NeedsYou(_) | FolderState::Working | FolderState::Unfinished => {
+            // A hold the sweep named on a finished folder something else keeps (rule 4).
+            if facts
+                .reading
+                .as_ref()
+                .is_some_and(|reading| matches!(reading.finished, Some(Removal::Held { .. })))
+            {
+                add(ReasonKind::Held);
+            }
+            for kept in facts.reading.iter().flat_map(|reading| &reading.kept) {
+                kept_kinds(kept, facts.open_request, &mut add);
+            }
+        }
+        FolderState::NotRead
+        | FolderState::Finished(_)
+        | FolderState::Removing { .. }
+        | FolderState::Dormant { .. } => {}
+    }
+    kinds
+}
+
+/// The kinds of one kept reason. Commits ahead with an open request are that request's: the
+/// person is waiting on it, not on the commits (UI.3).
+fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind)) {
+    match kept {
+        Kept::Task(_) => add(ReasonKind::TaskRunning),
+        Kept::Held(_) => add(ReasonKind::Held),
+        Kept::Linked(_) => add(ReasonKind::LinkedInto),
+        Kept::Locked => add(ReasonKind::Locked),
+        Kept::Not(not) => not_kinds(not, open_request, add),
+    }
+}
+
+fn not_kinds(not: &NotFinished, open_request: bool, add: &mut impl FnMut(ReasonKind)) {
+    match not {
+        NotFinished::Ahead | NotFinished::AheadUnasked(_) if open_request => {
+            add(ReasonKind::OpenRequest);
+        }
+        NotFinished::Ahead => add(ReasonKind::Ahead),
+        NotFinished::AheadUnasked(_) => add(ReasonKind::AheadUnasked),
+        NotFinished::Unread(_) => add(ReasonKind::Unread),
+        NotFinished::Uncommitted(_) => add(ReasonKind::Uncommitted),
+        NotFinished::ClosedNotOnOrigin(_) => add(ReasonKind::ClosedNotOnOrigin),
+        NotFinished::Ignored(_) => add(ReasonKind::Ignored),
+        NotFinished::LinkedInto(_) => add(ReasonKind::LinkedInto),
+        NotFinished::OwnState(_) => add(ReasonKind::OwnState),
+        NotFinished::Several(each) => {
+            for one in each {
+                not_kinds(one, open_request, add);
+            }
+        }
+    }
 }
 
 /// **How a finished folder stands** (design §2.2's sub-status), from its facts and the sweep's
@@ -817,6 +918,7 @@ impl FirstReadings {
 /// A removing row's bytes are out of every total, and its size is not waited on; a set-aside
 /// row's bytes are `set_aside_bytes`, never `bytes` (R-033).
 ///
+/// `bytes` is never a partial figure (D28.20): a gone registration has no folder and adds nothing.
 /// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
 /// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
 /// sweep), and `bytes` is `None` unless that row's kept size is known.

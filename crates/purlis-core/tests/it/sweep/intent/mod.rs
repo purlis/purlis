@@ -18,6 +18,7 @@ use purlis_core::sweep::{
 
 mod a_chat_s_check_is_one_stat;
 mod a_full_disk_stops_a_removal_where_recovery_finds_it;
+mod a_gone_set_aside_path_is_reported_and_nothing_is_written;
 mod a_killed_writer_s_mark_is_settled_and_a_live_one_is_not;
 mod a_line_written_through_the_real_records_is_read_by_the_removed_reader;
 mod a_mark_append_cut_short_by_a_full_disk_is_taken_back;
@@ -29,6 +30,7 @@ mod a_removed_line_from_marked_alone_equals_step_14_s;
 mod a_terminal_remove_writes_its_mark_before_it_acts;
 mod a_torn_tail_is_dropped_and_the_next_line_starts_fresh;
 mod an_unparsable_line_sets_its_folder_aside_as_unreadable;
+mod an_unreadable_mark_reads_removing_and_nothing_is_written;
 mod an_unwritable_state_refuses_a_removal;
 mod every_intent_line_round_trips;
 mod recover_decides_from_the_mark_as_it_stands_under_its_lock;
