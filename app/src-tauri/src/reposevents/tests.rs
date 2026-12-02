@@ -459,11 +459,11 @@ fn a_window_that_closes_the_view_no_longer_holds_it() {
     // stay.
     let (ours, theirs) = (plane("ours"), plane("theirs"));
     let viewers = Viewers::default();
-    viewers.holds(MAIN, &ours);
-    viewers.holds(MAIN, &theirs);
-    viewers.holds("tab-1", &ours);
+    viewers.holds(MAIN, &ours, || {});
+    viewers.holds(MAIN, &theirs, || {});
+    viewers.holds("tab-1", &ours, || {});
 
-    viewers.closes(MAIN, &ours);
+    viewers.closes(MAIN, &ours, || {});
     assert!(!viewers.is_holding(MAIN, &ours), "the view it closed");
     assert!(
         viewers.is_holding(MAIN, &theirs),
@@ -471,8 +471,8 @@ fn a_window_that_closes_the_view_no_longer_holds_it() {
     );
     assert!(viewers.is_holding("tab-1", &ours), "another window's view");
 
-    viewers.closes("tab-1", &ours);
-    viewers.closes("tab-1", &ours);
+    viewers.closes("tab-1", &ours, || {});
+    viewers.closes("tab-1", &ours, || {});
     assert!(
         !viewers.is_holding("tab-1", &ours),
         "closed twice is closed"

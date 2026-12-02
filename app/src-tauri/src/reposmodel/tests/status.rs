@@ -213,14 +213,21 @@ impl Running {
     }
 
     /// The main window is gone: no window holds the view.
-    fn close_view(&self) {
-        self.then_idle(|| {
-            crate::reposmodel::window_gone(
-                Some(&self.app.state::<Planes>()),
-                &self.app.state::<crate::reposevents::Viewers>(),
-                crate::windows::MAIN,
-            );
-        });
+    fn close_view(&self, closed: Closed) {
+        let (planes, viewers) = (
+            self.app.state::<Planes>(),
+            self.app.state::<crate::reposevents::Viewers>(),
+        );
+        // Not waited on: a close the sweeper did not hear would never let it wait again, and
+        // the next event is what shows whether it asks.
+        match closed {
+            Closed::ByTheView => {
+                crate::reposmodel::view_closed(&planes, &viewers, crate::windows::MAIN, &self.plane)
+            }
+            Closed::WindowGone => {
+                crate::reposmodel::window_gone(Some(&planes), &viewers, crate::windows::MAIN);
+            }
+        }
     }
 
     /// One event: a cut's or a claim's scoped refresh of the project (D28.15).
@@ -266,9 +273,16 @@ fn two_repos(a: usize, w: usize) -> Project {
     a_project_of(&[("api", &api), ("web", &web)])
 }
 
+/// How the view closes: the view says so (V3's `repos_view_closed`), or its window goes.
+#[derive(Clone, Copy, Debug)]
+enum Closed {
+    ByTheView,
+    WindowGone,
+}
+
 /// The view closed for an hour of the 20-chat event script, then opened once, then closed
 /// again for ten more minutes.
-fn the_closed_view_starts_no_status(make: Make, config: &str) {
+fn the_closed_view_starts_no_status(make: Make, config: &str, how: Closed) {
     let project = two_repos(3, 2);
     let (cache, reads) = a_cache(make);
     let spy = Spy::of(cache, None);
@@ -306,23 +320,29 @@ fn the_closed_view_starts_no_status(make: Make, config: &str) {
         "{config}: the open view's counts"
     );
 
-    // The window gone, the view is closed again: zero again, and no count kept to be drawn
+    // The view closed again, by itself or with its window: zero again, and no count kept to be drawn
     // when it opens again before its first round.
-    run.close_view();
-    assert!(
-        run.changed().iter().all(Option::is_none),
-        "{config}: a closed view keeps no count: {:?}",
-        run.changed()
-    );
     let read = reads.lock().unwrap().clone();
-    for _minute in 0..10 {
+    run.close_view(how);
+    for minute in 0..10 {
         run.an_event();
+        if minute == 0 {
+            assert!(
+                run.changed().iter().all(Option::is_none),
+                "{config}: a closed view keeps no count: {:?}",
+                run.changed()
+            );
+        }
         run.advance(MINUTE);
+        // Read each minute, so a view left open fails at its first round, not its tenth.
+        let again = run.scope.snapshot().since(&opened);
+        assert_eq!(
+            again.state_asks, 0,
+            "{config}: closed again, minute {minute}: {again:?}"
+        );
+        assert_eq!(statuses(&again), 0, "{config}: closed again: {again:?}");
+        assert_eq!(*reads.lock().unwrap(), read, "{config}: closed again");
     }
-    let again = run.scope.snapshot().since(&opened);
-    assert_eq!(again.state_asks, 0, "{config}: closed again: {again:?}");
-    assert_eq!(statuses(&again), 0, "{config}: closed again: {again:?}");
-    assert_eq!(*reads.lock().unwrap(), read, "{config}: closed again");
     drop(run.app);
     drop(project.dir);
 }
@@ -330,8 +350,12 @@ fn the_closed_view_starts_no_status(make: Make, config: &str) {
 #[test]
 fn with_no_repos_view_open_the_model_starts_no_status() {
     // R-555, R-281: watched (macOS, Windows) and unwatched (Linux).
-    the_closed_view_starts_no_status(crate::statecache::tests::polled, "watched");
-    the_closed_view_starts_no_status(none, "unwatched");
+    the_closed_view_starts_no_status(
+        crate::statecache::tests::polled,
+        "watched",
+        Closed::ByTheView,
+    );
+    the_closed_view_starts_no_status(none, "unwatched", Closed::WindowGone);
 }
 
 /// The paths git lists for `repo`'s folders now.

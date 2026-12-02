@@ -239,17 +239,30 @@ pub async fn repos_model(
 }
 
 /// **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
-/// no longer, until it asks [`repos_model`] again. In memory, under `Viewers`' lock. It does
+/// no longer, until it asks [`repos_model`] again, and where no window holds it now its
+/// sweeper asks the StateCache nothing (M5, R-281, D28.21). In memory, under `Viewers`' lock. It does
 /// not wait for an ask still out: [`repos_model`] answers off the window's thread and this on
 /// it, so a close sent at once could land first. The window sends it once its last ask settled.
 #[tauri::command]
 #[specta::specta]
 pub fn repos_view_closed(
+    planes: tauri::State<'_, Planes>,
     viewers: tauri::State<'_, Viewers>,
     window: tauri::Window,
     plane: PlaneId,
 ) {
-    viewers.closes(window.label(), &plane);
+    view_closed(&planes, &viewers, window.label(), &plane);
+}
+
+/// **The window labelled `window` closed `plane`'s view** (V3; M5, R-281): where no window holds
+/// it now, the project's sweeper asks the StateCache nothing. Answered at once: it swaps a flag
+/// and wakes the sweeper's thread.
+pub(crate) fn view_closed(planes: &Planes, viewers: &Viewers, window: &str, plane: &PlaneId) {
+    viewers.closes(window, plane, || {
+        if let Ok(held) = planes.held(plane) {
+            held.repos_view(false);
+        }
+    });
 }
 
 /// What [`repos_model`]'s door says it is doing.
