@@ -1587,16 +1587,17 @@ pub fn claim_status_patch(
     next: ClaimStatus,
     link_key: LinkKeyIs,
 ) -> Option<serde_json::Value> {
-    let mut patch = status_patch(claim.status.as_ref(), next, link_key)?;
-    if let Some(read) = claim.metadata.resource_version.as_ref()
-        && let Some(fields) = patch.as_object_mut()
-    {
-        fields.insert(
-            "metadata".into(),
-            serde_json::json!({ "resourceVersion": read }),
-        );
+    let patch = status_patch(claim.status.as_ref(), next, link_key)?;
+    Some(over_the_object_as_read(patch, &claim.metadata))
+}
+
+/// `patch` with the `resourceVersion` of `read`, the object as a pass read it, so the cluster
+/// refuses it with a conflict unless the object is still as it was read (#8554, #8640).
+fn over_the_object_as_read(mut patch: serde_json::Value, read: &ObjectMeta) -> serde_json::Value {
+    if let Some(version) = read.resource_version.as_ref() {
+        patch["metadata"] = serde_json::json!({ "resourceVersion": version });
     }
-    Some(patch)
+    patch
 }
 
 /// `status` written on the Claim, unless it says what the Claim already says.
@@ -1812,7 +1813,7 @@ async fn publish_pool_status(client: Client, keys: Arc<MountedKeys>, cluster: St
             .unwrap_or_default();
         for pool in looked_at {
             let next = vouch::pool_status(&keys, &cluster, pool.status.as_ref(), now);
-            let Some(patch) = pool_status_patch(pool.status.as_ref(), &next) else {
+            let Some(patch) = pool_status_patch(&pool, &next) else {
                 continue;
             };
             let written = pools
@@ -1822,20 +1823,29 @@ async fn publish_pool_status(client: Client, keys: Arc<MountedKeys>, cluster: St
                     &Patch::Merge(patch),
                 )
                 .await;
-            if let Err(error) = written {
-                tracing::warn!(pool = %pool.name_any(), %error, "the pool's status was not written");
+            match written {
+                Ok(_) => {}
+                // The Pool changed since it was read: the watch brings it as it is, and the
+                // status is worked out again from that (#8640).
+                Err(kube::Error::Api(status)) if status.code == CONFLICT => {
+                    tracing::debug!(pool = %pool.name_any(), "the pool changed since it was read");
+                }
+                Err(error) => {
+                    tracing::warn!(pool = %pool.name_any(), %error, "the pool's status was not written");
+                }
             }
         }
     }
 }
 
-/// The merge patch that brings a Pool's `previous` status to `next`, or none when it says that
-/// already. A next key and its vouch no longer held are written `null`, so they go.
-pub fn pool_status_patch(
-    previous: Option<&PoolStatus>,
-    next: &PoolStatus,
-) -> Option<serde_json::Value> {
-    if previous == Some(next) {
+/// The merge patch that brings the status of `pool`, as this pass read it, to `next`, or none when
+/// it says that already. A next key and its vouch no longer held are written `null`, so they go.
+/// The patch names the `resourceVersion` the pass read, so the cluster refuses it with a conflict
+/// unless the Pool is still as it was read (#8640), as [`claim_status_patch`] does for a Claim: a
+/// merge patch worked out from an older read would replace whatever was written since. Refused,
+/// the watch brings the Pool as it is, and its status is worked out again from that.
+pub fn pool_status_patch(pool: &Pool, next: &PoolStatus) -> Option<serde_json::Value> {
+    if pool.status.as_ref() == Some(next) {
         return None;
     }
     let mut status = serde_json::to_value(next).unwrap_or_default();
@@ -1844,7 +1854,10 @@ pub fn pool_status_patch(
             fields.entry(field).or_insert(serde_json::Value::Null);
         }
     }
-    Some(serde_json::json!({ "status": status }))
+    Some(over_the_object_as_read(
+        serde_json::json!({ "status": status }),
+        &pool.metadata,
+    ))
 }
 
 /// `otherwise`, or the whole seconds the environment variable `name` says: for the kind tests,
