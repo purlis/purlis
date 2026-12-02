@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796215249102,
+  "lastUpdate": 1796215477841,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65940,6 +65940,48 @@ window.BENCHMARK_DATA = {
             "value": 102.7196755,
             "unit": "ms",
             "extra": "median of 5 runs: 102.341, 102.353, 102.720, 102.893, 103.149 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7a7b4c40106293a7ef2f09a63080db352ede4686",
+          "message": "Relay: a stream that never says its header is let go of after PARKED_FOR (#8539) (#8646)\n\njoin_one read a view stream's kind byte and header with no deadline, so a\nstream that stalled before identifying itself stayed unread (Joins::unread)\nfor as long as it was open, holding every view's end on its link for\nPARKED_FOR each. The kind and header (view or code) are now read under one\ndeadline, PARKED_FOR from acceptance; past it the stream and its Settling\ndrop and waiting ends are woken. PARKED_FOR is reused, not a new limit:\nit is the link's deadline for hearing nothing and already bounds every\nother wait of a view's stream. D-8539-1 records the choice.\n\nrelay::tests: a stream that stalls after one byte is let go of at\nPARKED_FOR and an end said halfway is told then (seen red: told 15 s late\nbefore); a header finished 1 ms inside the bound still joins.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8V137YHAYDWAM4NWDNAG6VW\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T11:49:20Z",
+          "tree_id": "27d0d866307870e6cee1913e094d933d4215df55",
+          "url": "https://github.com/purlis/purlis/commit/7a7b4c40106293a7ef2f09a63080db352ede4686"
+        },
+        "date": 1796215468826,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.576541,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.567, 0.572, 0.577, 0.577, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2288315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.162, 16.205, 16.229, 16.275, 16.348 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.00844000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.849, 100.949, 102.008, 102.416, 102.904 ms"
           }
         ]
       }
