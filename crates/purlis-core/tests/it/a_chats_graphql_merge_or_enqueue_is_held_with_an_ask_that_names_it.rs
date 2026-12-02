@@ -450,3 +450,31 @@ fn a_merge_held_by_an_unaccepted_policy_that_cannot_be_named_says_what_the_perso
     assert!(held.said.contains("purlis's window"), "{}", held.said);
     assert!(asked.0.lock().unwrap().is_empty());
 }
+
+/// What `gh pr merge` sends, on a repo with a merge queue as on any other (#8678): the whole
+/// input as one `$input` variable. It raises the same Ask, naming the pull request.
+#[test]
+fn gh_pr_merge_with_its_input_as_one_variable_raises_one_ask_that_names_it() {
+    purlis_core::unsteered!();
+    let (s, asked) = scene();
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            "mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: \
+             $input){clientMutationId}}",
+            serde_json::json!({
+                "input": {
+                    "pullRequestId": "PR_kwDO_1",
+                    "expectedHeadOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                }
+            }),
+        ),
+    );
+    let Outcome::Held(held) = &out else {
+        panic!("not held, so refused or forwarded: {out:?}");
+    };
+    assert!(held.said.contains("Ask 41"), "{}", held.said);
+    assert_eq!(*asked.0.lock().unwrap(), [seven()], "one ask");
+}
