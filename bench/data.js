@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796195597688,
+  "lastUpdate": 1796201616071,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65604,6 +65604,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7343205,
             "unit": "ms",
             "extra": "median of 5 runs: 100.868, 101.033, 101.734, 101.796, 102.345 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9e6f39979312dfba473dfa0a43a2b7e0749c71f8",
+          "message": "A view's early end is kept until it is drawn (#8535); a dropped link is dated before kill (#8537) (#8589)\n\n* The window keeps a view's end heard before its attach's answer (#8535)\n\nA host may say a view ended before it answers attach_view: at once for\na program that already ended, locally and over a relay. hear() found no\npane for the view and dropped the end, so the pane waited for an end\nthat had come. The end is now kept by view number (MOST_EARLY_VIEW_ENDS\nat most, sorted Internal) and applied as the view is drawn: its pane is\ntold once its stream has drained, so an end heard before the last byte\nnever cuts off what the stream carries. Closing the view or the link\nlets it go.\n\nTwo deterministic tests: a host that answers the attach only after the\nwindow has heard the view's end (a sentinel program end pushed behind\nit, handled in order), with the stream closed first, and with it still\ncarrying bytes. The first was red before the fix; both go red if a\ndrawn view finishes on its early end alone. ADR 0068 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n* [DEBUG-8537] trace how a dropped runner link reaches a browser view, and loop B1's drop\n\nTemporary: removed before review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n* [DEBUG-8537] 25 drops with varied gaps; trace every dim, the relay's link words and the view's history\n\nTemporary: removed before review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n* Take out #8537's trace of a dropped link: two drop runs on the parity job did not reproduce the flake\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n* RED (#8537): a dropped link is dated after kill is reaped, later than what the window is told of it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n* A dropped link is dated before kill ends it, so the view's Reconnecting is never read as before the drop (#8537)\n\nB1 failed at exactly its quiet limit, twice, while the link-down path itself\ntold the view about 11 ms after the kill was sent (31 of 31 traced drops on the\nparity job). the_link_drops dated the drop only once kill was reaped. On a\nloaded runner the Reconnecting came before that date, told_since(dropped) left\nit out, and a dimmed view is never told again. The drop is now dated before\nkill runs. No wait is changed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n* Say what MOST_EARLY_VIEW_ENDS holds and why a drop is dated before kill without a measured figure (review of #8535, #8537)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n* Past the most early view ends the oldest goes, and a drop's whole dating path is pinned (review of #8535, #8537)\n\n- At MOST_EARLY_VIEW_ENDS the window lets the oldest early end go\n  (BTreeSet::pop_first), not all of them, so an end whose attach's answer is still on\n  its way is kept. A view's number on a link only grows. A test covers it.\n- the_link_drops dates through its_ssh_dies(ssh, kill), and the test drives that same\n  function, so dating after the kill fails it.\n- ADR 0068's 2026-12-02 amendment: D-8535-1 says when a kept end is let go, so it agrees\n  with D-8535-3, which now names the failed-watch case. D-8535-2 cites #8594's D-8488-5.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SJBK2SEQ79FHMWW35SZ7Z5\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T08:01:19Z",
+          "tree_id": "8ac151fe7fd7d32ca8a8830ff02fb626671a8e00",
+          "url": "https://github.com/purlis/purlis/commit/9e6f39979312dfba473dfa0a43a2b7e0749c71f8"
+        },
+        "date": 1796201608230,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6996015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.686, 0.698, 0.700, 0.704, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5299275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.292, 16.491, 16.530, 16.632, 16.654 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.59102949999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.194, 101.546, 101.591, 101.631, 103.155 ms"
           }
         ]
       }
