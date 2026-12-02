@@ -254,3 +254,36 @@ fn a_gitlab_read_since_one_time_is_never_answered_from_another_times_page() {
         "the watch's read has no time, so its key holds still and a 304 can answer it"
     );
 }
+
+/// **An answer too large to keep is not kept at all** (C2's review): a read that wants the body,
+/// whose answer is over `MOST_KEPT`, stores nothing, so the next read is one plain request, never
+/// a `304` and then the same request again, which the meter would count once.
+#[test]
+fn a_read_whose_answer_is_too_large_to_keep_is_asked_plainly_once_each_time() {
+    purlis_core::unsteered!();
+    let (_rt, server, sent) = served(page(100));
+    let root = tempfile::tempdir().unwrap();
+    let forge = Forge::default_of(Kind::GitHub);
+    let caller = Caller::window()
+        .as_account(account(Kind::GitHub))
+        .background();
+    let transport = resolver(Kind::GitHub, &server, root.path())
+        .for_caller(&caller)
+        .unwrap();
+    let generic = Call::get("repos/acme/api/pulls", purlis_core::forge::LIST_TIMEOUT);
+    for _ in 0..2 {
+        let reply = transport.send(&forge, &generic).unwrap();
+        assert_eq!(reply.out.len(), page(100).len(), "the whole page");
+    }
+    assert_eq!(
+        sent.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, tag)| tag.as_deref())
+            .collect::<Vec<_>>(),
+        [None, None],
+        "two reads, two requests, neither conditional"
+    );
+    assert_eq!(largest_stored(root.path()).0, 0, "nothing was stored");
+}

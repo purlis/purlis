@@ -372,7 +372,12 @@ fn each_prompt_source_makes_the_next_read_immediate() {
     assert_eq!(bench.clock.waiting_for(), due, "a push leaves the schedule");
 
     let sources: [(&str, &dyn Fn()); 5] = [
-        ("the window shown", &|| bench.watches.shown_again()),
+        ("the window shown", &|| {
+            bench.shown.store(false, Ordering::SeqCst);
+            bench.watches.window_focused();
+            bench.shown.store(true, Ordering::SeqCst);
+            bench.watches.window_focused();
+        }),
         ("a Work view opening", &|| {
             bench.watches.focus(MergeFocus::Work);
             bench.watches.focus(MergeFocus::Elsewhere);
@@ -400,6 +405,43 @@ fn each_prompt_source_makes_the_next_read_immediate() {
             "{source} (#{n}) makes the next read immediate"
         );
     }
+}
+
+#[test]
+fn focus_moving_while_a_window_is_shown_reads_nothing() {
+    // R-214's other side: focus moving between windows, or back from another app, is not a
+    // window shown again, and a focus told again is no change; only the tier's pace reads. With
+    // no prompt floor, so a prompt made here would be a read.
+    let bench = Bench::built(Fake::merging(), Duration::ZERO);
+    bench.watches.focus(MergeFocus::Elsewhere);
+    bench
+        .watches
+        .watch_clone(Bench::clone_at("/one", "alpha", "api"));
+    bench.waits(1);
+    let told = |what: &dyn Fn()| {
+        let begun = bench.clock.waits_begun();
+        what();
+        bench.waits(begun + 1);
+    };
+    for _ in 0..3 {
+        // A focus that prompts nothing wakes nothing, so the focus told after it is what ends
+        // the loop's wait: a prompt made by either is read then.
+        bench.watches.window_focused();
+        told(&|| bench.watches.focus(MergeFocus::Elsewhere));
+    }
+    assert_eq!(bench.fake.count(), 1, "only the first read");
+    told(&|| bench.watches.focus(MergeFocus::Work));
+    assert_eq!(
+        bench.fake.count(),
+        2,
+        "the control: a Work view opening reads"
+    );
+    told(&|| bench.watches.focus(MergeFocus::Work));
+    assert_eq!(
+        bench.fake.count(),
+        2,
+        "a Work view told again reads nothing"
+    );
 }
 
 #[test]
@@ -648,9 +690,9 @@ fn two_hundred_branches_send_one_request_and_a_spent_hour_holds_only_the_poll() 
 }
 
 #[test]
-fn a_forge_with_no_closed_list_answers_unchanged_and_nothing_merges() {
-    // C-17, R-211 (carried from C1): a forge with no closed list answers Unchanged, and the
-    // consumer hears just that, never a list and never an error.
+fn an_unchanged_list_is_heard_as_unchanged_never_as_a_list_or_an_error() {
+    // R-211's watch side: what C-17 says a forge with no closed list answers, Unchanged, reaches
+    // the consumer as just that, never as an empty list (nothing merged) and never as an error.
     let bench = Bench::over(Fake::answering(|_| Ok(Polled::Unchanged)));
     bench.watches.focus(MergeFocus::Work);
     bench
