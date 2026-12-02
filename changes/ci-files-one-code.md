@@ -1,0 +1,3 @@
+### Fixed
+
+- **Allow CI files** no longer leaves your chats without GitHub. Pressing it again, or from both Asks and Settings, shows the code already issued rather than asking GitHub for another. A second code left live meant that allowing one of them kept CI files but gave your everyday sign-in to no chat until you signed in again. If a code is left live anyway, purlis checks what your sign-in may do by itself once the code expires, and your chats get GitHub back without a new sign-in. Settings › You › Accounts shows "CI files allowed" as soon as you allow it from Asks, and the app log records how each CI-file permission ended (#8664).

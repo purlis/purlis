@@ -6,6 +6,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ForgeCiPermission } from "./ForgeCiPermission";
+import { ACCOUNTS_CHANGED } from "./ForgeSignInEnded";
 
 /**
  * **Allow CI files** (ADR 0128 D1.1): the dialog asks for the second sign-in's code as it opens,
@@ -90,5 +91,26 @@ describe("Allow CI files", () => {
         flow: 7,
       }),
     );
+  });
+
+  it("tells every list of accounts in the window to read again once the wait ends", async () => {
+    // Opened from Asks, the dialog's own caller is not Settings: without this an open Accounts
+    // page kept offering Allow CI files after it was allowed.
+    const reread = vi.fn();
+    window.addEventListener(ACCOUNTS_CHANGED, reread);
+    render(
+      <ForgeCiPermission
+        accountId="acct"
+        login="octocat"
+        host="github.com"
+        onDone={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await screen.findByLabelText("The code to enter on GitHub");
+    expect(reread).not.toHaveBeenCalled();
+    finish?.({ state: "ready", says: "octocat may now push CI files when you approve one." });
+    await waitFor(() => expect(reread).toHaveBeenCalled());
+    window.removeEventListener(ACCOUNTS_CHANGED, reread);
   });
 });
