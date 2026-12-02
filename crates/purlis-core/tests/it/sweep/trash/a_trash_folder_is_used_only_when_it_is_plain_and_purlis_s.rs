@@ -103,12 +103,14 @@ fn a_trash_folder_is_used_only_when_it_is_plain_and_purlis_s() {
             "dir" => std::fs::create_dir(&mark_file).unwrap(),
             _ => std::os::unix::fs::symlink("/etc/hosts", &mark_file).unwrap(),
         }
-        let (answer, there) = moved(&l, "fix-o", 0);
-        assert!(
-            matches!(answer, Err(Refused::Trash { .. })),
-            "{planted}: {answer:?}"
-        );
-        assert!(there, "{planted}");
+        // A mark of its own, so only the planted name can refuse it.
+        let folder = l.folder("api", "fix-o");
+        let answer = trash::move_in(&l.places(), WS, &folder, mark(11), &Exdev::times(0));
+        let Err(Refused::Trash { why, .. }) = &answer else {
+            panic!("{planted}: {answer:?}");
+        };
+        assert!(why.contains("not a regular file"), "{planted}: {why}");
+        assert!(folder.join("notes.md").is_file(), "{planted}");
     }
 
     // `<state>/trash` a file: refused.

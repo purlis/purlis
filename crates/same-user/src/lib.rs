@@ -63,7 +63,7 @@ pub use ancestry::{
 };
 
 #[cfg(unix)]
-pub use held::HeldDirectory;
+pub use held::{Entry, EntryKind, HeldDirectory};
 #[cfg(windows)]
 mod win_ffi;
 #[cfg(windows)]
@@ -545,9 +545,13 @@ fn private_at(
     use nix::sys::stat::Mode;
     plain_name(name)?;
     let path = parent_path.join(name);
+    // Whether this call made the folder: only a folder it made is set `0700`; one already there
+    // is judged as it is, never tightened into looking like purlis's own.
+    let mut made = false;
     if make {
         match nix::sys::stat::mkdirat(parent, name, Mode::from_bits_truncate(0o700)) {
-            Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
+            Ok(()) => made = true,
+            Err(nix::errno::Errno::EEXIST) => {}
             Err(err) => return Err(err.into()),
         }
     }
@@ -572,7 +576,7 @@ fn private_at(
         return Err(not_private(&path, "is not a directory"));
     }
     owned_by(&path, &found, Uid::effective())?;
-    if make {
+    if made {
         opened.set_permissions(std::fs::Permissions::from_mode(0o700))?;
     } else if found.mode() & 0o077 != 0 {
         return Err(not_private(

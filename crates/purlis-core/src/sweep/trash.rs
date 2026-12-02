@@ -31,7 +31,7 @@
 use std::io;
 use std::path::Path;
 
-use purlis_same_user::{HeldDirectory, PrivateDirectory};
+use purlis_same_user::{EntryKind, HeldDirectory, PrivateDirectory};
 
 use super::{Place, PlaceRoot};
 use crate::worktree::confine::{self, Outside};
@@ -171,6 +171,11 @@ pub fn move_in(
         }
         match rename.rename(&from, piece, &entry, piece) {
             Ok(()) => {
+                // The rename went by name: what it moved must be the folder whose identity was
+                // read, or it goes back where it was.
+                if let Err(why) = the_same(&entry, piece, (dev, ino)) {
+                    return Err(put_back(&trash, &entry, &mark, &from, piece, &folder, why));
+                }
                 return Ok(Landed::Trash {
                     place: Place {
                         at: root,
@@ -198,6 +203,58 @@ pub fn move_in(
         }
     }
     Ok(Landed::OtherDisk)
+}
+
+/// Whether `piece` in `entry` is the directory `(dev, ino)` names, read `AT_SYMLINK_NOFOLLOW`:
+/// the mismatch said where it is not.
+fn the_same(entry: &PrivateDirectory, piece: &str, (dev, ino): (u64, u64)) -> Result<(), String> {
+    let landed = entry
+        .entry(piece)
+        .map_err(|why| format!("what was moved could not be read again ({why})"))?;
+    if landed.kind != EntryKind::Folder {
+        return Err(format!(
+            "what was moved is not the folder but a {}",
+            match landed.kind {
+                EntryKind::File => "file",
+                EntryKind::Link => "link",
+                _ => "thing that is no folder",
+            }
+        ));
+    }
+    if (landed.dev, landed.ino) != (dev, ino) {
+        return Err(format!(
+            "what was moved is not the folder: device {} inode {}, where the folder was device {dev} inode {ino}",
+            landed.dev, landed.ino
+        ));
+    }
+    Ok(())
+}
+
+/// **Puts back what a rename moved that was not the folder**, and takes its mark folder away:
+/// the refusal names the mismatch, and says so where the putting back failed too.
+fn put_back(
+    trash: &PrivateDirectory,
+    entry: &PrivateDirectory,
+    mark: &str,
+    from: &HeldDirectory,
+    piece: &str,
+    folder: &Path,
+    why: String,
+) -> Refused {
+    let why = match entry.rename_back(piece, from, piece) {
+        Ok(()) => match trash.remove_dir(mark) {
+            Ok(()) => why,
+            Err(also) => format!("{why}; it was put back, but its mark folder stays ({also})"),
+        },
+        Err(also) => format!(
+            "{why}; it could not be put back, and is at {} ({also})",
+            entry.path().join(piece).display()
+        ),
+    };
+    Refused::Swapped {
+        path: folder.display().to_string(),
+        why,
+    }
 }
 
 /// Whether a rename's error says the two folders are on different disks: `EXDEV`.
@@ -243,13 +300,23 @@ fn trash_folder(
     Ok(trash)
 }
 
-/// On macOS, `.metadata_never_index` in `trash`, made where it is not there.
+/// On macOS, `.metadata_never_index` in `trash`, made where it is not there; one already there
+/// must be a regular file, read without following a link, or the trash is not purlis's own.
 fn never_indexed(trash: &PrivateDirectory) -> io::Result<()> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
     match trash.create_file(NEVER_INDEX, b"") {
-        Err(why) if why.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {
+            if trash.entry(NEVER_INDEX)?.kind == EntryKind::File {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("its {NEVER_INDEX} is not a regular file"),
+                ))
+            }
+        }
         other => other,
     }
 }

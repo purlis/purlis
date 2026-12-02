@@ -13,7 +13,9 @@
 //! On macOS a process that is itself sandboxed cannot apply a second profile: there the test says
 //! so and stops, except on CI, where nothing sandboxes it and a skip is a failure. On Linux,
 //! `sandbox-probe` comes from the workspace's test build (`PURLIS_SANDBOX_PROBE` names another);
-//! a build of this package alone has none, and only its absence is said.
+//! a build of this package alone has none, and only its absence is said. CI runs the first in
+//! `studio-confinement-macos` and the second in `rust`'s part 1 with the probe named, where a
+//! probe that is not there fails rather than skips.
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 

@@ -46,22 +46,22 @@ impl Devices for Faked {
     }
 }
 
-/// A `mountinfo` as Linux writes it, with a mount below `/home/op/plane/w/.worktrees/api/fix-a`,
+/// A `mountinfo` as Linux writes it, with a mount below `/nonexistent-home/op/plane/w/.worktrees/api/fix-a`,
 /// one beside it whose name begins as its does, one at `fix-c` itself, a space spelled as the
 /// kernel spells it, and a name below `fix-d` that is not UTF-8, which the kernel leaves as it is.
 const MOUNTINFO: &[u8] = b"\
 22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
 36 22 0:30 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
-41 22 8:2 / /home/op/plane/w/.worktrees/api/fix-a2 rw,relatime shared:20 - ext4 /dev/sda2 rw
-42 22 8:3 / /home/op/plane/w/.worktrees/api/fix-a/build\\040out rw,relatime shared:21 - ext4 /dev/sda3 rw
-43 22 8:5 / /home/op/plane/w/.worktrees/api/fix-c rw,relatime shared:22 - ext4 /dev/sda5 rw
-44 22 8:6 / /home/op/plane/w/.worktrees/api/fix-d/caf\xe9 rw,relatime shared:23 - ext4 /dev/sda6 rw
+41 22 8:2 / /nonexistent-home/op/plane/w/.worktrees/api/fix-a2 rw,relatime shared:20 - ext4 /dev/sda2 rw
+42 22 8:3 / /nonexistent-home/op/plane/w/.worktrees/api/fix-a/build\\040out rw,relatime shared:21 - ext4 /dev/sda3 rw
+43 22 8:5 / /nonexistent-home/op/plane/w/.worktrees/api/fix-c rw,relatime shared:22 - ext4 /dev/sda5 rw
+44 22 8:6 / /nonexistent-home/op/plane/w/.worktrees/api/fix-d/caf\xe9 rw,relatime shared:23 - ext4 /dev/sda6 rw
 ";
 
 #[test]
 fn a_folder_holding_a_mount_point_is_kept_with_its_reason() {
     purlis_core::unsteered!();
-    let folder = Path::new("/home/op/plane/w/.worktrees/api/fix-a");
+    let folder = Path::new("/nonexistent-home/op/plane/w/.worktrees/api/fix-a");
 
     // The fake: a mount below keeps the folder, with the window's words.
     let below = Listed(vec![folder.join("node_modules")]);
@@ -86,7 +86,7 @@ fn a_folder_holding_a_mount_point_is_kept_with_its_reason() {
     );
     // Beside it: not kept for a mount.
     let beside = Listed(vec![PathBuf::from(
-        "/home/op/plane/w/.worktrees/api/fix-a2",
+        "/nonexistent-home/op/plane/w/.worktrees/api/fix-a2",
     )]);
     assert_eq!(mounts::kept(&beside, folder), None);
     // A table that cannot be read keeps it: nothing is known of what is below.
@@ -97,7 +97,7 @@ fn a_folder_holding_a_mount_point_is_kept_with_its_reason() {
 
     // Linux's table, read from a fixture: the space is the kernel's `\040`.
     let table = MountInfo::parse(MOUNTINFO);
-    let fix_c = Path::new("/home/op/plane/w/.worktrees/api/fix-c");
+    let fix_c = Path::new("/nonexistent-home/op/plane/w/.worktrees/api/fix-c");
     assert_eq!(
         mounts::kept(&table, fix_c),
         Some(Kept::Mounted {
@@ -106,7 +106,7 @@ fn a_folder_holding_a_mount_point_is_kept_with_its_reason() {
         "a mount at the folder itself keeps it"
     );
     // A name that is not UTF-8 is the kernel's bytes, never a lossy spelling of them.
-    let fix_d = Path::new("/home/op/plane/w/.worktrees/api/fix-d");
+    let fix_d = Path::new("/nonexistent-home/op/plane/w/.worktrees/api/fix-d");
     let raw = {
         use std::os::unix::ffi::OsStrExt as _;
         fix_d.join(std::ffi::OsStr::from_bytes(b"caf\xe9"))
@@ -119,7 +119,10 @@ fn a_folder_holding_a_mount_point_is_kept_with_its_reason() {
         })
     );
     assert_eq!(
-        mounts::kept(&table, Path::new("/home/op/plane/w/.worktrees/api/fix-b")),
+        mounts::kept(
+            &table,
+            Path::new("/nonexistent-home/op/plane/w/.worktrees/api/fix-b")
+        ),
         None
     );
 

@@ -138,6 +138,39 @@ impl PrivateDirectory {
         Ok(true)
     }
 
+    /// **Moves `name` out of this directory back into `to` as `to_name`**, by one `renameat`
+    /// between the two held descriptors: what undoes [`PrivateDirectory::rename_from`].
+    pub fn rename_back(&self, name: &str, to: &HeldDirectory, to_name: &str) -> io::Result<()> {
+        plain_name(name)?;
+        plain_name(to_name)?;
+        nix::fcntl::renameat(&self.opened, name, to.fd(), to_name).map_err(io::Error::from)
+    }
+
+    /// **What `name` in this directory is**, read through the held descriptor and never through
+    /// a link (`AT_SYMLINK_NOFOLLOW`): a link is a link here, never what it points at.
+    pub fn entry(&self, name: &str) -> io::Result<Entry> {
+        plain_name(name)?;
+        let found =
+            nix::sys::stat::fstatat(&self.opened, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+                .map_err(io::Error::from)?;
+        let kind = match nix::sys::stat::SFlag::from_bits_truncate(found.st_mode)
+            & nix::sys::stat::SFlag::S_IFMT
+        {
+            nix::sys::stat::SFlag::S_IFDIR => EntryKind::Folder,
+            nix::sys::stat::SFlag::S_IFREG => EntryKind::File,
+            nix::sys::stat::SFlag::S_IFLNK => EntryKind::Link,
+            _ => EntryKind::Other,
+        };
+        // As `MetadataExt::dev` and `ino` read them, so an entry compares with an identity read
+        // from a descriptor: `st_dev` is `i32` on macOS and `u64` on Linux.
+        #[allow(clippy::unnecessary_cast)]
+        Ok(Entry {
+            dev: found.st_dev as u64,
+            ino: found.st_ino as u64,
+            kind,
+        })
+    }
+
     /// Removes the empty folder `name` from this directory, relative to the held descriptor:
     /// one with anything in it is the system's `ENOTEMPTY`, and a link of that name is refused.
     pub fn remove_dir(&self, name: &str) -> io::Result<()> {
@@ -145,6 +178,26 @@ impl PrivateDirectory {
         nix::unistd::unlinkat(&self.opened, name, nix::unistd::UnlinkatFlags::RemoveDir)
             .map_err(io::Error::from)
     }
+}
+
+/// **What a name in a held directory is** ([`PrivateDirectory::entry`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    /// Its device.
+    pub dev: u64,
+    /// Its inode.
+    pub ino: u64,
+    /// What sort of thing it is, itself and not through a link.
+    pub kind: EntryKind,
+}
+
+/// The sort of thing an [`Entry`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    Folder,
+    File,
+    Link,
+    Other,
 }
 
 /// The names in the folder `dir` holds, through its descriptor.
