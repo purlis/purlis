@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796222730685,
+  "lastUpdate": 1796227027444,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66108,6 +66108,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3245295,
             "unit": "ms",
             "extra": "median of 5 runs: 99.980, 100.564, 101.325, 101.625, 102.327 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "821ce1a5eb198fb6bef6a629505708edd31a3a69",
+          "message": "A link that ends after a send's last byte says the runner may have taken it (#8550) (#8652)\n\n* A link that ends after a send's last byte says the runner may have taken it (#8550)\n\nOnce every byte of a start's code send has gone, the runner has the whole send\nand its end, so a link that ends then is said as a send the runner may have\ntaken, never \"did not reach the runner\": its code_send line reads gave_up with\nthe cause ended. This holds with or without a Cancel. A link that ends mid-send\nstill says it did not reach the runner, refused with the cause ended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8S7JJCPFRF2N8EARNK1FHN7\nPurlis-Persona: steward\n\n* Review of #8652: a move or a send ahead the runner may have taken says so, and the answer arm is read too (#8550)\n\n- whole_if_refused hands back the NotSent, so a send ahead, a move's work\n  tree and a moving chat's conversation read 'reached' and say they went to\n  the runner whole, never that they did not reach it or did not move.\n- The send's race is a_send_ends, its select in a block of its own, so a\n  link that ends as the runner's answer after the last byte is read too.\n- A send out of its time is left out on purpose, said in the ADR amendment,\n  now dated 2026-12-02.\n- Tests: the answer arm (with a guard), a move's work, the wording of each\n  caller; test 2 orders its cut without a sleep; the cuttable link is a\n  parameter of a_link_moving_code_with.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8S7JJCPFRF2N8EARNK1FHN7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T15:15:17Z",
+          "tree_id": "fa1f4917ff104e598b7aacc948b1d7c93511220a",
+          "url": "https://github.com/purlis/purlis/commit/821ce1a5eb198fb6bef6a629505708edd31a3a69"
+        },
+        "date": 1796227019908,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.384984,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.364, 0.366, 0.385, 0.392, 0.405 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.365128,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.333, 16.344, 16.365, 16.393, 16.411 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.314652,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.240, 101.087, 101.315, 101.546, 101.874 ms"
           }
         ]
       }
