@@ -11,7 +11,8 @@ until the window quits."
    held for each one's link to tell it as the program ends (`SessionHost::when_a_program_ends`).
    An end the link heard before the routing asked is kept for it, as for a chat reattached. That
    end is heard as the window's word of an end is (`SessionHost::a_browser_ended`): the link is
-   let go of once no browser goes on over it, under D-8533-2's guard. A browser whose link no
+   let go of once no browser goes on over it, under D-8533-2's guard. The link's own end, with its
+   host, counts as the browser's end, as it does for the window's follower. A browser whose link no
    such host holds is not followed: nothing of the put back's is held for it. A browser the window
    does drive is followed by the window alone, as before, since a link tells one follower of each
    program's end. *D-8680-1, decided in implementation.*

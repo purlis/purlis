@@ -2644,16 +2644,15 @@ impl SessionHost for RoutedSessions {
             let mut over = lock(&self.shared.browsers_over);
             let ended = std::mem::take(&mut *lock(&self.shared.ended_meanwhile));
             over.extend(kept.iter().filter_map(|kept| {
-                let pool = kept.pool.clone()?;
+                let link = RunnerLink::to(kept.pool.as_deref()?, kept.runner.as_deref());
                 let program = kept.browser.program.clone();
                 if ended.contains(&program) {
                     return None;
                 }
-                let named = kept.runner.clone().unwrap_or_else(|| pool.clone());
                 Some(BrowserOver {
                     program,
-                    pool,
-                    named,
+                    pool: link.pool.to_owned(),
+                    named: link.named.to_owned(),
                 })
             }));
             let put_back_made = {
@@ -2680,7 +2679,7 @@ impl SessionHost for RoutedSessions {
     /// run over ([`a_chat_may_run_over`]). One that ends while the put back is under way is noted,
     /// and the put back keeps no link for it.
     fn a_browser_ended(&self, program: &str) {
-        a_browser_ended(&self.shared, &self.chats_kept, program);
+        hear_a_browser_end(&self.shared, &self.chats_kept, program);
     }
 
     /// **Each browser left running for want of a driver has its end followed over the host held
@@ -2707,7 +2706,7 @@ impl SessionHost for RoutedSessions {
                 &program,
                 Box::new(move || {
                     if let Some(shared) = shared.upgrade() {
-                        a_browser_ended(&shared, &chats_kept, &ended);
+                        hear_a_browser_end(&shared, &chats_kept, &ended);
                     }
                 }),
             );
@@ -2716,7 +2715,7 @@ impl SessionHost for RoutedSessions {
 }
 
 /// [`RoutedSessions::a_browser_ended`]'s work, for the window's word or a link's own (#8680).
-fn a_browser_ended(shared: &Arc<Shared>, chats_kept: &ChatsKept, program: &str) {
+fn hear_a_browser_end(shared: &Arc<Shared>, chats_kept: &ChatsKept, program: &str) {
     let let_go: Vec<MovedOffHost> = {
         let mut over = lock(&shared.browsers_over);
         if shared.putting_back.load(Ordering::SeqCst) {
