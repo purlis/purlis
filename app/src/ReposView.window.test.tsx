@@ -63,7 +63,14 @@ const names = (): string[] =>
 
 const modelOf = (branches: string[], generation: number): ReposModel =>
   aModel(
-    [aWorkspace([aRepo("purlis", branches.map((b) => aFolder("purlis", b, UNFINISHED)))])],
+    [
+      aWorkspace([
+        aRepo(
+          "purlis",
+          branches.map((b) => aFolder("purlis", b, UNFINISHED)),
+        ),
+      ]),
+    ],
     generation,
   );
 
@@ -74,14 +81,22 @@ describe("the view follows the core's model in generation order (R-304, design Â
     await core.answer(1, modelOf(["a"], 0));
     await waitFor(() => expect(names()).toEqual(["a"]));
 
-    await said(anEvent(1, modelOf(["a", "b"], 1), { upserted: [aFolder("purlis", "b", UNFINISHED)] }));
-    await said(anEvent(2, modelOf(["a", "b", "c"], 2), { upserted: [aFolder("purlis", "c", UNFINISHED)] }));
+    await said(
+      anEvent(1, modelOf(["a", "b"], 1), { upserted: [aFolder("purlis", "b", UNFINISHED)] }),
+    );
+    await said(
+      anEvent(2, modelOf(["a", "b", "c"], 2), { upserted: [aFolder("purlis", "c", UNFINISHED)] }),
+    );
     await waitFor(() => expect(names()).toEqual(["a", "b", "c"]));
     expect(core.asks).toHaveLength(1);
 
     // Generation 3 never came: 4 is a gap, so the view asks for the whole model again, once,
     // and 4's own row is not drawn from the event.
-    await said(anEvent(4, modelOf(["a", "b", "c", "e"], 4), { upserted: [aFolder("purlis", "e", UNFINISHED)] }));
+    await said(
+      anEvent(4, modelOf(["a", "b", "c", "e"], 4), {
+        upserted: [aFolder("purlis", "e", UNFINISHED)],
+      }),
+    );
     await waitFor(() => expect(core.asks).toHaveLength(2));
     // Held while that ask is out, then dropped with the answer at generation 5.
     await said(anEvent(5, modelOf(["x"], 5), { upserted: [aFolder("purlis", "x", UNFINISHED)] }));
@@ -98,8 +113,14 @@ describe("the view follows the core's model in generation order (R-304, design Â
     await waitFor(() => expect(core.asks).toHaveLength(1));
 
     // While the ask is out: 3, which the answer already holds, and 4, which it does not.
-    await said(anEvent(3, modelOf(["a", "three"], 3), { upserted: [aFolder("purlis", "three", UNFINISHED)] }));
-    await said(anEvent(4, modelOf(["a", "four"], 4), { upserted: [aFolder("purlis", "four", UNFINISHED)] }));
+    await said(
+      anEvent(3, modelOf(["a", "three"], 3), {
+        upserted: [aFolder("purlis", "three", UNFINISHED)],
+      }),
+    );
+    await said(
+      anEvent(4, modelOf(["a", "four"], 4), { upserted: [aFolder("purlis", "four", UNFINISHED)] }),
+    );
     expect(screen.queryByText("three")).toBeNull();
     expect(screen.queryByText("four")).toBeNull();
 
@@ -114,8 +135,13 @@ describe("the view follows the core's model in generation order (R-304, design Â
     await core.answer(1, modelOf(["a"], 0));
     await waitFor(() => expect(names()).toEqual(["a"]));
 
-    await said({ ...anEvent(7, modelOf(["z"], 7), { upserted: [aFolder("purlis", "z", UNFINISHED)] }), plane: "/elsewhere" });
-    await said(anEvent(1, modelOf(["a", "b"], 1), { upserted: [aFolder("purlis", "b", UNFINISHED)] }));
+    await said({
+      ...anEvent(7, modelOf(["z"], 7), { upserted: [aFolder("purlis", "z", UNFINISHED)] }),
+      plane: "/elsewhere",
+    });
+    await said(
+      anEvent(1, modelOf(["a", "b"], 1), { upserted: [aFolder("purlis", "b", UNFINISHED)] }),
+    );
     await waitFor(() => expect(names()).toEqual(["a", "b"]));
     expect(core.asks).toHaveLength(1);
   });
@@ -128,10 +154,15 @@ describe("the view follows the core's model in generation order (R-304, design Â
 
     const finishedB = aFolder("purlis", "b", FINISHED);
     await said(
-      anEvent(1, modelOf(["b", "c"], 1), { upserted: [finishedB], gone: [aFolder("purlis", "a", UNFINISHED).id] }),
+      anEvent(1, modelOf(["b", "c"], 1), {
+        upserted: [finishedB],
+        gone: [aFolder("purlis", "a", UNFINISHED).id],
+      }),
     );
     await waitFor(() => expect(names()).toEqual(["b", "c"]));
-    expect(within(screen.getByRole("row", { name: /^Finished b/ })).getByRole("img", { name: "Finished" })).toBeTruthy();
+    const b = screen.getByRole("row", { name: "b" });
+    expect(within(b).getByRole("img", { name: "Finished" })).toBeTruthy();
+    expect(b).toHaveAccessibleDescription("Finished");
   });
 });
 
@@ -164,7 +195,10 @@ describe("the reading line counts its branches (R-341, R-408, R-634)", () => {
     render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
     await core.answer(1, aModel([aWorkspace([], { kind: "reading", done: 0, of: 0 })]));
     await waitFor(() =>
-      expect(screen.getByRole("grid", { name: "Branch folders" })).toHaveAttribute("aria-busy", "true"),
+      expect(screen.getByRole("grid", { name: "Branch folders" })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      ),
     );
     expect(screen.queryByText("No repos in this workspace")).toBeNull();
     expect(screen.queryByText(/No branch folders/)).toBeNull();
@@ -175,9 +209,17 @@ describe("the reading line counts its branches (R-341, R-408, R-634)", () => {
     render(<ReposView plane={PLANE} workspace={WORKSPACE} />);
     await core.answer(
       1,
-      aModel([aWorkspace([aRepo("purlis", [aFolder("purlis", "n", NOT_READ)])], { kind: "reading", done: 0, of: 1 })]),
+      aModel([
+        aWorkspace([aRepo("purlis", [aFolder("purlis", "n", NOT_READ)])], {
+          kind: "reading",
+          done: 0,
+          of: 1,
+        }),
+      ]),
     );
     await waitFor(() => expect(names()).toEqual(["n"]));
-    expect(within(screen.getByRole("grid", { name: "Branch folders" })).queryAllByRole("img")).toHaveLength(0);
+    expect(
+      within(screen.getByRole("grid", { name: "Branch folders" })).queryAllByRole("img"),
+    ).toHaveLength(0);
   });
 });

@@ -42,7 +42,10 @@ function aCore(model: ReposModel) {
     }
     if (cmd === "plugin:event|unlisten") {
       const { event, eventId } = given as { event: string; eventId: number };
-      listening.set(event, (listening.get(event) ?? []).filter((one) => one !== eventId));
+      listening.set(
+        event,
+        (listening.get(event) ?? []).filter((one) => one !== eventId),
+      );
       return null;
     }
     if (cmd === "repos_model") return model;
@@ -78,7 +81,12 @@ async function costAt(folders: number) {
       {
         ...model.workspaces[0],
         repos: model.workspaces[0].repos.map((repo, i) =>
-          i === 0 ? { ...repo, folders: repo.folders.map((row) => (row.id === first.id ? finishedFirst : row)) } : repo,
+          i === 0
+            ? {
+                ...repo,
+                folders: repo.folders.map((row) => (row.id === first.id ? finishedFirst : row)),
+              }
+            : repo,
         ),
       },
     ],
@@ -88,14 +96,18 @@ async function costAt(folders: number) {
   await core.say(anEvent(1, after, { upserted: [finishedFirst] }));
   await waitFor(() =>
     expect(within(list).getAllByRole("img", { name: "Finished" })).toHaveLength(
-      model.workspaces[0].repos.flatMap((repo) => repo.folders).filter((row) => row.state.kind === "finished").length + 1,
+      model.workspaces[0].repos
+        .flatMap((repo) => repo.folders)
+        .filter((row) => row.state.kind === "finished").length + 1,
     ),
   );
   const cost = {
-    "W1 the view drawn per event": renderedBy.get("ReposView") ?? 0,
+    "W1 the view drawn per event": renderedBy.get("ReposOf") ?? 0,
     "W1 rows drawn per upserted row": renderedBy.get("ReposRow") ?? 0,
     "W2 listeners for repos-model-changed": core.listeners(REPOS_MODEL_CHANGED),
-    "W2 listens asked for repos-model-changed": core.asked(`plugin:event|listen ${REPOS_MODEL_CHANGED}`),
+    "W2 listens asked for repos-model-changed": core.asked(
+      `plugin:event|listen ${REPOS_MODEL_CHANGED}`,
+    ),
     "W2 repos_model asks at mount": core.asked("repos_model"),
   };
   cleanup();

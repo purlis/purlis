@@ -102,13 +102,24 @@ const ONE_REPO_ORDER = [
  *  an Unfinished row's "Not finished", and a row's name is its title, else its branch. */
 async function the_list_shows_each_folders_mark_and_name(canvas: Canvas) {
   const rows = await untilRows(canvas, ONE_REPO_ORDER);
-  const marks = rows.slice(0, 4).map((row) => within(row).getByRole("img").getAttribute("aria-label"));
+  const marks = rows
+    .slice(0, 4)
+    .map((row) => within(row).getByRole("img").getAttribute("aria-label"));
   await expect(marks).toEqual(["Finished", "Not finished", "Finished", "Not finished"]);
+  // A reader hears each row's name, then its mark's word.
+  await expect(rows[0]).toHaveAccessibleName(
+    "repos-model-changed follows as one coalesced, ordered event",
+  );
+  await expect(rows[0]).toHaveAccessibleDescription("Finished");
+  await expect(rows[1]).toHaveAccessibleDescription("Not finished");
   for (const row of rows.slice(0, 4)) {
     const mark = within(row).getByRole("img");
     const name = row.querySelector('[data-part="label"]');
+    if (name === null) throw new Error("a folder's row has no name");
     // The mark comes before the name.
-    await expect(mark.compareDocumentPosition(name!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await expect(
+      mark.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   }
 }
 
@@ -118,8 +129,8 @@ async function a_not_read_row_is_drawn_last_with_no_mark_act_or_menu(canvas: Can
   const rows = await untilRows(canvas, ONE_REPO_ORDER);
   const all = within(listIn(canvas)).getAllByRole("row");
   const line = within(listIn(canvas)).getByText("3 not read yet");
-  const lineRow = all.find((row) => row.contains(line))!;
-  await expect(all.indexOf(lineRow)).toBe(all.indexOf(rows[4]) - 1);
+  const lineRow = all.findIndex((row) => row.contains(line));
+  await expect(lineRow).toBe(all.indexOf(rows[4]) - 1);
   for (const row of rows.slice(4)) {
     await expect(within(row).queryAllByRole("img")).toEqual([]);
     await expect(within(row).queryAllByRole("button")).toEqual([]);
@@ -138,7 +149,7 @@ async function the_keyboard_walks_the_rows(canvas: Canvas) {
   await untilFocused(() => rows[1], "the second row");
   expectFocusInSight();
   await userEvent.keyboard("{End}");
-  await untilFocused(() => folderRows(canvas).at(-1)!, "the last row");
+  await untilFocused(() => folderRows(canvas).at(-1) ?? null, "the last row");
   expectFocusInSight();
 }
 
@@ -167,7 +178,9 @@ function readUpTo(generation: number, was: number, done: number, of = 133): Repo
  *  branch it says "branch"; once read, the line and `aria-busy` are gone. */
 async function the_list_is_busy_while_the_branches_are_read(canvas: Canvas, generation: number) {
   const lastRows = reading({ done: 0, of: 1 }).workspaces[0].repos[0].folders;
-  const gone = reading().workspaces[0].repos[0].folders.slice(1).map((row) => row.id);
+  const gone = reading()
+    .workspaces[0].repos[0].folders.slice(1)
+    .map((row) => row.id);
   await said(anEvent(generation, reading({ done: 0, of: 1 }), { upserted: lastRows, gone }));
   await waitFor(() => expect(readLine(canvas)).toHaveTextContent(/^Reading 0 of 1 branch…$/));
   await expect(listIn(canvas)).toHaveAttribute("aria-busy", "true");
@@ -177,7 +190,9 @@ async function the_list_is_busy_while_the_branches_are_read(canvas: Canvas, gene
     ...read,
     workspaces: [{ ...read.workspaces[0], read: { kind: "read", at: "2026-11-28T09:00:00Z" } }],
   };
-  await said(anEvent(generation + 1, done, { upserted: [aFolder("purlis", "branch-000", UNFINISHED)] }));
+  await said(
+    anEvent(generation + 1, done, { upserted: [aFolder("purlis", "branch-000", UNFINISHED)] }),
+  );
   await waitFor(() => expect(readLine(canvas)).toBeNull());
   await expect(listIn(canvas)).not.toHaveAttribute("aria-busy", "true");
 }
@@ -202,7 +217,9 @@ export const Reading: Story = {
     await pictureNow();
     await the_not_read_line_counts_unread_folders(canvasElement);
     await the_list_is_busy_while_the_branches_are_read(canvasElement, 2);
-    await waitFor(() => expect(within(listIn(canvasElement)).queryByText(/not read yet$/)).toBeNull());
+    await waitFor(() =>
+      expect(within(listIn(canvasElement)).queryByText(/not read yet$/)).toBeNull(),
+    );
   },
 };
 

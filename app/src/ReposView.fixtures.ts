@@ -208,15 +208,22 @@ export function smartIde({
   read,
 }: { folders?: number; notRead?: number; read?: ReadState } = {}): ReposModel {
   const site = Math.round((folders * 18) / 168);
-  const bytes = (n: number) => (n === 0 ? 253 * GB - (folders - 1) * Math.floor((253 * GB) / folders) : Math.floor((253 * GB) / folders));
+  const bytes = (n: number) =>
+    n === 0
+      ? 253 * GB - (folders - 1) * Math.floor((253 * GB) / folders)
+      : Math.floor((253 * GB) / folders);
   const rows = Array.from({ length: folders }, (_, n) => {
     const repo = n < folders - site ? "purlis" : "site";
-    const state =
-      n >= folders - notRead ? NOT_READ : [FINISHED, UNFINISHED, UNFINISHED][n % 3];
-    return aFolder(repo, `repos-view-${String(n).padStart(3, "0")}-folder-${n.toString(36)}`, state, {
-      title: n % 3 === 0 ? TITLES[(n / 3) % TITLES.length] : null,
-      bytes: bytes(n),
-    });
+    const state = n >= folders - notRead ? NOT_READ : [FINISHED, UNFINISHED, UNFINISHED][n % 3];
+    return aFolder(
+      repo,
+      `repos-view-${String(n).padStart(3, "0")}-folder-${n.toString(36)}`,
+      state,
+      {
+        title: n % 3 === 0 ? TITLES[(n / 3) % TITLES.length] : null,
+        bytes: bytes(n),
+      },
+    );
   });
   const of = (repo: string) => rows.filter((row) => row.repo === repo);
   return aModel([aWorkspace([aRepo("purlis", of("purlis")), aRepo("site", of("site"))], read)]);
