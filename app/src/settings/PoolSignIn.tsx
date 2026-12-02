@@ -11,6 +11,8 @@ import {
   type PoolSignInStep,
   type PoolSignInTerminal,
 } from "../bindings";
+import { sentence } from "../coreSentence";
+import { moveRunnerToThisVersion } from "../pools";
 import { RaiseLimit } from "../RaiseLimit";
 import { Badge } from "../ui/badge/Badge";
 import { Button } from "../ui/button/Button";
@@ -28,6 +30,19 @@ export type StripStep =
   | Exclude<PoolSignInStep, { at: "printed" }>
   | { at: "device-in-terminal" }
   | { at: "not-started"; why: string };
+
+/**
+ * **What the strip offers where the pool's runner runs another version than this desktop's**
+ * (#8650): asked of the core once a start is refused for it; Update runner where the window can
+ * move the pool to this version's image, or why not, in words a sentence is made of.
+ */
+export type RunnerOffer =
+  | { state: "asking" }
+  | { state: "offered"; updating: boolean; refused?: string }
+  | { state: "not_offered"; why: string };
+
+/** The core's words as a sentence of their own, ended. */
+const ended = (said: string) => `${sentence(said)}${said.endsWith(".") ? "" : "."}`;
 
 /** A profile's standing on its line while its strip is open (spec #4023 story 29). */
 export type SignInStanding = "signing-in" | "in-the-terminal" | "failed" | "signed-in";
@@ -179,6 +194,8 @@ export function PoolSignIn({
   const [attempt, setAttempt] = useState(0);
   /** What to raise the pool's limit to, where the last try ran out of it (spec #4275). */
   const [limitOffer, setLimitOffer] = useState<PoolLimitOffer>();
+  /** Where the runner runs another version: what the strip offers for it (#8650). */
+  const [runner, setRunner] = useState<RunnerOffer>();
   // Why this try runs in the strip's terminal, where it does: purlis could not follow the one
   // before, or the person asked for a device code (#4106).
   const [terminalFor, setTerminalFor] = useState<"lost" | "device">();
@@ -270,6 +287,25 @@ export function PoolSignIn({
           // Out of the pool's wait for the runner's answer, what to raise it to came with the
           // refusal, as a chat's start offers it (#8494).
           setLimitOffer(started.error.limit ?? undefined);
+          // A runner of another version: whether it can be moved to this one is asked (#8650).
+          const behind =
+            "runner_behind" in started.error ? started.error.runner_behind?.pool : null;
+          if (behind !== undefined && behind !== null) {
+            setRunner({ state: "asking" });
+            void commands
+              .poolSetupRunnerUpdate(behind)
+              .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
+              .then((said) => {
+                if (left) return;
+                setRunner(
+                  said.status === "error"
+                    ? { state: "not_offered", why: said.error }
+                    : said.data.state === "offered"
+                      ? { state: "offered", updating: false }
+                      : { state: "not_offered", why: said.data.why },
+                );
+              });
+          }
           return;
         }
         // A strip closed while it started: the sign-in it started is ended at once.
@@ -317,7 +353,18 @@ export function PoolSignIn({
     setPasteRefused(undefined);
     printing.current.held = [];
     setLimitOffer(undefined);
+    setRunner(undefined);
     setAttempt((n) => n + 1);
+  };
+
+  // A runner of this version is made beside the old one, which keeps its chats until they end,
+  // and the sign-in starts again on it (#8650, #2749).
+  const updateRunner = () => {
+    setRunner({ state: "offered", updating: true });
+    void moveRunnerToThisVersion(pool).then((refused) => {
+      if (refused === undefined) tryAgain();
+      else setRunner({ state: "offered", updating: false, refused });
+    });
   };
 
   const raiseAndTryAgain = (values: ReadonlyArray<readonly [string, number]>) => {
@@ -387,6 +434,8 @@ export function PoolSignIn({
       onTryAgain={tryAgain}
       limitOffer={limitOffer}
       onRaiseLimit={raiseAndTryAgain}
+      runner={runner}
+      onUpdateRunner={updateRunner}
       onEnd={onEnd}
       onTerminal={onTerminal}
       terminal={inTerminal ? { printer, onType: type, attempt } : undefined}
@@ -440,6 +489,9 @@ export type SignInStripProps = {
   /** What to raise the pool's limit to, where the last try ran out of it (spec #4275). */
   limitOffer?: PoolLimitOffer;
   onRaiseLimit?: (values: ReadonlyArray<readonly [string, number]>) => void;
+  /** What the strip offers where the runner runs another version (#8650). */
+  runner?: RunnerOffer;
+  onUpdateRunner?: () => void;
   onEnd: (signedIn: boolean) => void;
   onTerminal?: () => void;
   /** The strip's terminal, while a login runs in it or just ended there. */
@@ -491,12 +543,24 @@ export function SignInStrip(props: SignInStripProps) {
           </Button>
         ) : over ? (
           <>
-            {/* The login ended, so the page it opened is over too: this starts another. */}
-            <Button size="sm" variant="primary" onPress={props.onTryAgain}>
-              {step.at === "failed" && props.page !== undefined
-                ? "Open the page again"
-                : "Try again"}
-            </Button>
+            {props.runner?.state === "offered" && props.onUpdateRunner !== undefined ? (
+              // Trying again on the same runner would be refused again: this moves it first.
+              <Button
+                size="sm"
+                variant="primary"
+                isDisabled={props.runner.updating}
+                onPress={props.onUpdateRunner}
+              >
+                {props.runner.updating ? "Updating the runner…" : "Update runner"}
+              </Button>
+            ) : (
+              /* The login ended, so the page it opened is over too: this starts another. */
+              <Button size="sm" variant="primary" onPress={props.onTryAgain}>
+                {step.at === "failed" && props.page !== undefined
+                  ? "Open the page again"
+                  : "Try again"}
+              </Button>
+            )}
             {props.onBrowserAgain !== undefined && (
               <Button size="sm" onPress={props.onBrowserAgain}>
                 Try the browser
@@ -577,6 +641,20 @@ function Body(props: SignInStripProps & { who: string }) {
         <p className="trouble said-in-full" role="alert">
           {trouble}
         </p>
+      )}
+      {props.runner?.state === "offered" &&
+        (props.runner.refused !== undefined ? (
+          <p className="trouble said-in-full" role="alert">
+            {ended(props.runner.refused)}
+          </p>
+        ) : (
+          <p className="ui-setting-help ui-text-secondary">
+            Update runner starts a runner of this desktop's version beside the old one, then signs
+            in again. Chats on the old runner keep going until they end.
+          </p>
+        ))}
+      {props.runner?.state === "not_offered" && (
+        <p className="ui-setting-help">{ended(props.runner.why)}</p>
       )}
       {props.limitOffer !== undefined && props.onRaiseLimit !== undefined && (
         <RaiseLimit

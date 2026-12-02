@@ -93,3 +93,28 @@ test("as a command it reads the release's assets and prints the ids to remove", 
     build("0.9.0-dev.1", 1).map((asset) => asset.id),
   );
 });
+
+test("a desktop one dev build behind still finds its own manifest after the next publish", () => {
+  // `Channel::release_manifest`: the name a dev desktop reads its own version's runner image
+  // from (#8650), which `dev.json` stops naming at the next build.
+  const behind = "0.9.0-dev.811";
+  const now = "0.9.0-dev.812";
+  const assets = [
+    { id: 1, name: `dev-${behind}.json` },
+    { id: 2, name: `dev-${now}.json` },
+  ];
+  assert.deepEqual(staleRunnerAssets(assets, now), []);
+});
+
+test("a dev build's own manifest goes with its runner assets, and the channel's never does", () => {
+  const runs = [801, 805, 806, 809, 810, 811, 812];
+  const assets = [
+    ...runs.map((run, at) => ({ id: at + 1, name: `dev-0.9.0-dev.${run}.json` })),
+    { id: 7001, name: "dev.json" },
+    { id: 7002, name: "dev-weekly.json" },
+  ];
+  assert.deepEqual(
+    staleRunnerAssets(assets, "0.9.0-dev.812").sort((a, b) => a - b),
+    [1, 2],
+  );
+});

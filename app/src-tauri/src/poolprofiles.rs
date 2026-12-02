@@ -1115,6 +1115,18 @@ pub struct LimitRefused {
     /// it beside this refusal ([`purlis_core::profilesignin::attempt`]), never read from words.
     #[specta(optional)]
     pub secret_ask: Option<Box<StartSecretAsk>>,
+    /// **The pool a sign-in was to run on, where its runner runs an older purlis than this
+    /// desktop** (#8650): nothing started, and the window asks whether it can update the runner
+    /// (`pool_setup_runner_update`). Only where this machine found it so ([`runner_behind`]),
+    /// never read from words. Absent for every other refusal.
+    #[specta(optional)]
+    pub runner_behind: Option<Box<RunnerBehind>>,
+}
+
+/// **A sign-in's pool whose runner runs an older purlis than this desktop** (#8650).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct RunnerBehind {
+    pub pool: String,
 }
 
 /// **A start's Secret ask, as the Start dialog finds it** (#5137): the ask it draws is the one
@@ -1137,27 +1149,50 @@ impl From<String> for LimitRefused {
             limit: None,
             pool_unavailable: None,
             secret_ask: None,
+            runner_behind: None,
         }
     }
 }
 
+/// **Why the attempt running on this thread marked its pool** (#4536, #8650).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marked {
+    /// Gone, stopped or not reached ([`unavailable`]).
+    Unavailable,
+    /// Its runner runs an older purlis than this desktop ([`runner_behind`]).
+    RunnerBehind,
+}
+
 std::thread_local! {
-    /// The pool the attempt running on this thread could not start on: outside
-    /// [`offering_limits`], nothing is kept, so an earlier refusal never marks a later one.
-    static UNAVAILABLE: std::cell::RefCell<Option<Option<(String, String)>>> =
+    /// The pool the attempt running on this thread could not start on, why, and in what words:
+    /// outside [`offering_limits`], nothing is kept, so an earlier refusal never marks a later
+    /// one.
+    static MARKED: std::cell::RefCell<Option<Option<(String, String, Marked)>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// **`why`, kept for the attempt it refused as pool `pool`'s, for `cause`** (#4536, #8650).
+fn marked(pool: &str, why: String, cause: Marked) -> String {
+    MARKED.with_borrow_mut(|now| {
+        if let Some(kept) = now {
+            *kept = Some((pool.to_owned(), why.clone(), cause));
+        }
+    });
+    why
 }
 
 /// **`why`, a start's refusal because pool `pool` is gone, stopped or not reached** (#4536),
 /// kept for the attempt it refused so the window offers this machine for this start alone. Kept
 /// with its words: a step the attempt got past offers nothing beside a later refusal.
 pub(crate) fn unavailable(pool: &str, why: String) -> String {
-    UNAVAILABLE.with_borrow_mut(|now| {
-        if let Some(kept) = now {
-            *kept = Some((pool.to_owned(), why.clone()));
-        }
-    });
-    why
+    marked(pool, why, Marked::Unavailable)
+}
+
+/// **`why`, a sign-in's refusal because pool `pool`'s runner runs an older purlis than this
+/// desktop** (#8650), kept as [`unavailable`] keeps its own, so the window offers to update
+/// the runner beside this refusal alone.
+pub(crate) fn runner_behind(pool: &str, why: String) -> String {
+    marked(pool, why, Marked::RunnerBehind)
 }
 
 /// **A start's refusal because pool `pool`'s runner was not reached** (#4536): said in purlis's
@@ -1182,22 +1217,29 @@ pub(crate) fn offering_limits<T>(
     work: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, LimitRefused> {
     /// Puts back the attempt this one is inside, however it ends.
-    struct Ends(Option<Option<(String, String)>>);
+    struct Ends(Option<Option<(String, String, Marked)>>);
     impl Drop for Ends {
         fn drop(&mut self) {
-            UNAVAILABLE.set(self.0.take());
+            MARKED.set(self.0.take());
         }
     }
-    let ends = Ends(UNAVAILABLE.replace(Some(None)));
+    let ends = Ends(MARKED.replace(Some(None)));
     let ((done, refused), asked) =
         purlis_core::profilesignin::attempt(|| purlis_core::poollimits::attempt(work));
-    let marked = UNAVAILABLE.with_borrow_mut(|now| now.as_mut().and_then(Option::take));
+    let marked = MARKED.with_borrow_mut(|now| now.as_mut().and_then(Option::take));
     drop(ends);
     done.map_err(|words| {
         // Only the refusal the mark was made for: one said in other words came of another step.
-        let pool_unavailable = marked
-            .filter(|(_, said)| words.contains(said.as_str()))
-            .map(|(pool, _)| pool);
+        let mark = marked.filter(|(_, said, _)| words.contains(said.as_str()));
+        let pool_of = |cause| {
+            mark.as_ref()
+                .filter(|(_, _, why)| *why == cause)
+                .map(|(pool, _, _)| pool.clone())
+        };
+        let (pool_unavailable, runner_behind) = (
+            pool_of(Marked::Unavailable),
+            pool_of(Marked::RunnerBehind).map(|pool| Box::new(RunnerBehind { pool })),
+        );
         let secret_ask = asked
             .filter(|asked| words.contains(asked.said.as_str()))
             .map(|asked| {
@@ -1213,6 +1255,7 @@ pub(crate) fn offering_limits<T>(
             limit: refused.map(offer_of),
             pool_unavailable,
             secret_ask,
+            runner_behind,
         }
     })
 }
@@ -2584,13 +2627,23 @@ fn this_desktops_cluster_runner(
 /// words, with Open in terminal the way to sign in there.
 fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runners::Kept, String> {
     let runner = purlis_core::runners::runner_for(config, pool).map_err(|why| why.to_string())?;
-    match crate::runnerlinks::behind(&Machine::here(config)?, &runner) {
-        None => Ok(runner),
-        Some(why) => Err(format!(
-            "{why}, so purlis signs nothing in or out there itself. Sign in with Open in \
-             terminal, or once the runner runs this desktop's version."
-        )),
-    }
+    let machine = Machine::here(config)?;
+    let Some(why) = crate::runnerlinks::behind(&machine, &runner) else {
+        return Ok(runner);
+    };
+    let refused = format!(
+        "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, or \
+         once the runner runs this desktop's version."
+    );
+    // Only an older one is offered Update runner: the follow would take a newer one back (#8650).
+    let older = crate::runnerlinks::version_of(&machine, &runner).is_ok_and(|theirs| {
+        purlis_core::runnerimage::behind(&theirs, crate::runnerlinks::desktop_version())
+    });
+    Err(if older {
+        runner_behind(pool, refused)
+    } else {
+        refused
+    })
 }
 
 /// **Cancels sign-in `flow`**: what drives its login is ended, and with its input the login
