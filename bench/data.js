@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796173098210,
+  "lastUpdate": 1796174114497,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65310,6 +65310,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0115295,
             "unit": "ms",
             "extra": "median of 5 runs: 101.341, 101.789, 102.012, 102.525, 102.596 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "738cc869b9250b775634e9faa366db067839e995",
+          "message": "V2.5: repos-model-changed follows as one coalesced, ordered event (#8134) (#8597)\n\n* repos-model-changed: the payload's tests, red against a stub (#8134)\n\nR-302's unit over changes(): a row changed then gone inside one window is\nonly in rows_gone, as { id, removed: null }; gone then back is only in\nrows_upserted; the head arrives whole with no row; no private key. With\nno event for nothing, the head alone moving, and a repo's row in two\nworkspaces as two keys. Red: changes() answers None.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed: changes() keys rows by workspace and id, and the head goes whole (#8134)\n\nThe emitter's diff: rows new or changed since the model last sent, in the\nmodel's order; rows gone since, as { workspace, id, removed: None }; and\nthe head, the model with each repo's rows taken out, sent whole. Nothing\nmoved, not even the head, is no event.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed: V2.5's tests, red against an emitter that sends nothing (#8134)\n\nThe app's emitter (one per held project, started with its sweeper, told by\na wrapper of its steps of each thing they hear), the Viewers that record\nwhich windows asked repos_model, the one emit site beside emit_for_plane,\nand core's foldermoved registry that a cut and a claim tell (D28.15), each\na stub: the emitter coalesces but never sends, the emit site sends\nnowhere, and a moved folder tells no one.\n\nRed for its own reason each: R-306's 50 changes in 250 ms (0 events,\n1 wanted) and 3 over 3 s while measuring; R-304's generations 1 to 5 per\nplane; R-305's sends only to the window holding the view at 10 and 168\nfolders; R-282's grep (the emit site sends to no window by label) and the\nplane no window holds; R-301's sweep run, claim, cut and stand-in measure\nbatch; R-046's two cuts; the section 13 seam; T6's no process per event;\nand D28.15's guard that a cut- or claim-scoped run proposes nothing\nremovable and writes no Removed line.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed follows: one coalesced, numbered event to the windows holding the view (#8134)\n\nThe emitter sends what changes() found, numbered one more than its last\n(R-304), an event a window after the first change since the last one,\nLimits::coalesce or coalesce_measuring (R-306), and nothing for nothing.\nThe one emit site, beside emit_for_plane in windows.rs, sends with\nemit_to to the plane's window set less any window that has not asked\nrepos_model, and to none when no window holds the plane: never app.emit,\nnever the fallback (R-282, R-305). A cut (chatpiece's, under\ndispatchplace::cut's too) and a claim taken tell foldermoved, and the\nheld project's sweeper reads that one folder again at once (D28.15);\nits listing carries the new row (R-046, R-301).\n\nThe tests' changes are each unlike the one before, so a window never\nends on the model last sent: the measuring case waited on a model that\nrepeated every ten changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* bindings: what repos-model-changed carries, and its name (#8134)\n\nRegenerated: ReposModelChanged, RowUpserted, RowGone, ActResult (never\nuntil F2) and REPOS_MODEL_CHANGED, for V3's window side.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* T2's lint reads the emitter too (#8134)\n\nreposevents waits on the shared clock to coalesce; it joins the app\nmodules no effort file may sleep in or read the real clock from.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed: clippy's findings (#8134)\n\nThe measure-pass flag is phase 2's D2's to set; until then only its tests\ncall it, said where it is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* A held finished folder is heard as held, so the Repos view's row moves with it (#8134)\n\nSince F1.1 (#8544) a finished folder an open chat holds is listed as\nRemoval::Held in swept.proposed, but run_heard's Heard::Read left it out\nof the answers it tells. The sweeper's Seen kept the folder's earlier\nanswer, so the model, and repos-model-changed, went on saying\nFinished(Proposed) for a folder a chat had since claimed. Both the\npropose and the remove path now tell held answers with the rest.\n\nSeen red after main was merged in: the claim's event upserted no row,\nand the claimed folder read Finished(Proposed). The guard of D28.15 now\nasserts exactly Finished(Held), F1.1's reading of a held finished folder:\nfinished, and never removable (D28.6). The tests' Live gains F1.1's\ntitle.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed review: a held folder is heard as held, a new-and-gone row is in neither list, each project's answer carries its own count (#8134)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed review: the folder-moved registry lets go only of its own entry, an answer and an event read under one lock, docs say what holds (#8134)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed review 2: a cut is read only once its chat has claimed it, and a project held again carries its count on (#8134)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed review 2: a change told while an event is read waits a whole window after it went (#8134)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed review 2: a cut is read once its chat has claimed it, the count is the registry's per project, a window opens no earlier than the last event (#8134)\n\nThe refresh moves from the cut (chatpiece's taken_back_unless_recorded) to the end of\nchatpiece::claim, which handoff calls once the task's chat has started and its record is\nwritten, and worktrees once the window's chat has: a read before that proposes the folder.\nEach project's generation is kept by Planes across holds, so a window still holding the view\nis never numbered back to 1 (R-304).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed CI: the grep test reads files in path order, and tests pass repos_model's door from their own helper (#8134)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n* repos-model-changed CI: repos_model calls the door from its own body, as the costs guards read it (#8134)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8RW6X45VE3KWKZHNP9EKC1Q\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T00:27:30Z",
+          "tree_id": "f36fc3c79f0414b6d5a637639fc22468a5aed171",
+          "url": "https://github.com/purlis/purlis/commit/738cc869b9250b775634e9faa366db067839e995"
+        },
+        "date": 1796174104477,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.687986,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.687, 0.688, 0.693, 0.704 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.436642,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.248, 16.333, 16.437, 16.705, 16.831 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.13537,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.734, 101.977, 102.135, 102.166, 102.204 ms"
           }
         ]
       }
