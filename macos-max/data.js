@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796195736967,
+  "lastUpdate": 1796197136281,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5012,6 +5012,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 57, 44, 42, 43, 40, 42, 44, 44, 40, 42 ms; worst 57 ms; commit 23fd4db20e3a410cb25eb0901d979abd6db95ec2, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9720d85e5212c293024f59e42014a88f875543c1",
+          "message": "Story flake: ChatsSection's Held Across The Gap To The Card settles on WebKit (#8557) (#8584)\n\n* DEBUG #8557: count how often HeldAcrossTheGapToTheCard leaves no wait in the gap (measurement only)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n* DEBUG #8557: 8 runs a play in five copies, inside the test's timeout (measurement only)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n* DEBUG #8557: measure with the card settled before the gap is read (measurement only)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n* Story HeldAcrossTheGapToTheCard: read the gap once the card is in its place (#8557)\n\nThe card arrives from a quarter of a rem nearer its row, so the gap read while it moved\nput its middle anywhere within two pixels, on the list or off it from run to run. Drops\nthe [DEBUG-8557] measurement loop.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHZ3RHVR046E21TYP29J78\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T06:27:41Z",
+          "tree_id": "920f6a66b6a37b3b2ffb05cc5de5c08393261e41",
+          "url": "https://github.com/purlis/purlis/commit/9720d85e5212c293024f59e42014a88f875543c1"
+        },
+        "date": 1796197126781,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 49, 45, 42, 55, 41, 44, 39, 43, 39 ms; worst 55 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 43, 42, 46, 44, 43, 44, 41, 43, 44 ms; worst 53 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 50, 48, 50, 50, 53, 59, 51, 52, 50 ms; worst 59 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 49, 48, 50, 44, 50, 61, 52, 47, 50 ms; worst 61 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 43, 39, 40, 58, 40, 37, 38, 41 ms; worst 58 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 43, 37, 39, 39, 40, 39, 39, 37 ms; worst 43 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 43, 42, 42, 45, 43, 44, 43, 44 ms; worst 46 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 36, 40, 43, 36, 43, 40, 43, 40, 42 ms; worst 57 ms; commit 9720d85e5212c293024f59e42014a88f875543c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
