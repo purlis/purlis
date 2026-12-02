@@ -25,9 +25,15 @@ import type {
 } from "./bindings";
 import { commands } from "./bindings";
 import { ChatsHere, fixedChats, nothingKnown } from "./chatState";
-import { Explorer, type Spot } from "./Explorer";
+import { Explorer } from "./Explorer";
 import type { Offer } from "./actions";
-import { narrowingsKept, useNarrowed, useNarrowings, useNarrowingsSaid } from "./narrowing";
+import {
+  narrowingsKept,
+  useExplorerWays,
+  useNarrowed,
+  useNarrowings,
+  useNarrowingsSaid,
+} from "./narrowing";
 import type { Place } from "./pieceViews";
 import { DEFAULT_ARRANGEMENT, openView, showing, type Arrangement } from "./regions";
 import type { ViewId } from "./regions";
@@ -234,7 +240,7 @@ export type StageProps = {
   model: ReposModel;
   sidebar: SidebarAt;
   front?: string;
-  /** Hears each `narrow(ws, place)`, whoever called it. */
+  /** Hears each `narrow(ws, place)` the Explorer's ways make (a new branch's is read from the record). */
   onNarrow?: (workspace: string, place: Place) => void;
 };
 
@@ -283,15 +289,10 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
 
   const state = useMemo(() => stateFrom(model, front), [model, front]);
   const { place, spot } = useNarrowed(held, front, state);
-  const onPick = (next: Spot | undefined) =>
-    next === undefined
-      ? widen(front)
-      : narrow(front, { workspace: front, repo: next.repo, piece: next.piece ?? null });
-  const onFocus = (next: Place | undefined) =>
-    next === undefined ? widen(front) : narrow(next.workspace, next);
+  // The window's own ways in (`useExplorerWays`), as `PlaneView` wires them.
+  const ways = useExplorerWays(front, narrow, widen);
   const onPress = (offer: Offer) => {
-    if (offer.does.verb === "focusRepo")
-      narrow(front, { workspace: front, repo: offer.does.repo, piece: null });
+    if (offer.does.verb === "focusRepo") ways.focusRepo(offer.does.repo);
   };
   const navigation = arrangement.find((one) => one.id === "navigation");
   const open = navigation === undefined || navigation.collapsed ? undefined : openView(navigation);
@@ -304,9 +305,9 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
         state={state}
         chats={[]}
         spot={spot}
-        onPick={onPick}
+        onPick={ways.pick}
         focus={place}
-        onFocus={onFocus}
+        onFocus={ways.focus}
         offers={offersOf(state.panels?.repos ?? [])}
         onPress={onPress}
         onReadAgain={() => {}}
@@ -343,9 +344,7 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
               size="sm"
               onPress={() =>
                 void commands.worktreeAdd(STAGE_PLANE, front, "purlis", null).then((answer) => {
-                  if (answer.status !== "ok") return;
-                  onNarrow?.(front, { workspace: front, repo: "purlis", piece: answer.data.piece });
-                  newBranch(front, "purlis", answer.data);
+                  if (answer.status === "ok") newBranch(front, "purlis", answer.data);
                 })
               }
             >

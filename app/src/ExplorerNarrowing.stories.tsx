@@ -16,7 +16,9 @@ import {
   atTwiceTheText,
   expectFocusInSight,
   expectReadableAtTwiceTheText,
+  tabInto,
   untilFocused,
+  untilFocusWithin,
 } from "./stories.testkit";
 
 /** The stand-in core of the story running now, for its play to read what was asked. */
@@ -51,7 +53,7 @@ const rowOf = (canvas: Canvas, branch: string) =>
   repos(canvas).findByRole("row", { name: new RegExp(`^${branch} in `) });
 
 /** **The sidebar shows Files, listing only `piece`'s rows**: its one file, and no other folder's. */
-async function files_list_only(canvas: Canvas, repo: string, piece: string | null) {
+async function filesListOnly(canvas: Canvas, repo: string, piece: string | null) {
   await waitFor(() => expect(sidebar(canvas)).not.toBeNull());
   const side = within(sidebar(canvas) as HTMLElement);
   const tree = await side.findByRole("treegrid", { name: /^Files of / });
@@ -63,16 +65,45 @@ async function files_list_only(canvas: Canvas, repo: string, piece: string | nul
   await expect(side.queryByTestId("search-view")).toBeNull();
 }
 
+/** **The keyboard onto `row` of Repos**: Tab into the tree, then onto the row, as the
+ *  Explorer's own stories walk a tree (`Explorer.stories.tsx`'s `WorkspaceFolder`). */
+async function onTheRow(canvas: Canvas, row: HTMLElement, where: string) {
+  await tabInto(() => panel(canvas).getByRole("treegrid", { name: "Repos and branches" }));
+  row.focus();
+  await untilFocused(() => row, where);
+  expectFocusInSight();
+}
+
 /** **Narrows to `branch` from the keyboard**: onto its Repos row, and Enter. The keyboard stays
  *  on the row (UI.6). */
-async function narrow_by_the_keyboard(canvas: Canvas, branch: string) {
+async function narrowByTheKeyboard(canvas: Canvas, branch: string) {
   const row = await rowOf(canvas, branch);
-  row.focus();
-  await untilFocused(() => row, branch);
-  expectFocusInSight();
+  await onTheRow(canvas, row, branch);
   await userEvent.keyboard("{Enter}");
   await waitFor(() => expect(row).toHaveAttribute("aria-current", "location"));
-  await expect(document.activeElement).toBe(row);
+  await untilFocused(() => row, `${branch}, after Enter`);
+}
+
+/** **Presses the stage's button `name` by keys**: Tab to it, and Enter. */
+async function press(canvas: Canvas, name: string) {
+  const button = within(canvas).getByRole("button", { name });
+  await tabInto(() => button);
+  await untilFocused(() => button, name);
+  await userEvent.keyboard("{Enter}");
+}
+
+/** **Focus on a clone's own folder from its menu, by keys**: onto its row, Shift+F10, Focus. */
+async function focusTheClone(canvas: Canvas, repo: string) {
+  const clone = await repos(canvas).findByTestId(`clone-${repo}`);
+  await onTheRow(canvas, clone, repo);
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  const menu = await screen.findByRole("menu", undefined, { timeout: 3_000 });
+  await untilFocusWithin(() => menu, `${repo}'s menu`);
+  const item = within(menu).getByRole("menuitem", { name: "Focus" });
+  for (let step = 0; step < 10 && document.activeElement !== item; step++)
+    await userEvent.keyboard("{ArrowDown}");
+  await untilFocused(() => item, "Focus");
+  await userEvent.keyboard("{Enter}");
 }
 
 /** The calls `spy` hears from now on: each `narrow(ws, place)` of this play's alone. */
@@ -86,8 +117,11 @@ function narrowsFrom(spy: ((...args: never[]) => unknown) | undefined) {
 const settled = () =>
   new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 
-/** Lets go of the keyboard before the picture, so no ring is in it. */
-async function atRest() {
+/** **Tab out again**, onto the stage's Relaunch, then let go of the keyboard before the
+ *  picture, so no ring is in it. */
+async function atRest(canvas: Canvas) {
+  const relaunch = within(canvas).getByRole("button", { name: "Relaunch" });
+  await tabInto(() => relaunch);
   (document.activeElement as HTMLElement | null)?.blur();
   await settled();
 }
@@ -99,9 +133,9 @@ export const FromAHiddenSidebar: Story = {
   play: async ({ canvasElement }) => {
     await rowOf(canvasElement, "narrow-the-explorer");
     await expect(sidebar(canvasElement)).toBeNull();
-    await narrow_by_the_keyboard(canvasElement, "narrow-the-explorer");
-    await files_list_only(canvasElement, X.repo, X.piece);
-    await atRest();
+    await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
+    await filesListOnly(canvasElement, X.repo, X.piece);
+    await atRest(canvasElement);
   },
 };
 
@@ -113,9 +147,9 @@ export const FromAnotherView: Story = {
     await expect(
       within(sidebar(canvasElement) as HTMLElement).getByTestId("search-view"),
     ).toBeVisible();
-    await narrow_by_the_keyboard(canvasElement, "narrow-the-explorer");
-    await files_list_only(canvasElement, X.repo, X.piece);
-    await atRest();
+    await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
+    await filesListOnly(canvasElement, X.repo, X.piece);
+    await atRest(canvasElement);
   },
 };
 
@@ -125,17 +159,10 @@ export const FromAnotherView: Story = {
  *  R-378's later part). */
 export const NarrowedWithTheSidebarElsewhere: Story = {
   play: async ({ canvasElement }) => {
-    const clone = await repos(canvasElement).findByTestId("clone-site");
-    clone.focus();
-    await untilFocused(() => clone, "site");
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    const menu = await screen.findByRole("menu", undefined, { timeout: 3_000 });
-    await userEvent.click(within(menu).getByRole("menuitem", { name: "Focus" }));
-    await files_list_only(canvasElement, "site", null);
+    await focusTheClone(canvasElement, "site");
+    await filesListOnly(canvasElement, "site", null);
 
-    await userEvent.click(
-      panel(canvasElement).getByRole("button", { name: "Show the search view" }),
-    );
+    await press(canvasElement, "Show the search view");
     await waitFor(() =>
       expect(
         within(sidebar(canvasElement) as HTMLElement).getByTestId("search-view"),
@@ -144,7 +171,7 @@ export const NarrowedWithTheSidebarElsewhere: Story = {
     const marked = repos(canvasElement).getByTestId("clone-site");
     await expect(marked).toHaveAttribute("aria-current", "location");
     await expect(marked).toHaveAttribute("data-selected", "true");
-    await atRest();
+    await atRest(canvasElement);
   },
 };
 
@@ -152,17 +179,16 @@ export const NarrowedWithTheSidebarElsewhere: Story = {
  *  and never back to X: there is no stack (`narrowing_x_then_y_keeps_only_y`, R-376, R-378). */
 export const FromXToY: Story = {
   play: async ({ canvasElement }) => {
-    await narrow_by_the_keyboard(canvasElement, "narrow-the-explorer");
-    await files_list_only(canvasElement, X.repo, X.piece);
-    await narrow_by_the_keyboard(canvasElement, "repos-view-rows");
-    await files_list_only(canvasElement, Y.repo, Y.piece);
+    await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
+    await filesListOnly(canvasElement, X.repo, X.piece);
+    await narrowByTheKeyboard(canvasElement, "repos-view-rows");
+    await filesListOnly(canvasElement, Y.repo, Y.piece);
     await expect(await rowOf(canvasElement, "narrow-the-explorer")).not.toHaveAttribute(
       "aria-current",
     );
 
     const whole = repos(canvasElement).getByRole("row", { name: /^smart-ide/ });
-    whole.focus();
-    await untilFocused(() => whole, "the workspace itself");
+    await onTheRow(canvasElement, whole, "the workspace itself");
     await userEvent.keyboard("{Enter}");
     const side = within(sidebar(canvasElement) as HTMLElement);
     const tree = await side.findByRole("treegrid", { name: "Files of smart-ide" });
@@ -171,7 +197,7 @@ export const FromXToY: Story = {
       await expect(
         within(tree).queryByRole("row", { name: new RegExp(`^${fileOf(one.repo, one.piece)}`) }),
       ).toBeNull();
-    await atRest();
+    await atRest(canvasElement);
   },
 };
 
@@ -180,21 +206,16 @@ export const FromXToY: Story = {
  *  `window_focus` as `focus` (`two_workspaces_each_come_back_narrowed_after_a_relaunch`, R-377). */
 export const TwoWorkspaces: Story = {
   play: async ({ canvasElement }) => {
-    await narrow_by_the_keyboard(canvasElement, "narrow-the-explorer");
-    await userEvent.click(panel(canvasElement).getByRole("button", { name: "Go to docs" }));
-    const clone = await repos(canvasElement).findByTestId("clone-handbook");
-    clone.focus();
-    await untilFocused(() => clone, "handbook");
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    const menu = await screen.findByRole("menu", undefined, { timeout: 3_000 });
-    await userEvent.click(within(menu).getByRole("menuitem", { name: "Focus" }));
-    await files_list_only(canvasElement, "handbook", null);
+    await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
+    await press(canvasElement, "Go to docs");
+    await focusTheClone(canvasElement, "handbook");
+    await filesListOnly(canvasElement, "handbook", null);
 
-    await userEvent.click(within(canvasElement).getByRole("button", { name: "Relaunch" }));
+    await press(canvasElement, "Relaunch");
     // smart-ide is in front again, narrowed to X; docs comes back to its own folder.
-    await files_list_only(canvasElement, X.repo, X.piece);
-    await userEvent.click(panel(canvasElement).getByRole("button", { name: "Go to docs" }));
-    await files_list_only(canvasElement, "handbook", null);
+    await filesListOnly(canvasElement, X.repo, X.piece);
+    await press(canvasElement, "Go to docs");
+    await filesListOnly(canvasElement, "handbook", null);
 
     const said = core?.said ?? [];
     await expect(said.length).toBeGreaterThan(0);
@@ -207,7 +228,7 @@ export const TwoWorkspaces: Story = {
       { workspace: "docs", repo: "handbook", piece: null },
       X,
     ]);
-    await atRest();
+    await atRest(canvasElement);
   },
 };
 
@@ -217,31 +238,25 @@ export const TwoWorkspaces: Story = {
 export const TheExplorersOwnPick: Story = {
   play: async ({ args, canvasElement }) => {
     const narrows = narrowsFrom(args.onNarrow);
-    await narrow_by_the_keyboard(canvasElement, "narrow-the-explorer");
+    await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
     await expect(narrows()).toEqual([["smart-ide", X]]);
-    await files_list_only(canvasElement, X.repo, X.piece);
-    await atRest();
+    await filesListOnly(canvasElement, X.repo, X.piece);
+    await atRest(canvasElement);
   },
 };
 
 /** **A new branch narrows to its folder through `narrow`**: `worktree_add` answers with the
- *  folder it cut; `narrow` is called once with it, and Files lists the new folder before its
+ *  folder it cut; the window's `newBranch` narrows to it, as the record is told, and Files lists the new folder before its
  *  repo's listing names it (`a_new_branch_narrows_to_its_folder_through_narrow`, R-376). */
 export const ANewBranch: Story = {
-  play: async ({ args, canvasElement }) => {
-    const narrows = narrowsFrom(args.onNarrow);
-    const cut = panel(canvasElement).getByRole("button", { name: "New branch in purlis" });
-    cut.focus();
-    await untilFocused(() => cut, "New branch in purlis");
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(narrows()).toEqual([
-        ["smart-ide", { workspace: "smart-ide", repo: "purlis", piece: CUT.piece }],
-      ]),
-    );
+  play: async ({ canvasElement }) => {
+    await press(canvasElement, "New branch in purlis");
+    // The window told the record the folder it cut: narrowed through `narrow`, by `newBranch`.
+    const cutPlace = { workspace: "smart-ide", repo: "purlis", piece: CUT.piece };
+    await waitFor(() => expect(core?.said.at(-1)?.focus).toEqual(cutPlace));
     const side = within(sidebar(canvasElement) as HTMLElement);
     await side.findByRole("row", { name: new RegExp(`^${fileOf("purlis", CUT.piece)}`) });
-    await atRest();
+    await atRest(canvasElement);
   },
 };
 
@@ -251,9 +266,9 @@ export const NarrowedAtTwiceTheText: Story = {
   decorators: [atTwiceTheText],
   play: async ({ canvasElement }) => {
     await expect(getComputedStyle(document.documentElement).fontSize).toBe("28px");
-    await narrow_by_the_keyboard(canvasElement, "narrow-the-explorer");
-    await files_list_only(canvasElement, X.repo, X.piece);
+    await narrowByTheKeyboard(canvasElement, "narrow-the-explorer");
+    await filesListOnly(canvasElement, X.repo, X.piece);
     expectReadableAtTwiceTheText(within(sidebar(canvasElement) as HTMLElement).getAllByRole("row"));
-    await atRest();
+    await atRest(canvasElement);
   },
 };

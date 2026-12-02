@@ -101,8 +101,10 @@ export type Narrowed = {
  * **The window's narrowing, held** (R-376, R-378's later part): every workspace's value, and
  * `narrow` and `widen`, the only ways in and out. `narrow` also opens the sidebar on Files
  * through `show`, from hidden or from another view; the keyboard is left where it is.
- * `newBranch` is a new branch's answer narrowing to the folder it cut. `setNarrowings` is for what
- * is no caller's narrowing: a launch putting the record back, a rename. `PlaneView` holds the
+ * `newBranch` is a new branch's answer narrowing to the folder it cut, through `narrow`.
+ * `setNarrowings` is for what is no caller's narrowing: a launch putting the record back, a
+ * rename, and `useNarrowed` forgetting a narrowing whose folder is gone (#1152); none of them is
+ * a person narrowing or widening. `PlaneView` holds the
  * window's; a story holds one of its own over the same hook.
  */
 export function useNarrowings(show: (view: "explorer") => void): {
@@ -141,6 +143,45 @@ export function useNarrowings(show: (view: "explorer") => void): {
     [narrow],
   );
   return { narrowings, setNarrowings, narrow, widen, newBranch, justCut, setJustCut };
+}
+
+/** The Explorer's ways into the narrowing (`useExplorerWays`). */
+export type ExplorerWays = {
+  /** The Explorer's own pick, in the workspace in front: a branch or a clone narrows to it, and
+   *  the workspace itself widens. */
+  pick: (next: Spot | undefined) => void;
+  /** The cockpit's own way in and out (FM-5): a place narrows to it, and none widens. */
+  focus: (place: Place | undefined) => void;
+  /** A clone's menu's Focus: its own folder, the same cockpit with no Merge or Done (#1152). */
+  focusRepo: (repo: string) => void;
+};
+
+/**
+ * **The Explorer's ways into the narrowing, for `workspace` in front** (R-376): each goes through
+ * `narrow` or `widen`, so the window and a story drive the same ones.
+ */
+export function useExplorerWays(
+  workspace: string | undefined,
+  narrow: (workspace: string, place: Place) => void,
+  widen: (workspace: string) => void,
+): ExplorerWays {
+  return useMemo(
+    () => ({
+      pick: (next) => {
+        if (workspace === undefined) return;
+        if (next === undefined) widen(workspace);
+        else narrow(workspace, { workspace, repo: next.repo, piece: next.piece ?? null });
+      },
+      focus: (place) => {
+        if (place !== undefined) narrow(place.workspace, place);
+        else if (workspace !== undefined) widen(workspace);
+      },
+      focusRepo: (repo) => {
+        if (workspace !== undefined) narrow(workspace, { workspace, repo, piece: null });
+      },
+    }),
+    [narrow, widen, workspace],
+  );
 }
 
 /**

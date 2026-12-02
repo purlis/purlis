@@ -101,6 +101,8 @@ function core(
     stillAbsent?: string[];
     /** The core's sentence `workspace_starts_fresh` answers with. */
     startsFresh?: string;
+    /** What the record kept of each workspace's narrowing (`reopened_focuses`, N1). */
+    kept?: { workspace: string; repo: string; piece: string | null }[];
     /** `pin_workspace` answers only once this settles, and the store holds what it pinned:
      *  for a disk watcher's read that lands before the pin does (#1926). */
     pinLands?: Promise<void>;
@@ -212,6 +214,8 @@ function core(
       return [`✓ ${String(got.repo)} cloned`];
     }
     if (cmd === "workspace_starts_fresh") return over.startsFresh ?? null;
+    if (cmd === "reopened_focuses") return over.kept ?? [];
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     if (cmd === "workspace_rename") {
       const name = String(got.name);
       if (name === "beta")
@@ -1094,6 +1098,32 @@ describe("renaming a workspace (charter#367)", () => {
       expect(within(dialog).getByRole("button", { name: "Rename workspace" })).toBeEnabled(),
     );
     expect(within(dialog).queryByLabelText("Chats that will start fresh")).toBeNull();
+  });
+
+  it("keeps a renamed workspace's narrowing under its new name, and tells the record so (R-376, R-377)", async () => {
+    const kept = { workspace: "alpha", repo: "svc", piece: "one" };
+    const { calls } = core({ kept: [kept] });
+    render(<App />);
+    await settled();
+    await waitFor(() => expect(calls("window_focus").at(-1)?.args.focuses).toEqual([kept]));
+
+    await menuOn("alpha");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename workspace alpha" });
+    const box = within(dialog).getByLabelText("New name");
+    await userEvent.clear(box);
+    await userEvent.type(box, "gamma");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename workspace" }));
+
+    // After the rename's answer, gamma's value is what alpha's was, and alpha has none.
+    const renamed = { ...kept, workspace: "gamma" };
+    await waitFor(() =>
+      expect(calls("window_focus").at(-1)?.args).toEqual({
+        plane: PLANE,
+        focus: renamed,
+        focuses: [renamed],
+      }),
+    );
   });
 
   it("does not offer to rename a workspace to the name it already has", async () => {

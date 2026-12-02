@@ -184,7 +184,7 @@ import {
   type ChatSkillSets,
   type OpenUseSkill,
 } from "./UseSkill";
-import { Explorer, type SearchKeyHere, type Spot } from "./Explorer";
+import { Explorer, type SearchKeyHere } from "./Explorer";
 import { keptChanged } from "./branchFolders";
 import {
   isPlaneRoot,
@@ -706,6 +706,7 @@ import {
   narrowingsKept,
   renamedIn,
   useNarrowed,
+  useExplorerWays,
   useNarrowings,
   useNarrowingsSaid,
 } from "./narrowing";
@@ -3537,25 +3538,8 @@ export const PlaneView = memo(function PlaneView({
   /** How far those clones are behind and ahead, once one is behind: the Repos icon's (#1739). */
   const gap = reposGap(workspaceState);
 
-  /** What the explorer picks, in the workspace in front: a branch or a clone narrows to it, and
-   *  the workspace itself widens. */
-  const pickSpot = useCallback(
-    (next: Spot | undefined) => {
-      if (ofWorkspace === undefined) return;
-      if (next === undefined) widen(ofWorkspace);
-      else
-        narrow(ofWorkspace, { workspace: ofWorkspace, repo: next.repo, piece: next.piece ?? null });
-    },
-    [narrow, ofWorkspace, widen],
-  );
-  /** The cockpit's own way in and out (FM-5): a place narrows to it, and none widens. */
-  const focusOn = useCallback(
-    (place: Place | undefined) => {
-      if (place !== undefined) narrow(place.workspace, place);
-      else if (ofWorkspace !== undefined) widen(ofWorkspace);
-    },
-    [narrow, ofWorkspace, widen],
-  );
+  const ways = useExplorerWays(ofWorkspace, narrow, widen);
+  const { pick: pickSpot, focus: focusOn, focusRepo } = ways;
 
   /** Every workspace the window can bring forward: **the plane root first, always** (SI-1),
    *  then this project's workspaces — the pinned ones first, in the order they were pinned in,
@@ -9153,10 +9137,7 @@ export const PlaneView = memo(function PlaneView({
       focusBranch: (cut) =>
         narrow(cut.workspace, { workspace: cut.workspace, repo: cut.repo, piece: cut.piece }),
       // A clone's own folder, the same cockpit with no Merge or Done (#1152).
-      focusRepo: (repo: string) => {
-        if (ofWorkspace !== undefined)
-          narrow(ofWorkspace, { workspace: ofWorkspace, repo, piece: null });
-      },
+      focusRepo,
       newBranch,
       cloneMissing,
       askDropMembership: (workspace: string, repo: string) => setMembershipAsk({ workspace, repo }),
@@ -9250,7 +9231,6 @@ export const PlaneView = memo(function PlaneView({
       refusedBy,
       succeeded,
       focusWorkspace,
-      ofWorkspace,
       ignoreNeedsYou,
       mergeWorktree,
       newBranch,
@@ -9267,6 +9247,7 @@ export const PlaneView = memo(function PlaneView({
       openWorkspaceSettings,
       pickSpot,
       narrow,
+      focusRepo,
       pinTab,
       pinWorkspace,
       moveWorkspacePin,
