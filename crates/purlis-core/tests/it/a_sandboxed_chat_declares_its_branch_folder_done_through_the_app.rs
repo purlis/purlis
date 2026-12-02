@@ -61,6 +61,14 @@ fn asked(f: &support::Fixture, cwd: &Path, id: &str, chat: u32, work: GitWork) -
             unsandboxed: false,
             roots_git_held: false,
             policy: None,
+            decided_as: purlis_core::policy::decide::ChatFacts {
+                workspace: None,
+                persona: None,
+                sandboxed: false,
+                level: None,
+                attended: true,
+                harness_mode: None,
+            },
             unreadable: Vec::new(),
             config: None,
             id: Some(id.to_owned()),
@@ -103,6 +111,8 @@ fn held_by_chat(f: &support::Fixture, piece: &Path) {
             repo: f.repo.clone(),
             piece: "piece".to_owned(),
             act: ClaimAct::Commit,
+            amend: false,
+            skip_hooks: false,
         },
     );
     assert!(

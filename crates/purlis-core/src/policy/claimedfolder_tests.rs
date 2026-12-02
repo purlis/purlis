@@ -211,6 +211,7 @@ fn broker_asker(root: &Path, number: u32, id: &str, live: &[(&str, u32)]) -> Ask
                     id: (*id).to_owned(),
                     chat: Some(*chat),
                     back: true,
+                    title: None,
                 })
                 .collect(),
         ),
@@ -454,7 +455,7 @@ fn done_by_the_owner_ends_its_record_and_the_next_chat_owns_the_folder() {
     assert_eq!(holder_of(&root, &p1()).as_deref(), Some(TASK));
     let said = done_in_p1(&root, &task);
     assert!(
-        matches!(&said, Answer::Said { code: 0, lines } if lines.is_empty()),
+        matches!(&said, Answer::Said { code: 0, lines } if !lines.iter().any(|l| matches!(l, Say::Warn(_) | Say::Fail(_)))),
         "{said:?}"
     );
     assert_eq!(holder_of(&root, &p1()), None);

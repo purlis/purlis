@@ -2566,11 +2566,13 @@ pub enum GitWork {
     /// `purlis worktree done` (#8357): the branch folder `<repo>/<piece>` of the ask's
     /// workspace, which the chat stands in or above, declared finished in the workspace's piece
     /// log, which a sandboxed chat may not write. Held to the folder's claim: a folder another
-    /// live chat holds is refused, and only the holder's declaration lets its claim go. A kind
-    /// of its own, so an app that does not know it answers nothing and declares nothing.
+    /// live chat holds is refused, and only the holder's declaration lets its claim go. Once the
+    /// line is written, the chat's own owner record of the folder ends, and no other chat's (the
+    /// person's ruling Q339.9, [`crate::policy::owner::end_by_its_owner`]). A kind of its own,
+    /// so an app that does not know it answers nothing, declares nothing and ends nothing.
     WorktreeDone { repo: String, piece: String },
     /// `purlis worktree abandon "<reason>"` (#8357): [`GitWork::WorktreeDone`]'s twin, the
-    /// folder declared given up, with why.
+    /// folder declared given up, with why. It ends no owner record (Q339.9).
     WorktreeAbandon {
         repo: String,
         piece: String,
@@ -2602,13 +2604,6 @@ pub enum GitWork {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         skip_hooks: bool,
     },
-    /// **`purlis worktree done` in the branch folder `<repo>/<piece>`** (the person's ruling
-    /// Q339.9, 2026-11-28): the chat's own owner record of the folder ends, and no other chat's
-    /// ([`crate::policy::owner::end_by_its_owner`]). Sent once the chat's `done` line is in the
-    /// piece log, which stays the chat's own to write and is never read for this. The app runs no
-    /// git and answers an empty `Said` with exit 0. A kind of its own, so an app that does not
-    /// know it answers nothing and ends nothing.
-    WorktreeDone { repo: String, piece: String },
 }
 
 /// The exit status a [`GitWork::WorktreeClaim`] is answered with where another live chat holds
