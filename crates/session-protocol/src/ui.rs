@@ -1609,6 +1609,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "chat_skill_runs",
     // The skills Use skill… offers a chat, and its skill budget (#2775): a read.
     "chat_skills",
+    // Every open chat's skills in one ask, each as `chat_skills` answers it (#2786): a read.
+    "chats_skills",
     // The repo skills of a chat's branch folder, for the Skills view alone (#4326): a read.
     "chat_branch_folder_skills",
     "chat_states",
