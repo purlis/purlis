@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796207033826,
+  "lastUpdate": 1796208101652,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65730,6 +65730,48 @@ window.BENCHMARK_DATA = {
             "value": 101.47756050000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.884, 101.290, 101.478, 102.373, 102.494 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "23a02fe63788b081b53b886c2f3d66c9d0a0466b",
+          "message": "A clone's extra credential helper no longer stops a chat's commit (#8538) (#8628)\n\n* A clone's extra credential helper no longer stops a chat's commit (#8538)\n\nA commit, and a branch folder's rebase or merge gone on or put back,\nreach no network: they are now checked with Reaches::Local, which\nrefuses no credential helper, and run with credential.helper= reset on\nthe command line, so no helper a clone names ever runs for a chat.\n\nA network operation still refuses a helper that is not the policy's,\nand now names the exact line and its file, and says to remove only that\nline. The real gh or glab by its absolute path (as glab auth setup-git\nwrites it) counts as the policy's helper, only where it is the binary\nfind_cli answers, owned as a program, and outside every folder a chat\ncan write.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S9YVTGGCWMQXP594V96R0W\nPurlis-Persona: steward\n\n* No test runs a real forge CLI as a credential helper (#8575 round 2)\n\nThe local-operation test proved its helper runs with an unreset\n`git credential fill` against a clone that also named\n`!gh auth git-credential`. On a Linux runner that ran the real\n/usr/bin/gh, whose keyring lookup reached the user bus and left a\nsocket-activated session dbus-daemon running past the tests.\n\nThe control step now sees the test's own helper alone, checked by a\nguard that isolated git reads no system or global config and that\nevery helper is the test's own; the forge lines are added only for the\nreset step.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8TPBPBVHTSJPEX5PXQXMM5H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:43:56Z",
+          "tree_id": "47e6e4375bc73d94e3fd2a47b9c8a8edfba2078b",
+          "url": "https://github.com/purlis/purlis/commit/23a02fe63788b081b53b886c2f3d66c9d0a0466b"
+        },
+        "date": 1796208094333,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6904170000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.687, 0.690, 0.722, 0.775 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6985105,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.443, 16.680, 16.699, 16.833, 16.884 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.4722955,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.073, 101.201, 102.472, 102.543, 102.770 ms"
           }
         ]
       }
