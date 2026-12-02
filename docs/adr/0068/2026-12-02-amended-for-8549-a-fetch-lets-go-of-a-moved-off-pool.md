@@ -14,10 +14,20 @@ longer does.
    move made. A fetch that failed lets go all the same. What it still owes is fetched again next
    time, over a host made again. *D-8549-1, decided in implementation.*
 
-2. **D-8533-2's guard holds, link by link.** A host the fetch made is not let go of while a live
-   chat, a move or a start may run over its link (`a_chat_may_run_over`). A start that took the
-   host the fetch made is one of these. The fetch holds the fetch lock already, so the check and
-   the let-go each run under the pool's lock inside it. That is the order D-8533-2 keeps: the
-   fetch lock, then the pool's lock. A chat that stayed on a draining runner keeps that runner's
-   link, and the pool's runner now, which the fetch reached, is let go of. *D-8549-2, decided in
-   implementation.*
+2. **D-8533-2's guard holds, link by link, and it now knows browsers** (#8549's review). A link
+   is not let go of, by a fetch or by the put back, while any of these may run over it:
+   - **A live chat, a move or a start** (`a_chat_may_run_over`). A start that took the host the
+     fetch made is one of these.
+   - **The put back, from the restart's ask until it has said which browsers it took back.**
+     Every link of a pool no workspace runs on now counts as used for that span. A fetch that
+     made the pool's host before the restart asked the pool hands that host to the put back,
+     which may take a browser back over it.
+   - **A browser the put back took back**, or left running for want of a driver. The link it was
+     found on, by the pool's name or `<pool>/<runner>`, counts as used for as long as the window
+     runs, since nothing tells the routing when that browser ends. That pool's runner may then
+     stay linked until the window quits, as before #8533.
+
+   The fetch already holds the fetch lock, so the check and the let-go each run under the pool's
+   lock inside it. That is the order D-8533-2 keeps: the fetch lock, then the pool's lock. A chat
+   that stayed on a draining runner keeps that runner's link, and the pool's runner now, which the
+   fetch reached, is let go of. *D-8549-2, decided in implementation, widened by the review.*

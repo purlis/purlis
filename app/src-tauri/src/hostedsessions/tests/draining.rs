@@ -1636,6 +1636,98 @@ fn a_fetch_from_a_moved_off_pool_lets_go_of_the_pools_runner_now_and_keeps_a_dra
         .expect("typed into on the draining runner");
 }
 
+/// **A fetch from a pool no workspace runs on any more that runs across a restart's put back
+/// keeps the link a browser was taken back over** (#8549's review): the fetch made the pool's host
+/// before the restart asked the pool, so the restart reads that host's browsers, and the put back
+/// takes one back over its link. Every link of such a pool counts as used from the restart's ask
+/// until the put back says what it took back, and one a browser was taken back over after that.
+#[test]
+fn a_fetch_across_a_put_back_that_takes_a_browser_back_keeps_that_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off(&pool, &window, &root);
+    let held_before = sessions.hosts_of("builds");
+    let _ = sessions.fetches_back_from("builds", "w");
+    let made = link_ids(&window, "builds", &root);
+    assert_eq!(made.len(), 1, "the fetch reached the pool's runner");
+
+    sessions.close_what_was_not_reattached();
+    sessions.a_fetch_ends("builds", &held_before);
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        made,
+        "kept while the put back has not said what it took back"
+    );
+
+    let left = sessions.browsers_left();
+    assert_eq!(
+        placed(&left),
+        [(Some("builds"), None, program.as_str())],
+        "the restart read the browser over the fetch's host"
+    );
+    sessions.browsers_put_back(&left);
+    sessions.let_go_has_run();
+    sessions.a_fetch_ends("builds", &held_before);
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        made,
+        "the link the browser was taken back over is kept"
+    );
+}
+
+/// **A host a fetch made of a pool no workspace runs on any more is kept while a chat started there
+/// runs over it** (#8549's review, D-8533-2): the start took the host the fetch made, so the fetch's
+/// end lets go of nothing.
+#[test]
+fn the_end_of_a_fetch_keeps_the_host_it_made_that_a_chat_started_on() {
+    use purlis_core::machine::StartChoice;
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let sessions = moved_off_routing(
+        &pool,
+        &window,
+        &root,
+        Arc::new(|_, start| match start {
+            Some(StartChoice::Pool(pool)) => Ok(Some(pool.clone())),
+            _ => Ok(None),
+        }),
+    );
+    sessions.close_what_was_not_reattached();
+    a_put_back_that_ends_every_browser(&sessions, &window, &root);
+    let held_before = sessions.hosts_of("builds");
+    let started = sessions
+        .open_named(
+            None,
+            &Named {
+                runs_on: Some(StartChoice::Pool("builds".to_owned())),
+                ..by_its_names()
+            },
+            Default::default(),
+            &|_| {},
+        )
+        .expect("it starts on the pool it chose")
+        .number;
+    let before = link_ids(&window, "builds", &root);
+    assert_eq!(before.len(), 1, "the chat started over one link");
+
+    sessions.a_fetch_ends("builds", &held_before);
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        before,
+        "the link the chat started over is kept"
+    );
+    sessions
+        .input(started, b"still there\n")
+        .expect("typed into on the pool's runner");
+}
+
 /// **A restart never wakes a pool's runner that does not run now** (#8485, #2051): one no chat came
 /// back on is not asked what it left, so no link to it is made, which would start a suspended
 /// runner and keep it from suspending again. What it runs stays for a window that finds it running.

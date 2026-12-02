@@ -34,7 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -156,6 +156,14 @@ struct Shared {
     /// How many moves are under way to each pool's runner (#8533): a link a move calls over is
     /// never let go of.
     moving: Mutex<BTreeMap<String, usize>>,
+    /// **Whether a restart's put back is under way** (#8549's review): from its ask of the
+    /// runners until it says which browsers it took back. Every link of a pool no workspace runs
+    /// on now counts as used meanwhile, since the put back may take a browser back over any.
+    putting_back: AtomicBool,
+    /// **Each link the put back took a browser back over** (#8549's review), or left one running
+    /// over for want of a driver, as its pool and the name it reaches the runner as: never let go
+    /// of while the window runs, since nothing says when that browser ends.
+    browsers_over: Mutex<BTreeSet<(String, String)>>,
     /// The chats that stayed on a draining runner, and how they are found in `left`.
     stayed: Mutex<HashMap<u32, u64>>,
     /// **The chats that stayed on a host a fetch let go of as its runner went** (#8472), and that
@@ -384,6 +392,20 @@ impl RoutedSessions {
             &self.draining_of,
             &self.chats_kept,
         )
+    }
+
+    /// The hosts the routing holds of `pool` now, as a fetch notes them before it runs (#8549).
+    #[cfg(test)]
+    pub(crate) fn hosts_of(&self, pool: &str) -> HostsOfAPool {
+        HostsOfAPool::of(&self.shared, pool)
+    }
+
+    /// The end of a fetch from `pool`, which no workspace runs on now, that began when the routing
+    /// held `held_before` of it (#8549): under the fetch lock, as a fetch holds it.
+    #[cfg(test)]
+    pub(crate) fn a_fetch_ends(&self, pool: &str, held_before: &HostsOfAPool) {
+        let _one_at_a_time = lock(&self.shared.fetching);
+        let_go_of_what_the_fetch_made(&self.shared, &self.chats_kept, pool, held_before);
     }
 
     /// Waits for the put back's let-go pass ([`SessionHost::browsers_put_back`]) to have run.
@@ -844,10 +866,18 @@ impl RoutedSessions {
 /// link of the host it is held on: the pool's own and one left on a draining runner under the
 /// pool's name (#8506) reach it as the pool, one asked of a draining runner as that runner. A
 /// chat whose host is not found, a record of the pool the put back neither took back nor
-/// settled, and a move under way to the pool count for every link of the pool. Read under the
+/// settled, and a move under way to the pool count for every link of the pool. So does a put
+/// back under way, and a browser it took back counts for the link it was found on (#8549's
+/// review): a browser runs over a link as a chat does. Read under the
 /// pool's `replacing` lock, under which a start on a pool ([`RoutedSessions::on_a_pool`]) makes
 /// its host and knows its chat as the pool's, and a move counts itself.
 fn a_chat_may_run_over(shared: &Shared, chats_kept: &ChatsKept, pool: &str, named: &str) -> bool {
+    // The put back's browsers run over the link they were found on (#8549's review).
+    if shared.putting_back.load(Ordering::SeqCst)
+        || lock(&shared.browsers_over).contains(&(pool.to_owned(), named.to_owned()))
+    {
+        return true;
+    }
     if lock(&shared.moving)
         .get(pool)
         .is_some_and(|moves| *moves > 0)
@@ -1133,7 +1163,7 @@ fn fetch_back_owed(
 
 /// **The hosts the routing holds of `pool`** (#8549): its own, and each asked of a draining
 /// runner of it, by the name it reaches that runner as.
-struct HostsOfAPool {
+pub(crate) struct HostsOfAPool {
     own: Option<Arc<dyn SessionHost>>,
     asked: Vec<(String, Arc<dyn SessionHost>)>,
 }
@@ -2192,6 +2222,7 @@ impl SessionHost for RoutedSessions {
         self.settle_what_was_kept();
         let routed = self.routed_pools();
         lock(&self.shared.put_back_made).retain(|(pool, _)| !routed.contains(pool));
+        self.shared.putting_back.store(true, Ordering::SeqCst);
         self.ask_every_runner_of(&routed);
         for (pool, host) in self.named_pools() {
             if routed.contains(&pool) {
@@ -2284,6 +2315,13 @@ impl SessionHost for RoutedSessions {
     /// move may run over ([`a_chat_may_run_over`]). On a thread of its own, since it waits for a
     /// fetch that runs: opening the project never does.
     fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
+        // Before the put back is over: each link a browser goes on over is known as used first.
+        lock(&self.shared.browsers_over).extend(kept.iter().filter_map(|kept| {
+            let pool = kept.pool.clone()?;
+            let named = kept.runner.clone().unwrap_or_else(|| pool.clone());
+            Some((pool, named))
+        }));
+        self.shared.putting_back.store(false, Ordering::SeqCst);
         let took_back_from = |pool: &str, runner: Option<&str>| {
             kept.iter()
                 .any(|kept| kept.pool.as_deref() == Some(pool) && kept.runner.as_deref() == runner)
