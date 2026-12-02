@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796222899675,
+  "lastUpdate": 1796227713933,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5876,6 +5876,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 35, 42, 42, 40, 42, 39, 43, 40, 43 ms; worst 58 ms; commit 891274ff80853c77b05a60e262fb846ccc45ec47, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "821ce1a5eb198fb6bef6a629505708edd31a3a69",
+          "message": "A link that ends after a send's last byte says the runner may have taken it (#8550) (#8652)\n\n* A link that ends after a send's last byte says the runner may have taken it (#8550)\n\nOnce every byte of a start's code send has gone, the runner has the whole send\nand its end, so a link that ends then is said as a send the runner may have\ntaken, never \"did not reach the runner\": its code_send line reads gave_up with\nthe cause ended. This holds with or without a Cancel. A link that ends mid-send\nstill says it did not reach the runner, refused with the cause ended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8S7JJCPFRF2N8EARNK1FHN7\nPurlis-Persona: steward\n\n* Review of #8652: a move or a send ahead the runner may have taken says so, and the answer arm is read too (#8550)\n\n- whole_if_refused hands back the NotSent, so a send ahead, a move's work\n  tree and a moving chat's conversation read 'reached' and say they went to\n  the runner whole, never that they did not reach it or did not move.\n- The send's race is a_send_ends, its select in a block of its own, so a\n  link that ends as the runner's answer after the last byte is read too.\n- A send out of its time is left out on purpose, said in the ADR amendment,\n  now dated 2026-12-02.\n- Tests: the answer arm (with a guard), a move's work, the wording of each\n  caller; test 2 orders its cut without a sleep; the cuttable link is a\n  parameter of a_link_moving_code_with.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8S7JJCPFRF2N8EARNK1FHN7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T15:15:17Z",
+          "tree_id": "fa1f4917ff104e598b7aacc948b1d7c93511220a",
+          "url": "https://github.com/purlis/purlis/commit/821ce1a5eb198fb6bef6a629505708edd31a3a69"
+        },
+        "date": 1796227705198,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 42, 40, 39, 40, 40, 41, 38, 52 ms; worst 52 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 43, 44, 41, 45, 44, 43, 43, 43 ms; worst 55 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 51, 46, 52, 66, 51, 46, 51, 52, 49 ms; worst 66 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 47, 50, 48, 49, 58, 46, 51, 49, 48 ms; worst 58 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 40, 40, 37, 38, 38, 38, 48 ms; worst 48 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 40, 38, 39, 39, 40, 39, 38, 38 ms; worst 40 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 63, 41, 39, 43, 44, 44, 40, 44, 40, 43 ms; worst 63 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 44, 47, 43, 41, 40, 42, 44, 41 ms; worst 47 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
