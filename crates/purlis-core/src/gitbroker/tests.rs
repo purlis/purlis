@@ -1219,28 +1219,82 @@ fn a_helper_leaving(dir: &Path, ran: &Path) -> PathBuf {
     helper
 }
 
+/// A clone whose only credential helpers are the test's own, which leaves `ran` behind: one for
+/// every URL and one kept for one URL. No real program: an unreset `credential fill` runs these
+/// alone (#8575 round 2: a real `gh` on a Linux runner reached the keyring over D-Bus and left a
+/// session `dbus-daemon` running).
+#[cfg(unix)]
+fn a_clone_with_the_tests_own_helpers(root: &Path) -> (PathBuf, PathBuf) {
+    let (repo, _) = a_repo_asking_for_a_filter(root);
+    let ran = root.join("helper-ran");
+    let helper = a_helper_leaving(root, &ran);
+    for key in [
+        "credential.helper",
+        "credential.https://example.invalid.helper",
+    ] {
+        let value = format!("!{}", helper.display());
+        crate::testgit::run(&repo, &["config", "--local", "--add", key, &value]);
+    }
+    (repo, ran)
+}
+
+/// `repo` given the forge CLIs' helpers too: purlis's own and the absolute-path spelling
+/// `glab auth setup-git` writes. Never asked for a credential unreset: they name real programs.
+#[cfg(unix)]
+fn with_the_forge_helpers(repo: &Path) {
+    for value in [
+        "!gh auth git-credential",
+        "!/opt/homebrew/bin/glab auth git-credential",
+    ] {
+        crate::testgit::run(
+            repo,
+            &["config", "--local", "--add", "credential.helper", value],
+        );
+    }
+}
+
 /// A clone with purlis's own helper, an extra helper that leaves `ran` behind, the absolute-path
 /// spelling `glab auth setup-git` writes, and a helper kept for one URL.
 #[cfg(unix)]
 fn a_clone_with_extra_helpers(root: &Path) -> (PathBuf, PathBuf) {
-    let (repo, _) = a_repo_asking_for_a_filter(root);
-    let ran = root.join("helper-ran");
-    let helper = a_helper_leaving(root, &ran);
-    for (key, value) in [
-        ("credential.helper", "!gh auth git-credential".to_owned()),
-        ("credential.helper", format!("!{}", helper.display())),
-        (
-            "credential.helper",
-            "!/opt/homebrew/bin/glab auth git-credential".to_owned(),
-        ),
-        (
-            "credential.https://example.invalid.helper",
-            format!("!{}", helper.display()),
-        ),
-    ] {
-        crate::testgit::run(&repo, &["config", "--local", "--add", key, &value]);
-    }
+    let (repo, ran) = a_clone_with_the_tests_own_helpers(root);
+    with_the_forge_helpers(&repo);
     (repo, ran)
+}
+
+/// Every config line isolated git reads at `repo`, with where it comes from (`--show-origin`).
+#[cfg(unix)]
+fn config_isolated_git_reads(repo: &Path) -> String {
+    git::isolated(&git::Isolated::default(), || {
+        git::run(repo, &["config", "--show-origin", "--list"], git::READ)
+    })
+    .expect("git runs")
+    .out
+}
+
+/// **The guard for an unreset `credential fill`**: isolated git at `repo` reads no system or
+/// global config (no keyring helper a runner's `/etc/gitconfig` or `~/.gitconfig` names), and
+/// every helper it would run is the test's own `helper`, never a real program.
+#[cfg(unix)]
+fn only_the_tests_own_helpers_run_at(repo: &Path, helper: &Path) {
+    // git names the clone's own file relative to where it runs, or by its whole path.
+    let local = format!("file:{}", repo.join(".git/config").display());
+    let read = config_isolated_git_reads(repo);
+    for line in read.lines() {
+        let (origin, setting) = line.split_once('\t').unwrap_or((line, ""));
+        assert!(
+            [local.as_str(), "file:.git/config", "command line:"].contains(&origin),
+            "isolated git read config from {origin}, beyond the clone's own:\n{read}"
+        );
+        let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
+        if is_a_credential_helper(key) {
+            assert_eq!(
+                value,
+                format!("!{}", helper.display()),
+                "a helper that is not the test's own would run:\n{read}"
+            );
+        }
+    }
 }
 
 /// What git asks a clone's helpers for `example.invalid` under the isolation this thread holds.
@@ -1257,14 +1311,17 @@ fn credential_asked(repo: &Path) {
 #[test]
 fn a_clone_with_extra_helpers_is_checked_for_a_local_operation_and_none_of_them_runs() {
     let (_dir, root) = tree();
-    let (repo, ran) = a_clone_with_extra_helpers(&root);
-    // The helper does run where nothing resets it: what the reset below is proved against.
+    let (repo, ran) = a_clone_with_the_tests_own_helpers(&root);
+    // The helper does run where nothing resets it: what the reset below is proved against. Only
+    // the test's own helper is there to run.
+    only_the_tests_own_helpers_run_at(&repo, &root.join("helper.sh"));
     git::isolated(&git::Isolated::default(), || credential_asked(&repo));
     assert!(
         ran.exists(),
         "the test's helper never runs, so it proves nothing"
     );
     std::fs::remove_file(&ran).unwrap();
+    with_the_forge_helpers(&repo);
 
     let found = in_a_checked_clone_for(
         &root,
@@ -1415,4 +1472,19 @@ fn only_a_branch_folders_rebase_or_merge_gone_on_or_put_back_reaches_this_machin
     ] {
         assert_eq!(reaches_for(root, &work), network, "{work:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_guard_on_an_unreset_credential_fill_refuses_a_real_forge_helper() {
+    let (_dir, root) = tree();
+    let (repo, _) = a_clone_with_extra_helpers(&root);
+    let helper = root.join("helper.sh");
+
+    let refused = std::panic::catch_unwind(|| only_the_tests_own_helpers_run_at(&repo, &helper));
+
+    assert!(
+        refused.is_err(),
+        "the guard let `!gh auth git-credential` through"
+    );
 }
