@@ -250,10 +250,22 @@ pub enum Held {
 /// command the release floor does not read as a merge.
 ///
 /// **A help is no merge** (#6960): a line that [`asks_for_help`] is not held in any mode.
+///
+/// The line is read as written and with each default taken
+/// ([`crate::paramword::with_defaults_taken`]), and what both hold put together as two
+/// readings' are ([`held_on_both`]).
 pub fn held(cmd: &str) -> Option<Held> {
     // Read twice where a `${…}` held a blank or an operator, and what both readings hold put
     // together ([`crate::shellseg::on_both_readings`], #7709, rounds 4 and 6).
-    crate::shellseg::on_both_readings(|| held_once(cmd), held_on_both)
+    let held = crate::shellseg::on_both_readings(|| held_once(cmd), held_on_both);
+    // And with each default taken (#7752): `${x:-gh} pr merge 1` merges where `x` is unset.
+    match crate::paramword::with_defaults_taken(cmd) {
+        Some(taken) => held_on_both(
+            held,
+            crate::shellseg::on_both_readings(|| held_once(&taken), held_on_both),
+        ),
+        None => held,
+    }
 }
 
 /// What a line read both ways holds: a request one reading names and the other does not hold
