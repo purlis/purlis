@@ -1709,6 +1709,44 @@ fn an_empty_git_folder_between_never_makes_another_folders_file_the_planes() {
     assert!(read.is_err(), "{read:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_repository_git_finds_another_users_is_unread_not_read() {
+    // git refuses a repository another user owns ("dubious ownership"), and naming its git
+    // directory outright skips that check: a read held to the repository purlis found must
+    // still be one git would find and read here. The plane's folder is not plain ASCII, so the
+    // read is git's, not the in-process one (whose own owner check this git cannot fake).
+    use std::os::unix::fs::PermissionsExt;
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"open\"\n", None);
+    let below = top.path().join("caf\u{e9}");
+    std::fs::create_dir(&below).expect("the plane's folder");
+    std::fs::write(
+        below.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("the plane's file");
+    committed_repository(top.path());
+    assert_eq!(
+        manifest_at_head(&below),
+        Ok(Some("[policy]\ntemplate = \"open\"\n".to_owned())),
+        "read where this user owns it"
+    );
+    let bin = tempfile::tempdir().expect("a folder for the stand-in");
+    let stand_in = bin.path().join("git");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec '{}' \"$@\"\n",
+            crate::worktree::git::real_binary().display()
+        ),
+    )
+    .expect("the stand-in");
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("runnable");
+    let read = crate::worktree::git::with_stand_in(&stand_in, || manifest_at_head(&below));
+    assert!(read.is_err(), "{read:?}");
+}
+
 #[test]
 fn a_head_that_names_a_missing_object_is_unread_not_a_repository_with_no_commit() {
     let _home = OwnConfigHome::new();

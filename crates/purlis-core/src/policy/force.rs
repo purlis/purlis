@@ -289,11 +289,16 @@ pub(super) fn head_sha(root: &Path) -> Option<String> {
 }
 
 fn head_commit(root: &Path) -> Tip {
-    let run = crate::worktree::git::run_as_written(
-        root,
-        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-        GIT_WAIT,
-    );
+    // Held to the repository purlis found, as [`crate::enforcement::committed_files`] reads it.
+    let Ok(held) = crate::enforcement::held_repository(root) else {
+        return Tip::Unread;
+    };
+    let git_dir = held
+        .as_ref()
+        .map(|(_, git_dir)| format!("--git-dir={}", git_dir.display()));
+    let mut args: Vec<&str> = git_dir.iter().map(String::as_str).collect();
+    args.extend(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    let run = crate::worktree::git::run_as_written(root, &args, GIT_WAIT);
     match run {
         Ok(run) if run.ok() => Tip::Commit(run.out.trim().to_owned()),
         Ok(run) if run.code == Some(1) && run.err.trim().is_empty() => Tip::None,
@@ -303,7 +308,7 @@ fn head_commit(root: &Path) -> Tip {
         Ok(run)
             if run.code == Some(128)
                 && run.err.contains("not a git repository")
-                && root.join(".git").symlink_metadata().is_err() =>
+                && held.is_none() =>
         {
             Tip::None
         }

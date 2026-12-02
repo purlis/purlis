@@ -1229,11 +1229,26 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// reads another `.git` than the first one purlis finds up from `root` (git skips one that is
 /// no repository, an empty folder, and goes on up). None where no `.git` stands at or above
 /// `root`; the error where purlis will not follow the folder's link.
-fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
+///
+/// **A clone is one git itself finds and reads from `root`**: naming a git directory outright
+/// skips git's ownership check (`safe.directory`), so git is first asked unpinned where its git
+/// directory is, and a repository it refuses (another user's) or finds elsewhere is the error.
+pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
     use crate::worktree::link::{self, Check, Link};
     match link::of(root, Check::Whole) {
         Ok(Link::Clone { top }) => {
             let git_dir = top.join(".git");
+            let found =
+                crate::worktree::git::run(root, &["rev-parse", "--absolute-git-dir"], GIT_WAIT)
+                    .map_err(|_| ())?;
+            let same = found.ok()
+                && matches!(
+                    (std::fs::canonicalize(found.line()), std::fs::canonicalize(&git_dir)),
+                    (Ok(theirs), Ok(ours)) if theirs == ours
+                );
+            if !same {
+                return Err(());
+            }
             Ok(Some((top, git_dir)))
         }
         Ok(Link::Linked { top, git_dir }) => Ok(Some((top, git_dir))),
