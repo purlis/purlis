@@ -5053,3 +5053,18 @@ fn a_start_refused_as_not_answered_may_have_run_and_one_refused_not_started_did_
     assert!(!says_nothing_started(session::NOT_ANSWERED));
     assert!(says_nothing_started(session::NOT_STARTED));
 }
+
+#[test]
+fn an_early_end_past_the_most_kept_lets_the_oldest_go_and_keeps_the_newest() {
+    let mut views = Views::default();
+    let most = u32::try_from(MOST_EARLY_VIEW_ENDS).expect("the most fits a view's number");
+    for view in 0..=most {
+        views.keep_early_end(view);
+    }
+    assert_eq!(views.ended_early.len(), MOST_EARLY_VIEW_ENDS);
+    assert!(!views.ended_early.contains(&0), "the oldest end is let go");
+    assert!(
+        views.ended_early.contains(&(most - 1)) && views.ended_early.contains(&most),
+        "an end whose attach's answer may still be on its way is kept"
+    );
+}

@@ -52,7 +52,7 @@
 //! again as it did when its own worker told it. A quit stops the host's saving before the
 //! window's own save at quit runs; a window that is gone without a quit leaves it saving.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -2022,7 +2022,8 @@ const MOST_UNCLAIMED_ENDS: usize = 1024;
 
 /// The most ends of views with no pane yet a link keeps (#8535). An end heard before its
 /// attach's answer is taken as the view is drawn, so what stays is the end of a view never
-/// drawn: one closed just before its answer came, or one whose watch failed after it.
+/// drawn: one closed just before its answer came, or one whose watch failed after it. One more
+/// lets the oldest go.
 const MOST_EARLY_VIEW_ENDS: usize = 1024;
 
 #[derive(Default)]
@@ -2033,8 +2034,21 @@ struct Views {
     waiting: HashMap<u32, Reader>,
     /// Each view the host said ended for good before its pane was registered (#8535): the host
     /// may say so before it answers the attach, and the end is applied as the view is drawn. A
-    /// host never numbers two views of one link alike, so no later view takes it.
-    ended_early: HashSet<u32>,
+    /// host never numbers two views of one link alike, so no later view takes it, and a lower
+    /// number is an older view.
+    ended_early: BTreeSet<u32>,
+}
+
+impl Views {
+    /// Keeps the end of `view`, heard before its attach's answer (#8535). At
+    /// [`MOST_EARLY_VIEW_ENDS`] the oldest is let go, so an end whose answer is still on its way
+    /// is not lost with it.
+    fn keep_early_end(&mut self, view: u32) {
+        if self.ended_early.len() >= MOST_EARLY_VIEW_ENDS {
+            self.ended_early.pop_first();
+        }
+        self.ended_early.insert(view);
+    }
 }
 
 /// The folder name of each clone a host holds in a workspace, and the `origin` URL it names
@@ -4098,10 +4112,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         }
                         // Ended before its attach was answered (#8535): kept until it is drawn.
                         None => {
-                            if views.ended_early.len() >= MOST_EARLY_VIEW_ENDS {
-                                views.ended_early.clear();
-                            }
-                            views.ended_early.insert(view);
+                            views.keep_early_end(view);
                             false
                         }
                     }
