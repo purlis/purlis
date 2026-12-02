@@ -4491,9 +4491,11 @@ pub type ListedTeller = Arc<dyn Fn(crate::planes::PlaneId) + Send + Sync + 'stat
 
 /// **Browser `program`'s engine ended by itself** (#2385), in whichever project its chat is:
 /// it leaves its chat's rows, and an Ask about it ends with an Update
-/// (`crate::browserneedsyou::settled`), at once, before the chat calls again.
+/// (`crate::browserneedsyou::settled`), at once, before the chat calls again. A link to a runner
+/// that the put back kept only for it is let go of (#8630).
 pub fn engine_ended(projects: &[Arc<crate::planes::Held>], program: &str) {
     for held in projects {
+        held.chats().a_browser_ended(program);
         let listing = held.browsers().listing();
         if held.browsers().engine_ended(program) {
             held.browsers_listed_since(listing);

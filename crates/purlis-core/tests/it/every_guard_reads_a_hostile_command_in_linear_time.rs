@@ -377,6 +377,53 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 )
             }),
         ),
+        (
+            // Each expansion in one word is filled in from the line's values, and its place in
+            // the word found once (#8643, round 3).
+            "one name expanded many times in one word, bare and quoted",
+            Box::new(|b| {
+                format!(
+                    "a=x; cargo {}; echo \"{}\"",
+                    fill("$a", b / 2),
+                    fill("$a", b / 2)
+                )
+            }),
+        ),
+        (
+            // An operator on a value may carve a blank into the word at each place (#8643).
+            "an operator's expansion glued into one word again and again",
+            Box::new(|b| format!("echo {}", fill("a${b#?}", b))),
+        ),
+        (
+            // An expansion opened inside another's name, never closed (#8643).
+            "expansions opened inside each other's names",
+            Box::new(|b| format!("echo {}", fill("${x", b))),
+        ),
+        (
+            // One name set again and again, and each use read against every value (#8643).
+            "one name assigned and used many times",
+            Box::new(|b| format!("{} cargo {}", fill("a=v1; ", b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // A long value filled in at every use (#8643).
+            "a long value used many times",
+            Box::new(|b| format!("a={}; cargo {}", "x".repeat(b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // Every shell is asked which script it runs, and every writer read for it (#8595).
+            "files written and run by shells, one after another",
+            Box::new(|b| fill("echo x > f.sh; bash f.sh; cat f.sh | sh; ./f.sh; ", b)),
+        ),
+        (
+            // Names handed to programs, and names used by programs that set none (#8643).
+            "names handed to programs and used as arguments",
+            Box::new(|b| fill("make CC=$CC; t=x; cargo test $t; env P=$P:/x ls; ", b)),
+        ),
+        (
+            // Each push is read behind its runners for an option an expansion may be (#8643).
+            "pushes behind runners with filled words",
+            Box::new(|b| fill("xcrun npx git push origin \"HEAD:$b\" $nosuch; ", b)),
+        ),
     ]
 }
 

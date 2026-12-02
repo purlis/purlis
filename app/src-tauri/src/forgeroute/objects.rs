@@ -105,14 +105,14 @@ pub trait NodeRepos: Send + Sync {
 
     /// `Ok(Some(number))` for a pull request, `Ok(None)` for any other node, `Err` when the forge
     /// could not be asked: what a held merge names (#7543). A lookup that cannot say answers
-    /// `Ok(None)`, and the merge is refused with a reason instead of asked about.
+    /// `Ok(None)`, and the merge is refused with a reason instead of asked about. **No default**
+    /// (#8647): one that said `Ok(None)` stood in for the forge's own answer, and no held
+    /// GraphQL merge was ever asked about.
     fn pull_number_of_node(
         &self,
-        _request: &CredentialRequest,
-        _id: &str,
-    ) -> Result<Option<u64>, String> {
-        Ok(None)
-    }
+        request: &CredentialRequest,
+        id: &str,
+    ) -> Result<Option<u64>, String>;
 
     /// `Ok(Some(head))` for a pull request whose head repo and branch the forge names,
     /// `Ok(None)` for anything else it answered (no such pull request, a head repo that is
@@ -197,30 +197,6 @@ impl ForgeLookup {
         }
         Ok(reply.out)
     }
-
-    fn pull_number_of_node(
-        &self,
-        request: &CredentialRequest,
-        id: &str,
-    ) -> Result<Option<u64>, String> {
-        let forge = Forge {
-            kind: ForgeKind::GitHub,
-            host: api_host(&request.host, request.port),
-        };
-        let tokens = Arc::new(RouteToken {
-            credentials: self.credentials.clone(),
-            request: request.clone(),
-        });
-        let transport = over_https(&forge, tokens).map_err(|e| e.to_string())?;
-        let call = Call::graphql(NUMBER_QUERY, vec![Field::text("id", id)], LOOKUP_TIMEOUT);
-        let reply = transport
-            .send(&forge, &call)
-            .map_err(|why| why.said().to_owned())?;
-        if !reply.ok() {
-            return Err(reply.said(ForgeKind::GitHub));
-        }
-        number_in(&reply.out)
-    }
 }
 
 /// The pull request number a lookup's answer names. `Ok(None)` where the node is not there or is
@@ -238,6 +214,14 @@ impl NodeRepos for ForgeLookup {
         id: &str,
     ) -> Result<Option<String>, String> {
         repo_in(&self.ask(request, QUERY, vec![Field::text("id", id)])?)
+    }
+
+    fn pull_number_of_node(
+        &self,
+        request: &CredentialRequest,
+        id: &str,
+    ) -> Result<Option<u64>, String> {
+        number_in(&self.ask(request, NUMBER_QUERY, vec![Field::text("id", id)])?)
     }
 
     fn pull_head(

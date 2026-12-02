@@ -673,10 +673,26 @@ pub enum Allowed {
 /// value in the chat stays refused, and the line says so.
 ///
 /// `tooled` is whether the persona declares a tool with the vault
-/// ([`brokered::declares_a_tool_with`]): only then does the line name `secret exec`.
-pub fn told_allowed(grant: &sandbox::local::VaultGrant, tooled: bool) -> String {
+/// ([`brokered::declares_a_tool_with`]): only then does the line name `secret exec`. `waiting`
+/// names those of them this machine has not allowed ([`brokered::tools_waiting_with`]): they
+/// wait on their own Allow, the persona's hosts and tools, so the line never says they run
+/// (#8669).
+pub fn told_allowed(
+    grant: &sandbox::local::VaultGrant,
+    tooled: bool,
+    waiting: &[String],
+) -> String {
     let (persona, vault) = (&grant.persona, &grant.vault);
-    let opens = if !tooled {
+    let opens = if tooled && !waiting.is_empty() && brokered::runs_a_chats_command_here() {
+        format!(
+            "`purlis secret list {vault}` now lists its key names here. The tools {persona} \
+             declares with it ({}) do not run yet: they wait on a separate Allow, {persona}'s \
+             hosts and tools ({}), and then a new start of this chat. Reading a value directly \
+             (`secret get`, `secret cp`) stays refused in a sandboxed chat.",
+            waiting.join(", "),
+            sandbox::tools::ALLOW_IS_ASKED
+        )
+    } else if !tooled {
         format!(
             "`purlis secret list {vault}` now lists its key names here. Reading a value \
              directly (`secret get`, `secret cp`) stays refused in a sandboxed chat."
@@ -718,15 +734,30 @@ pub fn allowed_outcome(grant: &sandbox::local::VaultGrant) -> purlis_core::askou
 /// **"The chat", never "this chat"** (#1538): the Notice is drawn on a tab whose chat is not
 /// on screen too (a task's, `NoticeOf`), where "this chat" would read as the one in front.
 /// The Notice's own sentence says which chat it is; the answer under it names none.
-pub fn allowed_said(grant: &sandbox::local::VaultGrant, told: Told) -> String {
+///
+/// `waiting` names the tools the persona declares with the vault that still wait on their own
+/// Allow ([`brokered::tools_waiting_with`]): the Notice says so, and where that Allow is, since
+/// this press does not cover them (#8669).
+pub fn allowed_said(grant: &sandbox::local::VaultGrant, told: Told, waiting: &[String]) -> String {
     let then = match told {
         Told::Sent => "The chat is told what now runs.",
         Told::Queued => "The chat is told what now runs when its turn ends.",
         Told::NotSent => "The chat is told when it next starts a turn.",
     };
+    let tools = if waiting.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " {}'s tools {} still wait on their own Allow: {}'s hosts and tools, its row in \
+             Asks under the ✋. Allow that too, then start the chat again.",
+            grant.persona,
+            waiting.join(", "),
+            grant.persona
+        )
+    };
     format!(
         "Allowed. Chats opened as {} can use vault {} in this project on this machine. {then} \
-         It does not restart.",
+         It does not restart.{tools}",
         grant.persona, grant.vault
     )
 }
@@ -800,9 +831,11 @@ pub async fn allow_refused_vault(
                 });
             }
         };
+        let waiting = brokered::tools_waiting_with(&root, &grant.persona, &grant.vault);
         let line = told_allowed(
             &grant,
             brokered::declares_a_tool_with(&root, &grant.persona, &grant.vault),
+            &waiting,
         );
         let told = tell_every(
             held.vault_refusals(),
@@ -820,7 +853,7 @@ pub async fn allow_refused_vault(
             held.chats().tell_outcome(session, allowed_outcome(&grant));
         }
         Ok(VaultAnswered {
-            said: allowed_said(&grant, told),
+            said: allowed_said(&grant, told, &waiting),
             allowed_list: false,
         })
     })
