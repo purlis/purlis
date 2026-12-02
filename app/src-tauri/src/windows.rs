@@ -162,6 +162,8 @@ fn labels<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) -> Vec<String> {
 /// Tells every window which windows there are now.
 pub(crate) fn tell_windows_changed<R: Runtime>(app: &AppHandle<R>, going: Option<&str>) {
     let _ = app.emit(WINDOWS_CHANGED, labels(app, going));
+    // And the measure workers, which pause while every window is hidden (D2, R-254).
+    crate::measure::windows_changed_but(app, going);
 }
 
 /// Writes the arrangement down, as a window's own report of its tabs does.
@@ -182,6 +184,7 @@ pub fn raise<R: Runtime>(app: &AppHandle<R>, label: &str) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+    crate::measure::windows_changed(app);
 }
 
 /// Makes a split window, from the main window's own entry in `tauri.conf.json` so it has the
@@ -387,6 +390,7 @@ pub fn close_requested<R: Runtime>(window: &tauri::Window<R>, api: &tauri::Close
     if window.label() == MAIN || !is_charter_window(window.label()) {
         api.prevent_close();
         let _ = window.hide();
+        crate::measure::windows_changed(window.app_handle());
         return;
     }
     let app = window.app_handle();

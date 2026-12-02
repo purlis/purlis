@@ -1,0 +1,530 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The measure worker** (D2, #8162, design §5.2, §5.3): one long-lived thread per held
+//! project, beside its sweeper, that keeps each branch folder's size. The app starts it (its
+//! `measure` module) and hands it the real [`Measure`] and [`Volume`]; the thread is here, so a
+//! test drives it on T1's `VirtualClock` with the fakes.
+//!
+//! - **What it measures** is what the sweep read ([`Worker::swept`]): each folder's `--ignored`
+//!   reading names its build outputs ([`super::outputs`]), so a measure starts one `du` and no
+//!   git. The first reading it is handed is the launch pass, after the open sweep.
+//! - **When** is its [`Queue`]'s, on the injected clock: a folder marked ([`Worker::dirtied`],
+//!   for a [`Cause`]) is measured once it has been quiet 30 s, at the pace of
+//!   [`crate::sweep::Limits`].
+//! - **Through the sweeper's limiter** ([`Worker::limiter`]): each `du` takes one of its 8
+//!   places, so readers and `du` together never pass 8 (R-072).
+//! - **Paused while every window is hidden** ([`Shown`], R-254): it measures nothing until one
+//!   is shown, and keeps the marks it is told meanwhile. Free space read after a trash deletion
+//!   ([`Worker::deleted`]) is read whatever the windows.
+//! - **Counted in the scope it is handed** (T6, D25.3): none in the app, a test's own through
+//!   [`Worker::start_counted`], never the scope of the thread that builds it. Each folder's
+//!   measure enters it, and each wake whose time came is a wakeup in it.
+//!
+//! No file here sleeps or reads the real clock (R-606): it waits through the injected
+//! [`Time`].
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use super::queue::Queue;
+use super::sizes::Sizes;
+use super::{Measure, Volume};
+use crate::forge::budget::Time;
+use crate::forklock::counting::Carried;
+use crate::reposmodel::Size;
+use crate::sweep::sweeper::Limiter;
+use crate::sweep::{Folder, Limits, Timestamp};
+
+/// **What marked a folder dirty** (R-252, design §5.3): the watches that exist, and purlis's
+/// own events, which they do not hear for what git ignores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// The folder was cut.
+    Cut,
+    /// A chat in it ended.
+    ChatEnded,
+    /// A tool call ended in it.
+    ToolCallEnded,
+    /// Its build outputs were cleared.
+    BuildOutputCleared,
+    /// It was removed.
+    Removed,
+    /// A watch that exists (`statecache.rs`, `branchwatch.rs`) heard it move.
+    WatchMoved,
+}
+
+/// **Whether every window is hidden** (R-254, D10.6): one signal the app sets as its windows are
+/// shown and hidden, read by every project's measure worker.
+#[derive(Default)]
+pub struct Shown {
+    hidden: AtomicBool,
+    /// The clocks of the workers that read it, woken when it changes.
+    waking: Mutex<Vec<std::sync::Weak<dyn Time>>>,
+}
+
+impl Shown {
+    /// A signal with a window shown.
+    pub fn new() -> Arc<Shown> {
+        Arc::new(Shown::default())
+    }
+
+    /// Whether every window is hidden now.
+    pub fn every_hidden(&self) -> bool {
+        self.hidden.load(Ordering::SeqCst)
+    }
+
+    /// Sets whether every window is hidden, and wakes each worker that reads it.
+    pub fn set_every_hidden(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::SeqCst);
+        for time in lock(&self.waking)
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+        {
+            time.wake();
+        }
+    }
+
+    /// Wakes `time` from now on, as long as anything holds it: a clock let go of is dropped.
+    fn wakes(&self, time: &Arc<dyn Time>) {
+        let mut waking = lock(&self.waking);
+        waking.retain(|one| one.strong_count() > 0);
+        waking.push(Arc::downgrade(time));
+    }
+}
+
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shown")
+            .field("hidden", &self.every_hidden())
+            .finish_non_exhaustive()
+    }
+}
+
+/// **What a worker is started with.**
+pub struct Built {
+    /// The project.
+    pub plane: PathBuf,
+    /// The data home its sizes file is kept under; none keeps no file.
+    pub data: Option<PathBuf>,
+    pub time: Arc<dyn Time>,
+    pub measure: Arc<dyn Measure>,
+    pub volume: Arc<dyn Volume>,
+    pub shown: Arc<Shown>,
+    pub limits: Limits,
+    /// **Told that sizes moved** (R-540, design §7.2): at most once per
+    /// [`Limits::coalesce_measuring`] on the injected clock, however many folders a pass
+    /// measures. The app's `repos-model-changed` emitter (V2.5) is its caller's.
+    pub changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// **The timer as the fallback** (R-252, D5.4): on Linux the watch covers only the folders
+    /// git knows, so every [`Limits::timer`] each folder is marked, measured at the pace.
+    pub timer_fallback: bool,
+}
+
+/// What the thread is told, in order.
+#[derive(Debug)]
+enum Told {
+    Swept(BTreeMap<Folder, Vec<String>>, Vec<String>),
+    Dirtied(Folder),
+    ViewOpen(bool),
+    Pressure(bool),
+}
+
+/// What the thread keeps, and its owner reads.
+#[derive(Debug, Default)]
+struct Kept {
+    /// Each folder's last figures, from the sizes file and each measure since.
+    sizes: Option<Sizes>,
+    /// The folders measured since it started: the others' figures are a relaunch's, stale.
+    fresh: BTreeSet<Folder>,
+    /// Each folder's `--ignored` reading, as the sweep last read it.
+    readings: BTreeMap<Folder, Vec<String>>,
+    /// Steps by one with each folder measured: what the window's event reads to know sizes
+    /// moved.
+    generation: u64,
+}
+
+struct Shared {
+    stopped: AtomicBool,
+    told: Mutex<Vec<Told>>,
+    kept: Mutex<Kept>,
+}
+
+/// **One project's measure worker**: its thread, stopped and joined when dropped.
+pub struct Worker {
+    shared: Arc<Shared>,
+    time: Arc<dyn Time>,
+    limiter: Limiter,
+    plane: PathBuf,
+    volume: Arc<dyn Volume>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Worker {
+    /// Starts the thread, counting in no scope.
+    pub fn start(built: Built) -> io::Result<Worker> {
+        Self::starting(built, Carried::default())
+    }
+
+    /// Starts the thread, counting its work in `counts` (T6, D25.3): each folder's measure and
+    /// each wakeup enter it. For a test; the app hands none.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn start_counted(built: Built, counts: Carried) -> io::Result<Worker> {
+        Self::starting(built, counts)
+    }
+
+    fn starting(built: Built, counts: Carried) -> io::Result<Worker> {
+        let shared = Arc::new(Shared {
+            stopped: AtomicBool::new(false),
+            told: Mutex::default(),
+            kept: Mutex::default(),
+        });
+        let limiter = Limiter::new(built.limits.readers);
+        built.shown.wakes(&built.time);
+        let time = Arc::clone(&built.time);
+        let plane = built.plane.clone();
+        let volume = Arc::clone(&built.volume);
+        let thread = {
+            let shared = Arc::clone(&shared);
+            let limiter = limiter.clone();
+            std::thread::Builder::new()
+                .name("purlis-measure".into())
+                .spawn(move || working(built, &shared, &limiter, &counts))?
+        };
+        Ok(Worker {
+            shared,
+            time,
+            limiter,
+            plane,
+            volume,
+            thread: Some(thread),
+        })
+    }
+
+    /// The limiter its `du` takes places from: the sweeper's thread shares it (R-072).
+    pub fn limiter(&self) -> &Limiter {
+        &self.limiter
+    }
+
+    /// **What the sweep read**: each folder's `--ignored` reading. The first is the launch pass.
+    /// `whole` names the workspaces it read every folder of: a folder of one of them it did not
+    /// read is gone, and forgotten, so one cut again under its name is measured anew.
+    pub fn swept(&self, ignored: &BTreeMap<Folder, Vec<String>>, whole: &[String]) {
+        self.tell(Told::Swept(ignored.clone(), whole.to_vec()));
+    }
+
+    /// **Something moved in `folder`**, for `cause`: it is measured again after 30 s of quiet.
+    pub fn dirtied(&self, folder: Folder, cause: Cause) {
+        tracing::trace!(?folder, ?cause, "a folder to measure again");
+        self.tell(Told::Dirtied(folder));
+    }
+
+    /// Whether the Repos view is open: the pace's 10 min limit is off while it is.
+    pub fn set_view_open(&self, open: bool) {
+        self.tell(Told::ViewOpen(open));
+    }
+
+    /// Whether pressure is on: a folder is measured at most once per 2 min while it is.
+    pub fn set_pressure(&self, on: bool) {
+        self.tell(Told::Pressure(on));
+    }
+
+    /// **A trash deletion ended**: free space on the filesystem holding `at`, read now whatever
+    /// the windows (R-254). A clearing's own words read it; the 60 s read is D3's.
+    pub fn deleted(&self, at: &Path) -> io::Result<(u64, u64)> {
+        self.volume.free(at)
+    }
+
+    /// **Each folder's size, as known**: measured since it started, or kept from before and
+    /// stale until it is. A folder never measured is not in it.
+    pub fn sizes(&self) -> BTreeMap<Folder, Size> {
+        let kept = lock(&self.shared.kept);
+        let Some(sizes) = &kept.sizes else {
+            return BTreeMap::new();
+        };
+        sizes
+            .folders()
+            .map(|(folder, figures)| {
+                let stale = !kept.fresh.contains(folder);
+                (folder.clone(), Size::of(Some(figures), stale))
+            })
+            .collect()
+    }
+
+    /// Steps by one with each folder measured.
+    pub fn generation(&self) -> u64 {
+        lock(&self.shared.kept).generation
+    }
+
+    /// The project it measures.
+    pub fn plane(&self) -> &Path {
+        &self.plane
+    }
+
+    /// Tells the thread to stop, and does not wait for it: dropping it waits.
+    pub fn stop(&self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+        self.time.wake();
+    }
+
+    fn tell(&self, told: Told) {
+        lock(&self.shared.told).push(told);
+        self.time.wake();
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take()
+            && thread.thread().id() != std::thread::current().id()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl std::fmt::Debug for Worker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Worker")
+            .field("plane", &self.plane)
+            .finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// **The thread**: loads the kept sizes, then measures what its queue makes due, waiting for
+/// the next due, a word from its owner or a window shown, until stopped.
+fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
+    let stopped = || shared.stopped.load(Ordering::SeqCst);
+    let time = &*built.time;
+    // Read here, never on the thread that started it: a restart shows sizes before any `du`.
+    let mut sizes = built
+        .data
+        .as_deref()
+        .map(|data| Sizes::load(data, &built.plane));
+    if let Some(sizes) = &mut sizes {
+        sizes.keep_existing(&built.plane);
+    }
+    lock(&shared.kept).sizes = Some(sizes.unwrap_or_else(Sizes::none));
+    let mut queue = Queue::new(built.limits.clone());
+    let mut launched = false;
+    let mut telling = Telling::default();
+    // Linux's fallback (D5.4): every folder marked once per timer period.
+    let mut timer = built
+        .timer_fallback
+        .then(|| Timestamp::read(time).after(built.limits.timer));
+    while !stopped() {
+        let now = Timestamp::read(time);
+        telling.when_due(now, &built, shared);
+        if let Some(at) = timer
+            && at <= now
+        {
+            for folder in lock(&shared.kept).readings.keys() {
+                queue.dirtied(folder.clone(), now);
+            }
+            timer = Some(now.after(built.limits.timer));
+        }
+        for told in std::mem::take(&mut *lock(&shared.told)) {
+            match told {
+                Told::Swept(readings, whole) => {
+                    let mut kept = lock(&shared.kept);
+                    let gone: Vec<Folder> = kept
+                        .readings
+                        .keys()
+                        .filter(|folder| {
+                            whole.contains(&folder.ws) && !readings.contains_key(*folder)
+                        })
+                        .cloned()
+                        .collect();
+                    for folder in &gone {
+                        forget(&mut kept, &mut queue, folder);
+                        telling.owed = true;
+                    }
+                    if launched {
+                        // A folder read for the first time since (a cut, say) is measured at
+                        // the pace; the others keep their figures until something marks them.
+                        for folder in readings.keys() {
+                            if !kept.readings.contains_key(folder) {
+                                queue.dirtied(folder.clone(), now);
+                            }
+                        }
+                    } else {
+                        // The launch pass, after the open sweep: every folder it read.
+                        queue.launched(readings.keys().cloned(), now);
+                        launched = true;
+                    }
+                    kept.readings.extend(readings);
+                }
+                Told::Dirtied(folder) => queue.dirtied(folder, now),
+                Told::ViewOpen(open) => queue.set_view_open(open),
+                Told::Pressure(on) => queue.set_pressure(on),
+            }
+        }
+        let told = || !lock(&shared.told).is_empty();
+        if built.shown.every_hidden() {
+            // Paused (R-254): marks are kept, nothing is measured, until a window is shown.
+            time.wait_until_or(u64::MAX, &|| {
+                stopped() || told() || !built.shown.every_hidden()
+            });
+            continue;
+        }
+        let due = queue.due(now);
+        if !due.is_empty() {
+            let measured = measure_each(&built, shared, limiter, counts, &due);
+            let at = Timestamp::read(time);
+            let wall = time.wall();
+            let mut kept = lock(&shared.kept);
+            for (folder, outcome) in measured {
+                queue.measured(&folder, at);
+                let measured = match outcome {
+                    Outcome::Measured(measured) => measured,
+                    Outcome::Unread => continue,
+                    Outcome::Gone => {
+                        forget(&mut kept, &mut queue, &folder);
+                        telling.owed = true;
+                        continue;
+                    }
+                };
+                if let Some(sizes) = &mut kept.sizes {
+                    sizes.set(folder.clone(), measured.sizes(wall));
+                }
+                kept.fresh.insert(folder);
+                kept.generation += 1;
+                telling.owed = true;
+            }
+            drop(kept);
+            telling.when_due(at, &built, shared);
+            continue;
+        }
+        let woken = || stopped() || told() || built.shown.every_hidden();
+        let next = [queue.next_due(now), telling.due(&built.limits), timer]
+            .into_iter()
+            .flatten()
+            .min();
+        let came = match next {
+            Some(due) => due.wait_on_or(time, &woken),
+            None => time.wait_until_or(u64::MAX, &woken),
+        };
+        if came && !stopped() {
+            counts.enter(crate::forklock::counting::note_a_wakeup);
+        }
+    }
+    // What was measured since the last tell is kept.
+    if telling.owed {
+        save(&built, shared);
+    }
+}
+
+/// **When the owner was last told sizes moved**, and whether it is owed a tell (R-540): told at
+/// once, then at most once per [`Limits::coalesce_measuring`].
+#[derive(Debug, Default)]
+struct Telling {
+    last: Option<Timestamp>,
+    owed: bool,
+}
+
+impl Telling {
+    /// When the owed tell is due; `None` where none is owed.
+    fn due(&self, limits: &Limits) -> Option<Timestamp> {
+        if !self.owed {
+            return None;
+        }
+        Some(self.last.map_or(Timestamp::ZERO, |last| {
+            last.after(limits.coalesce_measuring)
+        }))
+    }
+
+    /// Tells the owner, and keeps the sizes file, where a tell is owed and due at `now`.
+    fn when_due(&mut self, now: Timestamp, built: &Built, shared: &Shared) {
+        if self.due(&built.limits).is_none_or(|due| due > now) {
+            return;
+        }
+        self.owed = false;
+        self.last = Some(now);
+        save(built, shared);
+        if let Some(changed) = &built.changed {
+            changed();
+        }
+    }
+}
+
+/// Writes the sizes file, where the worker keeps one.
+fn save(built: &Built, shared: &Shared) {
+    if built.data.is_none() {
+        return;
+    }
+    // Copied under the lock and written outside it: a reader of the sizes never waits on the disk.
+    let sizes = lock(&shared.kept).sizes.clone();
+    if let Some(sizes) = sizes
+        && let Err(why) = sizes.save()
+    {
+        tracing::warn!(%why, "the folder sizes were not kept: the next start measures again");
+    }
+}
+
+/// **Measures each of `due`**, at most the queue's width at once, each `du` holding one place of
+/// `limiter` and entering `counts`: how each went.
+fn measure_each(
+    built: &Built,
+    shared: &Shared,
+    limiter: &Limiter,
+    counts: &Carried,
+    due: &[Folder],
+) -> Vec<(Folder, Outcome)> {
+    let readings = lock(&shared.kept).readings.clone();
+    std::thread::scope(|scope| {
+        let each: Vec<_> = due
+            .iter()
+            .map(|folder| {
+                let ignored = readings.get(folder);
+                scope.spawn(move || {
+                    let outcome = match ignored
+                        .and_then(|ignored| super::outputs(&built.plane, folder, ignored))
+                    {
+                        None => Outcome::Unread,
+                        // A folder gone since it was read is not measured: it is forgotten.
+                        Some((path, _)) if path.symlink_metadata().is_err() => Outcome::Gone,
+                        Some((path, outputs)) => Outcome::Measured(counts.enter(|| {
+                            let _place = limiter.take();
+                            super::folder(&*built.measure, &path, &outputs)
+                        })),
+                    };
+                    (folder.clone(), outcome)
+                })
+            })
+            .collect();
+        each.into_iter()
+            .map(|one| {
+                one.join()
+                    .unwrap_or_else(|why| std::panic::resume_unwind(why))
+            })
+            .collect()
+    })
+}
+
+/// **How one folder's measure went.**
+enum Outcome {
+    Measured(super::Measured),
+    /// The sweep has not read it yet (no `--ignored` reading): it stays not measured until it
+    /// has.
+    Unread,
+    /// It is no longer there.
+    Gone,
+}
+
+/// Forgets `folder` everywhere the worker keeps it: it is gone.
+fn forget(kept: &mut Kept, queue: &mut Queue, folder: &Folder) {
+    queue.forget(folder);
+    kept.readings.remove(folder);
+    kept.fresh.remove(folder);
+    if let Some(sizes) = &mut kept.sizes {
+        sizes.forget(folder);
+    }
+}
