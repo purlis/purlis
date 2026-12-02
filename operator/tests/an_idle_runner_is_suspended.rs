@@ -143,6 +143,28 @@ fn only_a_word_from_its_desktop_ends_a_claims_idle() {
     assert!(!says_idle(&status_woken()));
 }
 
+/// **A pass writes a Claim's status only over the Claim as it read it** (#8554): its patch names
+/// the `resourceVersion` it read, so the cluster refuses it with a conflict where `Idle` was said
+/// since, and the pass is tried again from the Claim as it is. A merge patch replaces the whole
+/// list of conditions, so without it a pass that read the Claim a moment before took `Idle` away,
+/// and the runner was never suspended.
+#[test]
+fn a_claims_status_is_written_only_over_the_claim_as_it_was_read() {
+    use purlis_cluster_operator::{LinkKeyIs, claim_status_patch};
+    let mut read = claim();
+    read.metadata.resource_version = Some("41".into());
+    let next = purlis_cluster_operator::status_of_a_missing_pool(&read);
+    let patch = claim_status_patch(&read, next.clone(), LinkKeyIs::Said).expect("a change");
+    assert_eq!(patch["metadata"]["resourceVersion"], "41");
+    assert!(patch["status"]["conditions"].is_array());
+    read.status = Some(next.clone());
+    assert_eq!(
+        claim_status_patch(&read, next, LinkKeyIs::Said),
+        None,
+        "nothing written where nothing changes"
+    );
+}
+
 #[test]
 fn a_change_of_idle_time_leaves_a_runner_its_templates() {
     use k8s_openapi::api::core::v1::{Container, EnvVar, PodSpec, PodTemplateSpec};
