@@ -53,7 +53,7 @@ pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Ca
                 ),
                 LIST_TIMEOUT,
             )
-            .tag_only())
+            /* MUTANT (c): .tag_only() dropped */)
         }
         Kind::GitLab => {
             let mut api = format!(
@@ -63,7 +63,7 @@ pub fn call(kind: Kind, path: &str, since: Option<jiff::Timestamp>) -> Result<Ca
             if let Some(since) = since {
                 api.push_str(&format!("&updated_after={}", quote(&since.to_string())));
             }
-            Ok(Call::get(api, LIST_TIMEOUT).tag_only())
+            Ok(Call::get(api, LIST_TIMEOUT) /* MUTANT (c) */)
         }
     }
 }
