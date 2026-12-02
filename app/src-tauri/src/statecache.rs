@@ -370,11 +370,12 @@ impl StateCache {
 
     /// **One full round of `folders`** (M5, R-281): asks until each is answered, each ask after
     /// the first naming the round, as the window's refresh does. A folder still being read when
-    /// an ask brings nothing new (after [`NOTHING_WITHIN`]) is `None`.
-    pub fn round(&self, folders: &[Folder]) -> Vec<Said> {
+    /// an ask brings nothing new (after [`NOTHING_WITHIN`]), or once `go_on` answers false, is
+    /// `None`.
+    pub fn round(&self, folders: &[Folder], go_on: &dyn Fn() -> bool) -> Vec<Said> {
         let mut round = None;
         let mut said: Vec<Said> = vec![None; folders.len()];
-        loop {
+        while go_on() {
             let (r, now) = self.states(folders, round);
             round = Some(r);
             let answered = now.iter().filter(|one| one.is_some()).count();
@@ -384,6 +385,7 @@ impl StateCache {
                 return said;
             }
         }
+        said
     }
 
     /// How many folders have been read, kept or not.

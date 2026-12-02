@@ -191,9 +191,8 @@ pub(crate) fn asked(
     plane: &PlaneId,
 ) -> Result<impl FnOnce() -> Result<ReposModel, String> + Send + 'static, String> {
     let held = planes.held(plane)?;
-    viewers.holds(window, plane);
     // While a window holds the view, its sweeper asks the StateCache (M5, R-281, D28.21).
-    held.repos_view(viewers.any_holds(plane));
+    viewers.holds(window, plane, || held.repos_view(true));
     Ok(move || {
         let (generation, model) = held.repos_answered(|| assembled(held.sweeper_seen().as_ref()));
         Ok(ReposModel {
@@ -205,12 +204,12 @@ pub(crate) fn asked(
 
 /// **The window labelled `window` is gone** (R-305; M5, R-281): it holds no view, and each
 /// project no window holds the view of now asks the StateCache nothing.
-pub(crate) fn window_gone(planes: &Planes, viewers: &Viewers, window: &str) {
-    for plane in viewers.forget(window) {
-        if let Ok(held) = planes.held(&plane) {
-            held.repos_view(viewers.any_holds(&plane));
+pub(crate) fn window_gone(planes: Option<&Planes>, viewers: &Viewers, window: &str) {
+    viewers.forget(window, |plane| {
+        if let Some(held) = planes.and_then(|planes| planes.held(plane).ok()) {
+            held.repos_view(false);
         }
-    }
+    });
 }
 
 #[cfg(test)]

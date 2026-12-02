@@ -52,13 +52,13 @@ pub(crate) fn every_held_project(sends: crate::reposevents::Sends) -> Starts {
 pub(crate) struct Asks(pub(crate) crate::statecache::StateCache);
 
 impl Status for Asks {
-    fn round(&self, folders: &[std::path::PathBuf]) -> Vec<Option<u32>> {
+    fn round(&self, folders: &[std::path::PathBuf], go_on: &dyn Fn() -> bool) -> Vec<Option<u32>> {
         let folders: Vec<crate::statecache::Folder> = folders
             .iter()
             .map(|path| crate::statecache::Folder { path: path.clone() })
             .collect();
         self.0
-            .round(&folders)
+            .round(&folders, go_on)
             .into_iter()
             .map(|said| said.and_then(|(uncommitted, _)| uncommitted))
             .collect()
@@ -272,8 +272,8 @@ struct TellingStatus {
 }
 
 impl Status for TellingStatus {
-    fn round(&self, folders: &[std::path::PathBuf]) -> Vec<Option<u32>> {
-        self.inner.round(folders)
+    fn round(&self, folders: &[std::path::PathBuf], go_on: &dyn Fn() -> bool) -> Vec<Option<u32>> {
+        self.inner.round(folders, go_on)
     }
 
     fn watched(&self) -> bool {

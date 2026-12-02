@@ -64,7 +64,9 @@ pub trait Status: Send + Sync {
     /// **One full round of a repo's whole listing**, in order: each folder's uncommitted count,
     /// `None` where it could not be read. It is always every folder git lists of the repo, as
     /// `states_of` asks, since an ask forgets the repo's folders it does not name.
-    fn round(&self, folders: &[PathBuf]) -> Vec<Option<u32>>;
+    /// `go_on` answers false once the sweeper stops or the view closes: the round then ends
+    /// before its next ask, and what it has not read is `None`.
+    fn round(&self, folders: &[PathBuf], go_on: &dyn Fn() -> bool) -> Vec<Option<u32>>;
     /// Whether a watch vouches for what the cache keeps: where none does (Linux), every round
     /// reads every folder again, so the model asks at most one per
     /// [`Limits::working_tree_reread`] (R-090's floor).
@@ -660,6 +662,9 @@ pub fn passes_over(pending: &Pending, standing: &Standing) -> bool {
 struct Asking {
     /// Whether a window held the view open when last looked.
     open: bool,
+    /// Whether a run has ended: none asks before the open sweep has read, which the kept rows
+    /// wait on (R-078), nor of a kept listing git may no longer give.
+    swept: bool,
     /// An ask is owed: the view opened, or a run ended while it was open.
     owed: bool,
     /// When the last round began.
@@ -667,8 +672,8 @@ struct Asking {
 }
 
 impl Asking {
-    /// Reads how many windows hold the view now: one opening owes an ask, and a closed view owes
-    /// none.
+    /// Reads whether a window holds the view now: one opening owes an ask, and a closed view owes
+    /// none and forgets what was asked, so a view that opens again draws no old count.
     fn viewed(&mut self, shared: &Shared) {
         shared.viewed.store(false, Ordering::SeqCst);
         let open = shared.view_open.load(Ordering::SeqCst);
@@ -677,12 +682,16 @@ impl Asking {
         }
         if !open {
             self.owed = false;
+            if self.open {
+                lock(&shared.seen).changed.clear();
+            }
         }
         self.open = open;
     }
 
     /// A run has ended: while the view is open, it owes an ask.
     fn ran(&mut self) {
+        self.swept = true;
         if self.open {
             self.owed = true;
         }
@@ -690,7 +699,7 @@ impl Asking {
 
     /// When the owed ask may be made: `None` where none is owed.
     fn ask_by(&self, status: &dyn Status, limits: &Limits, now: Timestamp) -> Option<Timestamp> {
-        if !(self.open && self.owed) {
+        if !(self.open && self.owed && self.swept) {
             return None;
         }
         Some(match self.last {
@@ -707,28 +716,46 @@ impl Asking {
 
 /// **One round of the StateCache**: each repo's whole listing, a repo at a time, its answers
 /// kept in [`Seen::changed`]. Nothing of the sweeper's is locked while the cache reads.
+/// A round cut short by a stop or a closed view keeps nothing.
 fn ask(status: &dyn Status, shared: &Shared) {
     let repos = lock(&shared.seen).repos_to_ask();
+    let go_on =
+        || !shared.stopped.load(Ordering::SeqCst) && shared.view_open.load(Ordering::SeqCst);
     let mut changed = BTreeMap::new();
     for folders in repos {
+        if !go_on() {
+            return;
+        }
         let paths: Vec<PathBuf> = folders.iter().map(|(_, path)| path.clone()).collect();
-        let said = status.round(&paths);
+        let said = status.round(&paths, &go_on);
         for ((folder, _), count) in folders.into_iter().zip(said) {
             if let Some(count) = count {
                 changed.insert(folder, count);
             }
         }
     }
+    if !go_on() {
+        return;
+    }
     lock(&shared.seen).changed = changed;
     status.asked();
 }
 
 /// **Writes what the sweeper has seen to the kept readings** (R-078), bounded to the folders
-/// git lists. A failure is logged: the next open then reads every folder before it answers.
-fn keep(shared: &Shared, data: &Path, plane: &Path) {
+/// git lists, unless they are what was last written. A failure is logged: the next open then
+/// reads every folder before it answers. Where they are not kept yet (Windows before G1), it
+/// writes nothing and says nothing.
+fn keep(shared: &Shared, data: &Path, plane: &Path, last: &mut Option<super::kept::Readings>) {
     let readings = super::kept::Readings::of(&lock(&shared.seen));
-    if let Err(why) = readings.save(data, plane) {
-        tracing::warn!(%why, "the folder readings were not kept: the next open reads every folder first");
+    if last.as_ref() == Some(&readings) {
+        return;
+    }
+    match readings.save(data, plane) {
+        Ok(()) => *last = Some(readings),
+        Err(why) if why.kind() == std::io::ErrorKind::Unsupported => *last = Some(readings),
+        Err(why) => {
+            tracing::warn!(%why, "the folder readings were not kept: the next open reads every folder first");
+        }
     }
 }
 
@@ -751,6 +778,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         lock(&shared.seen).kept(readings);
     }
     let mut asking = Asking::default();
+    // What was last written to the kept readings: an unchanged run writes nothing.
+    let mut kept = None;
     let mut schedule = Schedule::new(
         built.limits.clone(),
         every.workspaces().into_iter().map(str::to_owned).collect(),
@@ -785,8 +814,9 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 .ask_by(&**status, &built.limits, now)
                 .is_some_and(|due| due <= now)
         {
+            let began = Timestamp::read(time);
             counts.enter(|| ask(&**status, shared));
-            asking.asked(Timestamp::read(time));
+            asking.asked(began);
             continue;
         }
         if let Some(pending) = schedule.due(now) {
@@ -815,7 +845,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 seen.runs += 1;
             }
             if let Some(data) = &built.data {
-                keep(shared, data, &built.plane);
+                keep(shared, data, &built.plane, &mut kept);
             }
             asking.ran();
             continue;

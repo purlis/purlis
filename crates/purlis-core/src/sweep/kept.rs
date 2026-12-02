@@ -35,6 +35,7 @@ pub const DIR: &str = "folder-readings";
 const V: u32 = 1;
 
 /// The most the file is read to, as the sizes file: one folder's entry is under 200 bytes.
+#[cfg(unix)]
 const AT_MOST: u64 = 4 * 1024 * 1024;
 
 /// **One folder's last answer**, as stored: finished, with how it stands, or kept, with why.
@@ -265,7 +266,6 @@ fn write(file: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Not kept on Windows before G1: every open reads every folder before it answers.
 #[cfg(not(unix))]
 fn read(_: &Path) -> Option<Stored> {
-    let _ = AT_MOST;
     None
 }
 

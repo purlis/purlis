@@ -406,7 +406,7 @@ fn rows_and_head_go_only_to_a_window_holding_the_view_open() {
             [MAIN, tab],
             "both hold the plane"
         );
-        app.state::<Viewers>().holds(MAIN, &ours);
+        app.state::<Viewers>().holds(MAIN, &ours, || {});
 
         let clock = model::a_clock();
         let source = Source::of(a_model(folders, None));
@@ -434,7 +434,7 @@ fn with_no_window_holding_the_plane_the_event_goes_nowhere() {
     // every window; this event goes to none, even a window that once asked for its model.
     let ours = plane("ours");
     let (app, counts) = windows_hearing(&[MAIN, "window-2"]);
-    app.state::<Viewers>().holds(MAIN, &ours);
+    app.state::<Viewers>().holds(MAIN, &ours, || {});
     assert!(app.state::<Showing>().window_set(&ours).is_empty());
 
     let clock = model::a_clock();

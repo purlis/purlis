@@ -1217,13 +1217,10 @@ pub mod mounted {
     }
 }
 
-/// **`k`, the open read's ceiling** (R-626, design §12): the processes the open read starts
-/// per folder, measured on the 168-folder fixture by the run of 2026-11-30 (V1.2, #8129), the
-/// two `worktree list` starts aside. Defined here once, for the test that measures it
-/// (`the_open_read_starts_at_most_k_processes_per_folder`) and the app's that reads it behind
-/// the kept readings (R-556, M5); phase 2's M5 and phase 3's B5 lower it, and never raise it.
 #[cfg(any(test, feature = "test-support"))]
-pub const OPEN_READ_K: usize = 34;
+mod open_read;
+#[cfg(any(test, feature = "test-support"))]
+pub use open_read::OPEN_READ_K;
 
 /// **What a run tells as it goes** ([`run_heard`]).
 #[derive(Debug, Clone, PartialEq, Eq)]

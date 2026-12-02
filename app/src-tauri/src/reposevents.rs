@@ -51,12 +51,15 @@ impl Viewers {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `window` holds `plane`'s view open: it asked for the whole model.
-    pub fn holds(&self, window: &str, plane: &PlaneId) {
-        self.held()
-            .entry(plane.clone())
+    /// `window` holds `plane`'s view open: it asked for the whole model. Then `opened`, run while no other window's hold or going can
+    /// come between: what follows who holds the view (M5's sweeper) is set in the same order
+    /// the record moves.
+    pub(crate) fn holds(&self, window: &str, plane: &PlaneId, opened: impl FnOnce()) {
+        let mut held = self.held();
+        held.entry(plane.clone())
             .or_default()
             .insert(window.to_owned());
+        opened();
     }
 
     /// Whether `window` holds `plane`'s view open.
@@ -66,25 +69,16 @@ impl Viewers {
             .is_some_and(|windows| windows.contains(window))
     }
 
-    /// `window` is gone: it holds no view. Answers each plane no window holds the view of now,
-    /// whose sweeper then asks the StateCache nothing (M5, R-281).
-    pub fn forget(&self, window: &str) -> Vec<PlaneId> {
-        let mut let_go = Vec::new();
-        self.held().retain(|plane, windows| {
-            let held = windows.remove(window);
-            if held && windows.is_empty() {
-                let_go.push(plane.clone());
+    /// `window` is gone: it holds no view. Then `let_go` for each plane no window holds the view of now,
+    /// run while no other window's hold can come between (M5, R-281).
+    pub(crate) fn forget(&self, window: &str, mut let_go: impl FnMut(&PlaneId)) {
+        let mut held = self.held();
+        held.retain(|plane, windows| {
+            if windows.remove(window) && windows.is_empty() {
+                let_go(plane);
             }
             !windows.is_empty()
         });
-        let_go
-    }
-
-    /// Whether any window holds `plane`'s view open.
-    pub fn any_holds(&self, plane: &PlaneId) -> bool {
-        self.held()
-            .get(plane)
-            .is_some_and(|windows| !windows.is_empty())
     }
 }
 

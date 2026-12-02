@@ -82,7 +82,7 @@ struct Spy {
 }
 
 impl Status for Spy {
-    fn round(&self, folders: &[PathBuf]) -> Vec<Option<u32>> {
+    fn round(&self, folders: &[PathBuf], go_on: &dyn Fn() -> bool) -> Vec<Option<u32>> {
         let thread = std::thread::current().name().unwrap_or("").to_owned();
         self.rounds.lock().unwrap().push((thread, folders.to_vec()));
         if let Some(root) = &self.whole {
@@ -95,7 +95,7 @@ impl Status for Spy {
                 .unwrap()
                 .push(whole.as_deref() == Some(folders));
         }
-        self.asks.round(folders)
+        self.asks.round(folders, go_on)
     }
 
     fn watched(&self) -> bool {
@@ -194,6 +194,17 @@ impl Running {
         self.clock.until_waiting(n + 1);
     }
 
+    /// Each row's `changed`, as the model would be assembled now, asking nothing.
+    fn changed(&self) -> Vec<Option<u32>> {
+        crate::reposmodel::assembled(self.held.sweeper_seen().as_ref())
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.repos)
+            .flat_map(|repo| &repo.folders)
+            .map(|row| row.changed)
+            .collect()
+    }
+
     /// The main window asks `repos_model`: it holds the view open from then on (R-305).
     fn open_view(&self) {
         self.then_idle(|| {
@@ -205,7 +216,7 @@ impl Running {
     fn close_view(&self) {
         self.then_idle(|| {
             crate::reposmodel::window_gone(
-                &self.app.state::<Planes>(),
+                Some(&self.app.state::<Planes>()),
                 &self.app.state::<crate::reposevents::Viewers>(),
                 crate::windows::MAIN,
             );
@@ -290,8 +301,19 @@ fn the_closed_view_starts_no_status(make: Make, config: &str) {
     assert!(statuses(&control) >= 1, "{config}: {control:?}");
     assert!(!reads.lock().unwrap().is_empty(), "{config}: read");
 
-    // The window gone, the view is closed again: zero again.
+    assert!(
+        run.changed().iter().any(Option::is_some),
+        "{config}: the open view's counts"
+    );
+
+    // The window gone, the view is closed again: zero again, and no count kept to be drawn
+    // when it opens again before its first round.
     run.close_view();
+    assert!(
+        run.changed().iter().all(Option::is_none),
+        "{config}: a closed view keeps no count: {:?}",
+        run.changed()
+    );
     let read = reads.lock().unwrap().clone();
     for _minute in 0..10 {
         run.an_event();
