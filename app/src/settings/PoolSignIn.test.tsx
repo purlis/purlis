@@ -71,6 +71,8 @@ let waiting: ((step: PoolSignInStep) => void) | undefined;
 let typing: Promise<void>[];
 /** What the start is refused with, where a test says: a `throw`n LimitRefused. */
 let startRefused: unknown;
+/** What the core says of updating the pool's runner (#8650). */
+let runnerUpdate: unknown;
 
 /** The core says `step`. */
 function says(step: PoolSignInStep) {
@@ -88,6 +90,7 @@ beforeEach(() => {
   waiting = undefined;
   typing = [];
   startRefused = undefined;
+  runnerUpdate = { state: "offered" };
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     asked.push({ cmd, args: a });
@@ -114,6 +117,7 @@ beforeEach(() => {
       if (startRefused !== undefined) throw startRefused;
       return 7;
     }
+    if (cmd === "pool_setup_runner_update") return runnerUpdate;
     if (cmd === "pool_sign_in_type") return typing.shift() ?? null;
     if (cmd === "pool_sign_in_next") {
       const next = said.shift();
@@ -539,6 +543,50 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
       expect(calls("pool_limit_set")).toEqual([{ pool: "builds", key: "answerWait", value: 60 }]),
     );
     await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
+  });
+
+  const BEHIND =
+    "runner builds-462f87f1 runs purlis 0.5.2-dev.2685, and this desktop runs 0.5.2-dev.2719, so purlis signs nothing in or out there itself. Sign in with Open in terminal, or once the runner runs this desktop's version.";
+
+  it("offers Update runner where the runner runs another version, then signs in again (#8650)", async () => {
+    startRefused = { words: BEHIND, limit: null, runner_behind: { pool: "builds" } };
+    const opened = await strip();
+
+    expect(await within(opened).findByRole("alert")).toHaveTextContent(BEHIND);
+    const update = await within(opened).findByRole("button", { name: "Update runner" });
+    expect(calls("pool_setup_runner_update")).toEqual([{ pool: "builds" }]);
+
+    startRefused = undefined;
+    await userEvent.click(update);
+    await waitFor(() => expect(calls("pool_setup_move_runner")).toEqual([{ pool: "builds" }]));
+    await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
+    expect(within(opened).queryByRole("button", { name: "Update runner" })).toBeNull();
+  });
+
+  it("says why in a sentence where no runner image of this version is known (#8650)", async () => {
+    startRefused = { words: BEHIND, limit: null, runner_behind: { pool: "builds" } };
+    runnerUpdate = {
+      state: "not_offered",
+      why: "the pool stays on its runner, because this version's release has no runner image. Update purlis when a newer version is out.",
+    };
+    const opened = await strip();
+
+    expect(
+      await within(opened).findByText(
+        "The pool stays on its runner, because this version's release has no runner image. Update purlis when a newer version is out.",
+      ),
+    ).toBeVisible();
+    expect(within(opened).queryByRole("button", { name: "Update runner" })).toBeNull();
+    expect(within(opened).getByText("purlis profile sign-in work --pool builds")).toBeVisible();
+    expect(calls("pool_setup_move_runner")).toEqual([]);
+  });
+
+  it("asks nothing of the runner's version for a refusal of another cause (#8650)", async () => {
+    startRefused = { words: "its profile is signed out", limit: null };
+    const opened = await strip();
+    expect(await within(opened).findByRole("alert")).toHaveTextContent("its profile is signed out");
+    expect(calls("pool_setup_runner_update")).toEqual([]);
+    expect(within(opened).queryByRole("button", { name: "Update runner" })).toBeNull();
   });
 
   it("offers Try again, not the page, for a sign-in purlis stopped (#4367)", async () => {

@@ -2161,6 +2161,13 @@ export const commands = {
 	poolSetupCreate: __WINDOW_ONLY_RESULT,
 	poolSetupSignInsByHand: __WINDOW_ONLY_RESULT,
 	poolSetupMoveRunner: __WINDOW_ONLY_RESULT,
+	/**
+	 *  **Whether pool `pool`'s runner can be moved to this desktop's version from the window**
+	 *  (#8650): asked where a sign-in was refused because its runner runs another version, so the
+	 *  strip offers Update runner, or says why not. It reads the release as
+	 *  [`pool_setup_move_runner`] does, and changes nothing.
+	 */
+	poolSetupRunnerUpdate: (pool: string) => typedError<RunnerUpdate, string>(__TAURI_INVOKE("pool_setup_runner_update", { pool })),
 	poolSetupSizes: __WINDOW_ONLY_RESULT,
 	poolSetupSkip: __WINDOW_ONLY_RESULT,
 	poolSetupWake: __WINDOW_ONLY_RESULT,
@@ -9125,6 +9132,13 @@ export type LimitRefused = {
 	 *  it beside this refusal ([`purlis_core::profilesignin::attempt`]), never read from words.
 	 */
 	secret_ask?: StartSecretAsk | null,
+	/**
+	 *  **The pool a sign-in was to run on, where its runner runs an older purlis than this
+	 *  desktop** (#8650): nothing started, and the window asks whether it can update the runner
+	 *  (`pool_setup_runner_update`). Only where this machine found it so ([`runner_behind`]),
+	 *  never read from words. Absent for every other refusal.
+	 */
+	runner_behind?: RunnerBehind | null,
 };
 
 /**  A range of lines, as the window names one: both ends counted from 1 and included. */
@@ -14968,6 +14982,11 @@ export type RunnerAway = {
 	ended: RunEndedOnARunner[],
 };
 
+/**  **A sign-in's pool whose runner runs an older purlis than this desktop** (#8650). */
+export type RunnerBehind = {
+	pool: string,
+};
+
 /**  One branch of a pool's runner, as this machine last fetched it (#2046). */
 export type RunnerBranch = {
 	pool: string,
@@ -15104,6 +15123,19 @@ export type RunnerStanding = { state: "running" } |
  *  is not known.
  */
 { state: "unanswered" };
+
+/**
+ *  **Whether the window offers Update runner on a pool whose runner is not this desktop's
+ *  version** (#8650), and why not where it does not.
+ */
+export type RunnerUpdate = 
+/**
+ *  The pool is of purlis's own image, and this version's runner image is known: Update
+ *  runner moves the pool to it ([`pool_setup_move_runner`]).
+ */
+{ state: "offered" } | 
+/**  Neither, and why, in words a sentence is made of. */
+{ state: "not_offered"; why: string };
 
 /**
  *  **A held write whole, as its own tab draws it**: what it would do with every text whole, and

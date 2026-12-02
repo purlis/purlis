@@ -2,7 +2,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-// Which runner assets a dev publish removes from the `dev` release (#723).
+// Which runner assets, and which builds' own manifests, a dev publish removes from the `dev`
+// release (#723, #8650).
 //
 //   gh api --paginate repos/<repo>/releases/tags/dev --jq '[.assets[] | {id, name}]' \
 //     | node tools/dev-runner-assets.mjs <version being published> [<builds kept>]
@@ -17,7 +18,13 @@
 // published always among them, and removes the rest: an address once published names the same
 // bytes for as long as it answers. Not a tag per build: `release.yml` creates, moves and deletes
 // no tag. A runner asset of a version that is not a dev build's has no place on the `dev`
-// release and is removed. Anything else on it is not this file's.
+// release and is removed.
+//
+// **A build's own manifest goes with them** (#8650): `dev-<version>.json`, the manifest
+// `release-manifest` writes beside `dev.json` (`Channel::release_manifest`), from which a desktop
+// reads its own version's runner image after `dev.json` has moved on. Kept for the same builds,
+// so a desktop that finds one finds the other. `dev.json` and `dev-weekly.json` name no build and
+// are never removed. Anything else on the release is not this file's.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -26,15 +33,21 @@ export const KEPT = 5;
 
 const RUNNER = /^purlis-(.+)-(?:linux-x86_64|linux-aarch64|macos-arm64)(?:\.sig)?$/;
 const DEV = /^.+-dev\.(\d+)$/;
+/** A dev build's own manifest: only a dev version, so the channel's `dev-weekly.json` is none. */
+const OWN_MANIFEST = /^dev-(.+-dev\.\d+)\.json$/;
 
 /**
- * The ids of the runner assets in `assets` (each `{id, name}`) that a publish of `version`
- * removes, keeping those of the newest `kept` dev builds and always `version`'s own.
+ * The ids of the runner assets and builds' own manifests in `assets` (each `{id, name}`) that a
+ * publish of `version` removes, keeping those of the newest `kept` dev builds and always
+ * `version`'s own.
  */
 export function staleRunnerAssets(assets, version, kept = KEPT) {
   const run = (v) => Number(DEV.exec(v)?.[1] ?? NaN);
   const runners = assets
-    .map((asset) => ({ ...asset, version: RUNNER.exec(asset.name)?.[1] }))
+    .map((asset) => ({
+      ...asset,
+      version: (RUNNER.exec(asset.name) ?? OWN_MANIFEST.exec(asset.name))?.[1],
+    }))
     .filter((asset) => asset.version !== undefined);
   const newest = [...new Set(runners.map((asset) => asset.version).filter((v) => DEV.test(v)))]
     .filter((v) => v !== version)

@@ -199,6 +199,49 @@ describe("SignInsStep", () => {
     expect(calls.some((call) => call.cmd === "pool_profile_remove")).toBe(false);
   });
 
+  it("updates a runner of another version in the step, then signs in again (#8650)", async () => {
+    let added = false;
+    let moved = false;
+    const calls = core({
+      pool_profiles: () =>
+        added
+          ? {
+              ...PROFILES,
+              kept: [...PROFILES.kept, row("personal")],
+              addable: [PROFILES.addable[1]],
+            }
+          : PROFILES,
+      pool_profile_add: () => {
+        added = true;
+        return null;
+      },
+      pool_sign_in_start: (args) => {
+        if (moved) return 7;
+        throw {
+          words: "runner pool-1 runs purlis 0.5.2-dev.2685, and this desktop runs 0.5.2-dev.2719",
+          limit: null,
+          runner_behind: { pool: (args as { pool: string }).pool },
+        };
+      },
+      pool_sign_in_next: () => new Promise(() => undefined),
+      pool_setup_runner_update: () => ({ state: "offered" }),
+      pool_setup_move_runner: () => {
+        moved = true;
+        return null;
+      },
+    });
+    const { pool } = draw();
+    await userEvent.click(await screen.findByRole("button", { name: "Sign in 1 profile" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Update runner" }));
+
+    await waitFor(() =>
+      expect(calls.filter((call) => call.cmd === "pool_sign_in_start")).toHaveLength(2),
+    );
+    expect(calls.find((call) => call.cmd === "pool_setup_move_runner")?.args).toEqual({ pool });
+    expect(calls.find((call) => call.cmd === "pool_setup_runner_update")?.args).toEqual({ pool });
+    expect(screen.getByRole("heading", { name: "Sign in personal" })).toBeTruthy();
+  });
+
   it("offers no main action with nothing ticked, and says what to do", async () => {
     core({
       pool_setup_sizes: () => ({
