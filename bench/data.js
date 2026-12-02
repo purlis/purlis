@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796182473199,
+  "lastUpdate": 1796184621611,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65436,6 +65436,48 @@ window.BENCHMARK_DATA = {
             "value": 101.75778749999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.732, 101.172, 101.758, 101.781, 102.069 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "36f59507ae64f10f7eb8071a1bdbc4efd7ded799",
+          "message": "Start-time guard reads hosted macOS runners against an in-job reference (#8516) (#8613)\n\n* The fifty opens' guard is read against the machine's own reference (#8516)\n\nA GitHub-hosted macOS runner that is slower at everything failed the\nmedian and p90 limits twice on 2026-12-02 (runs 46553493467 and\n46782893409: every open slower, swap flat), and the next commit passed.\nBefore the first open the job now times a fixed Node workload on the\nsame machine; on a hosted runner the median and p90 limits stretch by\nthat reference over its basis, never tightening. A machine over twice\nits basis is inconclusive, a hang still fails, and self-hosted runners\nand Linux keep absolute limits. Every verdict names the runner, image\nand reference. ADR 0086 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T7TXNYQNKMKDFCEKSW6J0T\nPurlis-Persona: steward\n\n* Hosted macOS reads the fifty opens as evidence only until its basis is calibrated (#8615)\n\nReview of #8613:\n- B1: on GitHub-hosted macOS, whose 100 ms basis is provisional, the verdict against the scaled\n  limits is printed as the would-be verdict beside the absolute one, in a ::warning:: when\n  either would not have held, and never fails the job. A hang still fails. Linux and\n  self-hosted runners keep absolute limits and go red.\n- B2: only RUNNER_ENVIRONMENT=github-hosted is scaled; a local Mac (unset) is absolute. The\n  image label names RUNNER_ENVIRONMENT instead of guessing \"not a hosted runner's\".\n- S1: the reference is timed before the first open and after the last; the quicker is used,\n  both printed.\n- S2: the 2x cut-off stays a printed flag (tooSlowToJudge); machineScale is always a number.\n- Nits: machineReferenceMs takes its median by rank(); the machine-naming test checks a\n  failure, an inconclusive run and evidence; panes.e2e.ts's broken comment rewrapped.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T9D4S4J59ARK6GNG7C4HBN\nPurlis-Persona: steward\n\n* ADR 0086 amendment: the fifty opens on hosted macOS are evidence only until #8615\n\nThe first runs measure the noise before the row gates (ADR 0086 §1). The reference is read by the\nquicker of before and after. Only github-hosted runners are scaled. The 2x cut-off is moot while\nevidence only. §1's absolute-timing exception lists this guard. The Max is the benchmark Mac.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8T9D4S4J59ARK6GNG7C4HBN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T03:26:11Z",
+          "tree_id": "374a922e308aee8362d34f047dd4170c3b2e084e",
+          "url": "https://github.com/purlis/purlis/commit/36f59507ae64f10f7eb8071a1bdbc4efd7ded799"
+        },
+        "date": 1796184612889,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7576635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.727, 0.735, 0.758, 0.775, 0.797 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.53282,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.396, 16.410, 16.533, 16.551, 16.937 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3424425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.454, 101.010, 101.342, 101.985, 102.881 ms"
           }
         ]
       }
