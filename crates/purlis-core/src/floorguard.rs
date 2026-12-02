@@ -1372,6 +1372,8 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     } else {
         shellseg::segment_readings(&lines)
     };
+    // What the line hands the shells it runs, read once for the line (#8595, round 3).
+    let handed = split::Handed::of(&readings, cmd);
     for (at, reading) in readings.iter().enumerate() {
         // A definition's body is read as the commands it will run: its first program, if the
         // shell builds it, is as unreadable as one in the line itself (round 7).
@@ -1425,24 +1427,49 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         }
         // A string the shell runs before a command or a prompt it prints (`PS4='$(…)' bash -x`,
         // `PROMPT_COMMAND='…' bash -i`) is read as a line (#8595).
+        // The name is read with its quotes gone too (`env 'PS4=$(…)'`, `P''S4=…`), and a value
+        // the line sets any other way (`printf -v PS4`, `read PS4`, a nameref) is held (round 3).
         for k in 0..reading.own.len() {
             let spelled = reading
                 .own_source
                 .get(k)
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&reading.own[k]);
-            let Some((name, value)) = spelled.split_once('=') else {
-                continue;
-            };
-            if matches!(name, "PS0" | "PS1" | "PS2" | "PS4" | "PROMPT_COMMAND")
-                && let Some(said) = inner_floor(unquoted(value))
-            {
-                return Some(said);
+            for word in [spelled, &reading.own[k]] {
+                let Some((name, value)) = word.split_once('=') else {
+                    continue;
+                };
+                if split::PROMPTS.contains(&name)
+                    && let Some(said) = inner_floor(unquoted(unquoted(value)))
+                {
+                    return Some(said);
+                }
             }
+            // An array (`PROMPT_COMMAND=('…' '…')`), whose elements the segments read as a
+            // group of their own, is held: a prompt is rarely set that way.
+            if let Some(name) = reading.own[k].strip_suffix('=')
+                && split::PROMPTS.contains(&name)
+                && cmd.contains(&format!("{name}=("))
+            {
+                return Some(format!(
+                    "{fix}{} This line sets `{name}` to an array, whose elements the shell runs \
+                     or expands before a command or a prompt. {WRITE_IT_OUT}",
+                    merge::UNREADABLE
+                ));
+            }
+        }
+        if at == 0
+            && let Some(name) = split::a_prompt_set_unreadably()
+        {
+            return Some(format!(
+                "{fix}{} This line sets `{name}`, which the shell runs or expands before a \
+                 command or a prompt, in a way purlis can't read. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
         }
         // A script a shell reads from stdin, a process substitution or a file the line writes
         // (the ruling on #8595).
-        match split::script_handed_to_a_shell(&readings, at) {
+        match handed.script(at) {
             split::Script::Read => {}
             split::Script::Text(text) => {
                 if let Some(said) = inner_floor(&text) {
@@ -1931,6 +1958,17 @@ fn segment_reason(
                  command would be refused. {WRITE_IT_OUT}",
                 merge::UNREADABLE
             ));
+        }
+    }
+    // `xcrun` and `npx` run the command after their options, which is read as that command: a
+    // push behind one is a push (round 3).
+    if split::RUNNERS.contains(&base_lower(&prog).as_str()) {
+        let past = split::past_runners(&argv);
+        if !past.is_empty() && past.len() < argv.len() {
+            let toks: Vec<String> = env.iter().cloned().chain(past.iter().cloned()).collect();
+            if let Some(said) = segment_reason(&toks, cmd, unattended, depth, a_shell_reads_stdin) {
+                return Some(said);
+            }
         }
     }
     // `GIT tag v1` is a tag — see A2's fold.

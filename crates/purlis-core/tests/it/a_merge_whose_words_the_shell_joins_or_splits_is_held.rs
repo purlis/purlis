@@ -331,7 +331,7 @@ fn a_script_a_shell_reads_from_where_purlis_cant_read_it_is_held() {
         "x=$(cat f); git -C /tmp push $x",
         "x=$(cat f); gh pr $x",
         "x='ls'; echo \"$x\" > t.sh; bash t.sh",
-        "cat <<EOF > t.sh\nls\nEOF\nbash t.sh",
+        "cat <<EOF > t.sh\n$(cat f)\nEOF\nbash t.sh",
         "echo 'gh pr merge 5' | xargs -I{} sh -c '{}'",
         "PS4='$(gh pr merge 5)' bash -xc :",
         "PROMPT_COMMAND='gh pr merge 5' bash -i",
@@ -376,4 +376,275 @@ fn a_literal_script_and_a_value_the_line_sets_to_a_literal_are_read_as_written()
     ] {
         assert_eq!(merge_reason(cmd), None, "{cmd}");
     }
+}
+
+/// Each case, let through.
+fn all_pass(cases: &[&str]) {
+    for cmd in cases {
+        assert_eq!(merge_reason(cmd), None, "{cmd}");
+    }
+}
+
+#[test]
+fn a_name_handed_as_a_programs_argument_sets_nothing_on_the_line() {
+    purlis_core::unsteered!();
+    // `NAME=$NAME` as a word of a program that is no assignment: the name is the environment's.
+    all_pass(&[
+        "make CC=$CC",
+        "docker run -e TOKEN=$TOKEN img",
+        "docker build --build-arg VERSION=$VERSION .",
+        "env PATH=$PATH:/x cargo test",
+        "make test ARGS=$ARGS",
+        "./configure CC=$CC CFLAGS=$CFLAGS",
+        "docker run --rm -e A=${A:-1} img",
+    ]);
+    // A name spelled as another word of the line, where a program that sets no name has it.
+    all_pass(&[
+        "test=floorguard; cargo test $test",
+        "file=a.txt; python3 process.py --file $file",
+        "port=3000; npx serve --port $port",
+        "tag=v1; docker build --tag $tag .",
+        "v=1.2.3; git tag v$v && git push origin v$v",
+        "name=foo; ./run.sh --name $name",
+        "out=dist; node build.js --out $out",
+    ]);
+}
+
+#[test]
+fn a_literal_value_with_a_blank_is_filled_in_and_read_exactly() {
+    purlis_core::unsteered!();
+    all_pass(&[
+        "ARGS=\"--lib -p purlis-core\"; cargo test $ARGS",
+        "FLAGS=\"-D warnings\"; cargo clippy -- $FLAGS",
+        "FLAGS=\"-D warnings\"; cargo clippy --all-targets -- $FLAGS",
+        "OPTS=\"-v --color\"; pytest $OPTS tests/",
+        "x='-p purlis-core'; cargo run -- $x",
+        "msg=\"fix the thing\"; git commit -m $msg",
+    ]);
+    each_held(&[
+        "x='{m}'; cargo test; $x",
+        "x='{m}'; env $x",
+        "x='X{m}'; xcrun ${x#X}",
+    ]);
+}
+
+#[test]
+fn a_script_written_from_a_quoted_heredoc_or_run_by_xargs_as_a_literal_is_read() {
+    purlis_core::unsteered!();
+    all_pass(&[
+        "cat > t.sh <<'EOF'\necho hi\nEOF\nbash t.sh",
+        "cat <<'EOF' > t.sh\necho hi\nEOF\nbash t.sh",
+        // An unquoted body with nothing the shell expands is the same text.
+        "cat <<EOF > t.sh\nls\nEOF\nbash t.sh",
+        "tee t.sh <<'EOF'\necho hi\nEOF\nbash t.sh",
+        "cat > t.sh <<'EOF'\necho hi\nEOF\nchmod +x t.sh && ./t.sh",
+        "printf '%s\\n' 'echo hi' > t.sh; bash t.sh",
+        "git ls-files | xargs -n 50 sh -c 'wc -l \"$@\"' _",
+        "find . -name '*.md' | xargs -I{} sh -c 'wc -l \"$1\"' _ {}",
+    ]);
+    each_held(&[
+        "cat > t.sh <<'EOF'\n{m}\nEOF\nbash t.sh",
+        "cat <<'EOF' > t.sh\n{m}\nEOF\nbash t.sh",
+        "tee t.sh <<'EOF'\n{m}\nEOF\nbash t.sh",
+        "cat > t.sh <<'EOF'\n{m}\nEOF\nchmod +x t.sh && ./t.sh",
+        "echo 5 | xargs -n 1 sh -c '{m} \"$1\"' _",
+    ]);
+    all_held(&[
+        "cat > t.sh <<EOF\n$x\nEOF\nbash t.sh",
+        "git ls-files | xargs -n 50 sh -c '\"$@\"' _",
+        "echo 'gh pr merge 5' | xargs -I % sh -c '%'",
+        "echo gh pr merge 5 | xargs sh -c '$0 \"$@\"'",
+    ]);
+}
+
+#[test]
+fn a_name_set_through_a_word_the_line_does_not_spell_whole_is_unreadable() {
+    purlis_core::unsteered!();
+    each_held(&[
+        // A name spelled across a `$'…'` or `$"…"` boundary.
+        "declare a$'b'='{m}'; $ab",
+        "declare a$'b'='{m}'; bash -c \"$ab\"",
+        "declare a$'b'='{m}'; xcrun $ab",
+        "declare a$\"b\"='{m}'; $ab",
+        "declare $'a'$'b'='{m}'; $ab",
+        "declare -- a$'b'='{m}'; $ab",
+        "declare -x a$'b'='{m}'; $ab",
+        "export a$'b'='{m}'; $ab",
+        "readonly a$'b'='{m}'; $ab",
+        "local a$'b'='{m}'; $ab",
+        "typeset a$'b'='{m}'; $=ab",
+        "read a$'b' <<< '{m}'; $ab",
+        "mapfile -t a$'b' <<< '{m}'; ${ab[0]}",
+        // A name taken from a value, or from a word only a substitution prints.
+        "read n < f; printf -v \"$n\" '%s' '{m}'; xcrun $test",
+        "read n < f; declare \"$n={m}\"; xcrun $test",
+        "printf -v \"$(echo test)\" '%s' '{m}'; cargo test; $test",
+        "printf -v \"$(echo te''st)\" '%s' '{m}'; cargo test; xcrun $test",
+        // A name a program hands to what it runs, and a name set after a keyword or a
+        // redirection.
+        "env x=\"$(cat f)\" bash -c '$x'",
+        "if true; then x=$(cat f); fi; xcrun $x",
+        "2>/dev/null x=$(cat f); xcrun $x",
+        "f() { eval \"$1='{m}'\"; }; f test; cargo test; $test",
+        "CC='{m}'; make CC=$CC; $CC",
+    ]);
+}
+
+/// A producer whose output purlis can't read, printing the merge.
+const UNREAD: &str = "echo '{m}' | tr a a |";
+
+/// Each case with `{p}` as [`UNREAD`] and `{m}` as each of [`MERGES`], held.
+fn each_held_fed(cases: &[&str]) {
+    let cases: Vec<String> = cases.iter().map(|c| c.replace("{p}", UNREAD)).collect();
+    let cases: Vec<&str> = cases.iter().map(String::as_str).collect();
+    each_held(&cases);
+}
+
+#[test]
+fn a_shell_behind_a_wrapper_a_compound_or_a_filled_program_word_is_still_a_shell() {
+    purlis_core::unsteered!();
+    each_held_fed(&[
+        "{p} env bash",
+        "{p} command bash",
+        "{p} exec bash",
+        "{p} builtin command bash",
+        "{p} nice bash",
+        "{p} nohup bash",
+        "{p} time bash",
+        "{p} timeout 9 bash",
+        "{p} env zsh",
+        "{p} $SHELL",
+        "{p} ${SHELL}",
+        "{p} $0",
+        "{p} $BASH",
+        "{p} ${PAGER:-bash}",
+        "{p} ${PAGER:-$SHELL}",
+        "{p} (bash)",
+        "{p} (zsh)",
+        "{p} { bash; }",
+        "{p} if true; then bash; fi",
+        "{p} tee >(bash) >/dev/null",
+        "tr a a <<< '{m}' > >(bash)",
+        "{p} bash -c bash",
+        "{p} sh -c 'sh'",
+        "{p} bash -c '. /dev/stdin'",
+        "env bash <(tr a a <<< '{m}')",
+        "command bash <(tr a a <<< '{m}')",
+        "exec bash <(tr a a <<< '{m}')",
+        "bash =(tr a a <<< '{m}')",
+        "source =(tr a a <<< '{m}')",
+        "exec 3< <(tr a a <<< '{m}'); bash /dev/fd/3",
+        "exec 3< <(tr a a <<< '{m}'); source /dev/fd/3",
+        "exec < <(tr a a <<< '{m}'); bash",
+        "BASH_ENV=<(tr a a <<< '{m}') bash -c :",
+        "{p} xargs -n4 env",
+        "{p} xargs -n4 command",
+        "{p} xargs -I{} eval {}",
+        "echo '{m}' | xargs -I{} bash -o errexit -c '{}'",
+        "echo '{m}' | xargs -I% $SHELL -c %",
+    ]);
+}
+
+#[test]
+fn a_shell_that_runs_a_file_the_line_may_have_written_is_held() {
+    purlis_core::unsteered!();
+    let written = "tr a a <<< '{m}' > s.sh;";
+    let cases: Vec<String> = [
+        "{w} bash $PWD/s.sh",
+        "{w} bash \"$PWD/s.sh\"",
+        "{w} bash ../w/s.sh",
+        "{w} bash s.s?",
+        "{w} bash s.s[h]",
+        "{w} bash s.{sh,sh}",
+        "{w} chmod +x s.sh; ./s.sh",
+        "{w} env bash s.sh",
+        "{w} command bash s.sh",
+        "{w} exec bash s.sh",
+        "{w} bash -o errexit s.sh",
+        "{w} BASH_ENV=s.sh bash -c :",
+        "{w} ENV=s.sh sh -ic :",
+        "{w} bash --rcfile s.sh -ic :",
+        "{w} f=s.sh; bash $f",
+        "tr a a <<< '{m}' > $PWD/s.sh; bash s.sh",
+        "tr a a <<< '{m}' > .zshenv; ZDOTDIR=. zsh -c :",
+        "tr a a <<< '{m}' | sponge s.sh; bash s.sh",
+        "tr a a <<< '{m}' | sed -n 'w s.sh'; bash s.sh",
+        "tr a a <<< '{m}' > t.sh; cp t.sh d/; bash d/t.sh",
+        "mkdir -p d; tr a a <<< '{m}' > d/s.sh; cd d; bash s.sh",
+        "f=s.sh; tr a a <<< '{m}' > $f; bash s.sh",
+        "python3 -c \"open('s.sh','w').write('{m}')\"; bash s.sh",
+    ]
+    .iter()
+    .map(|c| c.replace("{w}", written))
+    .collect();
+    let cases: Vec<&str> = cases.iter().map(String::as_str).collect();
+    each_held(&cases);
+    all_held(&["base64 -D -o s.sh <<< Z2ggcHIgbWVyZ2UgNQo=; bash s.sh"]);
+    // Nothing on the line writes the file, or writes one by another name.
+    all_pass(&[
+        "bash ./scripts/build.sh",
+        "sh install.sh",
+        "echo hi > out.log; bash run.sh",
+        "cargo build 2>&1 | tee build.log; ./target/debug/tool --help",
+        "cargo build && ./target/debug/tool --help",
+        "git pull && ./scripts/build.sh",
+        "cp .env.example .env && ./run.sh",
+        // A program the environment names, which is no shell the floor knows of.
+        "git log | $PAGER",
+        "git diff | ${PAGER:-less}",
+        "cargo test 2>&1 | $FILTER",
+    ]);
+}
+
+#[test]
+fn a_push_behind_a_wrapper_or_with_an_unread_option_anywhere_in_a_word_is_held() {
+    purlis_core::unsteered!();
+    all_held(&[
+        "xcrun git push origin HEAD -o merge_request.merge_when_pipeline_succeeds",
+        "npx git push origin HEAD -o merge_request.merge_when_pipeline_succeeds",
+        "xcrun git push -o merge_request.merge_when_pipeline_succeeds",
+        "x='--push-option=merge_request.merge_when_pipeline_succeeds'; xcrun git push origin HEAD $x",
+        "x='--push-option=merge_request.merge_when_pipeline_succeeds'; xcrun git push origin HEAD \"$x\"",
+        "x='merge_request.merge_when_pipeline_succeeds'; xcrun git push origin HEAD -o $x",
+        "x='-o merge_request.merge_when_pipeline_succeeds'; xcrun git push origin HEAD $x",
+        "git push origin HEAD $(cat fo)",
+        "git push origin HEAD \"$(cat fo)\"",
+        "o=$(cat fo); git push origin HEAD \"$nosuch$o\"",
+        "o=$(cat fo); git push origin HEAD ''\"$o\"",
+        "o=$(cat fo); git push origin HEAD \"-$o\"",
+        "o=$(cat fo); git push origin HEAD -\"$o\"",
+        "o=$(cat fo); git push origin HEAD \"$(echo \"$o\")\"",
+        "o=$(cat fo); env git push origin HEAD \"$o\"",
+        "o=$(cat fo); command git push origin HEAD \"$o\"",
+        "o=$(cat fo); xcrun git push origin HEAD \"$o\"",
+    ]);
+    all_pass(&[
+        "git push origin HEAD:$BRANCH",
+        "b=$(git branch --show-current); git push origin \"HEAD:$b\"",
+        "o=$(cat fo); git push origin \"HEAD:$o\"",
+        "xcrun git push origin HEAD",
+        "git push origin HEAD \"$OPT\"",
+    ]);
+}
+
+#[test]
+fn a_prompt_the_line_sets_any_way_is_read_or_held() {
+    purlis_core::unsteered!();
+    each_held(&[
+        "printf -v PS4 '%s' '$({m})'; set -x; :",
+        "read -r PS4 <<< '$({m})'; set -x; :",
+        "declare -n r=PS4; r='$({m})'; set -x; :",
+        "declare P$'S4'='$({m})'; set -x; :",
+        "env P''S4='$({m})' bash -xc :",
+        "env \"PS4=\\$({m})\" bash -xc :",
+        "env 'PS4=$({m})' bash -xc :",
+        "PROMPT_COMMAND=('{m}') bash -ic :",
+        "PROMPT_COMMAND=(ls '{m}'); bash -ic :",
+        "PROMPT4='$({m})' zsh -xc :",
+    ]);
+    all_held(&["read -r PS4 < f; set -x; :"]);
+    all_pass(&[
+        "PS4='+ ' bash -xc 'cargo test'",
+        "unset PROMPT_COMMAND; cargo test",
+    ]);
 }

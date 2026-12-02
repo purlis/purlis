@@ -184,6 +184,16 @@ const ROUND_THREE_HOLDS: [&str; 4] = [
     "may hand it words (a pipe, a file, a here-string, the names it finds)",
 ];
 
+/// The sentences of the holds #7750, #7751 and #8595 add (#8643): a word filled in from a value
+/// the line sets in a way purlis can't read, and a shell that runs a script purlis can't read
+/// (`cat <<'EOF' | while read l; do eval "$l"; done`, `… | bash`). Where the Python let the line
+/// through they are holds it never made; where it refused the line too, the line is still
+/// refused, and the hold read first names its own reason.
+const SPLIT_WORD_HOLDS: [&str; 2] = [
+    "A word here is filled in from",
+    "A shell here runs a script from",
+];
+
 #[test]
 fn the_recorded_python_answer_is_the_answer_these_guards_give() {
     purlis_core::unsteered!();
@@ -222,6 +232,15 @@ fn the_recorded_python_answer_is_the_answer_these_guards_give() {
                 && got
                     .as_str()
                     .is_some_and(|said| ROUND_THREE_HOLDS.iter().any(|hold| said.contains(hold)))
+            {
+                return;
+            }
+            // #7750, #7751 and #8595 hold those, and a line the Python refused stays refused.
+            if what == "rfr"
+                && (want.is_null() || want.is_string())
+                && got
+                    .as_str()
+                    .is_some_and(|said| SPLIT_WORD_HOLDS.iter().any(|hold| said.contains(hold)))
             {
                 return;
             }

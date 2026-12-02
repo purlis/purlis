@@ -10,3 +10,10 @@
 - A shell whose script comes from stdin, a process substitution or a file the same line writes
   is now treated as a possible merge unless the guard can read that script: `echo 'ls' | bash`
   and a quoted heredoc are read, while `curl … | bash` or `base64 -d | bash` is held (#8595).
+- The merge guard no longer refuses ordinary commands that hand a name to a program
+  (`make CC=$CC`, `docker run -e TOKEN=$TOKEN img`), use a value the line sets as an argument
+  (`test=floorguard; cargo test $test`, `FLAGS="-D warnings"; cargo clippy -- $FLAGS`), or run a
+  script written from a quoted heredoc. It now holds a shell behind a wrapper or a compound, a
+  script the line may have written under another path, a push option behind `xcrun` or `npx`,
+  and a prompt string (`PS4`, `PROMPT_COMMAND`) set in a way it can't read, and reads a long
+  command in time proportional to its length (#8643).
