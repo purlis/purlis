@@ -9486,7 +9486,6 @@ impl Chats {
         let still = |home: &str, container: Option<&str>| {
             crate::hostlost::still_left_behind(self.pools_in.as_deref(), home, container)
         };
-        let left_behind = left_behind_in.is_some_and(|home| still(&home, container.as_deref()));
         if self.sessions.lost_with_its_runner(session) {
             Some(Unresumable::RunnerGone)
         } else if self.sessions.lost_with_its_pool_forgotten(session) {
@@ -9494,10 +9493,12 @@ impl Chats {
         } else if let Some(home) = self.sessions.lost_left_behind(session) {
             // Left behind in this window: judged by the container it was left in, as a mark is.
             let container = self.sessions.lost_left_behind_container(session);
-            // RED ON PURPOSE (#8581, instruction 398): the decision reverted to see the test fail.
-            let _ = (still(&home, container.as_deref()), Unresumable::RunnerGone);
-            Some(Unresumable::RunnerLeftBehind)
-        } else if marked && left_behind {
+            Some(if still(&home, container.as_deref()) {
+                Unresumable::RunnerLeftBehind
+            } else {
+                Unresumable::RunnerGone
+            })
+        } else if marked && left_behind_in.is_some_and(|home| still(&home, container.as_deref())) {
             Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
             marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
