@@ -52,11 +52,17 @@ export function answered(following: Following, answer: ReposModel): Step {
 
 /**
  * **The ask failed** (the project still opening, say): nothing held is kept, since none of it
- * can be placed without a model, and the next event asks again, as a gap would. The view stays
- * as it was, busy before its first answer.
+ * can be placed without a model. The view asks again on its retry's time ({@link retried}), or
+ * sooner, at the next event, as a gap would. It stays as it was, busy before its first answer.
  */
 export function failed(following: Following): Following {
   return { ...following, out: false, held: [] };
+}
+
+/** **The retry's time came** after a failed ask: ask again, unless an event has already. */
+export function retried(following: Following): Step {
+  if (!following.asking || following.out) return { following, ask: false };
+  return { following: { ...following, out: true }, ask: true };
 }
 
 /** **An event was heard** for this view's plane. */

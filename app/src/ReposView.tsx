@@ -14,7 +14,15 @@ import {
 } from "./bindings";
 import { counted } from "./dispatches";
 import { listen, untilStopped } from "./here";
-import { ASKING, answered, failed, heard, type Following, type Step } from "./reposViewFollow";
+import {
+  ASKING,
+  answered,
+  failed,
+  heard,
+  retried,
+  type Following,
+  type Step,
+} from "./reposViewFollow";
 import { askSettingsLink } from "./settings/links";
 import { Button } from "./ui/button/Button";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -75,8 +83,7 @@ function ReposOf({ plane, workspace }: { plane: PlaneId; workspace: string }) {
       <EmptyState
         variant="panel"
         mark={GitBranch}
-        headline="No branch folders."
-        body="Chats cut one as they start."
+        headline="No branch folders. Chats cut one as they start."
         testid="repos-empty"
       />
     );
@@ -88,7 +95,10 @@ function ReposOf({ plane, workspace }: { plane: PlaneId; workspace: string }) {
     <div data-testid="repos-view">
       {reading !== undefined && (
         <p className="ui-text-secondary" data-testid="repos-reading">
-          Reading {reading.done} of {counted(reading.of, "branch", "branches")}…
+          {reading.of === 0
+            ? // Before the first listing nothing is counted (D28.12), so the line counts nothing.
+              "Reading branches…"
+            : `Reading ${reading.done} of ${counted(reading.of, "branch", "branches")}…`}
         </p>
       )}
       <List aria-label="Branch folders" size="sm" busy={busy}>
@@ -111,7 +121,10 @@ function ReposOf({ plane, workspace }: { plane: PlaneId; workspace: string }) {
  *  none for a folder not read yet. "Not finished" is true of every phase-1 Unfinished row until
  *  M1's `RowWords` names marks (D21.2). */
 const MARKS: Partial<
-  Record<FolderState["kind"], { Icon: ComponentType<{ "aria-hidden"?: "true" }>; said: string }>
+  Record<
+    FolderState["kind"],
+    { Icon: ComponentType<{ role: "img"; "aria-label": string }>; said: string }
+  >
 > = {
   finished: { Icon: CircleCheck, said: "Finished" },
   unfinished: { Icon: Pause, said: "Not finished" },
@@ -141,9 +154,8 @@ const ReposRow = memo(function ReposRow({ row }: { row: FolderRow }) {
     <ListRow id={row.id} textValue={name}>
       {mark !== undefined && (
         <RowLead said={mark.said}>
-          <span role="img" aria-label={mark.said}>
-            <mark.Icon aria-hidden="true" />
-          </span>
+          {/* The lead's own icon, which `list.css` sizes to the text. */}
+          <mark.Icon role="img" aria-label={mark.said} />
         </RowLead>
       )}
       <RowLabel>{name}</RowLabel>
@@ -155,28 +167,42 @@ const ReposRow = memo(function ReposRow({ row }: { row: FolderRow }) {
  * **The model of `plane`, followed** (for one `plane` only: `ReposView` keys it): asked once the view listens for its event, so no event
  * falls between the answer and the listener, then kept by each event in order
  * (`reposViewFollow.ts`). `undefined` until the first answer; an ask that fails leaves the view
- * as it was, and the next event asks again. As it goes, it tells the app the view is closed.
+ * as it was, and is asked again after a wait that doubles each time, or at the next event,
+ * whichever comes first. As it goes, it tells the app the view is closed, once its ask settled.
  */
 function useReposModel(plane: PlaneId): ReposModel | undefined {
   const [following, setFollowing] = useState<Following>(ASKING);
   const held = useRef<Following>(ASKING);
   useEffect(() => {
     let gone = false;
+    /** The last ask sent, settled or not: the close waits for it. */
+    let last: Promise<unknown> = Promise.resolve();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
     const step = ({ following: next, ask: again }: Step) => {
       held.current = next;
       setFollowing(next);
       if (again) ask();
     };
+    const fails = () => {
+      if (gone) return;
+      held.current = failed(held.current);
+      setFollowing(held.current);
+      const wait = Math.min(FIRST_RETRY_MS * 2 ** failures, LAST_RETRY_MS);
+      failures += 1;
+      retry = setTimeout(() => {
+        retry = undefined;
+        if (!gone) step(retried(held.current));
+      }, wait);
+    };
     const ask = () => {
-      const fails = () => {
+      clearTimeout(retry);
+      retry = undefined;
+      last = commands.reposModel(plane).then((answer) => {
         if (gone) return;
-        held.current = failed(held.current);
-        setFollowing(held.current);
-      };
-      commands.reposModel(plane).then((answer) => {
-        if (gone) return;
-        if (answer.status === "ok") step(answered(held.current, answer.data));
-        else fails();
+        if (answer.status !== "ok") return fails();
+        failures = 0;
+        step(answered(held.current, answer.data));
       }, fails);
     };
     const listening = listen<ReposModelChanged>(REPOS_MODEL_CHANGED, ({ payload }) => {
@@ -190,11 +216,21 @@ function useReposModel(plane: PlaneId): ReposModel | undefined {
     );
     return () => {
       gone = true;
+      clearTimeout(retry);
       stop();
-      // The app sends this window the view's event no longer (`Viewers`, R-305). A window
-      // gone first has let go already, so a close that cannot be sent is no loss.
-      commands.reposViewClosed(plane).catch(() => {});
+      // The app sends this window the view's event no longer (`Viewers`, R-305). Sent once the
+      // last ask has settled: `repos_model` answers off the window's thread and this on it, so
+      // sent at once it could land first and leave the window holding the plane. A window gone
+      // first has let go already, so a close that cannot be sent is no loss.
+      void last.finally(() => commands.reposViewClosed(plane).catch(() => {}));
     };
   }, [plane]);
   return following.model;
 }
+
+/** **How long the view waits to ask again after a failed ask** (the project still opening, when
+ *  no event will come), doubling each time up to {@link LAST_RETRY_MS}. */
+export const FIRST_RETRY_MS = 1_000;
+
+/** The longest wait between two asks that failed. */
+export const LAST_RETRY_MS = 30_000;
