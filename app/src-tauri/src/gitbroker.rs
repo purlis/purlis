@@ -76,7 +76,7 @@ fn signing_isolation(held: &Held) -> purlis_core::worktree::git::Isolated {
 }
 
 /// The app's own record of chat `chat`, or the answer where it has none open.
-fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
+pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
     let Some(open) = held
         .chats()
         .open_now()
@@ -110,7 +110,7 @@ fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         config: held.config().map(std::path::Path::to_path_buf),
         id: held.chats().id_of(chat),
         live: Some(live_chats(held)),
-        policy: held.chats().handed_from(chat).and_then(|from| from.policy),
+        policy: held.chats().chain_floor(chat),
     })
 }
 

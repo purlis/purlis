@@ -302,6 +302,7 @@ mod every_first_party_source_file_carries_its_licence_header;
 mod every_git_call_goes_through_the_runner;
 mod every_guard_reads_a_hostile_command_in_linear_time;
 mod every_inventory_row_maps_to_exactly_one_family;
+mod every_judgement_for_a_chat_takes_its_chain_floor;
 mod every_named_limit_on_a_runners_path_is_sorted;
 mod every_new_store_is_bounded;
 mod every_repo_path_comes_from_the_resolver;
