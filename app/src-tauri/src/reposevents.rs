@@ -41,8 +41,8 @@ pub(crate) type Sends = Arc<dyn Fn(&PlaneId, &ReposModelChanged) + Send + Sync>;
 pub(crate) type Reads = Box<dyn Fn() -> ReposModel + Send>;
 
 /// **Which windows hold the Repos view open**, by plane (R-305): a window that asked
-/// `repos_model`, until the window is destroyed. A window has no way yet to say it closed the
-/// view; V3, which draws it, adds one.
+/// `repos_model`, until it closes the view (`repos_view_closed`, V3) or the window is
+/// destroyed.
 #[derive(Default)]
 pub struct Viewers {
     held: Mutex<HashMap<PlaneId, BTreeSet<String>>>,
@@ -87,6 +87,18 @@ impl Viewers {
         }
         glances.insert(plane.clone(), glance.clone());
         true
+    }
+
+    /// `window` closed `plane`'s view (V3's `repos_view_closed`): it holds it no longer, until
+    /// it asks `repos_model` again. Its views of other planes stay.
+    pub fn closes(&self, window: &str, plane: &PlaneId) {
+        let mut held = self.held();
+        if let Some(windows) = held.get_mut(plane) {
+            windows.remove(window);
+            if windows.is_empty() {
+                held.remove(plane);
+            }
+        }
     }
 
     /// `window` is gone: it holds no view.
