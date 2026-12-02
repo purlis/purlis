@@ -7,23 +7,29 @@
  * window's stories cannot drift from what the core says.
  *
  * Each object is read against its counterpart: the same field names, both ways, and the same
- * JSON type where neither is `null` (a field may be `null` on one side and set on the other). A
- * list's items are each read against the fixture's item of the same `kind`, else its first. Two
- * objects of different `kind`s are different variants of a union, which `bindings.ts` types and
- * core's `reposModel.rows.json` holds whole, so they are not compared here.
+ * JSON type. Where the typed side has nothing to read a sent value against, the value is named
+ * as not covered: a list the fixture leaves empty, an object or list where the fixture has
+ * `null`, and a `kind` (a variant of a union) the fixture never shows. A `null` sent where the
+ * fixture has a value, and a scalar sent where it has `null`, are a nullable field's two sides.
+ * A list's items are each read against the fixture's item they are least unlike.
+ *
+ * What the app did not send is not read: a list it sent empty says nothing of its items' fields.
  */
 export function unlike(typed: unknown, sent: unknown, at = "$"): string[] {
-  if (typed === null || sent === null || typed === undefined || sent === undefined) return [];
+  if (sent === null || sent === undefined) return [];
+  if (typed === null || typed === undefined)
+    return typeof sent === "object" ? [`${at}: sent, not covered by the typed fixture`] : [];
   if (Array.isArray(typed) || Array.isArray(sent)) {
     if (!Array.isArray(typed) || !Array.isArray(sent)) return [`${at}: a list on one side only`];
-    if (typed.length === 0) return [];
-    return sent.flatMap((item, n) => unlike(counterpart(typed, item), item, `${at}[${n}]`));
+    if (sent.length === 0) return [];
+    if (typed.length === 0) return [`${at}: sent, not covered by the typed fixture`];
+    return sent.flatMap((item, n) => closest(typed, item, `${at}[${n}]`));
   }
   if (typeof typed !== typeof sent) return [`${at}: ${typeof typed} typed, ${typeof sent} sent`];
   if (typeof typed !== "object") return [];
   const [ours, theirs] = [typed as Record<string, unknown>, sent as Record<string, unknown>];
-  if (typeof ours.kind === "string" && typeof theirs.kind === "string" && ours.kind !== theirs.kind)
-    return [];
+  if (typeof theirs.kind === "string" && ours.kind !== theirs.kind)
+    return [`${at}: kind "${theirs.kind}" sent, not in the typed fixture`];
   const missing = Object.keys(theirs)
     .filter((key) => !(key in ours))
     .map((key) => `${at}.${key}: sent, not in the typed fixture`);
@@ -36,9 +42,9 @@ export function unlike(typed: unknown, sent: unknown, at = "$"): string[] {
   return [...missing, ...extra, ...within];
 }
 
-/** The fixture's item `item` is read against: the one of its `kind`, else the first. */
-function counterpart(typed: unknown[], item: unknown): unknown {
-  const kind = (value: unknown) =>
-    typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
-  return typed.find((one) => kind(one) !== undefined && kind(one) === kind(item)) ?? typed[0];
+/** How `item` is unlike the fixture's item it is least unlike. */
+function closest(typed: unknown[], item: unknown, at: string): string[] {
+  return typed
+    .map((one) => unlike(one, item, at))
+    .reduce((best, now) => (now.length < best.length ? now : best));
 }

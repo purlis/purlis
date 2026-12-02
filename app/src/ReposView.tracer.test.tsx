@@ -7,9 +7,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { REPOS_MODEL_CHANGED, type ReposModel, type ReposModelChanged } from "./bindings";
+import {
+  REPOS_MODEL_CHANGED,
+  type FolderState,
+  type ReposModel,
+  type ReposModelChanged,
+} from "./bindings";
 import { ReposView } from "./ReposView";
-import { anEvent, oneRepo } from "./ReposView.fixtures";
+import { aFolder, aModel, aRepo, aWorkspace, anEvent } from "./ReposView.fixtures";
+import { EVERY_STATE } from "./reposModelStates.testkit";
 import { unlike } from "./reposModelShape.testkit";
 
 /**
@@ -102,11 +108,27 @@ describe("the tracer runs end to end (K1, design §13)", () => {
   });
 });
 
-/** V3's typed fixture in the tracer's shape: one repo of each phase-1 state, being read. */
+/**
+ * **V3's typed fixture, holding every shape the app may send**: built with its own builders, a
+ * row of each folder state core serializes and of the tracer's, one measured, and a workspace
+ * being read beside one read, with an event that upserts every row and names one gone.
+ */
 function typed(): { model: ReposModel; event: ReposModelChanged } {
-  const model = oneRepo({ kind: "reading", done: 4, of: 7 });
-  const rows = model.workspaces[0].repos[0].folders;
-  return { model, event: anEvent(1, model, { upserted: rows }) };
+  const states: FolderState[] = [
+    ...EVERY_STATE,
+    { kind: "finished", of: { kind: "proposed", of: { kind: "not_chosen_yet" } } },
+  ];
+  const rows = states.map((state, n) =>
+    aFolder("api", `b${n}`, state, {
+      title: n === 0 ? "A title" : null,
+      bytes: n === 1 ? 1 : null,
+    }),
+  );
+  const model = aModel([
+    aWorkspace([aRepo("api", rows)], { kind: "reading", done: 4, of: 7 }),
+    aWorkspace([aRepo("web", [])], undefined, "beta"),
+  ]);
+  return { model, event: anEvent(1, model, { upserted: rows, gone: [rows[0].id] }) };
 }
 
 /** Where each of `sent`'s fields is unlike the typed fixture's. */

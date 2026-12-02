@@ -68,8 +68,8 @@ the view once those two are posted on the epic.
    - the three slow folders are not read yet.
 
    Its head reads `Reading 4 of 7`. `repos_model` answers the same rows at the same generation.
-4. It steps one timer tick. The sweeper runs nothing, nothing is told and nothing is sent, and the
-   model is unchanged.
+4. It steps one timer tick and waits until the sweeper waits for its next due. The sweeper runs
+   nothing, nothing is told and nothing is sent, and the model is unchanged.
 5. It checks that all seven folders are still on disk, at the same paths.
 
 Then it writes what the window was sent to `app/src/ReposView.tracer.json`: `repos_model`'s answer
@@ -91,20 +91,31 @@ A second case draws `repos_model`'s recorded answer directly and gets the same v
 | Test | Red before | Green after |
 |---|---|---|
 | app half | The ticket's mutation was applied to `reposmodel::changed::changes`, so the first event upserts nothing (`last.is_some() && …`). The run failed with `the open sweep's rows are in the first event: … rows_upserted: []`. | reverted: green, twice |
+| app half, the tick | A mutation made the timer alone start a run (`pending.timer_only()` became `false` in `sweeper.rs`). The run failed with `runs` at `Some(2)`, not `Some(1)`. | reverted: green |
 | window half | The JSON's first event had its `rows_upserted` emptied. Then `folderRows()` stayed `[]` and the test failed. | restored: green |
 
 ## The contract
 
-`the_window_fixture_matches_what_the_app_sends` reads V3's typed fixture field for field against
-the app's JSON. It uses `oneRepo()` while reading, and `anEvent()` with its rows upserted. The check
-is `unlike()` in `app/src/reposModelShape.testkit.ts`. It needs the same field names in both
-directions, and the same JSON type wherever neither side is `null`. List items are paired by
-`kind`. A variant of another `kind` is not compared, because `bindings.ts` types each variant and
-core's `reposModel.rows.json` holds them all.
+`the_window_fixture_matches_what_the_app_sends` reads the app's JSON field for field against V3's
+typed fixture. The typed side is built with V3's own builders (`aFolder`, `aRepo`, `aWorkspace`,
+`aModel`, `anEvent`). It has a row in every folder state core serializes (`EVERY_STATE`, the
+states core's `reposModel.rows.json` holds) and in the tracer's Finished · proposed, a workspace
+being read beside one read, and an event with every row upserted and one gone.
+
+The check is `unlike()` in `app/src/reposModelShape.testkit.ts`:
+
+- The same field names are required in both directions, with the same JSON type.
+- Each item of a list is read against the typed item it is least unlike.
+- A sent value the typed side cannot be read against is named as not covered: a list the typed
+  side leaves empty, an object where it has `null`, and a `kind` it never shows.
+- Only what the app sent is read. A list it sent empty (in the tracer, `rows_gone`, `acts`,
+  `disks` and `notices`) says nothing about its items' fields. `bindings.ts` types those, and
+  `reposModel.bindings.test.ts` holds the rows against core's snapshot.
 
 | Test | Red before | Green after |
 |---|---|---|
 | `the_window_fixture_matches_what_the_app_sends` | The ticket's mutation dropped `generation` from the typed fixture (`aModel` and `anEvent`). The test failed with `model.generation: sent, not in the typed fixture` and `events[0].generation: …`. | restored: green |
+| same, after review | `held`'s `of.by` was renamed `who` in the JSON. The test failed, naming the row's `state`. | restored: green |
 | `a_field_the_app_sends_and_the_fixture_lacks_is_named` | This is the check's own positive control, and it runs on every build. | green |
 
 The same check runs on the live answer when `REPOS_LIVE_JSON` names a saved file. In that case

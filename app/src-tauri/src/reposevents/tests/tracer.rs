@@ -182,20 +182,36 @@ fn rows(model: &ReposModel) -> Vec<(String, String, FolderState)> {
 }
 
 /// **What the window is sent, as the fixture keeps it**: `repos_model`'s answer and every
-/// `repos-model-changed`, the plane's root written as [`PLANE`].
+/// `repos-model-changed`, each path under the plane's root written from [`PLANE`] with `/`.
 fn the_fixture(root: &Path, answer: &ReposModel, events: &[ReposModelChanged]) -> String {
-    let mut json = serde_json::to_string_pretty(&serde_json::json!({
-        "model": answer,
-        "events": events,
-    }))
-    .expect("it serializes");
-    // The canonical root first: on macOS it is the other with `/private` before it.
+    let mut json = serde_json::json!({ "model": answer, "events": events });
+    // The canonical root first: on macOS it is the other with `/private` before it, and on
+    // Windows it is the other with `\\?\` before it.
     let canonical = std::fs::canonicalize(root).expect("the root is there");
-    for at in [canonical.as_path(), root] {
-        json = json.replace(&at.display().to_string(), PLANE);
-    }
+    let roots = [canonical.as_path(), root].map(|at| at.display().to_string());
+    planed(&mut json, &roots);
+    let mut json = serde_json::to_string_pretty(&json).expect("it serializes");
     json.push('\n');
     json
+}
+
+/// Each string in `value` that is a path under one of `roots`, from [`PLANE`] instead.
+fn planed(value: &mut serde_json::Value, roots: &[String]) {
+    match value {
+        serde_json::Value::String(text) => {
+            if let Some(rest) = roots
+                .iter()
+                .find_map(|root| text.strip_prefix(root.as_str()))
+            {
+                *text = format!("{PLANE}{}", rest.replace('\\', "/"));
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| planed(item, roots)),
+        serde_json::Value::Object(fields) => {
+            fields.values_mut().for_each(|field| planed(field, roots));
+        }
+        _ => {}
+    }
 }
 
 fn assert_fixture(now: &str) {
@@ -283,13 +299,21 @@ fn the_tracer_runs_end_to_end_from_a_held_project_to_the_repos_view() {
     assert_eq!(rows(&answer), upserted);
     assert_eq!(answer.generation, first.generation);
 
-    // One timer tick: the stamps have not moved, so nothing is run, told or sent.
+    // One timer tick: the timer alone starts no run, so nothing is run, told or sent.
     let planes = app.state::<Planes>();
     let held = planes.held(&plane).expect("held");
     let runs = held.sweeper_seen().map(|seen| seen.runs);
-    let begun = clock.waits_begun();
-    clock.advance(u64::try_from(Limits::default().timer.as_millis()).expect("ms"));
-    clock.until_waiting(begun + 1);
+    // The emitter is idle, so only the sweeper waits on the clock, for its timer's due.
+    let due = clock.waiting_for();
+    assert_eq!(due.len(), 1, "only the sweeper waits on the clock: {due:?}");
+    let timer = u64::try_from(Limits::default().timer.as_millis()).expect("ms");
+    let mut begun = clock.waits_begun();
+    clock.advance(timer);
+    // Until the sweeper waits for its next due: done with this one, whatever else began a wait.
+    while !clock.waiting_for().iter().any(|&at| at >= due[0] + timer) {
+        begun += 1;
+        clock.until_waiting(begun);
+    }
     held.with_repos_events(|events| settled(&clock, events))
         .expect("the model follows");
     assert_eq!(held.sweeper_seen().map(|seen| seen.runs), runs);
