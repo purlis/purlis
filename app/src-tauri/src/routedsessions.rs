@@ -190,11 +190,16 @@ pub(crate) struct LetGoWaits(Arc<Shared>);
 
 #[cfg(test)]
 impl LetGoWaits {
-    /// Waits for the last let-go pass begun to have run.
+    /// Waits for every let-go pass begun to have run, one begun meanwhile too.
     pub(crate) fn have_run(&self) {
-        let letting_go = lock(&self.0.letting_go).take();
-        if let Some(letting_go) = letting_go {
-            letting_go.join().expect("the let-go pass ends");
+        loop {
+            let letting_go = std::mem::take(&mut *lock(&self.0.letting_go));
+            if letting_go.is_empty() {
+                return;
+            }
+            for one in letting_go {
+                one.join().expect("the let-go pass ends");
+            }
         }
     }
 }
@@ -320,9 +325,10 @@ struct Shared {
     /// whose browsers it read then** (#8630), `None` for the pool's runner now: none is read
     /// again for the put back, though a fetch reached it since. Until the put back is over.
     read_at_the_ask: Mutex<BTreeMap<String, BTreeSet<Option<String>>>>,
-    /// The put back's let-go pass, on a thread of its own so opening a project never waits on a
-    /// fetch (#8533).
-    letting_go: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// **The let-go passes**, each on a thread of its own so opening a project never waits on a
+    /// fetch (#8533): every one not known to have finished, since the put back's and a browser's
+    /// end's may run at once (#8680).
+    letting_go: Mutex<Vec<std::thread::JoinHandle<()>>>,
     /// How many moves are under way to each pool's runner (#8533): a link a move calls over is
     /// never let go of.
     moving: Mutex<BTreeMap<String, usize>>,
@@ -2760,7 +2766,11 @@ fn let_go_of(shared: &Arc<Shared>, chats_kept: &ChatsKept, hosts: Vec<MovedOffHo
             })
     };
     match spawned {
-        Ok(letting_go) => *lock(&shared.letting_go) = Some(letting_go),
+        Ok(letting_go) => {
+            let mut passes = lock(&shared.letting_go);
+            passes.retain(|pass| !pass.is_finished());
+            passes.push(letting_go);
+        }
         Err(why) => tracing::warn!(
             "purlis: the runners nothing of the window's runs on now were not let go of: {why}"
         ),
