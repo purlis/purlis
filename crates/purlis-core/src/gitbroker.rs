@@ -514,7 +514,7 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 });
             // Recorded as the terminal's prune is: a state that cannot be written refuses it
             // (B-11). Its own lines are A2.2's and A2.4's.
-            let records = match crate::prune::records_for(root, false, *dry_run, now) {
+            let records = match crate::prune::records_for(root, true, *dry_run, now) {
                 Ok(records) => records,
                 Err(why) => return no(crate::prune::refused_for_records(&why)),
             };
