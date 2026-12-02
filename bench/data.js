@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796211558459,
+  "lastUpdate": 1796215249102,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -65898,6 +65898,48 @@ window.BENCHMARK_DATA = {
             "value": 101.51989850000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.727, 101.107, 101.520, 101.811, 101.829 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2eb82beccb1c57feceb71bcb9dc600b15bf11d19",
+          "message": "Runners: a left-behind mark after its home is removed: the open window, a missing file, a reused home name (#8581) (#8599)\n\n* Runners: a launch judges a chat's left-behind mark against the runners left behind (#8531)\n\nRed step: the core drops a mark whose home runners-left.json no longer\nholds; the app still says every home is held, so the two-launch test\nfails in CI before the wiring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7HZZ96Z62APD7H0SPFHNN\nPurlis-Persona: steward\n\n* Runners: a launch drops the home of a left-behind mark that runners-left.json no longer holds (#8531)\n\nGreen step: restored::begin asks runners::left::holds_home of each\nmarked chat's home, so a chat whose runner's home was removed comes\nback ended with its runner.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8S7HZZ96Z62APD7H0SPFHNN\nPurlis-Persona: steward\n\n* A missing runners-left.json never drops a chat's left-behind mark (#8581)\n\nholds_home read a missing file as an empty list, so a launch found\nSome(false) and dropped the home for good. --remove writes an empty\nlist and never deletes the file, so no file means a config folder\nwiped or swapped: now unknown (None), and the mark stands.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* A left-behind mark names its container, so a reused home name never holds it (#8581)\n\n--remove forgets a runner, so its pool's own name is free again, and a\nnew runner of that pool left behind in turn has a home volume of the\nsame name holding another conversation. The mark now records the id of\nthe container the runner was left behind in (chats[].left_behind_container),\nand a launch reads it as still left behind only where a runner left\nbehind has both that home and that container. A mark written before\nthe field is judged by its home alone, as before.\n\nChosen over avoiding the name at naming: what a chat's mark names lives\nin every project's reopen.json, which the core cannot all reach when it\nnames a runner; a container id is unique whatever the name.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* An open window stops naming a left-behind home once --remove removed it (#8581)\n\npurlis pool left-behind --remove is a CLI command and tells the app\nnothing. Chosen way: the app judges a chat's left-behind mark against\nrunners-left.json each time the window reads it (chat_lost_with_the_host,\nand unresumable for a restart's refusal), and the window asks that read\nagain as it comes back into focus, besides as the pane is shown. A\nremoved home then reads as ended with its runner, with no home named.\n\nNot a watcher on the machine store: none exists, and one for a rare CLI\nact is more machinery than a read of one small file when the person is\nback. The record keeps its mark until the next launch drops it, as\n#8531 does. windowAsks' baseline: a focus asks the shown pane's read once.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* Changelog fragment for #8581\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* Rewrap holds_home's doc comment to the line limit (#8581)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* A runner left behind while the window is open is judged by its container too (#8581)\n\nReview of the branch: the window's own left-behind path (a link ended\noff its runner, a lost chat told its runner was left behind) kept only\nthe home, so in-window judging fell back to the home name. Its host now\nkeeps the container beside the home (lost_left_behind_container), and\nChats::left_behind_container prefers it to the record's. Also: Left::container,\na plainer name for the pane's read, and runners-left.json's row says it\nis never deleted, which holds_home relies on.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* Drop the copy of holds_home the merge of main kept beside this branch's (#8581)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* Red on purpose: pin the in-window left-behind decision with a test, decision reverted (#8581)\n\nInstruction 398: nothing pinned b6749ee6's in-window judgement. This commit adds\nthe test and reverts the decision, to see it fail in CI; the next restores it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n* Restore the in-window left-behind decision, and judge a mark's home only where it is asked (#8581)\n\nThe test a4f0dd4d added failed in CI with the decision reverted\n(restoring.rs:842: left Some(RunnerLeftBehind), right Some(RunnerGone)); this\nputs it back. Review nit (instruction 398): unresumable reads runners-left.json\nfor a launch's mark only in the arm that needs it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SHY4CWC9C1630EZP66RKNR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T11:49:17Z",
+          "tree_id": "599191872b350635132de68464d187d35398303f",
+          "url": "https://github.com/purlis/purlis/commit/2eb82beccb1c57feceb71bcb9dc600b15bf11d19"
+        },
+        "date": 1796215240379,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3711765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.356, 0.369, 0.371, 0.378, 0.407 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.540343999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.391, 16.528, 16.540, 16.605, 16.646 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.7196755,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.341, 102.353, 102.720, 102.893, 103.149 ms"
           }
         ]
       }
