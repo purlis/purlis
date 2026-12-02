@@ -259,6 +259,12 @@ pub struct Refresher {
 }
 
 impl Refresher {
+    /// The host's scope this refresher was made with, for another act of the host's that its
+    /// owner performs ([`super::credential::renewal::Renewal::read_back_scopes`]).
+    pub(crate) fn host_scope(&self) -> HostScope {
+        self.scope.again()
+    }
+
     /// A refresher for the accounts under `config_root`, in the host's process: only the host
     /// can claim the scope this takes.
     pub fn new(host: &HostScope, config_root: &Path) -> Refresher {

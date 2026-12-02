@@ -2537,8 +2537,8 @@ export const commands = {
 	 */
 	forgeCiPermissionWait: (flow: number) => typedError<CiPermissionAnswer, string>(__TAURI_INVOKE("forge_ci_permission_wait", { flow })),
 	/**
-	 *  Stop waiting on a CI-permission `flow`: the polling ends within a moment, and nothing of it
-	 *  is kept.
+	 *  Stop waiting on a CI-permission `flow`: the polling ends within a moment, and no token is
+	 *  kept. The code stays live on GitHub until it lapses, so the next press shows it again.
 	 */
 	forgeCiPermissionCancel: (flow: number) => __TAURI_INVOKE<void>("forge_ci_permission_cancel", { flow }),
 	/**
