@@ -115,6 +115,16 @@ fn a_worktree_config_or_a_ref_storage_is_left_to_git() {
 }
 
 #[test]
+fn a_gitoxide_key_in_the_repositorys_config_is_left_to_git() {
+    // `gitoxide.core.refsNamespace` moves every ref gitoxide reads, `HEAD` included, under a
+    // namespace git ignores: the two would read different commits (review of #8649).
+    let dir = a_repository(OPEN);
+    assert!(open(dir.path()).is_some(), "the control is read in process");
+    git(dir.path(), &["config", "gitoxide.core.refsNamespace", "x"]);
+    assert!(open(dir.path()).is_none(), "read in process");
+}
+
+#[test]
 fn a_bad_boolean_in_the_repositorys_config_is_gits_to_refuse() {
     let dir = a_repository(OPEN);
     git(dir.path(), &["config", "core.bare", "maybe"]);

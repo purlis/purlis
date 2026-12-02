@@ -91,7 +91,7 @@ fn open_as(dir: &Path, sudo: bool) -> Option<Head> {
             .config_overrides(["core.useReplaceRefs=false"]),
     )
     .ok()?;
-    if !only_known_extensions(&repo) {
+    if !only_known_extensions(&repo) || sets_gitoxide_keys(&repo) {
         return None;
     }
     let top = std::fs::canonicalize(repo.workdir()?).ok()?;
@@ -119,6 +119,16 @@ fn open_as(dir: &Path, sudo: bool) -> Option<Head> {
         top,
         git_dirs: [git_dir, common_dir],
     })
+}
+
+/// Whether `repo`'s configuration has any `gitoxide` section: keys only gitoxide reads (such as
+/// `gitoxide.core.refsNamespace`, which moves every ref, `HEAD` included, under a namespace git
+/// ignores), so gitoxide and git could read different commits. Such a repository is git's to read.
+fn sets_gitoxide_keys(repo: &gix::Repository) -> bool {
+    repo.config_snapshot()
+        .plumbing()
+        .sections_by_name("gitoxide")
+        .is_some_and(|mut sections| sections.next().is_some())
 }
 
 /// Whether `repo`'s configuration sets no `extensions.*` key but [`KNOWN_EXTENSIONS`], each
