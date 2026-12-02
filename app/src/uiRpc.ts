@@ -202,7 +202,11 @@ export const commands = {
 	 */
 	windowHoldsPlanes: (held: WindowTabs) => __TAURI_INVOKE<void>("window_holds_planes", { held }),
 	projectReadOnly: __WINDOW_ONLY_RESULT,
-	/**  **The Repos view's model of the project, as known** (R-308, class `Model`). */
+	/**
+	 *  **The Repos view's model of the project, as known** (R-308, class `Model`). The asking
+	 *  window holds the view open from here on (R-305): it is sent the Repos view's event until it
+	 *  is gone.
+	 */
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
 	/**
 	 *  **`merge_watch_focus`** (R-228, a `Model` command of R-315's): the window says what it
@@ -2899,6 +2903,8 @@ export const PROJECT_READY = "project-ready" as const;
 
 export const REPORT_DRAFTS_CHANGED = "report-drafts-changed" as const;
 
+export const REPOS_MODEL_CHANGED = "repos-model-changed" as const;
+
 export const ROUTER_GRADE = "router-grade" as const;
 
 export const SESSION_BUS_ANSWERS = "session-bus://answers" as const;
@@ -2952,6 +2958,12 @@ export type Act =
 { kind: "offer"; of: string } | { kind: "try_again" } | { kind: "restore" } | { kind: "forget" } | { kind: "new_folder" } | { kind: "clone_again" } | { kind: "start_anyway"; of: {
 	task: number,
 } } | { kind: "put_back" } | { kind: "delete_set_aside" } | { kind: "reveal" };
+
+/**
+ *  **What an act came to** (design §7.2, review3 G1): none until phase 2's F2 makes the acts,
+ *  so no value of it exists yet and `acts` is always empty.
+ */
+export type ActResult = never;
 
 /**  What running an action answered (charter-app#341). */
 export type ActionAnswer = {
@@ -14149,6 +14161,27 @@ export type ReposModel = {
 	view_is_mounted: boolean,
 };
 
+/**
+ *  **One `repos-model-changed`** (design §7.2): what moved in `plane`'s model since its last
+ *  event, numbered `generation`.
+ */
+export type ReposModelChanged = {
+	plane: string,
+	/**  One counter per plane, stepping by one with each event (R-304). */
+	generation: number,
+	/**  Each row new or changed since the last event, in the model's order. */
+	rows_upserted: RowUpserted[],
+	rows_gone: RowGone[],
+	/**  Removed entries new or changed: phase 2's F3 fills it. */
+	removed_upserted: RemovedEntry[],
+	/**  The ids of Removed entries gone: phase 2's F3 fills it. */
+	removed_gone: string[],
+	/**  Everything that is not a row, sent whole ([`head`]). */
+	head: ReposModel,
+	/**  What an act the asking window made came to: phase 2's F2 fills it. */
+	acts: ActResult[],
+};
+
 /**  A row's pull request, from the RequestCache (design §4.3). */
 export type RequestRef = {
 	number: number,
@@ -14560,6 +14593,16 @@ export type RowDetails = {
 };
 
 /**
+ *  A row gone: its workspace and id, and the Removed entry it became, where it became one
+ *  (phase 2's F3; `None` in phase 1).
+ */
+export type RowGone = {
+	workspace: string,
+	id: string,
+	removed: string | null,
+};
+
+/**
  *  **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for
  *  a clone's own folder and none for the workspace, so there is no `Own` and no `Workspace`.
  */
@@ -14573,6 +14616,12 @@ export type RowKind =
 
 /**  **Who a row is**: its task, its chat or its pull request. */
 export type RowOwner = { kind: "task"; of: string } | { kind: "chat"; of: string } | { kind: "request"; of: number };
+
+/**  A row new or changed, and the workspace it is in. */
+export type RowUpserted = {
+	workspace: string,
+	row: FolderRow,
+};
 
 /**  **A row's words, in one place** (K7997 §5). */
 export type RowWords = {
