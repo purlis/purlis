@@ -556,7 +556,7 @@ pub struct LineUnread;
 /// closing character after it is a bad substitution the shell runs nothing past, and is read as
 /// written, as it always was.
 pub fn with_defaults_taken(cmd: &str) -> Result<Vec<String>, LineUnread> {
-    if !cmd.contains("${") {
+    if !cmd.contains("${") && !a_command_word_may_be_an_expansion(cmd) {
         return Ok(Vec::new());
     }
     let src: Vec<char> = cmd.chars().collect();
@@ -567,6 +567,7 @@ pub fn with_defaults_taken(cmd: &str) -> Result<Vec<String>, LineUnread> {
             out: String::with_capacity(cmd.len()),
             taken: false,
             unread: false,
+            lead: Lead::START,
         };
         rewrite(&src, 0, Context::LINE, &mut taking);
         if taking.unread {
@@ -588,6 +589,8 @@ struct Taking {
     taken: bool,
     /// Whether a part of the line could not be read.
     unread: bool,
+    /// Where a command word begins in `out` (#8706).
+    lead: Lead,
 }
 
 /// Where the text [`rewrite`] reads stands.
@@ -666,6 +669,21 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
                 k = end;
                 continue;
             }
+            // A `$name` where a command word begins gives nothing where every variable is unset,
+            // and the word after it is the program (#8706: `$a cat <vault>`).
+            ('$', Some(n)) if may_give_nothing(n) && !st.set && !at.body => {
+                let len = if n.is_ascii_alphabetic() || n == '_' {
+                    1 + name_len(&src[k + 1..])
+                } else {
+                    2
+                };
+                if !zsh_modifier_at(src, k + len) && st.lead.at_command_word(st.out.as_bytes()) {
+                    st.taken = true;
+                    k += len;
+                    continue;
+                }
+                None
+            }
             ('$', Some('{')) => {
                 let Some(end) = past(src, k, depth, quoted) else {
                     if src[k + 2..].contains(&'}') {
@@ -675,7 +693,17 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
                     }
                     return;
                 };
-                let word = match gives(&src[k + 2..end - 1]) {
+                let body = &src[k + 2..end - 1];
+                if !st.set
+                    && !at.body
+                    && gives_nothing_where_unset(body)
+                    && st.lead.at_command_word(st.out.as_bytes())
+                {
+                    st.taken = true;
+                    k = end;
+                    continue;
+                }
+                let word = match gives(body) {
                     Gives::Word(word) if !st.set => Some(word),
                     Gives::Alternate(word) if st.set => Some(word),
                     Gives::Alternate(_) => Some(Vec::new()),
@@ -729,6 +757,12 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
                     };
                     rewrite(&src[k..body_end], depth, body, st);
                     st.out.extend(&src[body_end..after]);
+                    // A heredoc's body is no command line: what follows its delimiter line
+                    // begins a command.
+                    st.lead = Lead {
+                        at: st.out.len(),
+                        ..Lead::START
+                    };
                     k = after;
                 }
                 continue;
@@ -752,6 +786,258 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
             _ => st.out.push(c),
         }
         k += 1;
+    }
+}
+
+/// Whether a `$` followed by `n` is a `$name`, a positional parameter or a special parameter that
+/// gives nothing where it is unset: never `$0`, `$#`, `$?`, `$$` or `$-`, which always give a
+/// word (#8706).
+fn may_give_nothing(n: char) -> bool {
+    n.is_ascii_alphabetic() || n == '_' || ('1'..='9').contains(&n) || matches!(n, '@' | '*' | '!')
+}
+
+/// **Whether a `${…}` with this body gives nothing where its variable is unset** (#8706): a
+/// plain `${x}`, `${x[0]}`, `${!x}`, `${1}` or `${@}`, and a trim, a substring or a case change
+/// of one. Not a length (`${#x}` is `0`), an error form (`${x:?}` runs nothing), a parameter
+/// that is never empty, or a form that writes a word, which [`gives`] reads.
+fn gives_nothing_where_unset(body: &[char]) -> bool {
+    if gives(body) != Gives::Own {
+        return false;
+    }
+    let k = usize::from(body.first() == Some(&'!') && body.len() > 1);
+    let Some(&first) = body.get(k) else {
+        return false;
+    };
+    if !may_give_nothing(first) {
+        return false;
+    }
+    let mut end = k + name_len(&body[k..]);
+    if body.get(end) == Some(&'[') {
+        match (end..body.len()).find(|&j| body[j] == ']') {
+            Some(close) => end = close + 1,
+            None => return false,
+        }
+    }
+    !matches!(body.get(end..), Some([':', '?', ..] | ['?', ..]))
+}
+
+/// Whether a `$name`, positional or special parameter that may give nothing
+/// ([`may_give_nothing`]) stands where a command word begins in `cmd` (#8706), read in one pass:
+/// only such a line, or one with a `${`, is read again by [`with_defaults_taken`].
+fn a_command_word_may_be_an_expansion(cmd: &str) -> bool {
+    let bytes = cmd.as_bytes();
+    let mut lead = Lead::START;
+    bytes.iter().enumerate().any(|(k, &b)| {
+        b == b'$'
+            && bytes
+                .get(k + 1)
+                .is_some_and(|&n| may_give_nothing(char::from(n)))
+            && lead.at_command_word(&bytes[..k])
+    })
+}
+
+/// **Where a command word begins in shell text read so far** (#8706), read one character at a
+/// time and never twice, so a line is read in time proportional to its length however many
+/// expansions it holds. It knows quotes, escapes, comments, the operators that end a command and
+/// the reserved words, assignments, redirections and wrappers that leave the next word the
+/// program; it is not a parser, and where it cannot tell it answers that no command begins,
+/// which leaves the line as it is read without this round.
+#[derive(Clone, Copy)]
+struct Lead {
+    /// How much of the text has been read.
+    at: usize,
+    /// Whether the next word to begin is a command word.
+    command: bool,
+    /// Whether a word is being read, and whether it is a command word.
+    word: Option<WordSoFar>,
+    /// The quote that is open, if one is.
+    quote: Option<u8>,
+    escaped: bool,
+    comment: bool,
+    /// Whether the word to come is a redirection's target.
+    target: bool,
+    /// Whether this command's program is a wrapper ([`WRAPPERS`]).
+    wrapped: bool,
+}
+
+/// The word [`Lead`] is reading.
+#[derive(Clone, Copy)]
+struct WordSoFar {
+    command: bool,
+    /// Whether anything but quotes has been read in it.
+    text: bool,
+    /// Its first bytes, enough for a reserved word or a wrapper's name, and how many there are.
+    head: [u8; 8],
+    len: usize,
+    /// Whether it may still be an assignment (`name=`, `name+=`, `name[…]=`): `Some(true)` once
+    /// its `=` is read.
+    assignment: Option<bool>,
+}
+
+/// The reserved words after which the next word is still the program.
+const RESERVED: [&[u8]; 10] = [
+    b"if", b"then", b"else", b"elif", b"do", b"while", b"until", b"!", b"{", b"time",
+];
+
+/// The wrappers that run a program their operands name: every word after one, its options and
+/// their values included, is read as one that may be the program, as taking an expansion off
+/// anywhere in a command is what the shell does where it is unset.
+const WRAPPERS: [&[u8]; 9] = [
+    b"env", b"exec", b"command", b"builtin", b"nohup", b"nice", b"sudo", b"doas", b"eval",
+];
+
+impl Lead {
+    const START: Self = Self {
+        at: 0,
+        command: true,
+        word: None,
+        quote: None,
+        escaped: false,
+        comment: false,
+        target: false,
+        wrapped: false,
+    };
+
+    /// Reads `text` from where it stopped, and answers whether a word that begins at its end,
+    /// or the word that has only quotes in it so far, is a command word.
+    fn at_command_word(&mut self, text: &[u8]) -> bool {
+        while self.at < text.len() {
+            self.read(text[self.at]);
+            self.at += 1;
+        }
+        // A `$` that is quoted, escaped or in a comment is no expansion.
+        if self.quote == Some(b'\'') || self.escaped || self.comment || self.target {
+            return false;
+        }
+        match self.word {
+            None => self.command,
+            Some(word) => word.command && !word.text,
+        }
+    }
+
+    fn read(&mut self, b: u8) {
+        if self.comment {
+            if b == b'\n' {
+                self.comment = false;
+                self.command = true;
+                self.target = false;
+                self.wrapped = false;
+            }
+            return;
+        }
+        if self.escaped {
+            self.escaped = false;
+            // A continuation joins two lines into one word.
+            if b != b'\n' {
+                self.text(b);
+            }
+            return;
+        }
+        if let Some(q) = self.quote {
+            if b == q {
+                self.quote = None;
+            } else if b == b'\\' && q == b'"' {
+                self.escaped = true;
+            } else {
+                self.text(b);
+            }
+            return;
+        }
+        match b {
+            b'\\' => {
+                self.begin();
+                self.escaped = true;
+            }
+            b'"' | b'\'' => {
+                self.begin();
+                self.quote = Some(b);
+            }
+            b' ' | b'\t' => self.end(),
+            b'\n' | b';' | b'&' | b'|' | b'(' | b'`' => {
+                self.end();
+                self.command = true;
+                self.target = false;
+                self.wrapped = false;
+            }
+            // A `)` ends a subshell or a substitution, and what may follow it is read as a
+            // command word: a `$name` taken there is one the shell gives nothing for too.
+            b')' => {
+                self.end();
+                self.command = true;
+                self.wrapped = false;
+            }
+            b'<' | b'>' => {
+                // A descriptor's digits in front of it are the redirection's (`2>/dev/null`).
+                if self.word.is_some_and(|w| {
+                    w.text
+                        && w.len <= w.head.len()
+                        && w.head[..w.len].iter().all(u8::is_ascii_digit)
+                }) {
+                    self.word = None;
+                }
+                self.end();
+                self.target = true;
+            }
+            b'#' if self.word.is_none() => self.comment = true,
+            _ => self.text(b),
+        }
+    }
+
+    fn begin(&mut self) {
+        if self.word.is_none() {
+            self.word = Some(WordSoFar {
+                command: self.command && !self.target,
+                text: false,
+                head: [0; 8],
+                len: 0,
+                assignment: None,
+            });
+        }
+    }
+
+    fn text(&mut self, b: u8) {
+        self.begin();
+        let Some(word) = self.word.as_mut() else {
+            return;
+        };
+        let first = !word.text;
+        word.text = true;
+        if word.len < word.head.len() {
+            word.head[word.len] = b;
+        }
+        word.len += 1;
+        word.assignment = match word.assignment {
+            None if first && (b.is_ascii_alphabetic() || b == b'_') => Some(false),
+            Some(false)
+                if b.is_ascii_alphanumeric()
+                    || b == b'_'
+                    || b == b'['
+                    || b == b']'
+                    || b == b'+' =>
+            {
+                Some(false)
+            }
+            Some(false) if b == b'=' => Some(true),
+            Some(true) => Some(true),
+            _ => None,
+        };
+    }
+
+    fn end(&mut self) {
+        let Some(word) = self.word.take() else {
+            return;
+        };
+        if self.target {
+            self.target = false;
+            return;
+        }
+        if !word.command {
+            return;
+        }
+        let head = &word.head[..word.len.min(word.head.len())];
+        let named = |words: &[&[u8]]| word.len <= word.head.len() && words.contains(&head);
+        self.wrapped |= named(&WRAPPERS);
+        self.command = self.wrapped || word.assignment == Some(true) || named(&RESERVED);
     }
 }
 
@@ -949,5 +1235,54 @@ mod tests {
             Err(Unread::Unknown)
         );
         assert!(spelt("\"${x:-'a'}\"").contains(&"'a'".to_owned()));
+    }
+
+    #[test]
+    fn a_command_word_that_may_expand_to_nothing_is_taken_off_where_every_variable_is_unset() {
+        for (cmd, unset) in [
+            ("$a cat f", " cat f"),
+            ("${a} cat f", " cat f"),
+            ("$a$b cat f", " cat f"),
+            ("\"$a\"cat f", "\"\"cat f"),
+            ("$a \"cat\" f", " \"cat\" f"),
+            ("$1 $@ ${!a} ${a[0]} ${a#x} cat f", "     cat f"),
+            ("x=1 $a cat f", "x=1  cat f"),
+            ("x=\"a b\" $a cat f", "x=\"a b\"  cat f"),
+            (">/dev/null $a cat f", ">/dev/null  cat f"),
+            ("2>/dev/null $a cat f", "2>/dev/null  cat f"),
+            ("echo; $a cat f", "echo;  cat f"),
+            ("if x; then $a cat f; fi", "if x; then  cat f; fi"),
+            ("echo $($a cat f)", "echo $( cat f)"),
+            ("env $a cat f", "env  cat f"),
+            ("env -u x $a cat f", "env -u x  cat f"),
+            ("sudo -u root $a cat f", "sudo -u root  cat f"),
+            ("${x:-$a} cat f", " cat f"),
+            ("$a \\\ncat f", " \\\ncat f"),
+            ("cat <<E\n$a\nE\n$a cat f", "cat <<E\n$a\nE\n cat f"),
+        ] {
+            assert!(
+                taken(cmd).contains(&unset.to_owned()),
+                "{cmd:?}: {:?}",
+                taken(cmd)
+            );
+        }
+    }
+
+    #[test]
+    fn an_expansion_where_no_command_word_begins_is_left_as_written() {
+        for cmd in [
+            "cat $a",
+            "echo x $a cat f",
+            "cd $DIR && cat f",
+            "echo '$a cat f'",
+            "echo \\$a cat f",
+            "echo # $a cat f",
+            "$0 -c ls",
+            "$# $? $$ $- cat f",
+            "${#a} ${a:?no} cat f",
+            "x=$a make",
+        ] {
+            assert_eq!(taken(cmd), Vec::<String>::new(), "{cmd:?}");
+        }
     }
 }

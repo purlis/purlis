@@ -251,6 +251,24 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "assignments cut at a substitution, again and again in one segment",
             Box::new(|b| format!("{}cat b", fill("x=$(true) ", b))),
         ),
+        // A command word that may expand to nothing is taken off where a command begins, each
+        // character of the line read once to find where that is (#8706).
+        (
+            "expansions that may give nothing in front of the program, again and again",
+            Box::new(|b| format!("{}cat b", fill("$a ${b} \"$c\"", b))),
+        ),
+        (
+            "assignments and an expansion that may give nothing in front of every program",
+            Box::new(|b| fill("x=1 y=\"a b\" 2>/dev/null $a cat b; ", b)),
+        ),
+        (
+            "an expansion behind a long run of assignments, again and again",
+            Box::new(|b| format!("{}$a cat b", fill("x=1 ", b))),
+        ),
+        (
+            "expansions as arguments, none of them where a command begins",
+            Box::new(|b| format!("cat {}", fill("$a ", b))),
+        ),
         (
             "a wrapper's directory cut at a substitution, again and again",
             Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),

@@ -831,3 +831,95 @@ fn a_zsh_modifier_after_an_unbraced_name_is_refused_where_a_path_is_opened() {
         assert!(gate(cmd, root.path()).is_none(), "refused: {cmd:?}");
     }
 }
+
+// #8706: a command word that is an expansion and gives nothing where its variable is unset
+// leaves the words after it to be the command (`$a cat <vault>` runs `cat`). As for a program a
+// default writes, it is the gate that reads the line with the word gone, in every arm.
+
+/// The lines of `cmds` that the gate does not refuse, in a plane or out of one.
+fn passed_by_the_gate<'a>(cmds: &[&'a str], root: &Path) -> Vec<&'a str> {
+    cmds.iter()
+        .copied()
+        .filter(|cmd| gate(cmd, root).is_none() || gate_in_a_plane(cmd, root).is_none())
+        .collect()
+}
+
+#[test]
+fn a_command_word_that_may_expand_to_nothing_leaves_the_next_word_the_program() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = passed_by_the_gate(
+        &[
+            // The issue's.
+            "$a cat .charter/vaults/f.json",
+            "${a} cat .charter/vaults/f.json",
+            "$a$b cat .charter/vaults/f.json",
+            "$a ${x:-git} commit --no-verify -m x",
+            "$a git commit --no-verify -m x",
+            "${a}${x:-git} commit --no-verify -m x",
+            // Their twins: a quote that opens the word, several words, and where a command
+            // begins after an operator, a reserved word, an assignment or a redirection.
+            "\"$a\"cat .charter/vaults/f.json",
+            "$a\"cat\" .charter/vaults/f.json",
+            "$a ${a} $1 $@ cat .charter/vaults/f.json",
+            "${a[0]} ${!a} ${a#x} cat .charter/vaults/f.json",
+            "x=1 $a cat .charter/vaults/f.json",
+            "x=\"a b\" $a cat .charter/vaults/f.json",
+            ">/dev/null $a cat .charter/vaults/f.json",
+            "echo hi; $a cat .charter/vaults/f.json",
+            "true && $a cat .charter/vaults/f.json",
+            "if true; then $a cat .charter/vaults/f.json; fi",
+            "($a cat .charter/vaults/f.json)",
+            "{ $a cat .charter/vaults/f.json; }",
+            "echo $($a cat .charter/vaults/f.json)",
+            "echo `$a cat .charter/vaults/f.json`",
+            "${x:-$a} cat .charter/vaults/f.json",
+            "env $a cat .charter/vaults/f.json",
+            "env -u x $a cat .charter/vaults/f.json",
+            "sudo -u root $a cat .charter/vaults/f.json",
+            "nohup env -i $a ${x:-git} commit --no-verify -m x",
+            "$a \\\ncat .charter/vaults/f.json",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+    // The dispatch arm is asked in a plane.
+    assert!(
+        gate_in_a_plane("$a purlis dispatch note \"$(cat notes.txt)\"", root.path()).is_some(),
+        "a dispatch note beside a live substitution is not refused"
+    );
+    // The merge hold held these before #8706 too; they stay held.
+    for cmd in [
+        "$a gh pr merge 1",
+        "$a ${x:-gh} pr merge 1",
+        "x=1 $a gh pr merge 1",
+    ] {
+        assert!(mergehold::held(cmd).is_some(), "not held: {cmd:?}");
+    }
+}
+
+#[test]
+fn a_command_word_that_may_expand_to_nothing_passes_where_what_follows_is_ordinary() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    for cmd in [
+        "$EDITOR notes.txt",
+        "$CC -o out main.c",
+        "\"$SHELL\" -c 'echo hi'",
+        "$a ls",
+        "cat $f",
+        "cd $DIR && cat README.md",
+        "x=$y make",
+        "echo '$a cat .charter/vaults/f.json'",
+        "echo \\$a cat .charter/vaults/f.json",
+        "echo hi # $a cat .charter/vaults/f.json",
+        // A quoted expansion that is the whole word is an empty program, never the next word:
+        // the shell answers "command not found" and runs nothing.
+        "\"$a\" cat README.md",
+        // `$0` names the shell and `$#`, `$?`, `$$` and `$-` are never empty.
+        "$0 -c ls",
+    ] {
+        assert!(!leaks(cmd), "refused: {cmd:?}");
+        assert!(gate(cmd, root.path()).is_none(), "refused: {cmd:?}");
+    }
+}
