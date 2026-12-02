@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796227713933,
+  "lastUpdate": 1796233663460,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5948,6 +5948,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 41, 44, 47, 43, 41, 40, 42, 44, 41 ms; worst 47 ms; commit 821ce1a5eb198fb6bef6a629505708edd31a3a69, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bf87514631406e5f484ed04cdf14fc08976f8815",
+          "message": "Operator: a suspended kept runner's pod template is written only over the Sandbox as it was read (#8666) (#8681)\n\n* Operator: renew_image's patch worked out by a pure renew_image_patch, and a test that it names the read resourceVersion (red, #8666)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGNZH0P954EEKC6KEAP1EQ\nPurlis-Persona: steward\n\n* Operator: a suspended kept runner's pod template is written only over the Sandbox as it was read (#8666)\n\nrenew_image_patch names the read resourceVersion through over_the_object_as_read and keeps\nthe Sandbox's uid; a conflict is a debug line and the next pass reads the Sandbox as it is.\nThe Pool status write matches a conflict with is_conflict, not inline.\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8VGNZH0P954EEKC6KEAP1EQ\nPurlis-Persona: steward\n\n* Operator: over_the_object_as_read sets the read version without replacing the patch's metadata (#8666)\n\nThe Sandbox's uid is part of the patch from the start rather than written after the version,\nso no order of the two can drop it; the test also says a Sandbox read with no version names\nnone and an unchanged one is not written, as the Pool's does.\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8VGNZH0P954EEKC6KEAP1EQ\nPurlis-Persona: steward",
+          "timestamp": "2026-12-02T16:20:46Z",
+          "tree_id": "474f7d896edaecc86f0352b29c7fe76238335f26",
+          "url": "https://github.com/purlis/purlis/commit/bf87514631406e5f484ed04cdf14fc08976f8815"
+        },
+        "date": 1796233654328,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 41, 43, 41, 42, 41, 38, 41, 42 ms; worst 45 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 46, 43, 59, 44, 44, 42, 43, 43, 43 ms; worst 59 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 56, 46, 52, 49, 52, 50, 50, 51, 54 ms; worst 56 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 54, 55, 50, 49, 49, 47, 47, 51, 44 ms; worst 55 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 38, 54, 41, 40, 43, 40, 41, 38 ms; worst 54 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 41, 36, 40, 38, 38, 41, 39, 41 ms; worst 41 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 40, 43, 44, 43, 43, 43, 39, 44 ms; worst 46 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 38, 40, 43, 43, 42, 40, 42, 43, 41 ms; worst 57 ms; commit bf87514631406e5f484ed04cdf14fc08976f8815, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
