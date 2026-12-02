@@ -1509,8 +1509,9 @@ fn what_purlis_itself_hides_in_a_folder_is_not_counted_as_the_task_s() {
 #[test]
 fn a_discard_the_broker_will_not_run_is_said_in_the_window_s_own_words_with_a_way_out() {
     // #1453 review, fold-in 7: the broker's sentence names a command and a path, for a chat
-    // at a command line. The person at the window is told what stands in the way and what
-    // they can do there.
+    // at a command line. The person at the window is told what stands in the way and their way
+    // out: their own terminal, where git runs as theirs, since the explorer's Remove runs git
+    // in a checked clone too and refuses such a repo (A2.4).
     let said = NotDone::Repo(
         "/Users/x/p/workspaces/alpha/api sets `filter.x.smudge` (file:.git/config), which \
          names a program git would run outside the chat's sandbox, so the app will not run \
@@ -1521,10 +1522,10 @@ fn a_discard_the_broker_will_not_run_is_said_in_the_window_s_own_words_with_a_wa
     assert_eq!(
         said,
         "purlis will not run git in api for this: the repo's own git settings name a program, \
-         which git would run outside any sandbox. Remove the folder from its branch's row in \
-         the explorer instead, or take that setting out of the repo."
+         which git would run outside any sandbox. Remove the folder from your own terminal \
+         instead, or take that setting out of the repo."
     );
-    for leak in ["/Users/", "terminal", "worktree", "command"] {
+    for leak in ["/Users/", "worktree", "command", "explorer"] {
         assert!(!said.contains(leak), "{leak}: {said}");
     }
     assert_eq!(
