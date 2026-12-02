@@ -11,13 +11,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
-import {
-  CUT,
-  NarrowingStage,
-  aNarrowingCore,
-  fileOf,
-  twoWorkspaces,
-} from "./narrowing.testkit";
+import { CUT, NarrowingStage, aNarrowingCore, fileOf, twoWorkspaces } from "./narrowing.testkit";
 import {
   atTwiceTheText,
   expectFocusInSight,
@@ -257,9 +251,7 @@ export const NarrowedAtTwiceTheText: Story = {
     await expect(getComputedStyle(document.documentElement).fontSize).toBe("28px");
     await narrow_by_the_keyboard(canvasElement, "narrow-the-explorer");
     await files_list_only(canvasElement, X.repo, X.piece);
-    expectReadableAtTwiceTheText(
-      within(sidebar(canvasElement) as HTMLElement).getAllByRole("row"),
-    );
+    expectReadableAtTwiceTheText(within(sidebar(canvasElement) as HTMLElement).getAllByRole("row"));
     await atRest();
   },
 };

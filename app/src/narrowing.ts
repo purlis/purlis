@@ -79,7 +79,10 @@ export function narrowingsSaid(all: Narrowings): Place[] {
 /** The values a launch read back (`reopened_focuses`), keyed by workspace. */
 export function narrowingsKept(kept: readonly Place[]): Narrowings {
   return Object.fromEntries(
-    kept.map((one) => [one.workspace, { workspace: one.workspace, repo: one.repo, piece: one.piece }]),
+    kept.map((one) => [
+      one.workspace,
+      { workspace: one.workspace, repo: one.repo, piece: one.piece },
+    ]),
   );
 }
 
@@ -149,13 +152,17 @@ export function useNarrowings(show: (view: "explorer") => void): {
  * on a refusal, and never for the branch just cut.
  */
 export function useNarrowed(
-  held: Pick<ReturnType<typeof useNarrowings>, "narrowings" | "setNarrowings" | "justCut" | "setJustCut">,
+  held: Pick<
+    ReturnType<typeof useNarrowings>,
+    "narrowings" | "setNarrowings" | "justCut" | "setJustCut"
+  >,
   workspace: string | undefined,
   state: WorkspaceState,
 ): Narrowed {
   const { narrowings, setNarrowings, justCut, setJustCut } = held;
   const narrowing = narrowingOf(narrowings, workspace);
-  const cut = justCut !== undefined && narrowing !== undefined && samePlace(justCut.place, narrowing);
+  const cut =
+    justCut !== undefined && narrowing !== undefined && samePlace(justCut.place, narrowing);
   if (justCut !== undefined && focusStands(state, justCut.place)?.piece !== undefined)
     setJustCut(undefined);
   if (narrowing !== undefined && !cut && focusGone(state, narrowing))

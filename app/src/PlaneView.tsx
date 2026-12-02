@@ -2335,7 +2335,6 @@ export const PlaneView = memo(function PlaneView({
     void commands.windowViews(plane, said).catch(() => undefined);
   }, [holdingForward, plane, tabs, viewsHeard]);
 
-
   /**
    * The order the chats are in across every strip, told to the core whenever it changes — so
    * the record lists them in it, and the next launch and a reloaded window put them back in it
@@ -3484,7 +3483,6 @@ export const PlaneView = memo(function PlaneView({
    */
   const { place: cockpit, spot } = useNarrowed(held, ofWorkspace, workspaceState);
   useNarrowingsSaid(plane, ofWorkspace, narrowings, viewsHeard);
-
 
   // Where a chat starts: **the spot the explorer picked**, and the focused workspace's own
   // directory when nothing is picked — so the sidebar can file it under that workspace.
@@ -9156,7 +9154,8 @@ export const PlaneView = memo(function PlaneView({
         narrow(cut.workspace, { workspace: cut.workspace, repo: cut.repo, piece: cut.piece }),
       // A clone's own folder, the same cockpit with no Merge or Done (#1152).
       focusRepo: (repo: string) => {
-        if (ofWorkspace !== undefined) narrow(ofWorkspace, { workspace: ofWorkspace, repo, piece: null });
+        if (ofWorkspace !== undefined)
+          narrow(ofWorkspace, { workspace: ofWorkspace, repo, piece: null });
       },
       newBranch,
       cloneMissing,

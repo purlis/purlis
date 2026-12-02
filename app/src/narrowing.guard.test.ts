@@ -14,7 +14,8 @@ import { sourceFiles, SRC } from "./guards.testkit";
  */
 describe("the window's narrowing (R-376)", () => {
   it("no_window_code_names_picked_spot", () => {
-    const code = (name: string) => /\.(?:tsx?|jsx?)$/.test(name) && !name.endsWith(".guard.test.ts");
+    const code = (name: string) =>
+      /\.(?:tsx?|jsx?)$/.test(name) && !name.endsWith(".guard.test.ts");
     const naming = sourceFiles(code).filter((file) =>
       /\b(?:set)?pickedSpot\b/i.test(readFileSync(join(SRC, file), "utf8")),
     );

@@ -27,12 +27,7 @@ import { commands } from "./bindings";
 import { ChatsHere, fixedChats, nothingKnown } from "./chatState";
 import { Explorer, type Spot } from "./Explorer";
 import type { Offer } from "./actions";
-import {
-  narrowingsKept,
-  useNarrowed,
-  useNarrowings,
-  useNarrowingsSaid,
-} from "./narrowing";
+import { narrowingsKept, useNarrowed, useNarrowings, useNarrowingsSaid } from "./narrowing";
 import type { Place } from "./pieceViews";
 import { DEFAULT_ARRANGEMENT, openView, showing, type Arrangement } from "./regions";
 import type { ViewId } from "./regions";
@@ -92,7 +87,10 @@ export function twoWorkspaces(): ReposModel {
  *  narrow and a widen over, at 2 and at 168. */
 export function foldersOf(folders: number): ReposModel {
   const site = Math.round((folders * 18) / 168);
-  const branches = Array.from({ length: folders }, (_, n) => `folder-${String(n).padStart(3, "0")}`);
+  const branches = Array.from(
+    { length: folders },
+    (_, n) => `folder-${String(n).padStart(3, "0")}`,
+  );
   return aModel([
     aWorkspaceOf("smart-ide", {
       purlis: branches.slice(0, folders - site),
@@ -125,16 +123,14 @@ export function stateFrom(model: ReposModel, workspace: string): WorkspaceState 
   const pieces: Record<string, Piece[]> = Object.fromEntries(
     (ws?.repos ?? []).map((repo) => [
       repo.repo,
-      repo.folders.map(
-        (row): Piece => ({
-          piece: row.piece ?? row.id,
-          path: row.path ?? "",
-          branch: row.branch,
-          wired: true,
-          stale: false,
-          said: "",
-        }),
-      ),
+      repo.folders.map((row): Piece => ({
+        piece: row.piece ?? row.id,
+        path: row.path ?? "",
+        branch: row.branch,
+        wired: true,
+        stale: false,
+        said: "",
+      })),
     ]),
   );
   return {
@@ -324,7 +320,9 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
       {open !== undefined && (
         <Panel variant="side" role="region" aria-label="Sidebar">
           <div style={{ inlineSize: "300px", blockSize: "100%", overflow: "auto" }}>
-            <PanelTitle className="side-title">{open === "explorer" ? "Explorer" : "Search"}</PanelTitle>
+            <PanelTitle className="side-title">
+              {open === "explorer" ? "Explorer" : "Search"}
+            </PanelTitle>
             {open === "explorer" ? (
               explorer("explorer")
             ) : (
@@ -346,13 +344,11 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
             <Button
               size="sm"
               onPress={() =>
-                void commands
-                  .worktreeAdd(STAGE_PLANE, front, "purlis", null)
-                  .then((answer) => {
-                    if (answer.status !== "ok") return;
-                    onNarrow?.(front, { workspace: front, repo: "purlis", piece: answer.data.piece });
-                    newBranch(front, "purlis", answer.data);
-                  })
+                void commands.worktreeAdd(STAGE_PLANE, front, "purlis", null).then((answer) => {
+                  if (answer.status !== "ok") return;
+                  onNarrow?.(front, { workspace: front, repo: "purlis", piece: answer.data.piece });
+                  newBranch(front, "purlis", answer.data);
+                })
               }
             >
               New branch in purlis
