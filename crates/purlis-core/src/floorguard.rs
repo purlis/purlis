@@ -54,6 +54,7 @@
 mod exact;
 mod merge;
 mod placed;
+mod split;
 mod token;
 
 use crate::credguard::git_subcommand;
@@ -1053,6 +1054,20 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
     }
+    // An expansion that may give a blank splits the word it stands in, so
+    // `gh${IFS}pr${IFS}merge 5` and `gh${PS4#?}pr${PS4#?}merge 5` are read with a blank there too
+    // (#7750, round 2).
+    if let Some(split) = split::blanks(cmd)
+        && let Some(said) = floor(&split, unattended, depth + 1)
+    {
+        return Some(said);
+    }
+    // An unquoted heredoc a shell runs is handed on with its `\$` as `$` (round 2).
+    if let Some(expanded) = split::heredocs_expanded(cmd)
+        && let Some(said) = floor(&expanded, unattended, depth + 1)
+    {
+        return Some(said);
+    }
     rewrite_backticks(cmd).and_then(|rewritten| {
         // The rewritten reading is one level in, where the text is not read whole again: it
         // keeps what the text as written may plant (#7982, round 3).
@@ -1081,6 +1096,8 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         return Some(format!("{fix}{}", merge::UNREADABLE));
     }
     let inner_floor = |inner: &str| floor(inner, unattended, depth + 1);
+    // What this line sets, with the lines around it, for the values it fills in (#7750).
+    let _level = split::Level::on(cmd);
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
@@ -1350,10 +1367,12 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let mut filled = None;
     // Each segment's words read once, exactly, with its redirections taken out (#7423).
     let mut exact_segments: Vec<exact::Segment> = Vec::new();
-    for reading in shellseg::segment_readings(&lines)
-        .into_iter()
-        .filter(|_| !reading_a_hedge())
-    {
+    let readings: Vec<shellseg::Reading> = if reading_a_hedge() {
+        Vec::new()
+    } else {
+        shellseg::segment_readings(&lines)
+    };
+    for (at, reading) in readings.iter().enumerate() {
         // A definition's body is read as the commands it will run: its first program, if the
         // shell builds it, is as unreadable as one in the line itself (round 7).
         for toks in [&reading.outward, &reading.own]
@@ -1373,7 +1392,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         }
         // A forge API call whose arguments the shell fills in, read or not (#7416). Said after
         // the segments' own reasons, which name more.
-        let exact = exact::of_reading(&reading);
+        let exact = exact::of_reading(reading);
         if filled.is_none() {
             filled = merge::shell_filled_api_reason(&exact, cmd).or_else(|| {
                 exact
@@ -1382,11 +1401,13 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                     .and_then(|c| merge::shell_filled_api_reason(c, cmd))
             });
         }
+        // The segment read with the values the line sets filled in (#7750, #7751).
+        let checked = speculates.then(|| split::check_segment(&exact.words, &exact.spelled));
         exact_segments.push(exact);
         let (prog, ..) = shellwrap::split_env(&reading.own);
-        if !speculates {
+        let Some(checked) = checked else {
             continue;
-        }
+        };
         if program_built_by_the_shell(&prog, reading.split_in_braces.contains(&prog)) {
             return Some(format!(
                 "{fix}{} The program `{prog}` is built by the shell, so purlis can't read which \
@@ -1394,10 +1415,52 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                 merge::UNREADABLE
             ));
         }
+        if let Some(why) = checked.hold {
+            return Some(format!("{fix}{} {why} {WRITE_IT_OUT}", merge::UNREADABLE));
+        }
+        for line in &checked.readings {
+            if let Some(said) = inner_floor(line) {
+                return Some(said);
+            }
+        }
+        // A string the shell runs before a command or a prompt it prints (`PS4='$(…)' bash -x`,
+        // `PROMPT_COMMAND='…' bash -i`) is read as a line (#8595).
+        for k in 0..reading.own.len() {
+            let spelled = reading
+                .own_source
+                .get(k)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&reading.own[k]);
+            let Some((name, value)) = spelled.split_once('=') else {
+                continue;
+            };
+            if matches!(name, "PS0" | "PS1" | "PS2" | "PS4" | "PROMPT_COMMAND")
+                && let Some(said) = inner_floor(unquoted(value))
+            {
+                return Some(said);
+            }
+        }
+        // A script a shell reads from stdin, a process substitution or a file the line writes
+        // (the ruling on #8595).
+        match split::script_handed_to_a_shell(&readings, at) {
+            split::Script::Read => {}
+            split::Script::Text(text) => {
+                if let Some(said) = inner_floor(&text) {
+                    return Some(said);
+                }
+            }
+            split::Script::Unread(from) => {
+                return Some(format!(
+                    "{fix}{} A shell here runs a script from {from}, which purlis can't read. \
+                     Run the commands themselves instead.",
+                    merge::UNREADABLE
+                ));
+            }
+        }
         // A substitution anywhere in the program word is split into words, so a path around it
         // makes no path of it: what it prints could be the command (`$(echo gh pr merge 12)/y`,
         // `$X$(…)/y`). Only one that prints a path is read past (#7131).
-        let printed = substitution_that_could_print_a_command(&reading, &prog);
+        let printed = substitution_that_could_print_a_command(reading, &prog);
         if nested_too_deep() {
             return Some(too_nested(fix));
         }
@@ -1504,6 +1567,14 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         ));
     }
     None
+}
+
+/// `value`, an assignment's value as spelled, without the one pair of quotes around it.
+fn unquoted(value: &str) -> &str {
+    ['\'', '"']
+        .into_iter()
+        .find_map(|q| value.strip_prefix(q).and_then(|v| v.strip_suffix(q)))
+        .unwrap_or(value)
 }
 
 /// `text` with each backtick substitution written `$( … )` and its body as the shell reads it: a
@@ -1779,6 +1850,17 @@ fn segment_reason(
             return Some(said);
         }
         let (forge, _, inner) = shellwrap::split_env(&run);
+        // A program `find` runs that the shell fills in from a value the line may set is split
+        // into words (#7750). The quotes are gone here, so a quoted one is read split too.
+        if forge.contains('$')
+            && let Some(what) = split::find_runs_a_split_word(&forge)
+        {
+            return Some(format!(
+                "{fix}{} The program that `find` runs is filled in from {what}, a value this line \
+                 sets, and the shell splits it into words. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
+        }
         let forge = base_lower(&forge);
         if matches!(forge.as_str(), "gh" | "glab") && placed::may_be_completed(&forge, &inner, &[])
         {
