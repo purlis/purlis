@@ -171,6 +171,19 @@ pub async fn repos_model(
     crate::answer("repos_model", READING, read).await
 }
 
+/// **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
+/// no longer, until it asks [`repos_model`] again. In memory, on the window's thread, so it
+/// lands in the order the window asked, after the `repos_model` it follows.
+#[tauri::command]
+#[specta::specta]
+pub fn repos_view_closed(
+    viewers: tauri::State<'_, Viewers>,
+    window: tauri::Window,
+    plane: PlaneId,
+) {
+    viewers.closes(window.label(), &plane);
+}
+
 /// What [`repos_model`]'s door says it is doing.
 pub(crate) const READING: &str = "reading the branch folders";
 

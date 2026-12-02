@@ -436,6 +436,12 @@ export const commands = {
 	 *  is gone.
 	 */
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
+	/**
+	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
+	 *  no longer, until it asks [`repos_model`] again. In memory, on the window's thread, so it
+	 *  lands in the order the window asked, after the `repos_model` it follows.
+	 */
+	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
 	/**  The project's harness declarations, read-only, for Settings (#1389). */
 	projectHarnessDeclarations: (plane: PlaneId) => typedError<ProjectHarnesses, string>(__TAURI_INVOKE("project_harness_declarations", { plane })),
 	/**  **Open file** on a harness declaration in Settings (#1389): the file in your editor. */

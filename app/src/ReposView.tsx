@@ -155,7 +155,7 @@ const ReposRow = memo(function ReposRow({ row }: { row: FolderRow }) {
  * **The model of `plane`, followed** (for one `plane` only: `ReposView` keys it): asked once the view listens for its event, so no event
  * falls between the answer and the listener, then kept by each event in order
  * (`reposViewFollow.ts`). `undefined` until the first answer; an ask that fails leaves the view
- * as it was, and the next event asks again.
+ * as it was, and the next event asks again. As it goes, it tells the app the view is closed.
  */
 function useReposModel(plane: PlaneId): ReposModel | undefined {
   const [following, setFollowing] = useState<Following>(ASKING);
@@ -191,6 +191,9 @@ function useReposModel(plane: PlaneId): ReposModel | undefined {
     return () => {
       gone = true;
       stop();
+      // The app sends this window the view's event no longer (`Viewers`, R-305). A window
+      // gone first has let go already, so a close that cannot be sent is no loss.
+      commands.reposViewClosed(plane).catch(() => {});
     };
   }, [plane]);
   return following.model;
