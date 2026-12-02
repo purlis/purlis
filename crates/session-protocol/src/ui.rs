@@ -1747,6 +1747,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "repos_changed",
     // The Repos view's model (V2.4, #8133): a read the linked window draws as the window does.
     "repos_model",
+    // The Repos view closed (V3, #8135): the linked window lets go of its hold, as it took it.
+    "repos_view_closed",
     "resize_session",
     "reveal_branch_path",
     // Try now of a pool's runner whose link is down (#7134): the window's act.

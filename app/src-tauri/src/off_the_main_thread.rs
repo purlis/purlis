@@ -190,6 +190,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "reopened_focus",
             "reopened_layout",
             "reopened_views",
+            "repos_view_closed",
             "resize_session",
             "restart_on_the_session_bus",
             "restart_to_update",
