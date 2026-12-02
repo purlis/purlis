@@ -772,6 +772,17 @@ impl Requests for GitLab {
         self.0.ask(caller, &call, &doing).map(|_| ())
     }
 
+    fn recently_closed(
+        &self,
+        caller: &Caller,
+        path: &str,
+    ) -> Result<super::pr::Polled<Vec<super::pr::Closed>>, ForgeError> {
+        let doing = format!("reading the requests that closed lately in {path}");
+        let call = super::closed::call(Kind::GitLab, path, None)?;
+        let reply = self.0.sent(caller, &call, &doing)?;
+        super::closed::read(Kind::GitLab, &reply, &doing)
+    }
+
     fn by_head(
         &self,
         caller: &Caller,
@@ -1025,8 +1036,8 @@ impl Requests for GitLab {
             // A direct merge would skip the train. The train squashes as the repo does.
             let how = MergeAs {
                 squash,
-                title: String::new(),
-                message: String::new(),
+                title: None,
+                message: None,
             };
             return Ok(match self.enqueue_at(caller, path, pr, head_sha, &how) {
                 Ok(()) => Ready::Queued(format!(
@@ -1124,14 +1135,22 @@ impl Requests for GitLab {
         how: &MergeAs,
     ) -> Result<MergedAt, ForgeError> {
         let mr = format!("projects/{}/merge_requests/{}", quote(path), pr.number);
-        let message = format!("{}\n\n{}", how.title, how.message);
         let mut fields = vec![
             Field::typed("squash", if how.squash { "true" } else { "false" }),
             Field::text("sha", head_sha),
-            Field::text("merge_commit_message", &message),
         ];
-        if how.squash {
-            fields.push(Field::text("squash_commit_message", &message));
+        // GitLab takes one message, subject and body together; with neither given it writes
+        // its own default or the project's template (#8559).
+        let message = match (&how.title, &how.message) {
+            (Some(title), Some(body)) => Some(format!("{title}\n\n{body}")),
+            (Some(only), None) | (None, Some(only)) => Some(only.clone()),
+            (None, None) => None,
+        };
+        if let Some(message) = message {
+            fields.push(Field::text("merge_commit_message", &message));
+            if how.squash {
+                fields.push(Field::text("squash_commit_message", &message));
+            }
         }
         let doing = format!("merging merge request !{} of {path}", pr.number);
         let answer = self.0.ask(

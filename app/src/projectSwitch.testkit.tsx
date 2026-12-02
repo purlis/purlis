@@ -6,7 +6,14 @@ import { expect } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
-import { PROJECT_READY, type Moved, type OpenChat, type ProjectReady } from "./bindings";
+import {
+  PROJECT_READY,
+  type LaidNode,
+  type Moved,
+  type OpenChat,
+  type ProjectReady,
+} from "./bindings";
+import { EVEN } from "./laidOut";
 import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import { CHAT_EVENTS } from "./chatEvents";
 import { aBatchOf } from "./chatEvents.testkit";
@@ -48,23 +55,14 @@ export type Shape = {
   workspaces: number;
   /** Overrides `chats` for one project, by its place: for telling whose chats a switch costs. */
   chatsIn?: Record<number, number>;
-  /** How many panes the tab in front holds in each project switched between: the first chat's
-   *  pane, split until there are this many. One, unless said. */
+  /** How many panes the tab in front holds in each project: the first chat's pane, split right
+   *  until there are this many, as the stored layout has it. One, unless said. */
   panes?: number;
 };
 
 /** The test's own clock, read for `syncMs`: the real one, taken before a test can hold the
  *  window's still (`projectSwitch.cost.test.tsx`). */
 const clock = performance.now.bind(performance);
-
-/**
- * **How long a step that builds the shape may wait for the window** (#8106): a split's picker,
- * and its pane once the chat starts. Nothing measured is read in it, so it holds no budget of a
- * switch's; it only has to outlast a slow runner. Drawn over twenty to forty panes, the picker
- * came 0.3 s to 38 s past Testing Library's 5 s with ten copies of this file running at once,
- * every time with the same asks as on an idle machine: slow, never lost.
- */
-const BUILDING_MS = 120_000;
 
 export const rootOf = (n: number) => `/home/dev/project-${n}`;
 export const nameOf = (n: number) => `project-${n}`;
@@ -118,6 +116,12 @@ export type Asked = {
   event?: string;
   sessions?: readonly number[];
 };
+
+/** `node` with its first pane split right, chat `chat` beside it: what Split right on it leaves. */
+const splitRightOfFirst = (node: LaidNode, chat: number): LaidNode =>
+  node.kind === "split"
+    ? { ...node, a: splitRightOfFirst(node.a, chat) }
+    : { kind: "split", direction: "row", share: EVEN, a: node, b: { kind: "chat", chat } };
 
 /** A core holding the projects `shape` names, with every call kept. */
 type Core = {
@@ -174,6 +178,29 @@ function core(shape: Shape, answers: Answers = {}): Core {
   );
   // Past every session a project was given: a chat a split starts is a new one.
   let started = 1_000;
+  /**
+   * **The chats a project's first pane was split for, as its stored layout keeps them** (#8403):
+   * each a chat the core has open, started on w0 as a split of the first chat starts it. They
+   * are in no workspace's list of the sidebar and ask nothing, as a chat a split started is not
+   * in this core's answers. Building forty panes through the Start chat picker took longer than
+   * the test's timeout on a busy runner; a stored layout costs the same at any load.
+   */
+  const split = new Map(
+    roots.map((root) => [
+      root,
+      chatsOf(root, shape, (shape.panes ?? 1) - 1).map((chat) => {
+        started += 1;
+        return {
+          ...chat,
+          session: started,
+          id: `${root}#${started}`,
+          name: `steward ${started}`,
+          cwd: `${root}/workspaces/w0`,
+          in_front: false,
+        };
+      }),
+    ]),
+  );
   /**
    * **The core says each project it opens is back** (`project-ready`, #5322), as the real one
    * does once the project's chats are put back. Unsaid, every project stayed loading for ever,
@@ -250,14 +277,32 @@ function core(shape: Shape, answers: Answers = {}): Core {
       };
       return reversed ? keysReversed(answer) : answer;
     }
-    if (cmd === "opened_chats") return open;
+    const splitFor = split.get(plane ?? "") ?? [];
+    if (cmd === "opened_chats") return [...open, ...splitFor];
     // Each chat in a tab of its own on its workspace's strip, as a record would keep them
-    // (#4758): a chat gets a tab only from the stored layout.
-    if (cmd === "reopened_layout")
-      return aTabForEachChat(open, (session) => {
+    // (#4758): a chat gets a tab only from the stored layout. The first chat's tab holds the
+    // chats it was split for, each split right of the first pane in turn, as pressing its
+    // Split right each time leaves it.
+    if (cmd === "reopened_layout") {
+      const laid = aTabForEachChat(open, (session) => {
         const cwd = open.find((one) => one.session === session)?.cwd ?? "";
         return cwd.split("/workspaces/")[1] ?? null;
       });
+      return {
+        ...laid,
+        tabs: laid.tabs.map((tab) =>
+          tab.tree.kind === "chat" && tab.tree.chat === open[0]?.session
+            ? {
+                ...tab,
+                tree: splitFor.reduce<LaidNode>(
+                  (tree, one) => splitRightOfFirst(tree, one.session),
+                  tab.tree,
+                ),
+              }
+            : tab,
+        ),
+      };
+    }
     // A split starts a chat, on the profile its picker offers.
     if (cmd === "start_details") return [];
     if (cmd === "start_options" || cmd === "start_options_first") return START_OPTIONS;
@@ -504,31 +549,9 @@ export async function switches(shape: Shape, visits: readonly number[]): Promise
   for (const n of [...new Set(visits), 0]) {
     fireEvent.click(projectTab(nameOf(n)));
     await settled(asked);
-    // The tab in front, split until it holds as many panes as the shape says.
-    for (let held = screen.getAllByTestId("pane").length; held < (shape.panes ?? 1); held++) {
-      fireEvent.click(screen.getAllByRole("button", { name: "Split right" })[0]);
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Start chat" }, { timeout: BUILDING_MS }),
-      );
-      await waitFor(() => expect(screen.getAllByTestId("pane")).toHaveLength(held + 1), {
-        timeout: BUILDING_MS,
-      });
-      await settled(asked);
-    }
-    // Each split offers its Undo for a few seconds (#4763). The line is put away now, as the
-    // person would, so that its time running out is not counted as a switch's cost: a switch
-    // slow enough here, forty panes on a busy runner, saw it go mid-switch and counted its 20
-    // components among the unmounted.
-    // The cause is on the card's message; its Dismiss is beside it, in Updates (#5644), which
-    // may be behind Asks.
-    for (const said of document.querySelectorAll('[data-cause="layout-changed"]'))
-      fireEvent.click(
-        within(said.parentElement as HTMLElement).getByRole("button", {
-          name: "Dismiss",
-          hidden: true,
-        }),
-      );
-    await settled(asked);
+    // The tab in front holds as many panes as the shape says, put back from the stored layout
+    // (#8403). No split is pressed, so no Undo line (#4763) is left to run out mid-switch.
+    expect(screen.getAllByTestId("pane")).toHaveLength(shape.panes ?? 1);
     expect(document.querySelector('[data-cause="layout-changed"]')).toBeNull();
     // Every project is back (#8106): no row is still loading, so the 15 s "still loading" can
     // never come due inside a measured switch.
