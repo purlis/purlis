@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796216375941,
+  "lastUpdate": 1796217850309,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -5588,6 +5588,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 34, 41, 48, 40, 43, 41, 44, 41, 43 ms; worst 58 ms; commit 2eb82beccb1c57feceb71bcb9dc600b15bf11d19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7a7b4c40106293a7ef2f09a63080db352ede4686",
+          "message": "Relay: a stream that never says its header is let go of after PARKED_FOR (#8539) (#8646)\n\njoin_one read a view stream's kind byte and header with no deadline, so a\nstream that stalled before identifying itself stayed unread (Joins::unread)\nfor as long as it was open, holding every view's end on its link for\nPARKED_FOR each. The kind and header (view or code) are now read under one\ndeadline, PARKED_FOR from acceptance; past it the stream and its Settling\ndrop and waiting ends are woken. PARKED_FOR is reused, not a new limit:\nit is the link's deadline for hearing nothing and already bounds every\nother wait of a view's stream. D-8539-1 records the choice.\n\nrelay::tests: a stream that stalls after one byte is let go of at\nPARKED_FOR and an end said halfway is told then (seen red: told 15 s late\nbefore); a header finished 1 ms inside the bound still joins.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M8V137YHAYDWAM4NWDNAG6VW\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T11:49:20Z",
+          "tree_id": "27d0d866307870e6cee1913e094d933d4215df55",
+          "url": "https://github.com/purlis/purlis/commit/7a7b4c40106293a7ef2f09a63080db352ede4686"
+        },
+        "date": 1796217840728,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 45, 42, 39, 39, 39, 39, 41, 39, 38 ms; worst 46 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 44, 43, 42, 45, 43, 42, 46 ms; worst 54 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 51, 47, 50, 65, 52, 48, 50, 52, 51 ms; worst 65 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 51, 46, 50, 58, 47, 51, 49, 49 ms; worst 58 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 41, 38, 54, 41, 40, 42, 41, 40 ms; worst 54 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 40, 38, 40, 39, 40, 37, 38, 39 ms; worst 41 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 42, 41, 44, 42, 43, 42, 44, 42 ms; worst 45 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 47, 39, 39, 44, 42, 40, 40, 44, 40 ms; worst 47 ms; commit 7a7b4c40106293a7ef2f09a63080db352ede4686, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
