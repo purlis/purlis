@@ -129,8 +129,8 @@ fn folder_readings() -> &'static str {
         vec!["api".to_owned()],
         vec![listed("there"), listed("gone")],
     );
-    readings.answered(there.clone(), Err(Kept::Locked), at);
-    readings.answered(gone.clone(), Err(Kept::Locked), at);
+    readings.answered(there.clone(), Err(Kept::Locked(None)), at);
+    readings.answered(gone.clone(), Err(Kept::Locked(None)), at);
     readings.save(data.path(), plane.path()).unwrap();
 
     let mut kept = Readings::load(data.path(), plane.path());
@@ -156,7 +156,7 @@ fn folder_readings() -> &'static str {
     assert_eq!(entries, [&there], "only the folder git lists has an entry");
     assert_eq!(
         after.answer(&there).map(|answer| &answer.answer),
-        Some(&Err(Kept::Locked)),
+        Some(&Err(Kept::Locked(None))),
         "a listed folder keeps its answer"
     );
     assert!(after.answer(&gone).is_none(), "and the other has none");
