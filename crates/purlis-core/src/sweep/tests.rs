@@ -343,6 +343,18 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             "Locked",
             "git's record of it is locked: \"for my own reasons\"".to_owned(),
         ),
+        (
+            PruneKept::GitLock(super::said::GIT_BUSY.to_owned()),
+            "GitLock",
+            "Git is busy in this folder".to_owned(),
+        ),
+        (
+            PruneKept::Mounted(super::mounts::Kept::Mounted {
+                at: std::path::PathBuf::from("/x"),
+            }),
+            "Mounted",
+            "Another disk is mounted inside it, so purlis leaves it".to_owned(),
+        ),
     ];
     let mut wrong = Vec::new();
     for (reason, variant, words) in table {
@@ -353,6 +365,8 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             Kept::Not(_) => "Not",
             Kept::Linked(_) => "Linked",
             Kept::Locked(_) => "Locked",
+            Kept::GitLock(_) => "GitLock",
+            Kept::Mounted(_) => "Mounted",
         };
         if named != variant {
             wrong.push(format!("{reason:?} maps onto {named}, not {variant}"));
@@ -403,6 +417,8 @@ fn limits_default_holds_every_number_the_design_fixes() {
             readers: 8,
             host_answer_within: Duration::from_secs(2),
             reserve: 1024 * 1024,
+            index_lock_left_after: 10 * minute,
+            manifest_depth: 64,
             restore_headroom: GB,
         }
     );

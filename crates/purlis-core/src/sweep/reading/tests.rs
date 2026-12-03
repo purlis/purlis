@@ -197,6 +197,7 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
         limits: &limits,
         trigger: Trigger::ProjectOpened,
         sizes: None,
+        mounts: None,
     };
     let broker = Recording {
         asked_isolation: &isolation,
@@ -319,6 +320,7 @@ fn a_folder_the_broker_refuses_keeps_its_workspace_s_folders() {
         limits: &limits,
         trigger: Trigger::Prune,
         sizes: None,
+        mounts: None,
     };
     let broker = Refusing {
         refused: folder("site", "lane-0"),
@@ -416,6 +418,7 @@ fn a_folder_whose_tip_could_not_be_read_is_kept_whole() {
         limits: &limits,
         trigger: Trigger::You,
         sizes: None,
+        mounts: None,
     };
     let broker = TipUnread {
         folder: folder("api", "lane-0"),

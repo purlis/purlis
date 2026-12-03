@@ -787,6 +787,9 @@ pub(crate) fn each_at_most<T: Sync, R: Send>(
     let isolation = git::isolation();
     let pulse = alive::held();
     let counting = crate::forklock::counting::carried();
+    // A removal's mark holds every git call to its time; its readers' calls too.
+    let mark = git::mark::carried();
+    let stopped = std::sync::atomic::AtomicBool::new(false);
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
         .clamp(1, at_most.max(1))
@@ -796,21 +799,27 @@ pub(crate) fn each_at_most<T: Sync, R: Send>(
         let reading: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
-                    git::within(isolation.as_ref(), || {
-                        alive::within(pulse.as_ref(), || {
-                            counting.within(|| {
-                                let mut read = Vec::new();
-                                loop {
-                                    let at = next.fetch_add(1, Ordering::Relaxed);
-                                    let Some(item) = items.get(at) else {
-                                        return read;
-                                    };
-                                    read.push((at, judge(item)));
-                                    alive::beat();
-                                }
+                    let (read, timed_out) = git::mark::carry(mark.clone(), || {
+                        git::within(isolation.as_ref(), || {
+                            alive::within(pulse.as_ref(), || {
+                                counting.within(|| {
+                                    let mut read = Vec::new();
+                                    loop {
+                                        let at = next.fetch_add(1, Ordering::Relaxed);
+                                        let Some(item) = items.get(at) else {
+                                            return read;
+                                        };
+                                        read.push((at, judge(item)));
+                                        alive::beat();
+                                    }
+                                })
                             })
                         })
-                    })
+                    });
+                    if timed_out {
+                        stopped.store(true, Ordering::Relaxed);
+                    }
+                    read
                 })
             })
             .collect();
@@ -823,6 +832,9 @@ pub(crate) fn each_at_most<T: Sync, R: Send>(
             })
             .collect()
     });
+    if stopped.load(Ordering::Relaxed) {
+        git::mark::timed_out();
+    }
     let mut out: Vec<Option<R>> = items.iter().map(|_| None).collect();
     for (at, judged) in read {
         out[at] = Some(judged);

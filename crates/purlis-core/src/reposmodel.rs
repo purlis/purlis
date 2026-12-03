@@ -833,6 +833,8 @@ fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind))
         Kept::Held(_) => add(ReasonKind::Held),
         Kept::Linked(_) => add(ReasonKind::LinkedInto),
         Kept::Locked(_) => add(ReasonKind::Locked),
+        Kept::GitLock(_) => add(ReasonKind::GitBusy),
+        Kept::Mounted(_) => add(ReasonKind::Mount),
         Kept::Not(not) => not_kinds(not, open_request, add),
     }
 }

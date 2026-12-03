@@ -337,6 +337,14 @@ impl Records for StateRecords {
     fn restoring(&self, _: &Mark) -> io::Result<bool> {
         Err(Self::not_yet())
     }
+
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> io::Result<()> {
+        Err(Self::not_yet())
+    }
+
+    fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(not(unix))]
@@ -416,6 +424,7 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
         limits: with.limits,
         trigger: pending.trigger,
         sizes: None,
+        mounts: None,
     };
     super::run_heard(
         with.plane,

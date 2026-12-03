@@ -214,6 +214,10 @@ fn holder(
 /// The mark ended `released`, for `why`, its folder in place: best-effort, since recovery
 /// releases a mark left at `marked` whose lock it can take.
 fn release(records: &dyn Records, mark: &Mark, now: jiff::Timestamp, why: String) {
+    // Released, its folder never moved: its manifest has nothing left to stand for.
+    if let Err(not) = records.forget_manifest(mark) {
+        tracing::warn!("purlis: a released removal's manifest stays: {not}");
+    }
     if let Err(not) = records.step(
         mark,
         Step::Released {
@@ -338,19 +342,27 @@ fn remove_one(
         }
     };
 
-    // Step 9, judged again in place before anything moves (A2.4, #8020): what is not finished
-    // now, or a tip that moved since it was judged, ends the mark `released`, and the folder
-    // and every file in it stay. A3b.1 completes it with git's lock and the manifests.
-    if let Some(kept) = judged_in_place(plane, asked, one, &marked, broker) {
-        release(asked.records, &mark, now, Kept::from(kept.clone()).why());
+    // Steps 7 to 9 (A3b.1), before anything moves, while git's registration is whole: git's
+    // lock on it, manifest M0 kept, and the full judge in place. Anything that keeps the folder
+    // unlocks the registration and ends the mark `released`, the folder and every file in it
+    // where they were. A folder already gone has nothing in place to judge.
+    if let Err(stop) = before_the_move(plane, asked, now, one, &mark, &marked, broker) {
+        let why = stop.why();
+        release(asked.records, &mark, now, why.clone());
         piececlaim::let_go(plane, &at, who, took, false, now);
-        return Went::Kept(kept);
+        return match stop {
+            Stop::Kept(kept) => Went::Kept(kept),
+            Stop::Failed(fail) => {
+                say(Say::Fail(format!("{named}: {why}").into()));
+                Went::Failed(failure(StepKind::Marked, fail))
+            }
+        };
     }
 
-    // Steps 7, 8, 10 and 11 are A3b's: git's registration lock, the manifests and the move to
-    // the trash. Until then the folder goes by today's guarded removal, in its checked
-    // folder, its branch kept through it, after its `git_removing` line: a mark past that line
-    // is never released while its folder may be gone (design §3.4, *A full disk*).
+    // Steps 10 and 11 are A3b.2's: the move to the trash and the walk that compares it with M0.
+    // Until then the folder goes by today's guarded removal, in its checked folder, its branch
+    // kept through it, after its `git_removing` line: a mark past that line is never released
+    // while its folder may be gone (design §3.4, *A full disk*).
     if let Err(why) = asked.records.step(
         &mark,
         Step::GitRemoving {
@@ -538,39 +550,16 @@ fn links_into(
 /// branch its folder is on.
 pub(crate) const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
 
-/// **Step 9, a first in-place judge** (A2.4, #8020, design §3.4): `one`, whose `marked` line
-/// is written, read again inside its checked folder, by the reading every cleanup takes
-/// ([`finished::own_read`]: its status with ignored files, minus purlis's own layer, its
-/// commits and its own git state); and its branch still the one judged, at `judged_tip`. What
-/// keeps it, where anything does; anything that cannot be read keeps it (fail closed). A
-/// folder already gone has nothing in place to judge: only git's record of it goes.
-fn judged_in_place(
-    plane: &Path,
-    asked: &Asked<'_>,
-    one: &Candidate,
-    marked: &Marked,
-    broker: &dyn Broker,
-) -> Option<PruneKept> {
-    if one.gone {
-        return None;
-    }
-    let mut judged = None;
-    let checked = broker.in_folder(plane, &one.folder, asked.isolation, &mut || {
-        judged = Some(in_place(plane, asked, &one.folder, marked));
-    });
-    match (checked, judged) {
-        (Ok(()), Some(judged)) => judged,
-        (Err(why), _) => unread(why),
-        (Ok(()), None) => unread("it could not be judged again before it was removed".to_owned()),
-    }
-}
-
 /// Kept, for `why` it could not be read as finished.
 fn unread(why: String) -> Option<PruneKept> {
     Some(PruneKept::NotFinished(finished::NotFinished::Unread(why)))
 }
 
-/// [`judged_in_place`]'s reading, inside the checked folder.
+/// **Step 9's reading of the folder itself** (A2.4, #8020; design §3.4), inside the checked
+/// folder: by the reading every cleanup takes ([`finished::own_read`]: its status with ignored
+/// files, minus purlis's own layer, its commits and its own git state, a bisect or a rebase
+/// among them); and its branch still the one judged, at `judged_tip`. What keeps it, where
+/// anything does; anything that cannot be read keeps it (fail closed).
 fn in_place(
     plane: &Path,
     asked: &Asked<'_>,
@@ -617,6 +606,319 @@ fn in_place(
     .folded()
     .err()
     .map(PruneKept::NotFinished)
+}
+
+/// **Why steps 7 to 9 stopped a removal** before anything moved: the mark ends `released`, its
+/// registration unlocked, its folder in place.
+#[derive(Debug)]
+enum Stop {
+    /// Something keeps the folder, as its row says it; never counted as a failure.
+    Kept(PruneKept),
+    /// A failure, counted: git did not answer in time (`GitBusy`), or its lock could not be
+    /// taken off again.
+    Failed(FailWhy),
+}
+
+impl Stop {
+    /// Why, as the mark's `released` line says it.
+    fn why(&self) -> String {
+        match self {
+            Self::Kept(kept) => Kept::from(kept.clone()).why(),
+            Self::Failed(FailWhy::GitBusy) => GIT_TOOK_TOO_LONG.to_owned(),
+            Self::Failed(FailWhy::Git(why)) => why.clone(),
+            Self::Failed(_) => "git could not finish checking this folder".to_owned(),
+        }
+    }
+}
+
+/// What a removal says where a git call inside its mark ran past `Limits::git_timeout`.
+pub(crate) const GIT_TOOK_TOO_LONG: &str =
+    "git did not answer in time while purlis was checking this folder";
+
+/// [`unread`]'s reason, as a [`Stop`].
+fn unread_stop(why: String) -> Stop {
+    Stop::Kept(PruneKept::NotFinished(finished::NotFinished::Unread(
+        plainly(&why),
+    )))
+}
+
+/// `text` as one plain line, whole (D28.14): an error here may carry a name from the folder or
+/// git's own words, which anyone with the folder could write. A control character parts words,
+/// and what draws as nothing or turns the text around goes; nothing is cut.
+fn plainly(text: &str) -> String {
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's clock for the git calls inside a mark ([`crate::worktree::git::mark::Within`]).
+    pub(super) static MARK_CLOCK: std::cell::RefCell<Option<worktree::git::mark::Within>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// How long the git calls inside a mark may run: `limits.git_timeout`, or a test's clock.
+fn mark_clock(limits: &super::Limits) -> worktree::git::mark::Within {
+    #[cfg(test)]
+    if let Some(within) = MARK_CLOCK.with(|held| held.borrow().clone()) {
+        return within;
+    }
+    worktree::git::mark::Within::After(limits.git_timeout)
+}
+
+/// **Steps 7 to 9** (A3b.1, R-114's later part, R-109, R-110, R-115, R-510; design §3.4) of
+/// `one`, whose `marked` line is written, inside its checked folder, every git call held to
+/// `Limits::git_timeout`: git's registration locked; manifest M0 taken and its tree kept; then
+/// the full judge. Then, standing in for steps 10 and 11 until A3b.2, the registration unlocked
+/// and the folder walked again and compared with M0, with no git (R-100). `Err` with what stops
+/// it, the registration unlocked where this locked it; anything that cannot be read stops it
+/// (fail closed). A folder already gone has nothing to judge.
+fn before_the_move(
+    plane: &Path,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    one: &Candidate,
+    mark: &Mark,
+    marked: &Marked,
+    broker: &dyn Broker,
+) -> Result<(), Stop> {
+    if one.gone {
+        return Ok(());
+    }
+    let mut answer: Option<Result<(), Stop>> = None;
+    let checked = broker.in_folder(plane, &one.folder, asked.isolation, &mut || {
+        let (judged, timed_out) = worktree::git::mark::within(mark_clock(asked.limits), || {
+            in_place_steps(plane, asked, now, one, mark, marked)
+        });
+        let judged = match judged {
+            _ if timed_out => Err(Stop::Failed(FailWhy::GitBusy)),
+            judged => judged,
+        };
+        // Every way out before the move unlocks: a lock that is not this mark's is never taken
+        // off, so this is safe where step 7 did not lock it.
+        let unlocked = worktree::git::mark::within(mark_clock(asked.limits), || {
+            unlock_own(plane, &one.folder, mark.id)
+        });
+        #[cfg(test)]
+        if let Some(arrive) = AFTER_THE_JUDGE.with(|held| held.borrow_mut().take()) {
+            arrive();
+        }
+        answer = Some(match (judged, unlocked) {
+            // purlis's own lock left on git's record is said, whatever the judge found: it is
+            // a failure to see to, never folded into a reason to keep.
+            (_, (Err(why), _)) => Err(Stop::Failed(FailWhy::Git(plainly(&why)))),
+            // Another's lock keeps it, for that reason (C45), whatever the judge found.
+            (_, (Ok(Some(reason)), _)) => Err(Stop::Kept(PruneKept::Locked(Some(reason)))),
+            (Err(stop), _) => Err(stop),
+            (Ok(_), (Ok(None), true)) => Err(Stop::Failed(FailWhy::GitBusy)),
+            (Ok(taken), (Ok(None), false)) => unchanged_since_judged(taken),
+        });
+    });
+    match (checked, answer) {
+        (Ok(()), Some(answer)) => answer,
+        (Err(why), _) => Err(unread_stop(why)),
+        (Ok(()), None) => Err(unread_stop(
+            "it could not be judged again before it was removed".to_owned(),
+        )),
+    }
+}
+
+/// What steps 7 to 9 took, for the comparison after them: the folder, its git record and M0.
+#[cfg(unix)]
+type Taken = (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    super::manifest::Manifest,
+);
+/// Off unix, nothing: A2.4's judge alone stands before the move (R-622).
+#[cfg(not(unix))]
+type Taken = ();
+
+#[cfg(test)]
+thread_local! {
+    /// A test's arrival after the judge and the unlock, before the comparison with M0.
+    pub(super) static AFTER_THE_JUDGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// [`before_the_move`]'s steps 7 to 9, inside the checked folder: what they took, for the
+/// comparison after them.
+fn in_place_steps(
+    plane: &Path,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    one: &Candidate,
+    mark: &Mark,
+    marked: &Marked,
+) -> Result<Taken, Stop> {
+    #[cfg(unix)]
+    {
+        let Folder { ws, repo, piece } = &one.folder;
+        // Step 7: git's lock on the registration.
+        worktree::lock_registration(plane, ws, repo, piece, mark.id)
+            .map_err(|why| unread_stop(format!("git's record of it could not be locked: {why}")))?;
+        let (path, record) = folder_and_record(plane, &one.folder).map_err(unread_stop)?;
+        // What is mounted in it, asked before anything walks it: a bind mount is never walked.
+        if let Some(kept) = mounted_by_the_seam(asked, &path) {
+            return Err(Stop::Kept(PruneKept::Mounted(kept)));
+        }
+        // Step 8: manifest M0, its tree kept before anything moves (R-110).
+        let outputs = build_outputs(plane, &one.folder, &path).map_err(unread_stop)?;
+        let m0 = super::manifest::take(&path, &record, outputs, asked.limits.manifest_depth)
+            .map_err(|why| unread_stop(format!("purlis could not read all of it: {why}")))?;
+        asked
+            .records
+            .keep_manifest(mark, &m0.tree_lines)
+            .map_err(|why| {
+                unread_stop(format!(
+                    "purlis could not keep its list of what is in it: {why}"
+                ))
+            })?;
+        // Step 9: the full judge, in place. A mount the walk found keeps it too, whatever the
+        // seam said: a btrfs subvolume is on a device of its own and in no mount table.
+        if let Some(at) = m0.mounted.clone() {
+            return Err(Stop::Kept(PruneKept::Mounted(
+                super::mounts::Kept::Mounted { at },
+            )));
+        }
+        if let Some(said) = git_lock(asked, now, &record).map_err(unread_stop)? {
+            return Err(Stop::Kept(PruneKept::GitLock(said)));
+        }
+        if let Some(kept) = in_place(plane, asked, &one.folder, marked) {
+            return Err(Stop::Kept(kept));
+        }
+        Ok((path, record, m0))
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows keeps today's guarded removal (R-622) until G1: A2.4's first judge alone.
+        let _ = (now, mark);
+        match in_place(plane, asked, &one.folder, marked) {
+            Some(kept) => Err(Stop::Kept(kept)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// **After the judge, no git** (R-100): the folder walked again with M0's build outputs and
+/// compared with M0; any difference, or a walk that cannot be made, keeps it.
+#[cfg(unix)]
+fn unchanged_since_judged((path, record, m0): Taken) -> Result<(), Stop> {
+    match super::manifest::again(&path, &record, &m0) {
+        Ok(m1) if m1.same(&m0) => Ok(()),
+        Ok(_) => Err(unread_stop(CHANGED_WHILE_REMOVING.to_owned())),
+        Err(why) => Err(unread_stop(format!(
+            "purlis could not read all of it: {why}"
+        ))),
+    }
+}
+
+/// Off unix, A2.4's judge alone stands before the move (R-622): there is no walk to compare.
+#[cfg(not(unix))]
+fn unchanged_since_judged((): Taken) -> Result<(), Stop> {
+    Ok(())
+}
+
+/// Takes off git's lock on `folder`'s registration where `mark` wrote it; a registration not
+/// locked, or gone, is nothing to do. Why where it could not be.
+fn unlock_own(plane: &Path, folder: &Folder, mark: ulid::Ulid) -> Result<Option<String>, String> {
+    match worktree::unlock_registration(plane, &folder.ws, &folder.repo, &folder.piece, mark) {
+        Ok(worktree::Unlocked::TakenOff | worktree::Unlocked::NotLocked) => Ok(None),
+        Ok(worktree::Unlocked::ByAnother(reason)) => Ok(Some(reason)),
+        Err(why) => Err(format!(
+            "git's lock on its record could not be taken off: {why}"
+        )),
+    }
+}
+
+/// `folder`'s path, as the kernel names it, and its git record `<clone>/.git/worktrees/<id>/`,
+/// confirmed by the folder's own pointer ([`worktree::pointer::verified`]).
+#[cfg(unix)]
+fn folder_and_record(
+    plane: &Path,
+    folder: &Folder,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let Folder { ws, repo, piece } = folder;
+    let path = worktree::path_for(plane, ws, repo, piece).map_err(|why| why.to_string())?;
+    let path =
+        worktree::confine::within_workspace(plane, ws, &path).map_err(|why| why.to_string())?;
+    let clone = worktree::clone_dir(plane, ws, repo).map_err(|why| why.to_string())?;
+    let record = worktree::pointer::verified(&clone.join(".git"), &path, piece)
+        .map_err(|why| format!("its git record could not be confirmed: {why}"))?;
+    Ok((path, record))
+}
+
+/// `folder`'s build outputs (R-008), relative to `path`, from one `git status --ignored`.
+#[cfg(unix)]
+fn build_outputs(plane: &Path, folder: &Folder, path: &Path) -> Result<Vec<String>, String> {
+    let Folder { ws, repo, piece } = folder;
+    let ignored = standing::ignored(plane, ws, repo, piece)
+        .map_err(|why| why.to_string())?
+        .ok_or_else(|| format!("{repo} · {piece} is not there"))?
+        .ok_or_else(|| format!("git would not say which files it ignores in {repo} · {piece}"))?;
+    crate::measure::build_outputs_in(path, &ignored)
+        .into_iter()
+        .map(|(at, _)| {
+            at.strip_prefix(path)
+                .ok()
+                .and_then(|rel| rel.to_str())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("a build output of {repo} · {piece} is not in it"))
+        })
+        .collect()
+}
+
+/// **What the `Mounts` seam says is mounted in `path`** (R-140), asked before M0: the run's
+/// own where it was given one, else this machine's mount table on Linux. Off Linux there is no
+/// table: M0's own device comparison stands for it (`Manifest::mounted`).
+#[cfg(unix)]
+fn mounted_by_the_seam(asked: &Asked<'_>, path: &Path) -> Option<super::mounts::Kept> {
+    if let Some(mounts) = asked.mounts {
+        return super::mounts::kept(mounts, path);
+    }
+    if cfg!(target_os = "linux") {
+        return super::mounts::kept(&*super::mounts::on_this_machine(), path);
+    }
+    None
+}
+
+/// **A git lock in the folder's git record** (R-115): its `index.lock`, by its age at the run's
+/// time `now`: fresh, [`super::said::GIT_BUSY`]; older than `Limits::index_lock_left_after`,
+/// [`super::said::git_lock_left`] with its path. `None` where there is none; `Err` where it
+/// cannot be read.
+#[cfg(unix)]
+fn git_lock(
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    record: &Path,
+) -> Result<Option<String>, String> {
+    let lock = record.join("index.lock");
+    let found = match lock.symlink_metadata() {
+        Ok(found) => found,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(format!("{} could not be read: {why}", lock.display())),
+    };
+    let modified = found
+        .modified()
+        .ok()
+        .and_then(|at| jiff::Timestamp::try_from(at).ok());
+    let left = modified.is_some_and(|at| {
+        now.duration_since(at)
+            .unsigned_abs()
+            .ge(&asked.limits.index_lock_left_after)
+            && now > at
+    });
+    Ok(Some(if left {
+        super::said::git_lock_left(&lock.display().to_string())
+    } else {
+        super::said::GIT_BUSY.to_owned()
+    }))
 }
 
 /// **Takes `one`'s folder away by today's guarded removal**, its branch kept: the branch goes
@@ -1033,11 +1335,17 @@ pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
             if !has_ended(&steps) {
                 continue;
             }
-            if let Err(why) = worktree::unlock_registration(plane, ws, &repo, &piece.piece, id) {
-                tracing::warn!(
+            match worktree::unlock_registration(plane, ws, &repo, &piece.piece, id) {
+                Ok(worktree::Unlocked::TakenOff | worktree::Unlocked::NotLocked) => {}
+                Ok(worktree::Unlocked::ByAnother(_)) => tracing::warn!(
+                    "purlis: a leftover lock on {repo} · {} stays: git's record of it is \
+                     locked by something other than this removal, so purlis left it as it is",
+                    piece.piece
+                ),
+                Err(why) => tracing::warn!(
                     "purlis: a leftover lock on {repo} · {} stays: {why}",
                     piece.piece
-                );
+                ),
             }
         }
     }

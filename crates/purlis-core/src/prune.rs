@@ -399,6 +399,7 @@ pub fn prune(
             limits: &limits,
             trigger: crate::sweep::Trigger::Prune,
             sizes: sizes.as_ref(),
+            mounts: None,
         },
         now,
         &mut said,

@@ -438,6 +438,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/removing/`](#dataapp-stateclone-keyremoving)
   - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
   - [`<data>/app-state/<clone key>/trash/` and `<project>/<state folder>/trash/`](#dataapp-stateclone-keytrash-and-projectstate-foldertrash)
+  - [`<data>/app-state/<clone key>/trash/<mark>.manifest`](#dataapp-stateclone-keytrashmarkmanifest)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -10278,6 +10279,36 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Removed by:** the deleter of trash entries (A4.1); nothing yet.
 - **Git:** the app state's is outside every project, in the data home; the project's is in the
   project's state folder, which git does not track.
+
+### `<data>/app-state/<clone key>/trash/<mark>.manifest`
+- **Format:** the tree manifest of a folder being removed (map #7990, design §3.4 step 8, A3b.1
+  #8157), named by its mark's ULID: one JSON object per line, in name order, with no header. The
+  first line is the folder's root, `{"root":{"dev":…,"ino":…}}`. Each entry below it is
+  `{"p":"<relative path>","k":"d|f|l|o","s":<size>,"i":<inode>,"c":"<change time, ns>","m":"<modification time, ns>"}`,
+  with `"dev"` added for a folder on another device (a mount point, recorded and never walked
+  into). A build output (R-008) is `{"p":"<relative path>","out":{"dev":…,"ino":…}}`, read by
+  identity only, and only while it is one: a later walk asks again, with no git, so a folder
+  that stopped being one is read whole. The walk goes by held descriptor, `O_NOFOLLOW`, one
+  open folder per level and no deeper than `Limits::manifest_depth` (64), and reads a link as
+  itself; a folder held deeper is not read, and keeps its folder.
+  The file's `sha256:<hex>` is the `tree` digest a later `moved` line carries
+  (`sweep::manifest::digest`), and reading it back checks it against that digest, so a changed
+  file is refused (`sweep::trash::kept_manifest`, `sweep::manifest::bound`). The git record's
+  lines are not kept: their digest alone (`record`) is compared.
+- **Private:** made in the app state's trash folder, with that folder's checks; created
+  exclusively (`O_EXCL`), synced, `0600`. Unix only.
+- **Sandbox:** under the app state's trash read and write denial
+  (`sandbox::app_state_trash_held`), so no chat reads the list of a folder's paths.
+- **Status:** **internal**. Written at step 8 of every removal that reaches it
+  (`sweep::removing`); nothing reads it back yet but the tests and the recovery that A3b.2
+  brings.
+- **Tier:** Machine, device-bound, transient — a removal's own record of what it saw, kept as
+  long as its mark; nothing rebuilds it.
+- **Written by:** `sweep::trash::keep_manifest`, only the person's processes.
+- **Removed by:** `sweep::trash::forget_manifest` when its mark is released before its folder
+  moved; otherwise it expires with its mark, by the deleter of trash entries (A4.1), nothing
+  yet.
+- **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate
 - **Format:** the forge proxy's listener (one login, slice A2; ADR 0128 D3a to D3c) makes, for each
