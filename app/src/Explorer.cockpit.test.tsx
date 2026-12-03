@@ -166,7 +166,10 @@ function cockpit({
   );
 }
 
-const header = () => screen.getByRole("region", { name: "Branch fix/one" });
+/** The narrowed head (N2.1, R-380): its surface, named for the place. */
+const header = () => screen.getByRole("region", { name: "Only fix/one, svc" });
+/** Line two's facts (R-381, R-440's later part). */
+const facts = () => header().querySelector('[data-part-of="facts"]');
 
 describe("the branch cockpit", () => {
   it("narrows the explorer to the branch: its state, then its files, and no chat (#1673)", async () => {
@@ -174,9 +177,10 @@ describe("the branch cockpit", () => {
     draw();
 
     expect(screen.queryByRole("treegrid", { name: "Repos and branches" })).toBeNull();
-    expect(within(header()).getByRole("heading", { name: "fix/one" })).toBeTruthy();
-    await within(header()).findByText("2 ahead, 1 behind main");
-    await within(header()).findByText("2 changes");
+    expect(
+      within(header()).getByRole("heading", { name: "Explorer: only fix/one, svc" }),
+    ).toHaveTextContent("Only fix/one");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · ↑2 ↓1 · 2 changes"));
 
     const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const rows = within(tree).getAllByRole("row");
@@ -187,46 +191,46 @@ describe("the branch cockpit", () => {
     await within(tree).findByRole("row", { name: /README\.md/ });
   });
 
-  it("draws no workspaces above the cockpit, and its breadcrumb names the workspace (qw358)", async () => {
+  it("draws no workspaces above the cockpit, and its head's way back out is Whole workspace (qw358, R-381)", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     draw();
-    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
 
     expect(screen.queryByRole("tree", { name: "Workspaces of this project" })).toBeNull();
     expect(screen.queryByRole("treegrid", { name: "Repos and branches" })).not.toBeInTheDocument();
-    // Which workspace the branch is in is still said, on the way back out.
-    expect(crumbs).toHaveTextContent("alpha");
+    // No breadcrumb: the head names the place once (D8.13).
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(within(header()).getByRole("button", { name: "Whole workspace" })).toBeTruthy();
   });
 
   it("says a branch with no base recorded has none, rather than a count", async () => {
     core({ ahead: 0, behind: 0, base: null });
     draw();
 
-    await within(header()).findByText("No base recorded");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · No base recorded"));
   });
 
   it("says a count the core stopped past its cap as that many or more (#1152)", async () => {
     core({ ahead: 10_001, behind: 1234, base: "main" });
     draw();
 
-    await within(header()).findByText("10,000+ ahead, 1,234 behind main");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · ↑10,000+ ↓1,234"));
   });
 
   it("says a count of exactly the cap as it is (#1152)", async () => {
     core({ ahead: 3, behind: 10_000, base: "main" });
     draw();
 
-    await within(header()).findByText("3 ahead, 10,000 behind main");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · ↑3 ↓10,000"));
   });
 
   it("says why it could not read how far the branch is", async () => {
     core("charter could not read the branch: it took too long");
     draw();
 
-    await within(header()).findByText(/it took too long/);
+    expect(await within(header()).findByRole("alert")).toHaveTextContent(/it took too long/);
   });
 
-  it("runs the explorer's own Merge and Done rows from its header", async () => {
+  it("runs the explorer's own Merge into main and Mark done rows from its head", async () => {
     core({ ahead: 1, behind: 0, base: "main" });
     const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc");
     const done = offer("worktree.done:svc/one", "Mark branch fix/one done", false);
@@ -239,8 +243,8 @@ describe("the branch cockpit", () => {
       onPress,
     });
 
-    await userEvent.click(within(header()).getByRole("button", { name: "Merge" }));
-    const doneButton = within(header()).getByRole("button", { name: "Done" });
+    await userEvent.click(within(header()).getByRole("button", { name: "Merge into main" }));
+    const doneButton = within(header()).getByRole("button", { name: "Mark done" });
 
     expect(onPress).toHaveBeenCalledWith(merge);
     // A row the catalogue cannot run is drawn, disabled, with why.
@@ -248,14 +252,12 @@ describe("the branch cockpit", () => {
     expect(tipOf(doneButton)).toContain("no project");
   });
 
-  it("steps back out on Esc and on the breadcrumb", async () => {
+  it("steps back out on Esc and on Whole workspace", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const onFocus = vi.fn();
     draw({ onFocus });
 
-    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByText("fix/one").getAttribute("aria-current")).toBe("location");
-    await userEvent.click(within(crumbs).getByRole("button", { name: "alpha" }));
+    await userEvent.click(within(header()).getByRole("button", { name: "Whole workspace" }));
     expect(onFocus).toHaveBeenLastCalledWith(undefined);
 
     onFocus.mockClear();
@@ -427,7 +429,7 @@ describe("the branch cockpit", () => {
           />
         </ChatsHere.Provider>,
       );
-    const cockpitDrawn = () => screen.queryByRole("region", { name: /^Branch / }) !== null;
+    const cockpitDrawn = () => screen.queryByRole("region", { name: /^Only / }) !== null;
 
     drawWith({ ...STATE, pieces: {}, piecesRefused: { svc: "git refused" } });
     expect(cockpitDrawn()).toBe(false);
@@ -505,14 +507,14 @@ describe("a repo's own folder's cockpit (#1152)", () => {
     const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc");
     drawRepo(REPO_STATE, new Map([[merge.id, merge]]));
 
-    const head = screen.getByRole("region", { name: "Repo svc" });
-    expect(within(head).getByRole("heading", { name: "svc" })).toBeTruthy();
-    await within(head).findByText("on main · 1 ahead, 0 behind origin/main");
-    expect(within(head).queryByRole("button", { name: "Merge" })).toBeNull();
-    expect(within(head).queryByRole("button", { name: "Done" })).toBeNull();
-
-    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByText("svc").getAttribute("aria-current")).toBe("location");
+    const head = screen.getByRole("region", { name: "Only svc" });
+    expect(within(head).getByRole("heading", { name: "Explorer: only svc" })).toBeTruthy();
+    // A repo's own folder reads "on main", with none of Merge, Done and Copy branch name (R-381).
+    await waitFor(() =>
+      expect(head.querySelector('[data-part-of="facts"]')).toHaveTextContent(/^svc · on main/),
+    );
+    for (const name of ["Merge into main", "Mark done", "Copy branch name"])
+      expect(within(head).queryByRole("button", { name })).toBeNull();
 
     const tree = screen.getByRole("treegrid", { name: "Files of svc" });
     const rows = within(tree).getAllByRole("row");
@@ -523,11 +525,11 @@ describe("a repo's own folder's cockpit (#1152)", () => {
   it("stands while the workspace holds the repo, and not once it is gone", () => {
     core({ ahead: 0, behind: 0, base: null });
     drawRepo(REPO_STATE);
-    expect(screen.queryByRole("region", { name: "Repo svc" })).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Only svc" })).not.toBeNull();
     cleanup();
 
     drawRepo({ ...REPO_STATE, panels: { ...PANELS, repos: [] } });
-    expect(screen.queryByRole("region", { name: "Repo svc" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Only svc" })).toBeNull();
   });
 });
 
@@ -561,7 +563,7 @@ describe("the cockpit beside the Repos view (#1737)", () => {
       </ChatsHere.Provider>,
     );
     // The cockpit is Explorer's; the Repos view keeps its tree, and the trouble with it.
-    expect(screen.getByRole("region", { name: "Branch fix/one" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Only fix/one, svc" })).toBeTruthy();
     expect(screen.getByRole("treegrid", { name: "Repos and branches" })).toBeTruthy();
     expect(said()).toBe(1);
     expect(

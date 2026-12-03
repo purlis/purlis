@@ -145,6 +145,24 @@ const APART: &[Drawn] = &[
         around: &[],
         on: Some("surface.overlay"),
     },
+    // The narrowed head's steps (N2.1 #8179): drawn on the button family's root inside the head,
+    // under the pointer and pressed; no element of the head's own is either.
+    Drawn {
+        family: "explorer-head",
+        part: "hover",
+        css: "ui/explorer-head/explorer-head.css",
+        own: &["[data-scope=\"explorer-head\"][data-part=\"root\"]\n  [data-scope=\"button\"][data-part=\"root\"]:is([data-hovered], [data-open]):not([data-disabled])"],
+        around: &[],
+        on: None,
+    },
+    Drawn {
+        family: "explorer-head",
+        part: "pressed",
+        css: "ui/explorer-head/explorer-head.css",
+        own: &["[data-scope=\"explorer-head\"][data-part=\"root\"]\n  [data-scope=\"button\"][data-part=\"root\"][data-pressed]:not([data-disabled])"],
+        around: &[],
+        on: None,
+    },
 ];
 
 /// The window's sources, `app/src`.

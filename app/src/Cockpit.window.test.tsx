@@ -133,8 +133,10 @@ describe("the branch cockpit in the window (FM-5)", () => {
     const menu = await screen.findByRole("menu");
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Focus" }));
 
-    const head = await screen.findByRole("region", { name: "Branch one" });
-    await within(head).findByText("3 ahead, 0 behind main");
+    const head = await screen.findByRole("region", { name: "Only one, svc" });
+    await waitFor(() =>
+      expect(head.querySelector('[data-part-of="facts"]')).toHaveTextContent(/^svc · ↑3 ↓0/),
+    );
     await waitFor(() => expect(said(asked).at(-1)).toEqual(ONE));
 
     // Esc is the cockpit's from a row of its tree. The row is waited for (the branch's files are
@@ -202,7 +204,7 @@ describe("the branch cockpit in the window (FM-5)", () => {
     render(<App />);
     await showTheExplorer();
 
-    await screen.findByRole("region", { name: "Branch one" });
+    await screen.findByRole("region", { name: "Only one, svc" });
     const explorer = screen.getByRole("navigation", { name: "Explorer" });
     expect(within(explorer).queryByRole("treegrid", { name: "Repos and branches" })).toBeNull();
     // The Repos view is the Panel's (#1737): it keeps the tree, where another branch is picked.
