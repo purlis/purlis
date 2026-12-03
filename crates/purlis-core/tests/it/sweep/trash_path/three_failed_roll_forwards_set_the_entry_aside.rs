@@ -51,6 +51,7 @@ pub fn run(f: &Fixture, records: &Memory, bench: &Bench, trigger: Trigger) {
             limits: &Limits::default(),
             stopped: &|| false,
             cache: &purlis_core::finished::RequestCache::empty(),
+            ask: purlis_core::finished::Forges::unasked(),
         },
         &|_| {},
         Some(&path),
