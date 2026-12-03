@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796275687320,
+  "lastUpdate": 1796288602741,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67032,6 +67032,48 @@ window.BENCHMARK_DATA = {
             "value": 101.565749,
             "unit": "ms",
             "extra": "median of 5 runs: 99.850, 101.229, 101.566, 103.010, 103.200 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "90f99dc01f155a8059fe7392f8d269bae8d71709",
+          "message": "Tests: the padded-line timing test's debug bound is 8 s (#8774) (#8776)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XA9MK8DYVF2S8RGP6G787D\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T08:15:32Z",
+          "tree_id": "3ca1874c11462f8fe90cb0a7a2709a48bf30b96c",
+          "url": "https://github.com/purlis/purlis/commit/90f99dc01f155a8059fe7392f8d269bae8d71709"
+        },
+        "date": 1796288592678,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.574397,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.571, 0.572, 0.574, 0.575, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3252615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.316, 16.325, 16.330, 16.377 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1001425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.754, 101.049, 101.100, 102.164, 102.395 ms"
           }
         ]
       }
