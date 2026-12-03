@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796307522146,
+  "lastUpdate": 1796312305846,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67578,6 +67578,48 @@ window.BENCHMARK_DATA = {
             "value": 101.80646100000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.171, 101.680, 101.806, 102.076, 102.578 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "882acdf3b87b3bba78e337caa4c3082615c744fc",
+          "message": "Bump cookie from 0.18.2 to 0.18.3 in /tools/artifact-isolation-probe (#8585)\n\nBumps [cookie](https://github.com/rwf2/cookie-rs) from 0.18.2 to 0.18.3.\n- [Changelog](https://github.com/rwf2/cookie-rs/blob/master/CHANGELOG.md)\n- [Commits](https://github.com/rwf2/cookie-rs/compare/0.18.2...0.18.3)\n\n---\nupdated-dependencies:\n- dependency-name: cookie\n  dependency-version: 0.18.3\n  dependency-type: indirect\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-03T14:52:36Z",
+          "tree_id": "1db6a9c8e037b1564c6faac9ff3203638c7b64b9",
+          "url": "https://github.com/purlis/purlis/commit/882acdf3b87b3bba78e337caa4c3082615c744fc"
+        },
+        "date": 1796312295464,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7086035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.685, 0.705, 0.709, 0.710, 0.712 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6148645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.129, 16.505, 16.615, 16.702, 16.726 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0249905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.127, 101.894, 102.025, 102.105, 102.161 ms"
           }
         ]
       }
