@@ -77,8 +77,17 @@ async function untilListed(expected: string[]): Promise<void> {
  * Focused rather than assumed, for the reason in this file's own docstring: one app process
  * serves the whole run, so what this spec finds depends on what ran before it.
  */
-/** The narrowed head of the fixture branch (N2.1), and nothing else that names the branch. */
-const COCKPIT_HEAD = "aria/Explorer: only fix-login, svc";
+/** The narrowed head's title for the fixture branch (N2.1), and nothing else that names the
+ *  branch. `aria/` finds the element that holds the name as its `aria-label`: the title. */
+const COCKPIT_TITLE = "aria/Explorer: only fix-login, svc";
+
+/** **The narrowed head itself**: the region its title names (`aria-labelledby`), whose text is
+ *  the title and both lines under it. */
+async function cockpitHead(): Promise<ReturnType<typeof $>> {
+  const title = await $(COCKPIT_TITLE);
+  await title.waitForDisplayed({ timeout: 20_000 });
+  return $(`[aria-labelledby="${await title.getAttribute("id")}"]`);
+}
 
 async function onAlpha(): Promise<void> {
   await untilListed(["alpha", "beta"]);
@@ -600,7 +609,7 @@ describe("the explorer", () => {
 
       // By its name: the narrowed head, "Only fix-login", and the cockpit's own tree. Inside the
       // Explorer: the Search view's scope list names the branch too (#1676).
-      const head = await $(COCKPIT_HEAD);
+      const head = await cockpitHead();
       await head.waitForDisplayed({ timeout: 20_000 });
       await browser.waitUntil(async () => (await head.getText()).includes("svc · ↑0 ↓0"), {
         timeout: 60_000,
@@ -631,7 +640,7 @@ describe("the explorer", () => {
         timeout: 20_000,
         timeoutMsg: "Esc did not step back out of the cockpit",
       });
-      await expect(await $(COCKPIT_HEAD)).not.toBeExisting();
+      await expect(await $(COCKPIT_TITLE)).not.toBeExisting();
     } finally {
       // One app process serves the whole run: the explorer and the clone are left as found.
       const whole = await $("aria/Whole workspace");
