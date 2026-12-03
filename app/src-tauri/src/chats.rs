@@ -928,6 +928,16 @@ pub struct Chats {
     /// The runs ended so that the same chat starts again at once (ADR 0067 as amended
     /// 2026-10-16): their program's end is no end of the chat, and is taken as none.
     replacing: Mutex<std::collections::HashSet<u32>>,
+    /// The chats, by id, whose start under way is a restart owed solely to hand a chat put back
+    /// a forge route (#7962): held to the route its earlier run still has, or not started
+    /// (#8673). Marked by [`Self::restart`] for that one start alone.
+    #[cfg(feature = "forge-wiring")]
+    held_to_its_route: Mutex<std::collections::HashSet<String>>,
+    /// The chats, by id, a grant was taken back from ([`Self::revoke`], Keep blocked) or whose
+    /// restart the person asked for ([`Self::ask_restart`]) since they last restarted: their
+    /// next restart may narrow them, so nothing holds it back (#8673, #8704).
+    #[cfg(feature = "forge-wiring")]
+    narrowed_since: Mutex<std::collections::HashSet<String>>,
     late_notes: Mutex<HashMap<u32, Vec<String>>>,
     /// The chats told what their settings left out on the way to a runner, by session, so a chat
     /// started again says it once (#3867).
@@ -1705,6 +1715,24 @@ pub const A_NEW_FORGE_ROUTE: &str = "⬢ purlis: started again on this conversat
     because purlis restarted, and the forge route this chat's git and gh used went with it. It \
     has a new route now, so git push and gh reach the forge again.";
 
+/// Whether a restart owed `told` is owed solely to hand a chat put back a forge route (#7962,
+/// [`A_NEW_FORGE_ROUTE`]): the one restart held to the route its earlier run still has (#8673).
+/// One the person asked for, with nothing to tell, or one owed anything besides, is not.
+#[cfg(feature = "forge-wiring")]
+fn owed_only_a_new_route(told: &[String]) -> bool {
+    !told.is_empty() && told.iter().all(|one| one == A_NEW_FORGE_ROUTE)
+}
+
+/// What [`Chats::take_route_hold`] took for one restart (#8673, #8704): the chat's id where the
+/// restart is held to its earlier run's route, and where it had been narrowed since it last
+/// restarted, which a restart that does not start puts back.
+#[cfg(feature = "forge-wiring")]
+#[derive(Debug, PartialEq, Eq)]
+struct RouteHold {
+    held: Option<String>,
+    narrowed: Option<String>,
+}
+
 /// **A grant reserved for one chat and not kept yet** ([`Chats::reserve_grant`], #2454): it
 /// is held by nothing but this, so no start, no Granted list, no live ask and no later Allow
 /// sees it until [`Chats::commit_grant`] keeps it, once its audit is written. Dropped, it was
@@ -1942,6 +1970,10 @@ impl Chats {
             project_settings: crate::projectsettings::Watch::new(),
             sizes: Mutex::new(HashMap::new()),
             replacing: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(feature = "forge-wiring")]
+            held_to_its_route: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(feature = "forge-wiring")]
+            narrowed_since: Mutex::new(std::collections::HashSet::new()),
             floorless: Mutex::new(HashMap::new()),
             untaken: Mutex::new(HashMap::new()),
             one_jobs: Mutex::new(std::collections::HashSet::new()),
@@ -3008,6 +3040,31 @@ impl Chats {
         Ok(session)
     }
 
+    /// **What the window says where `chat` may not start in its branch folder** (A2.3, R-127,
+    /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
+    /// chat outside a branch folder, or one free to start there.
+    fn held_by_a_removal(&self, chat: &Chat) -> Option<String> {
+        let cwd = chat.cwd.as_deref()?;
+        let Some(at) = purlis_core::worktree::locate(&self.project, cwd) else {
+            // A path that names a branch folder but cannot be read as one is held (fail
+            // closed), and one that is gone is said to be; any other is no branch folder's.
+            let (repo, piece) = names_a_branch_folder(&self.project, cwd)?;
+            return Some(if cwd.symlink_metadata().is_err() {
+                format!("{repo}'s branch folder '{piece}' is gone. Start the chat on a new branch.")
+            } else {
+                purlis_core::piececlaim::NotStarted::Unread(
+                    "its folder could not be read".to_owned(),
+                )
+                .in_window()
+            });
+        };
+        let who =
+            purlis_core::pieces::Who::here(None, None, None).for_chat(chat.identity.id.clone());
+        purlis_core::piececlaim::starting(&self.project, &at, &who, jiff::Timestamp::now())
+            .err()
+            .map(|not| not.in_window())
+    }
+
     /// Says why chat `session` runs with no sandbox where the floor could not be applied
     /// (#2071, Q2), or that it does not: each start of a session says it again.
     fn floorless_at(&self, session: u32, why: Option<String>) {
@@ -3466,6 +3523,9 @@ impl Chats {
             }
         };
         let size = self.last_size(session);
+        // **Never held to its earlier run's route** (#8673): that run ends below, before this
+        // one starts, so a start refused for want of a route would leave the chat with no
+        // program at all. Only [`Self::restart`] marks a start held.
         lock(&self.replacing).insert(session);
         // Said while its program still runs, so its end is written `superseded` (ADR 0076
         // §2) wherever the event log is written, before its close is heard there.
@@ -3685,6 +3745,14 @@ impl Chats {
             return Err(format!(
                 "purlis did not restart chat {session}: it is not open."
             ));
+        }
+        // **An asked restart is never held to its route** (#8704): it is how a tightening of
+        // the project's settings (a host or folder revoked for every chat, a pin or policy
+        // changed) reaches a running chat. Marked even while a restart is under way: should that
+        // one fail, its retry is not held either.
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = self.id_of(session) {
+            lock(&self.narrowed_since).insert(id);
         }
         // Read on its own: a lock is never taken while another of these is held.
         let restarting = lock(&self.restarting).contains(&session);
@@ -4013,6 +4081,12 @@ impl Chats {
         if ended {
             self.took_back(id);
         }
+        drop(grants);
+        // Narrowed, as a Revoke is: its next restart is never held to its route (#8704).
+        #[cfg(feature = "forge-wiring")]
+        if ended {
+            lock(&self.narrowed_since).insert(id.to_owned());
+        }
         ended
     }
 
@@ -4220,6 +4294,11 @@ impl Chats {
         if revoked {
             self.took_back(id);
         }
+        drop(grants);
+        #[cfg(feature = "forge-wiring")]
+        if revoked {
+            lock(&self.narrowed_since).insert(id.to_owned());
+        }
         revoked
     }
 
@@ -4246,6 +4325,18 @@ impl Chats {
                 "purlis did not restart chat {session}: it is owed no restart."
             ));
         };
+        // **Held to its route only where the restart hands one back and nothing else** (#8673):
+        // a restart owed for anything besides, a tightening above all (a grant revoked or taken
+        // back, a pin narrowed), always starts, with no route if none can be made, as it did
+        // before; the old program never keeps what was taken back from it.
+        // The mark is taken now, before this start compiles what the chat holds, so a revoke
+        // while it starts marks the next restart.
+        #[cfg(feature = "forge-wiring")]
+        let RouteHold { held, narrowed } = self.take_route_hold(session, &told);
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = &held {
+            lock(&self.held_to_its_route).insert(id.clone());
+        }
         let started = self.again_on_its_conversation(session).and_then(|again| {
             if again.resume.is_none() {
                 let reaches = if told.is_empty() {
@@ -4281,6 +4372,17 @@ impl Chats {
             }
             Ok((started, woke))
         });
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = &held {
+            lock(&self.held_to_its_route).remove(id);
+        }
+        // A restart that did not start narrowed nothing: its next one still does.
+        #[cfg(feature = "forge-wiring")]
+        if started.is_err()
+            && let Some(id) = narrowed
+        {
+            lock(&self.narrowed_since).insert(id);
+        }
         match started {
             Ok((started, woke)) => {
                 // Told once: the work it was told of is the old program's, gone with it.
@@ -4303,6 +4405,24 @@ impl Chats {
                 Err(why)
             }
         }
+    }
+
+    /// **Takes chat `session`'s narrowed mark, and whether its restart, owed `told`, is held to
+    /// its earlier run's route** (#8673): only one owed solely to hand it a route back
+    /// ([`A_NEW_FORGE_ROUTE`]), with no grant of it taken back and no restart asked for since it
+    /// last restarted. Never a restart for its project settings
+    /// ([`Self::restart_for_project_settings`]), which ends the old run first.
+    ///
+    /// The mark is taken in one hold and `held` read from what it took (#8704): a revoke landing
+    /// between a look and a take would otherwise be taken unread, and the restart held.
+    #[cfg(feature = "forge-wiring")]
+    fn take_route_hold(&self, session: u32, told: &[String]) -> RouteHold {
+        let id = self.id_of(session);
+        let narrowed = id
+            .clone()
+            .filter(|id| lock(&self.narrowed_since).remove(id));
+        let held = id.filter(|_| narrowed.is_none() && owed_only_a_new_route(told));
+        RouteHold { held, narrowed }
     }
 
     /// Wakes hibernated chat `session` (SC-4a, #7630): the same chat on its conversation, in
@@ -5340,6 +5460,67 @@ impl Chats {
         sign_in: Option<&purlis_core::profilesignin::AtStart>,
         first_message: Option<&str>,
     ) -> Result<u32, String> {
+        // A folder purlis is removing starts no chat (A2.3, R-127), on a profile or on none:
+        // refused before anything runs where its mark is already there. The person's own shell
+        // is not held (ADR 0027, amended 2026-11-29).
+        let held = !operator_shell;
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            return Err(refused);
+        }
+        let session = self.open_it_checked(
+            chat,
+            program,
+            command,
+            args,
+            env,
+            harness,
+            declared,
+            conversation,
+            how,
+            plugins,
+            sandbox,
+            unsandboxed,
+            size,
+            operator_shell,
+            why,
+            sign_in,
+            first_message,
+        )?;
+        // And read again now the chat is registered as open, under the lock a mark is taken
+        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
+        // two one always sees the other. Refused here, the session is closed.
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            if let Err(why) = self.close(session) {
+                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
+            }
+            return Err(refused);
+        }
+        Ok(session)
+    }
+
+    /// [`Self::open_it`] without the removal's check: the session, started again once where its
+    /// first run's project settings failed.
+    #[allow(clippy::too_many_arguments)]
+    fn open_it_checked(
+        &self,
+        chat: &Chat,
+        program: String,
+        command: Vec<String>,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        harness: Option<Harness>,
+        declared: Option<&purlis_core::harness_declaration::Declaration>,
+        conversation: Option<String>,
+        how: purlis_core::reopen::Reopened,
+        plugins: &purlis_core::harness_plugin::Chosen,
+        sandbox: Option<&purlis_core::sandbox::Applied>,
+        unsandboxed: Option<&purlis_core::sandbox::Lifted>,
+        size: Size,
+        operator_shell: bool,
+        why: Why,
+        sign_in: Option<&purlis_core::profilesignin::AtStart>,
+        first_message: Option<&str>,
+    ) -> Result<u32, String> {
         let again = (
             program.clone(),
             command.clone(),
@@ -5579,18 +5760,28 @@ impl Chats {
                             crate::forgeroute::guard_reattached(chat_id, run, project, chain)
                                 .map(Ok)
                         }
-                        // A chat another chat started has a route wherever that chat has one, or
-                        // is not started (#7870).
-                        Some(from) => {
-                            let handed = crate::forgeroute::Handed {
+                        // A restart owed solely to hand a chat put back a route (#7962), which
+                        // keeps the old run open until this one starts, gets one where its
+                        // earlier run has one, or is not started again (#8673); no other start
+                        // is held to its earlier run. A chat another chat started has a route
+                        // wherever that chat has one, or is not started (#7870).
+                        from => {
+                            let put_back = lock(&self.held_to_its_route).contains(chat_id);
+                            let handed = from.as_ref().map(|from| crate::forgeroute::Handed {
                                 parent: from.id.clone(),
                                 lane: chat.cwd.as_deref().and_then(crate::forgeroute::lane_of),
                                 // No id until this start minted one: never started before.
                                 first_start: chat.identity.id.is_none(),
-                            };
-                            crate::forgeroute::guard_handed(chat_id, run, project, chain, &handed)
+                            });
+                            crate::forgeroute::guard_again(
+                                chat_id,
+                                run,
+                                project,
+                                chain,
+                                handed.as_ref(),
+                                put_back,
+                            )
                         }
-                        None => crate::forgeroute::guard(chat_id, run, project, chain).map(Ok),
                     }
                 })
                 .transpose()
@@ -11287,6 +11478,38 @@ pub(crate) fn task_of(
     })
 }
 
+/// The `(repo, piece)` of the branch folder of the project at `project` that `cwd` lies in, or
+/// below: `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`. Read as written and with the
+/// links of both resolved as far as they are there, so a path spelled through a link names its
+/// folder even where the folder is gone.
+fn names_a_branch_folder(project: &Path, cwd: &Path) -> Option<(String, String)> {
+    let workspaces = project.join("workspaces");
+    let spellings = |path: &Path| [Some(path.to_path_buf()), real_as_far_as_there(path)];
+    spellings(cwd).into_iter().flatten().find_map(|cwd| {
+        spellings(&workspaces)
+            .into_iter()
+            .flatten()
+            .find_map(|workspaces| {
+                let mut parts = cwd.strip_prefix(&workspaces).ok()?.components();
+                let _ws = parts.next()?;
+                if parts.next()?.as_os_str() != purlis_core::worktree::DIR_NAME {
+                    return None;
+                }
+                let repo = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                let piece = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                Some((repo, piece))
+            })
+    })
+}
+
+/// `path` with the links of its longest part that is there resolved, and the rest as written.
+fn real_as_far_as_there(path: &Path) -> Option<std::path::PathBuf> {
+    path.ancestors().find_map(|there| {
+        let real = there.canonicalize().ok()?;
+        Some(real.join(path.strip_prefix(there).ok()?))
+    })
+}
+
 /// The built-in skills of the bundle beside this app, which count against a chat's skill budget
 /// in its restart stamp as they do where the chat is armed (SK-15).
 fn built_in_skills_here() -> Option<std::path::PathBuf> {
@@ -11324,3 +11547,7 @@ mod windows_tests;
 #[cfg(test)]
 #[path = "chats/tests/switching.rs"]
 mod switching_tests;
+
+#[cfg(all(test, unix))]
+#[path = "chats/tests/a_start_in_a_folder_being_removed.rs"]
+mod a_start_in_a_folder_being_removed_tests;

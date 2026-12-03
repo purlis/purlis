@@ -196,8 +196,37 @@ pub fn mark_removal(
     who: &crate::pieces::Who,
     now: Timestamp,
 ) -> Result<Option<Marking>, String> {
+    mark_removal_telling(root, folder, deletes_branch, a_chat, who, now).map_err(|not| match not {
+        NotMarked::AlreadyRemoving => format!(
+            "purlis is already removing {} · {}, so this removal was not started",
+            folder.repo, folder.piece
+        ),
+        NotMarked::Refused(why) => why,
+    })
+}
+
+/// **Why [`mark_removal_telling`] took no mark.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotMarked {
+    /// The folder's open marker stands: another removal has it (design §3.4's step 3). The
+    /// person's own terminal is told [`crate::sweep::ALREADY_REMOVING`] and exits 0 (R-129).
+    AlreadyRemoving,
+    /// The mark could not be held or written, as said: the removal is refused.
+    Refused(String),
+}
+
+/// [`mark_removal`], saying apart a folder being removed already (A2.3, R-129).
+pub fn mark_removal_telling(
+    root: &Path,
+    folder: &crate::sweep::Folder,
+    deletes_branch: bool,
+    a_chat: bool,
+    who: &crate::pieces::Who,
+    now: Timestamp,
+) -> Result<Option<Marking>, NotMarked> {
     use crate::sweep::{BranchFate, LastCommit, Mark, Marked, RemovedWhy, Step, Trigger, Writer};
-    let records = records_for(root, a_chat, false, now)?;
+    let refused = NotMarked::Refused;
+    let records = records_for(root, a_chat, false, now).map_err(refused)?;
     if records.unrecorded().is_some() {
         return Ok(None);
     }
@@ -221,23 +250,21 @@ pub fn mark_removal(
             .unwrap_or_default()
     };
     let mark = Mark {
-        id: crate::sweep::mark_id_at(now).map_err(|why| why.to_string())?,
+        id: crate::sweep::mark_id_at(now).map_err(|why| refused(why.to_string()))?,
         folder: folder.clone(),
     };
     // Under the claims lock: one small read and the mark, nothing else (R-113).
-    let claims = crate::piececlaim::locked_for(root, ws, who, now)?;
+    let claims = crate::piececlaim::locked_for(root, ws, who, now).map_err(refused)?;
     if records
         .being_removed(folder)
-        .map_err(|why| why.to_string())?
+        .map_err(|why| refused(why.to_string()))?
     {
-        return Err(format!(
-            "purlis is already removing {repo} · {piece}, so this removal was not started"
-        ));
+        return Err(NotMarked::AlreadyRemoving);
     }
     let held = records
         .lock_mark(&mark)
-        .map_err(|why| why.to_string())?
-        .ok_or_else(|| "another process holds the new mark's lock".to_owned())?;
+        .map_err(|why| refused(why.to_string()))?
+        .ok_or_else(|| refused("another process holds the new mark's lock".to_owned()))?;
     let marked = Marked {
         ts: now.to_string(),
         ws: ws.clone(),
@@ -267,7 +294,7 @@ pub fn mark_removal(
     };
     records
         .step(&mark, Step::Marked(Box::new(marked.clone())))
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| refused(why.to_string()))?;
     drop(claims);
     Ok(Some(Marking {
         records,

@@ -200,6 +200,8 @@ pub(crate) fn run_through(
         // Before it reads: the marks this run can take that stopped after their folder went are
         // finished, and a `pending` branch delete retried (R-117, R-583).
         if matches!(act, AfterReading::Remove) && asked.records.unrecorded().is_none() {
+            // purlis's leftover registration locks of marks that have ended (R-131).
+            super::removing::unlock_ended(plane, ws, asked.records);
             super::removing::settle_owned(
                 plane,
                 ws,
@@ -713,7 +715,7 @@ fn read_one(
     let mut ignored = None;
     let judged = item.judged.then(|| {
         if item.gone {
-            match gone_folder(plane, listed, &item.folder, prune, forge) {
+            match gone_folder(plane, listed, &item.folder, prune, forge, asked.records) {
                 Ok(commits) => Judged::Goes(commits),
                 Err(why) => Judged::Stays(why),
             }
@@ -759,10 +761,23 @@ fn gone_folder(
     folder: &Folder,
     prune: bool,
     forge: finished::Forge<'_>,
+    records: &dyn super::Records,
 ) -> Result<Commits, PruneKept> {
     let alone = || PruneKept::GoneRecordAlone(plain(folder));
     if !prune {
         return Err(alone());
+    }
+    // A gone folder another removal holds is that removal's to clear (R-131): read first, and
+    // one that cannot be read is held (fail closed).
+    match records.being_removed(folder) {
+        Ok(false) => {}
+        Ok(true) => return Err(PruneKept::BeingRemoved(plain(folder), None)),
+        Err(why) => {
+            return Err(PruneKept::BeingRemoved(
+                plain(folder),
+                Some(why.to_string()),
+            ));
+        }
     }
     if let Some(InFolder::Task(record)) =
         dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece)

@@ -27,6 +27,8 @@ use crate::planes::{Holding, PlaneId, Planes, Showing};
 use crate::reposmodel::tests as model;
 use crate::windows::{MAIN, REPOS_MODEL_CHANGED};
 
+mod tracer;
+
 /// Each event sent, by plane, in the order sent.
 #[derive(Clone, Default)]
 struct Sent(Arc<Mutex<Vec<(PlaneId, ReposModelChanged)>>>);
