@@ -41,6 +41,25 @@ inputs:
 runs:
   using: composite
   steps:
+    # **Swap for the test build's one large compile** (#7200, #8801). On Linux the build is
+    # `--workspace`, so `purlis_app_lib`'s tests (one rustc of about 12 GB, `ci.yml` measured)
+    # compile beside `purlis-core`'s and `purlis-cli`'s test targets on a runner of 16 GB with
+    # the image's 4 GB of swap. On #8801 (main merged into phase-1-proven) two runs in a row ran
+    # out 13 to 14 minutes into the build, with `purlis-cli` the last crate started, and the
+    # runner shut down (exit 143, "the runner has received a shutdown signal"); the two runs
+    # before them, on the same build, finished it in 15.5 and 19 minutes. 12 GB of swap on the
+    # runner's temporary disk, as `ci.yml`'s Rust jobs have, turns that into a slower build, not a
+    # dead runner; a build that fits never touches it. Costs a second.
+    - name: Swap, 12 GB, on the temporary disk
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo swapoff -a
+        sudo fallocate -l 12G /mnt/purlis-swap
+        sudo chmod 600 /mnt/purlis-swap
+        sudo mkswap /mnt/purlis-swap
+        sudo swapon /mnt/purlis-swap
+        free -m
     # Tauri's build dependencies for purlis-app's test binary, and the programs a sandboxed chat
     # runs through on Linux (bubblewrap and socat, as the `rust` job installs them).
     - name: Tauri's Linux build dependencies, and the sandbox's programs

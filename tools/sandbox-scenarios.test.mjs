@@ -240,6 +240,15 @@ test("the scenarios are purlis-app's one-word scenarios module, and the script's
   assert.doesNotMatch(runScript("production-timings").calls[0], /fake_forge/);
 });
 
+test("the Linux scenario build has ci.yml's 12 GB of swap before it starts, so its large compile slows and does not kill the runner", () => {
+  const action = code(read(".github/actions/sandbox-scenarios/action.yml"));
+  const swap = action.indexOf("- name: Swap, 12 GB, on the temporary disk\n      if: runner.os == 'Linux'\n");
+  assert.ok(swap >= 0, "the action has no Linux swap step");
+  assert.ok(swap < action.indexOf("- name: Build the scenarios"), "the swap step comes after the build");
+  assert.match(action.slice(swap), /sudo fallocate -l 12G \/mnt\/purlis-swap\n[^]*?sudo swapon \/mnt\/purlis-swap\n/);
+  assert.match(read(".github/workflows/ci.yml"), /sudo fallocate -l 12G \/mnt\/purlis-swap\n/);
+});
+
 test("the Linux scenario build restores the cache rust-build saves, and builds its archive's packages and the app", () => {
   const build = jobsOf(read(".github/workflows/ci.yml")).find((j) => j.id === "rust-build");
   // The build step is a script (it samples memory around the command), so the command is found
