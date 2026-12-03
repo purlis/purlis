@@ -429,8 +429,9 @@ fn a_literal_value_with_a_blank_is_filled_in_and_read_exactly() {
 }
 
 /// A value filled in past the program is still read where the program takes it: `-c` makes
-/// the next word a shell's script, quoted or not. Only a number is not read again, since it
-/// is digits wherever it stands (#8686's padded line, which a second reading made slow).
+/// the next word a shell's script, quoted or not. Only a number in a `gh api` or `glab api`
+/// call is not read again, since no word there is run as code (#8686's padded line, which a
+/// second reading made slow).
 #[test]
 fn a_value_filled_into_an_option_past_the_program_is_read_and_a_number_is_not_read_again() {
     purlis_core::unsteered!();
