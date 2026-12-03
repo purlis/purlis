@@ -3267,20 +3267,27 @@ fn a_stream_from_a_runner_this_desktop_did_not_pair_is_refused() {
             );
         }
     }
-    // A pairing removed since the route was made: its runner is no longer served.
+}
+
+#[test]
+fn a_stream_from_a_runner_whose_pairing_was_removed_since_its_route_was_made_is_refused() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    runner_route(&scene, "job-1");
     scene.pairing.removed.store(true, Ordering::SeqCst);
-    assert_eq!(
-        scene.routes.forwarded(&runner(), "job-1", Door::Plain),
-        Err(forwarded::NotServed::NotPaired)
-    );
+    for door in [Door::Plain, Door::Connect] {
+        assert_eq!(
+            scene.routes.forwarded(&runner(), "job-1", door),
+            Err(forwarded::NotServed::NotPaired)
+        );
+    }
 }
 
 #[test]
 fn a_stream_naming_a_run_that_is_not_its_runners_own_is_refused() {
     use purlis_session_protocol::forge::Door;
     let scene = Scene::new();
-    // A desktop chat's run, another runner's run, one made for this device under another key, and
-    // a run with no route at all.
+    // A desktop chat's run, another runner's run, and a run with no route at all.
     scene
         .routes
         .start("chat-d", "desk-1", Path::new("/p/one"))
@@ -3297,19 +3304,7 @@ fn a_stream_naming_a_run_that_is_not_its_runners_own_is_refused() {
         )
         .unwrap();
 
-    // The same device under another key: a runner paired again since, which is another runner.
-    scene
-        .routes
-        .start_for(
-            "chat-k",
-            "old-key-1",
-            Path::new("/p/one"),
-            Some(peer("runner-1", 9)),
-            None,
-        )
-        .unwrap();
-
-    for run in ["desk-1", "other-1", "old-key-1", "job-404"] {
+    for run in ["desk-1", "other-1", "job-404"] {
         assert_eq!(
             scene.routes.forwarded(&runner(), run, Door::Plain),
             Err(forwarded::NotServed::NotItsRun),
@@ -3323,6 +3318,29 @@ fn a_stream_naming_a_run_that_is_not_its_runners_own_is_refused() {
         scene.routes.forwarded(&runner(), "job-1", Door::Plain),
         Err(forwarded::NotServed::NotItsRun)
     );
+}
+
+#[test]
+fn a_stream_for_a_run_made_for_the_same_device_under_another_key_is_refused() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    // A runner paired again under the same device with another key is another runner.
+    scene
+        .routes
+        .start_for(
+            "chat-k",
+            "old-key-1",
+            Path::new("/p/one"),
+            Some(peer("runner-1", 9)),
+            None,
+        )
+        .unwrap();
+    for door in [Door::Plain, Door::Connect] {
+        assert_eq!(
+            scene.routes.forwarded(&runner(), "old-key-1", door),
+            Err(forwarded::NotServed::NotItsRun)
+        );
+    }
 }
 
 #[test]
@@ -3401,12 +3419,10 @@ async fn a_stream_the_desktop_does_not_serve_is_answered_403_in_words_that_name_
     // Leaked: `serve` is handed the app's routes, which live as long as it does.
     let scene: &'static Scene = Box::leak(Box::new(Scene::new()));
     let refusals = [
-        // A link that reached no paired runner, a stranger, a run that is not its own, and an
-        // app with no routes at all.
+        // A link that reached no paired runner, a stranger, and a run that is not its own.
         answer_to_a_stream(Some(&scene.routes), None, "job-1").await,
         answer_to_a_stream(Some(&scene.routes), Some(peer("runner-9", 1)), "job-1").await,
         answer_to_a_stream(Some(&scene.routes), Some(runner()), "job-404").await,
-        answer_to_a_stream(None, Some(runner()), "job-1").await,
     ];
     for answer in &refusals {
         assert!(answer.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{answer}");
@@ -3416,4 +3432,14 @@ async fn a_stream_the_desktop_does_not_serve_is_answered_403_in_words_that_name_
         refusals.iter().all(|answer| answer == &refusals[0]),
         "every refusal reads the same, so none says which check failed"
     );
+}
+
+#[tokio::test]
+async fn a_stream_reaching_an_app_with_no_forge_routes_is_answered_403_as_any_refusal_is() {
+    let answer = answer_to_a_stream(None, Some(runner()), "job-1").await;
+    assert!(
+        answer.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{answer:?}"
+    );
+    assert!(answer.contains(forwarded::REFUSED), "{answer:?}");
 }

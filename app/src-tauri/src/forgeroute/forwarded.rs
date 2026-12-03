@@ -10,8 +10,9 @@
 //! - **Who sent it is the link's** ([`RunnerPeer`], read from the relayed link's runner), never
 //!   the stream's: a stream names its door and its run, and nothing else.
 //! - **A stream is served only through the route this app made for that run, for that runner**
-//!   ([`ForgeRoutes::forwarded`]), while the runner is still paired. Anything else is answered
-//!   `403` in words that do not say which check failed ([`REFUSED`]), and ended.
+//!   ([`ForgeRoutes::forwarded`]), while the runner is still paired. A stream [`serve`] does not
+//!   carry is answered `403` in words that do not say which check failed ([`REFUSED`]), and
+//!   ended.
 //! - **A runner holds at most [`MOST_ROUTES_PER_RUNNER`] live routes**, checked where a route is
 //!   made for it.
 //!
@@ -50,12 +51,18 @@ pub enum NotServed {
     NotItsRun,
     /// The run's route has no such door open (its door relay could not start).
     NoDoor,
+    /// This app runs no forge routes.
+    NoRoutes,
+    /// The look for the runner and its run did not finish (its blocking task failed).
+    NotLookedUp,
 }
 
 impl ForgeRoutes {
     /// **Where a stream `peer` opened for `run`, by `door`, is carried**: only into the route
-    /// this app made for `run` for that same runner, while it is paired. Read under the route
-    /// table's lock, so a route stopped meanwhile is not reached.
+    /// this app made for `run` for that same runner, while it is paired. The route is read under
+    /// the route table's lock, which is let go before the stream is carried: a route stopped
+    /// after this answer has closed its doors, so carrying fails to connect and the stream is
+    /// refused.
     pub fn forwarded(
         &self,
         peer: &RunnerPeer,
@@ -118,9 +125,9 @@ pub async fn serve<S>(
                 })
             })
             .await
-            .unwrap_or(Err(NotServed::NoDoor))
+            .unwrap_or(Err(NotServed::NotLookedUp))
         }
-        None => Err(NotServed::NoDoor),
+        None => Err(NotServed::NoRoutes),
     };
     let refused = match carried {
         Ok(into) => carry(&mut stream, into).await.err(),

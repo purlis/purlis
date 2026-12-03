@@ -93,18 +93,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
          folder and a relay (#8734)",
     ),
     (
-        "crates/session-protocol/src/forge.rs",
-        "FORGE",
-        Internal,
-        "what the format or a tool holds",
-    ),
-    (
-        "crates/session-protocol/src/forge.rs",
-        "MOST_RUN_BYTES",
-        Security,
-        "bounds what a runner can make this machine read of a forge stream's header (#8734)",
-    ),
-    (
         "app/src-tauri/src/hostedsessions.rs",
         "MOST_HELD_FRAME_BYTES",
         Security,
@@ -832,6 +820,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "STALLS_AFTER",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "crates/session-protocol/src/forge.rs",
+        "FORGE",
+        Internal,
+        "what the format or a tool holds",
+    ),
+    (
+        "crates/session-protocol/src/forge.rs",
+        "MOST_RUN_BYTES",
+        Security,
+        "bounds what a runner can make this machine read of a forge stream's header (#8734)",
     ),
     (
         "crates/session-protocol/src/link.rs",
