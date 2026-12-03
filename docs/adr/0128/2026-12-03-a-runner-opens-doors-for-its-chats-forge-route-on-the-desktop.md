@@ -1,0 +1,62 @@
+# Amendment 2026-12-03: a runner opens doors for its chat's forge route on the desktop
+
+Amends [ADR 0128](../0128-your-sign-in-brokered-one-approach-for-every-forge.md), D9 (desktop
+forwarding), after the amendment of the same day, "a runner's chat forwards its forge calls over
+its link", which this is pull request B of (#8734). Decided in implementation by the steward
+(D-8734-7 to D-8734-11).
+
+## The decision
+
+1. **The desktop makes a runner chat's route at its own start of the chat (D-8734-7).** Once the
+   chat's fresh runner is known, the window makes its route with `for_runner`, for that runner
+   (its device and the key pinned at its pairing, read from the runner store's row for the
+   chat), and with the chat id and run id this start minted. The route is held until the chat is
+   open, and then stops with its session, as a desktop chat's does. A chat on a runner gets no
+   desktop route of its own any more: such a route served nothing, and it would hold the run
+   against its runner's route. **Only a chat's fresh runner gets one** in this pull request: a
+   pool's own runner names no project in its pairing (pull request C).
+2. **The start carries the route, and only to that runner (D-8734-8).** `StartProgram.forge`
+   (session protocol 1.107) holds the route's sentinel, its certificate authority (public), the
+   hosts it serves and the repos recorded for the run. It travels on the window's link to the
+   runner's host, which the link authenticates, and is in no `Debug` line. A start without it is
+   the start it was before.
+3. **The runner opens doors of its own for the chat, in the shape of the desktop's (D-8734-9).**
+   A `gh` socket and a loopback `CONNECT` door with a hand-off secret the runner mints, in a
+   private folder under the runner's forge route folder, with the certificate beside them. The
+   chat's sandbox is wired to them exactly as a desktop chat's is wired to the desktop's
+   (`with_forge_route`). Each connection to a door is carried to the window on a forge stream of
+   the link its start came on, under its run. The `CONNECT` door checks the run's hand-off and
+   refuses a host the route does not serve before any stream is opened, and passes the window's
+   answer back with the door's proof. The doors are held with the chat's confinement and go
+   with it.
+4. **A runner holds at most 64 forge connections per chat at once (D-8734-10).**
+   `MOST_CONNECTIONS`, a security limit beside the head limits (`MOST_HEAD`, `HEAD_WITHIN`):
+   a connection past it is ended, and one that ends gives its place back.
+5. **The desktop looks a link's runner up once (D-8734-11).** The runner a relayed link reached is
+   read from the runner store at its first forge stream and kept for the link; whether it is
+   still paired is asked of every stream. The store's rows are read by one walk for both the
+   pairings and the relayed name, so the two cannot disagree.
+
+Where the runner cannot open its doors, or its host opens no forge streams, the chat keeps the
+token connections it had, as D9 says for a runner with no route.
+
+## What did not change
+
+Every forge decision is still the desktop proxy's: the runner's doors carry bytes and check only
+the hand-off and the host list. No credential of the person's reaches the runner. Nothing new is
+stored: the doors, their folder and the route live as long as the chat's run, so there is no new
+tier.
+
+## Seams under test
+
+- `StartProgram.forge` round-trips, is absent when not set, and its sentinel is in no `Debug`.
+- The runner's doors: a plain connection carried, a proven `CONNECT` to a served host carried as
+  a plain `CONNECT` with the proof on its answer, 407 without the proof, 403 to another host,
+  502 with no window, the cap, and the folder removed when the doors go.
+- The runner host opens forge streams on the link the start came on, only for a start that
+  carries a route, and holds the doors with the confinement.
+- The core's composition wires a sandboxed start that carries a route to doors held with it, and
+  leaves one whose host opens no streams as it was.
+- The desktop holds a runner route until the session takes it, makes none for an unpaired runner
+  or a run with no project, and builds the start's route from the route's own sentinel,
+  certificate, hosts and repos; a link's runner is looked up once.
