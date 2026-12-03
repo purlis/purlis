@@ -572,6 +572,43 @@ fn every_start_the_person_presses_holds_before_its_checks_while_a_prerequisite_i
     });
 }
 
+#[test]
+fn an_open_prerequisite_and_a_start_held_on_it_are_no_ask_and_the_notifier_sends_nothing() {
+    // ADR 0130 §8 (#7720): a prerequisite is never in Asks, adds nothing to the ✋ count or the
+    // Dock badge, and sends no system notification. The notifier is told what the ✋ counts
+    // (`asking::counted`), so a prerequisite that became an ask would be told there.
+    let (_root, _planes, id, held) = an_open_project();
+    let started = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || {
+            crate::reopened_closed(&held, "01K6CHATS0000000000000000D", SIZE).map(|_| ())
+        })
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !started.is_finished(),
+        "the start waits on the open prerequisite"
+    );
+
+    let asking = crate::asking::counted(&held);
+    let mut rules = crate::asknotify::Rules::default();
+    let acts = rules.heard(&crate::asknotify::Heard {
+        plane: &id,
+        asks: &asking.asks,
+        looking: &|_| false,
+        quiet: &|| false,
+        now: Instant::now(),
+    });
+
+    until("the held start ends", || {
+        crate::hostedsessions::cancel_starts(held.root());
+        started.is_finished()
+    });
+    assert_eq!(asking.asks.len(), 0, "no ask");
+    assert_eq!(asking.snoozed.len(), 0, "nothing snoozed");
+    assert!(acts.is_empty(), "the notifier sends nothing");
+}
+
 #[cfg(unix)]
 #[test]
 fn try_it_holds_before_it_reads_the_pool_and_its_own_cancel_ends_the_wait() {

@@ -2,25 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from "react";
-import { commands, type NeversToKeep, type PlaneId, type PolicyState } from "./bindings";
+import {
+  commands,
+  PREREQUISITES_CHANGED,
+  type NeversToKeep,
+  type PlaneId,
+  type PolicyState,
+  type Prerequisites,
+} from "./bindings";
+import { listen, untilStopped } from "./here";
 import { Notice } from "./Notice";
 import { inTheWindow } from "./personaHostsAllow";
 import { holdPolicy } from "./projectPolicy";
 import { SETTINGS, usePlaneChanged } from "./planeChanged";
 import { sandboxCommandReturned } from "./sandboxAsked";
 import { inertly } from "./sandboxBlocks";
-import { useWindowFocused } from "./windowFocused";
 
 /** Whether this page may accept the project's policy: the window may, a link may not. */
 export const mayAcceptPolicy = (): boolean => inTheWindow(commands, "acceptProjectPolicy");
-
-/** What Accept means, after the families that wait. */
-export const POLICY_ACCEPT_MEANS =
-  "Accept, and your chats here run that way from now on. Until you do, they keep what you accepted before.";
-
-/** What the window says where this machine's acceptance does not hold: every family enforced. */
-export const POLICY_UNSEALED_SAID =
-  "The policy this machine kept as accepted does not hold, so every family is enforced and no chat dispatches to another persona until you accept the project's policy again.";
 
 /**
  * What the window says where a new seal key left the project's never-dispatch list unread
@@ -101,6 +100,14 @@ export const keepNevers = (plane: PlaneId, kept: NeversToKeep) =>
 export const sealNevers = (plane: PlaneId, kept: NeversToKeep) =>
   commands.sealUnvouchedProjectNevers(plane, kept.digest);
 
+/** What Accept means, after the families that wait: Settings › Project › Policy says it. */
+export const POLICY_ACCEPT_MEANS =
+  "Accept, and your chats here run that way from now on. Until you do, they keep what you accepted before.";
+
+/** What Settings › Project › Policy says where this machine's acceptance does not hold. */
+export const POLICY_UNSEALED_SAID =
+  "The policy this machine kept as accepted does not hold, so every family is enforced and no chat dispatches to another persona until you accept the project's policy again.";
+
 /** Whether an answer is a policy state to draw: one of any other shape says nothing. */
 const drawable = (data: PolicyState | null | undefined): data is PolicyState =>
   Array.isArray(data?.waiting);
@@ -124,11 +131,13 @@ export const notInForceSaid = (state: PolicyState): string => {
 };
 
 /**
- * **A loosening of the project's `[policy]` waits for your press** (rulings Q308a, Q308b; ADR
- * 0125): a committed change that makes a family looser reaches your chats only once you press
- * **Accept** here (`accept_project_policy`, the window's alone), which the app seals on this
- * machine. A tightening needs no press. Beside it, **what the file says that purlis could not
- * read** is said, each value enforced meanwhile, and an acceptance whose seal does not hold.
+ * **What the project's `[policy]` says that purlis could not read**, each value enforced
+ * meanwhile, and **a never-dispatch list a new seal key left unread** (#7714, #7852), each with
+ * its own press. A loosening that waits and an acceptance that does not hold are the policy
+ * prerequisite's, said by its Notice (`PrerequisiteDialog.tsx`, #7720; ADR 0130 §6), never
+ * here. Read as the project opens, when its settings file changes, and when the core tells a new
+ * prerequisite list (another window's Accept), never because the window was focused: the pane
+ * heads' mark is held from the same read (`holdPolicy`).
  */
 export function ProjectPolicyNotice({
   plane,
@@ -139,12 +148,9 @@ export function ProjectPolicyNotice({
   canAccept?: boolean;
 }) {
   const [state, setState] = useState<PolicyState>();
-  const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
   const onDisk = usePlaneChanged([plane], SETTINGS);
-  const focused = useWindowFocused();
   const [again, setAgain] = useState(0);
-  const [hidden, setHidden] = useState(false);
   const [refusedHidden, setRefusedHidden] = useState(false);
   const [neversSaid, setNeversSaid] = useState<string>();
   const [neversHidden, setNeversHidden] = useState(false);
@@ -166,31 +172,21 @@ export function ProjectPolicyNotice({
     return () => {
       live = false;
     };
-  }, [plane, onDisk, focused, again]);
+  }, [plane, onDisk, again]);
+
+  // A new list for this project (an Accept, here or in another window) is read again: the event,
+  // never a poll on focus (ADR 0130 §1).
+  useEffect(
+    () =>
+      untilStopped(
+        listen<Prerequisites>(PREREQUISITES_CHANGED, (event) => {
+          if (event.payload?.plane === plane) setAgain((n) => n + 1);
+        }),
+      ),
+    [plane],
+  );
 
   if (state === undefined) return null;
-
-  const accept = () => {
-    if (busy) return;
-    setBusy(true);
-    setSaid(undefined);
-    void commands
-      .acceptProjectPolicy(plane, state.digest)
-      .then((done) => {
-        if (done.status !== "ok") {
-          setSaid(done.error);
-          setAgain((n) => n + 1);
-          return;
-        }
-        if (drawable(done.data)) {
-          setState(done.data);
-          holdPolicy(plane, done.data);
-        }
-        sandboxCommandReturned();
-      })
-      .catch((err: unknown) => setSaid(`purlis could not keep your acceptance: ${String(err)}`))
-      .finally(() => setBusy(false));
-  };
 
   const refused =
     state.refused.length > 0 && !refusedHidden ? (
@@ -289,45 +285,10 @@ export function ProjectPolicyNotice({
     )
   ) : null;
 
-  const waits = state.waiting.length > 0 || state.unsealed;
-  if (!waits || hidden)
-    return (
-      <>
-        {refused}
-        {nevers}
-      </>
-    );
-
-  const body = (
-    <p>
-      {state.unsealed && `${POLICY_UNSEALED_SAID} `}
-      {state.waiting.length > 0 &&
-        `The project loosened its policy: ${waitingSaid(state)}. ${notInForceSaid(state)}${POLICY_ACCEPT_MEANS}`}
-      {!canAccept && " Accept it from purlis's own window on this machine."}
-      {said !== undefined && ` ${said}`}
-    </p>
-  );
   return (
     <>
       {refused}
       {nevers}
-      {canAccept && (state.waiting.length > 0 || state.unsealed) ? (
-        <Notice
-          cause="policy-loosened"
-          label="The project's policy"
-          fixes={[{ label: "Accept", onPress: accept, busy }]}
-        >
-          {body}
-        </Notice>
-      ) : (
-        <Notice
-          cause="policy-loosened"
-          label="The project's policy"
-          onDismiss={() => setHidden(true)}
-        >
-          {body}
-        </Notice>
-      )}
     </>
   );
 }

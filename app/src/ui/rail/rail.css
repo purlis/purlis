@@ -175,6 +175,21 @@
   background-color: var(--state-failed);
 }
 
+/* An open prerequisite (#7720, ADR 0130 §3): a dot out of the top left corner, opposite the
+   badge, in the waiting colour, kept apart from the button by the rail's ground. A place and not
+   a colour alone tells it from the unsaved dot; its words are the button's description. */
+[data-part="prerequisite"][data-scope="rail"] {
+  position: absolute;
+  inset-block-start: calc(var(--space-1) * -1);
+  inset-inline-start: calc(var(--space-1) * -1);
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--state-waiting);
+  box-shadow: 0 0 0 2px var(--surface-deep);
+  pointer-events: none;
+}
+
 /* Loading at a launch (#5323): a dashed ring just inside the button, in the project's own
    colour, so a shape and not a colour alone tells it from the current one's solid ring outside.
    It stands still: it is a state, not a motion, and nothing moves while projects come back. Its
