@@ -341,17 +341,16 @@ const PLACE_TARGET = "data-place-target";
 /** The project tabs, in the title bar (ADR 0054). */
 const PROJECTS = '[data-strip="Projects"]';
 
-/** The name of the tab in front. */
-function selectedTab(): string | undefined {
-  return (
-    document.querySelector(`${TABS} [role="tab"][aria-selected="true"]`)?.textContent?.trim() ??
-    undefined
-  );
-}
-
 /** What a tab's name is drawn in (`tabPart("label")`): its words, and nothing a split tab's
  *  picture adds after them for a screen reader (`TabPicture`'s `, split, 2 panes`). */
 const TAB_LABEL = '[data-scope="tabs"][data-part="label"]';
+
+/** The name of the tab in front. */
+function selectedTab(): string | undefined {
+  const tab = document.querySelector(`${TABS} [role="tab"][aria-selected="true"]`);
+  // By its label, as `tabButton` finds it: a name answered here is one a later job passes back.
+  return (tab?.querySelector(TAB_LABEL) ?? tab)?.textContent?.trim() || undefined;
+}
 
 /** The tab button a person would read as `name`: by its label, so a tab found by its name is
  *  found still once a pane is moved beside it (main's budget run, job 144264854885). */

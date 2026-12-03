@@ -102,6 +102,16 @@ it("finds a split tab by its name, not by the words its picture adds", async () 
   expect((state?.result as { session: number }).session).toBe(9);
 });
 
+it("answers the name of a split tab in front as the name it is found by", async () => {
+  aTab("shell 8", 3, { split: 2 }).setAttribute("aria-selected", "true");
+  setTimeout(() => bench.paneOpened(9, aTerminal(), "/p"), 20);
+
+  const state = await finished({ kind: "next pane" });
+
+  expect(state?.trouble).toBeUndefined();
+  expect((state?.result as { tab: string }).tab).toBe("shell 8");
+});
+
 /** An artifact's pane of tab `tab`, as `ArtifactTab` draws it: its frame, whose page opens later. */
 function anArtifactPane(tab: number): { pane: HTMLElement; frame: HTMLElement } {
   const pane = sized(document.createElement("div"));
