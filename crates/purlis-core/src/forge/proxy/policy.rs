@@ -889,23 +889,21 @@ impl ChatPolicy {
     /// [`rest::merge_class`], each still tied to a recorded repo of the chat by the same checks
     /// as any write. A request that is anything else is decided exactly as [`Self::decide`] does.
     ///
-    /// **A merge is carried only pinned to its head** (#8712): a REST merge names its `sha`, and a
-    /// GraphQL merge its `expectedHeadOid` (GitLab: `sha`) ([`graphql::merges_unpinned`]). One
-    /// that does not is [`Refusal::Merge`], and falls back to the hold.
+    /// **A merge or an enqueue is carried only pinned to its head** (#8712, #8716): a REST merge
+    /// names its `sha`, and a GraphQL merge or enqueue its `expectedHeadOid` (GitLab: `sha`)
+    /// ([`graphql::merges_unpinned`]), each a whole commit id, read from the body the forge is
+    /// sent ([`refuse_unpinned`]). One that does not is [`Refusal::Merge`], and falls back to the
+    /// hold. **Auto-merge is never carried** (#8766): `enablePullRequestAutoMerge`, a GitLab
+    /// accept that sets a merge strategy and a REST merge when the pipeline succeeds each merge a
+    /// head pushed later, pinned or not, so each is [`Refusal::Merge`] and the hold refuses it,
+    /// as `enforce` does. Turning auto-merge off, and leaving the queue, are carried.
     pub fn decide_merging(
         &self,
         head: &RequestHead,
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Decision {
-        let decided = self.decide_as(head, body, objects, true);
-        if let Decision::Allow(allowed) = &decided
-            && matches!(allowed.class, Class::GraphqlMutation(_))
-            && graphql::merges_unpinned(allowed.kind, body)
-        {
-            return Decision::Refuse(Refusal::Merge);
-        }
-        decided
+        refuse_unpinned(self.decide_as(head, body, objects, true))
     }
 
     /// **The merge a GraphQL merge mutation asks for, to be held for the person** (#7543): what
@@ -1900,9 +1898,83 @@ impl crate::heldact::Recorded for RecordedRepos {
     }
 }
 
+/// **A GraphQL merge or enqueue the merge routes would carry, refused where it does not pin its
+/// head** ([`graphql::merges_unpinned`]). The pin is read from the body the forge is sent, its
+/// canonical re-serialisation, never the chat's own bytes (#8716): the bytes checked are the bytes
+/// sent. A carried mutation with no body to read has no pin.
+fn refuse_unpinned(decided: Decision) -> Decision {
+    if let Decision::Allow(allowed) = &decided
+        && matches!(allowed.class, Class::GraphqlMutation(_))
+        && graphql::merges_unpinned(
+            allowed.kind,
+            allowed.canonical_body.as_deref().unwrap_or_default(),
+        )
+    {
+        return Decision::Refuse(Refusal::Merge);
+    }
+    decided
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_ci_storage_host, is_gitlab_ci_storage};
+    use super::{
+        Allowed, Class, Decision, Kind, Refusal, Surface, is_ci_storage_host, is_gitlab_ci_storage,
+        refuse_unpinned,
+    };
+
+    const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+
+    fn merge_document(pin: Option<&str>) -> Vec<u8> {
+        let mut input = serde_json::json!({ "pullRequestId": "PR_kwDO_7" });
+        if let Some(pin) = pin {
+            input["expectedHeadOid"] = pin.into();
+        }
+        serde_json::to_vec(&serde_json::json!({
+            "query": "mutation($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}",
+            "variables": { "input": input },
+        }))
+        .expect("json")
+    }
+
+    fn carried(sent: Option<Vec<u8>>) -> Decision {
+        Decision::Allow(Allowed {
+            kind: Kind::GitHub,
+            host: "api.github.com".to_owned(),
+            port: 443,
+            repo_id: Some(1),
+            repo: "acme/app".to_owned(),
+            class: Class::GraphqlMutation("mergePullRequest".to_owned()),
+            upstream: "https://api.github.com/graphql".to_owned(),
+            canonical_body: sent,
+            canonical_media: Some("application/json".to_owned()),
+            created: Vec::new(),
+            fast_forward_only: Vec::new(),
+            surface: Surface::Api,
+            touched: Vec::new(),
+        })
+    }
+
+    /// **The pin is read from the bytes the forge is sent** (#8716), never from the chat's own.
+    #[test]
+    fn a_merge_is_judged_by_the_body_it_sends() {
+        let pinned = merge_document(Some(HEAD));
+        let unpinned = merge_document(None);
+        assert_eq!(
+            refuse_unpinned(carried(Some(unpinned))),
+            Decision::Refuse(Refusal::Merge),
+            "an unpinned merge is sent"
+        );
+        assert_eq!(
+            refuse_unpinned(carried(None)),
+            Decision::Refuse(Refusal::Merge),
+            "nothing to read is no pin"
+        );
+        assert_eq!(
+            refuse_unpinned(carried(Some(pinned.clone()))),
+            carried(Some(pinned)),
+            "a pinned merge is sent"
+        );
+    }
 
     #[test]
     fn gitlab_com_artifact_storage_is_named_exactly() {

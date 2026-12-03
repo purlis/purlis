@@ -227,6 +227,25 @@ pub(crate) fn sweeping(
     registry.telling_sweeper(starts)
 }
 
+/// A registry whose sweepers run on `clock`, counting in `scope`, with nobody open, their app
+/// state in `state`, handed `hands`: a data home for the kept readings, a StateCache, a
+/// wrapping of the steps.
+pub(crate) fn sweeping_handing(
+    clock: &Arc<VirtualClock>,
+    scope: &Carried,
+    state: &Path,
+    hands: crate::sweeper::Hands,
+) -> Planes {
+    let registry = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None);
+    registry.telling_sweeper(crate::sweeper::counted_handing(
+        Arc::clone(clock) as _,
+        scope.clone(),
+        state.to_path_buf(),
+        Some(Arc::new(Nobody)),
+        hands,
+    ))
+}
+
 /// The app on Tauri's mock runtime, holding what `planes` holds.
 pub(crate) fn an_app(planes: Planes) -> tauri::App<MockRuntime> {
     let app = mock_builder()
@@ -255,7 +274,7 @@ pub(crate) fn asked_by(app: &tauri::App<MockRuntime>, window: &str, plane: &Plan
 }
 
 /// Each row of `alpha`, as `(repo, piece, state)`.
-fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
+pub(crate) fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
     model
         .workspaces
         .iter()
@@ -266,7 +285,7 @@ fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
         .collect()
 }
 
-fn read_of(model: &ReposModel) -> Option<ReadState> {
+pub(crate) fn read_of(model: &ReposModel) -> Option<ReadState> {
     model
         .workspaces
         .iter()
@@ -427,6 +446,7 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
         at,
+        stale: false,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned()],
@@ -517,6 +537,7 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
         at,
+        stale: false,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned(), "beta".to_owned()],
@@ -599,4 +620,74 @@ pub(crate) async fn answer(
 ) -> Result<ReposModel, String> {
     let read = super::asked(planes, viewers, window, plane)?;
     crate::answer("repos_model", super::READING, read).await
+}
+
+#[path = "tests/kept.rs"]
+pub(crate) mod kept;
+#[path = "tests/status.rs"]
+mod status;
+
+/// **A row's words state the sweeper's own limits** (M1, R-003): the assembly takes the limits
+/// the project's sweeper was built with, never a copy of the defaults.
+#[test]
+fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
+    use purlis_core::reposmodel::WorkingKind;
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, Limits, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "quiet".to_owned(),
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![ListedFolder {
+                    folder: folder.clone(),
+                    branch: Some("quiet".to_owned()),
+                    path: PathBuf::from("/plane/.worktrees/api/quiet"),
+                    gone: false,
+                }],
+            },
+        )]
+        .into(),
+        answers: [(
+            folder,
+            Answer {
+                answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+                at,
+                stale: false,
+            },
+        )]
+        .into(),
+        ..Seen::default()
+    };
+    let working = |limits: Limits| {
+        let measured = super::Measured {
+            limits,
+            ..super::Measured::default()
+        };
+        super::assembled_with(Some(&seen), &measured).workspaces[0].repos[0].folders[0]
+            .working
+            .clone()
+    };
+
+    // Untouched for a time not known: idle for the whole of the sweeper's limit.
+    let five_days = Limits {
+        dormant_after: std::time::Duration::from_secs(5 * 24 * 60 * 60),
+        ..Limits::default()
+    };
+    assert_eq!(
+        working(five_days),
+        Some(WorkingKind::Idle { dormant_in_days: 5 })
+    );
+    assert_eq!(
+        working(Limits::default()),
+        Some(WorkingKind::Idle { dormant_in_days: 7 })
+    );
 }

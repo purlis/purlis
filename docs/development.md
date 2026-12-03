@@ -247,7 +247,10 @@ The fault suite is `crates/purlis-core/tests/it/a_live_remote_chat_survives_the_
 fifteen cases, one test each, each putting a fault under a live chat with
 `tests/remote-faults/faults.sh` (`drop`, `blackhole`, `slow`, `restart-sshd`, `rotate-hostkey`,
 `kill-runner`, `break-registry`, and `restore`, which undoes them all; every verb can be said twice)
-and checking the outage rules. It runs in `remote-parity`, which is a required check, and nightly,
+and checking the outage rules. It runs in `remote-parity-faults`, beside the behaviour suite, while
+`remote-parity-routes` runs the route, install and host tests on a runner of its own; both run on
+`remote-parity-build`'s archives (#8822), and `remote-parity`, which reads all three, is a required
+check. It also runs nightly,
 where a red run files the issue "the remote fault suite nightly is not clean". There are no retries.
 A case that waits on an unmerged train is `#[ignore = "needs #7187 train A"]` (or `#7190 train D`);
 list them with `cargo nextest list -p purlis-core --test it --run-ignored only -E 'test(/^a_live_remote_chat/)'`.

@@ -8,9 +8,10 @@
 //! No file here sleeps or reads the real clock (R-606).
 
 use purlis_core::reposmodel::{
-    self, CloneState, Facts, FirstReadings, FolderRow, MergeWatchState, ReadState, Reading,
+    self, CloneState, Facts, FirstReadings, FolderRow, MergeWatchState, Now, ReadState, Reading,
     RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
 };
+use purlis_core::sweep::Limits;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -28,13 +29,25 @@ use crate::reposevents::Viewers;
 ///   known of its folders until git has listed them on the sweeper's thread.
 /// - **A listed folder whose first reading has not ended** is [`FolderState::NotRead`], and
 ///   is in no count, and leaves every size total unknown until it is read (C94, D28.20).
+/// - **After a reopen, the kept readings** (M5, R-078): the sweeper takes in the last launch's
+///   listings and answers before its first git, and each such row is in its kept state, marked
+///   `stale`, until the open sweep reads it again. A stale answer is no first reading, so `read`
+///   stays `Reading { done, of }` behind it.
+/// - **`changed` is the StateCache's** (R-281), asked on the sweeper's thread only while a
+///   window holds the view open ([`Viewers`]); nothing here asks it.
 /// - **Sizes are the measure worker's** (D2, [`Measured`], [`of_held`]): a gone folder is
 ///   `NoFolder`, one it has not measured `NotMeasured`. The totals' `can_go_build_outputs`
 ///   leaves out each folder a chat is mid-turn in.
 /// - **Disks are the measure worker's too** (D3, R-255): one `Disk` per filesystem holding
 ///   folders, and each workspace's notices for the disks under pressure that hold its folders.
-/// - **Phase 1 fills no more** (design §13 V2): `RepoHead` and Removed are their empty values
-///   until phase 2's F3 and C3. C2's merge watch reads, but nothing hands what it heard to the
+/// - **Each row's words and Working sub-group are core's** (M1, R-285): made by
+///   [`reposmodel::words`] and [`reposmodel::working_kind`] from its state and
+///   [`Limits`], at the time on the app's clock ([`Measured::now`]).
+/// - **A repo's head is Changes'** (M1, R-299): read through `panels::repo_states` on the
+///   sweeper's thread while a window holds the view open, as `changed` is; none while it is
+///   closed.
+/// - **Phase 1 fills no more** (design §13 V2): Removed is its empty value until phase 2's F3,
+///   and the forge's state C3's. C2's merge watch reads, but nothing hands what it heard to the
 ///   model before C3.1, so `merge_watch` is `NotYet` (D28.11), never a time it was not read at.
 ///   `generation` is the last event's, which [`answer`] sets.
 ///
@@ -52,6 +65,12 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
         sizes: held.measure_sizes(),
         mid_turn: held.mid_turn_folders(),
         disks: held.measure_disks(),
+        limits: held.sweeper_limits().unwrap_or_default(),
+        now: held.app_clock().and_then(|time| {
+            i64::try_from(time.wall())
+                .ok()
+                .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        }),
     };
     assembled_with(held.sweeper_seen().as_ref(), &measured)
 }
@@ -65,6 +84,11 @@ pub(crate) struct Measured {
     pub(crate) mid_turn: MidTurn,
     /// The disks holding the project's folders, and each workspace's disk notices (D3).
     pub(crate) disks: purlis_core::measure::disks::Seen,
+    /// The time on the app's clock, which the rows' words are said at; with none, or one it
+    /// cannot say, the time the sweeper last heard a listing at, never the real clock (R-606).
+    pub(crate) now: Option<jiff::Timestamp>,
+    /// The limits the project's sweeper was built with, which the rows' words state (R-003).
+    pub(crate) limits: Limits,
 }
 
 /// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of
@@ -92,9 +116,18 @@ impl Measured {
 /// **[`assembled`], with the sizes the measure worker knows** and who is mid-turn.
 pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposModel {
     let workspaces = seen.map_or_else(Vec::new, |seen| {
+        // A row is only ever drawn under a listing, so with no clock its time is the latest.
+        let at = measured
+            .now
+            .or_else(|| seen.listings.values().map(|listing| listing.at).max())
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        let say = Saying {
+            now: Now::here(at),
+            limits: measured.limits.clone(),
+        };
         seen.workspaces
             .iter()
-            .map(|ws| workspace(seen, ws, measured))
+            .map(|ws| workspace(seen, ws, measured, &say))
             .collect()
     });
     ReposModel {
@@ -108,7 +141,13 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
 }
 
 /// One workspace, as its last listing and the answers heard since say.
-fn workspace(seen: &Seen, ws: &str, measured: &Measured) -> WorkspaceRepos {
+/// **What a row's words are said by**: the time, and the limits they state (M1, R-003).
+struct Saying {
+    now: Now,
+    limits: Limits,
+}
+
+fn workspace(seen: &Seen, ws: &str, measured: &Measured, say: &Saying) -> WorkspaceRepos {
     let (read, repos) = match seen.listings.get(ws) {
         None => (ReadState::Reading { done: 0, of: 0 }, Vec::new()),
         Some(listing) => {
@@ -117,14 +156,15 @@ fn workspace(seen: &Seen, ws: &str, measured: &Measured) -> WorkspaceRepos {
                 listing.at,
             );
             for listed in &listing.folders {
-                if let Some(answer) = seen.answers.get(&listed.folder) {
+                // A reading kept from an earlier launch is not this launch's first (R-078).
+                if let Some(answer) = seen.answers.get(&listed.folder).filter(|a| !a.stale) {
                     first.ended(&listed.folder, answer.at);
                 }
             }
             let repos = listing
                 .repos
                 .iter()
-                .map(|repo| repo_folders(seen, listing, repo, measured))
+                .map(|repo| repo_folders(seen, ws, listing, repo, measured, say))
                 .collect();
             (first.state(), repos)
         }
@@ -145,27 +185,38 @@ fn workspace(seen: &Seen, ws: &str, measured: &Measured) -> WorkspaceRepos {
     }
 }
 
-/// One repo's rows, in the order git listed its folders.
-fn repo_folders(seen: &Seen, listing: &Listing, repo: &str, measured: &Measured) -> RepoFolders {
+/// One repo's rows, in the order git listed its folders, and its head as Changes reads it.
+fn repo_folders(
+    seen: &Seen,
+    ws: &str,
+    listing: &Listing,
+    repo: &str,
+    measured: &Measured,
+    say: &Saying,
+) -> RepoFolders {
     let folders: Vec<FolderRow> = listing
         .folders
         .iter()
         .filter(|listed| listed.folder.repo == repo)
-        .filter_map(|listed| row(seen, listed, measured))
+        .filter_map(|listed| row(seen, listed, measured, say))
         .collect();
     let (_, subtotal) = reposmodel::tally(&folders, &|row| measured.mid_turn_in(row));
     RepoFolders {
         repo: repo.to_owned(),
         clone: CloneState::Cloned,
         subtotal,
-        head: None,
+        head: seen
+            .heads
+            .get(ws)
+            .and_then(|heads| heads.get(repo))
+            .cloned(),
         folders,
     }
 }
 
 /// A listed folder's row: its state from what was heard of it, by `state()`. `None` only where
 /// it lacks what its kind is keyed by, which a listed folder never does.
-fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured) -> Option<FolderRow> {
+fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) -> Option<FolderRow> {
     let folder = &listed.folder;
     let kind = match listed.branch {
         Some(_) => RowKind::Branch,
@@ -177,18 +228,17 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured) -> Option<Folder
         listed.branch.as_deref(),
         Some(&folder.piece),
     )?;
+    let answer = seen.answers.get(folder);
     let facts = Facts {
-        reading: seen
-            .answers
-            .get(folder)
-            .map(|answer| Reading::from(answer.answer.clone())),
+        reading: answer.map(|answer| Reading::from(answer.answer.clone())),
         gone: listed.gone,
+        // #8803 wires marks into Heard; until then no row is marked, so none is Removing here.
         mark: None,
         needs_you: Vec::new(),
         // The grace, the trash places and failed removals have their movers in phase 3.
         ..Facts::default()
     };
-    Some(FolderRow {
+    let mut row = FolderRow {
         id,
         kind,
         repo: folder.repo.clone(),
@@ -213,12 +263,18 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured) -> Option<Folder
         request: None,
         ahead: None,
         behind: None,
-        changed: None,
+        // The StateCache's, asked only while a window holds the view open (R-281).
+        changed: seen.changed.get(folder).copied(),
         settling: None,
         busy: None,
         words: RowWords::default(),
         working: None,
-    })
+        stale: answer.is_some_and(|answer| answer.stale),
+    };
+    // Its sub-group and its words, as the core makes them (M1, R-285).
+    row.working = reposmodel::working_kind(&facts, row.untouched_since, &say.limits, say.now.at);
+    row.words = reposmodel::words(&row, &say.limits, &say.now);
+    Some(row)
 }
 
 /// **The Repos view's model of the project, as known** (R-308, class `Model`). The asking
@@ -237,17 +293,30 @@ pub async fn repos_model(
 }
 
 /// **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
-/// no longer, until it asks [`repos_model`] again. In memory, under `Viewers`' lock. It does
+/// no longer, until it asks [`repos_model`] again, and where no window holds it now its
+/// sweeper asks the StateCache nothing (M5, R-281, D28.21). In memory, under `Viewers`' lock. It does
 /// not wait for an ask still out: [`repos_model`] answers off the window's thread and this on
 /// it, so a close sent at once could land first. The window sends it once its last ask settled.
 #[tauri::command]
 #[specta::specta]
 pub fn repos_view_closed(
+    planes: tauri::State<'_, Planes>,
     viewers: tauri::State<'_, Viewers>,
     window: tauri::Window,
     plane: PlaneId,
 ) {
-    viewers.closes(window.label(), &plane);
+    view_closed(&planes, &viewers, window.label(), &plane);
+}
+
+/// **The window labelled `window` closed `plane`'s view** (V3; M5, R-281): where no window holds
+/// it now, the project's sweeper asks the StateCache nothing. Answered at once: it swaps a flag
+/// and wakes the sweeper's thread.
+pub(crate) fn view_closed(planes: &Planes, viewers: &Viewers, window: &str, plane: &PlaneId) {
+    viewers.closes(window, plane, || {
+        if let Ok(held) = planes.held(plane) {
+            held.repos_view(false);
+        }
+    });
 }
 
 /// What [`repos_model`]'s door says it is doing.
@@ -263,7 +332,8 @@ pub(crate) fn asked(
     plane: &PlaneId,
 ) -> Result<impl FnOnce() -> Result<ReposModel, String> + Send + 'static, String> {
     let held = planes.held(plane)?;
-    viewers.holds(window, plane);
+    // While a window holds the view, its sweeper asks the StateCache (M5, R-281, D28.21).
+    viewers.holds(window, plane, || held.repos_view(true));
     Ok(move || {
         let (generation, model) = held.repos_answered(|| of_held(&held));
         Ok(ReposModel {
@@ -271,6 +341,16 @@ pub(crate) fn asked(
             ..model
         })
     })
+}
+
+/// **The window labelled `window` is gone** (R-305; M5, R-281): it holds no view, and each
+/// project no window holds the view of now asks the StateCache nothing.
+pub(crate) fn window_gone(planes: Option<&Planes>, viewers: &Viewers, window: &str) {
+    viewers.forget(window, |plane| {
+        if let Some(held) = planes.and_then(|planes| planes.held(plane).ok()) {
+            held.repos_view(false);
+        }
+    });
 }
 
 #[cfg(test)]

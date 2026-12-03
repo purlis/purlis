@@ -35,6 +35,8 @@ mod each_open_and_timer_trigger_yields_its_scope_delay_and_forge;
 mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the_first_trigger;
 #[cfg(unix)]
 mod intent;
+#[cfg(unix)]
+mod manifest;
 mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;
 mod prune_dry_run_prints_from_swept;
 #[cfg(unix)]
@@ -47,6 +49,8 @@ mod the_open_sweep_asks_the_forge_nothing;
 mod the_schedule_answers_each_trigger_on_a_virtual_clock;
 #[cfg(unix)]
 mod trash;
+#[cfg(unix)]
+mod trash_path;
 mod while_who_is_open_is_unknown_every_folder_is_held;
 
 /// A second clone, `repo` in workspace `ws` of `f`'s plane, one commit on `main`.
@@ -162,6 +166,58 @@ fn swept_hearing(
     forge: Forges<'_>,
     heard: &mut dyn FnMut(sweep::Heard),
 ) -> (sweep::Swept, Vec<String>) {
+    let how = How {
+        trigger: Trigger::ProjectOpened,
+        mounts: None,
+        trash: None,
+    };
+    swept_how(plane, scope, mode, records, open, forge, heard, &how)
+}
+
+/// The time every run here is made at, in seconds since the epoch: never the clock's.
+pub const RUN_AT: i64 = 1_764_000_000;
+
+/// What else a run is asked with: its trigger, and what is mounted in a folder.
+pub struct How<'a> {
+    pub trigger: Trigger,
+    pub mounts: Option<&'a (dyn sweep::mounts::Mounts + Sync)>,
+    /// The trash path the run removes through (A3b.2); `None` for today's guarded removal.
+    pub trash: Option<&'a sweep::TrashPath<'a>>,
+}
+
+/// [`swept_with`], asked with `how`.
+pub fn swept_as(
+    plane: &Path,
+    scope: Scope,
+    mode: Mode,
+    records: &dyn sweep::Records,
+    open: &(dyn Fn() -> OpenChats + Sync),
+    how: &How<'_>,
+) -> (sweep::Swept, Vec<String>) {
+    swept_how(
+        plane,
+        scope,
+        mode,
+        records,
+        open,
+        Forges::none(),
+        &mut |_| {},
+        how,
+    )
+}
+
+/// The run itself.
+#[allow(clippy::too_many_arguments)]
+fn swept_how(
+    plane: &Path,
+    scope: Scope,
+    mode: Mode,
+    records: &dyn sweep::Records,
+    open: &(dyn Fn() -> OpenChats + Sync),
+    forge: Forges<'_>,
+    heard: &mut dyn FnMut(sweep::Heard),
+    how: &How<'_>,
+) -> (sweep::Swept, Vec<String>) {
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
     let limits = Limits::default();
@@ -181,14 +237,16 @@ fn swept_hearing(
         forge,
         records,
         limits: &limits,
-        trigger: Trigger::ProjectOpened,
+        trigger: how.trigger,
         sizes: None,
+        mounts: how.mounts,
+        trash: how.trash,
     };
     let mut said = Vec::new();
     let answer = sweep::run_heard(
         plane,
         &asked,
-        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        jiff::Timestamp::from_second(RUN_AT).unwrap(),
         &mut |line: Say| said.push(support::folders::spoken(&line)),
         heard,
     );

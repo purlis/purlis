@@ -163,48 +163,55 @@ impl Call<'_> {
         self.param(name).as_deref() == Some("true")
     }
 
-    /// Whether the request sets one of the keys that ask the forge to merge later to true: in the
-    /// query, or in the body at any depth, as a bool or as the text a form sends.
+    /// Whether the request sets one of the keys that ask the forge to merge later to true
+    /// ([`asks_to_merge_later`]).
     fn sets_auto_merge(&self) -> bool {
-        const KEYS: [&str; 3] = [
-            "merge_when_pipeline_succeeds",
-            "auto_merge",
-            // The merge trains route's older name for the same ask.
-            "when_pipeline_succeeds",
-        ];
-        // GitLab coerces its booleans loosely (`1`, `t`, `yes`, `on`, ...): only these are off.
-        fn off_text(text: &str) -> bool {
-            matches!(text.to_ascii_lowercase().as_str(), "false" | "0" | "f")
-        }
-        fn on(value: &serde_json::Value) -> bool {
-            match value {
-                serde_json::Value::Null => false,
-                serde_json::Value::Bool(flag) => *flag,
-                serde_json::Value::String(text) => !off_text(text),
-                serde_json::Value::Number(number) => number.as_f64() != Some(0.0),
-                _ => true,
-            }
-        }
-        fn within(value: &serde_json::Value) -> bool {
-            match value {
-                serde_json::Value::Object(map) => map.iter().any(|(key, value)| {
-                    (KEYS.contains(&key.as_str()) && on(value)) || within(value)
-                }),
-                serde_json::Value::Array(items) => items.iter().any(within),
-                _ => false,
-            }
-        }
-        within(self.body)
-            || self
-                .query
-                .iter()
-                .any(|(key, value)| KEYS.contains(&key.as_str()) && !off_text(value))
+        asks_to_merge_later(self.body, self.query)
     }
 
     fn named(&self, name: &str) -> bool {
         self.body.get(name).is_some_and(|value| !value.is_null())
             || self.query.iter().any(|(key, _)| key == name)
     }
+}
+
+/// **Whether a request sets one of the keys that ask the forge to merge later to true**: in
+/// `pairs` (a query's, or a form's), or in `body` at any depth, as a bool or as the text a form
+/// sends. The hold refuses such a merge ([`Why::AutoMerge`]), and the merge routes never carry
+/// one (#8766).
+pub(crate) fn asks_to_merge_later(body: &serde_json::Value, pairs: &[(String, String)]) -> bool {
+    const KEYS: [&str; 3] = [
+        "merge_when_pipeline_succeeds",
+        "auto_merge",
+        // The merge trains route's older name for the same ask.
+        "when_pipeline_succeeds",
+    ];
+    // GitLab coerces its booleans loosely (`1`, `t`, `yes`, `on`, ...): only these are off.
+    fn off_text(text: &str) -> bool {
+        matches!(text.to_ascii_lowercase().as_str(), "false" | "0" | "f")
+    }
+    fn on(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Null => false,
+            serde_json::Value::Bool(flag) => *flag,
+            serde_json::Value::String(text) => !off_text(text),
+            serde_json::Value::Number(number) => number.as_f64() != Some(0.0),
+            _ => true,
+        }
+    }
+    fn within(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(map) => map
+                .iter()
+                .any(|(key, value)| (KEYS.contains(&key.as_str()) && on(value)) || within(value)),
+            serde_json::Value::Array(items) => items.iter().any(within),
+            _ => false,
+        }
+    }
+    within(body)
+        || pairs
+            .iter()
+            .any(|(key, value)| KEYS.contains(&key.as_str()) && !off_text(value))
 }
 
 /// **Reads one request**: a held act, a refusal, or none of them.

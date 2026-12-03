@@ -226,9 +226,11 @@ const BINARIES: [&str; 2] = [support::PURLIS, support::CHARTER];
 
 /// Words that follow "charter" when it is the subject of a sentence rather than a command. A
 /// word is read up to an apostrophe, so "couldn't" is "couldn" (#4922).
-pub(crate) const PROSE: [&str; 16] = [
+pub(crate) const PROSE: [&str; 17] = [
     "is", "was", "will", "would", "could", "couldn", "can", "cannot", "does", "did", "has", "had",
     "found", "reads", "never", "says",
+    // "Cannot restore: purlis no longer keeps its commits." (spec.md's Restore row).
+    "no",
 ];
 
 /// `<binary> <words> --help`, answered by this build.
