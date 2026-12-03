@@ -2906,6 +2906,8 @@ export const PROJECT_READY = "project-ready" as const;
 
 export const REPORT_DRAFTS_CHANGED = "report-drafts-changed" as const;
 
+export const REPOS_GLANCE = "repos-glance" as const;
+
 export const REPOS_MODEL_CHANGED = "repos-model-changed" as const;
 
 export const ROUTER_GRADE = "router-grade" as const;
@@ -6052,8 +6054,17 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**  The tasks waiting for disk; Start anyway names one by its number. */
+	/**
+	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
+	 *  D5.
+	 */
 	waiting_for_disk: WaitingTask[],
+	/**
+	 *  **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+	 *  off at its threshold plus this, and a dismissed notice comes back once free space falls a
+	 *  further step. The window reads it here and never holds the number.
+	 */
+	hysteresis: number | null,
 };
 
 /**  **The disk each pool's runners hold**, as the use table says it (#3493). */
@@ -6068,6 +6079,12 @@ export type DiskHeld =
 /**  A disk's notice; its words are built from `disks` (design §5.4). */
 export type DiskNotice = {
 	mount: string,
+};
+
+/**  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone. */
+export type DiskPressure = {
+	mount: string,
+	pressure: Pressure,
 };
 
 /**  Why a grant the person accepted before waits for a yes again. */
@@ -14153,6 +14170,20 @@ export type ReportSamples = {
 	draft: string,
 };
 
+/**
+ *  **What a window without the Repos view is sent** (R-258, R-305, design §7.2): no rows and
+ *  no head, only the disks under pressure, for the Repos icon's dot, and each workspace's disk
+ *  notices, for the title bar's workspace chip. Sent only when it changes; one with both lists
+ *  empty withdraws them. The badge count joins it with U1.
+ */
+export type ReposGlance = {
+	plane: string,
+	/**  Each disk under pressure, by mount; none while every disk has room. */
+	pressure: DiskPressure[],
+	/**  Each workspace with a disk notice, and its notices. */
+	notices: WorkspaceNotices[],
+};
+
 /**  **The model the Repos view draws** (design §7.1). */
 export type ReposModel = {
 	workspaces: WorkspaceRepos[],
@@ -20024,6 +20055,12 @@ export type WorkspaceListing_Serialize = {
 	more: number,
 	/**  At the top, the workspace's repos by name; none below it. */
 	repos: WorkspaceRepo[],
+};
+
+/**  One workspace's disk notices: the title bar's workspace chip (R-258, D3.8). */
+export type WorkspaceNotices = {
+	workspace: string,
+	notices: DiskNotice[],
 };
 
 /**  One repo of a workspace, where its folder's top holds it. */
