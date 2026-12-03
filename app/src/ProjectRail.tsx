@@ -42,6 +42,7 @@ import {
   SidebarIcon,
 } from "./ui/rail/Rail";
 import { useProjectTints } from "./ui/rail/projectColour";
+import { useWaits } from "./prerequisiteWaits";
 import { watchWindowLeft } from "./ui/windowLeft";
 import type { RailMode } from "./railMode";
 
@@ -339,6 +340,8 @@ function ProjectColumn({
   onChoose: (plane: string) => void;
   last: ReactNode;
 }) {
+  // What each project's open prerequisites wait on (#7720): a dot on a project behind.
+  const waits = useWaits(useMemo(() => projects.map((one) => one.plane), [projects]));
   // A project's rows (`rows`) are the open projects' alone, in their order: a project still
   // coming has none, and is skipped in counting the place of each that has (#5323).
   const rowAt = useMemo(() => {
@@ -463,6 +466,9 @@ function ProjectColumn({
                               current={project.plane === inFront}
                               waiting={waitingIn(project)}
                               unsaved={unsavedIn(project)}
+                              waits={
+                                project.plane === inFront ? undefined : waits.get(project.plane)
+                              }
                               colour={tintOf(project.name)}
                               load={loadOf(project)}
                               // Its directory: how a scenario learns which project a button is.
