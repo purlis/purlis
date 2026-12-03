@@ -28,8 +28,12 @@ no change of the push's own, just as one the branch's old tip had is not (`check
     that, whose classic `branches/<branch>/protection` restricts who pushes (`restrictions`)
     **and** blocks creations (`block_creations.enabled`);
   - **GitLab:** of the branches whose `protected` is true, those that `protected_branches` gives a
-    rule of **their own exact name** letting only maintainers (40) or no one (0) push, by role
-    alone (no named user, group or deploy key), and that **no wildcard rule matches**: GitLab
+    rule of **their own exact name** letting only maintainers (40) or no one (0) push **and
+    merge** (`push_access_levels`, `merge_access_levels`), and unprotect where the rule lists
+    `unprotect_access_levels` (absent, GitLab keeps it to maintainers), each by role alone (no
+    named user, group or deploy key), and that **no wildcard rule matches**. Merging counts
+    because a user allowed to merge may create the protected branch through the API or the UI,
+    as one allowed to unprotect may lift the rule (#8737). GitLab
     grants the most permissive of the rules that match, and a chat's new branch may match the
     same wildcard. GitLab reads one page of 100 rules: a full page may hide a wildcard rule past
     it, so it vouches for nothing.
@@ -89,8 +93,10 @@ that branch**:
   **restricts who can push** with **"Restrict pushes that create matching branches"** on. A ruleset
   that only forbids deletion or force pushes is not enough, and neither is one that requires pull
   requests but lets the branch be created.
-- **GitLab:** a protected branch rule of the branch's exact name with **Allowed to push** set to
-  Maintainers or No one, and no wildcard rule that also matches it.
+- **GitLab:** a protected branch rule of the branch's exact name with **Allowed to push and
+  merge** set to Maintainers or No one, by role and with no user, group or deploy key, and
+  **Allowed to unprotect** (where the plan has it) left at Maintainers; and no wildcard rule that
+  also matches it.
 
 purlis reads which rules apply, not who may bypass them: a ruleset's bypass list, or classic
 protection without "Do not allow bypassing the above settings", is the person's to keep to people.
