@@ -31,7 +31,9 @@
 //! `git`, `git.exe` or `git-commit`, through any prefix), later the word `commit`, and later an
 //! `-n` cluster or `--no-v` and anything after it; or a git word, later `-c`, `--config-env` or
 //! `config`, and a key `core.hooksPath`, `include.*` or `includeIf.*`, or an `alias.` key whose
-//! text holds `commit` and, later, an `-n` cluster or `--no-v…`. Each round of review found a
+//! text holds `commit` and, later, an `-n` cluster or `--no-v…`; every word on one physical line
+//! (a backslash-newline joins two). A command split across lines is left to round 2's trigger and
+//! the grammar, which then refuses a quoted newline. Each round of review found a
 //! reader that missed a skip; the verdict reads nothing a reader could get wrong. Its cost is
 //! the lines that only mention a skip after `commit` (a message, a search), measured by the
 //! replay.
@@ -146,6 +148,10 @@ pub struct Triggers {
     commit_line: bool,
     /// What tier 1 refuses outright, and where, in the folded line.
     verdict: Option<(Verdict, usize)>,
+    /// A git word and, later on the line across its physical lines, a word holding `commit`:
+    /// the grammar refuses a quoted newline here, so a hook skip split across physical lines,
+    /// which the verdict does not read, is held all the same.
+    git_then_commit: bool,
 }
 
 impl Triggers {
@@ -236,7 +242,7 @@ pub fn refusal(cmd: &str, guard: Guard) -> Option<Refusal> {
         });
     }
     let trigger = fired.first_for(guard)?;
-    grammar(cmd, fired.commit_line)
+    grammar_of(cmd, &fired)
         .err()
         .map(|(construct, at)| Refusal {
             trigger,
@@ -255,10 +261,9 @@ pub fn triggers(cmd: &str) -> Triggers {
             fired.set(trigger);
         }
         fired.commit_line |= more.commit_line;
-        // A position in the spliced line names no character of the line as written.
-        if fired.verdict.is_none() {
-            fired.verdict = more.verdict.map(|(v, _)| (v, 0));
-        }
+        fired.git_then_commit |= more.git_then_commit;
+        // The verdict reads the line as written: a body is a message only as `git commit -m`'s
+        // value, and the grammar refuses it anywhere else, held by the trigger fired here.
     }
     fired
 }
@@ -348,8 +353,9 @@ fn triggers_of(cmd: &str) -> Triggers {
     walk_git(&git_words(cmd), &mut fired);
     walk_git(&shell_words(cmd, false), &mut fired);
     walk_git(&shell_words(cmd, true), &mut fired);
-    let (found, commit) = verdict(cmd);
+    let (found, commit, git_then_commit) = verdict(cmd);
     fired.commit_line |= commit;
+    fired.git_then_commit |= git_then_commit;
     if let Some((verdict, _)) = found {
         fired.set(verdict.trigger());
         fired.verdict = found;
@@ -494,6 +500,8 @@ impl Verdict {
 struct VerdictWord {
     /// 0-based character position of its first character in the folded line.
     at: usize,
+    /// Which physical line of the command it stands on, a backslash-newline joining two.
+    line: usize,
     text: String,
     /// `text` with each backslash as a `/`, for a basename.
     path: String,
@@ -501,9 +509,11 @@ struct VerdictWord {
 
 /// The line's words as the verdict reads them. Linear in the line.
 fn verdict_words(cmd: &str) -> Vec<VerdictWord> {
-    let folded: Vec<char> = fold(cmd).chars().collect();
+    // A backslash-newline joins two physical lines into one; two blanks keep the positions.
+    let folded: Vec<char> = fold(&cmd.replace("\\\n", "  ")).chars().collect();
     let mut words = Vec::new();
     let mut at = 0usize;
+    let mut line = 0usize;
     let mut text = String::new();
     let mut path = String::new();
     for (k, &c) in folded.iter().enumerate() {
@@ -511,9 +521,13 @@ fn verdict_words(cmd: &str) -> Vec<VerdictWord> {
             if !text.is_empty() || !path.is_empty() {
                 words.push(VerdictWord {
                     at,
+                    line,
                     text: std::mem::take(&mut text),
                     path: std::mem::take(&mut path),
                 });
+            }
+            if c == '\n' {
+                line += 1;
             }
             at = k + 1;
             continue;
@@ -532,7 +546,12 @@ fn verdict_words(cmd: &str) -> Vec<VerdictWord> {
         }
     }
     if !text.is_empty() || !path.is_empty() {
-        words.push(VerdictWord { at, text, path });
+        words.push(VerdictWord {
+            at,
+            line,
+            text,
+            path,
+        });
     }
     words
 }
@@ -556,9 +575,12 @@ fn skips_hooks(word: &str) -> bool {
 }
 
 /// What tier 1 refuses outright on `cmd`, and the 0-based position, in the folded line, of the
-/// word that settled it; and whether a git word has the word `commit` after it. One walk over
-/// the words.
-fn verdict(cmd: &str) -> (Option<(Verdict, usize)>, bool) {
+/// word that settled it; whether a git word has the word `commit` after it on one physical
+/// line; and whether a git word has a word holding `commit` after it anywhere on the command.
+/// Every word of a verdict stands on one physical line (a backslash-newline joins two): a
+/// command split across lines is left to round 2's trigger and the grammar, which refuses a
+/// quoted newline there. One walk over the words.
+fn verdict(cmd: &str) -> (Option<(Verdict, usize)>, bool, bool) {
     let words = verdict_words(cmd);
     let mut git = false;
     let mut commit = false;
@@ -566,8 +588,18 @@ fn verdict(cmd: &str) -> (Option<(Verdict, usize)>, bool) {
     let mut alias = false;
     let mut alias_commit = false;
     let mut found = None;
+    let mut on_a_line = false;
+    let mut git_anywhere = false;
+    let mut git_then_commit = false;
+    let mut line = 0usize;
     for word in &words {
         let w = word.text.as_str();
+        git_then_commit |= git_anywhere && w.contains("commit");
+        if word.line != line {
+            line = word.line;
+            on_a_line |= commit;
+            (git, commit, config, alias, alias_commit) = (false, false, false, false, false);
+        }
         if found.is_none() && commit && skips_hooks(w) {
             found = Some((Verdict::HookSkip, word.at));
         }
@@ -576,6 +608,8 @@ fn verdict(cmd: &str) -> (Option<(Verdict, usize)>, bool) {
         }
         if let Some(is_commit) = verdict_git(word) {
             git = true;
+            git_anywhere = true;
+            git_then_commit |= is_commit;
             commit |= is_commit;
             continue;
         }
@@ -619,7 +653,7 @@ fn verdict(cmd: &str) -> (Option<(Verdict, usize)>, bool) {
             alias_commit |= key.contains("commit");
         }
     }
-    (found, commit)
+    (found, on_a_line || commit, git_then_commit)
 }
 
 /// Whether a global option of git takes the next word as its value.
@@ -968,7 +1002,19 @@ struct Word {
 
 /// Whether the whole of `cmd` is in the allowlist's grammar; or the construct that is not, and
 /// where.
+#[cfg(test)]
 fn grammar(cmd: &str, commit_line: bool) -> Result<(), Refused> {
+    read_grammar(cmd, commit_line, false)
+}
+
+/// [`grammar`] as the triggers that fired on `cmd` ask: with a quoted newline refused on a
+/// line where a git word has `commit` after it (#8821 round 3).
+fn grammar_of(cmd: &str, fired: &Triggers) -> Result<(), Refused> {
+    read_grammar(cmd, fired.commit_line, fired.git_then_commit)
+}
+
+/// The grammar's reading of `cmd`.
+fn read_grammar(cmd: &str, commit_line: bool, quoted_newline: bool) -> Result<(), Refused> {
     let s: Vec<char> = cmd.chars().collect();
     if let Some(at) = s
         .iter()
@@ -980,6 +1026,7 @@ fn grammar(cmd: &str, commit_line: bool) -> Result<(), Refused> {
         s,
         i: 0,
         commit_line,
+        quoted_newline,
     };
     read.line()
 }
@@ -989,6 +1036,8 @@ struct Grammar {
     s: Vec<char>,
     i: usize,
     commit_line: bool,
+    /// Whether a newline inside quotes is refused.
+    quoted_newline: bool,
 }
 
 /// What ended the last command.
@@ -1144,6 +1193,9 @@ impl Grammar {
                         match self.at(0) {
                             None => return Err(("unclosed-quote", open)),
                             Some('\'') => break,
+                            Some('\n') if self.quoted_newline => {
+                                return Err(("newline-in-quote", self.i));
+                            }
                             Some('$' | '`') => return Err(("dollar-in-single-quote", self.i)),
                             Some(c) => value.push(c),
                         }
@@ -1158,6 +1210,9 @@ impl Grammar {
                         match self.at(0) {
                             None => return Err(("unclosed-quote", open)),
                             Some('"') => break,
+                            Some('\n') if self.quoted_newline => {
+                                return Err(("newline-in-quote", self.i));
+                            }
                             Some('$' | '`' | '\\') => {
                                 return Err(("double-quote-not-simple", self.i));
                             }

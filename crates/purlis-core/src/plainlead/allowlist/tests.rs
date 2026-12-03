@@ -494,7 +494,7 @@ fn replay_counts_what_the_allowlist_refuses() {
         let first = fired.first().expect("one fired").key();
         let refused = match fired.verdict() {
             Some(verdict) => Some((verdict.key(), 0)),
-            None => grammar(cmd, fired.commit_line).err(),
+            None => grammar_of(cmd, &fired).err(),
         };
         let today = std::panic::catch_unwind(|| {
             crate::leakguard::read_by_the_arms(cmd, "", state).is_some()
@@ -652,13 +652,13 @@ fn the_commit_message_idiom_is_read_only_as_the_value_of_git_commit_m() {
         );
         assert!(refused_by_the_guards(line), "{line:?}");
     }
-    // As `git commit -m`'s value, a body that only mentions a skip is in the grammar, but the
-    // hook-skip verdict reads words, not quotes, and refuses it (#8821 round 3): its way out is
-    // a message file.
+    // As `git commit -m`'s value, a body that only mentions a skip is a message: the verdict
+    // reads only the line as written, where the skip stands on a physical line of its own
+    // (#8821 round 3).
     let message = "git commit -m \"$(cat <<'EOF'\nfix the -n flag\nEOF\n)\"";
     assert!(triggers(message).has(Trigger::CommitHookSkip));
-    assert_eq!(grammar(message, true), Ok(()));
-    assert_eq!(tier1(message).map(|r| r.construct), Some("hook-skip"));
+    assert_eq!(triggers(message).verdict(), None);
+    assert_eq!(tier1(message), None);
 }
 
 /// #8812 round 2, hole 2: a global option's quoted value that holds a blank, `;` or `,` hides
