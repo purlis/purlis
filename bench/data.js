@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796258818009,
+  "lastUpdate": 1796259483912,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66654,6 +66654,48 @@ window.BENCHMARK_DATA = {
             "value": 102.494189,
             "unit": "ms",
             "extra": "median of 5 runs: 101.904, 102.068, 102.494, 102.547, 102.731 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1ee749b3b2418ace3d76f6a13a4113049c65daa9",
+          "message": "A pinned merge follows guards.merge by REST and GraphQL alike (#8730)\n\n* A pinned merge follows guards.merge by REST and GraphQL alike (#8712)\n\nThe merge method's enum value (merge_method=merge, mergeMethod: MERGE) was\nscanned as text and read as the merge label 'merge', so the merge routes that\nguards.merge = log opens refused it as a merge command: the REST merge fell back\nto the hold and raised an Ask, and the GraphQL mergePullRequest was refused with\nnobody asked, under every mode. The stance read log correctly (an enqueue, which\nhas no merge method, went through).\n\nOne copy of the method's exact enum value is now set aside on a merge route, and\na carried merge must pin its head (sha / expectedHeadOid, a commit id); an\nunpinned one is held in every mode.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8W6VDMEQH1K571PTPKQ093E\nPurlis-Persona: steward\n\n* The app's node-id merge test pins its head, and an unpinned one is never forwarded (#8712)\n\nThe forge-route test sent mergePullRequest with no expectedHeadOid and expected it\nforwarded under log and off. #8712 carries a merge only pinned to its head, so that\nmerge is Refused(Merge) by design. The test now pins it as gh pr merge does, and a\nnew test holds that the unpinned one is forwarded in no mode.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WBWQ9BG4ZTFE08QAHT6GW4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:53:54Z",
+          "tree_id": "591c017ad3282f3a231b9195beba4cb97652dc53",
+          "url": "https://github.com/purlis/purlis/commit/1ee749b3b2418ace3d76f6a13a4113049c65daa9"
+        },
+        "date": 1796259476097,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6839995000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.671, 0.682, 0.684, 0.695, 0.696 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.594279,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.224, 16.505, 16.594, 16.617, 16.847 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.16936999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.117, 101.774, 102.169, 102.222, 103.128 ms"
           }
         ]
       }
