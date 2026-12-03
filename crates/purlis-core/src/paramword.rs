@@ -522,10 +522,14 @@ fn walk(src: &[char], depth: usize, dq: bool) -> Result<Vec<String>, Unread> {
 /// text (#8693 round 4). bash and dash read the `:` as a character.
 ///
 /// Only a modifier's letter with no word character after it is read as one (#8738 round 3):
-/// `$USER:staff` and `$HOST:tmp/x`, which bash runs as written, are a name and text.
+/// `$USER:staff` and `$HOST:tmp/x`, which bash runs as written, are a name and text. Every
+/// letter zsh takes is still read, `:P`, `:g`, `:w` and `:&` among them: `$y:P/vaults` is
+/// `/vaults` where `y` is `/`.
 fn zsh_modifier_at(src: &[char], k: usize) -> bool {
     src.get(k) == Some(&':')
-        && src.get(k + 1).is_some_and(|m| "aAcehlqQrstux".contains(*m))
+        && src
+            .get(k + 1)
+            .is_some_and(|m| "htreaAculqQPsgxw&".contains(*m))
         && src
             .get(k + 2)
             .is_none_or(|after| !(after.is_alphanumeric() || *after == '_'))

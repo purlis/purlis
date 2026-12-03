@@ -156,6 +156,9 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_vault() {
             "cat {.charter,x}/vaults/f.json",
             "cat .charter/vault*/f.json",
             "cat .purlis/v?ults/f.json",
+            // A zsh modifier before a character that ends a word is still read as one.
+            "cat .charter$y:P/vaults/f.json",
+            "cat .charter$y:h/vaults/f.json",
         ],
         root.path(),
     );

@@ -484,8 +484,7 @@ impl Scan {
         let start = self.i;
         let mut plain = true;
         let mut magic = false;
-        loop {
-            let Some(c) = self.at(0) else { break };
+        while let Some(c) = self.at(0) {
             let next = self.at(1);
             let first = self.i == start;
             match c {
