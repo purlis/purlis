@@ -99,7 +99,7 @@ function core({
         : { entries: [], more: 0 };
     if (cmd === "branch_status") return { changes: [], folders: [], more: 0, base: "main" };
     if (cmd === "branch_ahead_behind") return { ahead: 3, behind: 0, base: "main" };
-    if (cmd === "reopened_focus") return focus;
+    if (cmd === "reopened_focuses") return focus === null ? [] : [focus];
     if (cmd === "chat_states") return [];
     if (cmd === "chats_that_would_not_start") return [];
     if (cmd === "running_sessions") return [];

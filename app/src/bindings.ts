@@ -5982,24 +5982,23 @@ export const commands = {
 	/**  What view tabs the window has open now, so the record brings them back at the next launch. */
 	windowViews: (plane: PlaneId, views: ViewTab[]) => typedError<null, string>(__TAURI_INVOKE("window_views", { plane, views })),
 	/**
-	 *  Which branch the window's sidebar is focused on now, or `null` for the whole workspace, so
-	 *  the record brings it back with the view tabs at the next launch. A name charter would not
-	 *  mint is refused rather than written down.
+	 *  What the window is narrowed to now (R-377, N1): `focus`, the workspace in front's narrowing
+	 *  or `null` for its whole, and `focuses`, every workspace's, one entry each, so the record
+	 *  brings each back at the next launch. **Only `focus` feeds the branch watch** (UI.6, review3
+	 *  H4): the workspace in front is the one on screen. A name purlis would not mint is refused
+	 *  rather than written down.
 	 */
 	windowFocus: (plane: PlaneId, focus: {
 	workspace: string,
 	repo: string,
 	piece: string | null,
-} | null) => typedError<null, string>(__TAURI_INVOKE("window_focus", { plane, focus })),
+} | null, focuses: Focused[]) => typedError<null, string>(__TAURI_INVOKE("window_focus", { plane, focus, focuses })),
 	/**
-	 *  The branch this plane's window had its sidebar focused on when it was last recorded — at a
-	 *  launch, the record's — or `null` for the whole workspace.
+	 *  **Each workspace's narrowing** this plane's window had when it was last recorded (R-377, N1):
+	 *  at a launch, the record's `focuses`, with a record's lone `focus` read as its workspace's
+	 *  entry. Empty while no workspace is narrowed.
 	 */
-	reopenedFocus: (plane: PlaneId) => typedError<{
-	workspace: string,
-	repo: string,
-	piece: string | null,
-} | null, string>(__TAURI_INVOKE("reopened_focus", { plane })),
+	reopenedFocuses: (plane: PlaneId) => typedError<Focused[], string>(__TAURI_INVOKE("reopened_focuses", { plane })),
 	/**
 	 *  What Push would do to `change`: each member's repo, branch and destination, and each member
 	 *  that would not be pushed. Pushes nothing.
