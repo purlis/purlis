@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796293035636,
+  "lastUpdate": 1796297637681,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67242,6 +67242,48 @@ window.BENCHMARK_DATA = {
             "value": 102.154833,
             "unit": "ms",
             "extra": "median of 5 runs: 101.212, 101.353, 102.155, 102.366, 102.491 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "687b925c085a38ea30ec6536730decb1ab50d07d",
+          "message": "The substitution guards read a line of many heredocs in linear time (#8758) (#8793)\n\nlivesub::heredoc_bodies copied the whole rest of the command into a String\nand split every line of it for each heredoc, so a line of n heredocs cost\nO(n * length). heredoc::body_extent now takes any iterator of lines (same\nlogic, byte for byte), and heredoc_bodies hands it the rest lazily, reading\nonly up to the terminator.\n\nAdds the #8758 shape to the linear-time test; it failed on main (substitution\nguards: 16 KB 240 ms, 64 KB 3.19 s) and passes now.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X2C872F322Y7NGWJP3EFQ1\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T10:44:30Z",
+          "tree_id": "e20b14453fd4f6a991985ecaaf23c8a94f78a26f",
+          "url": "https://github.com/purlis/purlis/commit/687b925c085a38ea30ec6536730decb1ab50d07d"
+        },
+        "date": 1796297627489,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7015325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.677, 0.689, 0.702, 0.715, 0.719 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4855445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.356, 16.464, 16.486, 16.555, 16.606 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6911685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.888, 101.314, 101.691, 101.792, 102.811 ms"
           }
         ]
       }
