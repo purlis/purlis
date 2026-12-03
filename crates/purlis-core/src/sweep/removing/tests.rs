@@ -1071,3 +1071,45 @@ fn a_repository_made_in_a_build_output_after_the_judge_keeps_the_folder() {
         "{swept:?}"
     );
 }
+
+#[test]
+fn a_release_after_git_refuses_the_remove_lets_the_manifest_go() {
+    // R-110: past the judge, git's own remove refused with the folder still there: the mark is
+    // released and its manifest, kept at step 8, goes with it, as at every release.
+    let (_dir, plane, _clone) = a_plane();
+    let done = plain(&plane, "done");
+    let bin = tempfile::tempdir().unwrap();
+    let stand_in = bin.path().join("git");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) echo 'fatal: refused' >&2; exit 128;; esac\nexec '{}' \"$@\"\n",
+            worktree::git::real_binary().display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let asked = Asked {
+        mode: Mode::You {
+            judge: crate::sweep::Judge::Finished,
+        },
+        trigger: Trigger::You,
+        ..auto(&who, &records, &isolation, &limits, false)
+    };
+    let swept = worktree::git::with_stand_in(&stand_in, || {
+        crate::sweep::run(&plane, &asked, at(), &mut |_| {})
+    });
+    assert!(done.join("README.md").is_file(), "{swept:?}");
+    let steps: Vec<StepKind> = records.steps().iter().map(|(_, s)| s.kind()).collect();
+    assert_eq!(
+        steps,
+        [StepKind::Marked, StepKind::GitRemoving, StepKind::Released],
+        "{swept:?}"
+    );
+    assert!(records.manifests().is_empty(), "{:?}", records.manifests());
+}

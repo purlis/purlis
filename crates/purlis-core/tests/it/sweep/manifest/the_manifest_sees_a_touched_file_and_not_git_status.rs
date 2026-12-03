@@ -172,3 +172,31 @@ fn a_tree_deeper_than_the_walk_reads_is_an_error_with_its_handles_bounded() {
     let why = manifest::take(&done, &record, Vec::new(), 64).expect_err("too deep to read");
     assert!(why.to_string().contains("more than 64 deep"), "{why}");
 }
+
+#[test]
+fn a_node_modules_holding_only_vite_s_cache_stops_being_an_output_once_it_holds_more() {
+    // Vite's own `node_modules/`, beside no `package.json`, counts while it holds only
+    // `.vite/`; anything else in it is read whole by the next walk.
+    purlis_core::unsteered!();
+    let (f, done) = plane_and_folder("done");
+    let record = record_of(&f, "done");
+    std::fs::create_dir_all(done.join("web/node_modules/.vite/deps")).unwrap();
+    std::fs::write(done.join("web/node_modules/.vite/deps/a.js"), "built\n").unwrap();
+    let m0 = manifest::take(&done, &record, vec!["web/node_modules/".to_owned()], 64).unwrap();
+    let lines = String::from_utf8(m0.tree_lines.clone()).unwrap();
+    assert!(
+        lines.contains("\"p\":\"web/node_modules\",\"out\""),
+        "{lines}"
+    );
+    std::fs::write(done.join("web/node_modules/.vite/deps/b.js"), "built\n").unwrap();
+    assert!(manifest::again(&done, &record, &m0).unwrap().same(&m0));
+
+    std::fs::write(done.join("web/node_modules/notes.md"), "mine\n").unwrap();
+    let m1 = manifest::again(&done, &record, &m0).unwrap();
+    assert!(!m1.same(&m0), "a notes file beside .vite/ was not seen");
+    assert!(
+        String::from_utf8(m1.tree_lines)
+            .unwrap()
+            .contains("web/node_modules/notes.md")
+    );
+}
