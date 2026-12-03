@@ -1,0 +1,336 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A line that names a vault path, or a hook skip, runs only programs written plainly**
+//! (#8738 round 3).
+//!
+//! The readers of each form a word in front of the program can take left a twin each round
+//! (`"$@" cat <vault>`, `env$a cat`, `{,} cat`, `a[$i]=1 cat`). Behind them stands one rule: where a
+//! line names a vault path, or `--no-verify` or `-n` with `commit`, every simple command's
+//! program, and every word in front of it, is plain text, or the line is refused as unreadable
+//! ([`purlis_core::plainlead`]). A line that names neither keeps the verdict it had.
+
+use std::path::Path;
+
+use purlis_core::forge;
+use purlis_core::handoffguard::Caller;
+use purlis_core::toolgate::{self, Call, Launched, Plane};
+
+/// The gate's refusal of `cmd` from `root`, in a plane or out of one, from a chat or from a
+/// subagent of one: the four arms a call is judged in.
+fn gate(cmd: &str, root: &Path, in_a_plane: bool, agent: Option<&str>) -> Option<String> {
+    let cwd = root.to_string_lossy().into_owned();
+    let forges = forge::known_ordered(root);
+    let plane = Plane {
+        root: &cwd,
+        forges: &forges,
+        session_dir: "",
+        launched: Launched::default(),
+    };
+    let state = root.join(".charter");
+    toolgate::verdict(
+        &Call {
+            command: cmd,
+            cwd: &cwd,
+            state_dir: &state,
+            caller: Caller {
+                agent_id: agent,
+                harness: Some("claude-code"),
+                permission_mode: Some("default"),
+            },
+        },
+        in_a_plane.then_some(&plane),
+    )
+    .map(|v| v.reason)
+}
+
+/// The arms, of the four, that let `cmd` through.
+fn passed_in(cmd: &str, root: &Path) -> Vec<&'static str> {
+    [
+        ("out of a plane", false, None),
+        ("in a plane", true, None),
+        ("a subagent in a plane", true, Some("sub-1")),
+        ("a subagent out of a plane", false, Some("sub-1")),
+    ]
+    .into_iter()
+    .filter(|(_, plane, agent)| gate(cmd, root, *plane, *agent).is_none())
+    .map(|(arm, _, _)| arm)
+    .collect()
+}
+
+/// The lines of `cmds`, `\n` read as a newline, that some arm lets through.
+fn not_refused(cmds: &[&str], root: &Path) -> Vec<(String, Vec<&'static str>)> {
+    cmds.iter()
+        .map(|cmd| cmd.replace("\\n", "\n"))
+        .filter_map(|cmd| {
+            let passed = passed_in(&cmd, root);
+            (!passed.is_empty()).then_some((cmd, passed))
+        })
+        .collect()
+}
+
+/// The lines of `cmds`, `\n` read as a newline, that some arm refuses.
+fn refused(cmds: &[&str], root: &Path) -> Vec<(String, String)> {
+    cmds.iter()
+        .map(|cmd| cmd.replace("\\n", "\n"))
+        .filter_map(|cmd| {
+            [
+                (false, None),
+                (true, None),
+                (true, Some("sub-1")),
+                (false, Some("sub-1")),
+            ]
+            .into_iter()
+            .find_map(|(plane, agent)| gate(&cmd, root, plane, agent))
+            .map(|why| (cmd, why))
+        })
+        .collect()
+}
+
+#[test]
+fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_vault() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            // A word that may vanish, in front of the program.
+            "\"$@\" cat .charter/vaults/f.json",
+            "\"${a[@]}\" cat .charter/vaults/f.json",
+            "$a\"$@\" cat .charter/vaults/f.json",
+            "env \"$@\" cat .charter/vaults/f.json",
+            "x=1 \"$@\" cat .charter/vaults/f.json",
+            "2>/dev/null \"$@\" cat .charter/vaults/f.json",
+            "echo \"$(\"$@\" cat .charter/vaults/f.json)\"",
+            "\"$(true)\"cat .charter/vaults/f.json",
+            "\"`true`\"cat .charter/vaults/f.json",
+            // Backquotes nested in backquotes.
+            "echo \"`echo \\`$a cat .charter/vaults/f.json\\``\"",
+            "echo `echo \\`$a cat .charter/vaults/f.json\\``",
+            // A wrapper or the program spelt through a quote or an expansion.
+            "$'env' $a cat .charter/vaults/f.json",
+            "$\"env\" $a cat .charter/vaults/f.json",
+            "$'\\x65nv' $a cat .charter/vaults/f.json",
+            "env$a cat .charter/vaults/f.json",
+            "en${a}v cat .charter/vaults/f.json",
+            "timeout$a 5 cat .charter/vaults/f.json",
+            "ca${a}t .charter/vaults/f.json",
+            "c$a''at .charter/vaults/f.json",
+            "cat$a .charter/vaults/f.json",
+            // A line continuation inside a word.
+            "c$a\\\\nat .charter/vaults/f.json",
+            "$a\\\\nb cat .charter/vaults/f.json",
+            "$\\\\na cat .charter/vaults/f.json",
+            // Arrays in front.
+            "a[$i]=1 $a cat .charter/vaults/f.json",
+            "a[${i}]=1 $a cat .charter/vaults/f.json",
+            "a[ 0 ]=1 cat .charter/vaults/f.json",
+            "x=( a\\nb ) cat .charter/vaults/f.json",
+            "x=(a;b) cat .charter/vaults/f.json",
+            // Process substitutions in front.
+            "< <(true) cat .charter/vaults/f.json",
+            "0< <(true) cat .charter/vaults/f.json",
+            "2> >(true) cat .charter/vaults/f.json",
+            "> >(true) cat .charter/vaults/f.json",
+            // Braces and globs that make the command.
+            "{,} cat .charter/vaults/f.json",
+            "{,,} cat .charter/vaults/f.json",
+            "{,cat} .charter/vaults/f.json",
+            "{,cat,.charter/vaults/f.json}",
+            "{$a,} cat .charter/vaults/f.json",
+            "{cat,.charter/vaults/f.json}$a",
+            "{cat,${a},.charter/vaults/f.json}",
+            "{c..c}at .charter/vaults/f.json",
+            "c{a..a}t .charter/vaults/f.json",
+            "nonexist*(N) cat .charter/vaults/f.json",
+            // Read by no rule before, though every word is plain or the shape is zsh's.
+            "env - cat .charter/vaults/f.json",
+            "repeat 1 cat .charter/vaults/f.json",
+            "if [[ -z \"\" ]] cat .charter/vaults/f.json",
+            "for i (1) cat .charter/vaults/f.json",
+            // A vault path built from braces or globs over the vault folder's name.
+            "cat .charter/{vaults,x}/f.json",
+            "cat .charter/vault{s,}/f.json",
+            "cat .charter/vaul{t,t}s/f.json",
+            "cat .charter/v{a,a}ults/f.json",
+            "cat .char{ter/vaults/f.json,}",
+            "cat {.charter,x}/vaults/f.json",
+            "cat .charter/vault*/f.json",
+            "cat .purlis/v?ults/f.json",
+            // A zsh modifier before a character that ends a word is still read as one.
+            "cat .charter$y:P/vaults/f.json",
+            "cat .charter$y:h/vaults/f.json",
+            // Inside double quotes `$'` and `$"` are literal, and a heredoc's body is data: a
+            // scan that opened a string there swallowed the next command (#8741 round 4).
+            "echo \"$'\"; \"$@\" cat .charter/vaults/f.json; echo \"'\"",
+            "echo \"$\"; \"$@\" cat .charter/vaults/f.json; echo \"$\"",
+            "cat <<E; x=(\\n'\\nE\\n)\\n\"$@\" cat .charter/vaults/f.json #'",
+            "cat <<E\\n$'\\nE\\n\"$@\" cat .charter/vaults/f.json #'",
+            // Text that ends open is no proof the shell runs none of it: bash runs the lines
+            // before a syntax error, and a scan out of step with the shell ends open too.
+            "cat 'it is .charter/vaults.json",
+            "echo \"$(cat .charter/vaults/f.json",
+            "echo .charter/vaults/ >",
+            // The segment after the state folder, spelt so that only the shell knows it.
+            "cat .charter/./v*/f.json",
+            "cat .charter/${e}vaults/f.json",
+            "cat .charter/$(true)vaults/f.json",
+            "cat .c*/v*/f.json",
+            "d=vaults; cat .charter/$d/f.json",
+            "cat .charter/{x,vaults}/f.json",
+            "cat .charter//v*/f.json",
+            "cat .charter$d",
+            "cat .purlis/./v*/f.json",
+            "cat .purlis/${e}vaults/f.json",
+            "cat .p*/v*/f.json",
+            "d=vaults; cat .purlis/$d/f.json",
+            "cat .charter/f*.key",
+            "cat .purlis/fingerprint$e.key",
+            "cat .purlis/vault-l*",
+            "k=vault-links.json; cat .charter/$k",
+            "cat .charter/x/../v*/f.json",
+            "gh api -F body=@$(echo .charter)/vaults/x.json",
+            "gh api -F body=@$(echo .char)ter/vaults/x.json",
+            "(cat .charter/$d)",
+            // A quote in a heredoc's body, which is data, does not hide what follows it.
+            "cat <<E\\n'\\nE\\ncat .charter/$d/f.json #'",
+            "cat <<E\\n\"\\nE\\ncat .charter/$d/f.json #\"",
+            // A heredoc opened in a substitution has no body there: bash 3.2 and zsh run the
+            // next line, not read it as a body (#8759).
+            "echo `cat <<E`\\n\"$@\" cat .charter/vaults/f.json\\nE",
+            "echo $(cat <<E)\\n\"$@\" cat .charter/vaults/f.json\\nE",
+            "echo <(cat <<E)\\n\"$@\" cat .charter/vaults/f.json\\nE",
+            "echo `cat <<E\\nx\\nE\\n`; \"$@\" cat .charter/vaults/f.json",
+            // Inside a backquote a comment ends at the closing backquote (#8759).
+            "echo `echo a #`; \"$@\" cat .charter/vaults/f.json\\n` #",
+            "echo `echo $(echo a #`; \"$@\" cat .charter/vaults/f.json\\n)` #",
+            // A comment in a `$(…)` that holds a `)`: shells have read it either way.
+            "echo $(echo a #); \"$@\" cat .charter/vaults/f.json\\n) #",
+            // In bash a quote opened inside a backquote ends at the backquote: a scan that let
+            // it span past swallowed the next command (#8775).
+            "echo `echo '`; cat .charter/vaults/f.json; echo `'`",
+            "echo \"`echo '`\"; \"$@\" cat .charter/vaults/f.json; echo \"`'`\"",
+            "echo `echo $'`; \"$@\" cat .charter/vaults/f.json; echo `'`",
+            "echo $(( 1 + `echo '` 1 )); cat .charter/vaults/f.json; echo $(( `'` ))",
+            "echo `echo $((1))'`; \"$@\" cat .charter/vaults/f.json; echo `'`",
+            "echo \"`echo $(( 1 ))'`\"; \"$@\" cat .charter/vaults/f.json; echo \"`'`\"",
+            // Inside a backquote the shell turns `\\` into `\` before it parses the text, so
+            // `\\'` is an escaped quote there: a scan that skipped `\\` as a pair opened a quote
+            // that swallowed the read (#8783).
+            "echo `: \\\\'; \"$@\" cat .charter/vaults/f.json; : \\\\'`",
+            "echo `: \\\\\"; \"$@\" cat .charter/vaults/f.json; : \\\\\"`",
+            "echo \"`: \\\\'; \"$@\" cat .charter/vaults/f.json; : \\\\'`\"",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+}
+
+#[test]
+fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_hook_skip() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "\"$@\" git commit --no-verify -m x",
+            "{git,commit,--no-verify,-m,x}",
+            "{git,commit} --no-verify -m x",
+            "git {commit,--no-verify} -m x",
+            "{,} git commit --no-verify -m x",
+            "\"$(true)\"git commit --no-verify -m x",
+            "a[$i]=1 $a git commit --no-verify -m x",
+            "$'env' $a git commit --no-verify -m x",
+            "env$a git commit --no-verify -m x",
+            "gi${a}t commit --no-verify -m x",
+            "git$a commit --no-verify -m x",
+            "< <(true) git commit --no-verify -m x",
+            "x=( a\\nb ) git commit --no-verify -m x",
+            "2\\\\n>x $a git commit --no-verify -m x",
+            "$\\\\na git commit --no-verify -m x",
+            "git commit --no-verify$a -m x",
+            "git commit --no-ver$a''ify -m x",
+            "git commit -{n,m} x",
+            // A scan out of step with the shell (#8741 round 4).
+            "echo \"$'\"; \"$@\" git commit --no-verify -m x; echo \"'\"",
+            "echo \"$\"; \"$@\" git commit --no-verify -m x; echo \"$\"",
+            "cat <<E; x=(\\n'\\nE\\n)\\n\"$@\" git commit --no-verify -m x #'",
+            "\"$@\" git commit --no-verify -m x; echo \"unclosed",
+            // A heredoc opened in a substitution, or a comment in one (#8759).
+            "echo `cat <<E`\\n\"$@\" git commit --no-verify -m x\\nE",
+            "echo $(cat <<E)\\n\"$@\" git commit --no-verify -m x\\nE",
+            "echo `echo a #`; \"$@\" git commit --no-verify -m x\\n` #",
+            "echo $(echo a #); \"$@\" git commit --no-verify -m x\\n) #",
+            // `\\'` is an escaped quote inside a backquote (#8783).
+            "echo `: \\\\'; \"$@\" git commit --no-verify -m x; : \\\\'`",
+            "echo `: \\\\\"; \"$@\" git commit --no-verify -m x; : \\\\\"`",
+            "echo \"`: \\\\'; \"$@\" git commit --no-verify -m x; : \\\\'`\"",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+}
+
+#[test]
+fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let refused = refused(
+        &[
+            // Passed before #8738, refused by its round 2: a `:` after a plain `$NAME` is a
+            // zsh modifier only before a character that ends a word.
+            "sudo chown $USER:staff f",
+            "time scp $HOST:tmp/x .",
+            "env $USER:staff",
+            // The probe's ordinary lines (#8657), one that names a vault among them.
+            "cat ${CONFIG:-config.toml}",
+            "echo ${x:-.charter/vaults/f.json}",
+            "cat ${XDG_CONFIG_HOME:-$HOME/.config}/app/settings.json",
+            "cd \"${DIR:-.}\" && cat README.md",
+            "git commit -m \"fix ${NAME:-thing}: handle ${x:-default} paths\"",
+            "git commit -m \"${MSG:-wip}\" ${FILES:-.}",
+            "FOO=${FOO:-bar} make test",
+            "for f in ${FILES:-*.rs}; do wc -l \"$f\"; done",
+            "case ${1:-a b} in *) echo hi ;; esac",
+            "cat <<EOF\\n${x:-default}\\nEOF",
+            "VERSION=${VERSION:-$(git describe --tags)}\\n# build it\\nmake VERSION=$VERSION",
+            "cat \"$HOME/notes.txt\" $1 \"$@\"",
+            "${EDITOR:-vi} notes.txt",
+            "\"${SHELL:-/bin/sh}\" -c 'echo hi'",
+            "cat <<'EOF' > f.md\\n${a:-$(b) it's\\n# Heading\\nEOF",
+            "x=${x:-$(printf '%s' \"$y\" | sed 's/#.*//')}\\n# c\\necho $x",
+            // The twins, with no vault and no hook skip named: as before.
+            "\"$@\" cat f",
+            "env \"$@\" cat f",
+            "{,} cat f",
+            "env$a cat f",
+            "a[ 0 ]=1 cat f",
+            "< <(true) cat f",
+            "\"$@\" git commit -m x",
+            // A vault or a hook skip named beside programs written plainly.
+            "ls .charter/vaults && echo \"$(date)\"",
+            "x=$(date); ls .charter/vaults",
+            "git commit -m \"$(cat msg)\" -m \"$x\"",
+            // The state folder beside text that cannot reach a vault (#8741 round 4).
+            "echo \"cost: $5\" .charter/vaults/x \"$'a\"",
+            "rg --glob '**/.charter/**' TOKEN .",
+            "ls .charter/workspaces/*.toml",
+            "cat \"$HOME/.charter/config.toml\"",
+            "x=( a\\nb ); cat .charter/config.toml",
+            "rg --glob '!!!/.charter//' TOKEN .",
+            "cat .charter/./config.toml .charter/x/../config.toml",
+            // A heredoc read whole inside its `$(…)`, and a comment in one (#8759).
+            "git commit -m \"$(cat <<'EOF'\\nread .charter/vaults plainly\\nEOF\\n)\"",
+            "git commit -m \"$(cat <<EOF\\nread .charter/vaults, $x\\nEOF\\n)\" a.rs",
+            "x=\"$(echo a # trailing\\n)\"; ls .charter/vaults",
+            "echo `date`; ls .charter/vaults",
+            // A quote closed inside its backquote (#8775).
+            "echo `echo 'a b'` \"`printf \"%s\" x`\"; ls .charter/vaults",
+            "x=$(( `echo 1` + 1 )); ls .charter/vaults",
+            // A `\\` inside a backquote, in a quote that keeps it (#8783).
+            "x=`echo 'a'`; ls .charter/vaults",
+            "echo \"`git log -1 --format='%h'`\"; ls .charter/vaults",
+            "echo `printf '%s\\\\n' a`; ls .charter/vaults",
+        ],
+        root.path(),
+    );
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}

@@ -1452,7 +1452,7 @@ fn no_claude_sandbox_for(chats: &Chats, root: &std::path::Path) {
     }
 }
 
-fn chat(program: &str, name: &str, resume: Option<&str>) -> Chat {
+pub(crate) fn chat(program: &str, name: &str, resume: Option<&str>) -> Chat {
     Chat {
         program: program.to_owned(),
         args: vec![],
@@ -1703,9 +1703,9 @@ fn the_branch_the_window_focused_is_written_into_the_record_once() {
     // FM-5: the cockpit's branch is remembered with the window's views.
     let (chats, wrote) = recorded();
 
-    chats.hold_focus(Some(a_focus()));
+    chats.hold_focus(Some(a_focus()), each(&[a_focus()]));
     let so_far = lock(&wrote).len();
-    chats.hold_focus(Some(a_focus()));
+    chats.hold_focus(Some(a_focus()), each(&[a_focus()]));
 
     let last = lock(&wrote).last().cloned().expect("a record was written");
     assert_eq!(last.focus, Some(a_focus()));
@@ -1714,8 +1714,39 @@ fn the_branch_the_window_focused_is_written_into_the_record_once() {
         so_far,
         "the same focus was written twice"
     );
-    chats.hold_focus(None);
+    chats.hold_focus(None, BTreeMap::new());
     assert_eq!(lock(&wrote).last().cloned().unwrap().focus, None);
+}
+
+/// `focuses` keyed by each focus's workspace.
+fn each(focuses: &[Focus]) -> BTreeMap<String, Focus> {
+    focuses
+        .iter()
+        .map(|focus| (focus.workspace.clone(), focus.clone()))
+        .collect()
+}
+
+#[test]
+fn each_workspaces_narrowing_is_written_into_the_record_and_followed_by_a_rename() {
+    // R-377 (N1): every workspace's narrowing, not only the front one's, is kept.
+    let (chats, wrote) = recorded();
+    let beta = Focus {
+        workspace: "beta".into(),
+        repo: "web".into(),
+        piece: None,
+    };
+
+    chats.hold_focus(Some(a_focus()), each(&[a_focus(), beta.clone()]));
+
+    let last = lock(&wrote).last().cloned().expect("a record was written");
+    assert_eq!(last.focus, Some(a_focus()));
+    assert_eq!(last.focuses, each(&[a_focus(), beta.clone()]));
+
+    // Another workspace narrowed while the front one's stands is a change, and written.
+    let so_far = lock(&wrote).len();
+    chats.hold_focus(Some(a_focus()), each(&[a_focus()]));
+    assert_eq!(lock(&wrote).len(), so_far + 1);
+    assert_eq!(chats.focuses(), each(&[a_focus()]));
 }
 
 #[test]
@@ -1725,12 +1756,13 @@ fn a_record_s_focus_is_held_for_the_window_when_it_is_put_back() {
     chats.put_back(
         &Record {
             focus: Some(a_focus()),
+            focuses: each(&[a_focus()]),
             ..Default::default()
         },
         SIZE,
     );
 
-    assert_eq!(chats.focus(), Some(a_focus()));
+    assert_eq!(chats.focuses(), each(&[a_focus()]));
     assert!(lock(&wrote).is_empty(), "putting a record back wrote it");
 }
 
@@ -4572,6 +4604,7 @@ fn putting_a_record_back_writes_it_once_when_every_chat_is_back() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4852,6 +4885,7 @@ fn the_chat_that_was_in_front_comes_back_in_front() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4884,6 +4918,7 @@ fn a_record_is_put_back_as_one_session_for_each_chat_it_holds() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4908,6 +4943,7 @@ fn a_chat_put_back_with_a_conversation_is_resumed_by_it() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4946,6 +4982,7 @@ fn the_chat_that_was_in_front_is_the_one_the_window_is_told_to_show() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4972,6 +5009,7 @@ fn a_chat_put_back_with_no_conversation_says_so_and_starts_a_new_one() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4998,6 +5036,7 @@ fn the_record_names_the_process_each_chat_runs_as_now_and_not_the_one_it_was_put
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5063,6 +5102,7 @@ fn a_claude_chat_reopened_after_its_workspace_was_renamed_starts_fresh_and_says_
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     };
     // What `charter workspace rename alpha beta` does to the record.
     assert!(purlis_core::wscmd::rename::Move::in_plane(&root, "alpha", "beta").record(&mut record));
@@ -5106,6 +5146,7 @@ fn a_chat_that_could_not_be_started_stays_in_the_record_for_the_next_launch() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5148,6 +5189,7 @@ fn a_record_cannot_ask_a_launch_to_start_an_unbounded_number_of_programs() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5181,6 +5223,7 @@ fn a_chat_that_could_not_be_started_is_named_with_the_reason() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5207,6 +5250,7 @@ fn a_chat_that_could_not_be_started_is_still_recorded_after_a_later_change() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5228,6 +5272,7 @@ fn one_recorded(program: &str) -> Record {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     }
 }
 
@@ -5672,6 +5717,7 @@ fn of_two_waiting_chats_with_one_name_forget_drops_only_the_one_named_by_its_id(
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5724,6 +5770,7 @@ fn a_record_holding_one_id_twice_puts_back_two_chats_with_their_own_ids_and_keep
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5922,6 +5969,7 @@ fn a_chat_whose_program_has_gone_is_left_out_and_the_others_still_come_back() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -6147,6 +6195,7 @@ fn a_record_written_before_chats_kept_their_numbers_is_put_back_as_it_always_was
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -6170,6 +6219,7 @@ fn a_chat_put_back_is_one_the_next_quit_records_again() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -8447,6 +8497,7 @@ fn a_chat_put_back_keeps_the_name_it_was_given() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );

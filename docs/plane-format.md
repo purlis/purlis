@@ -438,6 +438,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/removing/`](#dataapp-stateclone-keyremoving)
   - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
   - [`<data>/app-state/<clone key>/trash/` and `<project>/<state folder>/trash/`](#dataapp-stateclone-keytrash-and-projectstate-foldertrash)
+  - [`<data>/app-state/<clone key>/trash/<mark>.manifest`](#dataapp-stateclone-keytrashmarkmanifest)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -7467,7 +7468,8 @@ down rather than read off the code.
 | `views[].active` | bool | default `false` | whether it was the tab in front |
 | `views[].pinned` | bool | default `false` | whether the operator pinned it (ADR 0039) |
 | `views[].split` | number | absent | where the view's divider was, as its first side's share of the tab in percent: the file tab's tree beside its preview (FM-2). Written only once the divider was moved. **Read only between 1 and 99** (rounded to a whole percent); any other number is forgotten and the tab still comes back. The window holds the tree between 10% and 70% |
-| `focus` | object | absent | the branch the window's explorer was focused on, its cockpit (FM-5, #1108): `{"workspace": "<name>", "repo": "<name>", "piece": "<name>"}`, with `piece` empty for the repo's own folder. Kept with `views`, and written only while a branch is focused, so a window that never focused one writes the record it always wrote. Held on the way in: a name purlis would not mint, or a value that is not such an object, reads as absent. Not something a launch asks about: a record holding only a focus puts nothing back to ask about |
+| `focus` | object | absent | the branch the window's explorer was focused on, its cockpit (FM-5, #1108): `{"workspace": "<name>", "repo": "<name>", "piece": "<name>"}`, with `piece` empty for the repo's own folder. Kept with `views`, and written only while a branch is focused, so a window that never focused one writes the record it always wrote. Held on the way in: a name purlis would not mint, or a value that is not such an object, reads as absent. Not something a launch asks about: a record holding only a focus puts nothing back to ask about. **Since N1 it is the front workspace's entry of `focuses`**, still written for a build that reads only it (the dev and stable builds share one state) |
+| `focuses` | object | absent | **each workspace's narrowing** (R-377, N1, #8178): `{"<workspace>": <a focus, as `focus` is written>}`, the branch folder or repo's own folder Files is narrowed to in each workspace of the window, which also says where its next chat starts. A workspace on its whole has no entry, and the key is absent while none is narrowed, so such a window writes the record it always wrote. **A record with only `focus` reads as that workspace's entry, and where both name a workspace and disagree, `focuses` wins.** Held on the way in: an entry that does not read as `focus` does, or names another workspace than its key, is dropped, and a value that is not an object reads as absent. **A key naming a workspace the plane no longer has is pruned as the record is written** (a listing of `workspaces/` that fails prunes nothing), and `purlis workspace rename` re-keys it (`wscmd::rename::Move::focuses`). Not a format change, for `chats[].pinned`'s reason: an older build ignores it. **Tier:** Clone state, device-bound in content (ADR 0069; R-486): a copy of the project, a backup restore among them, is written back with no workspace's entry but the front one's, whose `focus` is kept as it always was (`reopen::arrival`); a moved project keeps it whole |
 | `tabs[]` | list | absent | **every tab as a binary tree of panes** (#4751, ruled on #4587), in each strip's order from the left, so a split, its sizes, its views and its empty panes come back after a restart. **Absent in every record written before tabs were recorded, which is how such a record is told apart and read the old way, once, into a layout** (`reopen::upgrade`, #4758, as ruled on #4587: from each chat's `beside`, `shows` and `pinned`, and `views[]`, the tab in front at quit stays, a tab with a split, a view or a pin stays, a plain one-chat tab closes into the sidebar, the plane root's strip and every strip left with no tab get one, showing its first chat in the old strip order, pinned first, or an empty pane; the next write stores `tabs`); present, even as `[]`, once the window has reported a layout. Written by the window's `window_layout` whenever its tabs change, a press included, in the same call, so a task the person presses onto is held from that moment. The app refuses a layout that names a chat in two panes across the project's windows, or a chat that is not open, and says why. **What is on screen is derived from it**: every chat in a pane of the front tab of `strip` in the project window, and of the front tab of each tab window; empty panes and views count as nothing. That is what holds a reported task's end and a notification about a chat on screen (with the window in front). The stored layout stands from a launch until the window reports. A chat in a pane is only drawn where the record also brings that chat back: nothing here starts anything. At most 256 tabs are read; a tab of more than 64 panes is dropped whole. A value that is not a list reads as absent |
 | `tabs[].workspace` | str | default `""` | the strip the tab is on: a workspace's name, or empty for the strip outside every workspace (ADR 0036 as amended by #4587). A name that is not a workspace's reads as empty. A chat is still filed by where it works, never by the tab it sits in |
 | `tabs[].pinned` | bool | default `false`; written only when `true` | whether the tab is pinned: the one pin a tab has (#4762; ADR 0039, amended 2026-11-02), exempt from the strip's collapse |
@@ -7861,7 +7863,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     request holds them could not be told), `"closed_not_on_origin"`, `"ignored"` (files git
     ignores that are not a build's), `"linked_into"` (another folder links into it),
     `"own_git_state"` (git state of the folder's own), `"other_branch"` (its folder is on a
-    branch purlis did not cut) or `"unread"` (what would say could not be read). Kinds only:
+    branch purlis did not cut), `"unread"` (what would say could not be read) or
+    `"being_removed"` (another removal of its folder is under way, A2.3). Kinds only:
     no path, name or text of the folder's is kept, so nothing a chat chose reaches the record.
     A word this build does not know reads as `"unknown"`. Each look writes it afresh, and a look
     that takes the worktree away clears it. Absent where no look has kept it.
@@ -9699,6 +9702,26 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Written by:** the app's measure worker alone (`measure::sizes`). No chat reads or writes it.
 - **Git:** outside every project, in the data home.
 
+### `<data>/folder-readings/<clone key>.json` — each branch folder's last reading, for the Repos view
+- **Format:** one JSON object per project clone (#8150, design §3.2 of map #7990), `{"v": 1,
+  "workspaces": [...]}`, one entry per workspace the project's sweeper reads: `{"ws", "at",
+  "repos", "folders"}`, where `at` is when git listed it and `folders` is that listing, in git's
+  order, each `{"ws", "repo", "piece", "branch", "path", "gone"}` and, where its last reading
+  ended, `"said"` (`{"finished": <how it stands>}` or `{"kept": <why>}`, as the sweep says it) and
+  `"said_at"`. `<clone key>` is `plane::CloneKey`. Read on the sweeper's thread as a project
+  opens, so `repos_model` answers each row at once in its kept state, marked `stale`, before any
+  git, while the open sweep reads behind it; written there after each run. **Bounded to the
+  folders git lists**: a workspace's entries are its last listing's, and a folder that listing
+  no longer names loses its entry and its answer (`sweep::kept::Readings::listed`). The folder is
+  `0700` and the file `0600`, written through `purlis-same-user`'s checked directory and replaced
+  whole, and read to at most 4 MiB; one that is not this user's alone, is longer, is of another
+  `v`, or does not read, is read as none and logged. Not kept on Windows yet (phase 4's G1).
+  Phase 3's B5 adds each folder's stamps with its base tip.
+- **Status:** **purlis only**.
+- **Tier:** Machine, device-bound, rebuildable — the open sweep reads every folder again.
+- **Written by:** the app's sweeper alone (`sweep::kept`). No chat reads or writes it.
+- **Git:** outside every project, in the data home.
+
 ### `<data>/app-state/<clone key>/` — the app's own state of a project
 - **Format:** one folder per project clone (#3718; ADR 0067 as amended 2026-10-28), named by its
   clone key (`plane::CloneKey`), in the data home `<data>`, `0700`, as `<data>/app-state` is. It holds
@@ -10171,7 +10194,19 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `{"v":1,"mark":<id>,"step":<kind>, …}`. A2.2 reads it and writes none: a line whose `step`
     is `restoring` or `restored` ends the mark's `pending` delete as `kept`, a line of another
     `step` is passed over, a torn tail is dropped, and a whole line that does not parse makes
-    it unreadable, so the delete stays owed. Its writer is Restore's.
+    it unreadable, so the delete stays owed. Its writer is Restore's (R2.1,
+    `sweep::restore`), under the newline rule and synced as a mark's file is: `restoring`
+    (`ts`, `makes_branch`: whether Restore recreates the branch, false where the branch was there
+    before) once Restore's checks pass, then `restored` (`ts`), or `stopped` (`ts`, `why`, the
+    window's sentence). A `restoring` with no `restored` or `stopped` after it is a Restore cut
+    short, which `restore::recover` settles: it finishes one whose folder git lists at its place
+    and writes `restored`; where nothing is at the place it deletes the branch only where
+    `makes_branch` and the branch is still at the line's commit, and writes `stopped`; anything
+    else it leaves alone, with `stopped`. A line of these three that does not read stops Restore,
+    and nothing is decided on it.
+  - `<mark>.restore.lock`, an empty file whose `flock` a Restore of the mark, or its recovery,
+    holds while it acts: Restore never takes the mark's own lock, so a deletion in flight and a
+    Restore do not wait on each other.
   - `<mark>.lock`, an empty file whose `flock` whichever process acts on the mark holds for as
     long as it acts. Liveness is this lock alone: `writer.pid` is for `purlis doctor` only, and no
     clock is read.
@@ -10195,7 +10230,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
   `settle_marker`) and `sweep::intent::recover`: only the person's processes. The restore
-  record is Restore's to write.
+  record and its lock are Restore's (`sweep::restore::folder_restore` and `recover`, through
+  `StateRecords::restore_step` and `lock_restore`).
 - **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
   with their `<mark>.lock`, is R1.2's.
 - **Git:** outside every project, in the data home.
@@ -10243,6 +10279,36 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Removed by:** the deleter of trash entries (A4.1); nothing yet.
 - **Git:** the app state's is outside every project, in the data home; the project's is in the
   project's state folder, which git does not track.
+
+### `<data>/app-state/<clone key>/trash/<mark>.manifest`
+- **Format:** the tree manifest of a folder being removed (map #7990, design §3.4 step 8, A3b.1
+  #8157), named by its mark's ULID: one JSON object per line, in name order, with no header. The
+  first line is the folder's root, `{"root":{"dev":…,"ino":…}}`. Each entry below it is
+  `{"p":"<relative path>","k":"d|f|l|o","s":<size>,"i":<inode>,"c":"<change time, ns>","m":"<modification time, ns>"}`,
+  with `"dev"` added for a folder on another device (a mount point, recorded and never walked
+  into). A build output (R-008) is `{"p":"<relative path>","out":{"dev":…,"ino":…}}`, read by
+  identity only, and only while it is one: a later walk asks again, with no git, so a folder
+  that stopped being one is read whole. The walk goes by held descriptor, `O_NOFOLLOW`, one
+  open folder per level and no deeper than `Limits::manifest_depth` (64), and reads a link as
+  itself; a folder held deeper is not read, and keeps its folder.
+  The file's `sha256:<hex>` is the `tree` digest a later `moved` line carries
+  (`sweep::manifest::digest`), and reading it back checks it against that digest, so a changed
+  file is refused (`sweep::trash::kept_manifest`, `sweep::manifest::bound`). The git record's
+  lines are not kept: their digest alone (`record`) is compared.
+- **Private:** made in the app state's trash folder, with that folder's checks; created
+  exclusively (`O_EXCL`), synced, `0600`. Unix only.
+- **Sandbox:** under the app state's trash read and write denial
+  (`sandbox::app_state_trash_held`), so no chat reads the list of a folder's paths.
+- **Status:** **internal**. Written at step 8 of every removal that reaches it
+  (`sweep::removing`); nothing reads it back yet but the tests and the recovery that A3b.2
+  brings.
+- **Tier:** Machine, device-bound, transient — a removal's own record of what it saw, kept as
+  long as its mark; nothing rebuilds it.
+- **Written by:** `sweep::trash::keep_manifest`, only the person's processes.
+- **Removed by:** `sweep::trash::forget_manifest` when its mark is released before its folder
+  moved; otherwise it expires with its mark, by the deleter of trash entries (A4.1), nothing
+  yet.
+- **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate
 - **Format:** the forge proxy's listener (one login, slice A2; ADR 0128 D3a to D3c) makes, for each

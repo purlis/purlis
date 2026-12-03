@@ -110,6 +110,8 @@ function core({
     // A picked branch's files are drawn in Explorer's Files section (#1677), with its changes.
     if (cmd === "branch_tree") return { entries: [], more: 0 };
     if (cmd === "branch_status") return { changes: [], folders: [], more: 0, base: "main" };
+    // A picked branch is the cockpit's narrowing (N1), so its head asks how far it is.
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     if (cmd === "opened_chats") return chats;
     // Each chat has its tab on alpha's strip from the stored layout (#4758).
     if (cmd === "reopened_layout") return aTabForEachChat(chats, () => "alpha");

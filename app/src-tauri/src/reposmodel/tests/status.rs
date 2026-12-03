@@ -1,0 +1,543 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **With no Repos view open the model starts no status** (M5, #8150; R-555, R-281): the model
+//! asks the StateCache only while a window holds the view open, a repo's whole listing at a
+//! time, on the sweeper's thread, counted at the reader's seam (T6's `state_asks`) over the real
+//! StateCache built with a test `Make`, with a watcher and with none.
+//!
+//! The sweeper's own reading is a fake that only lists (`git worktree list`), so an hour of
+//! events runs no sweep: what is counted is the model's asks. The model's clock is T1's
+//! `VirtualClock`; the StateCache keeps its own, as it is costed (D25.4).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use purlis_core::forge::budget::{Time, VirtualClock};
+use purlis_core::forklock::counting::{self, Tally};
+use purlis_core::sweep::sweeper::{Limiter, Status, Steps, every_folder};
+use purlis_core::sweep::{Folder, Heard, ListedFolder, Pending, Swept, Trigger};
+use tauri::Manager;
+
+use super::{Project, a_clock, a_project_of, a_scope, an_app, asked, sweeping_handing};
+use crate::planes::{Held, Planes};
+use crate::statecache::{Make, StateCache};
+use crate::sweeper::{Asks, Hands};
+
+const MINUTE: u64 = 60_000;
+
+/// **The sweeper's reading, faked**: each run lists `alpha`'s folders, as git lists them, and
+/// reads none.
+struct Lists {
+    root: PathBuf,
+}
+
+impl Steps for Lists {
+    fn sweep(
+        &self,
+        _: &Pending,
+        _: &Limiter,
+        _: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
+    ) -> Swept {
+        let repos = vec!["api".to_owned(), "web".to_owned()];
+        let folders = repos
+            .iter()
+            .flat_map(|repo| {
+                purlis_core::worktree::list(&self.root, "alpha", repo)
+                    .expect("listed")
+                    .into_iter()
+                    .filter(|piece| !piece.piece.is_empty())
+                    .map(|piece| ListedFolder {
+                        folder: Folder {
+                            ws: "alpha".to_owned(),
+                            repo: repo.clone(),
+                            piece: piece.piece.clone(),
+                        },
+                        branch: piece.branch.clone(),
+                        path: piece.path.clone(),
+                        gone: piece.prunable.is_some(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        heard(Heard::Listed {
+            ws: "alpha".to_owned(),
+            repos,
+            folders,
+        });
+        Swept::default()
+    }
+}
+
+/// **The StateCache the model is handed, spied on**: each round's folders, the thread it ran
+/// on, and, where `whole` names the project, whether the round named its repo's whole listing
+/// as git lists it then.
+struct Spy {
+    asks: Asks,
+    whole: Option<PathBuf>,
+    rounds: Mutex<Vec<(String, Vec<PathBuf>)>>,
+    whole_listings: Mutex<Vec<bool>>,
+}
+
+impl Status for Spy {
+    fn round(&self, folders: &[PathBuf], go_on: &dyn Fn() -> bool) -> Vec<Option<u32>> {
+        let thread = std::thread::current().name().unwrap_or("").to_owned();
+        self.rounds.lock().unwrap().push((thread, folders.to_vec()));
+        if let Some(root) = &self.whole {
+            let whole = ["api", "web"]
+                .iter()
+                .map(|repo| listed(root, repo))
+                .find(|listing| listing.contains(&folders[0]));
+            self.whole_listings
+                .lock()
+                .unwrap()
+                .push(whole.as_deref() == Some(folders));
+        }
+        self.asks.round(folders, go_on)
+    }
+
+    fn watched(&self) -> bool {
+        self.asks.watched()
+    }
+}
+
+impl Spy {
+    fn of(cache: StateCache, whole: Option<PathBuf>) -> Arc<Spy> {
+        Arc::new(Spy {
+            asks: Asks(cache),
+            whole,
+            rounds: Mutex::default(),
+            whole_listings: Mutex::default(),
+        })
+    }
+
+    fn rounds(&self) -> Vec<(String, Vec<PathBuf>)> {
+        self.rounds.lock().unwrap().clone()
+    }
+}
+
+/// How many times each folder was read, by its path as the cache reads it.
+type Reads = Arc<Mutex<BTreeMap<PathBuf, usize>>>;
+
+fn none(_: std::sync::mpsc::Sender<notify::Event>) -> Option<Box<dyn notify::Watcher + Send>> {
+    None
+}
+
+/// **A real StateCache built with `make`**, whose read is the app's (`git status`), counted,
+/// and which forgets a folder no ask names after the app's 10 minutes, not the test build's
+/// second: the model asks a repo at a time, and a cache that forgot the other repo between two
+/// asks would move every folder at each (D25.4: costed as the app runs it).
+fn a_cache(make: Make) -> (StateCache, Reads) {
+    let reads: Reads = Arc::default();
+    let counted = Arc::clone(&reads);
+    let as_the_app_forgets = std::time::Duration::from_secs(10 * 60);
+    let cache = StateCache::watched_by_forgetting(make, as_the_app_forgets, move |path| {
+        *counted
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .or_default() += 1;
+        match purlis_core::repos::state_of(path) {
+            Ok(state) => (Some(state.tracked.saturating_add(state.untracked)), None),
+            Err(unreadable) => (None, Some(unreadable.why)),
+        }
+    });
+    (cache, reads)
+}
+
+/// A project held by an app whose sweeper lists with [`Lists`] and asks `spy`.
+struct Running {
+    app: tauri::App<tauri::test::MockRuntime>,
+    clock: Arc<VirtualClock>,
+    scope: counting::Carried,
+    held: Arc<Held>,
+    plane: crate::planes::PlaneId,
+}
+
+fn running(project: &Project, spy: &Arc<Spy>, state: &str) -> Running {
+    let (clock, scope) = (a_clock(), a_scope());
+    let root = project.root.clone();
+    let state = project.dir.path().join(state);
+    std::fs::create_dir_all(&state).unwrap();
+    let planes = sweeping_handing(
+        &clock,
+        &scope,
+        &state,
+        Hands {
+            wrap: Some(Arc::new(move |_| {
+                Box::new(Lists { root: root.clone() }) as Box<dyn Steps>
+            })),
+            status: Some(Arc::clone(spy) as Arc<dyn Status>),
+            ..Hands::default()
+        },
+    );
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+    let held = app.state::<Planes>().held(&plane).expect("held");
+    Running {
+        app,
+        clock,
+        scope,
+        held,
+        plane,
+    }
+}
+
+impl Running {
+    /// Does `act`, which wakes the sweeper, and waits until it waits again.
+    fn then_idle(&self, act: impl FnOnce()) {
+        let n = self.clock.waits_begun();
+        act();
+        self.clock.until_waiting(n + 1);
+    }
+
+    /// Each row's `changed`, as the model would be assembled now, asking nothing.
+    fn changed(&self) -> Vec<Option<u32>> {
+        crate::reposmodel::assembled(self.held.sweeper_seen().as_ref())
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.repos)
+            .flat_map(|repo| &repo.folders)
+            .map(|row| row.changed)
+            .collect()
+    }
+
+    /// The main window asks `repos_model`: it holds the view open from then on (R-305).
+    fn open_view(&self) {
+        self.then_idle(|| {
+            let _ = asked(&self.app, &self.plane);
+        });
+    }
+
+    /// The main window is gone: no window holds the view.
+    fn close_view(&self, closed: Closed) {
+        let (planes, viewers) = (
+            self.app.state::<Planes>(),
+            self.app.state::<crate::reposevents::Viewers>(),
+        );
+        // Not waited on: a close the sweeper did not hear would never let it wait again, and
+        // the next event is what shows whether it asks.
+        match closed {
+            Closed::ByTheView => {
+                crate::reposmodel::view_closed(&planes, &viewers, crate::windows::MAIN, &self.plane)
+            }
+            Closed::WindowGone => {
+                crate::reposmodel::window_gone(Some(&planes), &viewers, crate::windows::MAIN);
+            }
+        }
+    }
+
+    /// One event: a cut's or a claim's scoped refresh of the project (D28.15).
+    fn an_event(&self) {
+        self.then_idle(|| {
+            self.held
+                .hand_to_sweeper(Trigger::ProjectOpened, every_folder(self.held.root()))
+                .expect("it has a sweeper");
+        });
+    }
+
+    /// Moves the clock `ms` on, and waits for the sweeper where that ends its wait.
+    fn advance(&self, ms: u64) {
+        let until = self.clock.monotonic().saturating_add(ms);
+        let wakes = self.clock.waiting_for().iter().any(|&due| due <= until);
+        let n = self.clock.waits_begun();
+        self.clock.advance(ms);
+        if wakes {
+            self.clock.until_waiting(n + 1);
+        }
+    }
+}
+
+/// The programs `tally` counted that ran `git status`.
+fn statuses(tally: &Tally) -> usize {
+    tally
+        .programs
+        .iter()
+        .filter(|program| program.split_whitespace().any(|word| word == "status"))
+        .count()
+}
+
+fn names(n: usize, prefix: &str) -> Vec<String> {
+    (0..n).map(|i| format!("{prefix}{i}")).collect()
+}
+
+/// A project of two repos, `api` with `a` folders and `web` with `w`.
+fn two_repos(a: usize, w: usize) -> Project {
+    let api = names(a, "a");
+    let web = names(w, "w");
+    let api: Vec<&str> = api.iter().map(String::as_str).collect();
+    let web: Vec<&str> = web.iter().map(String::as_str).collect();
+    a_project_of(&[("api", &api), ("web", &web)])
+}
+
+/// How the view closes: the view says so (V3's `repos_view_closed`), or its window goes.
+#[derive(Clone, Copy, Debug)]
+enum Closed {
+    ByTheView,
+    WindowGone,
+}
+
+/// The view closed for an hour of the 20-chat event script, then opened once, then closed
+/// again for ten more minutes.
+fn the_closed_view_starts_no_status(make: Make, config: &str, how: Closed) {
+    let project = two_repos(3, 2);
+    let (cache, reads) = a_cache(make);
+    let spy = Spy::of(cache, None);
+    let run = running(&project, &spy, "state");
+
+    let before = run.scope.snapshot();
+    // An hour: each minute one of 20 chats cuts, claims or ends in a folder, and the project's
+    // sweeper is handed its scoped refresh.
+    for _minute in 0..60 {
+        run.an_event();
+        run.advance(MINUTE);
+    }
+    let after = run.scope.snapshot();
+    let closed = after.since(&before);
+    assert_eq!(closed.state_asks, 0, "{config}: {closed:?}");
+    assert_eq!(statuses(&closed), 0, "{config}: {closed:?}");
+    assert!(reads.lock().unwrap().is_empty(), "{config}: nothing read");
+    assert!(spy.rounds().is_empty(), "{config}: no round");
+    assert!(
+        closed.programs.len() >= 60,
+        "{config}: the script ran: {closed:?}"
+    );
+
+    // The control, in the same scope, read after the zero: the view opened once, by a window
+    // asking the model.
+    run.open_view();
+    let opened = run.scope.snapshot();
+    let control = opened.since(&after);
+    assert!(control.state_asks >= 1, "{config}: {control:?}");
+    assert!(statuses(&control) >= 1, "{config}: {control:?}");
+    assert!(!reads.lock().unwrap().is_empty(), "{config}: read");
+
+    assert!(
+        run.changed().iter().any(Option::is_some),
+        "{config}: the open view's counts"
+    );
+
+    // The view closed again, by itself or with its window: zero again, and no count kept to be drawn
+    // when it opens again before its first round.
+    let read = reads.lock().unwrap().clone();
+    run.close_view(how);
+    for minute in 0..10 {
+        run.an_event();
+        if minute == 0 {
+            assert!(
+                run.changed().iter().all(Option::is_none),
+                "{config}: a closed view keeps no count: {:?}",
+                run.changed()
+            );
+        }
+        run.advance(MINUTE);
+        // Read each minute, so a view left open fails at its first round, not its tenth.
+        let again = run.scope.snapshot().since(&opened);
+        assert_eq!(
+            again.state_asks, 0,
+            "{config}: closed again, minute {minute}: {again:?}"
+        );
+        assert_eq!(statuses(&again), 0, "{config}: closed again: {again:?}");
+        assert_eq!(*reads.lock().unwrap(), read, "{config}: closed again");
+    }
+    drop(run.app);
+    drop(project.dir);
+}
+
+#[test]
+fn with_no_repos_view_open_the_model_starts_no_status() {
+    // R-555, R-281: watched (macOS, Windows) and unwatched (Linux).
+    the_closed_view_starts_no_status(
+        crate::statecache::tests::polled,
+        "watched",
+        Closed::ByTheView,
+    );
+    the_closed_view_starts_no_status(none, "unwatched", Closed::WindowGone);
+}
+
+/// The paths git lists for `repo`'s folders now.
+fn listing(project: &Project, repo: &str) -> Vec<PathBuf> {
+    listed(&project.root, repo)
+}
+
+fn listed(root: &std::path::Path, repo: &str) -> Vec<PathBuf> {
+    purlis_core::worktree::list(root, "alpha", repo)
+        .expect("listed")
+        .into_iter()
+        .filter(|piece| !piece.piece.is_empty() && piece.prunable.is_none())
+        .map(|piece| piece.path)
+        .collect()
+}
+
+fn canonical(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        .collect()
+}
+
+/// The reads since `before`, by folder.
+fn reads_since(reads: &Reads, before: &BTreeMap<PathBuf, usize>) -> BTreeMap<PathBuf, usize> {
+    reads
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(path, n)| {
+            let new = n - before.get(path).copied().unwrap_or(0);
+            (new > 0).then(|| (path.clone(), new))
+        })
+        .collect()
+}
+
+/// Every folder git lists now, each read once.
+fn each_once(project: &Project) -> BTreeMap<PathBuf, usize> {
+    let mut all = canonical(&listing(project, "api"));
+    all.extend(canonical(&listing(project, "web")));
+    all.into_iter().map(|path| (path, 1)).collect()
+}
+
+/// **An open view asks the StateCache as it is costed** (R-281, D25.4): watched, a cut re-reads
+/// every folder the cache holds once on the next ask, and none after; unwatched, at most one full
+/// round per `Limits.working_tree_reread`, never one per event. A removal's "none after" is not
+/// asserted here: under the polling watcher the cache goes on re-reading a removed folder's repo,
+/// which is the cache's to fix and is carried by #8609; this test asserts the model's part only.
+#[test]
+fn an_open_view_asks_the_state_cache_as_it_is_costed() {
+    // R-281: two repos of 12 and 6 folders.
+    let project = two_repos(12, 6);
+
+    // Watched: a cut re-reads every folder the cache holds once, across both repos, on the next
+    // ask, and none after; a removal re-reads every folder the cache holds.
+    let (cache, reads) = a_cache(crate::statecache::tests::polled);
+    let spy = Spy::of(cache, Some(project.root.clone()));
+    let run = running(&project, &spy, "state-watched");
+    run.open_view();
+    assert_eq!(
+        *reads.lock().unwrap(),
+        each_once(&project),
+        "the opening round"
+    );
+    // The opening round asks api, then web: web's watches, added after api was read, move
+    // every folder (`moved_all`), so the next ask reads api once more. That is the cache's cost
+    // as it is (D25.4), and then it is quiet.
+    let opened = reads.lock().unwrap().clone();
+    run.an_event();
+    let api: BTreeMap<PathBuf, usize> = canonical(&listing(&project, "api"))
+        .into_iter()
+        .map(|path| (path, 1))
+        .collect();
+    assert_eq!(
+        reads_since(&reads, &opened),
+        api,
+        "web's watches moved api's"
+    );
+    let settled = reads.lock().unwrap().clone();
+    run.an_event();
+    assert_eq!(
+        reads_since(&reads, &settled),
+        BTreeMap::new(),
+        "a quiet ask reads none"
+    );
+
+    for act in ["a cut in api", "a removal in web"] {
+        if act.starts_with("a cut") {
+            let code = purlis_core::piececmd::add(
+                &project.root,
+                "alpha",
+                "api",
+                "cut",
+                None,
+                Some(purlis_core::piececmd::HEAD),
+                None,
+                None,
+                &purlis_core::pieces::Who::here(None, None, None),
+                jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+                &mut |_| {},
+            );
+            assert_eq!(code, 0);
+        } else {
+            let gone = listing(&project, "web").remove(0);
+            super::git(
+                &project.root.join("workspaces/alpha/web"),
+                &["worktree", "remove", "--force", &gone.display().to_string()],
+            );
+        }
+        let before = reads.lock().unwrap().clone();
+        if act.starts_with("a cut") {
+            // The refresh the cut hands: one round of every folder, then none.
+            run.an_event();
+            assert_eq!(reads_since(&reads, &before), each_once(&project), "{act}");
+            let quiet = reads.lock().unwrap().clone();
+            run.an_event();
+            assert_eq!(
+                reads_since(&reads, &quiet),
+                BTreeMap::new(),
+                "{act}: none after"
+            );
+        } else {
+            // The model's part: the next asks name web's new listing whole (below), and every
+            // folder the cache holds is read again. Under the test's polling watcher the cache
+            // then goes on reading a removed folder's repo, which is the cache's, not the
+            // model's: #8609.
+            run.an_event();
+            run.an_event();
+            let read: Vec<PathBuf> = reads_since(&reads, &before).into_keys().collect();
+            let held: Vec<PathBuf> = each_once(&project).into_keys().collect();
+            assert!(
+                held.iter().all(|folder| read.contains(folder)),
+                "{act}: every folder the cache holds is read again: {read:?}"
+            );
+        }
+    }
+
+    // Every ask lists a repo's whole listing, on the sweeper's thread.
+    let rounds = spy.rounds();
+    assert!(!rounds.is_empty());
+    assert!(
+        rounds.iter().all(|(thread, _)| thread == "purlis-sweeper"),
+        "{rounds:?}"
+    );
+    let whole = spy.whole_listings.lock().unwrap().clone();
+    assert_eq!(whole.len(), rounds.len());
+    assert!(
+        whole.iter().all(|w| *w),
+        "a round named part of a repo: {rounds:?}"
+    );
+    // `repos_model`'s thread asks nothing.
+    let plane = run.app.state::<Planes>().open(&project.root);
+    let (_, model) = counting::counted(|| asked(&run.app, &plane));
+    assert_eq!(model.state_asks, 0, "{model:?}");
+    drop(run.app);
+
+    // Unwatched: 30 minutes of events with the view open give at most one full round per
+    // 10 minutes, never one per event.
+    let (cache, reads) = a_cache(none);
+    let spy = Spy::of(cache, None);
+    let run = running(&project, &spy, "state-unwatched");
+    run.open_view();
+    for minute in 0..30 {
+        if minute > 0 {
+            run.advance(MINUTE);
+        }
+        run.an_event();
+    }
+    let full_rounds = spy
+        .rounds()
+        .iter()
+        .filter(|(_, folders)| folders.len() == listing(&project, "api").len())
+        .filter(|(_, folders)| canonical(folders) == canonical(&listing(&project, "api")))
+        .count();
+    assert_eq!(
+        full_rounds,
+        3,
+        "at 0, 10 and 20 minutes: {:?}",
+        spy.rounds().len()
+    );
+    let each = reads.lock().unwrap().values().copied().max().unwrap_or(0);
+    assert_eq!(each, 3, "each folder read once a round");
+    drop(run.app);
+    drop(project.dir);
+}

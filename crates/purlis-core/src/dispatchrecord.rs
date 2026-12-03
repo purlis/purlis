@@ -239,6 +239,8 @@ pub enum Kept {
     OtherBranch,
     /// What would say how it stands could not be read.
     Unread,
+    /// Another removal of its folder is under way (A2.3): the folder is that removal's.
+    BeingRemoved,
     /// A word a newer build wrote.
     #[serde(other)]
     Unknown,

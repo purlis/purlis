@@ -343,6 +343,18 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             "Locked",
             "git's record of it is locked: \"for my own reasons\"".to_owned(),
         ),
+        (
+            PruneKept::GitLock(super::said::GIT_BUSY.to_owned()),
+            "GitLock",
+            "Git is busy in this folder".to_owned(),
+        ),
+        (
+            PruneKept::Mounted(super::mounts::Kept::Mounted {
+                at: std::path::PathBuf::from("/x"),
+            }),
+            "Mounted",
+            "Another disk is mounted inside it, so purlis leaves it".to_owned(),
+        ),
     ];
     let mut wrong = Vec::new();
     for (reason, variant, words) in table {
@@ -353,6 +365,8 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             Kept::Not(_) => "Not",
             Kept::Linked(_) => "Linked",
             Kept::Locked(_) => "Locked",
+            Kept::GitLock(_) => "GitLock",
+            Kept::Mounted(_) => "Mounted",
         };
         if named != variant {
             wrong.push(format!("{reason:?} maps onto {named}, not {variant}"));
@@ -378,7 +392,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
         limits,
         Limits {
             pressure_free: 50 * GB,
-            pressure_share: 10,
+            pressure_part: 10,
             floor: 15 * GB,
             hysteresis: 5 * GB,
             dormant_after: 7 * day,
@@ -403,6 +417,9 @@ fn limits_default_holds_every_number_the_design_fixes() {
             readers: 8,
             host_answer_within: Duration::from_secs(2),
             reserve: 1024 * 1024,
+            index_lock_left_after: 10 * minute,
+            manifest_depth: 64,
+            restore_headroom: GB,
         }
     );
     assert_eq!(
@@ -528,7 +545,12 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 2] = ["src/sweep.rs", "src/measure/queue.rs"];
+const LIMITED: [&str; 4] = [
+    "src/sweep.rs",
+    "src/measure/queue.rs",
+    "src/measure/disks.rs",
+    "src/reposmodel.rs",
+];
 
 /// The files that read or declare a settings key.
 const SETTINGS: [&str; 4] = [
@@ -582,7 +604,7 @@ fn no_limit_literal_outside_limits() {
 
     let fields = [
         "pressure_free",
-        "pressure_share",
+        "pressure_part",
         "floor",
         "hysteresis",
         "dormant_after",
@@ -606,6 +628,7 @@ fn no_limit_literal_outside_limits() {
         "working_tree_reread",
         "readers",
         "host_answer_within",
+        "restore_headroom",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {

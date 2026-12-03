@@ -107,6 +107,37 @@ impl HeldDirectory {
         &self.path
     }
 
+    /// **What `name` in this folder is, in full** (A3b.1's manifest walk): read through the
+    /// held descriptor and never through a link (`AT_SYMLINK_NOFOLLOW`), so a link is recorded
+    /// as itself. Its device, inode, kind, size, and change and modification times in
+    /// nanoseconds.
+    pub fn stat(&self, name: &str) -> io::Result<Stat> {
+        plain_name(name)?;
+        let found =
+            nix::sys::stat::fstatat(&self.opened, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+                .map_err(io::Error::from)?;
+        let kind = match nix::sys::stat::SFlag::from_bits_truncate(found.st_mode)
+            & nix::sys::stat::SFlag::S_IFMT
+        {
+            nix::sys::stat::SFlag::S_IFDIR => EntryKind::Folder,
+            nix::sys::stat::SFlag::S_IFREG => EntryKind::File,
+            nix::sys::stat::SFlag::S_IFLNK => EntryKind::Link,
+            _ => EntryKind::Other,
+        };
+        let ns = |secs: i64, nsec: i64| i128::from(secs) * 1_000_000_000 + i128::from(nsec);
+        // As `MetadataExt` reads them: `st_dev` is `i32` on macOS and `u64` on Linux, and the
+        // time fields' types differ by platform too.
+        #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+        Ok(Stat {
+            dev: found.st_dev as u64,
+            ino: found.st_ino as u64,
+            kind,
+            size: found.st_size as u64,
+            ctime_ns: ns(found.st_ctime as i64, found.st_ctime_nsec as i64),
+            mtime_ns: ns(found.st_mtime as i64, found.st_mtime_nsec as i64),
+        })
+    }
+
     pub(crate) fn fd(&self) -> &File {
         &self.opened
     }
@@ -189,6 +220,19 @@ pub struct Entry {
     pub ino: u64,
     /// What sort of thing it is, itself and not through a link.
     pub kind: EntryKind,
+}
+
+/// **What a name in a held folder is, in full** ([`HeldDirectory::stat`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stat {
+    pub dev: u64,
+    pub ino: u64,
+    pub kind: EntryKind,
+    pub size: u64,
+    /// Its change time, in nanoseconds since the epoch.
+    pub ctime_ns: i128,
+    /// Its modification time, in nanoseconds since the epoch.
+    pub mtime_ns: i128,
 }
 
 /// The sort of thing an [`Entry`] is.

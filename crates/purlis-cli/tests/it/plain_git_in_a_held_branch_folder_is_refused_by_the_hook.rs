@@ -169,6 +169,7 @@ impl Project {
                         persona: Some("steward".to_owned()),
                         harnessed: true,
                         unsandboxed: true,
+                        open: purlis_core::gitbroker::Open::FromAsker,
                         roots_git_held: false,
                         policy: None,
                         unreadable: Vec::new(),

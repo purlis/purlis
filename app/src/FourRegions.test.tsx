@@ -116,6 +116,8 @@ function core(
     if (cmd === "branch_tree") return { entries: [], more: 0 };
     if (cmd === "branch_status") return { changes: [], folders: [], more: 0, base: "main" };
     if (cmd === "opened_chats") return [];
+    // A picked branch is the cockpit (N1, R-376), which counts how far it is from its base.
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     if (cmd === "start_chat") {
       const answer = () => {
         chats.push(chat(++next, String(a.name), a.cwd as string | null));
@@ -453,7 +455,7 @@ describe("the four regions", () => {
 
     fireEvent.contextMenu(heading);
     await userEvent.click(await screen.findByRole("menuitem", { name: "Start new chats here" }));
-    await waitFor(() => expect(heading).toHaveAttribute("aria-current", "true"));
+    await waitFor(() => expect(heading).toHaveAttribute("aria-current", "location"));
     await openAChat();
 
     expect(startedIn(asked)).toEqual([`${ALPHA}/svc`]);
@@ -1185,7 +1187,7 @@ describe("the Panel", () => {
 
     expect(
       await within(screen.getByRole("navigation", { name: "Explorer" })).findByRole("treegrid", {
-        name: /^Files of one/,
+        name: "Files of one",
       }),
     ).toBeInTheDocument();
     // And where the next chat starts, which is what a pick always was.

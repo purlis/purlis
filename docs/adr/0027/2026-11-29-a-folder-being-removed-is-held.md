@@ -1,0 +1,3 @@
+# Amended 2026-11-29: a folder being removed is held
+
+The plain-git guard refuses, with `Refusal::BeingRemoved`, the git writes it already holds (the 2026-10-30 list, `2026-10-30-plain-git-is-held-to-the-one-live-writer.md:11-13`, widened on 2026-11-08 to every git that may move a branch or HEAD, or write the index or the working tree) in a folder purlis is removing, when the app answers. A guard with no answer still lets the call through (`:29-30`). It prevents accidents and is not a wall (`:50`): the removal's safety rests on its own judge in place and its manifest check, never on this refusal. The person's own terminal is not held (`:40`).

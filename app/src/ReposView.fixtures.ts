@@ -77,6 +77,7 @@ export function aFolder(
     busy: null,
     words: { name: "", short: null, second: null, clamp: 1, trail: null, act: null, tip: [] },
     working: null,
+    stale: false,
   };
 }
 

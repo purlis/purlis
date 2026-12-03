@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::Carried;
+use purlis_core::measure::Measure;
 use purlis_core::measure::worker::{Built as WorkerBuilt, Shown, Worker};
-use purlis_core::measure::{FixedVolume, Measure};
 use purlis_core::sweep::sweeper::{Built, Limiter, Steps, Sweeper};
 use purlis_core::sweep::{Folder, Heard, Limits, Pending, Swept};
 
@@ -98,6 +98,11 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
     let state = tempfile::tempdir().unwrap();
     let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
     let probe = Arc::new(Probe::default());
+    let volumes = Arc::new(purlis_core::measure::Volumes::new().disk(
+        &p.plane,
+        120 * super::GB,
+        500 * super::GB,
+    ));
     let worker = Arc::new(
         Worker::start_counted(
             WorkerBuilt {
@@ -105,7 +110,9 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
                 data: None,
                 time: Arc::clone(&clock) as _,
                 measure: Arc::new(Walking(Arc::clone(&probe))),
-                volume: Arc::new(FixedVolume::new(1, 2)),
+                // A disk with room: free space is read after the sweep and the pass, and the
+                // pace stays the plain one (D3).
+                volume: Arc::clone(&volumes) as _,
                 shown: Shown::new(),
                 limits: Limits::default(),
                 changed: None,
@@ -139,6 +146,8 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
         }),
         limits: Limits::default(),
         measure: Some(Arc::clone(&worker)),
+        data: None,
+        status: None,
         listed: None,
     })
     .unwrap();
@@ -173,5 +182,9 @@ fn the_measure_pass_runs_after_recover_and_the_sweep_under_one_limiter() {
     );
     // Every place is back once the walks end.
     assert_eq!(worker.limiter().take_free().count(), 8);
+    assert!(
+        volumes.reads() >= 1,
+        "the disk holding the pieces was read beside the walks"
+    );
     drop(sweeper);
 }

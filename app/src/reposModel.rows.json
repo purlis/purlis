@@ -32,7 +32,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-1",
@@ -92,7 +93,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-2",
@@ -127,7 +129,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-3",
@@ -162,7 +165,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-4",
@@ -200,7 +204,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-5",
@@ -244,7 +249,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-6",
@@ -286,7 +292,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-7",
@@ -299,9 +306,9 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "not_worked_in",
+        "kind": "proposed",
         "of": {
-          "restored": true
+          "kind": "not_chosen_yet"
         }
       }
     },
@@ -327,7 +334,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-8",
@@ -340,10 +348,9 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "young",
+        "kind": "not_worked_in",
         "of": {
-          "until": "2025-11-25T16:00:00Z",
-          "restored": false
+          "restored": true
         }
       }
     },
@@ -369,7 +376,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-9",
@@ -382,9 +390,10 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "held",
+        "kind": "young",
         "of": {
-          "by": "Fix the merge queue"
+          "until": "2025-11-25T16:00:00Z",
+          "restored": false
         }
       }
     },
@@ -410,7 +419,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-10",
@@ -423,7 +433,10 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "other_disk"
+        "kind": "held",
+        "of": {
+          "by": "Fix the merge queue"
+        }
       }
     },
     "reasons": [],
@@ -448,7 +461,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-11",
@@ -461,8 +475,7 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "retrying",
-        "of": 2
+        "kind": "other_disk"
       }
     },
     "reasons": [],
@@ -487,7 +500,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-12",
@@ -496,6 +510,46 @@
     "piece": "fix-12-0000000c",
     "branch": "fix-12",
     "path": "/plane/.worktrees/purlis/fix-12",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "retrying",
+        "of": 2
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "fix-12",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": []
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-13",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-13-0000000d",
+    "branch": "fix-13",
+    "path": "/plane/.worktrees/purlis/fix-13",
     "title": null,
     "state": {
       "kind": "finished",
@@ -521,7 +575,7 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-12",
+      "name": "fix-13",
       "short": null,
       "second": null,
       "clamp": 1,
@@ -529,15 +583,16 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-13",
+    "id": "branch 6:purlis/fix-14",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-13-0000000d",
-    "branch": "fix-13",
-    "path": "/plane/.worktrees/purlis/fix-13",
+    "piece": "fix-14-0000000e",
+    "branch": "fix-14",
+    "path": "/plane/.worktrees/purlis/fix-14",
     "title": null,
     "state": {
       "kind": "finished",
@@ -568,44 +623,6 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-13",
-      "short": null,
-      "second": null,
-      "clamp": 1,
-      "trail": null,
-      "act": null,
-      "tip": []
-    },
-    "working": null
-  },
-  {
-    "id": "branch 6:purlis/fix-14",
-    "kind": "branch",
-    "repo": "purlis",
-    "piece": "fix-14-0000000e",
-    "branch": "fix-14",
-    "path": "/plane/.worktrees/purlis/fix-14",
-    "title": null,
-    "state": {
-      "kind": "removing",
-      "of": {
-        "by_you": true
-      }
-    },
-    "reasons": [],
-    "size": {
-      "kind": "not_measured"
-    },
-    "untouched_since": null,
-    "owner": null,
-    "last_commit": null,
-    "request": null,
-    "ahead": null,
-    "behind": null,
-    "changed": null,
-    "settling": null,
-    "busy": null,
-    "words": {
       "name": "fix-14",
       "short": null,
       "second": null,
@@ -614,7 +631,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-15",
@@ -625,9 +643,9 @@
     "path": "/plane/.worktrees/purlis/fix-15",
     "title": null,
     "state": {
-      "kind": "dormant",
+      "kind": "removing",
       "of": {
-        "has_folder": false
+        "by_you": true
       }
     },
     "reasons": [],
@@ -652,7 +670,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-16",
@@ -663,7 +682,10 @@
     "path": "/plane/.worktrees/purlis/fix-16",
     "title": null,
     "state": {
-      "kind": "gone"
+      "kind": "dormant",
+      "of": {
+        "has_folder": false
+      }
     },
     "reasons": [],
     "size": {
@@ -687,7 +709,44 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-17",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-17-00000011",
+    "branch": "fix-17",
+    "path": "/plane/.worktrees/purlis/fix-17",
+    "title": null,
+    "state": {
+      "kind": "gone"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "fix-17",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": []
+    },
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-0",
@@ -722,7 +781,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-1",
@@ -757,7 +817,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-2",
@@ -792,7 +853,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-3",
@@ -827,7 +889,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-4",
@@ -862,7 +925,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-5",
@@ -897,7 +961,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-6",
@@ -932,7 +997,8 @@
       "act": null,
       "tip": []
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "detached 3:web/probe-1a2b",
@@ -1001,6 +1067,7 @@
     "working": {
       "kind": "idle",
       "dormant_in_days": 4
-    }
+    },
+    "stale": false
   }
 ]

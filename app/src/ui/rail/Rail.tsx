@@ -96,12 +96,17 @@ export interface RailProjectProps extends Drawn {
    *  tooltip's second line ("Loading…", "Still loading…", "2 of 3 chats back", or the error).
    *  Absent, it is loaded and says nothing of it. */
   load?: { loading: boolean; failed?: boolean; says?: string };
+  /** **What its open prerequisites wait on, in the core's words** (#7720, ADR 0130 §3): a dot at
+   *  its top left, and these words as its description. Drawn only for a project behind: the one
+   *  in front raises its prerequisite itself. Never an ask, so never in its waiting badge. */
+  waits?: string;
 }
 
 /**
  * **A project on the rail** (R77–R79): its monogram in its colour on that colour's ground, the
  * waiting badge at its top right, the dot of its unsaved work at its bottom right
- * (charter-app#302), the ring while it is current. A tab of the rail's tablist,
+ * (charter-app#302), the dot of an open prerequisite at its top left (#7720), the ring while it
+ * is current. A tab of the rail's tablist,
  * whose tab (`AsStripTab`), drag and menu hand it their props.
  */
 export function RailProject({
@@ -111,12 +116,14 @@ export function RailProject({
   unsaved,
   colour,
   load,
+  waits,
   ref,
   style,
   ...handed
 }: RailProjectProps) {
   const marked = useMarked(handed, current);
   const said = [
+    waits,
     load?.says,
     waiting > 0 ? `${waiting} waiting` : undefined,
     unsaved === undefined ? undefined : unsaved.blocked ? "saving is blocked" : "unsaved work",
@@ -145,7 +152,7 @@ export function RailProject({
         lines come from the tooltip family's icon-only rule (`Tooltip.tsx`: a button with no
         words of its own and an aria-label puts the label first and `tip` under it), so the
         button must keep showing no words of its own. */}
-      <Tooltip tip={load?.says ?? unsaved?.says ?? name}>
+      <Tooltip tip={load?.says ?? waits ?? unsaved?.says ?? name}>
         <button
           type="button"
           {...marked}
@@ -175,6 +182,12 @@ export function RailProject({
             alone says; its words are its description's and its tooltip's. */}
           {load?.failed && <span data-scope="rail" data-part="failed" aria-hidden="true" />}
           <RailBadge waiting={waiting} />
+          {/* Its open prerequisite (#7720): a dot out of the top left corner, opposite the badge,
+            which a place and not a colour alone tells from the unsaved dot; its words are its
+            description's. */}
+          {waits !== undefined && (
+            <span data-scope="rail" data-part="prerequisite" aria-hidden="true" />
+          )}
           {unsaved !== undefined && (
             <span
               data-scope="rail"

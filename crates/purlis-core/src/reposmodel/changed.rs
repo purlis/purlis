@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::{FolderRow, RemovedEntry, ReposModel};
+use super::{DiskNotice, FolderRow, Pressure, RemovedEntry, ReposModel};
 
 /// **One `repos-model-changed`** (design §7.2): what moved in `plane`'s model since its last
 /// event, numbered `generation`.
@@ -156,6 +156,62 @@ pub fn changes(last: Option<&ReposModel>, now: &ReposModel) -> Option<Changes> {
         rows_gone,
         head,
     })
+}
+
+/// **What a window without the Repos view is sent** (R-258, R-305, design §7.2): no rows and
+/// no head, only the disks under pressure, for the Repos icon's dot, and each workspace's disk
+/// notices, for the title bar's workspace chip. Sent only when it changes; one with both lists
+/// empty withdraws them. The badge count joins it with U1.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReposGlance {
+    pub plane: String,
+    /// Each disk under pressure, by mount; none while every disk has room.
+    pub pressure: Vec<DiskPressure>,
+    /// Each workspace with a disk notice, and its notices.
+    pub notices: Vec<WorkspaceNotices>,
+}
+
+/// A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiskPressure {
+    pub mount: String,
+    pub pressure: Pressure,
+}
+
+/// One workspace's disk notices: the title bar's workspace chip (R-258, D3.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct WorkspaceNotices {
+    pub workspace: String,
+    pub notices: Vec<DiskNotice>,
+}
+
+/// **`model`'s glance, for `plane`**: its disks under pressure and the workspaces with a disk
+/// notice, in the model's order.
+pub fn glance(plane: String, model: &ReposModel) -> ReposGlance {
+    ReposGlance {
+        plane,
+        pressure: model
+            .disks
+            .iter()
+            .filter(|disk| disk.pressure.is_on())
+            .map(|disk| DiskPressure {
+                mount: disk.mount.clone(),
+                pressure: disk.pressure.clone(),
+            })
+            .collect(),
+        notices: model
+            .workspaces
+            .iter()
+            .filter(|ws| !ws.notices.is_empty())
+            .map(|ws| WorkspaceNotices {
+                workspace: ws.workspace.clone(),
+                notices: ws.notices.clone(),
+            })
+            .collect(),
+    }
 }
 
 #[cfg(test)]

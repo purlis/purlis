@@ -1619,7 +1619,33 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
             ..RowWords::default()
         },
         working: None,
+        stale: false,
     }
+}
+
+/// **A stale row leaves every size total unknown, as a row not read yet does** (D28.23, M5):
+/// a kept reading may turn out to be removing or set aside once the open sweep reads it again,
+/// so one stale Finished row makes `can_go` and `bytes` unknown, whatever its kept size. It is
+/// still counted in the state it is drawn in.
+#[test]
+fn a_stale_row_leaves_can_go_and_bytes_unknown() {
+    let fresh = sized(a_row("api", 0, FolderState::Finished(proposed())), 1.0);
+    let (_, read) = tally(std::slice::from_ref(&fresh), &|_| false);
+    assert_eq!(
+        read.can_go,
+        Some(GB),
+        "the control: a read row's size can go"
+    );
+    assert_eq!(read.bytes, Some(GB));
+
+    let mut kept = sized(a_row("api", 1, FolderState::Finished(proposed())), 1.0);
+    kept.stale = true;
+    let (counts, totals) = tally(&[fresh, kept], &|_| false);
+    assert_eq!(totals.can_go, None, "one stale Finished row: {totals:?}");
+    assert_eq!(totals.can_go_finished, None, "{totals:?}");
+    assert_eq!(totals.bytes, None, "{totals:?}");
+    assert_eq!(counts.finished, 2, "counted in the state it is drawn in");
+    assert_eq!(totals.folders, 2);
 }
 
 #[test]
@@ -1809,6 +1835,7 @@ fn every_folder_state() -> Vec<FolderState> {
         FolderState::Finished(Removal::Proposed(Because::SettingUnsaved(
             "full".to_owned(),
         ))),
+        FolderState::Finished(Removal::Proposed(Because::NotChosenYet)),
         FolderState::Finished(Removal::NotWorkedIn { restored: true }),
         FolderState::Finished(Removal::Young {
             until: at(86_400),
@@ -1988,6 +2015,7 @@ fn the_fixture_model() -> ReposModel {
                 number: 12,
                 title: "Probe the cache".to_owned(),
             }],
+            hysteresis: 5.0 * GB,
         }],
         proposal: Some(Proposal {
             because: Because::NotChosenYet,
@@ -2010,10 +2038,10 @@ fn the_repos_model_serializes_as_its_snapshot() {
     assert_eq!(ws.repos.len(), 2);
     let rows: usize = ws.repos.iter().map(|r| r.folders.len()).sum();
     assert_eq!(rows, 168);
-    // Each repo's first row and every seventeenth after it is not read yet: eight of the 120
+    // Each repo's first row and every eighteenth after it is not read yet: seven of the 120
     // and three of the 48, left out of the totals.
-    assert_eq!(every_folder_state().len(), 17);
-    assert_eq!(ws.totals.folders, 157);
+    assert_eq!(every_folder_state().len(), 18);
+    assert_eq!(ws.totals.folders, 158);
     assert_snapshot("src/reposmodel/snapshots/model.json", &model);
 }
 

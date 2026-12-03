@@ -336,6 +336,7 @@ fn a_folder_another_live_chat_holds_is_not_removed_for_a_chat_and_its_own_is() {
         &folder("forms"),
         &chat(4, Some(SECOND)),
         Judged::ByAChat(Some(&both)),
+        None,
         now(),
         || {
             ran = true;
@@ -353,6 +354,7 @@ fn a_folder_another_live_chat_holds_is_not_removed_for_a_chat_and_its_own_is() {
             &folder("forms"),
             &chat(4, Some(SECOND)),
             Judged::ByAChat(None),
+            None,
             now(),
             || 0
         )
@@ -365,6 +367,7 @@ fn a_folder_another_live_chat_holds_is_not_removed_for_a_chat_and_its_own_is() {
             &folder("forms"),
             &chat(3, Some(FIRST)),
             Judged::ByAChat(Some(&both)),
+            None,
             now(),
             || 0
         ),
@@ -385,6 +388,7 @@ fn the_person_removes_any_folder_and_a_removal_ends_whatever_claim_it_had() {
             &folder("forms"),
             &person(),
             Judged::ByThePerson,
+            None,
             now(),
             || 1
         ),
@@ -400,6 +404,7 @@ fn the_person_removes_any_folder_and_a_removal_ends_whatever_claim_it_had() {
             &folder("forms"),
             &person(),
             Judged::ByThePerson,
+            None,
             now(),
             || 0
         ),
@@ -477,6 +482,7 @@ fn a_removal_the_lock_is_held_from_too_long_is_refused_naming_the_holder_and_how
         &folder("forms"),
         &chat(4, Some(SECOND)),
         Judged::ByAChat(Some(&[live(SECOND, 4)])),
+        None,
         now(),
         std::time::Duration::from_millis(100),
         || {
@@ -518,6 +524,7 @@ fn a_removal_that_loses_the_lock_once_tries_again_and_removes() {
         &folder("forms"),
         &chat(4, Some(SECOND)),
         Judged::ByAChat(Some(&[live(SECOND, 4)])),
+        None,
         now(),
         std::time::Duration::from_secs(1),
         || 0,
@@ -539,6 +546,7 @@ fn a_removal_runs_without_the_lock_and_holds_the_folder_while_it_runs() {
         &folder("forms"),
         &chat(3, Some(FIRST)),
         Judged::ByAChat(Some(&both)),
+        None,
         now(),
         || {
             free_while_removing = locked(&root, "alpha").is_ok();
@@ -592,6 +600,7 @@ fn a_removal_that_claims_a_free_folder_and_fails_leaves_it_unclaimed_and_prunabl
             &folder("forms"),
             &chat(3, Some(FIRST)),
             Judged::ByAChat(Some(&both)),
+            None,
             now(),
             || 1
         ),
@@ -617,6 +626,7 @@ fn a_removal_by_the_folder_s_holder_that_fails_keeps_its_earlier_claim() {
             &folder("forms"),
             &chat(3, Some(FIRST)),
             Judged::ByAChat(Some(&both)),
+            None,
             now(),
             || 1
         ),
@@ -663,6 +673,7 @@ fn a_chat_s_claim_does_not_come_back_when_its_removed_folder_s_name_is_cut_again
             &folder("forms"),
             &chat(3, Some(FIRST)),
             Judged::ByAChat(Some(&both)),
+            None,
             now(),
             || 0
         ),
@@ -724,4 +735,101 @@ fn a_claim_is_let_go_of_only_under_the_claims_lock() {
         Duration::ZERO,
     );
     assert_eq!(released(&root), 1);
+}
+
+/// A2.4, delta review: a removal judges who holds a folder by who is open read just before the
+/// claims lock. A chat whose claim was logged after that read began opened since, so it counts
+/// live whatever the read said; one logged before it counts only where the read says so.
+#[test]
+fn a_chat_that_claimed_after_who_is_open_was_read_counts_as_live() {
+    let (_dir, root) = a_plane();
+    take_as(&root, &chat(3, Some(FIRST)), Some(&[])).unwrap();
+    let since = claims_logged(&root, "alpha");
+    take(
+        &root,
+        &folder("other"),
+        &chat(4, Some(SECOND)),
+        Some(&[]),
+        Act::Commit,
+        now(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        Some(vec![live(SECOND, 4)]),
+        "the chat that claimed since, and not the one before it"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(vec![live(SECOND, 4)]), &since),
+        Some(vec![live(SECOND, 4)]),
+        "a chat the read had open is named once"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", None, &since),
+        None,
+        "where no app said who is open, every claimed folder is kept"
+    );
+    std::fs::remove_file(pieces::log_path(&root, "alpha", "box")).unwrap();
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        None,
+        "a log that lost a line it held when read cannot say what came after"
+    );
+}
+
+#[test]
+fn a_claim_that_sorts_before_another_device_s_line_logged_earlier_still_counts_as_live() {
+    let (_dir, root) = a_plane();
+    // Another device's line, synced in before the read, stamped later than the claim to come:
+    // its clock runs ahead, or it wrote in the same second.
+    let desk = Who {
+        log: "desk".into(),
+        host: "desk".into(),
+        ..chat(9, Some(FIRST))
+    };
+    pieces::record(
+        &root,
+        "alpha",
+        Event::Claimed,
+        "api",
+        "elsewhere",
+        None,
+        &desk,
+        now() + jiff::SignedDuration::from_hours(1),
+    )
+    .unwrap();
+    let since = claims_logged(&root, "alpha");
+    take(
+        &root,
+        &folder("other"),
+        &chat(4, Some(SECOND)),
+        Some(&[]),
+        Act::Commit,
+        now(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        Some(vec![live(SECOND, 4)]),
+        "the claim since the read is found wherever the logs' merge puts it"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_piece_log_that_cannot_be_read_after_who_is_open_was_read_counts_every_claim_as_live() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = a_plane();
+    let since = claims_logged(&root, "alpha");
+    let desk = dir_for(&root, "alpha").join("desk.jsonl");
+    std::fs::write(&desk, "").unwrap();
+    std::fs::set_permissions(&desk, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        None,
+        "a claim in a log that is not read may be one taken since"
+    );
 }

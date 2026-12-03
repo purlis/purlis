@@ -552,7 +552,7 @@ fn on_origin(plane: &Path, clone: &Path, branch: &str, head: &str) -> Result<boo
 }
 
 /// Whether `commit` is a whole commit id, SHA-1 or SHA-256.
-fn whole_commit(commit: &str) -> bool {
+pub(crate) fn whole_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.chars().all(|c| c.is_ascii_hexdigit())
 }
 

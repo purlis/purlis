@@ -1689,7 +1689,8 @@ function ReposSection({
               data-row={cloneRow(repo)}
               data-testid={`clone-${repo}`}
               data-clone={repo}
-              current={picked === cloneRow(repo)}
+              // The narrowed place (R-376): its own folder, said as the location Files shows.
+              current={picked === cloneRow(repo) ? "location" : false}
               // A press on a clone opens and closes it, which is what a heading does; it is
               // picked from its menu (charter-app#174).
               onAction={() => fold(foldKey(workspace, repo), !open(repo))}
@@ -1848,7 +1849,8 @@ function cloneItems({
         data-row={pieceRow(repo, piece.piece)}
         data-testid={`piece-${repo}-${piece.piece}`}
         data-clone={repo}
-        current={isPicked}
+        // The narrowed place (R-376, R-378's later part), marked whatever view is on screen.
+        current={isPicked ? "location" : false}
         tip={tip}
         onAction={() => onPick({ repo, piece: piece.piece, path: piece.path })}
         // **Right-click is what these rows were missing** (charter-app#174). The menu is the
