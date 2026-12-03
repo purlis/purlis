@@ -1312,12 +1312,31 @@ fn explorer_reads(
     })
 }
 
+/// **What the explorer's Remove is handed by the app**: who is open, as the app's sweeper reads
+/// it, git's isolation for the run, and the time it is pressed at.
+pub struct ExplorerRemove<'a> {
+    /// Who is open: the chats that hold a folder or stand in it, read before the mark and
+    /// again after it ([`crate::sweep::Asked::open`]).
+    pub open: &'a (dyn Fn() -> OpenChats + Sync),
+    pub isolation: &'a git::Isolated,
+    pub now: jiff::Timestamp,
+}
+
 /// **The explorer's Remove of `piece`** (#5476, ADR 0110 as amended 2026-11-28): what
-/// [`kept_from_the_explorer`] keeps is refused in its words. A finished folder, a task's or a
-/// plain one, goes past git's guard where [`crate::finished`] reads its commits as safe and git
-/// does not (carried, found in history, inside a request's head), as `purlis worktree remove`
-/// takes it. Anything else is removed as git removes it, `force` only where the person said so.
-/// The window never deletes a branch.
+/// [`kept_from_the_explorer`] keeps is refused in its words.
+///
+/// **Without `force` it takes the removal's steps** (A2.4, R-133, #8005, #8020; design §3.4):
+/// [`crate::sweep::run`] as the person's Remove, `Mode::You { judge: Judge::Finished }`, of
+/// this one folder, with `BranchPolicy::KeepAll` until X1 retires the explorer: the claim and
+/// who is open (`asked.open`) checked and the mark taken under the claims lock, judged again
+/// in place before anything moves, its Removed line written and its branch kept. A folder that
+/// is not finished, an ignored file that is not a build's included, is refused, never asked,
+/// and stays with every file in it. A folder already gone is only git's record, cleared as
+/// before.
+///
+/// With `force`, the person's Discard after a refusal they were shown, it is removed as git
+/// removes it, as before: Discard comes onto the steps with its own ticket (B2).
+#[allow(clippy::too_many_arguments)]
 pub fn remove_from_the_explorer(
     root: &Path,
     workspace: &str,
@@ -1326,13 +1345,20 @@ pub fn remove_from_the_explorer(
     force: bool,
     no_discard_there: impl FnOnce() -> bool,
     forge: crate::finished::Forge<'_>,
+    asked: &ExplorerRemove<'_>,
 ) -> Result<(), String> {
     let at = worktree::Located {
         workspace: workspace.to_owned(),
         repo: repo.to_owned(),
         piece: piece.to_owned(),
     };
-    let commits = match explorer_reads(root, &at, false, force, no_discard_there, forge)? {
+    let read = explorer_reads(root, &at, false, force, no_discard_there, forge)?;
+    let there = worktree::path_for(root, workspace, repo, piece)
+        .is_ok_and(|folder| folder.symlink_metadata().is_ok());
+    if !force && there {
+        return removed_by_the_steps(root, &at, forge, asked);
+    }
+    let commits = match read {
         ExplorerRead::Finished(commits) => Some(commits),
         // A plain folder goes past git's guard only where nothing else keeps it: a chat that
         // holds it (asked as a terminal asks, with no word of which chats are open) or a
@@ -1353,6 +1379,127 @@ pub fn remove_from_the_explorer(
         _ => worktree::remove(root, workspace, repo, piece, force, false),
     };
     removed.map(|_| ()).map_err(|refusal| refusal.in_window())
+}
+
+/// **The explorer's Remove of `at` by the removal's steps** (A2.4, R-133): one person's
+/// Remove, of this folder alone, through [`crate::sweep::run`], its branch kept. `Ok` where
+/// it went; else why it stays, in the window's words: what keeps it, or what the run said
+/// failed. Records that cannot be written refuse it, and nothing is removed (B-11).
+fn removed_by_the_steps(
+    root: &Path,
+    at: &worktree::Located,
+    forge: crate::finished::Forge<'_>,
+    asked: &ExplorerRemove<'_>,
+) -> Result<(), String> {
+    use crate::sweep;
+    let records = crate::prune::records_for(root, false, false, asked.now)
+        .map_err(|why| crate::prune::refused_for_records(&why))?;
+    let who = crate::pieces::Who::here(None, None, None);
+    let ask = |_: &str, repo: &str, branch: &str| forge.ask(repo, branch);
+    let limits = sweep::Limits::default();
+    let mut failed = Vec::new();
+    let swept = sweep::run(
+        root,
+        &sweep::Asked {
+            scope: sweep::Scope::Folders(vec![sweep::Folder {
+                ws: at.workspace.clone(),
+                repo: at.repo.clone(),
+                piece: at.piece.clone(),
+            }]),
+            mode: sweep::Mode::You {
+                judge: sweep::Judge::Finished,
+            },
+            // The explorer's Remove keeps the branch until X1 retires it (D0.13, D18.1).
+            branches: sweep::BranchPolicy::KeepAll,
+            open: asked.open,
+            asker: sweep::Asker {
+                who: &who,
+                live: None,
+                brokered: false,
+                stands_in: None,
+            },
+            who: &who,
+            isolation: asked.isolation,
+            forge: crate::finished::Forges::asking(&ask),
+            records: &*records,
+            limits: &limits,
+            trigger: sweep::Trigger::You,
+            sizes: None,
+        },
+        asked.now,
+        &mut |line| {
+            if let crate::repocmd::Say::Fail(said) = line {
+                failed.push(said.to_string());
+            }
+        },
+    );
+    the_window_says(at, &swept, &failed, |folder| {
+        sweep::folder_stands(root, folder)
+    })
+}
+
+/// **What the explorer's Remove says of `at`, from its run**: `Ok` where it went; else, in the
+/// window's words, why it stays, or how it stands where the run stopped part way. `failed` is
+/// what the run said failed, its last line the one said; `stands` whether a folder is at its
+/// place (`None` where that cannot be told).
+fn the_window_says(
+    at: &worktree::Located,
+    swept: &crate::sweep::Swept,
+    failed: &[String],
+    stands: impl Fn(&crate::sweep::Folder) -> Option<bool>,
+) -> Result<(), String> {
+    use crate::sweep;
+    let piece = crate::shown::short(&at.piece);
+    if !swept.removed.is_empty() {
+        return Ok(());
+    }
+    if let Some((_, kept)) = swept.kept.first() {
+        return Err(format!(
+            "'{piece}' was kept: {}. Nothing was removed.",
+            kept.why()
+        ));
+    }
+    if let Some((_, sweep::Removal::Held { by })) = swept.proposed.first() {
+        return Err(format!(
+            "'{piece}' was kept: an open chat holds it ({by}). Close that chat or let it finish, \
+             then remove the folder again. Nothing was removed."
+        ));
+    }
+    // Each line the run failed on names its folder first, as prune says it: the window's
+    // sentence names it once.
+    let named = format!("{} · {}: ", at.repo, at.piece);
+    let why = failed.last().map(|said| {
+        said.strip_prefix(&named)
+            .unwrap_or(said)
+            .trim_end_matches('.')
+            .to_owned()
+    });
+    let Some((folder, failure)) = swept.failed.first() else {
+        return Err(format!(
+            "'{piece}' was kept: {}. Nothing was removed.",
+            why.as_deref()
+                .unwrap_or("the removal stopped before it took the folder. Try again")
+        ));
+    };
+    let why = why.unwrap_or_else(|| "the removal stopped".to_owned());
+    // Only a stop at the branch or removed line, written once the folder went, says it is gone.
+    // At any other step, the mark's and git's included, it is where it stands, and a step not
+    // known here is judged so too: a folder that cannot be read is never said to be kept or gone.
+    let gone = match failure.step {
+        sweep::StepKind::Branch | sweep::StepKind::Removed => Some(true),
+        _ => stands(folder).map(|there| !there),
+    };
+    Err(match gone {
+        Some(false) => format!("'{piece}' was kept: {why}. Nothing was removed."),
+        Some(true) => format!(
+            "'{piece}' was removed, but purlis could not finish recording it: {why}. It \
+             finishes the record the next time it runs."
+        ),
+        None => format!(
+            "purlis cannot tell whether '{piece}' was removed: {why}. It checks again the next \
+             time it runs."
+        ),
+    })
 }
 
 /// What [`held_in_folder`] finds in `piece`, and whether a removal of it goes on all the same:
@@ -1508,7 +1655,7 @@ impl NotDone {
             Self::Repo(_) => format!(
                 "purlis will not run git in {repo} for this: the repo's own git settings name \
                  a program, which git would run outside any sandbox. Remove the folder from \
-                 its branch's row in the explorer instead, or take that setting out of the repo."
+                 your own terminal instead, or take that setting out of the repo."
             ),
             Self::Git(why) => why.clone(),
             Self::Changed => CHANGED_SINCE_ASKED.to_owned(),

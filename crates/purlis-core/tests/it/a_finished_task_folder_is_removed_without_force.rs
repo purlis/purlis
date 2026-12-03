@@ -46,6 +46,7 @@ fn from_a_chat(f: &support::Fixture, cut: &Cut, delete: bool) -> (Answer, String
             persona: None,
             harnessed: true,
             unsandboxed: false,
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
@@ -64,7 +65,7 @@ fn from_a_chat(f: &support::Fixture, cut: &Cut, delete: bool) -> (Answer, String
             },
         },
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     );
     let said = match &answer {
         Answer::Said { lines, .. } => lines.iter().map(spoken).collect::<Vec<_>>().join("\n"),

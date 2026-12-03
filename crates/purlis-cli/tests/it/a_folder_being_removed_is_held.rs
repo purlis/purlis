@@ -173,6 +173,7 @@ impl Project {
                             back: true,
                             title: None,
                         }]),
+                        open: gitbroker::Open::FromAsker,
                     },
                     &asked,
                     &git::Isolated::default(),

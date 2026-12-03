@@ -59,6 +59,7 @@ fn asked(f: &support::Fixture, cwd: &Path, id: &str, chat: u32, work: GitWork) -
             persona: Some("steward".to_owned()),
             harnessed: true,
             unsandboxed: false,
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),

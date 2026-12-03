@@ -33,6 +33,7 @@ fn chat_3(harnessed: bool) -> Asker {
         config: None,
         id: Some("01ASKING".to_owned()),
         live: Some(vec![live("01ASKING", 3)]),
+        open: purlis_core::gitbroker::Open::FromAsker,
     }
 }
 
