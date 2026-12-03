@@ -621,6 +621,16 @@ impl RoutedSessions {
         }
     }
 
+    /// Whether the routing counts a browser as going on over a link to `pool`'s runner now
+    /// ([`Shared::browsers_over`]).
+    #[cfg(test)]
+    pub(crate) fn a_browser_goes_over(&self, pool: &str) -> bool {
+        let link = RunnerLink::of_the_pool(pool);
+        lock(&self.shared.browsers_over)
+            .iter()
+            .any(|over| over.goes_over(&link))
+    }
+
     /// Waits for the put back's let-go pass ([`SessionHost::browsers_put_back`]) to have run.
     #[cfg(test)]
     pub(crate) fn let_go_has_run(&self) {

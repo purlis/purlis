@@ -2109,6 +2109,47 @@ fn routed_until_moved_off(
     )
 }
 
+/// **A driverless browser's end, followed while no link of its pool is open, is followed over the
+/// link made next** (#8805): the link was between its drop and its remaking as the put back
+/// asked. Once the browser ends over the new link, the routing holds that link no longer for it,
+/// and a host a fetch makes over it once the workspace moves off is let go of.
+#[test]
+fn a_driverless_browsers_end_followed_while_its_link_is_down_is_heard_over_the_link_made_next() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let moved = Arc::new(AtomicBool::new(false));
+    let sessions = routed_until_moved_off(&pool, &window, &root, Arc::clone(&moved));
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    assert_eq!(left.len(), 1, "the browser reaches the put back");
+    sessions.browsers_put_back(&left);
+    sessions.let_go_has_run();
+    // The link drops before the put back follows the browser's end.
+    window.links_to_pool_end("builds");
+    assert_eq!(link_ids(&window, "builds", &root), [] as [u64; 0]);
+
+    sessions.follow_the_ends_of(&left);
+    // The link is made again, as a fetch holds the project.
+    let _ = sessions.fetches_back_from("builds", "w");
+    assert_eq!(
+        link_ids(&window, "builds", &root).len(),
+        1,
+        "the link is made again"
+    );
+    pool.old_browsers.started()[0].ends(Exit::Code(0));
+
+    until(
+        "the routing holds no link for the browser that ended",
+        || {
+            sessions.let_go_has_run();
+            !sessions.a_browser_goes_over("builds")
+        },
+    );
+}
+
 /// **A host a fetch made after the put back, over a link a browser was taken back over, is let go
 /// of as that browser ends** (#8630 a): the fetch's end keeps it for the browser, and the routing
 /// does not hold it on once the browser has ended.

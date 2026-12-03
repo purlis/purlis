@@ -520,6 +520,9 @@ pub struct Connection {
     /// Held while a root's link is being opened, by the root: one root never gets two links,
     /// and nothing waits for another root's.
     opening: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    /// **What waits for each root's next link** ([`Connection::once_linked`], #8805), by the
+    /// root: each told that link as it opens. Taken under `projects`' lock.
+    once_linked: Mutex<HashMap<PathBuf, Vec<OnceLinked>>>,
     /// The config home whose session host's folder keeps the name the window gives each root's
     /// link (`purlis_core::windownames`, #2623), where the window names its links.
     names_in: Mutex<Option<PathBuf>>,
@@ -550,6 +553,9 @@ pub struct Connection {
     /// window's own: told the pool, off no link's thread.
     ending_browsers: Mutex<Option<EndingBrowsers>>,
 }
+
+/// What is told the link of a project open now, or else the next one opened (#8805).
+pub(crate) type OnceLinked = Box<dyn FnOnce(Arc<HostLink>) + Send>;
 
 /// The pool of what a connection's links name: a pool, or `<pool>/<runner>` (#4271).
 pub(crate) fn pool_named(named: &str) -> &str {
@@ -1020,6 +1026,23 @@ impl Connection {
         lock(&self.projects).get(root).cloned()
     }
 
+    /// **`then` is told the link of the project at `root` open now, or else the next one
+    /// opened** (#8805): one is never dialled or held for it. A link that ended is none.
+    pub(crate) fn once_linked(&self, root: &Path, then: OnceLinked) {
+        let projects = lock(&self.projects);
+        match projects.get(root).filter(|link| !link.has_ended()) {
+            Some(link) => {
+                let link = Arc::clone(link);
+                drop(projects);
+                then(link);
+            }
+            None => lock(&self.once_linked)
+                .entry(root.to_path_buf())
+                .or_default()
+                .push(then),
+        }
+    }
+
     /// The link the project at `root` is held on: its own, opened the first time it is asked
     /// for, so two clones of one project are held apart (#2178). Waits at most `within` for the
     /// window's link, and for the new one; with no time to wait, only a link already open is
@@ -1087,7 +1110,11 @@ impl Connection {
             ));
         }
         projects.insert(root.to_path_buf(), Arc::clone(&link));
+        let waiting = lock(&self.once_linked).remove(root).unwrap_or_default();
         drop(projects);
+        for then in waiting {
+            then(Arc::clone(&link));
+        }
         Ok(link)
     }
 
@@ -1873,6 +1900,9 @@ struct Shared {
     /// How each program ended that nobody was waiting to be told of yet, by its id: one a
     /// window that comes back reattaches a moment after the host said so (#2006).
     unclaimed_ends: Mutex<UnclaimedEnds>,
+    /// **Whether the link ended** (#8805): set under `ends`' lock as everything on it is told it
+    /// ended with its host, so a follower who asks after that is told so too, never nothing.
+    gone: std::sync::atomic::AtomicBool,
     /// What hears each held project's hook lines, by the project's stable id (#2000).
     hearing: Mutex<HashMap<String, Arc<Relayed>>>,
     /// Who is told what each confinement's proxy did, by its id (#1999).
@@ -2467,6 +2497,12 @@ impl HostLink {
     pub(crate) fn holding_bundles_to(mut self, most: u64) -> HostLink {
         self.most_bundle_bytes = most;
         self
+    }
+
+    /// **Whether this link ended**, or the window ended it ([`Self::end`]): no program's end is
+    /// told over it any more but as one with its host (#8805).
+    fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst) || self.shared.gone.load(Ordering::SeqCst)
     }
 
     /// **Ends this link from the window's side, whoever still holds it**: the host sees it close,
@@ -3666,13 +3702,21 @@ impl HostLink {
         lock(&self.shared.sandboxes).remove(id);
     }
 
-    /// Tell `tell` once program `program` ends.
+    /// Tell `tell` once program `program` ends: at once, off the caller's thread, where the link
+    /// has ended already, as with its host (#8805).
     pub(crate) fn when_it_ends(&self, program: &str, tell: TellEnd) {
         let ended = lock(&self.shared.unclaimed_ends).take(program);
         match ended {
             Some(exit) => self.told_ended(tell, exit),
             None => {
-                lock(&self.shared.ends).insert(program.to_owned(), tell);
+                let mut ends = lock(&self.shared.ends);
+                if self.shared.gone.load(Ordering::SeqCst) {
+                    drop(ends);
+                    self.runtime
+                        .spawn_blocking(move || tell(Ending::WithTheHost));
+                } else {
+                    ends.insert(program.to_owned(), tell);
+                }
             }
         }
     }
@@ -3786,7 +3830,11 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
         relayed.unlinked(link);
     }
     // Their Starts stay: a link made again to a host that still runs them draws them (#7927).
-    let ends: Vec<TellEnd> = lock(&shared.ends).drain().map(|(_, tell)| tell).collect();
+    let ends: Vec<TellEnd> = {
+        let mut ends = lock(&shared.ends);
+        shared.gone.store(true, Ordering::SeqCst);
+        ends.drain().map(|(_, tell)| tell).collect()
+    };
     for tell in ends {
         tell(Ending::WithTheHost);
     }
@@ -7111,14 +7159,16 @@ impl SessionHost for HostedSessions {
 
     /// On the project's own link open now, which the host tells a program's end over (#8680),
     /// never held or dialled again for it (#8733): a hold may reach a runner the routing meant to
-    /// leave. With none open, nothing is followed, since a link down for a moment is no end.
+    /// leave. With none open, on the next one opened for the project (#8805), since a link down
+    /// for a moment is no end.
     fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
-        match self.link_open_now() {
-            Some(link) => link.when_it_ends(program, Box::new(move |_| tell())),
-            None => tracing::warn!(
-                "purlis: the end of program {program} will not be followed, since no link of the \
-                 project is open, so the link it runs over is held until the window quits"
-            ),
+        let program = program.to_owned();
+        let follow =
+            move |link: Arc<HostLink>| link.when_it_ends(&program, Box::new(move |_| tell()));
+        let stays = lock(&self.stays_on).clone();
+        match stays {
+            Some(link) => follow(link),
+            None => self.connection.once_linked(&self.root, Box::new(follow)),
         }
     }
 
