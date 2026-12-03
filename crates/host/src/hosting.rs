@@ -160,7 +160,24 @@ pub trait Beside {
     fn not_there(&self, not: session::SkillsNotThere) {
         let _ = not;
     }
+    /// **What opens forge streams for the program being composed** (1.107, #8734): given where
+    /// its start carried a forge route ([`StartProgram::forge`]) and came on a link that may
+    /// compose a start. Each stream reaches that link under the program's run.
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        None
+    }
+    /// **Keeps `held` for as long as the program's confinement** (#8734): a chat's doors on a
+    /// runner, which go when its confinement ends, by any of its ends. Held before the
+    /// confinement is started ([`Self::confine`]); one held with none started goes with the
+    /// start.
+    fn hold(&self, held: HeldForIt) {
+        drop(held);
+    }
 }
+
+/// What a start's composition holds for its program ([`Beside::hold`]).
+pub type HeldForIt = Box<dyn std::any::Any + Send + Sync>;
 
 /// What a confinement's board holds now, read each time it is asked ([`Beside::reach_of`]).
 /// The same type as the core's `hostedchats::Live`, which keeps it with a chat's record.
@@ -2542,6 +2559,21 @@ impl Hosting {
             let at = at.clone();
             let program = program.clone();
             let prompt_key = prompt_key.clone();
+            // A start that carried a forge route, from a link that may compose one: its streams
+            // go back on that link, under its run (#8734).
+            #[cfg(unix)]
+            let forge = start
+                .forge
+                .as_ref()
+                .filter(|_| answers_a_launch)
+                .and(start.run.clone())
+                .map(|run| {
+                    forge_opens(
+                        peer.opener().clone(),
+                        run,
+                        tokio::runtime::Handle::current(),
+                    )
+                });
             tokio::task::spawn_blocking(move || {
                 let beside = ForTheProgram {
                     hosting: hosting.clone(),
@@ -2555,6 +2587,9 @@ impl Hosting {
                     })),
                     armed: Mutex::default(),
                     not_there: Mutex::default(),
+                    #[cfg(unix)]
+                    forge,
+                    held: Mutex::default(),
                 };
                 let composed = hosting.inner.compose.compose(&ToCompose {
                     project: &at.project,
@@ -3889,6 +3924,70 @@ struct ForTheProgram {
     armed: Mutex<Option<Vec<session::ArmedSkill>>>,
     /// The skills its composition said it starts without here (#2977), where some are.
     not_there: Mutex<Option<session::SkillsNotThere>>,
+    /// What opens its forge streams, where its start carried a forge route (#8734).
+    #[cfg(unix)]
+    forge: Option<purlis_session_protocol::forge::Opens>,
+    /// What its composition holds for it, taken into its confinement as that starts (#8734).
+    held: Mutex<Vec<HeldForIt>>,
+}
+
+/// **A confinement and what its program's composition held for it** (#8734): both end together,
+/// the confinement first, so its proxy hands nothing more to what goes after it.
+struct HoldingToo {
+    confining: Box<dyn Confining>,
+    /// Kept to be dropped after it.
+    _held: Vec<HeldForIt>,
+}
+
+impl Confining for HoldingToo {
+    fn confined(&self) -> session::Confined {
+        self.confining.confined()
+    }
+    fn change(&self, change: &session::ReachChange) -> Result<Vec<String>, String> {
+        self.confining.change(change)
+    }
+    fn now(&self) -> session::ReachNow {
+        self.confining.now()
+    }
+    fn give_back(&self, port: u16) -> Result<(), String> {
+        self.confining.give_back(port)
+    }
+}
+
+/// What a forge stream of `run` is opened with on the link `opener` is of, as a local stream the
+/// host joins to it on `runtime` (#8734): the stream's header first, then its bytes both ways.
+#[cfg(unix)]
+fn forge_opens(
+    opener: purlis_session_protocol::link::Opener,
+    run: String,
+    runtime: tokio::runtime::Handle,
+) -> purlis_session_protocol::forge::Opens {
+    use purlis_session_protocol::forge::Header;
+    use tokio::io::AsyncWriteExt;
+    Arc::new(move |door| {
+        let header = Header::new(door, &run).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the chat's run is not one",
+            )
+        })?;
+        let (near, far) = std::os::unix::net::UnixStream::pair()?;
+        far.set_nonblocking(true)?;
+        let opener = opener.clone();
+        runtime.spawn(async move {
+            let Ok(mut far) = tokio::net::UnixStream::from_std(far) else {
+                return;
+            };
+            let Ok(mut link) = opener.open().await else {
+                return;
+            };
+            if link.write_all(&header.to_bytes()).await.is_err() {
+                return;
+            }
+            let _ = tokio::io::copy_bidirectional(&mut far, &mut link).await;
+        });
+        Ok(near)
+    })
 }
 
 /// The id a start gave the confinement composed for it, the link it is named to (#2407), the
@@ -3901,6 +4000,18 @@ struct NamedTo {
 }
 
 impl Beside for ForTheProgram {
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        self.forge.clone()
+    }
+
+    fn hold(&self, held: HeldForIt) {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(held);
+    }
+
     fn armed(&self, skills: Vec<session::ArmedSkill>) {
         *self
             .armed
@@ -3955,7 +4066,20 @@ impl Beside for ForTheProgram {
             tell,
             askable,
         )?;
-        let confining: Arc<dyn Confining> = Arc::from(confining);
+        let held = std::mem::take(
+            &mut *self
+                .held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let confining: Arc<dyn Confining> = if held.is_empty() {
+            Arc::from(confining)
+        } else {
+            Arc::new(HoldingToo {
+                confining,
+                _held: held,
+            })
+        };
         let mut confined = confining.confined();
         confined.confinement = id.clone();
         {
