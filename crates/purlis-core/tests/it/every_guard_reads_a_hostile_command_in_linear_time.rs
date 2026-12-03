@@ -251,6 +251,105 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "assignments cut at a substitution, again and again in one segment",
             Box::new(|b| format!("{}cat b", fill("x=$(true) ", b))),
         ),
+        // A command word that may expand to nothing is taken off where a command begins, each
+        // character of the line read once to find where that is (#8706).
+        (
+            "expansions that may give nothing in front of the program, again and again",
+            Box::new(|b| format!("{}cat b", fill("$a ${b} \"$c\"", b))),
+        ),
+        (
+            "assignments and an expansion that may give nothing in front of every program",
+            Box::new(|b| fill("x=1 y=\"a b\" 2>/dev/null $a cat b; ", b)),
+        ),
+        (
+            "an expansion behind a long run of assignments, again and again",
+            Box::new(|b| format!("{}$a cat b", fill("x=1 ", b))),
+        ),
+        (
+            "expansions as arguments, none of them where a command begins",
+            Box::new(|b| format!("cat {}", fill("$a ", b))),
+        ),
+        // A substitution in double quotes is read with a reader of its own, and a wrapper by
+        // its path's last segment, each character still read once (#8723 round 2).
+        (
+            "expansions in front of programs in double-quoted substitutions, again and again",
+            Box::new(|b| fill("echo \"x $($a cat b) `$a cat b`\"; ", b)),
+        ),
+        (
+            "double-quoted substitutions nested in one another",
+            Box::new(|b| {
+                let open = "echo \"$($a ".repeat(MAX_NESTING);
+                let close = ")\"".repeat(MAX_NESTING);
+                fill(&format!("{open}cat b{close}; "), b)
+            }),
+        ),
+        (
+            "wrappers by path, redirections and zsh forms in front of every program",
+            Box::new(|b| fill("/usr/bin/env >&2 2>&- {fd}>x $=a $a[1] ${a/x/y} cat b; ", b)),
+        ),
+        (
+            "a long run of redirections in front of one program",
+            Box::new(|b| format!("{}$a cat b", fill("2>&1 >&2 {fd}>x ", b))),
+        ),
+        // A line that names a vault or a hook skip is read once more, each simple command's
+        // words in front of its program placed once (#8738 round 3).
+        (
+            "plain commands with substitutions in their arguments, then a vault named",
+            Box::new(|b| {
+                format!(
+                    "{}echo .charter/vaults/",
+                    fill("echo \"$(true) `true`\" ${x:-a} <<<b; ", b)
+                )
+            }),
+        ),
+        (
+            "expanding heredocs with substitutions, then a vault named",
+            Box::new(|b| format!("{}echo .charter/vaults/", fill("cat <<E\n$(true)\nE\n", b))),
+        ),
+        (
+            "a long run of plain words in front of a word that is not plain, near a vault",
+            Box::new(|b| format!("{}\"$a\" .charter/vaults/f.json", fill("x=1 ", b))),
+        ),
+        (
+            "braces and globs in arguments near a vault",
+            Box::new(|b| format!("cat {}.charter/vaults/f.json", fill("{a,b}* ", b))),
+        ),
+        // A word with the state folder in it, the shell deciding what follows (#8741 round 4).
+        (
+            "one long word of dots, braces and state folder names, then a vault named",
+            Box::new(|b| format!("cat {}/$d", fill(".{{.c{h{a.charte{.purli", b))),
+        ),
+        (
+            "many words that name the state folder and a long glob after it",
+            Box::new(|b| fill(".c*/v*a*u*l*t*x .charter/[*[*[*x \"$a\".purlis/.. ", b)),
+        ),
+        (
+            "a heredoc's long body read from a newline among an array's values, near a vault",
+            Box::new(|b| {
+                format!(
+                    "cat <<E; x=( a\n{}E\nc ); cat .charter/vaults/f.json",
+                    fill("$'b' \"$'\" $(true) c\n", b)
+                )
+            }),
+        ),
+        (
+            "a `$'` inside double quotes again and again, near a vault",
+            Box::new(|b| {
+                format!(
+                    "{}cat .charter/vaults/f.json",
+                    fill("echo \"$'\" \"$\"; ", b)
+                )
+            }),
+        ),
+        (
+            "plain commands with braces and substitutions, then a hook skip named",
+            Box::new(|b| {
+                format!(
+                    "{}git commit --no-verify",
+                    fill("echo \"$(true)\" {a,b}; ", b)
+                )
+            }),
+        ),
         (
             "a wrapper's directory cut at a substitution, again and again",
             Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),

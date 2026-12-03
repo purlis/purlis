@@ -4,5 +4,6 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
+cc c54792770689c6656709698d7381bb55046ea85bde3cc66d0c4db75e79d41602 # shrinks to cmd = "-¡`\"\"", cwd = ""
 cc 03d4c143b774053858620177bee9431ff8f909e2acd7ee0f8d19e810abff972e # shrinks to cmd = "A¡``-¡`# ", cwd = ""
 cc 5b1ecac2256d43a0bf6546ea02da54f4afe634df55a1cbfa4429c74e025be473 # shrinks to cmd = "-¡\"\"'`'", cwd = ""
