@@ -154,8 +154,8 @@ loosens = "raised"
 source = "Q314.14"
 inventory = ""
 
-# `asks.cool-off-*`, expanded: today's `askrules::COOL_AFTER`, `COOL_WITHIN_SECS` and
-# `COOL_FOR_SECS`, all three on one row of the inventory.
+# `asks.cool-off-*`, expanded: the three numbers `askrules::CoolOff` reads (M75-19b), all three
+# on one row of the inventory.
 [[limit]]
 key = "asks.cool-off-after"
 shipped = 2

@@ -22,6 +22,9 @@ fn key(request: &str) -> Key {
     )
 }
 
+/// The project every raise here is in, but where a test names another.
+const PROJECT: &str = "/p/a";
+
 fn caps() -> Caps {
     Caps::shipped()
 }
@@ -67,6 +70,7 @@ fn raising<'a>(request: &'a str, chat: &'a str, why: Why) -> Raise<'a> {
         request,
         why,
         chat,
+        project: PROJECT,
     }
 }
 
@@ -450,26 +454,16 @@ fn headless_inbox_can_deny_or_dismiss_but_never_allow() {
     let a = listed.items()[0].key.id();
     let b = listed.items()[1].key.id();
 
-    assert!(store.deny(&a, NOW + 1, caps()).expect("written").is_some());
-    assert!(
-        store
-            .dismiss(&b, NOW + 1, caps())
-            .expect("written")
-            .is_some()
-    );
+    assert!(store.deny(&a, NOW + 1).expect("written").is_some());
+    assert!(store.dismiss(&b).expect("written").is_some());
     assert!(store.read(NOW, caps()).expect("read").items().is_empty());
     // The refusal the chat is told survives the restart a store is.
     assert_eq!(store.read(NOW, caps()).expect("read").told().len(), 1);
     assert_eq!(
-        store.take_told("c1", NOW + 1, caps()).expect("written")[0].answer,
+        store.take_told("c1").expect("written")[0].answer,
         Answer::Denied
     );
-    assert!(
-        store
-            .take_told("c1", NOW + 1, caps())
-            .expect("written")
-            .is_empty()
-    );
+    assert!(store.take_told("c1").expect("written").is_empty());
 }
 
 #[test]
@@ -605,6 +599,7 @@ fn a_grant_with_a_space_a_quote_or_an_equals_in_a_value_stays_one_field() {
             request,
             why: Why::NoWindow,
             chat: "c1",
+            project: PROJECT,
         },
         NOW,
         caps(),
@@ -659,6 +654,7 @@ fn a_raise_past_a_bound_is_not_kept() {
         request: &big,
         why: Why::NoWindow,
         chat: "c1",
+        project: PROJECT,
     };
     assert!(!record.raise(raise, NOW, caps()));
     assert!(record.items().is_empty());
@@ -770,6 +766,7 @@ fn flood(record: &mut Record, chat: &str, from: u64, n: u64, size: usize, caps: 
                 request: &request,
                 why: Why::NoWindow,
                 chat,
+                project: PROJECT,
             },
             NOW + k,
             caps,
@@ -789,9 +786,10 @@ fn one_chats_flood_never_evicts_another_chats_item_from_the_byte_cap() {
     // A quiet chat raises one item first, so it is the globally oldest. Then a flooding chat
     // raises far more than the 4 MiB the file is read to (300 requests of 16 KiB), in one change.
     store
-        .change(NOW, caps, |record| {
+        .change(|record| {
             flood(record, "quiet", 0, 1, 1000, caps);
             flood(record, "flood", 1, 300, MOST_REQUEST, caps);
+            true
         })
         .expect("written");
     let size = std::fs::metadata(store.file()).expect("written").len();
@@ -830,6 +828,7 @@ fn an_item_past_the_most_item_bytes_is_not_kept() {
             request: &request,
             why: Why::NoWindow,
             chat: "c1",
+            project: PROJECT,
         },
         NOW,
         caps(),
@@ -1239,4 +1238,139 @@ fn a_deferred_once_grant_serves_one_deciding_rule_and_an_ask_needs_one_for_each(
         NOW + 2
     ));
     assert!(late.spend("c1", &["guards-merge-hold"], &digest, &kind, &calm, NOW + 3));
+}
+
+/// Review of #7472: **a chat joining an item never takes it past [`MOST_ITEM_BYTES`]**, as a new
+/// item never starts past it; the chat that would is not named, and is not told it is there.
+#[test]
+fn joining_chats_never_takes_an_item_past_its_most_bytes() {
+    let request = "\u{1}".repeat(10_400);
+    let mut record = Record::default();
+    assert!(record.raise(raising(&request, "c0", Why::Unattended), NOW, caps()));
+    let mut refused = None;
+    for n in 1..40 {
+        let chat = format!("{n:0>128}");
+        if !record.raise(raising(&request, &chat, Why::Unattended), NOW, caps()) {
+            refused = Some(chat);
+            break;
+        }
+    }
+    let chat = refused.expect("a chat past the item's bytes is not named");
+    let item = &record.items()[0];
+    assert!(size_of(item) <= MOST_ITEM_BYTES, "{} bytes", size_of(item));
+    assert!(!item.chats.contains(&chat));
+}
+
+// ---- review of #7471, round 2: one project's caps never evict another project's item ---------
+
+/// Caps of one item and one day: what an unread side, floored, gives.
+fn tiny() -> Caps {
+    Caps {
+        max_items: 1,
+        max_days: 1,
+        quiet_days: 1,
+    }
+}
+
+/// A store holding two items of project B (`/p/b`), raised at [`NOW`] by chat `b1`.
+fn project_b_holds_two() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = Store::in_data(dir.path());
+    for request in ["b-one", "b-two"] {
+        let raise = Raise {
+            project: "/p/b",
+            ..raising(request, "b1", Why::Unattended)
+        };
+        assert!(store.raise(raise, NOW, Caps::shipped()).expect("raised"));
+    }
+    (dir, store)
+}
+
+fn items_of(store: &Store, project: &str) -> usize {
+    store
+        .read(NOW, Caps::none())
+        .expect("read")
+        .items()
+        .iter()
+        .filter(|one| one.project == project)
+        .count()
+}
+
+#[test]
+fn a_raise_under_tiny_caps_evicts_only_its_own_projects_items() {
+    let (_dir, store) = project_b_holds_two();
+    // Project A raises two, a week later, under one item and one day.
+    let later = NOW + 7 * DAY;
+    for request in ["a-one", "a-two"] {
+        store
+            .raise(raising(request, "a1", Why::Unattended), later, tiny())
+            .expect("raised");
+    }
+    let record = store.read(later, Caps::none()).expect("read");
+    assert_eq!(items_of(&store, "/p/b"), 2, "{:?}", record.items());
+    assert_eq!(items_of(&store, PROJECT), 1, "A's own cap holds A's items");
+}
+
+#[test]
+fn a_turn_that_takes_its_told_notes_leaves_every_item_untouched() {
+    let (_dir, store) = project_b_holds_two();
+    let before = std::fs::read(store.file()).expect("written");
+    // A turn of a chat of project A, with nothing to be told: no write at all.
+    assert!(store.take_told("a1").expect("read").is_empty());
+    assert_eq!(std::fs::read(store.file()).expect("kept"), before);
+
+    // With a note to be told, only the note leaves.
+    store
+        .raise(
+            raising("a-one", "a1", Why::Unattended),
+            NOW,
+            Caps::shipped(),
+        )
+        .expect("raised");
+    let record = store.read(NOW, Caps::none()).expect("read");
+    let id = record
+        .items()
+        .iter()
+        .find(|one| one.project == PROJECT)
+        .expect("A's item")
+        .key
+        .id();
+    store.deny(&id, NOW).expect("written").expect("denied");
+    assert_eq!(store.take_told("a1").expect("taken").len(), 1);
+    assert_eq!(items_of(&store, "/p/b"), 2);
+}
+
+#[test]
+fn a_deny_or_dismiss_leaves_another_projects_items_untouched() {
+    let (_dir, store) = project_b_holds_two();
+    for request in ["a-one", "a-two"] {
+        store
+            .raise(
+                raising(request, "a1", Why::Unattended),
+                NOW,
+                Caps::shipped(),
+            )
+            .expect("raised");
+    }
+    let ids: Vec<String> = store
+        .read(NOW, Caps::none())
+        .expect("read")
+        .items()
+        .iter()
+        .filter(|one| one.project == PROJECT)
+        .map(|one| one.key.id())
+        .collect();
+    // Long past B's every cap, A's items are answered.
+    let later = NOW + 90 * DAY;
+    store
+        .deny(&ids[0], later)
+        .expect("written")
+        .expect("denied");
+    store.dismiss(&ids[1]).expect("written").expect("dismissed");
+    assert_eq!(items_of(&store, "/p/b"), 2);
+    assert_eq!(items_of(&store, PROJECT), 0);
+    // An id that names nothing writes nothing.
+    let before = std::fs::read(store.file()).expect("written");
+    assert!(store.dismiss("000000000000").expect("read").is_none());
+    assert_eq!(std::fs::read(store.file()).expect("kept"), before);
 }

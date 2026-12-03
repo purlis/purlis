@@ -335,6 +335,7 @@ mod gh_milestone_is_carried_on_the_chats_repo;
 mod gh_pr_create_and_update_branch_are_answered_on_the_chats_repo;
 mod gh_pr_edit_is_carried_on_the_chats_repo;
 mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_chats_repo;
+mod guards_forge_decides_each_forge_operation_by_its_rule;
 mod harness_profiles;
 mod known_gaps_are_declared_per_harness_and_os;
 mod measure;

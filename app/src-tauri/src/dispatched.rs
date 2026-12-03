@@ -605,9 +605,14 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }
         // What the person said to the chat that asks (#1496), and to no other: the chat is
         // the one whose token the line carried. Read, and kept until it says it has it.
-        What::FromThePerson => task(Answered::FromThePerson {
-            said: held.tasks().ledger().talk.from_person(asker),
-        }),
+        // What the person answered in needs-you of this chat's asks joins it first (M75-19b):
+        // each chat call reads this, so the chat is told at its next.
+        What::FromThePerson => {
+            crate::needsyouasks::tell_next_call(held, asker);
+            task(Answered::FromThePerson {
+                said: held.tasks().ledger().talk.from_person(asker),
+            })
+        }
         // Its turn has those: by the number of the question each is about, never by how
         // many, so what the person said since it read its list stays for the next turn.
         What::HasFromThePerson { numbers } => {

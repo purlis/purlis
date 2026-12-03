@@ -131,6 +131,10 @@ pub enum Refusal {
     /// A workflow dispatch (`POST actions/workflows/{id}/dispatches`) whose `ref` is not a branch
     /// this chat owns, and why (#8381).
     WorkflowDispatch(DispatchRef),
+    /// **A rule of the project's policy refused an act the request spans** (M75-30a, #7039): a
+    /// forge operation of `guards.forge`, or a pull request's branch update as `guards.git`'s
+    /// `update`. The chat is told the rule that decided, by its `@id`, level and owner.
+    Policy,
 }
 
 /// **Why a workflow dispatch was refused** (#8381): the route carries GitHub's
@@ -308,6 +312,11 @@ pub struct Allowed {
     /// Every repo a GraphQL document named (empty for any other request): the credential is asked
     /// for each, and the request is served only if one account serves them all.
     pub touched: Vec<TouchedRepo>,
+    /// **The acts the policy is asked before the request is sent** (M75-30a, #7039): one for each
+    /// operation of the mapping table the request spans ([`super::operations`]), each on its
+    /// resource. Empty for a read, a git request and a merge `guards.merge` lets through: none of
+    /// them is a forge operation.
+    pub acts: Vec<super::operations::PolicyAct>,
 }
 
 /// A repo a GraphQL document named: what a credential is asked for it by.
@@ -1109,6 +1118,7 @@ impl ChatPolicy {
                     fast_forward_only: Vec::new(),
                     surface: Surface::Api,
                     touched: Vec::new(),
+                    acts: Vec::new(),
                 });
             }
         }
@@ -1211,6 +1221,7 @@ impl ChatPolicy {
                 fast_forward_only: Vec::new(),
                 surface: Surface::Api,
                 touched,
+                acts: decided.acts,
             });
         }
 
@@ -1238,7 +1249,7 @@ impl ChatPolicy {
             } else {
                 commands::parse(body, head.content_type.as_deref())?
             };
-            let class = rest::decide(
+            let (class, acts) = rest::decide(
                 kind,
                 method,
                 &rel,
@@ -1259,6 +1270,7 @@ impl ChatPolicy {
                 rest::canonical_dispatch_ref(b)?;
             }
             let mut answer = allowed(repo, class, Surface::Api, segments, &target);
+            answer.acts = acts;
             if let Some(b) = parsed {
                 answer.canonical_media = Some(b.media);
                 answer.canonical_body = Some(b.canonical);
@@ -1701,6 +1713,7 @@ fn allowed(
         fast_forward_only: Vec::new(),
         surface,
         touched: Vec::new(),
+        acts: Vec::new(),
     }
 }
 
@@ -1720,6 +1733,7 @@ fn public(host_of: &AllowedRepo, class: Class, segments: &[String], target: &Tar
         fast_forward_only: Vec::new(),
         surface: Surface::Anonymous,
         touched: Vec::new(),
+        acts: Vec::new(),
     }
 }
 

@@ -551,9 +551,10 @@ pub fn brokered_route(class: Class) -> &'static str {
              declare."
         }
         Class::Integrity => {
-            "purlis keeps its own state, and a chat never writes it. Use purlis's own way for what \
-             lives there: `purlis session record` for a session record, and purlis's memory and \
-             todo tools for the rest."
+            "purlis keeps its own state, and a chat never writes it, nor reads what is the \
+             person's to answer, such as needs-you. Use purlis's own way for what lives there: \
+             `purlis session record` for a session record, and purlis's memory and todo tools for \
+             the rest."
         }
         Class::HumanPowers | Class::RunnerInternals => {
             "That holds what only a person approves, so it is never a chat's to write. Make the \
