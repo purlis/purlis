@@ -331,9 +331,11 @@ struct Shared {
     /// whose browsers it read then** (#8630), `None` for the pool's runner now: none is read
     /// again for the put back, though a fetch reached it since. Until the put back is over.
     read_at_the_ask: Mutex<BTreeMap<String, BTreeSet<Option<String>>>>,
-    /// **The let-go passes**, each on a thread of its own so opening a project never waits on a
-    /// fetch (#8533): every one not known to have finished, since the put back's and a browser's
-    /// end's may run at once (#8680).
+    /// **The let-go passes a test waits for** ([`LetGoWaits`]), each on a thread of its own so
+    /// opening a project never waits on a fetch (#8533): every one not known to have finished,
+    /// since the put back's and a browser's end's may run at once (#8680). The app keeps none:
+    /// nothing of it waits for a pass (#8805).
+    #[cfg(test)]
     letting_go: Mutex<Vec<std::thread::JoinHandle<()>>>,
     /// How many moves are under way to each pool's runner (#8533): a link a move calls over is
     /// never let go of.
@@ -2801,11 +2803,15 @@ fn let_go_of(shared: &Arc<Shared>, chats_kept: &ChatsKept, hosts: Vec<MovedOffHo
             })
     };
     match spawned {
+        #[cfg(test)]
         Ok(letting_go) => {
             let mut passes = lock(&shared.letting_go);
             passes.retain(|pass| !pass.is_finished());
             passes.push(letting_go);
         }
+        // Detached: the pass runs to its end whoever holds the routing.
+        #[cfg(not(test))]
+        Ok(_) => {}
         Err(why) => tracing::warn!(
             "purlis: the runners nothing of the window's runs on now were not let go of: {why}"
         ),
