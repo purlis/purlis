@@ -4217,3 +4217,148 @@ fn an_end_followed_while_no_link_is_open_is_told_as_its_draining_runner_goes() {
     assert!(told.load(Ordering::SeqCst), "told as the runner goes");
     assert!(!to_it.waits_for_a_link(&root));
 }
+
+/// The runner is sent `command` over a link of its own, as another window on this machine of
+/// the same name: what the runner does while the window's own link is down. Ended after.
+fn the_runner_is_sent(pool: &Pool, root: &Path, command: Command) {
+    let other = HostedSessions::on_a_pools_runner(pool.connection.to_a_pool("builds"), root);
+    let (link, _) = other.link().expect("the project is held on the runner");
+    link.call(command).expect("the runner does as it is told");
+    // The window's name is its own link's again.
+    pool.connection.links_to_pool_end("builds");
+}
+
+/// **A driverless browser its runner closes while its link is down is heard ended once the link
+/// is made again** (#8805): the runner forgets it as it closes it, lists it no more, and tells no
+/// new link of it.
+#[test]
+fn a_driverless_browser_closed_while_its_link_is_down_is_heard_ended_once_the_link_is_made_again() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = a_driverless_browser_whose_link_drops(&pool, &window, &root);
+
+    the_runner_is_sent(&pool, &root, Command::Close { program });
+    let _ = sessions.fetches_back_from("builds", "w");
+
+    until(
+        "the browser's end is heard once the link is made again",
+        || {
+            sessions.let_go_has_run();
+            !sessions.a_browser_goes_over("builds")
+        },
+    );
+}
+
+/// A follower of the end of browser `program` of the project at `root` on `window`'s pool
+/// `builds`, told by setting what this answers.
+fn follows_the_end_of(window: &Arc<Connection>, root: &Path, program: &str) -> Arc<AtomicBool> {
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), root);
+    host.link()
+        .expect("the project is held on the pool's runner");
+    let told = Arc::new(AtomicBool::new(false));
+    host.when_a_program_ends(
+        program,
+        Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        }),
+    );
+    told
+}
+
+/// **A runner's going tells only who waits for a link after one to that runner** (#8805): the
+/// browser of one project runs on the pool's new runner while its old one drains, and its link
+/// went down; the old runner goes, ending another project's link to it, and the browser on the
+/// new runner is no end.
+#[test]
+fn a_runner_that_goes_is_no_end_of_a_browser_waiting_on_a_link_to_another() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, on_the_old) = a_project();
+    let (_other_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let to_it = window.to_a_pool("builds");
+    let old_link = HostedSessions::on_a_pools_runner(Arc::clone(&to_it), &on_the_old)
+        .link()
+        .expect("held on the old runner")
+        .0;
+    assert_eq!(old_link.reached_runner(), Some(OLD));
+    pool.follows();
+    let program = a_runner_browser(&window, &root);
+    let told = follows_the_end_of(&window, &root, &program);
+    assert_eq!(
+        to_it.held_link_of(&root).unwrap().reached_runner(),
+        Some(NEW)
+    );
+    the_host_lets_the_link_go(&window, &root);
+    until(
+        "the end is followed again, waiting for the next link",
+        || to_it.waits_for_a_link(&root),
+    );
+
+    the_runner_leaves_the_list(&pool, OLD);
+    window.links_to_gone_runners_end(pool.config.path());
+
+    assert!(old_link.has_ended(), "the link to the runner gone ends");
+    assert!(
+        !told.load(Ordering::SeqCst),
+        "a browser on the runner kept is no end"
+    );
+    assert!(to_it.waits_for_a_link(&root), "its end is still followed");
+}
+
+/// **A runner's going tells who waits for a link after one to it, though the window forgot that
+/// link** (#8805): the link its host let go of was forgotten as the project's link was asked
+/// for, so no link to the runner gone is left to end, and its browser's follower is told.
+#[test]
+fn a_runner_that_goes_ends_a_browser_waiting_after_a_link_to_it_the_window_forgot() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let to_it = window.to_a_pool("builds");
+    let program = a_runner_browser(&window, &root);
+    let told = follows_the_end_of(&window, &root, &program);
+    the_host_lets_the_link_go(&window, &root);
+    until(
+        "the end is followed again, waiting for the next link",
+        || to_it.waits_for_a_link(&root),
+    );
+    // Asked for without a wait, as a chat's look at its link is: the ended link is forgotten,
+    // and none is dialled in its place.
+    assert!(to_it.of_project(&root, Duration::ZERO).is_err());
+    assert!(
+        to_it.held_link_of(&root).is_none(),
+        "the ended link is forgotten"
+    );
+    pool.follows();
+
+    the_runner_leaves_the_list(&pool, OLD);
+    window.links_to_gone_runners_end(pool.config.path());
+
+    until("the follower is told as the runner goes", || {
+        told.load(Ordering::SeqCst)
+    });
+    assert!(!to_it.waits_for_a_link(&root));
+}
+
+/// **A link its host let go of is dialled anew as the project is held again** (#8814): before,
+/// every ask got the link that had ended, and failed on it.
+#[test]
+fn a_link_its_host_let_go_of_is_dialled_anew_as_the_project_is_held_again() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
+    let (first, _) = host.link().expect("held");
+    the_host_lets_the_link_go(&window, &root);
+
+    let (again, _) = host.link().expect("held again on a link dialled anew");
+
+    assert_ne!(again.id, first.id);
+    assert!(!again.has_ended());
+}

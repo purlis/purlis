@@ -258,6 +258,17 @@ async fn a_bare_link_over_then<H: session::Host>(
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
+    a_bare_link_speaking(windows_end, hosts_end, hosting, closed, session::speaks()).await
+}
+
+/// [`a_bare_link_over_then`], the window speaking `speaks`: an older window's link.
+async fn a_bare_link_speaking<H: session::Host>(
+    windows_end: tokio::io::DuplexStream,
+    hosts_end: tokio::io::DuplexStream,
+    hosting: H,
+    closed: impl FnOnce() + Send + 'static,
+    speaks: purlis_session_protocol::version::Speaks,
+) -> Result<Link, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};
     use purlis_session_protocol::link;
 
@@ -265,12 +276,7 @@ async fn a_bare_link_over_then<H: session::Host>(
         std::sync::LazyLock::new(|| Credentials::mint().expect("credentials"));
 
     let (client, served) = tokio::join!(
-        link::connect(
-            windows_end,
-            session::speaks(),
-            Scope::LocalUi,
-            HELD.of(Scope::LocalUi)
-        ),
+        link::connect(windows_end, speaks, Scope::LocalUi, HELD.of(Scope::LocalUi)),
         link::serve_any(hosts_end, session::speaks(), &HELD)
     );
     let served = served.map_err(|why| why.to_string())?;
@@ -5226,46 +5232,104 @@ fn a_listed_browser(program: &str, exit: Option<Exit>) -> session::HeldProgram {
     }
 }
 
-/// **A program its host does not list is never told ended** (#8805): a host lists nothing to a
-/// link it does not know the window of, and no browser to an older window, so a browser it
-/// leaves out may still run. Only one it lists as ended is told so.
+/// **A program its host does not list is told ended only where the host lists all it holds**
+/// (#8805): a host closes, hibernates or forgets as it quits or starts again a program it no
+/// longer lists, but lists nothing to a link it does not know the window of and no browser to an
+/// older window, so there a browser it leaves out may still run. One listed is as it is listed.
 #[test]
-fn a_program_its_host_does_not_list_is_never_told_ended() {
+fn a_program_its_host_leaves_out_has_ended_only_where_it_lists_all_it_holds() {
+    use purlis_session_protocol::version::Version;
+    let older = Version {
+        major: 1,
+        minor: 38,
+    };
+    let now = session::KNOWS_BROWSERS_TAKEN_BACK;
+    assert!(lists_all_it_holds(now, false, false), "this machine's host");
+    assert!(
+        lists_all_it_holds(now, true, true),
+        "a runner the window named itself to"
+    );
+    assert!(
+        !lists_all_it_holds(now, true, false),
+        "a runner it is unnamed to"
+    );
+    assert!(!lists_all_it_holds(older, false, false), "an older host");
+
+    let listed = [
+        a_listed_browser("runs", None),
+        a_listed_browser("ended", Some(Exit::Code(0))),
+    ];
+    for lists_all in [true, false] {
+        assert!(!listed_as_ended(&listed, "runs", lists_all));
+        assert!(listed_as_ended(&listed, "ended", lists_all));
+    }
+    assert!(listed_as_ended(&listed, "left-out", true));
+    assert!(
+        !listed_as_ended(&listed, "left-out", false),
+        "unknown is never ended"
+    );
+}
+
+/// **A program a host that started again no longer lists is told ended** (#8805): it forgot
+/// every program as it quit, and tells no new link of their ends.
+#[test]
+fn a_program_a_host_that_started_again_lists_no_more_is_told_ended() {
     let runtime = a_runtime();
     let link = runtime
         .block_on(a_link_to(
             Lists {
                 inner: Hosting::running_with(ComposesNothing, StandIns::default()),
-                listed: vec![a_listed_browser("ended", Some(Exit::Code(0)))],
+                listed: Vec::new(),
             },
             || {},
         ))
         .expect("the window speaks to the host");
+    assert!(link.lists_all_it_holds);
     link.now_holds("project");
-    let told = |program: &str| {
-        let told = Arc::new(AtomicBool::new(false));
-        link.told_if_it_ended(
-            "project".to_owned(),
-            program.to_owned(),
-            Box::new({
-                let told = Arc::clone(&told);
-                move || told.store(true, Ordering::SeqCst)
-            }),
-        );
-        told
-    };
+    let told = Arc::new(AtomicBool::new(false));
 
-    let unlisted = told("unlisted");
-    let ended = told("ended");
-
-    // Asked in that order over one link: the second answer comes after the first.
-    until("the one listed as ended is told so", || {
-        ended.load(Ordering::SeqCst)
-    });
-    assert!(
-        !unlisted.load(Ordering::SeqCst),
-        "one the host does not list is not known to have ended"
+    link.told_if_it_ended(
+        "project".to_owned(),
+        "forgotten".to_owned(),
+        Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        }),
     );
+
+    until("the follower is told the browser ended", || {
+        told.load(Ordering::SeqCst)
+    });
+}
+
+/// **A link to a host older than 1.39 is no link its host lists every browser to** (#8805, #2025):
+/// a browser it leaves out is not told ended.
+#[test]
+fn a_link_to_an_older_host_lists_not_all_it_holds() {
+    let runtime = a_runtime();
+    let link = runtime
+        .block_on(async {
+            let older = purlis_session_protocol::version::Speaks::new([
+                purlis_session_protocol::version::Version {
+                    major: 1,
+                    minor: 38,
+                },
+            ]);
+            let (a, b) = tokio::io::duplex(1 << 20);
+            let client = a_bare_link_speaking(
+                a,
+                b,
+                Hosting::running_with(ComposesNothing, StandIns::default()),
+                || {},
+                older,
+            )
+            .await?;
+            HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+        })
+        .expect("the window speaks to the host");
+
+    assert_eq!(link.version().minor, 38);
+    assert!(!link.lists_all_it_holds);
 }
 
 /// **Past [`MOST_STARTS_KEPT`] only the oldest Start kept is let go of** (#8805), as past
