@@ -31,6 +31,8 @@ use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 pub mod changed;
 pub mod words;
 
+/// Text anyone could write, said as one plain line (D28.14): the one helper.
+pub use crate::finished::held::one_line;
 pub use words::words;
 pub use words::{
     NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, gb_said,

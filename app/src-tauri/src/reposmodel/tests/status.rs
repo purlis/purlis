@@ -102,14 +102,13 @@ impl Status for Spy {
         self.asks.watched()
     }
 
-    /// The app's mapping over Changes' reader, without the pools' and runners' branches, which
-    /// read this machine's store, which a test build may not (`repo_heads` reads them).
+    /// The app's own reader (`Asks` asks the same).
     fn heads(
         &self,
         plane: &std::path::Path,
         ws: &str,
     ) -> Option<BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
-        crate::panels::heads_of(plane, ws, crate::panels::states_of(plane, ws, None))
+        crate::panels::repo_heads(plane, ws)
     }
 }
 
@@ -654,5 +653,34 @@ fn the_repo_head_reads_as_changes_does() {
         heads(&run)
     );
     drop(run.app);
+    drop(project.dir);
+}
+
+/// **The repo head starts no forge refresh, and says its branch as one plain line** (M1, R-299,
+/// D28.14): the sweeper asks it every round the view is open, so it reads git and the CI cache
+/// and nothing more, where Changes' own listing may start a refresh; and a branch's name is
+/// text anyone could write, said without what draws as nothing or turns the text around.
+#[test]
+fn the_repo_head_starts_no_forge_refresh_and_says_its_branch_plainly() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let project = two_repos(1, 1);
+    let web = project.root.join("workspaces/alpha/web");
+    super::git(&web, &["checkout", "-q", "-b", "fix\u{202e}gnp.exe"]);
+    let refreshing = purlis_core::glrefresh::lock(&project.root);
+
+    let heads = crate::panels::repo_heads(&project.root, "alpha").expect("the clones are read");
+
+    assert_eq!(heads["web"].branch, "fixgnp.exe");
+    assert!(
+        !refreshing.exists(),
+        "no refresh started: {}",
+        refreshing.display()
+    );
+    // The control: Changes' own listing, with a refresher to start, starts one here.
+    let bin = project.dir.path().join("refresher");
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::panels::states_of(&project.root, "alpha", Some(&bin)).expect("Changes reads");
+    assert!(refreshing.exists(), "Changes' listing starts one");
     drop(project.dir);
 }

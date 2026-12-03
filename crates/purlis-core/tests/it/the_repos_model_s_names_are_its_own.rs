@@ -155,6 +155,7 @@ fn both_finisheds(source: &str) -> Vec<String> {
 /// core's: shown red by the planted imports below.
 #[test]
 fn no_file_imports_both_finisheds_under_one_name() {
+    purlis_core::unsteered!();
     // Planted: each binds one name to both.
     for (planted, name) in [
         (
@@ -315,6 +316,7 @@ fn defines(source: &str, name: &str, words: &[&str]) -> bool {
 /// window's Repos view files.
 #[test]
 fn every_model_type_is_defined_once() {
+    purlis_core::unsteered!();
     let rust = ["struct", "enum", "type"];
     let mut defined = Vec::new();
     for file in DEFINED_IN {

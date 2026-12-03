@@ -764,6 +764,8 @@ pub type Listed = Arc<dyn Fn(&str, &Listing) + Send + Sync>;
 /// **One project's sweeper**: its thread, stopped and joined when dropped.
 pub struct Sweeper {
     shared: Arc<Shared>,
+    /// The limits it was built with, which the Repos view's words state (R-003).
+    limits: Limits,
     time: Arc<dyn Time>,
     measure: Option<Arc<crate::measure::worker::Worker>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -792,6 +794,7 @@ impl Sweeper {
         });
         let time = Arc::clone(&built.time);
         let measure = built.measure.clone();
+        let limits = built.limits.clone();
         let thread = {
             let shared = Arc::clone(&shared);
             std::thread::Builder::new()
@@ -800,6 +803,7 @@ impl Sweeper {
         };
         Ok(Sweeper {
             shared,
+            limits,
             time,
             measure,
             thread: Some(thread),
@@ -833,6 +837,12 @@ impl Sweeper {
     }
 
     /// What it has seen so far.
+    /// The limits it was built with (R-003): every Repos view string that states one, states
+    /// these.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
     }

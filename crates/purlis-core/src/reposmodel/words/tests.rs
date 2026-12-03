@@ -841,3 +841,55 @@ fn a_long_titled_row_s_own_chat_is_not_said_to_work_in_it() {
     });
     assert_eq!(second_line(&row, &Limits::default(), &utc()), None);
 }
+
+#[test]
+fn an_unwired_row_says_the_copy_row_s_fixed_sentence() {
+    let row = a_row(
+        "fix-wired",
+        FolderState::NeedsYou(vec![FolderNeedsYou::Unwired {
+            layer: "skills\u{202e} and more".to_owned(),
+        }]),
+    );
+    assert_eq!(
+        words(&row, &Limits::default(), &utc()).second.as_deref(),
+        Some("This folder lacks the project's ask rules, so chats here run without them.")
+    );
+}
+
+#[test]
+fn a_branch_its_words_strip_to_nothing_is_named_as_it_is() {
+    let row = a_row("_", FolderState::Unfinished);
+    assert_eq!(words(&row, &Limits::default(), &utc()).name, "_");
+}
+
+#[test]
+fn text_anyone_could_write_loses_every_character_drawn_as_nothing() {
+    // Each is `worktree::name::unseen` (R2.1's D28.14 test): the bidi overrides and isolates,
+    // the zero-width ones, the byte-order mark, a tag, the grapheme joiner, a variation
+    // selector, a Hangul filler.
+    for hidden in [
+        '\u{202e}',
+        '\u{2066}',
+        '\u{200b}',
+        '\u{feff}',
+        '\u{e0041}',
+        '\u{034f}',
+        '\u{fe0f}',
+        '\u{3164}',
+        '\u{180e}',
+    ] {
+        assert!(
+            crate::worktree::name::unseen(hidden),
+            "{:04x}",
+            hidden as u32
+        );
+        let mut row = a_row("fix-plain", FolderState::Unfinished);
+        row.title = Some(format!("Fix{hidden}it"));
+        assert_eq!(
+            words(&row, &Limits::default(), &utc()).name,
+            "Fixit",
+            "{:04x}",
+            hidden as u32
+        );
+    }
+}

@@ -201,8 +201,11 @@ fn name_of(row: &FolderRow) -> String {
         .map(|title| without_trailing_ticket(&title))
         .filter(|title| !title.is_empty());
     titled.unwrap_or_else(|| {
-        let words = branch_words(row.branch.as_deref().or(row.piece.as_deref()).unwrap_or(""));
-        one_line(&words).unwrap_or(words)
+        // A branch whose words strip to nothing ("_") is named as it is.
+        let branch = row.branch.as_deref().or(row.piece.as_deref()).unwrap_or("");
+        one_line(&branch_words(branch))
+            .or_else(|| one_line(branch))
+            .unwrap_or_default()
     })
 }
 
@@ -290,9 +293,9 @@ fn needs_said(one: &FolderNeedsYou, now: Timestamp) -> String {
             "{}, {behind} behind main, and no chat in it to finish them.",
             counted(*changed, "uncommitted file", "uncommitted files")
         ),
-        FolderNeedsYou::Unwired { layer } => {
-            let layer = one_line(layer).unwrap_or_else(|| "layers".to_owned());
-            format!("This folder lacks the project's {layer}, so chats here run without them.")
+        // The copy row's fixed sentence (design UI.3): the layer is never said in it.
+        FolderNeedsYou::Unwired { .. } => {
+            "This folder lacks the project's ask rules, so chats here run without them.".to_owned()
         }
         FolderNeedsYou::MergeWaiting { request } => {
             format!("#{request} passed every check. Merging waits for you.")

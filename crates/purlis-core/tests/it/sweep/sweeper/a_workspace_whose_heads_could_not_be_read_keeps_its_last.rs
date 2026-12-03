@@ -25,6 +25,7 @@ fn a_head(ahead: u32) -> RepoHead {
 
 #[test]
 fn a_workspace_whose_heads_could_not_be_read_keeps_its_last() {
+    purlis_core::unsteered!();
     let api = |ahead| BTreeMap::from([("api".to_owned(), a_head(ahead))]);
     let before: Heads = BTreeMap::from([
         ("alpha".to_owned(), api(1)),

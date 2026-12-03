@@ -1490,9 +1490,9 @@ pub(crate) fn repo_states(root: &Path, workspace: &str) -> Result<RepoStates, St
 }
 
 /// **The repo heads of `workspace`, as Changes reads them** (M1, R-299; D15.1, C74): its clones
-/// through [`repo_states`], each as the Repos view's [`RepoHead`]. It runs git, so only the
-/// project's sweeper asks it, on its own thread and only while a window holds the Repos view
-/// open (M5's rule). A clone it could not read, or one on no branch, has no head; `None` where
+/// through [`clone_states`], each as the Repos view's [`RepoHead`]: git and the CI cache, never
+/// a forge refresh nor the pools' and runners' reads. It runs git, so only the project's sweeper
+/// asks it, on its own thread and only while a window holds the Repos view open (M5's rule). A clone it could not read, or one on no branch, has no head; `None` where
 /// the workspace's clones could not be listed at all.
 ///
 /// [`RepoHead`]: purlis_core::reposmodel::RepoHead
@@ -1500,7 +1500,7 @@ pub(crate) fn repo_heads(
     root: &Path,
     workspace: &str,
 ) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
-    heads_of(root, workspace, repo_states(root, workspace))
+    heads_of(root, workspace, clone_states(root, workspace))
 }
 
 /// [`repo_heads`] from `states`, as read.
@@ -1530,7 +1530,8 @@ pub(crate) fn heads_of(
                 .and_then(|clone| purlis_core::reposave::default_branch(root, &state.name, &clone))
                 .is_none_or(|default| default == branch);
             let head = RepoHead {
-                branch,
+                // Git's text, which anyone could have written: one plain line (D28.14).
+                branch: purlis_core::reposmodel::one_line(&branch)?,
                 on_default,
                 ahead: state.ahead,
                 behind: state.behind,
@@ -1594,6 +1595,18 @@ pub(crate) fn states_of(
     workspace: &str,
     binary: Option<&Path>,
 ) -> Result<RepoStates, String> {
+    // Read FIRST, then decide whether to refresh: this listing draws what the cache holds now,
+    // and the refresh is for the next one. Python's render path does the two in this order for
+    // the same reason (`glstate.read_for`, then `glstate.maybe_spawn`).
+    let states = clone_states(root, workspace)?;
+    refresh_if_it_is_due(root, workspace, binary);
+    Ok(states)
+}
+
+/// **Each clone's git state and its branch's CI cell, and nothing more** (M1, R-299): what
+/// [`states_of`] reads, without the forge refresh a person's look may start. The Repos view's
+/// repo heads read it on every round the view is open, so it never starts one.
+pub(crate) fn clone_states(root: &Path, workspace: &str) -> Result<RepoStates, String> {
     let found = repos::clones(root, workspace).map_err(|why| why.to_string())?;
     // Read once for the whole listing, so every row ages against the same instant and a
     // refusal is reported once rather than on every row.
@@ -1601,10 +1614,6 @@ pub(crate) fn states_of(
         Ok(cache) => (Some(cache), None),
         Err(why) => (None, Some(why.to_string())),
     };
-    // Read FIRST, then decide whether to refresh: this listing draws what the cache holds now,
-    // and the refresh is for the next one. Python's render path does the two in this order for
-    // the same reason (`glstate.read_for`, then `glstate.maybe_spawn`).
-    refresh_if_it_is_due(root, workspace, binary);
     Ok(RepoStates {
         workspace: workspace.to_string(),
         repos: found

@@ -65,6 +65,7 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
         sizes: held.measure_sizes(),
         mid_turn: held.mid_turn_folders(),
         disks: held.measure_disks(),
+        limits: held.sweeper_limits().unwrap_or_default(),
         now: held.app_clock().and_then(|time| {
             i64::try_from(time.wall())
                 .ok()
@@ -86,6 +87,8 @@ pub(crate) struct Measured {
     /// The time on the app's clock, which the rows' words are said at; with none, or one it
     /// cannot say, the time the sweeper last heard a listing at, never the real clock (R-606).
     pub(crate) now: Option<jiff::Timestamp>,
+    /// The limits the project's sweeper was built with, which the rows' words state (R-003).
+    pub(crate) limits: Limits,
 }
 
 /// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of
@@ -120,7 +123,7 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
             .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
         let say = Saying {
             now: Now::here(at),
-            limits: Limits::default(),
+            limits: measured.limits.clone(),
         };
         seen.workspaces
             .iter()
