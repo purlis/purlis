@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796289863159,
+  "lastUpdate": 1796293035636,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67200,6 +67200,48 @@ window.BENCHMARK_DATA = {
             "value": 101.69491500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.026, 101.228, 101.695, 102.083, 102.289 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e45d7285e99fda6598487ad2eca888be540fffaf",
+          "message": "CI: the app's e2e-feature tests get sixty minutes, not forty-five (#8786)\n\nThe job builds the app twice before a test runs and runs the whole suite in\none part, and on main it now takes 32 to 43 minutes. A five-minute stall in\nthe fetch (job 144068643261) and a slow runner (job 144071203763) cut it at\nits limit near the end of the suite. No test hung: the browser take-over\ntest passed in 65 s in both, as it has taken about 60 s on main since at\nleast 2026-11-30, and nextest's ci profile ends any test at five minutes.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XE3K53RCBFHKW3WG97JFY0\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T09:34:34Z",
+          "tree_id": "ee7761aced67f6be6743322918cf73a991442175",
+          "url": "https://github.com/purlis/purlis/commit/e45d7285e99fda6598487ad2eca888be540fffaf"
+        },
+        "date": 1796293025003,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.72079,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.700, 0.709, 0.721, 0.729, 0.735 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.33165,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.196, 16.276, 16.332, 16.729, 16.831 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.154833,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.212, 101.353, 102.155, 102.366, 102.491 ms"
           }
         ]
       }
