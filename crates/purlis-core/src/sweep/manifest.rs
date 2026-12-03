@@ -121,6 +121,28 @@ pub fn again(folder: &Path, record: &Path, m0: &Manifest) -> io::Result<Manifest
     take(folder, record, m0.outputs.clone(), m0.depth)
 }
 
+/// **The checkout alone walked again**, against the tree manifest `kept` (step 8's lines, as
+/// `<mark>.manifest` keeps them): its build outputs read back from its `out` lines, each counted
+/// again only while it is one now, as [`again`] counts them, and no folder more than `depth`
+/// below the root. The `tree` digest of what is there: what the deleter compares an entry with,
+/// once step 12 has cleared git's record (A3b.2, A4.1).
+pub fn tree_again(folder: &Path, kept: &[u8], depth: usize) -> io::Result<String> {
+    let mut outputs: Vec<String> = Vec::new();
+    for line in kept.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+        let read: serde_json::Value = serde_json::from_slice(line)
+            .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+        if read.get("out").is_some()
+            && let Some(path) = read.get("p").and_then(serde_json::Value::as_str)
+            && crate::piececmd::regenerated(folder, &format!("{path}/"))
+        {
+            outputs.push(path.to_owned());
+        }
+    }
+    let mut tree = Walk::new(&outputs, &[], depth);
+    tree.root(folder)?;
+    Ok(digest(&tree.lines))
+}
+
 /// `sha256:<hex>` of `bytes`.
 pub fn digest(bytes: &[u8]) -> String {
     use sha2::Digest as _;

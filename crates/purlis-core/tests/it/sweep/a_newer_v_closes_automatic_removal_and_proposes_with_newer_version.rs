@@ -69,6 +69,10 @@ impl Records for Stores {
         Ok(())
     }
 
+    fn kept_manifest(&self, _: &Mark, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::Error::other("no manifest is kept here"))
+    }
+
     fn keep_manifest(&self, _: &Mark, _: &[u8]) -> std::io::Result<()> {
         Ok(())
     }
