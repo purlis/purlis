@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796261771536,
+  "lastUpdate": 1796263419266,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66738,6 +66738,48 @@ window.BENCHMARK_DATA = {
             "value": 101.263449,
             "unit": "ms",
             "extra": "median of 5 runs: 100.112, 101.108, 101.263, 102.142, 102.297 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5d5709316b840deb26a71427f4681d4ed967da82",
+          "message": "The guards refuse a line whose defaults they cannot read, and see a read behind a word cut at a substitution (#7752, #7849) (#8739)\n\n* The guards read a parameter expansion's default as bash expands it (#7752, #7849)\n\nA file the default, assignment or alternate word of a ${…} names is opened as far as the leak guard is concerned, in every spelling the line can give it: cat ${x:-.charter}/vaults/f.json reads the vault while its text names none. A word that holds a default and has too many spellings to read is refused as too big to check; one with no default is read as written, as before.\n\nThe lexer reads a ${…} across lines, as bash, dash and zsh do, so a # line in it no longer hides a quote, and with it the commands after it, from every guard. The newline makes the line read the old way too, so a ${ a heredoc body leaves open still hides nothing after its delimiter.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SEYF41XA9M0A3S9Z0TZ8ZZ\nPurlis-Persona: steward\n\n* The guards read every form of a ${…}, its source and its default (#8598 round 2, #7752, #7849)\n\nA ${…} that holds a substitution and spans lines is no longer read line by line where a\ncomment would hide what the shell runs: the call is refused as unreadable. The leak guard\nreads a path's expansions from its source (a quoted brace is no brace), reads array,\nreplacement and substring forms, refuses zsh's forms, reads $name, $@ and $(…) as empty,\nand spells the cd and env -C directory too. Every arm and the merge hold also read the line\nwith each default taken, so a program, verb or flag a default writes is seen.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TWSDW9WS05GK683XSHC27Z\nPurlis-Persona: steward\n\n* A word the lexer cuts at a substitution is read whole, and a case subject keeps its default (#8598 round 2)\n\nThe leak guard reads a ${…} that holds a substitution as the whole shell word it begins\n(paramword::word_end), so ${x:-.charter$(true)}/vaults/f.json is one path, and a ${\nwith no } after it is a bad substitution read as written, as before (no recorded row\nmoves). The line with each default taken leaves a case's subject as written, so\ncase ${1:-a b} in … is no unreadable header.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TWSDW9WS05GK683XSHC27Z\nPurlis-Persona: steward\n\n* A line the defaults-taken rewrite cannot read is refused, and paths are read in linear time (#8657 round 3)\n\nFIX A: with_defaults_taken returns LineUnread where it cannot find a\n${…} or $(…)'s end for certain; the gate refuses with a sentence of its\nown and the merge hold holds the line on its own. FIX F: the leak guard\nindexes word sources once per line, caches spellings and spells cd moves\nlazily. FIX B-E: only a real case header keeps its subject's default,\nalternates are taken on a line of their own, a ' in a double-quoted\n${…} is a character, and cd/pushd/env -C directories, function bodies\nand part-word operands are read from their quotes.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VB5CG1HDG1CS8ZMZ5MB2PK\nPurlis-Persona: steward\n\n* A word cut at a substitution in front of the program places no program (#8693 round 4)\n\nThe lexer cuts env -C .charter$(true), --chdir=…$(true) and\nx=$(case …) at the $, and the substitution's words follow in the\nsegment, so the leak guard named true as the program and never saw the\ncat. Where an assignment or a wrapper's value ends at such a cut, every\nword after it is now read as a file the command may open, from the\ndirectory -C names. A backtick-only line's words are read from their\nsources, and a path opened through zsh's $name:h modifier is refused\nas unreadable. Generated corpus rows 1112, 1550 and 2216 move lr from\nnull to the read refusal: each is a line no shell runs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VZRCN0WK1384NXGBK0XJSA\nPurlis-Persona: steward\n\n* An ordinary default's row quotes its split word; the split hold is #8686's (#8720 round 2)\n\nAfter main brought in merge guard round 4 (#8686), the row\nVERSION=${VERSION:-$(git describe --tags)} ... make VERSION=$VERSION was held.\nThe default reader plays no part: the same line with no ${...} is held too,\nbecause #8686's floor holds an unquoted word split from a value the line sets\nfrom a substitution, for any program that may run its words (make may).\n\nThe row now quotes the word, as the ordinary use does, and keeps the default\nitself in the line. A new test pins the unquoted form as held with and\nwithout its default, so the hold is seen to be #8686's.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WK4DBA01FBNFJ93VXB78KX\nPurlis-Persona: steward\n\n* The split-hold test opens unsteered (#8720 round 2)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WK4DBA01FBNFJ93VXB78KX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T01:18:56Z",
+          "tree_id": "41c1533fcaba449ecac292dd9183670492d6f95b",
+          "url": "https://github.com/purlis/purlis/commit/5d5709316b840deb26a71427f4681d4ed967da82"
+        },
+        "date": 1796263409108,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.580436,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.574, 0.579, 0.580, 0.588, 0.589 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.299309,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.269, 16.290, 16.299, 16.391, 16.427 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1010975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.773, 101.395, 102.101, 102.634, 102.783 ms"
           }
         ]
       }
