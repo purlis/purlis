@@ -842,6 +842,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "bounds how long a chat or a window can hold a door's thread before its head (#8734)",
     ),
     (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "ACCEPT_AGAIN_AFTER",
+        Internal,
+        "purlis's own pacing of a door whose accept failed, so it does not spin (#8734)",
+    ),
+    (
         "crates/session-protocol/src/forge.rs",
         "FORGE",
         Internal,
