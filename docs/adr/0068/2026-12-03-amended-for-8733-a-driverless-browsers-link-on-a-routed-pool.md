@@ -26,8 +26,8 @@ link no held host holds unfollowed, and so left one case open: a pool a workspac
 
 3. **Following a program's end holds and dials nothing** (#8733). A host asked to follow a
    program's end (`SessionHost::when_a_program_ends`) uses the link open for the project now, and
-   never holds the project or dials the runner again. The routing may ask this of a host it has
-   already let go of, and holding that host again would make a link to a runner the routing
-   meant to leave. Where no link is open, the link the program ran over has ended, and under
-   D-8680-1 a link's end counts as the end of the program on it, so the follower is told at once.
-   *D-8733-3, decided in implementation.*
+   never holds the project or dials the runner again. Holding the project again would make a link
+   to a runner the routing meant to leave. Where no link is open, nothing is followed and the
+   follower is never told: a link down for a moment is not the program's end, and counting it as
+   one would let a link go while a browser still runs over it. That link is held until the window
+   quits, as before #8680. *D-8733-3, decided in implementation.*

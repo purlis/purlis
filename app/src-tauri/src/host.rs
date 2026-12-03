@@ -1128,8 +1128,8 @@ pub trait SessionHost: Send + Sync {
     }
 
     /// **`tell` is told once program `program`, run over this host's link, ends** (#8680), or
-    /// the link ends with its host, at once where none is open now (#8733): the link is never held
-    /// or dialled again for it. Never, where the host has no link.
+    /// the link ends with its host. Never, where the host has no link open now: the link is never
+    /// held or dialled again for it (#8733).
     fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
         let _ = (program, tell);
     }

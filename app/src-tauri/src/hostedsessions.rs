@@ -7110,12 +7110,15 @@ impl SessionHost for HostedSessions {
     }
 
     /// On the project's own link open now, which the host tells a program's end over (#8680),
-    /// never held or dialled again for it (#8733): the routing asks this of a host it may have let
-    /// go of. With none open, the link the program ran over has ended, which counts as its end.
+    /// never held or dialled again for it (#8733): a hold may reach a runner the routing meant to
+    /// leave. With none open, nothing is followed, since a link down for a moment is no end.
     fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
         match self.link_open_now() {
             Some(link) => link.when_it_ends(program, Box::new(move |_| tell())),
-            None => tell(),
+            None => tracing::warn!(
+                "purlis: the end of program {program} will not be followed, since no link of the \
+                 project is open, so the link it runs over is held until the window quits"
+            ),
         }
     }
 

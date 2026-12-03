@@ -981,6 +981,17 @@ fn moved_off_routing(
     root: &Path,
     runs_on: crate::routedsessions::RunsOn,
 ) -> crate::routedsessions::RoutedSessions {
+    moved_off_routing_on(pool, window, root, runs_on, Arc::new(Default::default))
+}
+
+/// [`moved_off_routing`], the pools workspaces run on as `on_pools` says.
+fn moved_off_routing_on(
+    pool: &Pool,
+    window: &Arc<Connection>,
+    root: &Path,
+    runs_on: crate::routedsessions::RunsOn,
+    on_pools: crate::routedsessions::OnPools,
+) -> crate::routedsessions::RoutedSessions {
     let connection = Arc::clone(window);
     let place = root.to_path_buf();
     let config = pool.config.path().to_path_buf();
@@ -988,7 +999,7 @@ fn moved_off_routing(
         root,
         Box::new(HostedSessions::new(Arc::clone(window), root)),
         runs_on,
-        Arc::new(Default::default),
+        on_pools,
         Arc::new(move |name| {
             Ok(Box::new(HostedSessions::on_a_pools_runner(
                 connection.to_a_pool(name),
@@ -2083,12 +2094,10 @@ fn routed_until_moved_off(
     root: &Path,
     moved: Arc<AtomicBool>,
 ) -> crate::routedsessions::RoutedSessions {
-    let connection = Arc::clone(window);
-    let place = root.to_path_buf();
-    let config = pool.config.path().to_path_buf();
-    crate::routedsessions::RoutedSessions::new(
+    moved_off_routing_on(
+        pool,
+        window,
         root,
-        Box::new(HostedSessions::new(Arc::clone(window), root)),
         Arc::new(|_, _| Ok(None)),
         Arc::new(move || {
             if moved.load(Ordering::SeqCst) {
@@ -2097,27 +2106,7 @@ fn routed_until_moved_off(
                 BTreeMap::from([("builds".to_owned(), vec!["w".to_owned()])])
             }
         }),
-        Arc::new(move |name| {
-            Ok(Box::new(HostedSessions::on_a_pools_runner(
-                connection.to_a_pool(name),
-                &place,
-            )) as Box<dyn SessionHost>)
-        }),
     )
-    .taking_back_from(Arc::new({
-        let config = config.clone();
-        move |of| {
-            purlis_core::runners::draining(&config)
-                .unwrap()
-                .into_iter()
-                .filter(|kept| kept.pool() == of)
-                .map(|kept| Ok::<_, String>(format!("{of}/{}", kept.name())))
-                .collect()
-        }
-    }))
-    .asking_each_pool_linked_to(crate::routedsessions::pools_linked_to(
-        window, &config, root,
-    ))
 }
 
 /// **A host a fetch made after the put back, over a link a browser was taken back over, is let go
@@ -3929,12 +3918,11 @@ fn a_retry_after_the_pool_moved_on_runs_on_its_new_runner() {
     assert!(pool.old.ran().is_empty(), "the old runner never ran it");
 }
 
-/// **Following a program's end over a host whose link is let go of dials and holds nothing**
-/// (#8733): the routing may ask it of a host it let go of, and holding the project again would
-/// open a link to a runner it meant to leave. With no link open, the link the program ran over
-/// has ended, so its follower is told at once.
+/// **Following a program's end over a host with no link open dials and holds nothing** (#8733):
+/// holding the project again would open a link to a runner the routing meant to leave. Nothing is
+/// followed, and the follower is not told, since a link down for a moment is no end.
 #[test]
-fn following_a_programs_end_over_a_host_with_no_link_open_dials_nothing_and_tells_at_once() {
+fn following_a_programs_end_over_a_host_with_no_link_open_dials_nothing() {
     let runtime = a_runtime();
     let pool = Pool::on(&runtime);
     let (_dir, root) = a_project();
@@ -3955,5 +3943,8 @@ fn following_a_programs_end_over_a_host_with_no_link_open_dials_nothing_and_tell
         [] as [u64; 0],
         "no link to the pool's runner is opened"
     );
-    assert!(told.load(Ordering::SeqCst), "the follower is told at once");
+    assert!(
+        !told.load(Ordering::SeqCst),
+        "the follower is not told of an end nobody heard"
+    );
 }
