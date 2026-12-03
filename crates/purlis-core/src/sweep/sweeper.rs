@@ -836,13 +836,13 @@ impl Sweeper {
         }
     }
 
-    /// What it has seen so far.
     /// The limits it was built with (R-003): every Repos view string that states one, states
     /// these.
     pub fn limits(&self) -> &Limits {
         &self.limits
     }
 
+    /// What it has seen so far.
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
     }

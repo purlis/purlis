@@ -668,9 +668,14 @@ fn the_repo_head_starts_no_forge_refresh_and_says_its_branch_plainly() {
     super::git(&web, &["checkout", "-q", "-b", "fix\u{202e}gnp.exe"]);
     let refreshing = purlis_core::glrefresh::lock(&project.root);
 
+    // A branch named only with what draws as nothing keeps its head, said as unnamed.
+    let api = project.root.join("workspaces/alpha/api");
+    super::git(&api, &["checkout", "-q", "-b", "\u{202e}\u{2066}"]);
+
     let heads = crate::panels::repo_heads(&project.root, "alpha").expect("the clones are read");
 
     assert_eq!(heads["web"].branch, "fixgnp.exe");
+    assert_eq!(heads["api"].branch, "(unnamed branch)");
     assert!(
         !refreshing.exists(),
         "no refresh started: {}",
@@ -683,4 +688,83 @@ fn the_repo_head_starts_no_forge_refresh_and_says_its_branch_plainly() {
     crate::panels::states_of(&project.root, "alpha", Some(&bin)).expect("Changes reads");
     assert!(refreshing.exists(), "Changes' listing starts one");
     drop(project.dir);
+}
+
+/// What a repo head's readers may never call (M1, R-299): Changes' listing and its forge
+/// refresh, a `gl-refresh` spawn, or the pools' and runners' reads, which read the machine's
+/// store. The sweeper asks the heads every round the view is open, and a test build has no
+/// refresher to start, so only the source can show none is reached.
+const NOT_FROM_A_HEAD: [&str; 11] = [
+    "refresh_if_it_is_due",
+    "states_of",
+    "repo_states",
+    "maybe_spawn",
+    "maybe_refresh_here",
+    "gl-refresh",
+    "glrefresh",
+    "pools::",
+    "runners::",
+    "on_its_runner",
+    "on_the_pools_it_left",
+];
+
+/// The body of `fn name` in `source`, without its comments: from its first `{` to the `}` that
+/// closes it.
+fn body_of(source: &str, name: &str) -> Option<String> {
+    let at = source.find(&format!("fn {name}("))?;
+    let open = at + source[at..].find('{')?;
+    let mut depth = 0usize;
+    for (i, c) in source[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let body = &source[open..=open + i];
+                    return Some(
+                        body.lines()
+                            .map(|line| line.split("//").next().unwrap_or(""))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Each of the head's readers, by name, with what it calls of [`NOT_FROM_A_HEAD`].
+fn reached_from_a_head(source: &str) -> Vec<(String, &'static str)> {
+    ["repo_heads", "heads_of", "clone_states"]
+        .iter()
+        .flat_map(|name| {
+            let body = body_of(source, name).unwrap_or_else(|| panic!("panels.rs has fn {name}"));
+            NOT_FROM_A_HEAD
+                .iter()
+                .filter(move |call| body.contains(**call))
+                .map(move |call| ((*name).to_owned(), *call))
+        })
+        .collect()
+}
+
+/// **A repo head's readers call no forge refresh and read no pool or runner** (M1, R-299): the
+/// bodies of `repo_heads`, `heads_of` and `clone_states` name none of [`NOT_FROM_A_HEAD`].
+#[test]
+fn a_repo_head_s_readers_call_no_refresh_and_no_pool_or_runner_read() {
+    // The check itself: a planted call is seen, in each reader and through a comment's end.
+    let planted = "fn repo_heads(root: &Path) -> X {\n    states_of(root, \"a\", None); // fine\n}\n\
+                   fn heads_of() { purlis_core::pools::runs_on(); }\n\
+                   fn clone_states() { let a = 1; // refresh_if_it_is_due\n }";
+    assert_eq!(
+        reached_from_a_head(planted),
+        [
+            ("repo_heads".to_owned(), "states_of"),
+            ("heads_of".to_owned(), "pools::"),
+        ]
+    );
+
+    let panels = include_str!("../../panels.rs");
+    assert_eq!(reached_from_a_head(panels), []);
 }

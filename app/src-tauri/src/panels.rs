@@ -1490,10 +1490,11 @@ pub(crate) fn repo_states(root: &Path, workspace: &str) -> Result<RepoStates, St
 }
 
 /// **The repo heads of `workspace`, as Changes reads them** (M1, R-299; D15.1, C74): its clones
-/// through [`clone_states`], each as the Repos view's [`RepoHead`]: git and the CI cache, never
-/// a forge refresh nor the pools' and runners' reads. It runs git, so only the project's sweeper
-/// asks it, on its own thread and only while a window holds the Repos view open (M5's rule). A clone it could not read, or one on no branch, has no head; `None` where
-/// the workspace's clones could not be listed at all.
+/// through [`clone_states`], each as the Repos view's [`RepoHead`]: git and the CI cache, never a
+/// forge refresh nor the pools' and runners' reads. It runs git, so only the project's sweeper asks
+/// it, on its own thread and only while a window holds the Repos view open (M5's rule). A clone it
+/// could not read, or one on no branch, has no head; `None` where the workspace's clones could not
+/// be listed at all.
 ///
 /// [`RepoHead`]: purlis_core::reposmodel::RepoHead
 pub(crate) fn repo_heads(
@@ -1502,6 +1503,9 @@ pub(crate) fn repo_heads(
 ) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
     heads_of(root, workspace, clone_states(root, workspace))
 }
+
+/// What a repo head says of a branch whose name, made one plain line, is nothing (D28.14).
+pub(crate) const UNNAMED_BRANCH: &str = "(unnamed branch)";
 
 /// [`repo_heads`] from `states`, as read.
 pub(crate) fn heads_of(
@@ -1531,7 +1535,9 @@ pub(crate) fn heads_of(
                 .is_none_or(|default| default == branch);
             let head = RepoHead {
                 // Git's text, which anyone could have written: one plain line (D28.14).
-                branch: purlis_core::reposmodel::one_line(&branch)?,
+                // Never dropped: a name only of what draws as nothing is said as unnamed.
+                branch: purlis_core::reposmodel::one_line(&branch)
+                    .unwrap_or_else(|| UNNAMED_BRANCH.to_owned()),
                 on_default,
                 ahead: state.ahead,
                 behind: state.behind,
