@@ -699,11 +699,14 @@ mod cases {
         );
         // How it merges, from what the same answer carries (M2, R-287, D28.32): GitLab's list
         // says it; GitHub's does not, so it is not known, and no further request asks.
+        // A live merge request's status is the forge's of the day, so only the recordings pin it.
         let said = match kind {
             "gitlab" => purlis_core::forge::pr::Mergeable::Clean,
             _ => purlis_core::forge::pr::Mergeable::Unknown,
         };
-        assert_eq!(found.mergeable, said);
+        if !matches!(how, How::Live) || kind != "gitlab" {
+            assert_eq!(found.mergeable, said);
+        }
         let _: Request = found;
         spent(&over);
     }

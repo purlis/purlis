@@ -369,7 +369,7 @@ fn read(
             },
             State::Open => Request::Open {
                 number: request.number,
-                mergeable: crate::forge::pr::Mergeable::Unknown,
+                mergeable: request.mergeable,
                 checks: crate::reposmodel::Checks::None,
             },
         },
