@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796260191750,
+  "lastUpdate": 1796261853361,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6668,6 +6668,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 42, 36, 43, 42, 43, 42, 41, 44, 39, 44 ms; worst 44 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1ee749b3b2418ace3d76f6a13a4113049c65daa9",
+          "message": "A pinned merge follows guards.merge by REST and GraphQL alike (#8730)\n\n* A pinned merge follows guards.merge by REST and GraphQL alike (#8712)\n\nThe merge method's enum value (merge_method=merge, mergeMethod: MERGE) was\nscanned as text and read as the merge label 'merge', so the merge routes that\nguards.merge = log opens refused it as a merge command: the REST merge fell back\nto the hold and raised an Ask, and the GraphQL mergePullRequest was refused with\nnobody asked, under every mode. The stance read log correctly (an enqueue, which\nhas no merge method, went through).\n\nOne copy of the method's exact enum value is now set aside on a merge route, and\na carried merge must pin its head (sha / expectedHeadOid, a commit id); an\nunpinned one is held in every mode.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8W6VDMEQH1K571PTPKQ093E\nPurlis-Persona: steward\n\n* The app's node-id merge test pins its head, and an unpinned one is never forwarded (#8712)\n\nThe forge-route test sent mergePullRequest with no expectedHeadOid and expected it\nforwarded under log and off. #8712 carries a merge only pinned to its head, so that\nmerge is Refused(Merge) by design. The test now pins it as gh pr merge does, and a\nnew test holds that the unpinned one is forwarded in no mode.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WBWQ9BG4ZTFE08QAHT6GW4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:53:54Z",
+          "tree_id": "591c017ad3282f3a231b9195beba4cb97652dc53",
+          "url": "https://github.com/purlis/purlis/commit/1ee749b3b2418ace3d76f6a13a4113049c65daa9"
+        },
+        "date": 1796261840367,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 44, 41, 41, 42, 41, 44, 41, 36, 45 ms; worst 47 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 45, 41, 42, 44, 42, 44, 43, 41, 45 ms; worst 57 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 54, 48, 50, 50, 52, 51, 50, 51, 56 ms; worst 56 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 47, 51, 45, 51, 47, 48, 44, 52, 70 ms; worst 70 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 37, 38, 37, 42, 41, 39, 43, 39 ms; worst 46 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 40, 41, 37, 39, 40, 39, 39, 38, 39 ms; worst 41 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 42, 42, 41, 44, 40, 43, 42, 50 ms; worst 50 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 37, 41, 42, 39, 42, 40, 42, 39, 43 ms; worst 57 ms; commit 1ee749b3b2418ace3d76f6a13a4113049c65daa9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
