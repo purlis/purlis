@@ -345,6 +345,10 @@ impl Records for StateRecords {
     fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
         Ok(())
     }
+
+    fn kept_manifest(&self, _: &Mark, _: &str) -> io::Result<Vec<u8>> {
+        Err(Self::not_yet())
+    }
 }
 
 #[cfg(not(unix))]
@@ -394,6 +398,21 @@ pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
 /// **[`run_once`], telling what it hears as it goes** ([`super::run_heard`]): what the
 /// sweeper's thread keeps for `repos_model` (V2.4).
 pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) + Sync)) -> Swept {
+    run_once_through(pending, with, heard, None)
+}
+
+/// **[`run_once_heard`], rolling forward through `trash`** (A3b.2, R-119): where a trash path
+/// is given, each mark of the run's workspaces that went through the trash is rolled forward
+/// first, once this run, its failures counted ([`super::failures`]); and the run's time is
+/// `trash`'s clock. Until B5 no timer run starts (D24.1, D25.2), so this is once per run of any
+/// trigger. No production caller gives a trash path until A4.2's switch: the sweeper calls
+/// [`run_once_heard`], which gives none.
+pub fn run_once_through(
+    pending: &Pending,
+    with: &Run<'_>,
+    heard: &(dyn Fn(Heard) + Sync),
+    trash: Option<&super::TrashPath<'_>>,
+) -> Swept {
     let who = Who::here(None, None, None);
     let open = || {
         if (with.stopped)() {
@@ -425,14 +444,26 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
         trigger: pending.trigger,
         sizes: None,
         mounts: None,
+        trash,
     };
-    super::run_heard(
-        with.plane,
-        &asked,
-        jiff::Timestamp::UNIX_EPOCH,
-        &mut |_| {},
-        &mut |one| heard(one),
-    )
+    let now = trash
+        .and_then(|trash| {
+            jiff::Timestamp::from_millisecond(i64::try_from(trash.time().wall()).ok()?).ok()
+        })
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    if asked.trash.is_some() {
+        for ws in asked.scope.workspaces() {
+            super::removing::settle_owned(
+                with.plane,
+                ws,
+                &asked,
+                now,
+                &|| Box::new(crate::worktree::standing::patiently()),
+                &mut |_| {},
+            );
+        }
+    }
+    super::run_heard(with.plane, &asked, now, &mut |_| {}, &mut |one| heard(one))
 }
 
 /// **The one limiter** of the sweeper's thread (R-072): at most [`Limits::readers`] folders read

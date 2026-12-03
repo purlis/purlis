@@ -180,6 +180,8 @@ pub struct StateRecords {
     state: PathBuf,
     /// The project's own state folder, which a [`PlaceRoot::Project`] place is relative to.
     project: Option<PathBuf>,
+    /// The project's root, which a [`PlaceRoot::Plane`] place is relative to.
+    plane: Option<PathBuf>,
     volume: Arc<dyn Volume>,
     reserve: u64,
 }
@@ -205,6 +207,7 @@ impl StateRecords {
         Self {
             state: state.to_path_buf(),
             project: None,
+            plane: None,
             volume,
             reserve,
         }
@@ -214,6 +217,13 @@ impl StateRecords {
     /// entry's [`PlaceRoot::Project`] place is read against.
     pub fn with_project(mut self, project: &Path) -> Self {
         self.project = Some(project.to_path_buf());
+        self
+    }
+
+    /// The same records, with the project's root `plane`, which an entry set aside where it
+    /// stands ([`PlaceRoot::Plane`], A3b.2) is read against.
+    pub fn with_plane(mut self, plane: &Path) -> Self {
+        self.plane = Some(plane.to_path_buf());
         self
     }
 
@@ -461,6 +471,7 @@ impl StateRecords {
         let root = match place.at {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),
+            PlaceRoot::Plane => self.plane.as_deref(),
         };
         match root {
             Some(root) => root.join(&place.path),
@@ -473,6 +484,7 @@ impl StateRecords {
         let root = match place.at {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),
+            PlaceRoot::Plane => self.plane.as_deref(),
         };
         let Some(root) = root else {
             return false;
@@ -837,6 +849,10 @@ impl Records for StateRecords {
 
     fn forget_manifest(&self, mark: &Mark) -> io::Result<()> {
         super::trash::forget_manifest(&self.state, mark.id)
+    }
+
+    fn kept_manifest(&self, mark: &Mark, tree: &str) -> io::Result<Vec<u8>> {
+        super::trash::kept_manifest(&self.state, mark.id, tree)
     }
 }
 
