@@ -309,6 +309,18 @@ fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
         }
 }
 
+/// **Whether a merge asks the forge to merge later** (#8766): `merge_when_pipeline_succeeds` or
+/// `auto_merge` set in its query, a form's fields or its JSON at any depth, as the hold reads it
+/// ([`crate::heldact::asks_to_merge_later`]). Every pair is read, so a repeated key is read whole.
+fn merges_later(target: &Target, body: Option<&Body>) -> bool {
+    let mut pairs = target.query.clone();
+    let json = body.map_or(serde_json::Value::Null, |b| {
+        pairs.extend(b.form.iter().cloned());
+        b.json.clone().unwrap_or(serde_json::Value::Null)
+    });
+    crate::heldact::asks_to_merge_later(&json, &pairs)
+}
+
 /// **Whether a merge's body names the head it merges**: one `sha`, a whole commit id in hex
 /// (#8712). The forge merges only while the head is that commit, so what is merged is what was
 /// pinned.
@@ -885,7 +897,8 @@ fn body_values(body: &Body, key: &str) -> Vec<String> {
 /// that exact key** and nothing else, on a merge request's merge (`PUT …/merge_requests/<iid>/merge`):
 /// the form `glab` and the API's own docs send it in, which `guards.merge` = `log` or `off` takes
 /// as the body's field. A repeated flag or a key in another case is a query a forge may read
-/// differently from the proxy, so it stays refused.
+/// differently from the proxy, so it stays refused. Set to `true`, it asks to merge later, which
+/// the merge routes never carry ([`merges_later`]).
 fn is_the_merge_flag(kind: Kind, method: &str, rel: &[String], target: &Target) -> bool {
     kind == Kind::GitLab
         && method == "PUT"
@@ -1341,6 +1354,11 @@ pub(crate) fn decide(
     // A merge the merge routes carry names the head it merges (#8712): one without it would merge
     // whatever the head is when the forge reads it. It falls back to the hold.
     if merging && merges_now(kind, method, rel) && !pins_its_head(kind, body) {
+        return Err(Refusal::Merge);
+    }
+    // Nor does it ask the forge to merge later (#8766): GitLab's merge when the pipeline succeeds
+    // merges whatever the head is then, so it falls back to the hold, which refuses it.
+    if merging && merges_now(kind, method, rel) && merges_later(target, body) {
         return Err(Refusal::Merge);
     }
     if let Some(row) = relation_write(kind, method, rel) {

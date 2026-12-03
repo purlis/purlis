@@ -1404,6 +1404,19 @@ pub(crate) fn forget_kept_for_this_test() {
     TEST_THEIRS.with(|theirs| theirs.borrow_mut().clear());
 }
 
+/// **This thread's test keyring of kept seals**, for another thread to stand in as the same
+/// keyring ([`set_kept_for_this_test`]): the app's keyring is one for the process.
+#[cfg(test)]
+pub(crate) fn kept_for_this_test() -> std::collections::BTreeMap<String, String> {
+    TEST_KEPT.with(|kept| kept.borrow().clone())
+}
+
+/// **A test's keyring of kept seals is `kept`** on this thread ([`kept_for_this_test`]).
+#[cfg(test)]
+pub(crate) fn set_kept_for_this_test(kept: std::collections::BTreeMap<String, String>) {
+    TEST_KEPT.with(|held| *held.borrow_mut() = kept);
+}
+
 /// The keyring account a kept seal of `kind` for the clone keyed `clone` is under.
 fn kept_account(kind: &str, clone: &str) -> String {
     format!("{kind}:{clone}")

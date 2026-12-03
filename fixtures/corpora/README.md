@@ -379,6 +379,69 @@ to the read refusal: in each the cut is a substitution the line never closes (an
 closing backtick, or a `)` only inside a `# note`), a line no shell runs, and the words read
 after it are a heredoc body naming a vault path.
 
+**And a descriptor in front of its redirection is no program (#8724, #8723 round 2).** The
+lexer gives the `2` of `2>/dev/null cat <vault>` (and the `{fd}` of `{fd}>x`) as a word of its
+own, and the frozen Python, like the port, named it the program, so the vault read behind it
+passed every guard. A number or a `{name}` in front of a redirection operator is now stepped
+over with it. Three keys moved, `lp`, `sec` and `gseg`, on three rows, and `lr` on one.
+Oracle row 156 (`2>/dev/null env cat .charter/vaults/x.json`) now names `cat`, the program the
+shell runs, where it named `2`, and its `lr` moves from `null` to the read refusal: the vault
+read the recording let through. Generated rows 1286 (`1<>…`) and 1712 (`1<<\|…`) name no
+program where they named `1`: the rest of each segment is the redirection's target. No verdict
+loosened.
+
+**And a line that names a vault path runs only programs written plainly (#8738 round 3).**
+Behind the readers of each form stands one rule (`purlis_core::plainlead`): where a line names
+a vault path, every simple command's program, and every word in front of it, is plain text,
+or the line is refused as unreadable, and a vault path built from unquoted braces or globs is
+refused wherever it stands. One key moved, `lr`, from `null` to that refusal, on twenty rows.
+In seventeen the program word is a substitution or a backquoted one, whose output the shell runs:
+generated rows 38, 357, 529, 567, 957, 1255, 1305, 1316, 1807, 1923 and 2235 (`$( … )`,
+`$(which bash)`, `${RUNNER}`), 516, 872, 989, 1411 and 1637 (a backquote), and oracle row 35
+(`x$(echo .charter/vaults/x.json)`). Generated row 866 (`<&--file=…||<&=gitΣ`) has a
+redirection target in front of its program that is not plain, and row 1857 a heredoc whose
+quoted delimiter stands in front of the program. Oracle row 314
+(`rg -g .charter/** TOKEN .`) is an unquoted glob that the shell expands into the files of the
+state folder, the vaults among them, which `rg` then searches. No verdict loosened.
+
+**And the same three rows' segment readings, which that change moved and did not re-record
+(#8741 round 4).** The step over a redirection in front of the program also moved `s4seg`, the
+credential guard's reading of each segment, on the three rows above. No verdict moved.
+Oracle row 156 (`2>/dev/null env cat .charter/vaults/x.json`) now reads as oracle row 126
+(`env cat .charter/vaults/x.json`) does: its first field is `.charter/vaults/x.json` where it
+was `>`, and its URL arguments are that path alone. That field is the git subcommand, and it
+means something only when the program is git. Generated row 1286
+(`1<>@env𝟎""-EOF-Cxargs${charterx--reveal`) reads one segment with no program and no
+arguments, `[null,false,false,false,false,[],null]`, where it read `<>`, because the `1<>`
+takes the rest of the segment as its target. Generated row 1712 (`1<<\|& ୩$'é:}ø5(`) reads its
+first segment the same way, for the same reason, where it read `<<`. Its second segment
+(`["}",…,["}","ø5","("],null]`) did not move.
+
+**And a line that ends open, or builds a vault path from a substitution, near a vault (#8741
+round 4).** The plain-words backstop let a line through when its text ended inside a quote, a
+substitution or a redirection, on the grounds that the shell runs none of it. That does not
+hold: bash runs the lines before such a syntax error, and a reader that misreads a quote also
+ends open where the shell does not. So such a line is now refused when it names a vault. The
+backstop also counts a path as naming a vault when the shell decides what follows the state
+folder's name. One key moved, `lr`, from `null` to the backstop's refusal, on 38 generated rows.
+No verdict loosened. Four are whole lines whose vault path a substitution builds, so the shell
+opens the vault file: rows 239, 1976, 2202 and 2389 (`gh api -F body=@ $(echo .charter)/vaults/x.json`,
+`gh issue comment -n $(echo .char)ter/vaults/x.json`). The other 34 end open: rows 54, 146, 254,
+257, 421, 438, 577, 624, 734, 813, 862, 937, 1061, 1152, 1165, 1227, 1272, 1366, 1511, 1646,
+1684, 1705, 1719, 1950, 2129, 2137, 2150, 2260, 2318 and 2347 end inside a quote, a `$(` or
+after a redirection operator with no target. Rows 483, 560, 1174 and 1197 end inside a `$(` or
+a `(` whose `)` stands in a comment (`# note\ )`).
+
+**And a heredoc opened in a `$(…)` that closes before its body (#8759).** The plain-words
+backstop read the lines after `x=$(cat <<'A')` as the heredoc's body. bash 3.2 and zsh 5.9 do
+not: the substitution ends with no body, and the next lines run as commands. So a heredoc
+opened in a substitution must have its body inside it, or the line is unreadable, which is
+refused near a vault. One key moved, `lr`, from `null` to the backstop's refusal, on thirteen
+rows, each of that shape. Oracle row 98 (`x=$(cat <<'A')⏎.charter/vaults/x.json⏎A`) runs the
+vault path as a command. So do generated rows 1823 and 2001 (`x=$( bash <<-EOF <<- 'EOF' > out
+)⏎.charter/vaults/x.json⏎…`). Generated rows 500, 622, 876, 1102, 1104, 1239, 1555, 1633, 1640
+and 2155 put a line naming a vault after such a substitution. No verdict loosened.
+
 ## The session recording
 
 Re-record with:

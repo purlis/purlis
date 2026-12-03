@@ -1533,7 +1533,20 @@ pub fn leak_reason(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
         };
         at.reason_from(cmd, &[String::new()], 0)
     })
+    // Behind every reader of a form: a line that names a vault and runs a command whose
+    // program, or a word in front of it, is not plain text (#8738 round 3).
+    .or_else(|| {
+        crate::plainlead::unread_near_a_vault(cmd).then(|| UNREAD_NEAR_A_VAULT_REASON.to_owned())
+    })
 }
+
+/// The refusal of a line that names a vault path and runs a command purlis cannot read
+/// plainly ([`crate::plainlead::unread_near_a_vault`], #8738 round 3).
+pub const UNREAD_NEAR_A_VAULT_REASON: &str = "names a vault/secret path and runs a command whose \
+     program, or a word in front of it, is not plain text (an expansion, a quote, a brace, a \
+     glob or a substitution), or builds the path from braces or globs, so purlis cannot tell what \
+     it opens. Write the program and the words in front of it out plainly, or use \
+     `purlis … secret exec --env NAME=<key> -- <cmd>`.";
 
 /// How many directories [`leak_reason`] reads a substitution's command from.
 const RELOCATIONS: usize = 8;
@@ -1762,7 +1775,29 @@ fn reason_in(
             note(&place);
             moved = false;
         }
-        let it = shellwrap::split_env_chdir(toks.as_slice());
+        let mut it = shellwrap::split_env_chdir(toks.as_slice());
+        // A brace expansion that makes the command (`{cat,<vault>}`, #8723 round 2): the shell
+        // runs its first word with the others as its arguments, read here as written that way.
+        // One that is not read is no program, and its words are files it may open.
+        match shellwrap::brace_words(&it.prog) {
+            Some(Some(words)) => {
+                let mut again = it.taken.clone();
+                again.extend(words);
+                again.extend(it.argv.iter().skip(1).cloned());
+                it = shellwrap::split_env_chdir(&again);
+            }
+            Some(None) => {
+                let pieces: Vec<String> = it
+                    .argv
+                    .iter()
+                    .flat_map(|word| word.split(['{', '}', ',']))
+                    .filter(|piece| !piece.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                it.reads.extend(pieces);
+            }
+            None => {}
+        }
         let base = base_lower(&it.prog);
         if !it.prog.is_empty() && CHDIR_BUILTINS.contains(&base.as_str()) {
             // `cd`/`pushd` relocate the shell for every LATER segment.
@@ -3138,6 +3173,16 @@ mod tests {
             // option grammars rather than about one fixture's contents; the walk against a real
             // tree is what `the_leak_guard_answers_what_the_python_answers.rs` replays.
             let _ = leak_reason(&cmd, &cwd, std::path::Path::new("/nonexistent-plane-state"));
+        }
+
+        /// A short option whose letter is more than a byte long is cut after the letter, never
+        /// inside it (a case the property above found).
+        #[test]
+        fn a_short_option_with_a_wide_letter_does_not_make_the_guard_panic(
+            tail in "[$x]{1,3}",
+        ) {
+            let cmd = format!("cat -Ï{tail} -é=$y");
+            let _ = leak_reason(&cmd, "", std::path::Path::new("/nonexistent-plane-state"));
         }
 
         /// The guard asks the upload table, not the recorded reading ([`gh_file_operands`]), so

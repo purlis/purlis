@@ -257,9 +257,63 @@ fn put_back(
     }
 }
 
-/// Whether a rename's error says the two folders are on different disks: `EXDEV`.
-fn is_another_disk(why: &io::Error) -> bool {
-    why.raw_os_error() == Some(libc::EXDEV)
+/// **Whether a rename's error says the two folders are on different disks** (R-112): `EXDEV`,
+/// as std names it on every OS, [`io::ErrorKind::CrossesDevices`].
+pub fn is_another_disk(why: &io::Error) -> bool {
+    why.kind() == io::ErrorKind::CrossesDevices
+}
+
+/// **The name of mark `mark`'s kept tree manifest** in `<state>/trash/` (R-110).
+pub fn manifest_name(mark: ulid::Ulid) -> String {
+    format!("{mark}.manifest")
+}
+
+/// **Step 8's tree manifest, kept** (A3b.1, R-110, D14.1, D24.9): `lines` written and synced as
+/// `<state>/trash/<mark>.manifest`, whichever trash place the entry later lands in, under the
+/// trash's read denial, never beside the entry and never in `removing/`. The trash folder is
+/// checked as a move checks it (no link on the way, this user's, `0700`), and the file is made
+/// only where none is there. `Err` where it cannot be written: the folder has not moved.
+pub fn keep_manifest(state: &Path, mark: ulid::Ulid, lines: &[u8]) -> io::Result<()> {
+    let trash = state_trash(state, true)?;
+    never_indexed(&trash)?;
+    trash.create_file(&manifest_name(mark), lines)?;
+    trash.sync()
+}
+
+/// **Lets mark `mark`'s kept tree manifest go** ([`super::Records::forget_manifest`]): none
+/// there, or no trash folder, is nothing to do.
+pub fn forget_manifest(state: &Path, mark: ulid::Ulid) -> io::Result<()> {
+    let trash = match state_trash(state, false) {
+        Ok(trash) => trash,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(why) => return Err(why),
+    };
+    match trash.remove_file(&manifest_name(mark)) {
+        Ok(()) => trash.sync(),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(why) => Err(why),
+    }
+}
+
+/// **Mark `mark`'s kept tree manifest**, read back and checked against the digest `tree` it is
+/// bound by ([`super::manifest::bound`]): one changed since step 8 is an error, as one that
+/// cannot be read is.
+pub fn kept_manifest(state: &Path, mark: ulid::Ulid, tree: &str) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let trash = state_trash(state, false)?;
+    let mut kept = Vec::new();
+    trash
+        .open_file(&manifest_name(mark))?
+        .read_to_end(&mut kept)?;
+    super::manifest::bound(&kept, tree)
+        .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+    Ok(kept)
+}
+
+/// `<state>/trash`, held: no link on the way, this user's alone; made where `make`.
+fn state_trash(state: &Path, make: bool) -> io::Result<PrivateDirectory> {
+    crate::contain::no_link_on_the_way(state, &state.join(DIR))?;
+    PrivateDirectory::open_existing(state).and_then(|state| state.open_dir(DIR, make))
 }
 
 /// **`<place>/trash`, made by purlis and checked before this use** (see the module): no link on

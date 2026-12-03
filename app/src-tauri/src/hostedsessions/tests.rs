@@ -5073,3 +5073,24 @@ fn an_early_end_past_the_most_kept_lets_the_oldest_go_and_keeps_the_newest() {
         "an end whose attach's answer may still be on its way is kept"
     );
 }
+
+/// **Past [`MOST_UNCLAIMED_ENDS`] only the oldest end nobody waits for is let go of** (#8733):
+/// an end heard a moment before its follower asks is still told it, as the follower of a browser
+/// left for want of a driver asks only once the put back is over.
+#[test]
+fn past_the_most_unclaimed_ends_only_the_oldest_is_let_go_of() {
+    let mut unclaimed = UnclaimedEnds::default();
+    for program in 0..=MOST_UNCLAIMED_ENDS {
+        unclaimed.keep(program.to_string(), Exit::Code(0));
+    }
+
+    assert!(!unclaimed.holds("0"), "the oldest is let go of");
+    assert!(unclaimed.holds("1"), "the next oldest is kept");
+    assert_eq!(
+        unclaimed.take(&MOST_UNCLAIMED_ENDS.to_string()),
+        Some(Exit::Code(0)),
+        "the newest is told to its follower"
+    );
+    assert_eq!(unclaimed.take("1"), Some(Exit::Code(0)));
+    assert_eq!(unclaimed.take("1"), None, "an end is told once");
+}

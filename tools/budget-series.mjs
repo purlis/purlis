@@ -51,6 +51,11 @@ export const ROWS = [
   // L2's other half (#8012): the keyboard moved between two panes of one tab.
   { row: "L2", spec: "burst", case: "pane switch to a light pane" },
   { row: "L2", spec: "burst", case: "pane switch to a pane with 5000 lines of history" },
+  // L2 across layouts (#8795): a tab holds a layout, not one chat, and a switch shows it whole.
+  { row: "L2", spec: "burst", case: "tab switch to an empty tab" },
+  { row: "L2", spec: "burst", case: "tab switch to a tab of three panes, one with 5000 lines of history" },
+  { row: "L2", spec: "burst", case: "tab switch to a view tab" },
+  { row: "L2", spec: "burst", case: "tab switch to an artifact's tab" },
 ];
 
 const round = (ms) => Math.round(ms * 10) / 10;

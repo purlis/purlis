@@ -1872,7 +1872,7 @@ struct Shared {
     ends: Mutex<HashMap<String, TellEnd>>,
     /// How each program ended that nobody was waiting to be told of yet, by its id: one a
     /// window that comes back reattaches a moment after the host said so (#2006).
-    unclaimed_ends: Mutex<HashMap<String, Exit>>,
+    unclaimed_ends: Mutex<UnclaimedEnds>,
     /// What hears each held project's hook lines, by the project's stable id (#2000).
     hearing: Mutex<HashMap<String, Arc<Relayed>>>,
     /// Who is told what each confinement's proxy did, by its id (#1999).
@@ -1936,9 +1936,8 @@ struct StartsKept(HashMap<String, purlis_session_protocol::steps::StartId>);
 
 /// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
 /// program is first drawn or its end is told; one whose end nobody tells, as a program that went
-/// with its host, stays, so past this many every Start kept is let go of at once, as unclaimed
-/// ends are ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses
-/// only the `start` of its `view_first_frame` line.
+/// with its host, stays, so past this many every Start kept is let go of at once, and a chat
+/// started before then and not drawn yet loses only the `start` of its `view_first_frame` line.
 const MOST_STARTS_KEPT: usize = 1024;
 
 impl StartsKept {
@@ -2206,6 +2205,47 @@ pub(crate) type TellEnd = Box<dyn FnOnce(Ending) + Send>;
 /// The most ends of programs nobody waits for yet a window keeps (#2006).
 const MOST_UNCLAIMED_ENDS: usize = 1024;
 
+/// **How each program ended that nobody waits to be told of yet** (#2006), by its id: at most
+/// [`MOST_UNCLAIMED_ENDS`], past which the oldest is let go (#8733), so an end heard a moment
+/// before its follower asks is never lost with the rest.
+#[derive(Default)]
+struct UnclaimedEnds {
+    /// Each end, and when it was kept.
+    ends: HashMap<String, (u64, Exit)>,
+    /// Each program kept, by when, oldest first.
+    oldest_first: BTreeMap<u64, String>,
+    /// When the next end is kept.
+    next: u64,
+}
+
+impl UnclaimedEnds {
+    /// Program `program` ended, `exit`, and nobody waits for it yet.
+    fn keep(&mut self, program: String, exit: Exit) {
+        self.take(&program);
+        if self.ends.len() >= MOST_UNCLAIMED_ENDS
+            && let Some((_, oldest)) = self.oldest_first.pop_first()
+        {
+            self.ends.remove(&oldest);
+        }
+        let at = self.next;
+        self.next += 1;
+        self.oldest_first.insert(at, program.clone());
+        self.ends.insert(program, (at, exit));
+    }
+
+    /// How program `program` ended, kept no more.
+    fn take(&mut self, program: &str) -> Option<Exit> {
+        let (at, exit) = self.ends.remove(program)?;
+        self.oldest_first.remove(&at);
+        Some(exit)
+    }
+
+    /// Whether program `program`'s end is kept.
+    fn holds(&self, program: &str) -> bool {
+        self.ends.contains_key(program)
+    }
+}
+
 /// The most ends of views with no pane yet a link keeps (#8535). An end heard before its
 /// attach's answer is taken as the view is drawn, so what stays is the end of a view never
 /// drawn: one closed just before its answer came, or one whose watch failed after it. One more
@@ -2366,7 +2406,7 @@ impl HostLink {
             .map_err(|why| format!("the session host refused to tell of its programs: {why}"))?;
         static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = LINKS.fetch_add(1, Ordering::Relaxed);
-        runtime.spawn(take_views(views, Arc::clone(&shared)));
+        runtime.spawn(take_views(views, Arc::clone(&shared), reached.clone()));
         let hearing = hear(
             events,
             Arc::clone(&client),
@@ -2806,7 +2846,7 @@ impl HostLink {
         if let (Ok(Answer::ProgramStarted { program, .. }), Some(named)) = (&answer, named) {
             // One that ended before its answer came is drawn by nothing: kept, it would stay.
             self.shared.with_starts(|starts| {
-                if !lock(&self.shared.unclaimed_ends).contains_key(program) {
+                if !lock(&self.shared.unclaimed_ends).holds(program) {
                     starts.keep(program.clone(), named);
                 }
             });
@@ -3628,7 +3668,7 @@ impl HostLink {
 
     /// Tell `tell` once program `program` ends.
     pub(crate) fn when_it_ends(&self, program: &str, tell: TellEnd) {
-        let ended = lock(&self.shared.unclaimed_ends).remove(program);
+        let ended = lock(&self.shared.unclaimed_ends).take(program);
         match ended {
             Some(exit) => self.told_ended(tell, exit),
             None => {
@@ -3644,7 +3684,7 @@ impl HostLink {
         match tell {
             Some(tell) => self.told_ended(tell, exit),
             None => {
-                lock(&self.shared.unclaimed_ends).insert(program.to_owned(), exit);
+                lock(&self.shared.unclaimed_ends).keep(program.to_owned(), exit);
             }
         }
     }
@@ -3859,7 +3899,11 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 
 /// Take each view's stream the host opens, and hand it to its pane, or keep it until the pane
 /// is registered: the host opens the stream before it answers the attach.
-async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
+///
+/// A forge stream (1.106, #8734) is a runner chat's forge call: it is served through the route
+/// this window made for its run, for the runner `reached` names (the runner the link was relayed
+/// to), or refused.
+async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
     while let Ok(stream) = views.accept().await {
         let reader = match viewer.accept_any(stream).await {
@@ -3870,6 +3914,10 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
                 if let Some(taker) = lock(&shared.transfers).remove(&header.transfer) {
                     let _ = taker.send(stream);
                 }
+                continue;
+            }
+            Ok(Opened::Forge(header, stream)) => {
+                serve_forge_stream(reached.clone(), header, stream);
                 continue;
             }
             Err(_) => continue,
@@ -3887,6 +3935,28 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
             }
         }
     }
+}
+
+/// **A runner chat's forge call** (#8734): served on a task of its own through this window's
+/// routes, as sent by the runner `reached` names, or answered refused.
+fn serve_forge_stream(
+    reached: Option<String>,
+    header: purlis_session_protocol::forge::Header,
+    stream: purlis_session_protocol::link::Stream,
+) {
+    #[cfg(feature = "forge-wiring")]
+    tokio::spawn(crate::forgeroute::forwarded::serve(
+        crate::forgeroute::routes(),
+        move || {
+            let config = purlis_core::machine::config_root()?;
+            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+        },
+        header,
+        stream,
+    ));
+    // Without the forge route in this build, the stream is dropped, which ends it for the runner.
+    #[cfg(not(feature = "forge-wiring"))]
+    let _ = (reached, header, stream);
 }
 
 /// Draw one stream of a view into its pane, each chunk handed over as the bytes it is (#4745),
@@ -4149,11 +4219,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         // Nobody waits for it yet: a program a window that comes back is about
                         // to reattach is told it once it does (#2006). Kept within bounds.
                         None => {
-                            let mut unclaimed = lock(&shared.unclaimed_ends);
-                            if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
-                                unclaimed.clear();
-                            }
-                            unclaimed.insert(program, exit);
+                            lock(&shared.unclaimed_ends).keep(program, exit);
                             None
                         }
                     }
@@ -4536,6 +4602,14 @@ impl HostedSessions {
             return Ok(link);
         }
         self.connection.of_project(&self.root, within)
+    }
+
+    /// **The project's own link open now**, where one is: never waited for, held or dialled
+    /// (#8733), as [`Connection::held_link_of`].
+    fn link_open_now(&self) -> Option<Arc<HostLink>> {
+        lock(&self.stays_on)
+            .clone()
+            .or_else(|| self.connection.held_link_of(&self.root))
     }
 
     /// The link, with this project held on it.
@@ -6093,10 +6167,7 @@ impl SessionHost for HostedSessions {
             return said(Err(HostUnknown::NotAnswered));
         };
         drop(held);
-        let link = lock(&self.stays_on)
-            .clone()
-            .or_else(|| self.connection.held_link_of(&self.root));
-        match link {
+        match self.link_open_now() {
             Some(link) if link.id == on => link.ask_who_is_open(&project, said),
             _ => said(Err(HostUnknown::LinkLost)),
         }
@@ -7068,13 +7139,15 @@ impl SessionHost for HostedSessions {
             .collect()
     }
 
-    /// On the project's own link, which the host tells a program's end over (#8680).
+    /// On the project's own link open now, which the host tells a program's end over (#8680),
+    /// never held or dialled again for it (#8733): a hold may reach a runner the routing meant to
+    /// leave. With none open, nothing is followed, since a link down for a moment is no end.
     fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
-        match self.link() {
-            Ok((link, _)) => link.when_it_ends(program, Box::new(move |_| tell())),
-            Err(why) => tracing::warn!(
-                "purlis: the end of program {program} will not be followed, so the link it runs \
-                 over is held until the window quits: {why}"
+        match self.link_open_now() {
+            Some(link) => link.when_it_ends(program, Box::new(move |_| tell())),
+            None => tracing::warn!(
+                "purlis: the end of program {program} will not be followed, since no link of the \
+                 project is open, so the link it runs over is held until the window quits"
             ),
         }
     }

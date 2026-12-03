@@ -751,3 +751,92 @@ fn its_stream_came(joining: &Joining, theirs: u32) {
 }
 
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// A client's link as the relay keeps it, admitted as `scope`, and the link it opens streams on.
+async fn a_client_of(scope: Scope) -> (Arc<ClientLink>, Link, Link) {
+    let (client, _pushed, window, host) = a_window_with_views(&[]).await;
+    let client = Arc::new(ClientLink {
+        scope,
+        stop_first: None,
+        window: client.window.clone(),
+        opener: host.opener(),
+        kept: Mutex::default(),
+        handing: tokio::sync::Mutex::new(()),
+        changing: watch::channel(0).0,
+        parked: AtomicU64::new(0),
+    });
+    (client, window, host)
+}
+
+/// #8734: a forge stream the runner opens reaches the window's own link under the same header,
+/// and carries the chat's connection both ways, byte for byte.
+#[tokio::test]
+async fn a_forge_stream_reaches_the_windows_link_under_its_header_both_ways() {
+    use purlis_session_protocol::forge::{Door, Header as ForgeHeader};
+    let (client, mut window, _host) = a_client_of(Scope::LocalUi).await;
+    let header = ForgeHeader::new(Door::Connect, "01JC0RUN0000000000000000A1").unwrap();
+    let mut theirs = {
+        let (mut relays, mut others) = a_link().await;
+        let mut theirs = others.open().await.unwrap();
+        theirs.write_all(&header.to_bytes()).await.unwrap();
+        theirs.write_all(b"CONNECT github.com:443").await.unwrap();
+        theirs.flush().await.unwrap();
+        let from = relays.accept().await.unwrap();
+        let joining = Joining::default();
+        let settling = joining.settling(&mut joining.lock());
+        let by = tokio::time::Instant::now() + PARKED_FOR;
+        tokio::spawn(join_one(from, by, settling, client, joining));
+        tokio::spawn(async move {
+            let _keep = (relays, others);
+            std::future::pending::<()>().await;
+        });
+        theirs
+    };
+
+    let to = tokio::time::timeout(PATIENCE, window.accept())
+        .await
+        .expect("the window is sent the forge stream")
+        .unwrap();
+    let Ok(purlis_session_protocol::view::Opened::Forge(said, mut to)) =
+        purlis_session_protocol::view::Viewer::default()
+            .accept_any(to)
+            .await
+    else {
+        panic!("the window reads it as a forge stream");
+    };
+    assert_eq!(said, header);
+    let mut request = [0u8; 22];
+    to.read_exact(&mut request).await.unwrap();
+    assert_eq!(&request, b"CONNECT github.com:443");
+    to.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+    to.flush().await.unwrap();
+    let mut answer = [0u8; 19];
+    theirs.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 200 OK\r\n\r\n");
+}
+
+/// #8734: a client that is not the window is handed no forge stream: the runner's is let go of.
+#[tokio::test]
+async fn a_forge_stream_is_not_handed_to_a_client_that_is_not_the_window() {
+    use purlis_session_protocol::forge::{Door, Header as ForgeHeader};
+    let (client, mut terminal, _host) = a_client_of(Scope::Terminal).await;
+    let header = ForgeHeader::new(Door::Plain, "01JC0RUN0000000000000000A1").unwrap();
+    let Stalled {
+        from,
+        theirs: mut silent,
+        by,
+        _link,
+    } = a_stream_that_stalls_after(&header.to_bytes()).await;
+    let joining = Joining::default();
+    let settling = joining.settling(&mut joining.lock());
+
+    tokio::spawn(join_one(from, by, settling, client, joining));
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), terminal.accept())
+            .await
+            .is_err(),
+        "no stream reaches a client that is not the window"
+    );
+    its_stream_is_let_go_of(&mut silent).await;
+}

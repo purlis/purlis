@@ -1428,7 +1428,9 @@ pub fn policy_accepted_record(root: &Path) -> PolicyAccepted {
 pub fn policy_accepted_as_read(root: &Path) -> (PolicyAccepted, u64) {
     // A tightening the keyring did not take, kept again first where its time has come (#8684).
     keep_unkept_again(root);
-    // Never half-way through a keep ([`KEEPING`]). Taken after the try above, which keeps.
+    // Never half-way through a keep ([`KEEPING`]): taken after the try above, which keeps. A
+    // keep that panicked leaves the lock poisoned and is read past: the seals below still decide,
+    // so a half-made keep reads as Broken, which is strict, never as accepted.
     let _settled = KEEPING
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1676,6 +1678,7 @@ fn keep_accepted(
             "{NOT_KEPT}, so nothing was accepted (the keyring said: {why})"
         )));
     }
+    just_before(Keep::Record);
     change(root, |held| {
         held.policy_accepted = Some(accepted);
         held.policy_seal = Some(seal);
@@ -1695,9 +1698,9 @@ const NOT_KEPT: &str = "purlis could not keep the acceptance's seal in the keyri
 /// Keeps [`accept_policy`] to one at a time in this process (#8684), and **keeps every read of
 /// the acceptance from landing half-way through one** ([`policy_accepted_as_read`]): a keep
 /// writes the keyring's anchor before the record, and a read between the two finds an anchor
-/// with no record to match, which is Broken. A chat that started on that read would run
-/// `strict` for its life, every dispatch denied (the scenario host's strict-template start on
-/// #8801). Reads share it; a keep holds it alone.
+/// with no record to match, which is Broken. A chat that started on that read ran `strict` for
+/// its life, every dispatch denied (#8801's scenario host). Reads share it; a keep holds it
+/// alone. No read path keeps while it holds it: [`keep_unkept_again`] runs before it is taken.
 static KEEPING: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 /// **A tightening the app kept as accepted and the keyring did not take** (#8684): what is kept
@@ -1846,6 +1849,8 @@ pub(crate) enum Keep {
     Tightening,
     /// [`keep_unkept_again`]'s keep of a tightening not kept before.
     Retry,
+    /// Any keep's record, written once the keyring holds its anchor ([`keep_accepted`]).
+    Record,
 }
 
 #[cfg(test)]
