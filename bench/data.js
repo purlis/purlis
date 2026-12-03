@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796257081486,
+  "lastUpdate": 1796257620138,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66528,6 +66528,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9313095,
             "unit": "ms",
             "extra": "median of 5 runs: 101.406, 101.837, 101.931, 102.287, 102.463 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "254e5b96553da62f2f51920d4a2482032651c8ec",
+          "message": "A chat restarted to get its forge route back is held to it; any other restart, one the person asks for above all, is not (#8673) (#8721)\n\n* A chat restarted onto a forge route is never restarted without one (#8673)\n\nAfter a relaunch, every chat put back from the session host was owed a\nrestart on its conversation to be handed a route (#7962). Those restarts\ncame at once, and the steward's went through a plain route start (no\nretry), a task's through guard_handed with first_start false (warned of\nand started as it is). A route read that failed among them started the\nchat with no route, its gh saying it was started with no forge access,\nand nothing owed it another restart.\n\nForgeRoutes::guard_again holds a chat started again while a run of its\nown still has a live route (the restart keeps the old run open) to a\nroute as well, counting only repos the pin still allows: it is started\nonce more after ROUTE_RETRY_AFTER, and refused if it still falls short,\nso the old program runs on and the restart stays owed.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VMXWWW9TKSMJ6YD1NVYJKK\nPurlis-Persona: steward\n\n* Hold only the put-back restart to its earlier forge route (#8673)\n\nA restart owed for a tightening (a grant taken back or revoked, an account\nsigned out, a clone no longer confirmed, a pin narrowed) always restarts,\nwith no route if none can be made. Only a restart owed solely\nA_NEW_FORGE_ROUTE is held, and only by repos the record still serves.\nrestart_for_project_settings is never held, since it ends the old run first.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VZ622Z0DJ1G1R70ZMFCZHC\nPurlis-Persona: steward\n\n* A restart the person asks for is never held to its route (#8704 round 3)\n\nask_restart marks the chat narrowed, so a put-back chat owed only a new forge\nroute still starts when the person asks (the restart project-level tightenings\nrely on). Keep blocked's end_grants_of_host marks it as revoke does. The\nnarrowed mark is taken in one hold and held is derived from what it took.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8W2ZRKF5ZWQSRAT405WVA7A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:34:25Z",
+          "tree_id": "c5682325be97312b85d891a003c2cf82fc0e95f3",
+          "url": "https://github.com/purlis/purlis/commit/254e5b96553da62f2f51920d4a2482032651c8ec"
+        },
+        "date": 1796257610464,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5638399999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.554, 0.564, 0.565, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3293495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.255, 16.286, 16.329, 16.381, 16.492 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.825491,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.389, 101.456, 101.825, 102.044, 103.118 ms"
           }
         ]
       }
