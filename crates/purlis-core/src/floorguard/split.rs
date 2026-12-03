@@ -269,31 +269,33 @@ impl Bindings {
         // build --tag $tag`) is no place the name is set, unless the line defines a function or
         // an alias that may be that program, or the name is also spelled in a substitution's or
         // a process substitution's text, whose output may be a name another program sets.
+        let mut spelled = every.clone();
         let stand_ins =
             every.contains_key("alias") || every.contains_key("function") || text.contains("()");
-        let fed = if stand_ins {
-            HashMap::new()
-        } else {
-            names_inside_expansions(text)
-        };
-        // How often the text spells `name`, spelled `n` times in all, where it may set it. The
-        // count is worked out where it is asked for, so a long line's names are not copied.
-        let spelled = |name: &str, n: usize| match inert.get(name) {
-            Some(&words) if !stand_ins && !fed.contains_key(name) => n.saturating_sub(words),
-            _ => n,
-        };
+        if !stand_ins {
+            let fed = names_inside_expansions(text);
+            for (name, n) in &inert {
+                if fed.contains_key(name) {
+                    continue;
+                }
+                if let Some(count) = spelled.get_mut(name) {
+                    *count = count.saturating_sub(*n);
+                    if *count == 0 {
+                        spelled.remove(name);
+                    }
+                }
+            }
+        }
         let mut names: HashMap<String, Binding> = read
             .into_iter()
             .map(|(name, (count, binding))| {
                 // Spelled more often than assigned: set some other way too.
-                let more = every.get(&name).is_some_and(|&n| spelled(&name, n) > count);
+                let more = spelled.get(&name).is_some_and(|&n| n > count);
                 (name, if more { Binding::Unreadable } else { binding })
             })
             .collect();
-        for (name, &n) in &every {
-            if spelled(name, n) > 0 {
-                names.entry(name.clone()).or_insert(Binding::Unreadable);
-            }
+        for name in spelled.keys() {
+            names.entry(name.clone()).or_insert(Binding::Unreadable);
         }
         let ifs = names.contains_key("IFS");
         if ifs {
@@ -691,15 +693,13 @@ fn names_it_may_set(text: &str, seen: &mut HashMap<String, usize>) {
             continue;
         }
         let at = i;
+        let mut name = String::new();
         // Quotes and a backslash (with a newline after it, or not) are stepped through as the
-        // shell removes them. Only a name they split is copied out; any other is the text's own.
-        let mut joined: Option<String> = None;
+        // shell removes them.
         while i < bytes.len() {
             match bytes[i] {
                 b if ident(b) => {
-                    if let Some(joined) = &mut joined {
-                        joined.push(b as char);
-                    }
+                    name.push(b as char);
                     i += 1;
                 }
                 b'\'' | b'"' | b'\\'
@@ -707,17 +707,12 @@ fn names_it_may_set(text: &str, seen: &mut HashMap<String, usize>) {
                         .get(i + 1)
                         .is_some_and(|&n| ident(n) || matches!(n, b'\'' | b'"' | b'\n')) =>
                 {
-                    joined.get_or_insert_with(|| text[at..i].to_owned());
                     i += 1;
                 }
-                b'\n' if i > at && bytes[i - 1] == b'\\' => {
-                    joined.get_or_insert_with(|| text[at..i].to_owned());
-                    i += 1;
-                }
+                b'\n' if i > at && bytes[i - 1] == b'\\' => i += 1,
                 _ => break,
             }
         }
-        let name = joined.as_deref().unwrap_or(&text[at..i]);
         let before = &bytes[..at];
         let after = &bytes[i..];
         let read = before.ends_with(b"$")
@@ -736,33 +731,19 @@ fn names_it_may_set(text: &str, seen: &mut HashMap<String, usize>) {
                 if let Some(at) = name.find(option)
                     && at + 1 < name.len()
                 {
-                    count(seen, &name[at + 1..]);
+                    *seen.entry(name[at + 1..].to_owned()).or_default() += 1;
                 }
             }
         }
-        count(seen, name);
-    }
-}
-
-/// One more of `name` in `seen`, copied only the first time it is seen.
-fn count(seen: &mut HashMap<String, usize>, name: &str) {
-    match seen.get_mut(name) {
-        Some(n) => *n += 1,
-        None => {
-            seen.insert(name.to_owned(), 1);
-        }
+        *seen.entry(name).or_default() += 1;
     }
 }
 
 /// `word`, as spelled, with each expansion in it a blank: the text of it the shell takes as
 /// written.
-fn outside_expansions(word: &str) -> std::borrow::Cow<'_, str> {
+fn outside_expansions(word: &str) -> String {
     if word.starts_with(['<', '>']) && word[1..].starts_with('(') {
-        return std::borrow::Cow::Borrowed("");
-    }
-    // A word with no `$` and no backtick has no expansion to blank.
-    if !word.contains(['$', '`']) {
-        return std::borrow::Cow::Borrowed(word);
+        return String::new();
     }
     let mut out = String::with_capacity(word.len());
     let mut from = 0;
@@ -772,7 +753,7 @@ fn outside_expansions(word: &str) -> std::borrow::Cow<'_, str> {
         from = e.end;
     }
     out.push_str(&word[from..]);
-    std::borrow::Cow::Owned(out)
+    out
 }
 
 /// Every name [`names_it_may_set`] finds inside an expansion or a substitution of `text`
@@ -1307,8 +1288,8 @@ pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
         .unwrap_or(source.len());
     // The words of a `gh api` or `glab api` call are an endpoint, fields and headers, none run
     // as code: digits there may join the text beside them (`"\$$n"`, `-f k$n=v`) and still
-    // pick no more than a number does. Only where nothing on the line may make the program
-    // something else, or split a number's digits off.
+    // pick no more than a number does. Only where the program is written out, nothing on the
+    // line may plant another `gh`, and no `IFS` may split a number's digits off.
     let an_api_call = certain
         && !fills_every_number()
         && !plants

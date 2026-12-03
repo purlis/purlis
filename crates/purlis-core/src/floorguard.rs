@@ -3980,27 +3980,62 @@ mod tests {
         assert!(release_floor_reason(&case, true).is_some(), "{case}");
     }
 
+    /// The padded line of `a_line_padded_with_thousands_of_words_and_references_is_read_in_time`
+    /// with `n` references: a header of two names the line does not set, and an endpoint of one
+    /// of them and a substitution that prints a number.
+    fn padded_line(n: usize) -> String {
+        let mut cmd = String::from("gh api repos/o/r/pulls/5");
+        for i in 0..n {
+            cmd.push_str(&format!(
+                " -H \"X-k{i}: a$N$M\" \"repos/o/r/pulls/${{N}}/$(echo {i})\" w{i}"
+            ));
+        }
+        cmd
+    }
+
+    /// The bytes of the `echo {i}` bodies of [`padded_line`]`(n)`, each read as a line of its own.
+    fn padded_bodies(n: usize) -> usize {
+        (0..n).map(|i| format!("echo {i}").len()).sum()
+    }
+
     /// **A reference filled in from a number is not a reason to read the line again** (#8686's
-    /// padded line): `"repos/o/r/pulls/$(echo 5)"` past the program is one word of digits
+    /// padded line): `"repos/o/r/pulls/$(echo 5)"` in a `gh api` call is one word of digits
     /// however the shell fills it in, so a line of thousands of them is read once, with each
     /// substitution's body, and not a second time with every number written out. Counted, not
     /// timed: the second reading doubled what the floor read.
     #[test]
     fn a_line_of_references_filled_in_with_numbers_is_read_once() {
-        let mut cmd = String::from("gh api repos/o/r/pulls/5");
-        for i in 0..3000 {
-            cmd.push_str(&format!(
-                " -H \"X-k{i}: a$N$M\" \"repos/o/r/pulls/${{N}}/$(echo {i})\" w{i}"
-            ));
-        }
+        let cmd = padded_line(3000);
         let (said, read) = metered(&cmd, true);
         assert_eq!(said, None);
         // The line, and each `echo {i}` body as a line of its own.
-        let bodies: usize = (0..3000).map(|i| format!("echo {i}").len()).sum();
+        let bodies = padded_bodies(3000);
         assert!(
             read <= cmd.len() + bodies,
             "read {read} of a line of {} and bodies of {bodies}",
             cmd.len()
+        );
+    }
+
+    /// **The padded line four times as long is read with no more work for each byte of it**,
+    /// and let through: a reading that reads the line again for each reference grows with its
+    /// square, and is cut short and refused at [`WORK_FACTOR`] times the line. Counted with the
+    /// work meter, not timed (ADR 0086, amended 2026-11-27: wall clock is never a gate).
+    #[test]
+    fn a_padded_line_four_times_as_long_is_read_with_no_more_work_per_byte() {
+        let read = |n: usize| {
+            let cmd = padded_line(n);
+            let (said, read) = metered(&cmd, true);
+            assert_eq!(said, None, "{n} references refused");
+            // The bodies are read as lines of their own, and grow faster than the line.
+            (read.saturating_sub(padded_bodies(n)), cmd.len())
+        };
+        let ((small, small_len), (large, large_len)) = (read(500), read(2000));
+        // large / large_len <= small / small_len, without division.
+        assert!(
+            large * small_len <= small * large_len,
+            "500 references read {small} bytes besides their bodies of a line of {small_len}, \
+             2,000 read {large} of {large_len}"
         );
     }
 
