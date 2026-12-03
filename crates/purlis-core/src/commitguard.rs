@@ -166,21 +166,38 @@ fn skips_verify(arg: &str) -> bool {
 /// running the `rename-plane` fix ([`runs_the_rename_plane_fix`]), which commits the project's
 /// files for everyone in it (#1288).
 pub fn hook_skip_hit(cmd: &str, cwd: &str) -> Option<(&'static str, String)> {
-    // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
-    shellseg::on_either_reading(|| hook_skip_hit_once(cmd, cwd)).or_else(|| {
-        // Behind every reader of a form: a line that names a hook skip and runs a command
-        // whose program, or a word in front of it, is not plain text (#8738 round 3).
-        crate::plainlead::unread_near_a_hook_skip(cmd).then(|| {
-            (
-                UNREAD,
-                format!(
-                    "this line names a hook skip and runs a command whose program, or a word in \
-                     front of it, is not plain text (an expansion, a quote, a brace or a glob), \
-                     so purlis cannot tell whether it skips the hooks. Write the program and \
-                     the words in front of it out plainly. {FIX}"
-                ),
-            )
+    read_by_the_arms(cmd, cwd)
+        // Behind every reader of a form, tier 1: a line that names a hook skip, a hooks
+        // directory, git's config or a git command that makes commits is held to the
+        // allowlist's grammar, and tallied under the construct it refused (ADR 0125, amended
+        // 2026-12-03).
+        .or_else(|| {
+            crate::plainlead::refused_near_a_hook_skip(cmd)
+                .map(|refused| (refused.construct, refused.message()))
         })
+        .or_else(|| unread_near_a_hook_skip(cmd))
+}
+
+/// [`hook_skip_hit`] as its readers of each form answer, before either tier of
+/// [`crate::plainlead`].
+pub(crate) fn read_by_the_arms(cmd: &str, cwd: &str) -> Option<(&'static str, String)> {
+    // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
+    shellseg::on_either_reading(|| hook_skip_hit_once(cmd, cwd))
+}
+
+/// Tier 2: a line that names a hook skip and runs a command whose program, or a word in front
+/// of it, is not plain text (#8738 round 3).
+fn unread_near_a_hook_skip(cmd: &str) -> Option<(&'static str, String)> {
+    crate::plainlead::unread_near_a_hook_skip(cmd).then(|| {
+        (
+            UNREAD,
+            format!(
+                "this line names a hook skip and runs a command whose program, or a word in \
+                 front of it, is not plain text (an expansion, a quote, a brace or a glob), \
+                 so purlis cannot tell whether it skips the hooks. Write the program and \
+                 the words in front of it out plainly. {FIX}"
+            ),
+        )
     })
 }
 
@@ -352,7 +369,7 @@ fn moves_the_allowlist(dir: &std::path::Path, sub: &str, args: &[String]) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::hook_skip_hit;
+    use super::{hook_skip_hit, read_by_the_arms};
 
     fn refused(cmd: &str) -> Option<&'static str> {
         hook_skip_hit(cmd, "").map(|(spelling, _)| spelling)
@@ -406,15 +423,19 @@ mod tests {
         }
     }
 
-    /// A heredoc body nothing runs is data (#6293), and what a shell does run is still read.
+    /// A heredoc body nothing runs is data to the readers (#6293), and what a shell does run is
+    /// still read. Near a hook skip the allowlist refuses such a heredoc all the same: its
+    /// grammar holds no heredoc but the quoted commit-message one (ADR 0125, amended
+    /// 2026-12-03).
     #[test]
-    fn a_heredoc_body_nothing_runs_skips_no_hooks() {
+    fn a_heredoc_body_nothing_runs_skips_no_hooks_but_the_allowlist_refuses_it() {
         for cmd in [
             "cat >> ledger.md <<'EOF'\n- never `git commit --no-verify`\nEOF",
             "cat > p.sh <<-\"EOF\"\n\tgit push --no-verify\n\tEOF",
             "cat > notes.md <<EOF\ngit commit -n by $USER\nEOF",
         ] {
-            assert_eq!(refused(cmd), None, "{cmd}");
+            assert_eq!(read_by_the_arms(cmd, ""), None, "{cmd}");
+            assert_eq!(refused(cmd), Some("heredoc"), "{cmd}");
         }
         for cmd in [
             "cat > f <<'EOF'\nnotes\nEOF\ngit commit -n -m x",
