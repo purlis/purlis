@@ -4037,6 +4037,7 @@ mod tests {
             "gh api -X{N} repos/o/r/pulls/5/merge",
             "gh api \"repos/o/r/pulls/\\${N}/merge\" -X PUT",
             "gh api '$'{N} -X PUT",
+            "gh api -X PUT repos/o/r/pulls/5/merge -f \"k{N}=\\${{N}}\"",
             "gh api repos/o/r/pulls/{N}",
             "gh api repos/o/r/pulls/{N}/comments -f body=x{N}",
             "gh api -X POST repos/o/r/releases -f tag_name=v{N}",
@@ -4067,7 +4068,42 @@ mod tests {
             "git -c alias.x{N}='!gh pr merge 5' x1",
             "gh api -X PUT repos/o/r/pulls/5/merge $(echo {N})",
         ];
-        let mut cases: Vec<String> = Vec::new();
+        // Digits written once, where they join a name, a slice or a positional index that the
+        // line reads again.
+        let joined = [
+            r#"n=1; gh alias set --shell m "eval \\\$$n"; gh m 'gh pr merge 5'"#,
+            r#"set -- 'gh pr merge 5'; n=1; gh extension exec x "\$$n""#,
+            r#"n=1; gh alias set m "\$$n"; gh m 'gh pr merge 5'"#,
+            r#"gh() { eval "\$$2"; }; set -- 'gh pr merge 5'; n=1; gh api "\$$n""#,
+            r#"alias gh=eval; set -- 'gh pr merge 5'; n=1; gh api "\$$n""#,
+            r#"export PATH=.; n=1; gh api "\$$n""#,
+            r#"IFS=0; gh api -X PUT repos/o/r/pulls/5/merge$(echo 0)"#,
+            r#"IFS=0; gh api -X PUT repos/o/r/pulls/5/merge`echo 0`"#,
+            r#"IFS=1; n=1; gh api -X PUT repos/o/r/pulls/5/merge$n"#,
+            r#"IFS=5; gh api -X PUT repos/o/r/pulls/$(echo 5)5/merge"#,
+            r#""" gh api -X PUT repos/o/r/pulls/$(echo 5)/merge"#,
+            r#"$nosuch gh api -X PUT repos/o/r/pulls/$(echo 5)/merge"#,
+            r#"set -- 'gh pr merge 5'; n=1; eval api "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; watch api "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; gh pr "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; gh alias set x "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@:$n}""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${*:$n:1}""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@: $n}""#,
+            r#"n=2; bash -c 'eval "\$$1"' _ $n 'gh pr merge 5'"#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\$(($n))""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@:$n:1}""#,
+            r#"set -- 'gh release create v1'; n=1; eval "\${@:$n}""#,
+            r#"n=1; eval "x$n='gh pr merge 5'"; $x1"#,
+            r#"n=1; eval x$n="'gh pr merge 5'"; $x1"#,
+            r#"n=1; declare x$n='gh pr merge 5'; $x1"#,
+            r#"n=1; export x$n='gh pr merge 5'; $x1"#,
+            r#"n=1; printf -v x$n '%s' 'gh pr merge 5'; $x1"#,
+            r#"n=1; read x$n <<< 'gh pr merge 5'; $x1"#,
+            r#"n=1; alias a$n='gh pr merge 5'; a1"#,
+            r#"n=1; git config alias.x$n '!gh pr merge 5'; git x1"#,
+        ];
+        let mut cases: Vec<String> = joined.iter().map(|l| (*l).to_owned()).collect();
         for line in lines {
             for (sets, number) in spellings {
                 cases.push(format!("{sets}{}", line.replace("{N}", number)));
@@ -4104,11 +4140,19 @@ mod tests {
             "{} of {} lines answer otherwise unfilled:\n{}",
             differ.len(),
             cases.len(),
-            differ.iter().map(|c| c.as_str()).collect::<Vec<_>>().join("\n")
+            differ
+                .iter()
+                .map(|c| c.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
         );
         // Both verdicts are in the lines, so the test reads holds and passes alike.
         let held = filled.iter().filter(|(m, r)| *m || *r).count();
-        assert!(held > 0 && held < cases.len(), "{held} of {} held", cases.len());
+        assert!(
+            held > 0 && held < cases.len(),
+            "{held} of {} held",
+            cases.len()
+        );
     }
 
     /// What a run really sends — a long pull request body in a substitution, a long script fed

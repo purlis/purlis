@@ -1160,9 +1160,11 @@ fn never_runs_its_words(base: &str) -> bool {
 /// expansion of the environment that may be empty (`$nosuch eval "$x"`) are filled in each way
 /// the shell may fill them in too. In a `git push`, a quoted value the floor can't read that
 /// the word starts with may be a whole push option, and is held; a branch's name is not.
-/// A number in a `gh api` or `glab api` call is not filled in where its digits cannot join
-/// text read again as code ([`a_number_stands_alone`]), so a line of references (`"…/pulls/
-/// $(echo 5)"`) is read once and not again with each written out.
+/// A number in a `gh api` or `glab api` call is not filled in, so a line of references
+/// (`"…/pulls/$(echo 5)"`) is read once and not again with each written out. Only there: no word
+/// of an API call is run as code, so its digits cannot join text read again as one (`eval
+/// "\$$n"`, `bash -c`, `git -c alias.x$n=…`), and a list of the programs that do run their
+/// words could not be shown whole.
 pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
     let bindings = bindings();
     let source: Vec<&str> = words
@@ -1304,8 +1306,9 @@ pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
         .find(|&k| found[k].is_empty())
         .unwrap_or(source.len());
     // The words of a `gh api` or `glab api` call are an endpoint, fields and headers, none run
-    // as code, where nothing on the line may make the program something else or split a
-    // number's digits off.
+    // as code: digits there may join the text beside them (`"\$$n"`, `-f k$n=v`) and still
+    // pick no more than a number does. Only where nothing on the line may make the program
+    // something else, or split a number's digits off.
     let an_api_call = certain
         && !fills_every_number()
         && !plants
@@ -1324,13 +1327,9 @@ pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
         let mut readings = vec![String::new()];
         let mut from = 0;
         for (e, bound) in expansions.iter().zip(&bound_to[k]) {
-            // A number in an API call's words, standing alone, reads as written does: a
-            // reference (`"…/pulls/$(echo 5)"`) is not a reason to read the segment again.
-            if an_api_call
-                && k > lead
-                && is_a_number(e, bound.as_ref())
-                && a_number_stands_alone(word, e)
-            {
+            // A number in an API call's words reads as written does: a reference
+            // (`"…/pulls/$(echo 5)"`) is not a reason to read the segment again.
+            if an_api_call && k > lead && is_a_number(e, bound.as_ref()) {
                 continue;
             }
             let alone = expansions.len() == 1 && whole(word, e);
@@ -1511,15 +1510,6 @@ fn fills_every_number() -> bool {
     {
         false
     }
-}
-
-/// Whether the digits `e` gives in `word` stay a number of their own: not after a `$`, a
-/// backslash or a `{` (quotes between are removed, so `'$'$n` is `$1`), where they would name a
-/// parameter that eval or a shell's script reads again, and not in a word with a `=`, where they
-/// may be part of a field's value or a config key (`-c alias.x$n=…`).
-fn a_number_stands_alone(word: &str, e: &Expansion) -> bool {
-    let before = word[..e.start].trim_end_matches(['\'', '"']);
-    !word.contains('=') && !before.ends_with(['$', '\\', '{'])
 }
 
 /// Whether `e` is the whole of `word`, unquoted.
