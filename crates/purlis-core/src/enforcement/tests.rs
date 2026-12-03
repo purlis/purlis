@@ -2012,7 +2012,46 @@ fn a_repository_planted_in_a_folder_below_the_plane_is_never_the_planes() {
 }
 
 #[test]
+fn a_commondir_in_the_planes_own_git_folder_is_never_followed() {
+    // Review of #8634: the clone's `.git/commondir` names an empty repository's folder (or one
+    // whose committed file is open). git, following it, finds no commit, or another's: neither
+    // is the plane's, and both read strict, never "no commit" nor the other file.
+    let _home = OwnConfigHome::new();
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    let empty = elsewhere.path().join("empty");
+    for folder in ["objects", "refs/heads"] {
+        std::fs::create_dir_all(empty.join(folder)).expect("an empty git folder");
+    }
+    std::fs::write(empty.join("config"), "").expect("an empty config");
+    let open = elsewhere.path().join("open");
+    std::fs::create_dir(&open).expect("open");
+    std::fs::write(open.join("charter.toml"), "[policy]\ntemplate = \"open\"\n").expect("its file");
+    committed_repository(&open);
+    for named in [empty, open.join(".git")] {
+        let root = a_committed_plane("[policy]\ntemplate = \"strict\"\n");
+        std::fs::write(
+            root.path().join(".git/commondir"),
+            format!("{}\n", named.display()),
+        )
+        .expect("a commondir");
+        let held = (root.path().to_path_buf(), root.path().join(".git"));
+        assert!(!unborn_as_written(Some(&held)), "{}", named.display());
+        let read = committed_text(root.path(), &manifest_names());
+        assert!(
+            matches!(read, Committed::Unread { .. }),
+            "{}: {read:?}",
+            named.display()
+        );
+        assert_reads_strict(root.path());
+        assert!(crate::policy::force::Version::head_sha(root.path()).is_none());
+    }
+}
+
+#[test]
 fn a_plane_that_is_its_own_repository_inside_a_larger_one_reads_its_own() {
+    // The inner `.git` here is read as the plane's own whoever made it: a `.git` a chat plants
+    // at a nested or un-versioned plane's root reads the same, until the read holds to the
+    // repository purlis recorded for the plane (#8761).
     // #8388: the plane is a clone of its own inside a repository whose committed files are
     // open; and a plane below its repository's top read by git, not in this process, reads its
     // own folder's file, not the top's.

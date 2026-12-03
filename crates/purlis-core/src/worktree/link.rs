@@ -284,14 +284,22 @@ pub fn of_own(dir: &Path) -> Result<Link, &'static str> {
 /// [`of_own`], where `is_project` says which folders are a project's top.
 fn of_own_in(dir: &Path, is_project: IsProject<'_>) -> Result<Link, &'static str> {
     let link = of_in(dir, Check::Whole, is_project)?;
+    // A `commondir` moves where git reads refs and objects; only a worktree's entry has one,
+    // checked by [`of`] to name its own clone (review of #8634).
+    let no_commondir = |git_dir: &Path| {
+        matches!(std::fs::symlink_metadata(git_dir.join("commondir")),
+            Err(gone) if gone.kind() == std::io::ErrorKind::NotFound)
+    };
     let kept = match &link {
         Link::None => true,
         Link::Clone { top } => {
             std::fs::symlink_metadata(top.join(".git")).is_ok_and(|found| found.is_dir())
+                && no_commondir(&top.join(".git"))
         }
         Link::Linked { top, git_dir } => {
             worktree_of(git_dir).is_some()
-                || a_module_of_the_enclosing_repository(top, git_dir, is_project)
+                || (a_module_of_the_enclosing_repository(top, git_dir, is_project)
+                    && no_commondir(git_dir))
         }
     };
     if kept { Ok(link) } else { Err(CHANGED) }
@@ -330,7 +338,7 @@ pub fn worktree_of(git_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Whether the worktree's `commondir` names `common`.
-fn commondir_is(git_dir: &Path, common: &Path) -> bool {
+pub(crate) fn commondir_is(git_dir: &Path, common: &Path) -> bool {
     let Some(text) = small(&git_dir.join("commondir")) else {
         return false;
     };

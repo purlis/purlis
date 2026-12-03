@@ -1293,7 +1293,8 @@ pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>,
 /// are read here, and none of the configuration but its `extensions`, read without its
 /// includes: `HEAD` is a symbolic ref to a branch, written as git writes one, that neither
 /// `refs/` nor `packed-refs` holds; the configuration sets no extension but those
-/// [`crate::worktree::git::head`] reads; and there is no `reftable`. Anything else, and no
+/// [`crate::worktree::git::head`] reads; there is no `reftable`; and a `commondir` is one only a
+/// worktree's entry has, naming its own clone's `.git`. Anything else, and no
 /// repository at all, is no: the read is strict, never "no commit".
 pub(crate) fn unborn_as_written(held: Option<&(PathBuf, PathBuf)>) -> bool {
     let Some((_, git_dir)) = held else {
@@ -1305,10 +1306,15 @@ pub(crate) fn unborn_as_written(held: Option<&(PathBuf, PathBuf)>) -> bool {
             .then(|| std::fs::read_to_string(path).ok())
             .flatten()
     };
-    let common = match small(&git_dir.join("commondir")) {
-        Some(named) => git_dir.join(named.trim_end_matches(['\n', '\r'])),
-        None if git_dir.join("commondir").exists() => return false,
-        None => git_dir.clone(),
+    // A `commondir` is believed only in a worktree's entry that names its own clone's `.git`:
+    // anywhere else it moves git's refs and objects to a folder of the writer's choosing, an
+    // empty one included, where git finds no commit (review of #8634).
+    let common = match std::fs::symlink_metadata(git_dir.join("commondir")) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => git_dir.clone(),
+        _ => match crate::worktree::link::worktree_of(git_dir) {
+            Some(clone) if crate::worktree::link::commondir_is(git_dir, &clone) => clone,
+            _ => return false,
+        },
     };
     let Ok(config) =
         gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local)
