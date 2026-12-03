@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796306305354,
+  "lastUpdate": 1796307522146,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67536,6 +67536,48 @@ window.BENCHMARK_DATA = {
             "value": 102.68951799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.132, 101.874, 102.690, 102.714, 103.046 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "de4c3c3db9975847266b44df3d5deaa1553b9c17",
+          "message": "Repos view A3b.1: step 9's judge reads a two-digest manifest, and nothing uncommitted, ignored or of the folder's own state is removed (#8157) (#8796)\n\n* Repos view A3b.1: tests for step 9's two-digest manifest and its fail-closed judge (#8157)\n\nR-100, R-104, R-109, R-110, R-112, R-114, R-115, R-510, R-577, each seen red\nagainst main's removal before the code that follows.\n\nPart of #7990\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n* Repos view A3b.1: step 9's judge reads a two-digest manifest, and nothing uncommitted, ignored or of the folder's own state is removed (#8157)\n\nSteps 7 to 9 of the removal (design §3.4): git's lock on the registration,\nM0 walked by held descriptor and kept at <state>/trash/<mark>.manifest, and\nthe full judge in place (mounts, index.lock age, own state, tip, branch),\nevery git call inside the mark held to Limits.git_timeout. Every way out\nunlocks the registration and releases the mark; any doubt keeps the folder.\nUntil A3b.2's steps 10-11, a walk compared with M0, with no git, stands\nbefore today's removal.\n\nPart of #7990\nCloses #8157\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n* Repos view A3b.1: review fixes (#8157)\n\n- The manifest module ships outside test builds; memory stays test-only.\n- A folder that is itself a mount point is named mounted by the walk, and\n  never walked into, off Linux as on it.\n- An unlock that fails is a failure whatever the judge found; a lock that is\n  not this mark's is left, as nothing to do.\n- Reasons carrying a folder's names or git's words are one plain line.\n- A change after the judge is caught by the walk alone: a test of its own.\n- Every new integration test starts unsteered.\n\nPart of #7990\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n* Repos view A3b.1: tests for the second walk's build outputs, another's lock, mounts before M0, a released mark's manifest and the walk's depth (#8157)\n\nEach seen red by a targeted mutation before the change that follows.\n\nPart of #7990\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n* Repos view A3b.1: the second walk asks again which folders are build outputs; another's lock, a mount and a deep tree keep the folder (#8157)\n\n- manifest::take and again count a build output only while regenerated()\n  still passes, read from the disk with no git; one that stopped being one is\n  walked whole. Every comparison with a manifest goes through again.\n- At the unlock, a lock that is not this mark's keeps the folder as\n  Locked(reason) (C45); unlock_registration answers Unlocked.\n- The Mounts seam is asked before M0, so a bind mount is never walked; a mount\n  M0 finds keeps the folder on every platform.\n- A mark released before the move lets its manifest go (forget_manifest);\n  otherwise it expires with its mark.\n- The walk is iterative, one open folder per level, at most\n  Limits::manifest_depth (64) deep; deeper keeps the folder as not read.\n- each_at_most's readers carry the mark's git time cap.\n- M0 is passed to the comparison, not left in a thread-local.\n\nPart of #7990\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n* Repos view A3b.1: tests for a release after git refuses the remove, and Vite's node_modules as an output (#8157)\n\nPart of #7990\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n* Repos view A3b.1: every release lets its mark's manifest go (#8157)\n\nforget_manifest moves into release(), so a release after the git_removing\nline fails, after git's remove is refused with the folder standing, and at\nrecovery each lets the manifest go too. A note says A3b.2 stats\n<record>/locked after M1.\n\nPart of #7990\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n* Repos view A3b.1: the sweep module list in rustfmt's order after the merge (#8157)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKAWPHT3T4EHYAJZA2E39K\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T13:29:31Z",
+          "tree_id": "f1cc8f93eb0bef472e70591f148eef7225e3106a",
+          "url": "https://github.com/purlis/purlis/commit/de4c3c3db9975847266b44df3d5deaa1553b9c17"
+        },
+        "date": 1796307513087,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.768033,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.766, 0.767, 0.768, 0.769, 0.787 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4524765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.404, 16.450, 16.452, 16.558, 16.692 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.80646100000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.171, 101.680, 101.806, 102.076, 102.578 ms"
           }
         ]
       }
