@@ -65,16 +65,25 @@ const SHORT: Record<string, { says: string; failed?: boolean; dismisses?: boolea
   },
 };
 
+/** What an open prerequisite waits on, in the core's words (#7720), for the projects behind. */
+const PREREQUISITES: Record<string, string> = {
+  volaticloud: "volaticloud's policy needs your answer in the purlis window on this machine",
+  dotfiles: "dotfiles's policy needs your answer in the purlis window on this machine",
+};
+
 function TheRail({
   peek = false,
   loading = false,
   short = false,
+  prerequisites = false,
   waits,
   steps,
 }: {
   peek?: boolean;
   loading?: boolean;
   short?: boolean;
+  /** Two projects behind have an open prerequisite (#7720). */
+  prerequisites?: boolean;
   /** How many wait in each project, in the list's order, in place of the prototype's. */
   waits?: number[];
   /** The counts the first project's waiting steps through, one per press of "Next count". */
@@ -117,6 +126,9 @@ function TheRail({
                       current={one.name === current}
                       waiting={waitingOf(one.name, at)}
                       unsaved={one.unsaved}
+                      waits={
+                        prerequisites && one.name !== current ? PREREQUISITES[one.name] : undefined
+                      }
                       colour={tintOf(one.name)}
                       load={
                         short && SHORT[one.name] !== undefined
@@ -355,6 +367,36 @@ export const Loading: Story = {
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(loading).toHaveAttribute("data-selected"));
     // Its tooltip, which the keyboard opened, taken down by Esc: the picture is of the marks.
+    await userEvent.keyboard("{Escape}");
+    await untilNoTooltip();
+    await atRest();
+  },
+};
+
+/**
+ * **A project behind with an open prerequisite** (#7720, ADR 0130 §3): a dot out of its top left
+ * corner, opposite the badge, and the core's words for what is open as its description. It is
+ * never counted in the badge. The project in front shows none, so a dot goes once it is chosen.
+ * Nothing changes size.
+ */
+export const Prerequisite: Story = {
+  args: { prerequisites: true },
+  play: async ({ canvas, userEvent }) => {
+    const behind = canvas.getByRole("tab", { name: "volaticloud" });
+    await expect(behind).toHaveAccessibleDescription(`${PREREQUISITES.volaticloud}, 2 waiting`);
+    await expect(behind.querySelector('[data-part="prerequisite"]')).not.toBeNull();
+    await expect(
+      canvas.getByRole("tab", { name: "charter" }).querySelector('[data-part="prerequisite"]'),
+    ).toBeNull();
+    for (const one of canvas.getAllByRole("tab")) {
+      const box = one.getBoundingClientRect();
+      await expect([Math.round(box.width), Math.round(box.height)]).toEqual([36, 36]);
+    }
+    behind.focus();
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(behind).toHaveAttribute("data-selected"));
+    await expect(behind.querySelector('[data-part="prerequisite"]')).toBeNull();
     await userEvent.keyboard("{Escape}");
     await untilNoTooltip();
     await atRest();
