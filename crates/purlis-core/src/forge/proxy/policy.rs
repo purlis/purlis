@@ -884,7 +884,10 @@ impl ChatPolicy {
     /// names its `sha`, and a GraphQL merge or enqueue its `expectedHeadOid` (GitLab: `sha`)
     /// ([`graphql::merges_unpinned`]), each a whole commit id, read from the body the forge is
     /// sent ([`refuse_unpinned`]). One that does not is [`Refusal::Merge`], and falls back to the
-    /// hold. Auto-merge is not held to this: `enablePullRequestAutoMerge` is carried as it is sent.
+    /// hold. **Auto-merge is never carried** (#8766): `enablePullRequestAutoMerge`, a GitLab
+    /// accept that sets a merge strategy and a REST merge when the pipeline succeeds each merge a
+    /// head pushed later, pinned or not, so each is [`Refusal::Merge`] and the hold refuses it,
+    /// as `enforce` does. Turning auto-merge off, and leaving the queue, are carried.
     pub fn decide_merging(
         &self,
         head: &RequestHead,
