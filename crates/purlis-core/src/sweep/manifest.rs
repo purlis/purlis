@@ -33,6 +33,8 @@ use serde_json::json;
 
 /// What git writes in its record of a folder that says nothing of the folder: the index
 /// (`git status` replaces it), the index's lock, and the registration's lock (step 7).
+/// `locked` is left out of the record's digest because step 7 writes it; A3b.2 stats
+/// `<record>/locked` after M1.
 const NOT_IN_THE_RECORD: [&str; 3] = ["index", "index.lock", "locked"];
 
 /// **A manifest** (see the module).

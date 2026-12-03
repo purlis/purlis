@@ -214,6 +214,10 @@ fn holder(
 /// The mark ended `released`, for `why`, its folder in place: best-effort, since recovery
 /// releases a mark left at `marked` whose lock it can take.
 fn release(records: &dyn Records, mark: &Mark, now: jiff::Timestamp, why: String) {
+    // Released, its folder never moved: its manifest has nothing left to stand for.
+    if let Err(not) = records.forget_manifest(mark) {
+        tracing::warn!("purlis: a released removal's manifest stays: {not}");
+    }
     if let Err(not) = records.step(
         mark,
         Step::Released {
@@ -344,10 +348,6 @@ fn remove_one(
     // where they were. A folder already gone has nothing in place to judge.
     if let Err(stop) = before_the_move(plane, asked, now, one, &mark, &marked, broker) {
         let why = stop.why();
-        // Released before its folder moved: its manifest has nothing left to stand for.
-        if let Err(not) = asked.records.forget_manifest(&mark) {
-            tracing::warn!("purlis: a released removal's manifest stays: {not}");
-        }
         release(asked.records, &mark, now, why.clone());
         piececlaim::let_go(plane, &at, who, took, false, now);
         return match stop {
