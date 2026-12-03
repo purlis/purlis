@@ -278,3 +278,113 @@ fn the_method_is_exempt_only_as_its_own_enum_value_and_a_merge_command_elsewhere
     }
     assert!(lines.lock().unwrap().is_empty());
 }
+
+/// What `gh api graphql` sends for an enqueue: `enqueuePullRequest`, pinned where `head` is.
+fn enqueue(s: &Scene, head: Option<&str>) -> Outcome {
+    let mut input = serde_json::json!({ "pullRequestId": "PR_kwDO_7" });
+    if let Some(head) = head {
+        input["expectedHeadOid"] = head.into();
+    }
+    s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            "mutation($input:EnqueuePullRequestInput!){enqueuePullRequest(input: $input){mergeQueueEntry{position}}}",
+            serde_json::json!({ "input": input }),
+        ),
+    )
+}
+
+/// **A pin is a whole commit id** (#8716): 40 hex digits (SHA-1) or 64 (SHA-256). A shorter one
+/// could only fail at the forge, or be read as a prefix of whatever commit it matches.
+#[test]
+fn under_log_a_pin_shorter_than_a_whole_commit_id_is_not_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Log, true);
+    for pin in [
+        &HEAD[..7],
+        &HEAD[..12],
+        &HEAD[..39],
+        "6dcb09b5b57875f334f61aebed695e2e4193db5e0",
+    ] {
+        let out = rest_merge(&s, "acme/app", "merge", Some(pin));
+        assert!(!forwarded(&out), "rest {pin}: {out:?}");
+        let out = gh_pr_merge(&s, "PR_kwDO_7", "MERGE", Some(pin));
+        assert!(!forwarded(&out), "graphql {pin}: {out:?}");
+        let out = enqueue(&s, Some(pin));
+        assert!(!forwarded(&out), "enqueue {pin}: {out:?}");
+    }
+    assert!(lines.lock().unwrap().is_empty());
+    let sha256 = format!("{HEAD}{}", &HEAD[..24]);
+    assert!(forwarded(&rest_merge(
+        &s,
+        "acme/app",
+        "merge",
+        Some(&sha256)
+    )));
+    assert!(forwarded(&gh_pr_merge(
+        &s,
+        "PR_kwDO_7",
+        "MERGE",
+        Some(&sha256)
+    )));
+}
+
+/// **A REST merge's `sha` is a JSON string** (#8716): a 40-digit JSON number read as its digits
+/// would be forwarded as a number, which the forge may read otherwise.
+#[test]
+fn under_log_a_rest_merge_whose_sha_is_a_number_is_not_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Log, true);
+    let digits = "1234567890123456789012345678901234567890";
+    for body in [
+        format!(r#"{{"merge_method":"merge","sha":{digits}}}"#),
+        format!(r#"{{"merge_method":"merge","sha":["{HEAD}"]}}"#),
+        r#"{"merge_method":"merge","sha":true}"#.to_owned(),
+    ] {
+        let out = s.send(
+            "PUT",
+            "api.github.com",
+            "/repos/acme/app/pulls/7/merge",
+            body.as_bytes(),
+        );
+        assert!(!forwarded(&out), "{body}: {out:?}");
+    }
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// **On GitHub a pinned merge's body is JSON** (#8716): a form-encoded pin is safe only while
+/// GitHub keeps refusing a body that is not JSON.
+#[test]
+fn under_log_a_form_encoded_github_merge_is_not_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Log, true);
+    let body = format!("merge_method=merge&sha={HEAD}");
+    let out = s.send(
+        "PUT",
+        "api.github.com",
+        "/repos/acme/app/pulls/7/merge",
+        body.as_bytes(),
+    );
+    assert!(!forwarded(&out), "{out:?}");
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// **An enqueue names the head it queues, as a merge does** (#8716): without `expectedHeadOid`
+/// the queue would merge whatever the head is when it reaches the front. `land-direct.sh` and
+/// `tools/land.mjs` already send it.
+#[test]
+fn under_log_an_enqueue_is_carried_only_pinned_to_its_head() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines, _) = scene(mode, true);
+        for pin in [None, Some(""), Some("HEAD")] {
+            let out = enqueue(&s, pin);
+            assert!(!forwarded(&out), "{mode:?}, {pin:?}: {out:?}");
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+        let out = enqueue(&s, Some(HEAD));
+        assert!(forwarded(&out), "{mode:?}: {out:?}");
+    }
+}

@@ -309,13 +309,29 @@ fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
         }
 }
 
-/// **Whether a merge's body names the head it merges**: one `sha`, a commit id in hex (#8712).
-/// The forge merges only while the head is that commit, so what is merged is what was pinned.
-fn pins_its_head(body: Option<&Body>) -> bool {
-    body.is_some_and(|body| match body_values(body, "sha").as_slice() {
-        [sha] => super::graphql::is_commit_id(sha),
-        _ => false,
-    })
+/// **Whether a merge's body names the head it merges**: one `sha`, a whole commit id in hex
+/// (#8712). The forge merges only while the head is that commit, so what is merged is what was
+/// pinned.
+///
+/// In a JSON body the `sha` is a JSON string (#8716): a number, read as its digits, would be sent
+/// as a number. On GitHub the body is JSON: a form-encoded pin holds only while GitHub keeps
+/// refusing a body that is not JSON. GitLab reads a form's `sha` as the pin it is.
+fn pins_its_head(kind: Kind, body: Option<&Body>) -> bool {
+    let Some(body) = body else {
+        return false;
+    };
+    match &body.json {
+        Some(json) => {
+            body.form.is_empty()
+                && matches!(json.get("sha"), Some(serde_json::Value::String(sha))
+                    if super::graphql::is_commit_id(sha))
+        }
+        None => {
+            kind == Kind::GitLab
+                && matches!(body_values(body, "sha").as_slice(),
+                    [sha] if super::graphql::is_commit_id(sha))
+        }
+    }
 }
 
 /// The merge method a GitHub merge's body names, where it is one value and one of the three the
@@ -1324,7 +1340,7 @@ pub(crate) fn decide(
     check_body(kind, method, rel, target, body, repo, merging)?;
     // A merge the merge routes carry names the head it merges (#8712): one without it would merge
     // whatever the head is when the forge reads it. It falls back to the hold.
-    if merging && merges_now(kind, method, rel) && !pins_its_head(body) {
+    if merging && merges_now(kind, method, rel) && !pins_its_head(kind, body) {
         return Err(Refusal::Merge);
     }
     if let Some(row) = relation_write(kind, method, rel) {
