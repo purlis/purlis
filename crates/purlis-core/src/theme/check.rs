@@ -392,6 +392,10 @@ pub const PAIRS: &[Pair] = &[
     p("state.unreadable", "list.selected", 3.0),
     p("needs-you.base", "list.selected", 3.0),
     p("accent.base", "list.selected", 3.0),
+    // The narrowed head's steps (N2.1 #8179, R-382): a button's words in the head's role, on the
+    // quiet tier's colour under the pointer and on the secondary's pressed.
+    p("list.selected", "text.quiet", 4.5),
+    p("list.selected", "text.secondary", 4.5),
     p("list.selected-edge", "list.selected", 3.0),
     // The palette's aimed row (#1682): its fill is the aim's, and its edge the selected rows'.
     p("list.selected-edge", "control.aimed", 3.0),

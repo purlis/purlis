@@ -73,7 +73,8 @@ import type { BranchPath, Catalogued, FileOn, FileRef, Offer } from "./actions";
 import { setSectionOpen, useClosedSections, type SectionId } from "./explorerSections";
 import { keepTreeFolds, keptTreeFolds } from "./explorerFolds";
 import type { WorkspaceState } from "./workspaceState";
-import { Breadcrumb, CockpitHeader, focusStands, useAheadBehind } from "./Cockpit";
+import { focusStands, useAheadBehind } from "./Cockpit";
+import { ExplorerHead, type ChatHere } from "./ExplorerHead";
 import { carriedReference, type Referenced } from "./references";
 import { pickable, useFilePicks, type Pickable } from "./filePicks";
 import { useLastRead } from "./editor/lastRead";
@@ -304,6 +305,8 @@ export const Explorer = memo(function Explorer({
   onSearchContents,
   onSearchKey,
   onDropFiles,
+  onOpenChat,
+  onNewChatHere,
 }: {
   /** The project, for reading a branch's folders. Without one no folder is read. */
   plane?: PlaneId;
@@ -372,6 +375,11 @@ export const Explorer = memo(function Explorer({
    * while the tree is the workspace's own folder; a drop anywhere else is left alone.
    */
   onDropFiles?: (workspace: string, drop: FinderDrop) => void;
+  /** **A chat in the narrowed place, chosen from the head's count** (N2.1, R-439): it comes
+   *  forward. */
+  onOpenChat?: (session: number) => void;
+  /** **New chat here**, on the narrowed head's line three (N3 makes it start the chat there). */
+  onNewChatHere?: () => void;
 }) {
   const has = (section: SectionId) => PART_SECTIONS[part].includes(section);
   /** Whether this draws the plane root's files (issue 1916): the strip is on the plane root,
@@ -869,6 +877,13 @@ export const Explorer = memo(function Explorer({
 
   /** Steps back out of the cockpit to the whole workspace. */
   const leave = () => onFocus?.(undefined);
+  /** Collapse all (#3343): every folder of this workspace's files closed. */
+  const collapseAll = () =>
+    setExpanded((was) => {
+      const mine = `${FILE_FOLD}${workspace}\u0000`;
+      const now = new Set([...was].filter((key) => !key.startsWith(mine)));
+      return now.size === was.size ? was : now;
+    });
 
   /** The `nav` each shape is drawn in, named for the view it is. */
   const named = PART_NAMES[part];
@@ -1097,20 +1112,31 @@ export const Explorer = memo(function Explorer({
           leave();
         }}
       >
-        <Breadcrumb
-          workspace={workspace}
-          repo={ref.repo}
-          name={ref.piece === null ? undefined : name}
-          onLeave={leave}
-        />
-        <CockpitHeader
-          name={on}
+        <ExplorerHead
+          kind={ref.piece === null ? "folder" : "branch"}
+          name={name}
           repo={ref.repo}
           piece={ref.piece}
-          apart={apart}
-          status={cockpitStatus}
+          branch={on}
+          facts={{
+            apart:
+              apart?.apart === undefined
+                ? undefined
+                : {
+                    ahead: apart.apart.ahead,
+                    behind: apart.apart.behind,
+                    base: apart.apart.base,
+                  },
+            changes: changesOf(cockpitStatus),
+          }}
+          trouble={apart?.trouble ?? cockpitStatus?.trouble}
           offers={offers}
           onPress={onPress}
+          chats={chatsIn(chats, cockpit.path)}
+          onOpenChat={onOpenChat}
+          onCollapseAll={collapseAll}
+          onNewChatHere={onNewChatHere}
+          onWholeWorkspace={leave}
         />
         {/* The workspace's read trouble is the Repos view's in the window (#1737), which is
             drawn whatever this is focused on: said here too, the Inbox would list it twice. */}
@@ -1183,13 +1209,6 @@ export const Explorer = memo(function Explorer({
           ? selected.repo
           : branchName(pieces[selected.repo], selected.piece);
   const finding = finds && filter.trim() !== "";
-  /** Collapse all (#3343): every folder of this workspace's files closed. */
-  const collapseAll = () =>
-    setExpanded((was) => {
-      const mine = `${FILE_FOLD}${workspace}\u0000`;
-      const now = new Set([...was].filter((key) => !key.startsWith(mine)));
-      return now.size === was.size ? was : now;
-    });
 
   return (
     <nav
@@ -3263,4 +3282,20 @@ export function fileTreeRows(workspace: string, top: BranchFolderRef, files: Fil
   const root = folderNode(workspace, top, "", files);
   root.kids.forEach((kid, i) => walkRows(kid, undefined, root.shows, i, root.kids.length, rows));
   return rows;
+}
+
+/** How many files the narrowed branch changed, once read (N2.1, line two). */
+function changesOf(read: StatusRead | undefined): number | undefined {
+  if (read?.status === undefined) return undefined;
+  return read.status.folders.find((one) => one.folder === "")?.count ?? 0;
+}
+
+/** **The chats working in the narrowed place** (N2.1, R-439): each whose folder is it or is
+ *  inside it, in the order the window lists them. */
+function chatsIn(chats: readonly OpenChat[], path: string | undefined): ChatHere[] {
+  if (path === undefined || path === "") return [];
+  const inside = `${path.replace(/\/+$/, "")}/`;
+  return chats
+    .filter((one) => one.cwd !== null && (one.cwd === path || one.cwd.startsWith(inside)))
+    .map((one) => ({ session: one.session, name: one.name }));
 }

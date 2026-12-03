@@ -4911,6 +4911,27 @@
         "empty-state.action.panel.gap": {
           "$ref": "#/$defs/part-gap"
         },
+        "explorer-head.root.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "explorer-head.root.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "explorer-head.root.border-colour": {
+          "$ref": "#/$defs/part-border-colour"
+        },
+        "explorer-head.hover.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "explorer-head.hover.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "explorer-head.pressed.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "explorer-head.pressed.text": {
+          "$ref": "#/$defs/part-text"
+        },
         "field.root.gap": {
           "$ref": "#/$defs/part-gap"
         },
