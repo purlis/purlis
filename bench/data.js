@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796255610109,
+  "lastUpdate": 1796257081486,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66486,6 +66486,48 @@ window.BENCHMARK_DATA = {
             "value": 101.59642400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.319, 101.571, 101.596, 102.519, 103.670 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d7fc089829bde44de4defb7d02b499b53b81904e",
+          "message": "Forge route: gh pr edit's updatePullRequest carries what the REST edit takes (#8677) (#8717)\n\nupdatePullRequest on the chat's own repo is held to what PATCH pulls/N\ntakes: title, body, baseRefName, state OPEN or CLOSED,\nmaintainerCanModify, plus the same-repo milestone #8360 carries and one\npullRequestId tied to an allowed repo. assigneeIds and projectIds pass\nonly empty; any other key (merge or auto-merge ones included) is\nrefused as the new GraphqlEditNotCarried, whose advice names the REST\nway. gh pr edit --add-label's label mutations are refused as LabelById\nand its assignee mutations as GraphqlEditNotCarried, not as an unknown\nmutation.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VRSN7PR9MW7X263KA8D1XC\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:28:19Z",
+          "tree_id": "7ff485fe7b9e3fe6696e41889d40c02c1dcb8ec8",
+          "url": "https://github.com/purlis/purlis/commit/d7fc089829bde44de4defb7d02b499b53b81904e"
+        },
+        "date": 1796257070903,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7272485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.710, 0.720, 0.727, 0.733, 0.735 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.418592500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.344, 16.370, 16.419, 16.449, 16.476 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9313095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.406, 101.837, 101.931, 102.287, 102.463 ms"
           }
         ]
       }
