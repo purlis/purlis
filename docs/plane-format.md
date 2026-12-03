@@ -7861,7 +7861,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     request holds them could not be told), `"closed_not_on_origin"`, `"ignored"` (files git
     ignores that are not a build's), `"linked_into"` (another folder links into it),
     `"own_git_state"` (git state of the folder's own), `"other_branch"` (its folder is on a
-    branch purlis did not cut) or `"unread"` (what would say could not be read). Kinds only:
+    branch purlis did not cut), `"unread"` (what would say could not be read) or
+    `"being_removed"` (another removal of its folder is under way, A2.3). Kinds only:
     no path, name or text of the folder's is kept, so nothing a chat chose reaches the record.
     A word this build does not know reads as `"unknown"`. Each look writes it afresh, and a look
     that takes the worktree away clears it. Absent where no look has kept it.

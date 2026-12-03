@@ -3040,6 +3040,31 @@ impl Chats {
         Ok(session)
     }
 
+    /// **What the window says where `chat` may not start in its branch folder** (A2.3, R-127,
+    /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
+    /// chat outside a branch folder, or one free to start there.
+    fn held_by_a_removal(&self, chat: &Chat) -> Option<String> {
+        let cwd = chat.cwd.as_deref()?;
+        let Some(at) = purlis_core::worktree::locate(&self.project, cwd) else {
+            // A path that names a branch folder but cannot be read as one is held (fail
+            // closed), and one that is gone is said to be; any other is no branch folder's.
+            let (repo, piece) = names_a_branch_folder(&self.project, cwd)?;
+            return Some(if cwd.symlink_metadata().is_err() {
+                format!("{repo}'s branch folder '{piece}' is gone. Start the chat on a new branch.")
+            } else {
+                purlis_core::piececlaim::NotStarted::Unread(
+                    "its folder could not be read".to_owned(),
+                )
+                .in_window()
+            });
+        };
+        let who =
+            purlis_core::pieces::Who::here(None, None, None).for_chat(chat.identity.id.clone());
+        purlis_core::piececlaim::starting(&self.project, &at, &who, jiff::Timestamp::now())
+            .err()
+            .map(|not| not.in_window())
+    }
+
     /// Says why chat `session` runs with no sandbox where the floor could not be applied
     /// (#2071, Q2), or that it does not: each start of a session says it again.
     fn floorless_at(&self, session: u32, why: Option<String>) {
@@ -5416,6 +5441,67 @@ impl Chats {
     /// already ended, and only that run is in the event log and this machine's count (#2250).
     #[allow(clippy::too_many_arguments)]
     fn open_it(
+        &self,
+        chat: &Chat,
+        program: String,
+        command: Vec<String>,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        harness: Option<Harness>,
+        declared: Option<&purlis_core::harness_declaration::Declaration>,
+        conversation: Option<String>,
+        how: purlis_core::reopen::Reopened,
+        plugins: &purlis_core::harness_plugin::Chosen,
+        sandbox: Option<&purlis_core::sandbox::Applied>,
+        unsandboxed: Option<&purlis_core::sandbox::Lifted>,
+        size: Size,
+        operator_shell: bool,
+        why: Why,
+        sign_in: Option<&purlis_core::profilesignin::AtStart>,
+        first_message: Option<&str>,
+    ) -> Result<u32, String> {
+        // A folder purlis is removing starts no chat (A2.3, R-127), on a profile or on none:
+        // refused before anything runs where its mark is already there. The person's own shell
+        // is not held (ADR 0027, amended 2026-11-29).
+        let held = !operator_shell;
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            return Err(refused);
+        }
+        let session = self.open_it_checked(
+            chat,
+            program,
+            command,
+            args,
+            env,
+            harness,
+            declared,
+            conversation,
+            how,
+            plugins,
+            sandbox,
+            unsandboxed,
+            size,
+            operator_shell,
+            why,
+            sign_in,
+            first_message,
+        )?;
+        // And read again now the chat is registered as open, under the lock a mark is taken
+        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
+        // two one always sees the other. Refused here, the session is closed.
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            if let Err(why) = self.close(session) {
+                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
+            }
+            return Err(refused);
+        }
+        Ok(session)
+    }
+
+    /// [`Self::open_it`] without the removal's check: the session, started again once where its
+    /// first run's project settings failed.
+    #[allow(clippy::too_many_arguments)]
+    fn open_it_checked(
         &self,
         chat: &Chat,
         program: String,
@@ -11392,6 +11478,38 @@ pub(crate) fn task_of(
     })
 }
 
+/// The `(repo, piece)` of the branch folder of the project at `project` that `cwd` lies in, or
+/// below: `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`. Read as written and with the
+/// links of both resolved as far as they are there, so a path spelled through a link names its
+/// folder even where the folder is gone.
+fn names_a_branch_folder(project: &Path, cwd: &Path) -> Option<(String, String)> {
+    let workspaces = project.join("workspaces");
+    let spellings = |path: &Path| [Some(path.to_path_buf()), real_as_far_as_there(path)];
+    spellings(cwd).into_iter().flatten().find_map(|cwd| {
+        spellings(&workspaces)
+            .into_iter()
+            .flatten()
+            .find_map(|workspaces| {
+                let mut parts = cwd.strip_prefix(&workspaces).ok()?.components();
+                let _ws = parts.next()?;
+                if parts.next()?.as_os_str() != purlis_core::worktree::DIR_NAME {
+                    return None;
+                }
+                let repo = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                let piece = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                Some((repo, piece))
+            })
+    })
+}
+
+/// `path` with the links of its longest part that is there resolved, and the rest as written.
+fn real_as_far_as_there(path: &Path) -> Option<std::path::PathBuf> {
+    path.ancestors().find_map(|there| {
+        let real = there.canonicalize().ok()?;
+        Some(real.join(path.strip_prefix(there).ok()?))
+    })
+}
+
 /// The built-in skills of the bundle beside this app, which count against a chat's skill budget
 /// in its restart stamp as they do where the chat is armed (SK-15).
 fn built_in_skills_here() -> Option<std::path::PathBuf> {
@@ -11429,3 +11547,7 @@ mod windows_tests;
 #[cfg(test)]
 #[path = "chats/tests/switching.rs"]
 mod switching_tests;
+
+#[cfg(all(test, unix))]
+#[path = "chats/tests/a_start_in_a_folder_being_removed.rs"]
+mod a_start_in_a_folder_being_removed_tests;

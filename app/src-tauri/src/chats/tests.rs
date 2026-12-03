@@ -1452,7 +1452,7 @@ fn no_claude_sandbox_for(chats: &Chats, root: &std::path::Path) {
     }
 }
 
-fn chat(program: &str, name: &str, resume: Option<&str>) -> Chat {
+pub(crate) fn chat(program: &str, name: &str, resume: Option<&str>) -> Chat {
     Chat {
         program: program.to_owned(),
         args: vec![],
