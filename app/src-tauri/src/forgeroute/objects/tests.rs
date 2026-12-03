@@ -317,7 +317,7 @@ const BY_ID: [&str; 4] = [
 #[test]
 fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     for mode in [Mode::Log, Mode::Off] {
-        for name in &BY_ID[..3] {
+        for name in ["mergePullRequest", "enqueuePullRequest"] {
             let (out, asked) = sent_pinned(mode, name, "PR_mine");
             assert!(
                 matches!(out, Outcome::Forward(_)),
@@ -325,6 +325,19 @@ fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
             );
             assert_eq!(asked, 1, "{name}: the forge was asked for the id");
         }
+    }
+}
+
+/// Auto-merge would merge later, whatever the checks and the head are by then, so it is held in
+/// every merge mode (#8766), on the chat's own pull request too.
+#[test]
+fn an_auto_merge_by_node_id_on_the_recorded_repo_is_refused_under_log_and_off() {
+    for mode in [Mode::Log, Mode::Off] {
+        let (out, _) = sent_pinned(mode, "enablePullRequestAutoMerge", "PR_mine");
+        assert!(
+            matches!(out, Outcome::Refused(Refusal::Merge)),
+            "{mode:?}: {out:?}"
+        );
     }
 }
 
