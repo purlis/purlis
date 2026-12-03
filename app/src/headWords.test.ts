@@ -42,7 +42,11 @@ describe("the narrowed head's words", () => {
     );
     // A count past the core's cap is that many or more; exactly the cap is said as it is (#1152).
     expect(
-      factsSaid({ repo: "purlis", kind: "branch", apart: { ahead: 10_001, behind: 10_000, base: "main" } }),
+      factsSaid({
+        repo: "purlis",
+        kind: "branch",
+        apart: { ahead: 10_001, behind: 10_000, base: "main" },
+      }),
     ).toBe("purlis · ↑10,000+ ↓10,000");
     // A branch with no base recorded says so, rather than a count.
     expect(
