@@ -393,7 +393,7 @@ fn a_forged_removed_line_is_refused_before_any_git_runs() {
         let before = fx.spawned("fix-a");
         let said = folder_restore(&fx.with(&with), ws, &id);
         assert!(
-            matches!(said, Err(RestoreStop::Untrusted { .. })),
+            matches!(said, Err(RestoreStop::BadArgument { .. })),
             "{ws} {id}: {said:?}"
         );
         assert_eq!(fx.spawned("fix-a"), before, "{ws} {id}: no git ran");
@@ -993,4 +993,20 @@ fn a_removed_line_is_never_read_from_a_chat() {
     assert_eq!(fx.restore(id), Err(RestoreStop::NotTheCommitKept));
     assert_eq!(fx.branches(), branches, "no branch made");
     assert!(fx.listed().is_empty(), "no folder made");
+}
+
+#[test]
+fn words_purlis_did_not_choose_reach_a_sentence_on_one_line_and_cut() {
+    // D28.14: git's words, the broker's and a path are shown as plain text, one line, capped.
+    let flat = super::plain_words("fatal: bad\nname\r\u{1b}[31mred\tthing");
+    assert_eq!(flat, "fatal: bad name [31mred thing");
+    let long = "word ".repeat(200);
+    let cut = super::plain_words(&long);
+    assert!(cut.chars().count() <= super::WORDS_AT_MOST + 1, "{cut}");
+    assert!(cut.ends_with("word…"), "cut at a word: {cut}");
+    let stop = RestoreStop::OpenElsewhere {
+        branch: "fix-a".to_owned(),
+        path: super::plain_words("/x/y\nInjected line"),
+    };
+    assert!(!stop.in_window().contains('\n'));
 }

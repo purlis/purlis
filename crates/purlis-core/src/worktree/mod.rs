@@ -1401,6 +1401,9 @@ pub fn readd(
     let named = match on {
         Readd::Branch(branch) => {
             name::branch_name_ok(branch)?;
+            if !name::plain_branch(branch) {
+                return Err(Refusal::BadBranchName(branch.to_owned()));
+            }
             let there = git::run(
                 &clone,
                 &[
@@ -1444,8 +1447,17 @@ pub fn readd(
     })?;
     let shown = path.display().to_string();
     let args: Vec<&str> = match on {
-        Readd::Branch(_) => vec!["worktree", "add", "--", &shown, named],
-        Readd::Detached(_) => vec!["worktree", "add", "--detach", "--", &shown, named],
+        // Never a branch guessed from a remote's: only the branch checked above is checked out.
+        Readd::Branch(_) => vec!["worktree", "add", "--no-guess-remote", "--", &shown, named],
+        Readd::Detached(_) => vec![
+            "worktree",
+            "add",
+            "--detach",
+            "--no-guess-remote",
+            "--",
+            &shown,
+            named,
+        ],
     };
     // Untimed, as a cut's: this checks out a tree.
     let added = git::run_untimed(&clone, &args)?;

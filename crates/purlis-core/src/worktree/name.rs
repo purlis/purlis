@@ -55,6 +55,33 @@ pub fn branch_name_ok(name: &str) -> Result<(), BadBranch> {
     Ok(())
 }
 
+/// **Whether `name` is a plain branch name** (R-172), for a name purlis did not choose itself (a
+/// Removed line's): a cut's rule
+/// ([`branch_name_ok`]), and none of what makes a ref name mean something else to git: no
+/// space, control character or `~^:?*[\\`, so no refspec or pattern; no `..`, `@{`, `//` or
+/// part beginning with `.`; not `@`, not ending in `/`, `.` or `.lock`; not beginning with `/`
+/// or `refs/`; and not a name git keeps for itself ([`reserved`]). Stricter than git's
+/// own grammar, never looser, so a name it refuses is one git might also refuse.
+pub fn plain_branch(name: &str) -> bool {
+    branch_name_ok(name).is_ok()
+        && !name
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains("//")
+        && name != "@"
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && !name.ends_with('.')
+        && !name.ends_with(".lock")
+        && !name.split('/').any(|part| part.starts_with('.'))
+        && !name
+            .get(..5)
+            .is_some_and(|start| start.eq_ignore_ascii_case("refs/"))
+        && !reserved(name)
+}
+
 /// Every ref charter names to git, fully qualified.
 ///
 /// `@` is a legal branch name, and `git merge --ff-only @` resolves HEAD rather than the

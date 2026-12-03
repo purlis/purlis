@@ -16,8 +16,9 @@
 //! - **Its own record** (R-173): `<state>/removing/<mark>.restore.jsonl` and its own lock,
 //!   never the mark's, so a deletion in flight and a Restore never wait on each other.
 //!   `restoring` (with `makes_branch`) is written once step 3's checks pass; then `restored`, or
-//!   `stopped` with why. [`recover`] settles one cut short and never removes anything but the
-//!   branch Restore made.
+//!   `stopped` with why where Restore decided to stop. A failure it cannot judge (a write, a
+//!   branch it made that would not go, steps 6-8) leaves `restoring` open, as a Restore cut short
+//!   does, and [`recover`] settles it, never removing anything but the branch Restore made.
 //! - **Unix only**, as the intent record and Removed are (D27.2).
 
 use std::path::{Path, PathBuf};
@@ -85,8 +86,10 @@ pub enum RestoreStop {
     DiskFull { free: u64, needs: u64 },
     /// git did not check the folder out: its words.
     CouldNotCheckOut { git: String },
-    /// The line, or what the command was handed, failed a check: why.
+    /// A field of the Removed line failed a check: which.
     Untrusted { why: String },
+    /// What the command was handed failed a check: which.
+    BadArgument { what: String },
     /// The hidden ref keeps another commit than the line names.
     NotTheCommitKept,
     /// Another purlis window holds `sweeper.lock` (R-545).
@@ -137,13 +140,14 @@ impl RestoreStop {
                 "Cannot restore: {why} in purlis's record of this folder is not one purlis \
                  accepts, so nothing was changed."
             ),
+            Self::BadArgument { what } => format!(
+                "Cannot restore: {what} it was asked for is not one purlis accepts, so nothing \
+                 was changed."
+            ),
             Self::NotTheCommitKept => "Cannot restore: the commit purlis kept is not the one \
                                        its record of this folder names, so nothing was changed."
                 .to_owned(),
-            Self::AnotherWindow => "Cannot restore here: another purlis window removes \
-                                    finished folders for this project. Restore it from that \
-                                    window."
-                .to_owned(),
+            Self::AnotherWindow => super::said::ANOTHER_WINDOW_SWEEPS.to_owned(),
             Self::NoSuchRemoval => {
                 "Cannot restore: purlis has no record of removing this folder.".to_owned()
             }
@@ -152,8 +156,8 @@ impl RestoreStop {
                 .to_owned(),
             Self::Refused { why } => format!("Cannot restore: {}.", why.trim_end_matches('.')),
             Self::Unreadable { why } => format!(
-                "Cannot restore: purlis could not read or write its own records ({why}), so \
-                 nothing was changed."
+                "Cannot restore: purlis could not read what it needs ({why}), so nothing was \
+                 changed."
             ),
         }
     }
@@ -219,7 +223,7 @@ impl Line {
 ///
 /// The id is the reader's own, a ULID by its type. `ws` is a workspace's name; `repo` passes
 /// `repo_name_ok`; `branch_name` and `base` are each empty or a plain branch name
-/// ([`plain_branch`]); `piece` is a folder's name whose place is inside `ws`, reached through no
+/// ([`name::plain_branch`]); `piece` is a folder's name whose place is inside `ws`, reached through no
 /// link ([`worktree::path_for`], [`worktree::confine::within_workspace`]); the commit is a whole
 /// id. What fails is said by which field, never by what it holds: a line's text is a chat's.
 pub fn check_line(plane: &Path, ws: &str, entry: &Entry) -> Result<Line, RestoreStop> {
@@ -236,7 +240,7 @@ pub fn check_line(plane: &Path, ws: &str, entry: &Entry) -> Result<Line, Restore
         if field.is_empty() {
             return Ok(None);
         }
-        if plain_branch(field) {
+        if name::plain_branch(field) {
             Ok(Some(field.to_owned()))
         } else {
             Err(untrusted(what))
@@ -263,32 +267,6 @@ pub fn check_line(plane: &Path, ws: &str, entry: &Entry) -> Result<Line, Restore
         fate: entry.branch,
         path,
     })
-}
-
-/// **Whether `name` is a branch's name Restore hands git**: a cut's rule
-/// ([`name::branch_name_ok`]), and none of what makes a ref name mean something else to git: no
-/// space, control character or `~^:?*[\\`, so no refspec or pattern; no `..`, `@{`, `//` or
-/// part beginning with `.`; not `@`, not ending in `/`, `.` or `.lock`; not beginning with `/`
-/// or `refs/`; and not a name git keeps for itself ([`name::reserved`]). Stricter than git's
-/// own grammar, never looser, so a name it refuses is one git might also refuse.
-fn plain_branch(name: &str) -> bool {
-    name::branch_name_ok(name).is_ok()
-        && !name
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
-        && !name.contains("..")
-        && !name.contains("@{")
-        && !name.contains("//")
-        && name != "@"
-        && !name.starts_with('/')
-        && !name.ends_with('/')
-        && !name.ends_with('.')
-        && !name.ends_with(".lock")
-        && !name.split('/').any(|part| part.starts_with('.'))
-        && !name
-            .get(..5)
-            .is_some_and(|start| start.eq_ignore_ascii_case("refs/"))
-        && !name::reserved(name)
 }
 
 /// **Restore folder** (R-171): re-cuts removal `removed_id` of workspace `ws` from its kept
@@ -342,7 +320,7 @@ pub(crate) fn folder_restore_cut(
         Settled::Nothing | Settled::Stopped | Settled::Busy => {}
     }
     // What stands at the place is read without git: a folder there now is never run in.
-    if line.path.symlink_metadata().is_ok() {
+    if stands(&line.path)? {
         return Err(RestoreStop::FolderThere {
             name: line.piece.clone(),
         });
@@ -353,14 +331,14 @@ pub(crate) fn folder_restore_cut(
 /// The command's arguments, checked: a workspace's plain name, and a ULID.
 fn arguments<'a>(ws: &'a str, removed_id: &str) -> Result<(&'a str, ulid::Ulid), RestoreStop> {
     if !crate::contain::workspace_name_ok(ws) {
-        return Err(RestoreStop::Untrusted {
-            why: "the workspace's name".to_owned(),
+        return Err(RestoreStop::BadArgument {
+            what: "the workspace".to_owned(),
         });
     }
     let id = removed_id
         .parse::<ulid::Ulid>()
-        .map_err(|_| RestoreStop::Untrusted {
-            why: "the removal's id".to_owned(),
+        .map_err(|_| RestoreStop::BadArgument {
+            what: "the removal".to_owned(),
         })?;
     Ok((ws, id))
 }
@@ -374,7 +352,45 @@ fn state_of(plane: &Path) -> Result<PathBuf, RestoreStop> {
 
 fn unreadable(why: impl std::fmt::Display) -> RestoreStop {
     RestoreStop::Unreadable {
-        why: why.to_string(),
+        why: plain_words(&why.to_string()),
+    }
+}
+
+/// The most characters of words purlis did not choose (git's, the broker's, a path) that a
+/// sentence carries.
+const WORDS_AT_MOST: usize = 500;
+
+/// **Words purlis did not choose, as a sentence carries them** (D28.14): every control
+/// character and line break a space, runs of space one, and cut at a word past
+/// [`WORDS_AT_MOST`] characters. Shown only as plain text.
+fn plain_words(said: &str) -> String {
+    let flat: String = said
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let words: Vec<&str> = flat.split_whitespace().collect();
+    let mut out = String::new();
+    for word in words {
+        let more = out.chars().count() + word.chars().count() + 1;
+        if !out.is_empty() && more > WORDS_AT_MOST {
+            out.push('…');
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.extend(word.chars().take(WORDS_AT_MOST));
+    }
+    out
+}
+
+/// **Whether anything stands at `path`**: one `lstat`, following no link. What cannot be told
+/// is an error, never "nothing there".
+fn stands(path: &Path) -> Result<bool, RestoreStop> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(why) => Err(unreadable(why)),
     }
 }
 
@@ -456,7 +472,9 @@ fn brokered<T>(
         then,
     ) {
         Ok(answered) => answered,
-        Err(NotRun::Repo(why)) => Err(RestoreStop::Refused { why }),
+        Err(NotRun::Repo(why)) => Err(RestoreStop::Refused {
+            why: plain_words(&why),
+        }),
         Err(NotRun::Folder(_)) => Err(RestoreStop::FolderThere {
             name: line.piece.clone(),
         }),
@@ -466,7 +484,7 @@ fn brokered<T>(
 /// The clone of `line`'s repo, checked to be one inside its workspace.
 fn clone_of(plane: &Path, line: &Line) -> Result<PathBuf, RestoreStop> {
     worktree::clone_dir(plane, &line.ws, &line.repo).map_err(|why| RestoreStop::Refused {
-        why: why.to_string(),
+        why: plain_words(&why.in_window()),
     })
 }
 
@@ -545,7 +563,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
             {
                 return Err(RestoreStop::OpenElsewhere {
                     branch: branch.clone(),
-                    path: row.path.display().to_string(),
+                    path: plain_words(&row.path.display().to_string()),
                 });
             }
             match ref_at(clone, &name::as_ref(branch))? {
@@ -624,16 +642,18 @@ fn stopped(
 
 /// The ref of `line`'s branch, deleted where it is still at the line's commit: only ever the
 /// branch Restore made.
-fn unmake_branch(clone: &Path, line: &Line, branch: &str) {
+fn unmake_branch(clone: &Path, line: &Line, branch: &str) -> bool {
     let heads = name::as_ref(branch);
     let ran = git::run(
         clone,
         &["update-ref", "-d", "--", &heads, &line.sha],
-        git::READ,
+        git::WRITES_RECORD,
     );
-    if !ran.as_ref().is_ok_and(git::Run::ok) {
+    let gone = ran.as_ref().is_ok_and(git::Run::ok);
+    if !gone {
         tracing::warn!("purlis: the branch {branch} a Restore made could not be deleted");
     }
+    gone
 }
 
 /// **git's words, as the window says them**: its last line, which says why it stopped (the lines
@@ -650,7 +670,7 @@ fn git_words(err: &str) -> String {
         .iter()
         .find_map(|lead| last.strip_prefix(lead))
         .unwrap_or(last);
-    last.chars().filter(|c| !c.is_control()).collect()
+    plain_words(last)
 }
 
 /// What a cut short ends with: nothing more is written, as when the process dies.
@@ -686,7 +706,7 @@ fn cut_again(
         let made = git::run(
             &clone,
             &["update-ref", "--", &name::as_ref(branch), &line.sha, &zeros],
-            git::READ,
+            git::WRITES_RECORD,
         )
         .map_err(unreadable)?;
         if !made.ok() {
@@ -704,21 +724,31 @@ fn cut_again(
         None => Readd::Detached(&line.sha),
     };
     if let Err(refused) = worktree::readd(with.plane, &line.ws, &line.repo, &line.piece, on) {
+        // A folder git did check out (a note after it failed) is no checkout that failed: its
+        // `restoring` stays open, and recovery finishes it, as for a Restore cut short.
+        if stands(&line.path).unwrap_or(true) {
+            return Err(unreadable(plain_words(&refused.in_window())));
+        }
         if plan.makes_branch
             && let Some(branch) = &line.branch
+            && !unmake_branch(&clone, line, branch)
         {
-            unmake_branch(&clone, line, branch);
+            // The branch it made is still there: `restoring` stays open, so recovery deletes
+            // it, and the window never says nothing was left behind.
+            return Err(unreadable(format!(
+                "the branch `{branch}` it made could not be deleted yet; purlis deletes it when \
+                 it next recovers"
+            )));
         }
-        let git = match refused {
-            worktree::Refusal::GitRefused { err, .. } => git_words(&err),
-            other => other.to_string(),
+        let stop = match refused {
+            worktree::Refusal::GitRefused { err, .. } => RestoreStop::CouldNotCheckOut {
+                git: git_words(&err),
+            },
+            other => RestoreStop::Refused {
+                why: plain_words(&other.in_window()),
+            },
         };
-        return Err(stopped(
-            with,
-            records,
-            line,
-            RestoreStop::CouldNotCheckOut { git },
-        ));
+        return Err(stopped(with, records, line, stop));
     }
     if cut(Point::Readded) {
         return Err(cut_short());
@@ -884,7 +914,10 @@ fn settle(
             let clone = clone_of(with.plane, line)?;
             let rows = listing(&clone)?;
             let at_place = rows.iter().find(|row| same_place(&row.path, &line.path));
-            let there = line.path.symlink_metadata().is_ok();
+            // What cannot be told is left alone: nothing is removed on it.
+            let Ok(there) = stands(&line.path) else {
+                return leave(records);
+            };
             match (at_place, &line.branch) {
                 (Some(row), Some(branch))
                     if there && row.prunable.is_none() && row.branch.as_ref() == Some(branch) =>
@@ -926,7 +959,9 @@ fn settle(
         Ok(settled) => settled,
         // A folder at the place that is not the one Restore checked out: left alone.
         Err(NotRun::Folder(_)) => leave(records),
-        Err(NotRun::Repo(why)) => Err(RestoreStop::Refused { why }),
+        Err(NotRun::Repo(why)) => Err(RestoreStop::Refused {
+            why: plain_words(&why),
+        }),
     }
 }
 
