@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796326617311,
+  "lastUpdate": 1796329080347,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67746,6 +67746,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1061525,
             "unit": "ms",
             "extra": "median of 5 runs: 100.481, 100.637, 101.106, 101.760, 106.062 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "269b1c8ab6acc9a011086c98550c13c2d0a2134b",
+          "message": "Runners: a driverless browser's end outlasts a link drop, and the #8782 review's follow-ups (#8805) (#8816)\n\n* Link: a program's end followed while no link is open is followed over the next one opened (#8805)\n\nWith no link of the project open as the routing followed a driverless\nbrowser's end, nothing was followed, so its BrowserOver and any fetch's\nhost over that link were held until the window quit. The end is now\nfollowed over the next link opened for the project (Connection::once_linked),\nstill never dialled or held for it. A link that ended tells a follower who\nasks after it at once, as with its host, so none waits on a link gone.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Link: a follower is told an end the link let go of before it asked (#8805)\n\nPast MOST_UNCLAIMED_ENDS the link lets the oldest end kept for nobody go,\nand a driverless browser's follower that asked after that waited for ever,\nits BrowserOver and link held until the window quit. Following a program's\nend now also asks the host whether it lists the program as ended, and\ntells the follower so. The bound is tested through hear and ended_before,\nnot only through UnclaimedEnds.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Routing: the app keeps no let-go pass's handle, which only tests join (#8805)\n\nShared::letting_go kept every let-go pass's JoinHandle in the app, though\nonly LetGoWaits, a test's, ever joined one. It is a test's field now; the\napp's passes run detached.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Link: a link down for a moment is no end of a program followed over it (#8805, D-8733-3)\n\nD-8733-3 says a link down for a moment is not the program's end, but a\nlink's end told every follower WithTheHost and when_a_program_ends passed\nit on as the end, so the routing let a link go while a driverless browser\nstill ran over it. A program's end is now followed by FollowedEnd: a link\nits host let go of moves the follow to the next link opened; one that ends\nfor good (the window ended it, or its runner or pool went, or its runner\nwas left behind) tells the follower. ADR 0068 amended (D-8805-1 to 3),\nchangelog fragment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Routing: a RunnerLink says its draining runner, never inferring it from its name (#8805)\n\nRunnerLink::runner() took a link as a draining runner's wherever its name\nwas not the pool's. It now holds the draining runner it is reached by the\nname of, or none, and the name is read from that.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Routing: a host left on a draining runner holds its RunnerLink, not a pool and runner loose (#8805)\n\nLeft kept its pool and its runner as two fields, and host_over compared\nthem by hand. It holds the link it reaches that runner over now, as\nMovedOffHost and BrowserOver do, and StayedHost carries it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Routing: MovedOffHost's link is read by its field alone (#8805)\n\nMovedOffHost had a link() accessor beside its link field, and both were in\nuse. The accessor is gone.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Link: past MOST_STARTS_KEPT only the oldest Start is let go of, as past MOST_UNCLAIMED_ENDS (#8805)\n\nThe registry calls MOST_STARTS_KEPT a backstop like MOST_UNCLAIMED_ENDS,\nbut it still cleared every Start it kept at once. Both are now an\nOldestGoFirst, which lets the oldest kept go past its bound.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Test: a routed pool's driverless browser's end is waited for, not slept for (#8805)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Review of #8805: a follower is told as the host lists its program no more or its pool goes, and holds no link\n\nFrom the code review: a program the host no longer lists (closed while no\nlink heard it) counts as ended, not only one listed with an exit; a\nfollower waiting for the next link is told as its pool is removed, since\nnone will open; the end of a draining runner's link a host stays on is the\nend there, never followed over the pool's next link, which reaches another\nrunner; the link stayed on is held weakly; a project with no id says it\nwill not ask. The test of a link that drops waits for the follow to move\non, not a fixed sleep. ADR amendment updated.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Routing: let-go passes are counted, not kept by handle, in the app and its tests alike (#8805)\n\nThe #8816 review: letting_go was split between cfg(test) and cfg(not(test))\narms. A pass now counts itself from before it is spawned and down as it\nends (PassEnds), and LetGoWaits waits for the count to reach none. No\nhandle is kept, and the shipped path is the tested one.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Review of #8816: an end heard while the link was down is told once the project is held again; unknown is never ended\n\nB1: the host was asked whether a program ended as the new link opened,\nbefore the project was held on it, and refused; the end of a browser that\nended while the link was down was never told. It is asked once the project\nis held on the link (HostLink::once_held).\nB2: Connection::of_project handed back a link its host let go of, so none\nwas dialled in its place and a follow waited for ever. An ended link is\nforgotten and the next ask dials anew (closes #8814).\nB3: a program the host does not list was told ended, though a host lists\nnothing to a link it does not know the window of and no browser to an\nolder window. Only one listed with an exit is.\nN1: a follower waiting for a link to a runner that went, or to a fresh\nrunner's connection that went, is told, as at a pool's removal.\nAlso: the tells go through the link's one async tell (no raw\nspawn_blocking, over the hand-off ceiling); EndsForGood and TellOnce name\nwhat travelled loose; tests drive the real sequences (a host-side drop\nwith no hand-made forget, a real eviction, the ended_before bound through\nhear) and none passes on the merge base without a reason.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n* Review of #8816: a program its host forgot is ended where the host lists all it holds; a runner's going tells only its own waiters\n\n(1) Counting only 'listed with an exit' left a follower waiting for ever\non a browser the runner closed, or forgot as its host quit or started\nagain, while the link was down: the host lists it no more and tells no\nnew link of it. Where the host lists every program it holds for the\nwindow (1.39 or later, and not relayed or named on the link), a program\nit leaves out has ended. Elsewhere, unknown is still never ended.\n(2) A runner's going told every waiter on the pool's connection, though\nanother project's browser ran on the runner still kept. Each waiter now\nremembers the runner its link reached, and only waiters after a link to\nthe runner gone are told, whether or not the window still held that link.\nAlso: when_it_ends is main's again for every other caller, and only a\nfollow is told WithTheHost on a link that ended; a NotHeld push and a\nlink's end clear what was held on it; a program's end is told off the\nruntime's workers; the listing decision is two pure functions, tested\nwithout racing two answers; #8814's re-dial is tested, and needs no\nbackoff, as one ask dials once.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y2WK9F5HAK8XXW50TMSE9D\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T19:32:33Z",
+          "tree_id": "69613f6c80a56bc9bad7a76b9ff798cfa4099735",
+          "url": "https://github.com/purlis/purlis/commit/269b1c8ab6acc9a011086c98550c13c2d0a2134b"
+        },
+        "date": 1796329071575,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7110295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.702, 0.711, 0.716, 0.723 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7425875,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.571, 16.599, 16.743, 16.816, 16.904 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9412055,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.326, 101.758, 101.941, 102.110, 102.848 ms"
           }
         ]
       }
