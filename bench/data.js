@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796268003574,
+  "lastUpdate": 1796268347439,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66822,6 +66822,48 @@ window.BENCHMARK_DATA = {
             "value": 105.53863949999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.874, 101.750, 105.539, 105.683, 107.127 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ecef341f34cd06dd6ec92cb8cb987a93499754f9",
+          "message": "K1: phase 1's tracer runs end to end, and its gate report (#8136) (#8639)\n\n* K1: the tracer runs end to end from a held project to the Repos view, and the window's fixture matches what the app sends (#8136)\n\nThe app half holds a two-repo project over MockRuntime on the VirtualClock, behind a git that\nnever answers three folders, steps the open sweep and one timer tick, and writes what the window\nis sent to app/src/ReposView.tracer.json. The window half draws it in the unmounted ReposView and\nchecks it field for field against V3's typed fixture.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n* K1: phase 1's gate report (#8136)\n\ndocs/research/2026-12-repos-view-phase-1-gate.md records each gate item K1 carries (R-565, R-001,\nR-279, R-004, R-633, R-461, R-486, R-509, R-561, R-580) with its evidence from main and this\nbranch, and the two live items waiting on the person's run of work/repos-view/k1-live.sh.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n* K1: review fixes: the contract check covers every state, and the tick waits for the sweeper\n\nunlike() names what the typed side cannot read a sent value against (an empty list, a null, a\nkind it never shows) and reads each list item against its closest typed item; the typed side has\na row in every state core serializes (EVERY_STATE, moved to reposModelStates.testkit.ts). The\ntimer tick now waits until the sweeper waits for its next due, so a timer that runs is seen\n(red with timer_only() mutated to false). Fixture paths are rewritten on the JSON value, so the\nfixture matches on Windows too.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n* K1: the tracer's fixture is read by Rust, and the live items the plane cannot risk are deferred\n\ntools/ci-scope.mjs lists app/src/ReposView.tracer.json in READ_BY_RUST, so a change to it runs\nthe Rust tests that read it. The gate report keeps the dry run as waiting on the person's run of\nk1-live.sh, and defers the tick's folder count and the live answer in the story to the person's\nown app once a dev release carries V3, or X1.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n* K1: the tracer test names the event by its type, so the event's name stays written where it is sent\n\nrepos_model_changed_is_emitted_to_this_apps_windows_only (R-282) failed in CI on the tracer's\ndoc comments, which spelled the event's name.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n* K1: the gate report counts the folders around the dry runs as its removes-nothing evidence\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n* K1 review: Finished · proposed · not chosen yet is in core's snapshot of every state, not added by the tracer's check\n\nThe contract check's typed side added the state itself; without it the check fails on on-base's\nand squashed's state. It is now in core's every_folder_state() (reposModel.rows.json, and the\n168-folder model.json, whose cycle is now 18 states: 158 rows read) and in EVERY_STATE. The gate\nreport says the dry run's counts go on epic #8127, and #8136 closes by hand then.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n* K1: the gate report records the person's dry run, posted on epic #8127\n\nAll 204 Kept lines from before V1.2 are on main, plus D9.1's keep of a branch whose pull request\nclosed unmerged; both builds would remove 0 finished folders and keep 144; 149 folders before and\nafter. The tick count and the live story stay deferred.\n\nPart of #7990\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TS5MAG93WNSN3P2G3CPB7V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T02:37:09Z",
+          "tree_id": "30e61f03028db7891af93e53daa42e39bd42872b",
+          "url": "https://github.com/purlis/purlis/commit/ecef341f34cd06dd6ec92cb8cb987a93499754f9"
+        },
+        "date": 1796268336413,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6923615000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.670, 0.686, 0.692, 0.705, 0.723 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.710977,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.503, 16.662, 16.711, 16.714, 16.720 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.96882149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.008, 101.559, 101.969, 102.312, 103.637 ms"
           }
         ]
       }
