@@ -4,7 +4,8 @@
 /**
  * **The prerequisite modal** (#7719, ADR 0130 §4): the project's open policy prerequisite, raised
  * as an alert of the dialog family, under Waiting and Broken, with a foreign seal key, on a linked
- * page, and the Notice an Accept leaves. Each is drawn, held to axe, walked by the keyboard and
+ * page, and the Notice an Accept leaves; and the prerequisite's own Notice (#7720), which stands
+ * after the answer that grants nothing and raises the alert again. Each is drawn, held to axe, walked by the keyboard and
  * compared with its baseline in Chromium and WebKit; the baselines are drawn by the pull
  * request's `stories` run only, and Chromium's only when that run has the `update-baselines`
  * label (the ready gate runs WebKit alone on a pull request). The core is faked at its command
@@ -23,6 +24,7 @@ import {
   ACCEPT_IN_THE_WINDOW,
   BROKEN_SUMMARY,
   PrerequisiteDialog,
+  REVIEW_POLICY,
   forgetPrerequisiteAnswers,
 } from "./PrerequisiteDialog";
 
@@ -46,6 +48,7 @@ const WAITING: PolicyPrerequisite = {
   needs_new_key: false,
   after_new_key: false,
   nothing_kept: false,
+  seal_not_kept: null,
   policy: LOOSER,
 };
 
@@ -165,5 +168,30 @@ export const PolicyAccepted: Story = {
       "Tab reaches the Notice's Dismiss",
     );
     expectFocusInSight();
+  },
+};
+
+/**
+ * **The prerequisite's Notice** (#7720, ADR 0130 §6): the answer that grants nothing was given
+ * this run, so no alert is raised, and the Notice stands with no Dismiss. Its one way out, Review
+ * policy…, raises the alert again, and Esc gives the same answer once more.
+ */
+export const StandingNotice: Story = {
+  args: { entry: { ...WAITING, state: "deferred", reasons: ["broken"] } },
+  play: async ({ userEvent }) => {
+    const page = within(document.body);
+    const review = await page.findByRole("button", { name: REVIEW_POLICY });
+    await expect(page.queryByRole("alertdialog")).toBeNull();
+    await expect(page.queryByRole("button", { name: /Dismiss/ })).toBeNull();
+    await pictureNow();
+    await userEvent.tab();
+    await untilFocused(() => review, "Tab reaches Review policy…");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await opened("Work in strict mode");
+    await settles();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(page.queryByRole("alertdialog")).toBeNull());
+    await expect(page.getByRole("button", { name: REVIEW_POLICY })).toBeVisible();
   },
 };

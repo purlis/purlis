@@ -221,7 +221,7 @@ fn allow_is_audited_kept_on_this_machine_and_never_written_to_the_registry() {
     let ctx = Ctx::new(root, Env::of(&[]));
     assert_eq!(brokered::authorise(&ctx, Some("steward"), "devops"), Ok(()));
     assert_eq!(refusals.of(3), [], "the Notice is answered");
-    assert_eq!(told_allowed(&grant, false), TOLD_DEVOPS);
+    assert_eq!(told_allowed(&grant, false, &[]), TOLD_DEVOPS);
 }
 
 /// What chat 3 is told once steward is allowed `devops`, where steward declares no tool
@@ -253,13 +253,13 @@ fn the_allowed_chat_is_told_what_now_runs_and_a_tool_only_where_one_is_declared(
         persona: "steward".to_owned(),
     };
     for (tooled, said) in [(false, TOLD_DEVOPS), (true, TOLD_DEVOPS_TOOLED)] {
-        let told = told_allowed(&grant, tooled);
+        let told = told_allowed(&grant, tooled, &[]);
         assert_eq!(told, said);
         assert!(!told.contains("again"), "{told}");
         assert!(told.contains("purlis secret list devops"), "{told}");
         assert!(told.contains("stays refused"), "{told}");
     }
-    assert!(!told_allowed(&grant, false).contains("secret exec"));
+    assert!(!told_allowed(&grant, false, &[]).contains("secret exec"));
 }
 
 #[test]
@@ -748,18 +748,18 @@ fn the_notice_says_what_became_of_the_line_and_the_line_is_one_paste_and_one_ent
     let head = "Allowed. Chats opened as steward can use vault devops in this project on \
                 this machine.";
     assert_eq!(
-        allowed_said(&grant, Told::Sent),
+        allowed_said(&grant, Told::Sent, &[]),
         format!("{head} The chat is told what now runs. It does not restart.")
     );
     assert_eq!(
-        allowed_said(&grant, Told::Queued),
+        allowed_said(&grant, Told::Queued, &[]),
         format!("{head} The chat is told what now runs when its turn ends. It does not restart.")
     );
     assert_eq!(
-        allowed_said(&grant, Told::NotSent),
+        allowed_said(&grant, Told::NotSent, &[]),
         format!("{head} The chat is told when it next starts a turn. It does not restart.")
     );
-    let sent = sent_as(&told_allowed(&grant, false));
+    let sent = sent_as(&told_allowed(&grant, false, &[]));
     assert!(
         sent.starts_with("\x1b[200~⬢ purlis: using vault `devops` — Allowed"),
         "{sent:?}"
@@ -958,4 +958,235 @@ fn keep_blocked_on_a_vault_both_tagged_and_allowed_points_at_the_tag_which_remov
          chat's runs on it. The project's vaults tag it for devops: change that tag \
          to stop them. It is in Settings › Sandbox › Network › Allowed too."
     );
+}
+
+/// #8669: a vault's Allow arms none of the tools its persona declares with it, which wait on
+/// the persona's own hosts-and-tools Allow. Neither the chat nor the person is told they run.
+#[test]
+fn a_vault_allow_says_which_declared_tools_still_wait_on_their_own_allow() {
+    let grant = sandbox::local::VaultGrant {
+        vault: "devops".to_owned(),
+        persona: "steward".to_owned(),
+    };
+    let waiting = ["kubectl".to_owned()];
+    let said = allowed_said(&grant, Told::Sent, &waiting);
+    assert!(
+        said.ends_with(
+            "steward's tools kubectl still wait on their own Allow: steward's hosts and tools, \
+             its row in Asks under the ✋. Allow that too, then start the chat again."
+        ),
+        "{said}"
+    );
+    let told = told_allowed(&grant, true, &waiting);
+    assert!(!told.contains("now run ("), "{told}");
+    if brokered::runs_a_chats_command_here() {
+        assert!(
+            told.contains(
+                "The tools steward declares with it (kubectl) do not run yet: they wait on a \
+                 separate Allow, steward's hosts and tools"
+            ),
+            "{told}"
+        );
+    }
+    // Nothing waiting: the Notice says nothing more, and the line is as before.
+    assert!(!allowed_said(&grant, Told::Sent, &[]).contains("still wait"));
+    assert_eq!(told_allowed(&grant, true, &[]), TOLD_DEVOPS_TOOLED);
+}
+
+// ---- a refusal the app makes itself: a browser login's (#8583) ------------------------------
+
+/// Chat 3 as steward, its start having armed browser login `qa-login`, whose password is `devops`'s
+/// `pass`: a vault tagged for devops, not steward. The vault holds that value.
+fn a_login_chat(root: &std::path::Path) -> brokered::Asker {
+    use purlis_core::sandbox::tools::{Handed, Ready, Tool, login};
+    std::fs::write(root.join("d.json"), r#"{"pass": "p4ss-word"}"#).expect("the vault's file");
+    let tool = Tool {
+        login: Some(login::Login {
+            url: "https://qa.example.test/login".to_owned(),
+            origin: "https://qa.example.test".to_owned(),
+            form: None,
+        }),
+        ..Tool::one("qa-login", "devops", login::PASS_VAR, Handed::File, "pass")
+    };
+    let mut chat = asker(root, Some("steward"));
+    chat.confines = Some(sandbox::Confines {
+        tools: vec![Ready {
+            tool,
+            program: std::path::PathBuf::new(),
+        }],
+        ..sandbox::Confines::default()
+    });
+    chat
+}
+
+/// What the app tells chat `chat` of its login `qa-login`, refused: `login_of`'s own path.
+fn login_refusal_said(
+    root: &std::path::Path,
+    refusals: &Refusals,
+    chat: &brokered::Asker,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+) -> String {
+    let why = brokered::login_for(chat, "qa-login", false).expect_err("refused");
+    login_refused_said(&plane(root), refusals, chat, "qa-login", false, tell, &why)
+}
+
+#[test]
+fn a_login_refused_its_vault_raises_the_vaults_allow_notice_once_and_says_it_is_waiting() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+
+    let first = login_refusal_said(root, &refusals, &chat, &tell);
+    assert!(
+        first.contains("press Allow on this chat's vault notice"),
+        "{first}"
+    );
+    assert!(first.ends_with(&waiting_said("devops")), "{first}");
+    let raised = heard.lock().unwrap().clone();
+    assert_eq!(raised.len(), 1, "one Notice: {raised:?}");
+    assert_eq!(raised[0].vault, "devops");
+    assert_eq!(raised[0].persona, "steward");
+    assert_eq!(raised[0].session, 3);
+    assert_eq!(refusals.of(3).len(), 1);
+
+    // The chat tries again, as the reporter did four times: no second Notice, the same words.
+    let again = login_refusal_said(root, &refusals, &chat, &tell);
+    assert_eq!(again, first);
+    assert_eq!(heard.lock().unwrap().len(), 1, "no duplicate Notice");
+    assert_eq!(refusals.of(3).len(), 1);
+}
+
+#[test]
+fn allow_on_a_logins_vault_notice_lets_the_login_go_ahead() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (_, tell) = told();
+    login_refusal_said(root, &refusals, &chat, &tell);
+
+    let heard = Audits::default();
+    let Ok(Allowed::Made { grant, .. }) =
+        allow(root, &refusals, &steward(), "devops", &auditing(&heard), 1)
+    else {
+        panic!("allowed");
+    };
+    assert_eq!(grant.target(), "devops for steward");
+    assert_eq!(refusals.of(3), [], "the Notice is answered");
+    assert_eq!(
+        brokered::login_vault_refused(&chat, "qa-login", false),
+        None
+    );
+    // Every check of the login's, short of reading its value (whose read seals what it hands,
+    // and is the core's to test), now passes.
+    brokered::login_allowed(&chat, "qa-login", false).expect("the login goes ahead");
+}
+
+#[test]
+fn a_login_whose_vault_the_person_kept_blocked_raises_nothing_and_says_so() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    refusals.keep_blocked(3, "devops");
+
+    let said = login_refusal_said(root, &refusals, &chat, &tell);
+    assert!(
+        said.ends_with("kept vault devops blocked for this chat, so no notice is raised again: go on without it."),
+        "{said}"
+    );
+    assert!(heard.lock().unwrap().is_empty(), "nothing raised");
+}
+
+#[test]
+fn a_login_refused_its_vault_under_policy_that_forbids_allow_never_says_an_allow_waits() {
+    let project = project();
+    let root = project.path();
+    let chat = a_login_chat(root);
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    sandbox::policy::set_for_this_test(sandbox::policy::Locks::parse(
+        r#"{"sandbox": {"vault-grants": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    ));
+    let said = login_refusal_said(root, &refusals, &chat, &tell);
+    sandbox::policy::set_for_this_test(sandbox::policy::Locks::none());
+
+    assert!(!said.contains("press Allow"), "{said}");
+    assert!(!said.contains(&waiting_said("devops")), "{said}");
+    assert!(
+        said.ends_with(&shown_without_allow_said("devops")),
+        "{said}"
+    );
+    // The Notice is still raised, and offers no Allow.
+    let raised = heard.lock().unwrap().clone();
+    assert_eq!(raised.len(), 1, "one Notice: {raised:?}");
+    assert!(raised[0].locked.is_some(), "{raised:?}");
+}
+
+// ---- a Secret ask into a vault the persona may not use (#8583) -------------------------------
+
+#[test]
+fn a_secret_ask_into_a_vault_the_persona_may_not_use_raises_the_vaults_allow_notice_once() {
+    use purlis_core::secrets::ask::Said;
+    let project = project();
+    let root = project.path();
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    let asked = || Said::AllowAsked {
+        vault: "devops".to_owned(),
+        key: "pass".to_owned(),
+    };
+    let chat = asker(root, Some("steward"));
+    for _ in 0..2 {
+        assert_eq!(
+            allow_asked(&plane(root), &refusals, &chat, &tell, asked()),
+            asked()
+        );
+    }
+    let raised = heard.lock().unwrap().clone();
+    assert_eq!(raised.len(), 1, "one Notice: {raised:?}");
+    assert_eq!((raised[0].session, raised[0].vault.as_str()), (3, "devops"));
+    // Any other answer is the core's, untouched, and raises nothing.
+    let filled = Said::Filled {
+        vault: "loose".to_owned(),
+        key: "pass".to_owned(),
+    };
+    assert_eq!(
+        allow_asked(&plane(root), &refusals, &chat, &tell, filled.clone()),
+        filled
+    );
+    assert_eq!(heard.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_secret_ask_into_a_vault_the_person_kept_blocked_is_declined_and_raises_nothing() {
+    use purlis_core::secrets::ask::{DECLINED_BY_THE_PERSON, Said};
+    let project = project();
+    let root = project.path();
+    let refusals = Refusals::default();
+    let (heard, tell) = told();
+    refusals.keep_blocked(3, "devops");
+    let said = allow_asked(
+        &plane(root),
+        &refusals,
+        &asker(root, Some("steward")),
+        &tell,
+        Said::AllowAsked {
+            vault: "devops".to_owned(),
+            key: "pass".to_owned(),
+        },
+    );
+    assert_eq!(
+        said,
+        Said::Declined {
+            vault: "devops".to_owned(),
+            key: "pass".to_owned(),
+            reason: DECLINED_BY_THE_PERSON.to_owned(),
+        }
+    );
+    assert!(heard.lock().unwrap().is_empty());
 }

@@ -542,7 +542,10 @@ fn allowed_tool(
             program: PathBuf::new(),
         })
         .collect();
+    // The program is the runner's, so a refusal names every condition rather than judge this
+    // machine's search path (#8669).
     let ready = tools::declared(
+        None,
         &armed,
         &declared,
         persona,

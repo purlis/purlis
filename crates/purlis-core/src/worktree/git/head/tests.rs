@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::{open, open_as};
+use super::{clone_refs, open, open_as};
 use crate::enforcement::manifest_at_head_for_tests as manifest_at_head;
 use crate::forklock::counting::counted;
 
@@ -122,6 +122,19 @@ fn a_gitoxide_key_in_the_repositorys_config_is_left_to_git() {
     assert!(open(dir.path()).is_some(), "the control is read in process");
     git(dir.path(), &["config", "gitoxide.core.refsNamespace", "x"]);
     assert!(open(dir.path()).is_none(), "read in process");
+}
+
+#[test]
+fn a_gitoxide_key_in_a_clones_config_leaves_its_refs_to_git() {
+    // The same key moves the refs a clone's in-process read would see (#8631 meets the review
+    // of #8649): such a clone's refs are git's to read too.
+    let dir = a_repository(OPEN);
+    assert!(
+        clone_refs(dir.path()).is_some(),
+        "the control is read in process"
+    );
+    git(dir.path(), &["config", "gitoxide.core.refsNamespace", "x"]);
+    assert!(clone_refs(dir.path()).is_none(), "read in process");
 }
 
 #[test]

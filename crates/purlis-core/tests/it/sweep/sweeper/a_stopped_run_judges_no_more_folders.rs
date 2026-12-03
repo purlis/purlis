@@ -39,6 +39,7 @@ fn swept(plane: &std::path::Path, stopped: bool) -> (purlis_core::sweep::Swept, 
                 isolation: &Isolated::default(),
                 limits: &Limits::default(),
                 stopped: &move || stopped,
+                cache: &purlis_core::finished::RequestCache::empty(),
             },
         )
     });

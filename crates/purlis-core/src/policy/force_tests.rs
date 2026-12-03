@@ -1724,3 +1724,72 @@ fn a_head_that_was_not_read_stably_purges_no_grant() {
     let _ = retire_lost_grants(&root, &sources(&root), &answers::standing(&root), None);
     assert!(!holds(), "a grant of a rule in no side is lost");
 }
+
+#[test]
+fn an_object_format_the_config_adds_never_makes_a_head_with_commits_no_commit() {
+    // #8634: git asked for `HEAD` after the configuration names an object format the
+    // repository is not in exits 1 with nothing said, as where there is no commit yet.
+    let m = machine();
+    let root = plane(&m, &[("purlis.toml", STRICT)]);
+    let config = root.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).expect("the config");
+    text.push_str("[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n");
+    std::fs::write(&config, text).expect("the config written");
+    let read = Version::at_head(&root);
+    assert!(matches!(read, Head::Unread), "{read:?}");
+    assert_eq!(Version::head_sha(&root), None);
+}
+
+#[test]
+fn a_head_whose_commit_is_lost_is_unread_never_no_commit() {
+    // #8388: the commit `HEAD` names is gone from the object store.
+    let m = machine();
+    let root = plane(&m, &[("purlis.toml", STRICT)]);
+    let sha = git(&root, &["rev-parse", "HEAD"]);
+    std::fs::remove_file(root.join(".git/objects").join(&sha[..2]).join(&sha[2..]))
+        .expect("the commit lost");
+    let read = Version::at_head(&root);
+    assert!(matches!(read, Head::Unread), "{read:?}");
+}
+
+#[test]
+fn a_plane_with_no_commit_yet_still_reads_as_none() {
+    // The control: the files the read believes in place of git's word say "no commit" too.
+    let m = machine();
+    let root = m.dir.path().join("fresh");
+    std::fs::create_dir_all(&root).expect("a plane");
+    git(&root, &["init", "-q"]);
+    let read = Version::at_head(&root);
+    assert!(matches!(read, Head::NoCommit), "{read:?}");
+}
+
+/// Review of #7471, round 2: **the cool-off the app reads** (`asking::cool_off_in`, which is
+/// `CoolOff::from_limits` over [`limit`] in the plane) **takes an unaccepted loosening nowhere**:
+/// a cool-off cut short in the committed project waits for the press, the accepted copy's (the
+/// shipped one) still holds, and a longer one holds at once. Here, not in the app, because the
+/// accepted copy needs the sealed store's test seam.
+#[test]
+fn an_unaccepted_shorter_cool_off_does_not_take_effect() {
+    use crate::askrules::CoolOff;
+    let cool_off = |root: &Path, standing: &Standing| {
+        CoolOff::from_limits(&|key| limit(&sources(root), standing, key))
+    };
+    let m = machine();
+    let shorter = "[policy.limits.asks]\ncool-off-for-minutes = 5\ncool-off-within-minutes = 5\n";
+    let root = plane(&m, &[("purlis.toml", shorter)]);
+    let said = cool_off(&root, &holding(vec![]));
+    assert_eq!(
+        said,
+        CoolOff::shipped(),
+        "nothing accepted: the shipped cool-off holds"
+    );
+    assert_eq!(said.for_secs, 60 * 60);
+    // Once that version is the accepted copy, it is in force.
+    let accepted_short = cool_off(&root, &holding(vec![accepted(&limits(shorter))]));
+    assert_eq!(accepted_short.for_secs, 5 * 60);
+
+    // A longer cool-off tightens: in force before any press.
+    let longer = "[policy.limits.asks]\ncool-off-for-minutes = 240\n";
+    let root = plane(&m, &[("purlis.toml", longer)]);
+    assert_eq!(cool_off(&root, &holding(vec![])).for_secs, 240 * 60);
+}

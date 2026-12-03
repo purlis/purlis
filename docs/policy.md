@@ -55,7 +55,11 @@ it holds every merge for your press, though the hook runs `watch` as `log`. Unde
 merge through its own forge route (REST, GraphQL, auto-merge, the merge queue, GitLab's merge and
 merge when the pipeline succeeds, and so `gh pr merge` and `glab mr merge`) goes through, and
 `log` writes one line to the chat's enforcement log (the chat and the repo, never the request);
-under `enforce` it is still a held act the window asks you about. Only a repo your chat's own run
+under `enforce` it is still a held act the window asks you about. **A merge goes through only
+pinned to its head**: the REST merge names its `sha`, GraphQL's `mergePullRequest` its
+`expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's merge its `sha`, each a
+commit id. One that is not pinned is held in every mode, since the forge would merge whatever the
+head is when it reads it (#8712). Only a repo your chat's own run
 recorded, a branch merge, a tag, a release, a ruleset and the repository's administration stay
 refused, an administrator's lock keeps the family enforced, and a policy purlis cannot read is
 `enforce` (ADR 0128, amended 2026-11-22).
@@ -165,8 +169,11 @@ when the chat started, waits for a restart (ADR 0133, amended 2026-11-25).
 
 ## When a guard is wrong about your case
 
-Set its family to `log` in `[policy]`, commit it, and press Accept in the window; the chat's
-next start runs it that way. Or run the command yourself, in your own terminal: these guards
+Set its family to `log` in `[policy]`, commit it, and press Accept in the window; every chat
+of the project running then follows it from its next step: its hook, the policy a task it
+dispatches starts with, and its forge route's `guards.merge`. Its sandbox stays as it started
+until you restart it. If purlis itself restarts before the chat does, the chat goes back to what
+it started under until its own restart. Or run the command yourself, in your own terminal: these guards
 bound what an agent does with your authority, never what you do.
 
 ## What an administrator's forbid does, and what is never asked

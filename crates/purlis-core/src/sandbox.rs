@@ -1619,6 +1619,22 @@ pub fn app_state_held(data: &Path) -> Vec<Denial> {
     .collect()
 }
 
+/// **The app state's trash place a chat is denied reading** (A3a, ADR 0067 as amended
+/// 2026-11-29): `<data>/app-state/<clone key>/trash` of the project at `root`, there or not, by its
+/// fixed path and never a pattern, so every backend holds it, under every spelling a case-folding
+/// disk takes. Writing it is already denied with the whole app state ([`app_state_held`]). What is
+/// there is a removed folder's whole tree, which is no chat's to read while purlis deletes it.
+pub fn app_state_trash_held(data: &Path, root: &Path) -> Vec<Denial> {
+    vec![Denial {
+        class: Class::Integrity,
+        path: crate::appstate::in_data(data, root).join(crate::sweep::TRASH),
+        access: Access::ReadWrite,
+        named: None,
+        reach: Reach::AndBelow,
+        any_case: true,
+    }]
+}
+
 /// **A part of a denied path that stands for any one name** (SK-9): `workspaces/*/skills` holds
 /// the skills of every workspace, made now or later. Only [`skills_held`] writes one.
 pub const ANY_NAME: &str = "*";
@@ -2708,6 +2724,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             root.join(state).join(crate::hoststart::SETTINGS_DIR),
             Access::Write,
         );
+        // The project's trash place (A3a, ADR 0067 as amended 2026-11-29): a removal's folder
+        // on this disk, between its move and its deletion, neither read nor written, by its fixed
+        // path and never a pattern, so every backend holds it.
+        deny(
+            Class::Integrity,
+            root.join(state).join(crate::sweep::TRASH),
+            Access::ReadWrite,
+        );
     }
     // The MCP approvals are read where `$PURLIS_HOME` puts the state folder, when it does.
     if !crate::names::STATE_DIR
@@ -2734,6 +2758,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             Class::Integrity,
             ctx.state.join(crate::hoststart::SETTINGS_DIR),
             Access::Write,
+        );
+        // …and the project's trash place, where purlis uses the state folder in use.
+        deny(
+            Class::Integrity,
+            ctx.state.join(crate::sweep::TRASH),
+            Access::ReadWrite,
         );
     }
     // …and a state folder the project does not have as a folder is not the chat's to make
@@ -3003,6 +3033,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // the data home where only purlis writes it.
     for data in Homes::data_homes(machine) {
         paths.extend(app_state_held(&data));
+        paths.extend(app_state_trash_held(&data, root));
     }
     // A vault's file is kept under the other names purlis finds for it in the project.
     let mut vaults: Vec<PathBuf> = Vec::new();
@@ -5618,6 +5649,9 @@ impl Applied {
         // The persona's tools (#1407): their shims first on the chat's `PATH`.
         if let Some(resolved) = self.tools_for_line(at.confinement) {
             let gained = tools::armed(&resolved, self.harness);
+            // Why a chat has no forge route goes to its `gh` stand-in alone (#8359): carried on
+            // the line too, even as a short code, it changed how a pool runner's chat ended when
+            // its pool was forgotten (the remote Docker parity suite), so the line carries none.
             line.env
                 .retain(|(key, _)| !gained.iter().any(|(set, _)| set == key));
             line.env.extend(gained);
@@ -5888,15 +5922,18 @@ impl Applied {
         use std::borrow::Cow;
         let resolved = self.tools.as_deref()?;
         #[cfg(feature = "forge-wiring")]
-        if self.forge_route(confinement).is_some()
-            && self.forge.as_ref().is_some_and(|inputs| {
+        if self.forge_route(confinement).is_some() {
+            // A wired chat's `gh` is the route's (#8359): the guard of a chat with none goes.
+            let mut kept = tools::without_guard(resolved.clone(), &self.root, "gh");
+            if self.forge.as_ref().is_some_and(|inputs| {
                 inputs
                     .repos
                     .iter()
                     .any(|repo| repo.kind() == crate::forgewire::ForgeKind::GitLab)
-            })
-        {
-            return tools::without_guard(resolved.clone(), &self.root, "glab").map(Cow::Owned);
+            }) {
+                kept = kept.and_then(|left| tools::without_guard(left, &self.root, "glab"));
+            }
+            return kept.map(Cow::Owned);
         }
         let _ = confinement;
         Some(Cow::Borrowed(resolved))
@@ -8137,24 +8174,34 @@ fn guard_forges_in(
     persona: &str,
     personas: &std::collections::BTreeMap<String, persona::Grants>,
 ) {
-    if !applied
+    if applied
         .confines
         .denied
         .iter()
         .any(|denial| denial.class == Class::Credentials)
     {
-        return;
+        let hosts: Vec<String> = crate::forge::agentidentity::hosts_of_the_project(root)
+            .into_iter()
+            .filter(|found| found.kind == Some(crate::forge::Kind::GitLab))
+            .map(|found| found.host)
+            .collect();
+        let resolved = applied.tools.take().map(|boxed| *boxed);
+        let declared: Vec<String> = persona::of(personas, Some(persona))
+            .map(|grants| grants.tools.iter().map(|tool| tool.name.clone()).collect())
+            .unwrap_or_default();
+        applied.tools =
+            tools::guard_forges(resolved, root, persona, &hosts, &declared).map(Box::new);
     }
-    let hosts: Vec<String> = crate::forge::agentidentity::hosts_of_the_project(root)
-        .into_iter()
-        .filter(|found| found.kind == Some(crate::forge::Kind::GitLab))
-        .map(|found| found.host)
-        .collect();
-    let resolved = applied.tools.take().map(|boxed| *boxed);
-    let declared: Vec<String> = persona::of(personas, Some(persona))
-        .map(|grants| grants.tools.iter().map(|tool| tool.name.clone()).collect())
-        .unwrap_or_default();
-    applied.tools = tools::guard_forges(resolved, root, persona, &hosts, &declared).map(Box::new);
+    // One login (ADR 0128): every chat is on the lock's baseline, so one started with no forge
+    // route has an empty `gh` config. Its `gh` says why, read now, at its start (#8359); the guard
+    // comes off where the route is composed ([`Applied::tools_for_line`]). After the guards above,
+    // which [`tools::guard_forges`] sets whole.
+    #[cfg(feature = "forge-wiring")]
+    if let Some(config_root) = local::config_home() {
+        let said = crate::forgelock::no_route_in(root, &config_root).said();
+        let resolved = applied.tools.take().map(|boxed| *boxed);
+        applied.tools = tools::guard_gh(resolved, root, persona, &said).map(Box::new);
+    }
 }
 
 /// **The floor for a chat of `harness`** in a project that has not turned the sandbox on

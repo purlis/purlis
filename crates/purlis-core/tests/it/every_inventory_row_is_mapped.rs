@@ -904,7 +904,7 @@ fn the_limits_key_table_names_every_key_with_no_wildcard() {
 }
 
 /// Spec §5.1's two wildcards, each expanded to the keys today's code holds, with today's value:
-/// `askrules`'s three cool-off constants, and every limit of `poollimits::all()`, by its key.
+/// `askrules`'s three cool-off numbers as shipped, and every limit of `poollimits::all()`, by its key.
 fn wildcard_keys() -> Vec<(String, u64)> {
     use purlis_core::{askrules, poollimits};
     // Each of the code's pool limits, by its key, and its name in the table.
@@ -924,17 +924,17 @@ fn wildcard_keys() -> Vec<(String, u64)> {
     ];
     let limits = poollimits::all();
     assert_eq!(limits.len(), pool.len(), "a pool limit with no name here");
-    let after = u64::try_from(askrules::COOL_AFTER).expect("a small count");
+    // The cool-off reads its three keys through the limits in force: each is the table's, and
+    // what `askrules` holds with no word of them is what it ships.
+    let cool = askrules::CoolOff::shipped();
+    let after = u64::try_from(cool.after).expect("a small count");
     let mut keys = vec![
         ("asks.cool-off-after".to_owned(), after),
         (
             "asks.cool-off-within-minutes".to_owned(),
-            askrules::COOL_WITHIN_SECS / 60,
+            cool.within_secs / 60,
         ),
-        (
-            "asks.cool-off-for-minutes".to_owned(),
-            askrules::COOL_FOR_SECS / 60,
-        ),
+        ("asks.cool-off-for-minutes".to_owned(), cool.for_secs / 60),
     ];
     for (code, name) in pool {
         let limit = limits

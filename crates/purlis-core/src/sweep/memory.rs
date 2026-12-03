@@ -1,22 +1,34 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The fake [`Records`]** (R-053's later part, design §12): it holds every step and Removed
-//! line in memory, so the removal path's tests read back what a run wrote. It is the two seams
-//! the A lane's tests run on:
+//! **The fake [`Records`]** (R-053's later part, design §12): it holds every step, Removed line
+//! and open marker in memory, so the removal path's tests read back what a run wrote. It is the
+//! two seams the A lane's tests run on:
 //!
 //! - **the crash seam**: [`Memory::failing_step_at`] fails the *n*th `step` and every one after
-//!   it, as a process that died there would, and holds every step before it;
+//!   it, as a process that died there would, and holds every step before it.
+//!   [`Memory::failing_write_at`] counts every write instead (a step, a Removed line, a marker
+//!   made or removed, a `branch_for`), so each sub-write of steps 14 and 15 can be the one that
+//!   fails (R-117); [`Memory::heal`] lets the next run write again. A step whose marker change
+//!   fails is held, as the real store's line is: only its marker is left as it was.
+//!   [`Memory::full_disk_at`] fails them as a full disk does (`StorageFull`).
+//! - **the unreadable seam**: [`Memory::unreadable`] fails every read of a mark from then on.
 //! - **the liveness seam**: `lock_mark` takes a real `flock` of a file of its own for the mark,
 //!   so a lock already held (by the test, or by an earlier call whose [`Held`] lives) answers
 //!   held (`None`) until it is dropped.
 //!
+//! The open marker is made with a mark's `marked` where no other mark's stands, and removed with
+//! its `removed`, `released` or `deleted`, as the real store makes it (R-106).
+//!
 //! Behind `test-support`: no release build has it.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::Mutex;
 
-use super::{Mark, Records, RemovedLine, Step};
+use super::{
+    BranchFate, Folder, Mark, Records, RemovedLine, Step, StepKind, UnreadableMark, Unrecorded,
+};
 use crate::filelock::Held;
 
 /// What the fake holds.
@@ -24,7 +36,17 @@ use crate::filelock::Held;
 struct Kept {
     steps: Vec<(Mark, Step)>,
     lines: Vec<RemovedLine>,
+    /// Each folder's open marker, by the mark that holds it.
+    markers: BTreeMap<Folder, ulid::Ulid>,
+    /// Each `branch_for`, in order.
+    corrected: Vec<(ulid::Ulid, BranchFate)>,
+    /// The marks a Restore has begun on.
+    restoring: Vec<ulid::Ulid>,
+    /// Whether every read of a mark fails, as a record that cannot be read does.
+    unreadable: bool,
     step_calls: usize,
+    writes: usize,
+    healed: bool,
 }
 
 /// **A [`Records`] in memory** (see the module).
@@ -33,6 +55,10 @@ pub struct Memory {
     held: Mutex<Kept>,
     /// The `step` call, counted from 1, from which every `step` fails.
     fail_from: Option<usize>,
+    /// The write, counted from 1, from which every write fails.
+    fail_writes_from: Option<usize>,
+    /// Whether a failed write is a full disk's.
+    full: bool,
     /// The folder of the marks' lock files.
     locks: tempfile::TempDir,
 }
@@ -40,20 +66,64 @@ pub struct Memory {
 impl Memory {
     /// A fake that writes every call.
     pub fn new() -> io::Result<Self> {
-        Self::failing_from(None)
+        Self::failing_from(None, None)
     }
 
     /// A fake whose `n`th `step` fails, and every one after it; `n` counts from 1.
     pub fn failing_step_at(n: usize) -> io::Result<Self> {
-        Self::failing_from(Some(n))
+        Self::failing_from(Some(n), None)
     }
 
-    fn failing_from(fail_from: Option<usize>) -> io::Result<Self> {
+    /// A fake whose `n`th write of any kind fails, and every one after it, until
+    /// [`Memory::heal`]; `n` counts from 1.
+    pub fn failing_write_at(n: usize) -> io::Result<Self> {
+        Self::failing_from(None, Some(n))
+    }
+
+    /// [`Memory::failing_write_at`], each failed write a full disk's (`StorageFull`).
+    pub fn full_disk_at(n: usize) -> io::Result<Self> {
+        Ok(Self {
+            full: true,
+            ..Self::failing_from(None, Some(n))?
+        })
+    }
+
+    fn failing_from(fail_from: Option<usize>, fail_writes_from: Option<usize>) -> io::Result<Self> {
         Ok(Self {
             held: Mutex::default(),
             fail_from,
+            fail_writes_from,
+            full: false,
             locks: tempfile::tempdir()?,
         })
+    }
+
+    /// From now on every write is held: the process that died has come back.
+    pub fn heal(&self) {
+        self.kept().healed = true;
+    }
+
+    /// A Restore of `mark` has begun: its restore record holds `restoring` (design §3.7).
+    pub fn begin_restore(&self, mark: ulid::Ulid) {
+        self.kept().restoring.push(mark);
+    }
+
+    /// From now on every read of a mark, its marker, its Removed line or its restore record
+    /// fails, as a record that cannot be read does (fail closed).
+    pub fn unreadable(&self) {
+        self.kept().unreadable = true;
+    }
+
+    /// Fails where [`Memory::unreadable`] was called.
+    fn read(&self) -> io::Result<std::sync::MutexGuard<'_, Kept>> {
+        let kept = self.kept();
+        if kept.unreadable {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the fake's records cannot be read",
+            ));
+        }
+        Ok(kept)
     }
 
     /// Every step held, in the order written.
@@ -66,10 +136,70 @@ impl Memory {
         self.kept().lines.clone()
     }
 
+    /// Every `branch_for` held, in the order written.
+    pub fn corrected(&self) -> Vec<(ulid::Ulid, BranchFate)> {
+        self.kept().corrected.clone()
+    }
+
+    /// The open markers standing, by folder.
+    pub fn markers(&self) -> BTreeMap<Folder, ulid::Ulid> {
+        self.kept().markers.clone()
+    }
+
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Counts one write, and answers whether it may be held.
+    fn write(&self, kept: &mut Kept) -> io::Result<()> {
+        kept.writes += 1;
+        if !kept.healed && self.fail_writes_from.is_some_and(|n| kept.writes >= n) {
+            let why = format!("the fake fails from write {}", kept.writes);
+            return Err(if self.full {
+                io::Error::new(io::ErrorKind::StorageFull, why)
+            } else {
+                io::Error::other(why)
+            });
+        }
+        Ok(())
+    }
+
+    /// The marker `mark`'s steps call for: made with `marked`, gone with its end.
+    fn wants_marker(kept: &Kept, mark: &Mark) -> bool {
+        let steps: Vec<StepKind> = kept
+            .steps
+            .iter()
+            .filter(|(m, _)| m.id == mark.id)
+            .map(|(_, step)| step.kind())
+            .collect();
+        steps.first() == Some(&StepKind::Marked)
+            && !steps.iter().any(|kind| {
+                matches!(
+                    kind,
+                    StepKind::Removed | StepKind::Released | StepKind::Deleted
+                )
+            })
+    }
+
+    /// Makes or removes `mark`'s marker as its steps say, as one counted write where it changes.
+    fn settle(&self, kept: &mut Kept, mark: &Mark) -> io::Result<()> {
+        let wants = Self::wants_marker(kept, mark);
+        let holds = kept.markers.get(&mark.folder).copied();
+        match (wants, holds) {
+            // Another mark's marker is never taken over.
+            (true, None) => {
+                self.write(kept)?;
+                kept.markers.insert(mark.folder.clone(), mark.id);
+            }
+            (false, Some(id)) if id == mark.id => {
+                self.write(kept)?;
+                kept.markers.remove(&mark.folder);
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 
@@ -83,19 +213,22 @@ impl Records for Memory {
                 kept.step_calls
             )));
         }
+        self.write(&mut kept)?;
         kept.steps.push((mark.clone(), step));
-        Ok(())
+        self.settle(&mut kept, mark)
     }
 
     fn removed(&self, line: &RemovedLine) -> io::Result<()> {
-        self.kept().lines.push(line.clone());
+        let mut kept = self.kept();
+        self.write(&mut kept)?;
+        kept.lines.push(line.clone());
         Ok(())
     }
 
     /// The marks of `ws` with a step held whose last step is not `Released`, in the order first
     /// marked.
     fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>> {
-        let kept = self.kept();
+        let kept = self.read()?;
         let mut open: Vec<Mark> = Vec::new();
         for (mark, _) in kept.steps.iter().filter(|(m, _)| m.folder.ws == ws) {
             if open.contains(mark) {
@@ -106,8 +239,8 @@ impl Records for Memory {
                 .iter()
                 .rev()
                 .find(|(m, _)| m == mark)
-                .map(|(_, step)| *step);
-            if last != Some(Step::Released) {
+                .map(|(_, step)| step.kind());
+            if last != Some(StepKind::Released) {
                 open.push(mark.clone());
             }
         }
@@ -130,5 +263,48 @@ impl Records for Memory {
 
     fn newer_version(&self) -> io::Result<bool> {
         Ok(false)
+    }
+
+    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<UnreadableMark>> {
+        Ok(Vec::new())
+    }
+
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        None
+    }
+
+    fn being_removed(&self, folder: &Folder) -> io::Result<bool> {
+        Ok(self.read()?.markers.contains_key(folder))
+    }
+
+    fn steps_of(&self, id: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        let steps: Vec<Step> = self
+            .read()?
+            .steps
+            .iter()
+            .filter(|(m, _)| m.id == id)
+            .map(|(_, step)| step.clone())
+            .collect();
+        Ok((!steps.is_empty()).then_some(steps))
+    }
+
+    fn has_removed(&self, mark: &Mark) -> io::Result<bool> {
+        Ok(self.read()?.lines.iter().any(|line| line.id == mark.id))
+    }
+
+    fn settle_marker(&self, mark: &Mark) -> io::Result<()> {
+        let mut kept = self.kept();
+        self.settle(&mut kept, mark)
+    }
+
+    fn branch_for(&self, mark: &Mark, fate: BranchFate, _: jiff::Timestamp) -> io::Result<()> {
+        let mut kept = self.kept();
+        self.write(&mut kept)?;
+        kept.corrected.push((mark.id, fate));
+        Ok(())
+    }
+
+    fn restoring(&self, mark: &Mark) -> io::Result<bool> {
+        Ok(self.read()?.restoring.contains(&mark.id))
     }
 }

@@ -35,6 +35,10 @@ impl NodeRepos for Answers {
             None => Err("unknown to the test".to_owned()),
         }
     }
+
+    fn pull_number_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
 }
 
 fn run(lookup: Arc<dyn NodeRepos>) -> RunObjects {
@@ -154,6 +158,13 @@ fn the_cache_is_bounded_and_forgets_the_oldest_first() {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(Some("acme/widgets".to_owned()))
         }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
+            Ok(None)
+        }
     }
     let lookup = Arc::new(Everywhere(AtomicUsize::new(0)));
     let objects = run(lookup.clone());
@@ -259,6 +270,21 @@ fn by_id(name: &str, id: &str) -> String {
     format!("mutation{{ {name}(input:{{pullRequestId:\"{id}\"}}){{ clientMutationId }} }}")
 }
 
+/// The head a pinned merge names (#8712).
+const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// `name` on `id`, with a merge now pinned to [`HEAD`] as `gh pr merge` pins it: a merge is
+/// carried only pinned to its head (#8712), and the other acts take no pin.
+fn pinned(name: &str, id: &str) -> String {
+    if name == "mergePullRequest" {
+        format!(
+            "mutation{{ {name}(input:{{pullRequestId:\"{id}\",expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+        )
+    } else {
+        by_id(name, id)
+    }
+}
+
 const BY_ID: [&str; 4] = [
     "mergePullRequest",
     "enablePullRequestAutoMerge",
@@ -270,7 +296,7 @@ const BY_ID: [&str; 4] = [
 fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     for mode in [Mode::Log, Mode::Off] {
         for name in &BY_ID[..3] {
-            let (out, asked) = sent(mode, &by_id(name, "PR_mine"));
+            let (out, asked) = sent(mode, &pinned(name, "PR_mine"));
             assert!(
                 matches!(out, Outcome::Forward(_)),
                 "{name} {mode:?}: {out:?}"
@@ -281,9 +307,17 @@ fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
 }
 
 #[test]
+fn a_merge_by_node_id_that_does_not_pin_its_head_is_never_forwarded() {
+    for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
+        let (out, _) = sent(mode, &by_id("mergePullRequest", "PR_mine"));
+        assert!(!matches!(out, Outcome::Forward(_)), "{mode:?}: {out:?}");
+    }
+}
+
+#[test]
 fn a_merge_by_node_id_is_held_under_enforce_and_never_forwarded() {
     for name in &BY_ID[..3] {
-        let (out, _) = sent(Mode::Enforce, &by_id(name, "PR_mine"));
+        let (out, _) = sent(Mode::Enforce, &pinned(name, "PR_mine"));
         assert!(!matches!(out, Outcome::Forward(_)), "{name}: {out:?}");
     }
 }
@@ -300,7 +334,7 @@ fn a_node_id_of_another_repo_an_unplaced_id_and_a_forge_that_failed_are_refused_
     for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
         for name in BY_ID {
             for id in ["PR_theirs", "U_user", "PR_down", "PR_unknown"] {
-                let (out, _) = sent(mode, &by_id(name, id));
+                let (out, _) = sent(mode, &pinned(name, id));
                 assert!(
                     !matches!(out, Outcome::Forward(_)),
                     "{name} {id} {mode:?}: {out:?}"
@@ -360,6 +394,13 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
     struct Heads(AtomicUsize);
     impl NodeRepos for Heads {
         fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
             Ok(None)
         }
         fn pull_head(
@@ -439,6 +480,13 @@ mod through_the_policy {
 
     impl NodeRepos for Heads {
         fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
             Ok(None)
         }
         fn pull_head(
@@ -582,4 +630,58 @@ fn a_milestone_is_asked_for_and_placed_in_the_repo_the_forge_names() {
     );
     let milestone = r#"{"data":{"node":{"__typename":"Milestone","repository":{"nameWithOwner":"Acme/Widgets"}}}}"#;
     assert_eq!(repo_in(milestone), Ok(Some("acme/widgets".to_owned())));
+}
+
+#[test]
+fn a_branchs_tip_is_the_oid_the_forge_names_and_an_unknown_branch_has_none() {
+    let tip = "a".repeat(40);
+    let named = serde_json::json!({"data": {"repository": {"ref": {"target": {"oid": tip}}}}});
+    assert_eq!(tip_in(&named.to_string()), Ok(Some(tip)));
+    for none in [
+        serde_json::json!({"data": {"repository": {"ref": null}}}),
+        serde_json::json!({"data": {"repository": null}}),
+        serde_json::json!({"data": {"repository": {"ref": {"target": {"oid": "not-a-sha"}}}}}),
+    ] {
+        assert_eq!(tip_in(&none.to_string()), Ok(None), "{none}");
+    }
+    assert!(tip_in("not json").is_err());
+}
+
+#[test]
+fn a_run_cannot_say_a_branchs_tip_where_its_lookup_cannot_read_one() {
+    // `Answers` reads node ids only: the default refuses, so the tip is unknown and the core
+    // refuses the dispatch.
+    let objects = run(Answers::of(&[]));
+    assert_eq!(
+        objects.branch_tip(Kind::GitHub, "github.com", "acme/widgets", "fix"),
+        None
+    );
+    assert_eq!(
+        objects.branch_tip(Kind::GitLab, "github.com", "acme/widgets", "fix"),
+        None
+    );
+}
+
+#[test]
+fn the_forges_own_lookup_asks_for_a_pull_requests_number_and_says_when_it_could_not() {
+    // #8647: the route's lookup once answered every number with the trait's "no pull request",
+    // so a held GraphQL merge named nothing and nobody was asked. With no sign-in to ask with,
+    // the lookup must say it could not ask.
+    struct NoSignIn;
+    impl CredentialSource for NoSignIn {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Err(CredentialError::Unavailable)
+        }
+    }
+    let lookup: Arc<dyn NodeRepos> = Arc::new(ForgeLookup::new(Arc::new(NoSignIn)));
+    let request = CredentialRequest {
+        kind: Kind::GitHub,
+        host: "github.com".to_owned(),
+        port: 443,
+        repo_id: None,
+        chat: ChatId::new("run-1"),
+        repo: "acme/widgets".to_owned(),
+    };
+    let answer = lookup.pull_number_of_node(&request, "PR_kwDOAbCdEf");
+    assert!(answer.is_err(), "{answer:?}");
 }

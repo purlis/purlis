@@ -228,6 +228,14 @@ impl Recorded for FakeRecorded {
             })
             .collect()
     }
+    fn serving(&self, project: &Path) -> Vec<(String, String)> {
+        lock(&self.repos)
+            .get(project)
+            .into_iter()
+            .flatten()
+            .map(|(_, host, path)| ((*host).to_owned(), (*path).to_owned()))
+            .collect()
+    }
     fn account(&self, project: &Path, host: &str) -> Option<String> {
         lock(&self.accounts)
             .get(&(project.to_path_buf(), host.to_owned()))
@@ -608,10 +616,12 @@ fn a_chats_merge_stance_is_made_with_the_policy_of_the_chain_that_dispatched_it(
     let scene = Scene::with_seams(
         None,
         Seams::stubs().pin,
-        Arc::new(move |_, chain| {
-            kept.lock().unwrap().push(chain.map(str::to_owned));
-            Arc::new(purlis_core::forge::mergestance::HoldMerges)
-        }),
+        Arc::new(
+            move |_, floors: purlis_core::forge::mergestance::ChatFloors| {
+                kept.lock().unwrap().push((floors.chain)());
+                Arc::new(purlis_core::forge::mergestance::HoldMerges)
+            },
+        ),
     );
 
     let _two = scene
@@ -639,10 +649,12 @@ fn a_runners_chat_is_made_its_merge_stance_with_the_strict_chain() {
     let scene = Scene::with_seams(
         None,
         Seams::stubs().pin,
-        Arc::new(move |_, chain| {
-            kept.lock().unwrap().push(chain.map(str::to_owned));
-            Arc::new(purlis_core::forge::mergestance::HoldMerges)
-        }),
+        Arc::new(
+            move |_, floors: purlis_core::forge::mergestance::ChatFloors| {
+                kept.lock().unwrap().push((floors.chain)());
+                Arc::new(purlis_core::forge::mergestance::HoldMerges)
+            },
+        ),
     );
     scene
         .pairing
@@ -2844,6 +2856,169 @@ fn a_chat_restarted_on_its_conversation_after_it_was_put_back_pushes_its_own_bra
         push_update(&scene, "run-2", &old.sentinel, "task/forms"),
         Outcome::Refused(Refusal::WrongSentinel)
     ));
+}
+
+// ---- a chat started again while its earlier run has a route (#8673) ----
+
+#[test]
+fn a_chat_restarted_onto_a_route_after_it_was_put_back_is_not_restarted_without_one() {
+    // #8673: after purlis restarted, the chats it put back were owed a restart on their
+    // conversation to be handed a route (#7962). Those restarts all came at once, a route read
+    // failed, and each chat was started again with no route at all, its `gh` saying it "was
+    // started with no forge access", and owed nothing more.
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    scene.start("steward", "run-1", "/p/one");
+    scene.routes.stop("run-1");
+    scene
+        .routes
+        .guard_reattached("steward", "run-1", project, None)
+        .commit(7);
+
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let refused = scene
+        .routes
+        .guard_again("steward", "run-2", project, None, None, true)
+        .err()
+        .expect("a restart whose route could not be made is not started");
+    assert_eq!(refused, NO_ROUTE_LIKE_ITS_EARLIER_RUN);
+    assert!(!scene.routes.is_live("run-2"), "nothing of it is left");
+    assert!(
+        scene.routes.git_route(7).is_some(),
+        "the run it was keeps its route for the app's git"
+    );
+
+    // A task's restart is held the same way, though it is not its first start.
+    scene.listener.fail.store(false, Ordering::SeqCst);
+    scene.open("parent", "run-p", "/p/one", 1);
+    scene.open("task", "run-t1", "/p/one", 2);
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let again = Handed {
+        first_start: false,
+        ..handed("parent", None)
+    };
+    assert_eq!(
+        scene
+            .routes
+            .guard_again("task", "run-t2", project, None, Some(&again), true)
+            .err(),
+        Some(NO_ROUTE_LIKE_ITS_EARLIER_RUN.to_owned())
+    );
+}
+
+#[test]
+fn a_chat_restarted_while_its_earlier_run_has_a_route_is_started_again_once_and_gets_one() {
+    let scene = Scene::new();
+    scene.open("steward", "run-1", "/p/one", 7);
+    scene.listener.fail_next.store(1, Ordering::SeqCst);
+
+    let started = std::time::Instant::now();
+    let restarted = scene
+        .routes
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
+        .expect("the second start makes the route");
+    assert!(restarted.params().is_some());
+    assert!(started.elapsed() >= ROUTE_RETRY_AFTER);
+    assert!(
+        scene.routes.is_live("run-1"),
+        "the earlier run is untouched"
+    );
+}
+
+#[test]
+fn a_chat_with_no_earlier_route_starts_again_as_any_start_does() {
+    // Nothing held it to a route before: a relaunch whose session host kept nothing, or a chat
+    // whose earlier run had none, starts as it is, as before.
+    let scene = Scene::new();
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let restarted = scene
+        .routes
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
+        .expect("nothing to be held to");
+    assert!(restarted.params().is_none());
+}
+
+#[test]
+fn a_chat_restarted_after_its_forges_were_pinned_is_held_to_no_route_it_could_not_be_given() {
+    // A restart applies the pin (D3g): an earlier run's route to a forge pinned since holds
+    // the new run to nothing, so the chat restarts, without it, rather than run on as it was.
+    struct Later(Arc<AtomicBool>);
+    impl purlis_core::forge::pin::Pin for Later {
+        fn pinned(&self, host: &str, _: u16) -> Option<String> {
+            self.0
+                .load(Ordering::SeqCst)
+                .then(|| format!("Policy never allows {host}."))
+        }
+    }
+    let pinned = Arc::new(AtomicBool::new(false));
+    let pins = pinned.clone();
+    let scene = Scene::with_gate_and_pin(None, Arc::new(move |_| Arc::new(Later(pins.clone()))));
+    scene.open("steward", "run-1", "/p/one", 7);
+
+    pinned.store(true, Ordering::SeqCst);
+    let restarted = scene
+        .routes
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
+        .expect("nothing the pin allows holds it");
+    assert!(restarted.params().is_none());
+}
+
+#[test]
+fn a_restart_owed_for_a_tightening_starts_with_no_route_where_none_can_be_made() {
+    // #8673 round 2: a grant taken back or revoked owes a restart, and the old program keeps
+    // what was taken back until it comes. Its earlier run's route never holds it: it restarts,
+    // with no route where none can be made, as it always did.
+    let scene = Scene::new();
+    scene.open("steward", "run-1", "/p/one", 7);
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let restarted = scene
+        .routes
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, false)
+        .expect("a restart for a tightening is never held");
+    assert!(restarted.params().is_none());
+    assert!(
+        scene.routes.is_live("run-1"),
+        "the earlier run is untouched"
+    );
+
+    // A task restarted for one is held to its parent as at any start, not to its earlier run.
+    scene.listener.fail.store(false, Ordering::SeqCst);
+    scene.open("task", "run-t1", "/p/one", 8);
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    let again = Handed {
+        first_start: false,
+        ..handed("nobody", None)
+    };
+    assert!(
+        scene
+            .routes
+            .guard_again(
+                "task",
+                "run-t2",
+                Path::new("/p/one"),
+                None,
+                Some(&again),
+                false
+            )
+            .expect("its parent has no route")
+            .params()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_chat_put_back_whose_repos_are_no_longer_served_restarts_without_its_route() {
+    // #8673 round 2: the account signed out or no longer serving, or the clone no longer
+    // confirmed, leaves the record serving none of the earlier run's repos. That run's route
+    // holds the restart to nothing, so the chat restarts with none rather than keep it.
+    let scene = Scene::new();
+    scene.open("steward", "run-1", "/p/one", 7);
+    scene.recorded.record("/p/one", Vec::new());
+    let restarted = scene
+        .routes
+        .guard_again("steward", "run-2", Path::new("/p/one"), None, None, true)
+        .expect("nothing the record still serves holds it");
+    assert!(restarted.params().is_none());
 }
 
 // ---- what a forge refusal counts (#7779) ----

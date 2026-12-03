@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::{Folder, Limits, Scope, Swept, Trigger};
-use crate::finished::{Forges, RequestCache};
+use crate::finished::{Forges, Request, RequestCache};
 use crate::forge::budget::Time;
 
 /// **A moment the schedule reads**: milliseconds on the time seam's monotonic clock
@@ -31,6 +31,9 @@ use crate::forge::budget::Time;
 pub struct Timestamp(u64);
 
 impl Timestamp {
+    /// The clock's first moment: before any it reads.
+    pub const ZERO: Timestamp = Timestamp(0);
+
     /// The moment `time`'s monotonic clock reads now.
     pub fn read(time: &dyn Time) -> Self {
         Self(time.monotonic())
@@ -58,7 +61,7 @@ impl Timestamp {
     }
 
     /// The moment `by` later, at the clock's end at most.
-    fn after(self, by: Duration) -> Self {
+    pub(crate) fn after(self, by: Duration) -> Self {
         Self(
             self.0
                 .saturating_add(u64::try_from(by.as_millis()).unwrap_or(u64::MAX)),
@@ -105,11 +108,16 @@ impl Pending {
         self.causes.iter().all(|cause| *cause == Trigger::Timer)
     }
 
-    /// The forges this run reads with: `asking` where it is [`Freshness::Fresh`], and only
-    /// `cache` where it is [`Freshness::CacheOnly`] ([`Forges::cache_only`]).
-    pub fn forges<'a>(&self, asking: Forges<'a>, cache: &'a RequestCache) -> Forges<'a> {
+    /// The forges this run reads with: `cache`, and `ask` on a miss, where it is
+    /// [`Freshness::Fresh`] ([`Forges::cached`], R-222), and only `cache` where it is
+    /// [`Freshness::CacheOnly`] ([`Forges::cache_only`]).
+    pub fn forges<'a>(
+        &self,
+        ask: &'a (dyn Fn(&str, &str, &str) -> Request + Sync),
+        cache: &'a RequestCache,
+    ) -> Forges<'a> {
         match self.forge {
-            Freshness::Fresh => asking,
+            Freshness::Fresh => Forges::cached(ask, cache),
             Freshness::CacheOnly => Forges::cache_only(cache),
         }
     }

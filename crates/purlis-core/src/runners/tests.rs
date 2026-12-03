@@ -479,6 +479,123 @@ fn the_record_of_runners_left_behind_holds_the_ruled_keys_for_its_user_alone() {
     assert_eq!(row["engine"], "engine-a");
 }
 
+/// **A home removed with its runner left behind is held no more** (#8531): once `purlis pool
+/// left-behind --remove` has removed it, nothing holds a chat's conversation there, and a chat
+/// marked with it reads as ended with its runner. Until then it is held.
+#[test]
+fn a_home_removed_with_its_runner_left_behind_is_held_no_more() {
+    let config = tempfile::tempdir().unwrap();
+    kept_on_engine_a(config.path());
+    let fake = FakeDocker::new(&inspected());
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        Some(true),
+        "held while left behind"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-other-home", None),
+        Some(false),
+        "no other home is"
+    );
+
+    fake.set("engine", "engine-a\n");
+    left::remove(config.path(), &fake.docker()).unwrap();
+
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        Some(false)
+    );
+}
+
+/// **Whether a home is held says nothing where the runners left behind can't be read** (#8531):
+/// a mark is kept rather than read as gone on a list nobody could read.
+#[test]
+fn whether_a_home_is_held_is_unknown_where_the_runners_left_behind_cannot_be_read() {
+    let config = tempfile::tempdir().unwrap();
+    let path = crate::machine::dir(config.path()).join(left::FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "not json").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        None
+    );
+}
+
+/// **A home name a new runner reuses after `--remove` is not held for a chat marked with the old
+/// one** (#8581): `purlis pool left-behind --remove` forgets the runner, so its pool's own name is
+/// free again, and a new runner of it left behind too has the same home name on a volume holding
+/// another conversation. A mark names the container it was left in, and only that one holds it.
+#[test]
+fn a_home_name_reused_after_its_runner_was_removed_is_not_held_for_the_old_mark() {
+    let config = tempfile::tempdir().unwrap();
+    kept_on_engine_a(config.path());
+    let fake = FakeDocker::new(&inspected());
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    let old = made().container.as_str().to_owned();
+    fake.set("engine", "engine-a\n");
+    left::remove(config.path(), &fake.docker()).unwrap();
+    let again = other_made("first", &"c".repeat(64));
+    keep(
+        config.path(),
+        &again,
+        &answered("01JB0RUNNER0000000000000001"),
+        &OURS,
+    )
+    .unwrap();
+    note_locked(
+        config.path(),
+        "first",
+        |kept| kept.engine = Some("engine-a".to_owned()),
+        &lock(config.path()),
+    )
+    .unwrap();
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    let home = "purlis-runner-first-home";
+
+    assert_eq!(
+        left::holds_home(config.path(), home, Some(&old)),
+        Some(false),
+        "the old conversation went with --remove"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), home, Some(again.container.as_str())),
+        Some(true),
+        "the new runner's is there"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), home, None),
+        Some(true),
+        "a mark from before containers were noted is judged by its home"
+    );
+}
+
+/// **Whether a home is held says nothing where there is no record of runners left behind**
+/// (#8581): `purlis pool left-behind --remove` writes an empty list rather than deleting it, so
+/// a missing file is a config folder wiped or swapped, not a home removed, and a chat's mark is
+/// kept rather than dropped for good.
+#[test]
+fn whether_a_home_is_held_is_unknown_where_there_is_no_record_of_runners_left_behind() {
+    let config = tempfile::tempdir().unwrap();
+
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        None
+    );
+    assert!(
+        left::read(config.path()).unwrap().is_empty(),
+        "listed as none"
+    );
+}
+
 /// **A runner left behind is removed once Docker answers as its engine again**, and only then
 /// forgotten; until then nothing is removed by name on another engine.
 #[test]

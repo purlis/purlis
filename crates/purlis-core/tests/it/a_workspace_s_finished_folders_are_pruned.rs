@@ -67,6 +67,7 @@ fn pruned_by(
             dry_run,
             keep_branches,
             forge: purlis_core::finished::Forge::none(),
+            records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
             who,
@@ -464,6 +465,7 @@ fn pruned_asking(
             dry_run,
             keep_branches: false,
             forge: Forge::asking(forge),
+            records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
             who: &Who::here(None, None, None),

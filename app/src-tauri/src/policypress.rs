@@ -279,6 +279,10 @@ const LINEAGE_ROW: &str = "lineage through the forge route";
 /// What a waiting row for a protected branch the project dropped is named, before the branch.
 const PROTECTED_ROW: &str = "protected branch";
 
+/// What a waiting row for a workflow the project now lists as dispatchable is named, before the
+/// `owner/name:file` (#8381).
+const DISPATCH_ROW: &str = "workflow_dispatch";
+
 /// The project's `[policy]` as the window says it: one [`enforcement::standing`], so the template,
 /// the families set apart, what waits and the digest Accept names are all of one read of the
 /// file. Only reads: the core alone resolves the policy, and nothing here keeps anything.
@@ -368,6 +372,18 @@ pub(crate) fn state_of_standing(
                         family: format!("{PROTECTED_ROW} {name}"),
                         accepted: "protected".to_owned(),
                         committed: "lifted".to_owned(),
+                    }),
+            )
+            // A workflow the project now lists as one a chat may start (#8381):
+            // `workflow_dispatch owner/name:stories.yml from refused to dispatchable`.
+            .chain(
+                standing
+                    .dispatch_added
+                    .into_iter()
+                    .map(|workflow| PolicyWaiting {
+                        family: format!("{DISPATCH_ROW} {workflow}"),
+                        accepted: "refused".to_owned(),
+                        committed: "dispatchable".to_owned(),
                     }),
             )
             .collect(),
@@ -562,10 +578,14 @@ pub async fn accept_project_policy(
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
     let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
+    let pressing = std::sync::Arc::clone(&held);
     let state = crate::answer("accept_project_policy", READING_POLICY, move || {
-        pressed(&root, &kept, &shown, || {
+        let state = pressed(&root, &kept, &shown, || {
             every_other_list(&app.state::<Planes>(), &plane)
-        })
+        })?;
+        // The press reaches this project's running chats from their next step (#7729).
+        pressing.chats().accepted();
+        Ok(state)
     })
     .await?;
     // A press moves what the chats' sandboxes were compiled under (M75-23): the window asks
@@ -678,13 +698,17 @@ pub async fn accept_project_policy_with_new_key(
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
     let (root, kept) = (held.root().to_path_buf(), held.prerequisites());
+    let pressing = std::sync::Arc::clone(&held);
     let state = crate::answer(
         "accept_project_policy_with_new_key",
         READING_POLICY,
         move || {
-            new_key_pressed(&root, &kept, &shown, || {
+            let state = new_key_pressed(&root, &kept, &shown, || {
                 every_other_list(&app.state::<Planes>(), &plane)
-            })
+            })?;
+            // The press reaches this project's running chats from their next step (#7729).
+            pressing.chats().accepted();
+            Ok(state)
         },
     )
     .await?;

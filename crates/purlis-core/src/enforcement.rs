@@ -27,10 +27,18 @@
 //! - The setting is read from the **plane root's committed file** alone. The local file can only
 //!   tighten it ([`Settings::read`]).
 //! - It is **resolved once, at a chat's start** ([`at_start`]), and handed to the chat's hooks in
-//!   [`ENV`], which the app sets after anything a profile set. The app's forge route is held to the
-//!   same rule for `guards.merge` ([`crate::forge::mergestance`]): it reads the policy live, for
-//!   the chat (never looser than its dispatch chain) and never looser than the chat started, so a
-//!   tightening reaches an open chat at once and a loosening press with its next start.
+//!   [`ENV`], which the app sets after anything a profile set. It floors what the chat runs, and
+//!   so does its dispatch chain's policy ([`crate::reopen::chain_floor`]). The app's forge route
+//!   is held to the same rule for `guards.merge` ([`crate::forge::mergestance`]): it reads the
+//!   policy live, for the chat, and never looser than the chat started. So a tightening reaches an
+//!   open chat at once.
+//! - **Only the person's press lifts those floors for a running chat** (ADR 0125 as amended
+//!   2026-11-26, #7729): once they press Accept, each chat of the project running then follows
+//!   the accepted policy from its next step, its hook, its chain and its route alike. The app
+//!   says so in its answer ([`Resolved::pressed`], from its record in memory, [`Presses`]), and
+//!   clears the chain's record where each chat above is open in this project. An answer that does
+//!   not say so, no answer, or an app restart keeps every floor. The sandbox level stays as the
+//!   chat started.
 //! - What a start resolves is never looser than what **this person last accepted**
 //!   ([`crate::sandbox::local::policy_accepted`], in their config home, which no sandboxed chat
 //!   writes). A tightening is accepted as the start reads it; a loosening waits for the person's
@@ -65,6 +73,11 @@ pub const TEMPLATE_KEY: &str = "template";
 /// The `[policy]` key for lineage, a parent chat taking up its ended child's cut branch through
 /// the forge route: `"allow"` (the default, nothing set) or `"deny"`, the strict value.
 pub const LINEAGE_KEY: &str = "lineage";
+
+/// **The table of the committed settings file that lists the workflows a chat may dispatch**
+/// (#8381): each key a GitHub repo's `owner/name`, each value the workflow file names
+/// (`stories.yml`) a chat may start on a branch it owns there.
+pub const DISPATCH_TABLE: &str = "workflow_dispatch";
 
 /// The variable a chat's hooks read what their chat started with from ([`Resolved::spelled`]).
 /// Set by the app at the launch, after anything a profile set, and never inherited.
@@ -579,6 +592,57 @@ pub struct Settings {
     /// committed text as the rest, so a list edited in the working tree and not committed is no
     /// list; an unread file adds none, which [`Resolved`]'s accepted floor then keeps.
     pub protected: Vec<String>,
+    /// **The workflows the project's committed `[workflow_dispatch]` lists** ([`DISPATCH_TABLE`],
+    /// #8381), each spelled `owner/name:file.yml` ([`dispatchable_in`]): what a chat may start
+    /// on a branch it owns. An allowance: a file that does not read, or holds a value purlis
+    /// cannot read anywhere in `[policy]`, lists none.
+    pub dispatchable: Vec<String>,
+}
+
+/// **The workflows `top`, a parsed settings file, lists under `[workflow_dispatch]`** (#8381),
+/// each spelled `owner/name:file.yml`, sorted and once each. A key that is not a GitHub
+/// `owner/name`, a value that is not a list, and a name that is not a workflow's file name
+/// (`[A-Za-z0-9._-]`, ending `.yml` or `.yaml`, no `..`, not starting with `.`) add nothing.
+pub(crate) fn dispatchable_in(top: &toml::Table) -> Vec<String> {
+    let name_ok = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && !part.contains("..")
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    };
+    let Some(table) = top.get(DISPATCH_TABLE).and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    let mut listed = BTreeSet::new();
+    for (repo, files) in table {
+        let repo = repo.to_ascii_lowercase();
+        let Some((owner, name)) = repo.split_once('/') else {
+            continue;
+        };
+        if !name_ok(owner) || !name_ok(name) {
+            continue;
+        }
+        for file in files.as_array().into_iter().flatten() {
+            let Some(file) = file.as_str() else { continue };
+            if name_ok(file) && (file.ends_with(".yml") || file.ends_with(".yaml")) {
+                listed.insert(format!("{repo}:{file}"));
+            }
+        }
+    }
+    listed.into_iter().collect()
+}
+
+/// **The workflows `listed` names for the repo `path`** (lower-case `owner/name`): the file names
+/// of the entries spelled `path:file` ([`Settings::dispatchable`]).
+pub fn dispatchable_for<'a>(listed: &'a [String], path: &str) -> Vec<&'a str> {
+    listed
+        .iter()
+        .filter_map(|entry| entry.split_once(':'))
+        .filter(|(repo, _)| repo.eq_ignore_ascii_case(path))
+        .map(|(_, file)| file)
+        .collect()
 }
 
 impl Settings {
@@ -617,6 +681,7 @@ impl Settings {
             said.template_said = true;
             said.overrides.clear();
             said.lineage_denied = true;
+            said.dispatchable.clear();
         }
         // A `log` a family does not take is that family enforced, and said (the review of
         // #7105): read, so never the whole policy strict.
@@ -641,16 +706,19 @@ impl Settings {
         };
         let sandbox = SandboxLevel::of_sandbox_mode(&top);
         let protected = crate::askrisk::protected_in(&top);
+        let dispatchable = dispatchable_in(&top);
         let Some(table) = top.get(TABLE).cloned() else {
             return Self {
                 sandbox,
                 protected,
+                dispatchable,
                 ..Self::default()
             };
         };
         let mut said = Self {
             sandbox,
             protected,
+            dispatchable,
             ..Self::default()
         };
         let Some(table) = table.as_table() else {
@@ -660,6 +728,7 @@ impl Settings {
                 "[{TABLE}] is not a table, so every family is enforced"
             ));
             said.lineage_denied = true;
+            said.dispatchable.clear();
             return said;
         };
         for (key, value) in table {
@@ -807,6 +876,7 @@ impl Settings {
                             // As unread as a `HEAD` that does not read (below): no lineage.
                             lineage_denied: true,
                             protected: Vec::new(),
+                            dispatchable: Vec::new(),
                         },
                     },
                 }
@@ -829,6 +899,7 @@ impl Settings {
                 denies: crate::dispatchgrant::Denied::all(),
                 lineage_denied: true,
                 protected: Vec::new(),
+                dispatchable: Vec::new(),
             },
         };
         let local = Self::from_text(layer_text(root, Which::Local).text());
@@ -839,6 +910,7 @@ impl Settings {
         project.lineage_denied |= local.lineage_denied;
         project.protected.sort();
         project.protected.dedup();
+        // The dispatchable workflows are the committed file's alone too: the local file adds none.
         for family in Family::ALL {
             // Only what the local file says: a family it is silent on is the project's.
             let mine = local
@@ -1008,9 +1080,20 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
         // `--verify --quiet` exits 1 with nothing said where there is no commit yet.
         // A `HEAD` that names something (a missing object, say) is a commit git could not read,
         // never a repository with none yet; and so is a `HEAD` git did not answer for at all.
+        // A configuration git reads before any ref (an object format or a ref storage the
+        // repository is not in) makes git say the same of a branch with commits (#8634), so
+        // "no commit" is believed only where the git directory's own files say it.
         Ok(run) if run.code == Some(1) && run.err.trim().is_empty() => match ask("HEAD") {
-            Ok(again) if again.code == Some(1) => {
+            Ok(again) if again.code == Some(1) && unborn_as_written(held.as_ref()) => {
                 return every(Committed::NoHead { repository: true });
+            }
+            Ok(again) if again.code == Some(1) => {
+                return every(Committed::Unread {
+                    file: None,
+                    why: "git could not read the project's last commit: git says there is \
+                          none, and its git directory says otherwise"
+                        .to_owned(),
+                });
             }
             Ok(again) if again.ok() => {
                 return every(Committed::Unread {
@@ -1239,16 +1322,22 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// no repository, an empty folder, and goes on up). None where no `.git` stands at or above
 /// `root`; the error where purlis will not follow the folder's link.
 ///
-/// **A clone is one git itself finds and reads from `root`**: naming a git directory outright
+/// **A clone is one git itself finds and reads at its top**: naming a git directory outright
 /// skips git's ownership check (`safe.directory`), so git is first asked unpinned where its git
 /// directory is, and a repository it refuses (another user's) or finds elsewhere is the error.
+///
+/// **Only the plane's own repository** ([`crate::worktree::link::of_own`], #8635): a `.git`
+/// link to a git directory nothing keeps for the plane is the error, so the read is strict.
 pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
-    use crate::worktree::link::{self, Check, Link};
-    match link::of(root, Check::Whole) {
+    use crate::worktree::link::{self, Link};
+    match link::of_own(root) {
         Ok(Link::Clone { top }) => {
             let git_dir = top.join(".git");
+            // Asked at the top purlis found, not in the plane's folder: a brokered command's
+            // isolation stops git's discovery at the folder it runs in, so a plane below the
+            // top would otherwise never be read as its repository's (#8388).
             let found =
-                crate::worktree::git::run(root, &["rev-parse", "--absolute-git-dir"], GIT_WAIT)
+                crate::worktree::git::run(&top, &["rev-parse", "--absolute-git-dir"], GIT_WAIT)
                     .map_err(|_| ())?;
             let same = found.ok()
                 && matches!(
@@ -1263,6 +1352,89 @@ pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>,
         Ok(Link::Linked { top, git_dir }) => Ok(Some((top, git_dir))),
         Ok(Link::None) => Ok(None),
         Err(_) => Err(()),
+    }
+}
+
+/// **Whether the repository `held` ([`held_repository`]) has no commit yet, as its git
+/// directory's own files say** (#8634): where git, asked for `HEAD`, says nothing is there.
+///
+/// git believes the repository's configuration before it reads a ref: an object format or a
+/// ref storage the repository is not in (`extensions.objectFormat = sha256` added to a sha1
+/// repository, which a chat that writes `.git/config` can add) makes git say "no commit" of a
+/// branch that has commits, and the committed policy would drop to the default. So the files
+/// are read here, and none of the configuration but its `extensions`, read without its
+/// includes: `HEAD` is a symbolic ref to a branch, written as git writes one, that neither
+/// `refs/` nor `packed-refs` holds; the configuration sets no extension but those
+/// [`crate::worktree::git::head`] reads; there is no `reftable`; and a `commondir` is one only a
+/// worktree's entry has, naming its own clone's `.git`. Anything else, and no
+/// repository at all, is no: the read is strict, never "no commit".
+pub(crate) fn unborn_as_written(held: Option<&(PathBuf, PathBuf)>) -> bool {
+    let Some((_, git_dir)) = held else {
+        return false;
+    };
+    let small = |path: &Path| -> Option<String> {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        (meta.is_file() && meta.len() <= 4096)
+            .then(|| std::fs::read_to_string(path).ok())
+            .flatten()
+    };
+    // A `commondir` is believed only in a worktree's entry that names its own clone's `.git`:
+    // anywhere else it moves git's refs and objects to a folder of the writer's choosing, an
+    // empty one included, where git finds no commit (review of #8634).
+    let common = match std::fs::symlink_metadata(git_dir.join("commondir")) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => git_dir.clone(),
+        _ => match crate::worktree::link::worktree_of(git_dir) {
+            Some(clone) if crate::worktree::link::commondir_is(git_dir, &clone) => clone,
+            _ => return false,
+        },
+    };
+    let Ok(config) =
+        gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local)
+    else {
+        return false;
+    };
+    if !crate::worktree::git::head::known_extensions_only(&config)
+        || std::fs::symlink_metadata(common.join("reftable")).is_ok()
+    {
+        return false;
+    }
+    let Some(head) = small(&git_dir.join("HEAD")) else {
+        return false;
+    };
+    let Some(branch) = head
+        .strip_suffix('\n')
+        .and_then(|line| line.strip_prefix("ref: "))
+    else {
+        return false;
+    };
+    let named_as_git_writes = branch.starts_with("refs/heads/")
+        && branch.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with(".lock")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && !b"\\:?*[~^".contains(&b))
+        });
+    if !named_as_git_writes || branch.contains("..") || branch.contains("@{") {
+        return false;
+    }
+    // A loose ref is in the common directory; nothing at all may stand where it would be.
+    match std::fs::symlink_metadata(common.join(branch)) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return false,
+    }
+    let packed = common.join("packed-refs");
+    match std::fs::symlink_metadata(&packed) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => true,
+        Ok(meta) if meta.is_file() => std::fs::read(&packed).is_ok_and(|text| {
+            !text.split(|b| *b == b'\n').any(|line| {
+                line.split(|b| *b == b' ')
+                    .nth(1)
+                    .is_some_and(|name| name == branch.as_bytes())
+            })
+        }),
+        _ => false,
     }
 }
 
@@ -1323,6 +1495,8 @@ fn in_process(
         Some(())
     }
     let first = files.iter().flat_map(|f| f.iter().copied()).next()?;
+    // Only the plane's own repository (#8635): anywhere else git is asked, and refused.
+    crate::worktree::link::of_own(root).ok()?;
     let head = crate::worktree::git::head::open(root)?;
     let at = head.path_of(&root.join(first))?;
     let folders: Vec<&str> = at
@@ -1493,12 +1667,13 @@ fn digest(resolved: &Resolved) -> String {
     use sha2::Digest;
     // The denies are part of what is accepted, so of what is digested (the review of #7113).
     let text = format!(
-        "{}\n{}\nmerges={}\nlineage={}\nprotected={}",
+        "{}\n{}\nmerges={}\nlineage={}\nprotected={}\ndispatchable={}",
         resolved.spelled(),
         resolved.denies.spelled(),
         resolved.merges,
         resolved.lineage,
-        resolved.protected_spelled()
+        resolved.protected_spelled(),
+        resolved.dispatchable_spelled()
     );
     crate::extension::hex(&sha2::Sha256::digest(text.as_bytes()))
 }
@@ -1516,6 +1691,11 @@ const LINEAGE_KEPT: &str = "lineage";
 /// The key an acceptance keeps the protected branches it accepted under
 /// ([`Resolved::protected_branches`]), one per line (a branch name has no control character).
 const PROTECTED_KEPT: &str = "risk.protected_branches";
+
+/// The key an acceptance keeps the dispatchable workflows it accepted under
+/// ([`Resolved::dispatchable_workflows`]), one `owner/name:file` per line. An acceptance from
+/// before it existed has none, so a listed workflow waits for the press.
+const DISPATCHABLE_KEPT: &str = "workflow_dispatch";
 
 /// The key an acceptance keeps the merge opt-in under ([`Resolved::merges_opted_in`]), kept only
 /// where it was accepted: an acceptance from before it existed has none, which reads as not opted in.
@@ -1551,6 +1731,10 @@ pub struct Resolved {
     /// as this person accepted them: never fewer ([`Self::stricter`]), and a name the project
     /// drops waits for the press ([`Self::protection_lifted`]).
     protected: BTreeSet<String>,
+    /// **The workflows a chat may dispatch** ([`Settings::dispatchable`], #8381), as this person
+    /// accepted them: an allowance, so never more than either lists ([`Self::stricter`]), and one
+    /// the project adds waits for the press ([`Self::dispatch_added`]). One it drops goes at once.
+    dispatchable: BTreeSet<String>,
     /// **The families enforced only because this machine's acceptance is Broken or Waiting**
     /// (ADR 0130 §7): enforced here, where the project's committed file under this machine's
     /// locks would not enforce them. What a refusal names as its cause ([`Self::unaccepted`]).
@@ -1559,6 +1743,13 @@ pub struct Resolved {
     /// **The dispatch denies held only because the acceptance is Broken or Waiting**: in
     /// [`Self::denies`], and not in what the committed file denies.
     unaccepted_denies: crate::dispatchgrant::Denied,
+    /// **Whether the person pressed Accept for this project since the asking chat started**, by
+    /// the app's own record of both ([`Presses`], ADR 0125 as amended 2026-11-26): set only from
+    /// the app's answer ([`Self::with_pressed`]), never by [`Self::parse`], so neither [`ENV`] nor
+    /// anything a chat names carries it, and every combination ([`Self::stricter`]) drops it. Only
+    /// it lets [`in_force`] run the answer without the start's floor. A fact about the answer, not
+    /// how anything runs: equality ignores it.
+    pressed: bool,
 }
 
 /// Equal where they run the same: the cause of an enforced family ([`Resolved::unaccepted`]) is
@@ -1571,6 +1762,7 @@ impl PartialEq for Resolved {
             && self.merges == other.merges
             && self.lineage == other.lineage
             && self.protected == other.protected
+            && self.dispatchable == other.dispatchable
     }
 }
 
@@ -1633,8 +1825,10 @@ impl Resolved {
             merges,
             lineage: true,
             protected: BTreeSet::new(),
+            dispatchable: BTreeSet::new(),
             unaccepted: BTreeSet::new(),
             unaccepted_denies: crate::dispatchgrant::Denied::default(),
+            pressed: false,
         }
     }
 
@@ -1668,6 +1862,7 @@ impl Resolved {
         );
         resolved.lineage = !settings.lineage_denied && !locks.forbids_lineage();
         resolved.protected = settings.protected.iter().cloned().collect();
+        resolved.dispatchable = settings.dispatchable.iter().cloned().collect();
         resolved
     }
 
@@ -1729,6 +1924,13 @@ impl Resolved {
         // An allowance holds only where both allow it; a protection where either has it.
         stricter.lineage = self.lineage && other.lineage;
         stricter.protected = self.protected.union(&other.protected).cloned().collect();
+        // A dispatchable workflow only where both list it: a chain's policy, which carries none,
+        // lists none.
+        stricter.dispatchable = self
+            .dispatchable
+            .intersection(&other.dispatchable)
+            .cloned()
+            .collect();
         // **A cause is said only where acceptance is the reason for this chat** (ADR 0130 §7): a
         // family one side enforces with no cause (the start's [`ENV`], the chain's policy, which
         // carry none) is enforced on its own merits, and the press would not lift its refusal.
@@ -1794,6 +1996,21 @@ impl Resolved {
         self
     }
 
+    /// **This answer, saying whether the person pressed Accept for the project since the asking
+    /// chat started** ([`crate::hookwire::Answer::Policy`]'s `pressed`): what an app's answer
+    /// carries alone. An answer without it, from an older app, is no press.
+    #[must_use]
+    pub fn with_pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+
+    /// Whether this is an app's answer that the person pressed Accept since the asking chat
+    /// started ([`Self::with_pressed`]).
+    pub fn pressed(&self) -> bool {
+        self.pressed
+    }
+
     /// **The dispatch denies held only because the acceptance is Broken or Waiting**: what the
     /// committed file does not deny ([`crate::dispatchgrant::Deny::Unaccepted`]).
     pub fn unaccepted_denies(&self) -> &crate::dispatchgrant::Denied {
@@ -1827,6 +2044,29 @@ impl Resolved {
             || !self.lifts(accepted).is_empty()
             || self.lineage_looser_than(accepted)
             || !self.protection_lifted(accepted).is_empty()
+            || !self.dispatch_added(accepted).is_empty()
+    }
+
+    /// **The workflows a chat may dispatch**, each `owner/name:file`: what the committed file
+    /// lists and this person accepted, never more than either (#8381).
+    pub fn dispatchable_workflows(&self) -> Vec<String> {
+        self.dispatchable.iter().cloned().collect()
+    }
+
+    /// The dispatchable workflows `self` lists and `accepted` does not: what a press would add.
+    pub fn dispatch_added(&self, accepted: &Self) -> Vec<String> {
+        self.dispatchable
+            .difference(&accepted.dispatchable)
+            .cloned()
+            .collect()
+    }
+
+    fn dispatchable_spelled(&self) -> String {
+        self.dispatchable
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The protected branches `accepted` holds and `self` does not: what a press would lift.
@@ -1975,6 +2215,9 @@ impl Resolved {
         if !self.protected.is_empty() {
             kept.insert(PROTECTED_KEPT.to_owned(), self.protected_spelled());
         }
+        if !self.dispatchable.is_empty() {
+            kept.insert(DISPATCHABLE_KEPT.to_owned(), self.dispatchable_spelled());
+        }
         kept
     }
 
@@ -1983,8 +2226,14 @@ impl Resolved {
             &kept
                 .iter()
                 .filter(|(key, _)| {
-                    ![DENIES_KEPT, MERGES_KEPT, LINEAGE_KEPT, PROTECTED_KEPT]
-                        .contains(&key.as_str())
+                    ![
+                        DENIES_KEPT,
+                        MERGES_KEPT,
+                        LINEAGE_KEPT,
+                        PROTECTED_KEPT,
+                        DISPATCHABLE_KEPT,
+                    ]
+                    .contains(&key.as_str())
                 })
                 .map(|(family, mode)| format!("{family}={mode}"))
                 .collect::<Vec<_>>()
@@ -1999,6 +2248,16 @@ impl Resolved {
         resolved.lineage = !kept.contains_key(LINEAGE_KEPT);
         resolved.protected = kept
             .get(PROTECTED_KEPT)
+            .map(|spelled| {
+                spelled
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        resolved.dispatchable = kept
+            .get(DISPATCHABLE_KEPT)
             .map(|spelled| {
                 spelled
                     .lines()
@@ -2204,7 +2463,10 @@ pub fn resolved_once<T>(work: impl FnOnce() -> T) -> T {
 fn resolve_in_the_app(root: &Path) -> Resolved {
     #[cfg(test)]
     RESOLUTIONS.with(|count| count.set(count.get() + 1));
-    let accepted = accepted(root);
+    // The counter of the record read here, so a tightening decided over it is kept only over it
+    // (the review of #8700).
+    let (record, counter) = crate::sandbox::local::policy_accepted_as_read(root);
+    let accepted = accepted_of(root, record);
     let settings = Settings::read(root);
     let resolved = Resolved::accepting(
         &Resolved::of(&settings, &crate::sandbox::policy::Locks::of(root)),
@@ -2214,9 +2476,9 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
     // once is no tightening the project made, and would need a press to undo.
     if resolved != accepted
         && !settings.unread
-        && let Err(why) = crate::sandbox::local::accept_policy(root, resolved.as_kept())
+        && let Err(why) = crate::sandbox::local::keep_tightening(root, resolved.as_kept(), counter)
     {
-        tracing::warn!("purlis: the accepted policy was not kept ({why})");
+        tracing::warn!("purlis: the accepted policy was not kept ({why}); it is tried again later");
     }
     resolved
 }
@@ -2310,6 +2572,9 @@ pub struct Standing {
     /// Each protected branch this person accepted that the project's committed file no longer
     /// names: still protected until the press, which would lift it.
     pub protection_lifted: Vec<String>,
+    /// Each workflow the project's committed file now lists as dispatchable that this person has
+    /// not accepted (`owner/name:file`, #8381): still refused until the press, which would add it.
+    pub dispatch_added: Vec<String>,
     /// What the project's `[policy]` holds that purlis could not read, each enforced.
     pub refused: Vec<String>,
     /// Whether an acceptance is kept here whose seal does not hold: it counts as none.
@@ -2331,6 +2596,11 @@ pub struct Standing {
     /// what happens after an update macOS treats as a different app. Then nothing holds, and
     /// the press is [`press_with_new_key`].
     pub key_foreign: bool,
+    /// **Why the acceptance is not kept, where the keyring did not take its seal** (#8684): what
+    /// it said, in a sentence with no secret. Broken meanwhile, which is strict; purlis keeps it
+    /// again on a later read once the keyring answers
+    /// ([`crate::sandbox::local::keep_tightening`]).
+    pub seal_not_kept: Option<String>,
     /// Whether this plane's acceptance broke because purlis replaced its seal key on this
     /// machine since it was sealed (#7714), never because something edited it
     /// ([`crate::sandbox::local::broken_by_a_new_key`]): enforced as broken all the same.
@@ -2376,6 +2646,7 @@ impl Standing {
             || !self.lifted.is_empty()
             || self.lineage_waiting
             || !self.protection_lifted.is_empty()
+            || !self.dispatch_added.is_empty()
     }
 }
 
@@ -2410,11 +2681,13 @@ pub fn standing(root: &Path) -> Standing {
         lifted: now.lifts(&accepted),
         lineage_waiting: now.lineage_looser_than(&accepted),
         protection_lifted: now.protection_lifted(&accepted),
+        dispatch_added: now.dispatch_added(&accepted),
         refused: settings.refused.clone(),
         // Of the same read of the record: `policy_unsealed` is whether it is Broken.
         unsealed: broken,
         key_foreign: crate::secrets::seal::key_is_foreign(),
         new_key: crate::sandbox::local::broken_by_a_new_key(root),
+        seal_not_kept: crate::sandbox::local::seal_not_kept(root),
         nevers_new_key: crate::dispatchnever::vouched_for_a_new_key(root),
         nevers_to_keep: crate::dispatchnever::to_keep_after_a_new_key(root),
         nevers_unshowable: crate::dispatchnever::holds_a_name_it_cannot_show(root),
@@ -2576,16 +2849,32 @@ fn answered() -> Option<Resolved> {
 /// - **Anywhere else** (a hook, a git hook, `purlis secret exec`): what the app answered this
 ///   process ([`answered_by_the_app`]), or **`strict`** where it did not answer. `root` is never
 ///   read there: a process a chat starts can name any folder as its plane, so nothing it names
-///   can loosen anything. [`ENV`], the start's resolution, can only tighten.
+///   can loosen anything. [`ENV`], the start's resolution, only tightens it, **unless the app's
+///   answer says the person pressed Accept since the chat started** ([`Resolved::pressed`]):
+///   then the answer runs as it is, at the sandbox level the chat started at (#7729).
 pub fn in_force(root: &Path) -> Resolved {
     if in_the_app() {
         return resolved_in_the_app(root);
     }
     let asked = answered().unwrap_or_else(|| Resolved::all(Mode::Enforce));
     match started().filter(|said| !said.is_empty()) {
-        Some(started) => asked.stricter(&Resolved::parse(&started)),
+        Some(started) => under_start(asked, &Resolved::parse(&started)),
         None => asked,
     }
+}
+
+/// **What a process that is not the app runs, with `asked` the app's answer and `started` its
+/// start's resolution** ([`ENV`]): the stricter of the two, family by family, **unless the
+/// answer says the person pressed Accept since the chat started** ([`Resolved::pressed`]); then
+/// the answer, which the app made from the accepted policy and the chain as its record holds it
+/// now. **The sandbox level stays as the chat started** either way: the wrap a chat runs in is
+/// made at its start, so the level is never below the start's.
+fn under_start(asked: Resolved, started: &Resolved) -> Resolved {
+    if !asked.pressed() {
+        return asked.stricter(started);
+    }
+    let level = asked.level().max(started.level());
+    asked.at_level(level)
 }
 
 /// **The sandbox level a chat starting in the project at `root` runs at** before a person's own
@@ -2669,6 +2958,21 @@ pub fn protected_branches_in_force(root: &Path) -> Vec<String> {
         resolved_in_the_app(root).protected_branches()
     } else {
         Settings::read(root).protected
+    }
+}
+
+/// **The workflows a chat may dispatch in the project at `root`** (`[workflow_dispatch]`,
+/// [`DISPATCH_TABLE`], #8381), each `owner/name:file`, read as `[policy]` is:
+///
+/// - **In the app**: the committed file's at `HEAD`, never the working tree's, **and never more
+///   than this person accepted**: a workflow a commit adds waits for the press ([`press`]); one it
+///   drops is refused at once. A file that does not read lists none.
+/// - **Anywhere else**: the committed file's at `HEAD`. Only the app's route asks.
+pub fn dispatchable_workflows_in_force(root: &Path) -> Vec<String> {
+    if in_the_app() {
+        resolved_in_the_app(root).dispatchable_workflows()
+    } else {
+        Settings::read(root).dispatchable
     }
 }
 
@@ -3034,8 +3338,14 @@ pub fn this_chat() -> Option<String> {
     crate::envvar::var(crate::hookwire::CHAT_ID_ENV).filter(|chat| !chat.is_empty())
 }
 
+mod presses;
+pub use presses::Presses;
+
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod unaccepted_tests;
+
+#[cfg(test)]
+mod pressed_tests;

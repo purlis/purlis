@@ -29,6 +29,7 @@
 //! way in, it is a way to *survive*: one write buys every launch after it, in another
 //! process, with none of charter's guards in the path.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::harness::{Harness, SessionId};
@@ -384,6 +385,13 @@ pub struct Chat {
     /// other chat, and every record written before this field — not a format change, for
     /// [`Self::pinned`]'s reason.
     pub left_behind_in: Option<String>,
+    /// **The id of the container that runner was left behind in**, beside
+    /// [`Self::left_behind_in`] (#8581): `purlis pool left-behind --remove` frees the runner's
+    /// name, so a new runner of the pool, left behind in turn, can have a home of the same name
+    /// holding another conversation, and the mark is judged by this container where it names
+    /// one. `None` is every other chat, and every mark written before this field, which is judged
+    /// by its home alone — not a format change, for [`Self::pinned`]'s reason.
+    pub left_behind_container: Option<String>,
 }
 
 /// **A chat's hibernation as the record keeps it** ([`Chat::hibernated`]): its cause and when.
@@ -593,6 +601,44 @@ pub struct HandedFrom {
     /// asker** ([`crate::enforcement::Resolved::for_chat`]). Written by the app from its record
     /// of the asking chat; `None` for a record written before it, which is the project's alone.
     pub policy: Option<String>,
+}
+
+/// **A chat's chain floor** (#7729): the strictest `[policy]` along the chain that dispatched it
+/// ([`HandedFrom::policy`]), which no judgement made for that chat is looser than
+/// ([`crate::enforcement::Resolved::for_chat`]). `None` for a chat nobody dispatched, and for one
+/// whose chain the person's Accept lifted, which cleared it ([`chain_lifted_by_a_press`]).
+///
+/// **The one place that reads it**: the hook's answer, what a task it dispatches inherits, its
+/// brokered commits, its vault checks, its masking and its forge route each take this, so they
+/// all lift together and never disagree.
+pub fn chain_floor(from: Option<&HandedFrom>) -> Option<&str> {
+    from.and_then(|from| from.policy.as_deref())
+}
+
+/// **Whether the person's Accept lifts the chain of a chat dispatched `from`** (#7729, R10):
+/// each chat above it is found, by its stable id, among this project's open chats, `open`,
+/// which maps each one's id to how it was dispatched (`None` for one nobody dispatched).
+///
+/// **Fails closed**: a chat above that has closed, is not found among this project's open chats
+/// (one of another project), or has no stable id keeps the chain's floor, and so does a chain
+/// that names a chat twice.
+pub fn chain_lifted_by_a_press(
+    from: &HandedFrom,
+    open: &std::collections::HashMap<String, Option<HandedFrom>>,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut above = from.id.as_deref();
+    while let Some(id) = above {
+        if !seen.insert(id) {
+            return false;
+        }
+        match open.get(id) {
+            None => return false,
+            Some(None) => return true,
+            Some(Some(next)) => above = next.id.as_deref(),
+        }
+    }
+    false
 }
 
 /// How one chat started another (the spec's two modes of a dispatch, #1434).
@@ -817,6 +863,13 @@ pub struct Record {
     /// for the whole workspace. Kept with [`Record::views`] because it is the same kind of
     /// thing: how the window was arranged, which starts nothing.
     pub focus: Option<Focus>,
+    /// **Each workspace's narrowing** (R-377, N1, #8178): the branch folder or repo's own folder
+    /// Files is narrowed to in each workspace of the window, keyed by the workspace's name, and
+    /// no entry for a workspace on its whole. [`Self::focus`] is the front workspace's, kept for
+    /// a build that reads only it. **Clone state, device-bound in content**: a copy and a backup
+    /// restore drop it ([`arrival`]), and a workspace that is gone loses its key as the record
+    /// is written ([`write`]).
+    pub focuses: BTreeMap<String, Focus>,
     /// **Every tab as a tree of panes, and the strip the window drew** (#4751): see
     /// [`layout`]. `None` for a record written before tabs were recorded, which is read the
     /// old way, by each chat's [`Chat::beside`] and [`Chat::shows`] and [`Record::views`],
@@ -1222,9 +1275,14 @@ pub fn write(plane_root: &Path, record: &Record) -> std::io::Result<()> {
     // **Who worked where outlives the chats** (#3593): what the record on disk held, with each
     // persona chat this one holds, so a chat that closed is still counted after a relaunch.
     let worked = worked::carried(plane_root, &record.chats);
+    // **A gone workspace's narrowing is pruned as the record is written** (R-377).
+    let standing = Record {
+        focuses: focuses_standing(plane_root, &record.focuses),
+        ..record.clone()
+    };
     let text = serde_json::to_string_pretty(&OnDisk {
         worked: worked::on_disk(worked),
-        ..OnDisk::from(record)
+        ..OnDisk::from(&standing)
     })
     .expect("the record is plain data serde can always write");
     crate::rewrite::replace(
@@ -1430,12 +1488,14 @@ fn read_held(plane_root: &Path) -> Result<Held, std::io::Error> {
         relaunch_after_update: on_disk.relaunch_after_update,
         clone_seat: on_disk.clone.and_then(arrival::CloneSeatOnDisk::held),
         focus: on_disk.focus.and_then(FocusOnDisk::held),
+        focuses: on_disk.focuses.map(focuses_held).unwrap_or_default(),
         layout: layout::held(on_disk.tabs, on_disk.strip.unwrap_or_default()),
     };
     // Held to the same invariant on the way in as on the way out: a file whose counter sits
     // below a number it still names — hand-edited, or written by a charter that did not know
     // about numbers — would otherwise deal that number to a second chat, which is the defect
     // (charter-app#90). Raising it here costs a gap in the counting and nothing else.
+    let record = with_front_focus(record);
     Ok(Held::Record(Box::new(Record {
         dealt: highest_dealt(&record),
         ..record
@@ -1554,6 +1614,17 @@ struct OnDisk {
         deserialize_with = "lenient"
     )]
     focus: Option<FocusOnDisk>,
+    /// See [`Record::focuses`]: `{"<workspace>": <a focus, as `focus` is written>}`. **Absent
+    /// while no workspace is narrowed**, so such a window writes the record it always wrote. An
+    /// entry that does not read as a focus of its own key's workspace is dropped, and a value
+    /// that is not a map reads as absent. Not a version bump, for [`Chat::pinned`]'s reason: an
+    /// older build ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    focuses: Option<BTreeMap<String, serde_json::Value>>,
     /// See [`Record::layout`]: every tab, in each strip's order. **Absent in every record
     /// written before tabs were recorded**, which is how such a record is told apart and read
     /// the old way; present, even empty, once the window has reported a layout. Not a version
@@ -1612,6 +1683,50 @@ impl FocusOnDisk {
         let piece = (!self.piece.is_empty()).then_some(self.piece.as_str());
         Focus::named(&self.workspace, &self.repo, piece)
     }
+}
+
+/// `focuses` as read: each entry that reads as a focus purlis would mint, on its own key's
+/// workspace ([`FocusOnDisk::held`]).
+fn focuses_held(on_disk: BTreeMap<String, serde_json::Value>) -> BTreeMap<String, Focus> {
+    on_disk
+        .into_iter()
+        .filter_map(|(workspace, entry)| {
+            let focus = serde_json::from_value::<FocusOnDisk>(entry).ok()?.held()?;
+            (focus.workspace == workspace).then_some((workspace, focus))
+        })
+        .collect()
+}
+
+/// **`focus` and `focuses` read as one value** (R-377, H-7): a record with only `focus` reads as
+/// that workspace's entry, and where `focuses` names the same workspace, `focuses` wins.
+fn with_front_focus(mut record: Record) -> Record {
+    if let Some(front) = record.focus.take() {
+        let kept = record
+            .focuses
+            .entry(front.workspace.clone())
+            .or_insert(front);
+        record.focus = Some(kept.clone());
+    }
+    record
+}
+
+/// `focuses` without the workspaces the plane at `plane_root` no longer has (R-377). A listing
+/// that does not answer prunes nothing: a folder not read is not a folder gone.
+fn focuses_standing(
+    plane_root: &Path,
+    focuses: &BTreeMap<String, Focus>,
+) -> BTreeMap<String, Focus> {
+    if focuses.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(names) = crate::workspaces::Plane::open(plane_root).workspaces() else {
+        return focuses.clone();
+    };
+    focuses
+        .iter()
+        .filter(|(workspace, _)| names.contains(workspace))
+        .map(|(workspace, focus)| (workspace.clone(), focus.clone()))
+        .collect()
 }
 
 impl From<&Focus> for FocusOnDisk {
@@ -1983,6 +2098,10 @@ struct ChatOnDisk {
     /// [`Chat::left_behind_in`]. Absent for every other chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left_behind_in: Option<String>,
+    /// The container its runner was left behind in — see [`Chat::left_behind_container`]. Absent
+    /// for every other chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    left_behind_container: Option<String>,
 }
 
 /// The pieces of own work a record holds, each that reads whole and is of its shape, the latest
@@ -2203,6 +2322,17 @@ impl From<&Record> for OnDisk {
                 .as_ref()
                 .and_then(arrival::CloneSeatOnDisk::of),
             focus: record.focus.as_ref().map(FocusOnDisk::from),
+            focuses: (!record.focuses.is_empty()).then(|| {
+                record
+                    .focuses
+                    .iter()
+                    .map(|(workspace, focus)| {
+                        let entry = serde_json::to_value(FocusOnDisk::from(focus))
+                            .expect("a focus is plain data serde can always write");
+                        (workspace.clone(), entry)
+                    })
+                    .collect()
+            }),
             tabs,
             strip,
             // Filled by [`write`], which carries what the record on disk held forward.
@@ -2298,6 +2428,7 @@ impl From<&Chat> for ChatOnDisk {
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
             left_behind_in: chat.left_behind_in.clone(),
+            left_behind_container: chat.left_behind_container.clone(),
         }
     }
 }
@@ -2392,9 +2523,78 @@ impl From<ChatOnDisk> for Chat {
             hibernated: chat.hibernated,
             ended_with_its_runner: chat.ended_with_its_runner,
             left_behind_in: chat.left_behind_in,
+            left_behind_container: chat.left_behind_container,
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod chain_floor_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// How a chat was dispatched by the chat `above`, under a strict chain.
+    fn from(above: Option<&str>) -> HandedFrom {
+        HandedFrom {
+            id: above.map(str::to_owned),
+            chat: 1,
+            name: "steward 1".to_owned(),
+            workspace: crate::active::Place::Workspace("alpha".to_owned()),
+            report: Owed::Due,
+            mode: Mode::Task,
+            depth: 1,
+            root: None,
+            by_person: false,
+            above: None,
+            long: false,
+            policy: Some(crate::enforcement::Resolved::strict().spelled()),
+        }
+    }
+
+    #[test]
+    fn the_chain_floor_is_the_records_policy_and_none_once_cleared() {
+        let mut task = from(Some("p"));
+        assert_eq!(
+            chain_floor(Some(&task)),
+            Some(crate::enforcement::Resolved::strict().spelled().as_str())
+        );
+        task.policy = None;
+        assert_eq!(chain_floor(Some(&task)), None);
+        assert_eq!(chain_floor(None), None);
+    }
+
+    #[test]
+    fn a_press_lifts_a_chain_whose_every_chat_above_is_open_in_this_project() {
+        // p, started by the person; m, dispatched by p; the task, dispatched by m.
+        let open = HashMap::from([
+            ("p".to_owned(), None),
+            ("m".to_owned(), Some(from(Some("p")))),
+        ]);
+        assert!(chain_lifted_by_a_press(&from(Some("m")), &open));
+        assert!(chain_lifted_by_a_press(&from(Some("p")), &open));
+    }
+
+    #[test]
+    fn a_chain_whose_chat_above_closed_or_is_another_projects_keeps_its_floor() {
+        // m is open, but p, which dispatched it, has closed (or is open in another project).
+        let open = HashMap::from([("m".to_owned(), Some(from(Some("p"))))]);
+        assert!(!chain_lifted_by_a_press(&from(Some("m")), &open));
+        assert!(!chain_lifted_by_a_press(&from(Some("elsewhere")), &open));
+        // A chat above with no stable id is not found.
+        assert!(!chain_lifted_by_a_press(&from(None), &open));
+        let unnamed = HashMap::from([("m".to_owned(), Some(from(None)))]);
+        assert!(!chain_lifted_by_a_press(&from(Some("m")), &unnamed));
+    }
+
+    #[test]
+    fn a_chain_that_names_a_chat_twice_keeps_its_floor() {
+        let open = HashMap::from([
+            ("a".to_owned(), Some(from(Some("b")))),
+            ("b".to_owned(), Some(from(Some("a")))),
+        ]);
+        assert!(!chain_lifted_by_a_press(&from(Some("a")), &open));
+    }
+}

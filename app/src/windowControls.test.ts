@@ -132,6 +132,8 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/forge/readiness.rs: Save": ELSEWHERE,
   "crates/purlis-core/src/forge/readiness.rs: Save application": ELSEWHERE,
   "crates/purlis-core/src/forge/readiness.rs: Save changes": ELSEWHERE,
+  // A chat with no forge route is told why (#8359): untrusted clones name the Asks' press.
+  "crates/purlis-core/src/forgelock.rs: Trust these clones": TRUST_THESE,
   // A chat's `purlis save --pull` in a project that saves through a pull request (#6846); the
   // refusal also raises the person's Inbox row, as the chat's refused update does.
   "crates/purlis-core/src/gitbroker.rs: Update": CHAT,
@@ -150,6 +152,9 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/projectgit.rs: Save": CHAT,
   "crates/purlis-core/src/rootupdate.rs: Update": CHAT,
   "crates/purlis-core/src/sandbox/level_why.rs: Confirm": BESIDE,
+  // Why a persona's tool is not armed (#8669) is the refusal a chat's `secret exec` reads; it
+  // names the persona's hosts-and-tools Allow in Asks.
+  "crates/purlis-core/src/sandbox/persona.rs: Allow": CHAT,
   "crates/purlis-core/src/savefix.rs: Continue": CHAT,
   "crates/purlis-core/src/secrets/ask/run.rs: Allow once": CHAT,
   "crates/purlis-core/src/secrets/brokered.rs: Allow": CHAT,

@@ -1214,6 +1214,7 @@ pub fn counted(held: &crate::planes::Held) -> Asking {
             &rules.read(),
             &purlis_core::askrules::project_of(held.root()),
             now,
+            || cool_off_in(held.root()),
         ),
         None => asking,
     }
@@ -1360,15 +1361,27 @@ pub fn request_of(ask: &Shown) -> Option<String> {
     serde_json::to_string(&[serde_json::to_value(ask.source).ok()?, asked.into()]).ok()
 }
 
+/// **The cool-off's numbers in the plane at `root`**: the `asks.cool-off-*` limits in force
+/// (Q314.15).
+pub fn cool_off_in(root: &std::path::Path) -> purlis_core::askrules::CoolOff {
+    purlis_core::askrules::CoolOff::from_limits(&|key| {
+        purlis_core::policy::decide::limit_in_plane(root, key)
+    })
+}
+
 /// **Asks less** (#6010): each ask of `asking` named by its request; and the asks a cool-off holds
-/// put apart, in [`Asking::cooling`] under `record` at `now`.
+/// put apart, in [`Asking::cooling`] under `record` at `now`, by the numbers `cool` reads (read
+/// only where an ask is named, and then once).
 pub fn with_rules(
     mut asking: Asking,
     record: &purlis_core::askrules::Record,
     project: &str,
     now: u64,
+    cool: impl FnOnce() -> purlis_core::askrules::CoolOff,
 ) -> Asking {
     use purlis_core::askrules::{self, Asked};
+    let mut cool = Some(cool);
+    let mut read: Option<askrules::CoolOff> = None;
     let mut kept = Vec::new();
     for mut ask in std::mem::take(&mut asking.asks) {
         let Some(request) = request_of(&ask) else {
@@ -1381,7 +1394,11 @@ pub fn with_rules(
             request: request.clone(),
         };
         ask.rule = Some(RuleShown { request });
-        match askrules::cooling(record, &asked, now) {
+        let numbers = *read.get_or_insert_with(|| {
+            cool.take()
+                .map_or_else(askrules::CoolOff::shipped, |cool| cool())
+        });
+        match askrules::cooling(record, &asked, now, numbers) {
             Some(until) => {
                 let until = u32::try_from(until).unwrap_or(u32::MAX);
                 asking.cooling_until = Some(asking.cooling_until.map_or(until, |at| at.min(until)));
@@ -2354,6 +2371,12 @@ pub const TRUST_ALL: &str = "trust-all";
 /// under the row, and trusts only those the person ticks, each with the clone Notice's own press.
 pub const CHOOSE: &str = "choose";
 
+/// **What Trust these clones says of the chats already running** (#8359): a chat's forge route is
+/// made as it starts, from the trust read then, and a running chat's environment and proxy cannot
+/// be given one, so a chat started before the press reaches GitHub only once it starts again.
+pub const STARTED_BEFORE: &str = "Chats already running get GitHub access only once they start \
+    again.";
+
 /// The key of the project's Trust these clones: one per project, however many clones it lists.
 const TRUST_CLONES_KEY: &str = "trust-clones";
 
@@ -2372,7 +2395,10 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
         session: 0,
         ask: TRUST_CLONES_KEY.to_owned(),
         says: said_inertly(&format!(
-            "{}: purlis did not clone {}. Trust {them} only if you made {them} yourself.",
+            // The warning and the restart first: the summary is cut at its width, and the list
+            // of clones, which the window also draws under the row, is the part that runs long.
+            "{}: trust {them} only if you made {them} yourself. {STARTED_BEFORE} purlis did not \
+             clone {}.",
             purlis_core::windowonly::TRUST_THESE_CLONES,
             named.join(", ")
         )),

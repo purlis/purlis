@@ -210,6 +210,54 @@ fn work_done_on_the_runner_after_it_gave_its_work_is_never_written_over_by_a_mov
     );
 }
 
+/// The runner takes the desktop's work as Move to runner sends it, and its answer never reaches
+/// the desktop, which records nothing (#8550).
+fn taken_unanswered(world: &World) {
+    let work = work_of(&world.desktop, &world.scratch("work"), &[]).unwrap();
+    let into = world.scratch("to").join("work.bundle");
+    let (refs, bundled) = bundle_work(&world.desktop, &work, &[], &into).unwrap();
+    let bundle = (bundled == Bundled::Wrote).then_some(into.as_path());
+    receive_over(
+        &world.runner,
+        &world.scratch("runner"),
+        bundle,
+        &refs,
+        &format!("{HEADS}{}", work.branch),
+    )
+    .unwrap();
+}
+
+/// **A move the runner took, whose answer never came, is made again onto what it took** (#8550,
+/// #8679): the runner keeps what it took as agreed, and the desktop records nothing until the
+/// runner answers, so the move made again lands on the runner's work tree as the first left it,
+/// whether the work here changed since or not, on a runner that held the clone or not.
+#[test]
+fn a_move_the_runner_took_unanswered_is_made_again_onto_what_it_took() {
+    // A runner that held no clone: the first move checks it out fresh.
+    let world = World::new();
+    taken_unanswered(&world);
+    world.move_to_runner().expect("the same work moves again");
+    assert_eq!(
+        read(&world.runner, "fix.txt").as_deref(),
+        Some("fixed, not yet committed\n")
+    );
+
+    // A runner that held it: the work moved there and back, then changed here.
+    let world = World::new();
+    world.move_to_runner().unwrap();
+    world.move_here().unwrap();
+    std::fs::write(world.desktop.join("new.txt"), "changed here\n").unwrap();
+    taken_unanswered(&world);
+    std::fs::write(world.desktop.join("new.txt"), "changed here since\n").unwrap();
+    world
+        .move_to_runner()
+        .expect("work changed since moves again");
+    assert_eq!(
+        read(&world.runner, "new.txt").as_deref(),
+        Some("changed here since\n")
+    );
+}
+
 #[test]
 fn a_clone_no_move_left_is_taken_over_only_with_nothing_uncommitted_and_nothing_lost() {
     // A runner's clean work tree on a commit the desktop has is taken over.

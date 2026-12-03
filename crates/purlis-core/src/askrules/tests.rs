@@ -56,7 +56,7 @@ fn rule(asked: &Asked, at: u64) -> Rule {
 fn one_dont_allow_starts_no_cool_off() {
     let here = asked("p", 1);
     let kept = record(vec![answered(&here, "keep", false, NOW - 60)]);
-    assert_eq!(cooling(&kept, &here, NOW), None);
+    assert_eq!(cooling(&kept, &here, NOW, CoolOff::shipped()), None);
 }
 
 #[test]
@@ -66,7 +66,10 @@ fn a_second_dont_allow_from_the_same_chat_starts_a_cool_off() {
         answered(&here, "keep", false, NOW - 600),
         answered(&here, "keep", false, NOW - 60),
     ]);
-    assert_eq!(cooling(&kept, &here, NOW), Some(NOW - 60 + COOL_FOR_SECS));
+    assert_eq!(
+        cooling(&kept, &here, NOW, CoolOff::shipped()),
+        Some(NOW - 60 + CoolOff::shipped().for_secs)
+    );
 }
 
 #[test]
@@ -76,8 +79,14 @@ fn a_cool_off_holds_only_the_chat_that_heard_dont_allow() {
         answered(&here, "keep", false, NOW - 600),
         answered(&here, "keep", false, NOW - 60),
     ]);
-    assert_eq!(cooling(&kept, &asked("p", 2), NOW), None);
-    assert_eq!(cooling(&kept, &asked("q", 1), NOW), None);
+    assert_eq!(
+        cooling(&kept, &asked("p", 2), NOW, CoolOff::shipped()),
+        None
+    );
+    assert_eq!(
+        cooling(&kept, &asked("q", 1), NOW, CoolOff::shipped()),
+        None
+    );
 }
 
 #[test]
@@ -87,17 +96,30 @@ fn a_cool_off_ends_by_itself() {
         answered(&here, "keep", false, NOW - 600),
         answered(&here, "keep", false, NOW - 60),
     ]);
-    assert_eq!(cooling(&kept, &here, NOW - 60 + COOL_FOR_SECS), None);
+    assert_eq!(
+        cooling(
+            &kept,
+            &here,
+            NOW - 60 + CoolOff::shipped().for_secs,
+            CoolOff::shipped()
+        ),
+        None
+    );
 }
 
 #[test]
 fn dont_allows_far_apart_start_no_cool_off() {
     let here = asked("p", 1);
     let kept = record(vec![
-        answered(&here, "keep", false, NOW - COOL_WITHIN_SECS - 120),
+        answered(
+            &here,
+            "keep",
+            false,
+            NOW - CoolOff::shipped().within_secs - 120,
+        ),
         answered(&here, "keep", false, NOW - 60),
     ]);
-    assert_eq!(cooling(&kept, &here, NOW), None);
+    assert_eq!(cooling(&kept, &here, NOW, CoolOff::shipped()), None);
 }
 
 #[test]
@@ -108,7 +130,7 @@ fn an_allow_after_dont_allow_ends_the_count() {
         answered(&here, "chat", true, NOW - 600),
         answered(&here, "keep", false, NOW - 60),
     ]);
-    assert_eq!(cooling(&kept, &here, NOW), None);
+    assert_eq!(cooling(&kept, &here, NOW, CoolOff::shipped()), None);
 }
 
 #[test]
@@ -124,7 +146,7 @@ fn the_person_ends_a_cool_off() {
         request: here.request.clone(),
         at: NOW - 30,
     });
-    assert_eq!(cooling(&kept, &here, NOW), None);
+    assert_eq!(cooling(&kept, &here, NOW, CoolOff::shipped()), None);
 }
 
 #[test]
@@ -175,7 +197,7 @@ fn an_answer_without_a_request_starts_no_cool_off() {
         answered(&unnamed, "keep", false, NOW - 120),
         answered(&unnamed, "keep", false, NOW - 60),
     ]);
-    assert_eq!(cooling(&kept, &unnamed, NOW), None);
+    assert_eq!(cooling(&kept, &unnamed, NOW, CoolOff::shipped()), None);
 }
 
 #[test]
@@ -239,4 +261,41 @@ fn a_rule_kept_before_tool_lines_were_reads_as_one_with_none() {
     .expect("read");
     assert_eq!(kept.declared, None);
     assert!(!serde_json::to_string(&kept).unwrap().contains("declared"));
+}
+
+#[test]
+fn the_cool_off_is_read_from_the_asks_cool_off_limits() {
+    // Q314.15: the cool-off stays, and its numbers are `asks.cool-off-*` limits.
+    let here = asked("p", 1);
+    let kept = record(vec![
+        answered(&here, "keep", false, NOW - 3 * HOUR),
+        answered(&here, "keep", false, NOW - 2 * HOUR),
+        answered(&here, "keep", false, NOW - 60),
+    ]);
+    let set = |after: i64, within: i64, lasts: i64| {
+        CoolOff::from_limits(&move |key: &str| match key {
+            "asks.cool-off-after" => Some(after),
+            "asks.cool-off-within-minutes" => Some(within),
+            "asks.cool-off-for-minutes" => Some(lasts),
+            _ => None,
+        })
+    };
+
+    assert_eq!(
+        cooling(&kept, &here, NOW, set(3, 240, 10)),
+        Some(NOW - 60 + 10 * 60),
+        "three within four hours, held ten minutes"
+    );
+    assert_eq!(
+        cooling(&kept, &here, NOW, set(3, 60, 10)),
+        None,
+        "three are not within an hour"
+    );
+    assert_eq!(
+        cooling(&kept, &here, NOW, set(4, 240, 10)),
+        None,
+        "four are asked for"
+    );
+    assert_eq!(CoolOff::shipped(), set(2, 60, 60), "the shipped numbers");
+    assert_eq!(set(0, 60, 60).after, 1, "no limit makes the first ask cool");
 }

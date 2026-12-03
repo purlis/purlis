@@ -39,7 +39,21 @@ struct Fake {
     /// What the project's policy decides of a merge, where a case sets it: otherwise the shipped
     /// default under `strict`, which holds it for the person.
     decision: Mutex<Option<Decision>>,
+    /// Whether the person can be reached for the chat's ask: attended, with a window, unless a
+    /// case says otherwise (M75-19b).
+    reach: Mutex<purlis_core::policy::needsyou::Reach>,
+    /// Every ask raised in needs-you: the chat, and what was refused.
+    needs_you: Mutex<Vec<RaisedInNeedsYou>>,
 }
+
+/// One ask raised in needs-you: the chat, its rules, the resource's kind, what it said and why.
+type RaisedInNeedsYou = (
+    u32,
+    String,
+    String,
+    String,
+    purlis_core::policy::needsyou::Why,
+);
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
 /// on `main`, none of which the chat said.
@@ -103,6 +117,11 @@ impl Fake {
             redrawn: Mutex::new(0),
             counted: Mutex::new(Vec::new()),
             decision: Mutex::new(None),
+            reach: Mutex::new(purlis_core::policy::needsyou::Reach::of(
+                purlis_core::dispatchunattended::Attendance::Attended,
+                true,
+            )),
+            needs_you: Mutex::new(Vec::new()),
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -213,6 +232,19 @@ impl Project for Fake {
             .unwrap()
             .push((from.as_str().to_owned(), to.as_str().to_owned()));
         Some(2)
+    }
+    fn reach(&self, _chat: u32) -> purlis_core::policy::needsyou::Reach {
+        *self.reach.lock().unwrap()
+    }
+    fn needs_you(&self, chat: u32, refused: &crate::needsyouasks::Refused<'_>) -> String {
+        self.needs_you.lock().unwrap().push((
+            chat,
+            refused.rules.join(","),
+            refused.resource.0.to_owned(),
+            refused.said.to_owned(),
+            refused.why,
+        ));
+        purlis_core::policy::needsyou::refusal(refused.why, refused.said, true)
     }
 }
 
@@ -453,8 +485,6 @@ fn a_github_merge_at_head() -> Vec<serde_json::Value> {
         Some("PUT"),
         "repos/o/r/pulls/12/merge",
         json!([{"text": ["merge_method", "merge"]},
-               {"text": ["commit_title", "Merge request 12 of o/r"]},
-               {"text": ["commit_message", "Merged in purlis on the person's press."]},
                {"text": ["sha", HEAD]}]),
         json!({"merged": true, "message": "Pull Request successfully merged"}),
     ));
@@ -1112,4 +1142,44 @@ fn the_host_raises_no_ask_its_own_policy_does_not_hold() {
     assert!(why.contains("does not hold this merge"), "{why}");
     assert!(project.holds.every().is_empty());
     assert_eq!(project.holds_recorded(), 0);
+}
+
+/// M75-19b (spec §6.8 point 8, Q314.2): **a held merge of a chat nobody is at is refused, and
+/// raised in needs-you**, never held in Asks for a person who is not there.
+#[test]
+fn an_ask_for_an_unattended_chat_is_refused_and_raised_in_needs_you() {
+    use purlis_core::policy::needsyou::{Reach, Why};
+    let project = Fake::new();
+    *project.reach.lock().unwrap() = Reach::of(
+        purlis_core::dispatchunattended::Attendance::Unattended,
+        true,
+    );
+
+    let said = refused(answer(&project, &project.ask(12)));
+
+    assert!(said.contains("Nobody is at this chat"), "{said}");
+    assert!(said.contains("It is in needs-you"), "{said}");
+    assert_eq!(
+        *project.needs_you.lock().unwrap(),
+        [(
+            4,
+            "guards-merge-hold".to_owned(),
+            "Branch".to_owned(),
+            "merge request 12 of o/r".to_owned(),
+            Why::Unattended
+        )]
+    );
+    assert!(project.holds.every().is_empty(), "held nowhere");
+    assert_eq!(project.holds_recorded(), 0);
+}
+
+/// An attended chat with a window is still asked in Asks, and nothing goes to needs-you.
+#[test]
+fn an_attended_chat_s_held_merge_is_asked_and_not_raised_in_needs_you() {
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert!(project.needs_you.lock().unwrap().is_empty());
 }

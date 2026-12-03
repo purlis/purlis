@@ -918,3 +918,37 @@ fn a_second_live_chats_commit_in_a_held_branch_folder_is_refused_naming_the_hold
     );
     committed(&second);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_clone_with_an_extra_or_absolute_path_credential_helper_still_commits_and_no_helper_runs() {
+    purlis_core::unsteered!();
+    use std::os::unix::fs::PermissionsExt as _;
+    // #8538: `glab auth setup-git` adds its helper by absolute path beside purlis's own, and a
+    // commit asks for no credential, so the app commits with every helper reset.
+    let p = project();
+    let ran = p.f.plane.join("the-helper-ran");
+    let helper = p.f.plane.join("helper.sh");
+    std::fs::write(&helper, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (key, value) in [
+        ("credential.helper", "!glab auth git-credential".to_owned()),
+        (
+            "credential.helper",
+            "!/opt/homebrew/bin/glab auth git-credential".to_owned(),
+        ),
+        ("credential.helper", format!("!{}", helper.display())),
+        (
+            "credential.https://example.invalid.helper",
+            format!("!{}", helper.display()),
+        ),
+    ] {
+        support::git(&p.f.clone, &["config", "--local", "--add", key, &value]);
+    }
+    std::fs::write(p.piece.join("README.md"), "changed\n").unwrap();
+
+    let (id, _) = committed(&p.asked(paths(&["README.md"])));
+
+    assert_eq!(p.head(), id);
+    assert!(!ran.exists(), "a clone's own helper ran for a commit");
+}

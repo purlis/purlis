@@ -291,7 +291,10 @@ pub(super) fn head_sha(root: &Path) -> Option<String> {
 fn head_commit(root: &Path) -> Tip {
     // In this process where gitoxide opens the repository as git would read it, owned by this
     // user (#8068), as the committed files are read: a host's decision reads it twice at every ask.
-    if let Some(head) = crate::worktree::git::head::open(root) {
+    // Only the plane's own repository is read in this process (#8635); git is held to it below.
+    if crate::worktree::link::of_own(root).is_ok()
+        && let Some(head) = crate::worktree::git::head::open(root)
+    {
         return Tip::Commit(head.commit().to_hex().to_string());
     }
     // Held to the repository purlis found, as [`crate::enforcement::committed_files`] reads it.
@@ -306,7 +309,15 @@ fn head_commit(root: &Path) -> Tip {
     let run = crate::worktree::git::run_as_written(root, &args, GIT_WAIT);
     match run {
         Ok(run) if run.ok() => Tip::Commit(run.out.trim().to_owned()),
-        Ok(run) if run.code == Some(1) && run.err.trim().is_empty() => Tip::None,
+        // "No commit" only where the git directory's own files say so (#8634): a configuration
+        // git believes first makes it say the same of a branch with commits.
+        Ok(run)
+            if run.code == Some(1)
+                && run.err.trim().is_empty()
+                && crate::enforcement::unborn_as_written(held.as_ref()) =>
+        {
+            Tip::None
+        }
         // A folder that is no repository (a plane never put under git, a test's) has no commit,
         // as [`crate::enforcement::committed_files`] reads it. A `.git` that is there but does
         // not read stays unread.

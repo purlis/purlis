@@ -367,7 +367,7 @@ fn committed_by_itself(
     };
     if let Forwarded::Said { code, lines } =
         forwarded(&placed.at.workspace, claim, A_CLAIM_TAKES_AT_MOST)
-        && code == hookwire::CLAIM_HELD
+        && (code == hookwire::CLAIM_HELD || code == hookwire::BEING_REMOVED)
     {
         lines.into_iter().for_each(&mut *say);
         return 1;

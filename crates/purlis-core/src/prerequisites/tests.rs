@@ -283,7 +283,7 @@ fn a_change_to_the_local_settings_file_is_heard_and_evaluated() {
     );
     let after = kept.evaluate(root.path());
     assert!(after.is_empty(), "the local file tightened it: {after:#?}");
-    assert_eq!(heard.taken(), vec![List::default()]);
+    assert_eq!(heard.taken(), vec![after]);
 }
 
 #[test]

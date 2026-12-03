@@ -181,7 +181,7 @@ impl Docker {
             &words,
             Some(&script),
             MOST_SAID,
-            Some(INSIDE_WITHIN),
+            Some(&INSIDE_WITHIN.into()),
         );
         // Whatever it answered: a run that ran out of time leaves its container behind.
         if ran.is_err() {

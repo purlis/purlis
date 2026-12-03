@@ -4,11 +4,14 @@
 import { useEffect, useState } from "react";
 import {
   commands,
+  PREREQUISITES_CHANGED,
   type NeversToKeep,
   type PlaneId,
   type PolicyPress,
   type PolicyState,
+  type Prerequisites,
 } from "./bindings";
+import { listen, untilStopped } from "./here";
 import { LooseningPress, pressReasonSaid } from "./LooseningPress";
 import { Notice } from "./Notice";
 import { inTheWindow } from "./personaHostsAllow";
@@ -16,24 +19,9 @@ import { holdPolicy } from "./projectPolicy";
 import { SETTINGS, usePlaneChanged } from "./planeChanged";
 import { sandboxCommandReturned } from "./sandboxAsked";
 import { inertly } from "./sandboxBlocks";
-import { useWindowFocused } from "./windowFocused";
 
 /** Whether this page may accept the project's policy: the window may, a link may not. */
 export const mayAcceptPolicy = (): boolean => inTheWindow(commands, "acceptProjectPolicy");
-
-/** What Accept means, after the families that wait. */
-export const POLICY_ACCEPT_MEANS =
-  "Accept, and your chats here run that way from now on. Until you do, they keep what you accepted before.";
-
-/** What Accept means for a press: where nothing is allowed until it, no earlier acceptance holds. */
-const acceptMeans = (press: PolicyPress): string =>
-  press.reason === "past-the-cap" || press.reason === "lost-store"
-    ? "Accept, and your chats here run that way from now on."
-    : POLICY_ACCEPT_MEANS;
-
-/** What the window says where this machine's acceptance does not hold: every family enforced. */
-export const POLICY_UNSEALED_SAID =
-  "The policy this machine kept as accepted does not hold, so every family is enforced and no chat dispatches to another persona until you accept the project's policy again.";
 
 /**
  * What the window says where a new seal key left the project's never-dispatch list unread
@@ -114,6 +102,35 @@ export const keepNevers = (plane: PlaneId, kept: NeversToKeep) =>
 export const sealNevers = (plane: PlaneId, kept: NeversToKeep) =>
   commands.sealUnvouchedProjectNevers(plane, kept.digest);
 
+/** What Accept means, after the families that wait: Settings › Project › Policy says it. */
+export const POLICY_ACCEPT_MEANS =
+  "Accept, and your chats here run that way from now on. Until you do, they keep what you accepted before.";
+
+/** What Settings › Project › Policy says where this machine's acceptance does not hold. */
+export const POLICY_UNSEALED_SAID =
+  "The policy this machine kept as accepted does not hold, so every family is enforced and no chat dispatches to another persona until you accept the project's policy again.";
+
+/** What Accept means for a press: where nothing is allowed until it, no earlier acceptance holds. */
+const acceptMeans = (press: PolicyPress): string =>
+  press.reason === "past-the-cap" || press.reason === "lost-store"
+    ? "Accept, and your chats here run that way from now on."
+    : POLICY_ACCEPT_MEANS;
+
+/**
+ * What the press says where the policy prerequisite stands (a loosening waits, or this machine's
+ * acceptance does not hold): its own Accept is withheld, because an Accept accepts the settings
+ * too, and those are the prerequisite's dialog's to show and accept first.
+ */
+export const PRESS_AFTER_PREREQUISITE =
+  "The project's policy waits for you in its own dialog first. Once you accept it there, Accept for these changes shows here.";
+
+/**
+ * Whether the policy prerequisite stands in this read: a loosening waits, or this machine's
+ * acceptance does not hold. Then the press offers no Accept of its own.
+ */
+const prerequisiteStands = (state: PolicyState): boolean =>
+  state.waiting.length > 0 || state.unsealed;
+
 /** Whether an answer is a policy state to draw: one of any other shape says nothing. */
 const drawable = (data: PolicyState | null | undefined): data is PolicyState =>
   Array.isArray(data?.waiting);
@@ -137,11 +154,18 @@ export const notInForceSaid = (state: PolicyState): string => {
 };
 
 /**
- * **A loosening of the project's `[policy]` waits for your press** (rulings Q308a, Q308b; ADR
- * 0125): a committed change that makes a family looser reaches your chats only once you press
- * **Accept** here (`accept_project_policy`, the window's alone), which the app seals on this
- * machine. A tightening needs no press. Beside it, **what the file says that purlis could not
- * read** is said, each value enforced meanwhile, and an acceptance whose seal does not hold.
+ * **What the project's `[policy]` says that purlis could not read**, each value enforced
+ * meanwhile, and **a never-dispatch list a new seal key left unread** (#7714, #7852), each with
+ * its own press. A loosening that waits and an acceptance that does not hold are the policy
+ * prerequisite's, said by its Notice (`PrerequisiteDialog.tsx`, #7720; ADR 0130 §6), never
+ * here. **The loosening press** (M75-15) is said here, with its diff: the prerequisite never
+ * opens for a press alone (`Standing::waits`), and its Accept accepts the settings without the
+ * press, so a past-the-cap lockout stands in the window only here. Its own Accept is offered only
+ * where the prerequisite does not stand, so it accepts what its body shows and nothing the
+ * dialog has yet to: where it stands, the press says the dialog comes first. Read as the project
+ * opens, when its settings file changes, and when the core tells a new prerequisite list (another
+ * window's Accept, or a press a move of `HEAD` alone raised), never because the window was
+ * focused: the pane heads' mark is held from the same read (`holdPolicy`).
  */
 export function ProjectPolicyNotice({
   plane,
@@ -155,9 +179,11 @@ export function ProjectPolicyNotice({
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
   const onDisk = usePlaneChanged([plane], SETTINGS);
-  const focused = useWindowFocused();
   const [again, setAgain] = useState(0);
-  const [hidden, setHidden] = useState(false);
+  // The press hidden by Not now or Dismiss, keyed by the digest it was shown with and whether its
+  // Accept was offered: a different press shows, and so does one whose Accept is now offered (the
+  // dialog's Accept changes neither half of the digest).
+  const [pressHiddenAt, setPressHiddenAt] = useState<string>();
   const [refusedHidden, setRefusedHidden] = useState(false);
   const [orphanedHidden, setOrphanedHidden] = useState(false);
   const [neversSaid, setNeversSaid] = useState<string>();
@@ -180,10 +206,25 @@ export function ProjectPolicyNotice({
     return () => {
       live = false;
     };
-  }, [plane, onDisk, focused, again]);
+  }, [plane, onDisk, again]);
+
+  // A new list for this project (an Accept, here or in another window) is read again: the event,
+  // never a poll on focus (ADR 0130 §1).
+  useEffect(
+    () =>
+      untilStopped(
+        listen<Prerequisites>(PREREQUISITES_CHANGED, (event) => {
+          if (event.payload?.plane === plane) setAgain((n) => n + 1);
+        }),
+      ),
+    [plane],
+  );
 
   if (state === undefined) return null;
 
+  // The press's Accept names both reads' digest. It is offered only where nothing waits and the
+  // acceptance holds, so the settings' half accepts nothing the body does not show: it only
+  // holds the press to the file it was shown with.
   const accept = () => {
     if (busy) return;
     setBusy(true);
@@ -318,54 +359,52 @@ export function ProjectPolicyNotice({
         </p>
       </Notice>
     ) : null;
-  const standing = (
+  // The loosening press (M75-15): why it is raised, what Accept changes, and its own Accept. The
+  // families that wait are the prerequisite's Notice's to name, never said twice; while they
+  // wait, or the acceptance does not hold, the dialog comes first and the press has no Accept.
+  const press = state.press ?? null;
+  const first = prerequisiteStands(state);
+  const pressBody =
+    press === null ? null : (
+      <p>
+        {`${pressReasonSaid(press)} ${first ? PRESS_AFTER_PREREQUISITE : acceptMeans(press)}`}
+        {!first && !canAccept && " Accept it from purlis's own window on this machine."}
+        {said !== undefined && ` ${said}`}
+      </p>
+    );
+  const offered = canAccept && !first;
+  const pressKey = `${state.digest}\n${offered ? "offered" : "withheld"}`;
+  const hidePress = () => setPressHiddenAt(pressKey);
+  const pressed =
+    press === null || pressHiddenAt === pressKey ? null : offered ? (
+      <Notice
+        cause="policy-press"
+        label="The project's policy"
+        fixes={[
+          { label: "Accept", onPress: accept, busy, allows: true },
+          { label: "Not now", onPress: hidePress },
+        ]}
+        under={<LooseningPress press={press} />}
+      >
+        {pressBody}
+      </Notice>
+    ) : (
+      <Notice
+        cause="policy-press"
+        label="The project's policy"
+        onDismiss={hidePress}
+        under={<LooseningPress press={press} />}
+      >
+        {pressBody}
+      </Notice>
+    );
+
+  return (
     <>
       {refused}
       {orphaned}
       {nevers}
-    </>
-  );
-
-  const press = state.press ?? null;
-  const waits = state.waiting.length > 0 || state.unsealed || press !== null;
-  if (!waits || hidden) return standing;
-
-  const body = (
-    <p>
-      {state.unsealed && `${POLICY_UNSEALED_SAID} `}
-      {press !== null && `${pressReasonSaid(press)} `}
-      {state.waiting.length > 0 &&
-        `The project loosened its policy: ${waitingSaid(state)}. ${notInForceSaid(state)}${POLICY_ACCEPT_MEANS}`}
-      {press !== null && state.waiting.length === 0 && ` ${acceptMeans(press)}`}
-      {!canAccept && " Accept it from purlis's own window on this machine."}
-      {said !== undefined && ` ${said}`}
-    </p>
-  );
-  return (
-    <>
-      {standing}
-      {canAccept && (state.waiting.length > 0 || state.unsealed || press !== null) ? (
-        <Notice
-          cause="policy-loosened"
-          label="The project's policy"
-          fixes={[
-            { label: "Accept", onPress: accept, busy, allows: true },
-            { label: "Not now", onPress: () => setHidden(true) },
-          ]}
-          under={press !== null ? <LooseningPress press={press} /> : undefined}
-        >
-          {body}
-        </Notice>
-      ) : (
-        <Notice
-          cause="policy-loosened"
-          label="The project's policy"
-          onDismiss={() => setHidden(true)}
-          under={press !== null ? <LooseningPress press={press} /> : undefined}
-        >
-          {body}
-        </Notice>
-      )}
+      {pressed}
     </>
   );
 }

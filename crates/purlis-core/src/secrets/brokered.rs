@@ -2291,6 +2291,20 @@ pub fn declares_a_tool_with(root: &Path, persona: &str, vault: &str) -> bool {
         .any(|tool| tool.vault == vault)
 }
 
+/// **The tools `persona` declares with `vault` that this machine has not allowed** (#8669), by
+/// name: an Allow of the vault opens the vault and arms none of them, since a tool waits on its
+/// own Allow, the persona's hosts and tools. A secret-fill line runs nothing, so it never
+/// waits.
+pub fn tools_waiting_with(root: &Path, persona: &str, vault: &str) -> Vec<String> {
+    let (declared, allowed) = crate::sandbox::tools::declared_and_allowed_here(root, persona);
+    declared
+        .into_iter()
+        .filter(|tool| tool.vault == vault && tool.fill.is_none())
+        .filter(|tool| !allowed.iter().any(|one| one.name == tool.name))
+        .map(|tool| tool.name)
+        .collect()
+}
+
 /// **The browser login `persona` declares with `vault`**, where one is (#4595).
 pub fn login_with(root: &Path, persona: &str, vault: &str) -> Option<String> {
     declared_now(root, persona)
@@ -2997,6 +3011,29 @@ fn login_ready(
     name: &str,
     unconfined: bool,
 ) -> Result<(crate::sandbox::tools::Ready, Ctx), String> {
+    let (ready, ctx) = login_declared(asker, name, unconfined)?;
+    authorise(&ctx, asker.persona.as_deref(), &ready.tool.vault)?;
+    Ok((ready, ctx))
+}
+
+/// **The vault login `name` is refused for chat `asker` on alone** (#8583): the login is declared,
+/// armed and allowed for the chat, and only its vault is one the chat's persona may not use. What
+/// the app raises that vault's Allow Notice for as it refuses the login, so the person has the
+/// Allow the refusal names. It decides nothing: the login's read is [`authorise`]d again.
+pub fn login_vault_refused(asker: &Asker, name: &str, unconfined: bool) -> Option<String> {
+    let (ready, ctx) = login_declared(asker, name, unconfined).ok()?;
+    authorise(&ctx, asker.persona.as_deref(), &ready.tool.vault)
+        .is_err()
+        .then_some(ready.tool.vault)
+}
+
+/// [`login_ready`]'s checks short of its vault's: the login declared, armed and allowed for the
+/// chat. Answers the tool and the context its values are read in.
+fn login_declared(
+    asker: &Asker,
+    name: &str,
+    unconfined: bool,
+) -> Result<(crate::sandbox::tools::Ready, Ctx), String> {
     let persona = asker.persona.as_deref().unwrap_or_default();
     let not_a_login = || {
         format!(
@@ -3067,7 +3104,6 @@ fn login_ready(
         }
         None => Ctx::new(&asker.root, asker.env.clone()).for_a_chat(),
     };
-    authorise(&ctx, asker.persona.as_deref(), &ready.tool.vault)?;
     Ok((ready, ctx))
 }
 
@@ -3326,7 +3362,9 @@ pub fn armed_as(asker: &Asker, wanted: &Wanted) -> Result<String, String> {
     {
         return Err(why);
     }
+    // On a runner's host: the Allow is its desktop's, so the refusal names every condition.
     let ready = crate::sandbox::tools::declared(
+        None,
         &confines.tools,
         &listed,
         persona,
@@ -3718,6 +3756,9 @@ pub(crate) fn serve_recorded(
     // values the person approved (#3441).
     let mut its_entry_sets: Vec<(String, String)> = Vec::new();
     let declared = crate::sandbox::tools::declared(
+        // A tool not armed is judged against this machine's Allow, unless the run's values came
+        // from its desktop, which holds that Allow (#8669).
+        handed.is_none().then_some(asker.root.as_path()),
         &confines.tools,
         &listed,
         persona,
@@ -4014,6 +4055,10 @@ pub(crate) fn serve_recorded(
             );
         }
     };
+    // uv's cache marker, laid before the run, which may write no `.git` of its own (#8670). A
+    // marker not laid costs only a uv that will not start, so the run goes on without it.
+    #[cfg(unix)]
+    let _ = crate::sandbox::tools::lay_uv_cache_marker(beside.tmp());
     // The asker's environment, less the hook channel and what makes a program load code
     // ([`crate::sandbox::tools::loads_code`]), then the wrap's own (its proxy and its
     // temp directory), then every other vault's identity variables taken out. A run starts

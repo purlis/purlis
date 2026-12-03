@@ -48,6 +48,79 @@ const SAID_AT_LEAST: std::time::Duration = std::time::Duration::from_millis(100)
 /// How often a run given a time is looked at, to see whether it has ended.
 const LOOKED_AT_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// **When a run given a time is up** (#8553): once a span of real time has passed since it
+/// started; or, in a test, once the test says so of the run, by its process id, so that a
+/// stand-in started slowly by a loaded machine is never ended before it says it is waiting.
+#[derive(Clone)]
+pub enum Within {
+    /// Once this much time has passed since the run started.
+    After(std::time::Duration),
+    /// Once `up` answers true of the run's process id; `said` is the time a refusal names.
+    #[cfg(test)]
+    When {
+        said: std::time::Duration,
+        up: std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync>,
+    },
+}
+
+impl Within {
+    /// The time a refusal names: how long the run was given.
+    #[must_use]
+    pub fn said(&self) -> std::time::Duration {
+        match self {
+            Within::After(span) => *span,
+            #[cfg(test)]
+            Within::When { said, .. } => *said,
+        }
+    }
+
+    /// Whether the time of the run with process id `pid`, which reaches `deadline` (its start
+    /// and [`Within::said`]), is up.
+    fn is_up(&self, pid: u32, deadline: std::time::Instant) -> bool {
+        match self {
+            Within::After(_) => {
+                // Only a test's time reads the run's id.
+                let _ = pid;
+                std::time::Instant::now() >= deadline
+            }
+            #[cfg(test)]
+            Within::When { up, .. } => up(pid),
+        }
+    }
+}
+
+impl From<std::time::Duration> for Within {
+    fn from(span: std::time::Duration) -> Within {
+        Within::After(span)
+    }
+}
+
+impl std::fmt::Debug for Within {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Within::After(span) => f.debug_tuple("After").field(span).finish(),
+            #[cfg(test)]
+            Within::When { said, .. } => f.debug_struct("When").field("said", said).finish(),
+        }
+    }
+}
+
+impl PartialEq for Within {
+    fn eq(&self, other: &Within) -> bool {
+        match (self, other) {
+            (Within::After(one), Within::After(other)) => one == other,
+            #[cfg(test)]
+            (Within::When { up: one, .. }, Within::When { up: other, .. }) => {
+                std::sync::Arc::ptr_eq(one, other)
+            }
+            #[cfg(test)]
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Within {}
+
 /// [`run`], and **ended once `within` is up** where it is given one: a command still running
 /// then is killed and answered [`Unanswered::NotFinished`], its error of kind `TimedOut`. A
 /// command that answers in time is read exactly as [`run`] reads it. On unix it leads a group of
@@ -70,6 +143,33 @@ pub fn run_within_giving(
     most: u64,
     most_said: u64,
     within: Option<std::time::Duration>,
+) -> Result<Ran, Unanswered> {
+    run_until_giving(
+        command,
+        input,
+        most,
+        most_said,
+        within.map(Within::After).as_ref(),
+    )
+}
+
+/// [`run_within`], **ended once `within` is up** however that is told ([`Within`]).
+pub fn run_until(
+    command: &mut Command,
+    input: Option<&str>,
+    most: u64,
+    most_said: u64,
+    within: Option<&Within>,
+) -> Result<Ran, Unanswered> {
+    run_until_giving(command, input.map(str::as_bytes), most, most_said, within)
+}
+
+fn run_until_giving(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    most: u64,
+    most_said: u64,
+    within: Option<&Within>,
 ) -> Result<Ran, Unanswered> {
     command
         .stdin(if input.is_some() {
@@ -105,7 +205,7 @@ pub fn run_within_giving(
         });
         said
     });
-    let deadline = within.map(|within| std::time::Instant::now() + within);
+    let deadline = within.map(|within| std::time::Instant::now() + within.said());
     let mut printed = Vec::new();
     if let (Some(within), Some(deadline)) = (within, deadline) {
         // Read beside the clock: a command still running when its time is up is ended, which
@@ -144,13 +244,13 @@ pub fn run_within_giving(
                     }
                 }
             }
-            if std::time::Instant::now() >= deadline {
+            if within.is_up(child.id(), deadline) {
                 ended_with_its_group(&mut child);
                 return Err(Unanswered::NotFinished(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
                     format!(
                         "it did not answer within {} seconds, so it was ended",
-                        within.as_secs().max(1)
+                        within.said().as_secs().max(1)
                     ),
                 )));
             }

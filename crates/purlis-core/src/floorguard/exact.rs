@@ -425,6 +425,12 @@ fn never_executes(base: &str, argv: &[String], env: &[String]) -> bool {
     !rest.any(runs)
 }
 
+/// Whether `base`, a program's lowercased file name, is one of the names the floor trusts never
+/// to run its words, wrappers aside.
+pub(super) fn never_runs_by_name(base: &str) -> bool {
+    NAMES_ONLY.contains(&base)
+}
+
 /// Whether `base`, a program's lowercased file name, is one the floor trusts never to run its
 /// words ([`never_executes`]) or a wrapper the reader steps over on the way to one: a function or
 /// an alias under such a name is a stand-in that may run them (#7982).

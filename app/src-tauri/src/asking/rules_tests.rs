@@ -6,7 +6,7 @@
 use super::*;
 use crate::sandboxing::GrantWhat;
 use crate::taskblocks::HeldBlock;
-use purlis_core::askrules::{Answered, Record};
+use purlis_core::askrules::{Answered, CoolOff, Record};
 
 const NOW: u64 = 1_800_000_000;
 const PROJECT: &str = "project-key";
@@ -73,7 +73,13 @@ fn no_ask_is_offered_a_rule_however_often_its_allow_was_given() {
         ],
         ..Record::default()
     };
-    let listed = with_rules(listing(vec![ask.clone()]), &record, PROJECT, NOW);
+    let listed = with_rules(
+        listing(vec![ask.clone()]),
+        &record,
+        PROJECT,
+        NOW,
+        CoolOff::shipped,
+    );
     assert_eq!(
         listed.asks[0].rule,
         Some(RuleShown {
@@ -86,7 +92,13 @@ fn no_ask_is_offered_a_rule_however_often_its_allow_was_given() {
 fn a_question_is_never_named() {
     let ask = question(1, None, Vec::new());
     assert_eq!(request_of(&ask), None);
-    let listed = with_rules(listing(vec![ask]), &Record::default(), PROJECT, NOW);
+    let listed = with_rules(
+        listing(vec![ask]),
+        &Record::default(),
+        PROJECT,
+        NOW,
+        CoolOff::shipped,
+    );
     assert_eq!(listed.asks[0].rule, None);
 }
 
@@ -101,7 +113,13 @@ fn a_second_dont_allow_holds_that_chats_ask_apart_until_the_cool_off_ends() {
         ],
         ..Record::default()
     };
-    let listed = with_rules(listing(vec![held, other]), &record, PROJECT, NOW);
+    let listed = with_rules(
+        listing(vec![held, other]),
+        &record,
+        PROJECT,
+        NOW,
+        CoolOff::shipped,
+    );
     assert_eq!(
         listed
             .asks
@@ -119,7 +137,8 @@ fn a_second_dont_allow_holds_that_chats_ask_apart_until_the_cool_off_ends() {
             .collect::<Vec<_>>(),
         [1]
     );
-    let until = u32::try_from(NOW - 60 + purlis_core::askrules::COOL_FOR_SECS).expect("a time");
+    let until = u32::try_from(NOW - 60 + purlis_core::askrules::CoolOff::shipped().for_secs)
+        .expect("a time");
     assert_eq!(listed.cooling_until, Some(until));
 }
 
@@ -167,7 +186,7 @@ fn a_budget_or_loop_pause_is_never_named_nor_cooled_off() {
         ],
         ..Record::default()
     };
-    let listed = with_rules(listing(asks), &record, PROJECT, NOW);
+    let listed = with_rules(listing(asks), &record, PROJECT, NOW, CoolOff::shipped);
     assert_eq!(
         listed
             .asks

@@ -116,7 +116,7 @@ function draw(on: {
 const picked = () =>
   screen
     .getAllByRole("row")
-    .filter((one) => one.getAttribute("aria-current") === "true")
+    .filter((one) => ["true", "location"].includes(one.getAttribute("aria-current") ?? ""))
     .map((one) => one.textContent);
 
 /** A clone's rows: its own, and the rows and lines under it (the tree family draws a tree's rows
