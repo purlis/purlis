@@ -416,19 +416,17 @@ fn git(world: &World, args: &[&str]) -> String {
     run.out.trim().to_owned()
 }
 
-/// Makes `world`'s project a repository kept beside it, with one commit of what is there.
+/// Makes `world`'s project a repository with one commit of what is there, its `.git` a folder of
+/// its own as a clone has: the committed policy is read only from the plane's own repository
+/// (`link::of_own`, #8635), never through a `.git` link to a git directory kept elsewhere.
+/// The empty template, kept beside it, writes no sample hooks into it.
 fn committed(world: &World) -> tempfile::TempDir {
-    let kept = tempfile::tempdir().expect("a place for the repository");
+    let kept = tempfile::tempdir().expect("a place for the template");
     let nothing = kept.path().join("template");
     std::fs::create_dir_all(&nothing).expect("an empty template");
     git(
         world,
-        &[
-            "init",
-            "-q",
-            &format!("--template={}", nothing.display()),
-            &format!("--separate-git-dir={}", kept.path().join("git").display()),
-        ],
+        &["init", "-q", &format!("--template={}", nothing.display())],
     );
     commit(world);
     kept

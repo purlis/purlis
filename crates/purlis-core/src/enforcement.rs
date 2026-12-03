@@ -1080,9 +1080,20 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
         // `--verify --quiet` exits 1 with nothing said where there is no commit yet.
         // A `HEAD` that names something (a missing object, say) is a commit git could not read,
         // never a repository with none yet; and so is a `HEAD` git did not answer for at all.
+        // A configuration git reads before any ref (an object format or a ref storage the
+        // repository is not in) makes git say the same of a branch with commits (#8634), so
+        // "no commit" is believed only where the git directory's own files say it.
         Ok(run) if run.code == Some(1) && run.err.trim().is_empty() => match ask("HEAD") {
-            Ok(again) if again.code == Some(1) => {
+            Ok(again) if again.code == Some(1) && unborn_as_written(held.as_ref()) => {
                 return every(Committed::NoHead { repository: true });
+            }
+            Ok(again) if again.code == Some(1) => {
+                return every(Committed::Unread {
+                    file: None,
+                    why: "git could not read the project's last commit: git says there is \
+                          none, and its git directory says otherwise"
+                        .to_owned(),
+                });
             }
             Ok(again) if again.ok() => {
                 return every(Committed::Unread {
@@ -1311,16 +1322,22 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// no repository, an empty folder, and goes on up). None where no `.git` stands at or above
 /// `root`; the error where purlis will not follow the folder's link.
 ///
-/// **A clone is one git itself finds and reads from `root`**: naming a git directory outright
+/// **A clone is one git itself finds and reads at its top**: naming a git directory outright
 /// skips git's ownership check (`safe.directory`), so git is first asked unpinned where its git
 /// directory is, and a repository it refuses (another user's) or finds elsewhere is the error.
+///
+/// **Only the plane's own repository** ([`crate::worktree::link::of_own`], #8635): a `.git`
+/// link to a git directory nothing keeps for the plane is the error, so the read is strict.
 pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
-    use crate::worktree::link::{self, Check, Link};
-    match link::of(root, Check::Whole) {
+    use crate::worktree::link::{self, Link};
+    match link::of_own(root) {
         Ok(Link::Clone { top }) => {
             let git_dir = top.join(".git");
+            // Asked at the top purlis found, not in the plane's folder: a brokered command's
+            // isolation stops git's discovery at the folder it runs in, so a plane below the
+            // top would otherwise never be read as its repository's (#8388).
             let found =
-                crate::worktree::git::run(root, &["rev-parse", "--absolute-git-dir"], GIT_WAIT)
+                crate::worktree::git::run(&top, &["rev-parse", "--absolute-git-dir"], GIT_WAIT)
                     .map_err(|_| ())?;
             let same = found.ok()
                 && matches!(
@@ -1335,6 +1352,89 @@ pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>,
         Ok(Link::Linked { top, git_dir }) => Ok(Some((top, git_dir))),
         Ok(Link::None) => Ok(None),
         Err(_) => Err(()),
+    }
+}
+
+/// **Whether the repository `held` ([`held_repository`]) has no commit yet, as its git
+/// directory's own files say** (#8634): where git, asked for `HEAD`, says nothing is there.
+///
+/// git believes the repository's configuration before it reads a ref: an object format or a
+/// ref storage the repository is not in (`extensions.objectFormat = sha256` added to a sha1
+/// repository, which a chat that writes `.git/config` can add) makes git say "no commit" of a
+/// branch that has commits, and the committed policy would drop to the default. So the files
+/// are read here, and none of the configuration but its `extensions`, read without its
+/// includes: `HEAD` is a symbolic ref to a branch, written as git writes one, that neither
+/// `refs/` nor `packed-refs` holds; the configuration sets no extension but those
+/// [`crate::worktree::git::head`] reads; there is no `reftable`; and a `commondir` is one only a
+/// worktree's entry has, naming its own clone's `.git`. Anything else, and no
+/// repository at all, is no: the read is strict, never "no commit".
+pub(crate) fn unborn_as_written(held: Option<&(PathBuf, PathBuf)>) -> bool {
+    let Some((_, git_dir)) = held else {
+        return false;
+    };
+    let small = |path: &Path| -> Option<String> {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        (meta.is_file() && meta.len() <= 4096)
+            .then(|| std::fs::read_to_string(path).ok())
+            .flatten()
+    };
+    // A `commondir` is believed only in a worktree's entry that names its own clone's `.git`:
+    // anywhere else it moves git's refs and objects to a folder of the writer's choosing, an
+    // empty one included, where git finds no commit (review of #8634).
+    let common = match std::fs::symlink_metadata(git_dir.join("commondir")) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => git_dir.clone(),
+        _ => match crate::worktree::link::worktree_of(git_dir) {
+            Some(clone) if crate::worktree::link::commondir_is(git_dir, &clone) => clone,
+            _ => return false,
+        },
+    };
+    let Ok(config) =
+        gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local)
+    else {
+        return false;
+    };
+    if !crate::worktree::git::head::known_extensions_only(&config)
+        || std::fs::symlink_metadata(common.join("reftable")).is_ok()
+    {
+        return false;
+    }
+    let Some(head) = small(&git_dir.join("HEAD")) else {
+        return false;
+    };
+    let Some(branch) = head
+        .strip_suffix('\n')
+        .and_then(|line| line.strip_prefix("ref: "))
+    else {
+        return false;
+    };
+    let named_as_git_writes = branch.starts_with("refs/heads/")
+        && branch.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with(".lock")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && !b"\\:?*[~^".contains(&b))
+        });
+    if !named_as_git_writes || branch.contains("..") || branch.contains("@{") {
+        return false;
+    }
+    // A loose ref is in the common directory; nothing at all may stand where it would be.
+    match std::fs::symlink_metadata(common.join(branch)) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return false,
+    }
+    let packed = common.join("packed-refs");
+    match std::fs::symlink_metadata(&packed) {
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => true,
+        Ok(meta) if meta.is_file() => std::fs::read(&packed).is_ok_and(|text| {
+            !text.split(|b| *b == b'\n').any(|line| {
+                line.split(|b| *b == b' ')
+                    .nth(1)
+                    .is_some_and(|name| name == branch.as_bytes())
+            })
+        }),
+        _ => false,
     }
 }
 
@@ -1395,6 +1495,8 @@ fn in_process(
         Some(())
     }
     let first = files.iter().flat_map(|f| f.iter().copied()).next()?;
+    // Only the plane's own repository (#8635): anywhere else git is asked, and refused.
+    crate::worktree::link::of_own(root).ok()?;
     let head = crate::worktree::git::head::open(root)?;
     let at = head.path_of(&root.join(first))?;
     let folders: Vec<&str> = at

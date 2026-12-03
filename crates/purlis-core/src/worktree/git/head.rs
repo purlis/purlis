@@ -185,9 +185,14 @@ pub(crate) fn clone_refs(clone: &Path) -> Option<gix::Repository> {
 
 /// Whether `repo`'s configuration sets no `extensions.*` key but [`KNOWN_EXTENSIONS`], each
 /// with its value.
-pub(crate) fn only_known_extensions(repo: &gix::Repository) -> bool {
-    let config = repo.config_snapshot();
-    let Some(sections) = config.plumbing().sections_by_name("extensions") else {
+fn only_known_extensions(repo: &gix::Repository) -> bool {
+    known_extensions_only(repo.config_snapshot().plumbing())
+}
+
+/// Whether the configuration `config` sets no `extensions.*` key but [`KNOWN_EXTENSIONS`], each
+/// with its value: one git reads the repository's refs and objects in as gitoxide does.
+pub(crate) fn known_extensions_only(config: &gix::config::File) -> bool {
+    let Some(sections) = config.sections_by_name("extensions") else {
         return true;
     };
     for section in sections {
