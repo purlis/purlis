@@ -94,6 +94,10 @@ enum Val {
     Obj(Vec<(String, Val)>),
     /// `null`, given or written.
     Null,
+    /// `true` or `false`, given or written.
+    Bool,
+    /// An enum value written in the document (`CLOSED`); given in variables, an enum is a string.
+    Enum(String),
     Other,
 }
 
@@ -103,6 +107,7 @@ fn from_json(json: &Json) -> Val {
         Json::Array(items) => Val::List(items.iter().map(from_json).collect()),
         Json::Object(map) => Val::Obj(map.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()),
         Json::Null => Val::Null,
+        Json::Bool(_) => Val::Bool,
         _ => Val::Other,
     }
 }
@@ -137,6 +142,8 @@ impl Vars<'_> {
                     .collect::<Result<_, ()>>()?,
             ),
             Value::Null => Val::Null,
+            Value::Boolean(_) => Val::Bool,
+            Value::Enum(name) => Val::Enum(name.clone()),
             _ => Val::Other,
         })
     }
@@ -250,6 +257,54 @@ pub(super) fn strategy_said(kind: Kind, body: &[u8]) -> Option<&'static str> {
         .then_some(STRATEGY_SAID)
 }
 
+/// **What `updatePullRequest` may say** (#8677): what REST's `PATCH pulls/{n}` takes (`title`,
+/// `body`, `base`, `state` open or closed, `maintainer_can_modify`), the milestone #8360 carries
+/// (placed in the same repo by [`Context::check_milestones`]), and one `pullRequestId`, which
+/// [`Context::check_scoped`] ties to an allowed repo. `labelIds` is read with every mutation's
+/// (`LabelById` unless it names nothing); `assigneeIds` and `projectIds`, which gh sends empty
+/// beside other metadata, only where they name nothing. Its one argument is `input`, an object.
+/// Anything else is [`Refusal::GraphqlEditNotCarried`]: a key the proxy was not told of (a merge
+/// or auto-merge one included) is refused, never forwarded unread.
+fn check_pull_request_edit(
+    arguments: &[(String, Value<'_, String>)],
+    vars: &Vars<'_>,
+) -> Result<(), Refusal> {
+    let [(name, value)] = arguments else {
+        return Err(Refusal::GraphqlEditNotCarried);
+    };
+    let input = match vars.resolve(value) {
+        Ok(Val::Obj(fields)) if name == "input" => fields,
+        _ => return Err(Refusal::GraphqlEditNotCarried),
+    };
+    let text = |v: &Val| matches!(v, Val::Str(_) | Val::Null);
+    let mut names_a_pull = false;
+    for (key, val) in &input {
+        let carried = match key.as_str() {
+            "pullRequestId" => {
+                names_a_pull = matches!(val, Val::Str(_));
+                names_a_pull
+            }
+            "title" | "body" | "baseRefName" | "clientMutationId" | MILESTONE_KEY => text(val),
+            "state" => match val {
+                Val::Str(s) | Val::Enum(s) => s == "OPEN" || s == "CLOSED",
+                v => matches!(v, Val::Null),
+            },
+            "maintainerCanModify" => matches!(val, Val::Bool | Val::Null),
+            "labelIds" => true,
+            "assigneeIds" | "projectIds" => names_nothing(val),
+            _ => false,
+        };
+        if !carried {
+            return Err(Refusal::GraphqlEditNotCarried);
+        }
+    }
+    if names_a_pull {
+        Ok(())
+    } else {
+        Err(Refusal::GraphqlEditNotCarried)
+    }
+}
+
 /// Whether `val` holds any of `keys` as a field, at any depth.
 fn has_key(val: &Val, keys: &[&str]) -> bool {
     match val {
@@ -360,6 +415,17 @@ pub(super) fn merge_target(
 fn named_mutation_refusal(name: &str) -> Refusal {
     let n = name.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    // `gh pr edit --add-label` and `--add-assignee` (#8677): labels go by id, which REST names
+    // by name; assignees go by id, and no route of a chat's sets them.
+    if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
+        return Refusal::LabelById;
+    }
+    if n == "addassigneestoassignable"
+        || n == "removeassigneesfromassignable"
+        || n == "replaceactorsforassignable"
+    {
+        return Refusal::GraphqlEditNotCarried;
+    }
     if has(&["automerge", "auto_merge"])
         || n == "mergepullrequest"
         || n == "enqueuepullrequest"
@@ -1182,6 +1248,9 @@ impl<'d> Context<'_, 'd> {
             {
                 return Err(named_mutation_refusal(&field.name));
             }
+            if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
+                check_pull_request_edit(&field.arguments, vars)?;
+            }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
                 let val = vars
@@ -1590,7 +1659,7 @@ fn strings(val: &Val) -> Vec<String> {
         Val::Str(s) => vec![s.clone()],
         Val::List(items) => items.iter().flat_map(strings).collect(),
         Val::Obj(fields) => fields.iter().flat_map(|(_, v)| strings(v)).collect(),
-        Val::Null | Val::Other => Vec::new(),
+        Val::Null | Val::Bool | Val::Enum(_) | Val::Other => Vec::new(),
     }
 }
 

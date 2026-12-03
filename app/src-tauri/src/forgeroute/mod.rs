@@ -1746,6 +1746,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::QuickAction => "the text holds a quick action",
         Refusal::LabelById => "labels were named by id",
         Refusal::MilestoneNotCarried => "the milestone is not one of the same repo's",
+        Refusal::GraphqlEditNotCarried => {
+            "the edit asks for more than a chat's pull request edit carries"
+        }
         Refusal::Approval => "approving or reviewing is not allowed from a chat",
         Refusal::ReleaseOrTag => "releases and tags are not allowed from a chat",
         Refusal::Ruleset => "rules over the repo are not allowed from a chat",

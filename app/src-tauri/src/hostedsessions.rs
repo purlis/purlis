@@ -282,16 +282,18 @@ pub(crate) enum Cancelled {
 
 impl From<Cancelled> for String {
     fn from(cancelled: Cancelled) -> Self {
-        let said = format!(
-            "{START_CANCELLED} after all of its code had gone to the runner, which did not answer \
-             in time and may have taken it"
-        );
+        // That all of it went, and the runner may have taken it, is said once, by what it was
+        // ([`NotSent::said_of`]), so these words say only why it did not land (#8679). The
+        // pool's wait is told as why the runner did not answer, never chained on after another
+        // colon: its own colon brings in its remedy.
         match cancelled {
             Cancelled::Midway => START_CANCELLED.to_owned(),
-            Cancelled::AfterItAllWent { waited: None } => said,
+            Cancelled::AfterItAllWent { waited: None } => {
+                format!("{START_CANCELLED}, and the runner did not answer in time")
+            }
             Cancelled::AfterItAllWent {
                 waited: Some(waited),
-            } => format!("{said}: {waited}"),
+            } => format!("{START_CANCELLED}, and the runner did not answer, as {waited}"),
         }
     }
 }
@@ -1393,6 +1395,19 @@ pub(crate) struct NotSent {
     pub(crate) reached: bool,
 }
 
+impl NotSent {
+    /// **What `what` that did not land says** (#8550, #8679), the one place each send, move and
+    /// conversation is worded: one the runner may have taken, every byte of it gone before its
+    /// link ended or the person's Cancel, says so, never that it `missed` the runner; any other
+    /// says it did. Then why, once.
+    pub(crate) fn said_of(&self, what: &str, missed: &str) -> String {
+        if self.reached {
+            return format!("{what} went to the runner whole, which may have taken it: {self}");
+        }
+        format!("{what} {missed}: {self}")
+    }
+}
+
 impl From<String> for NotSent {
     fn from(why: String) -> Self {
         NotSent {
@@ -1452,20 +1467,16 @@ fn ended_said(why: String) -> NotSent {
     }
 }
 
-/// **A send whose link ended once every byte of it had gone** (#8550), said as one the host may
+/// **A send whose link ended once every byte of it had gone** (#8550), kept as one the host may
 /// have taken: it has the whole send and its end, so it may take it, and the send is never said
-/// as one that did not reach it. `went` is whether every byte had gone ([`AllGone`]). Any other
-/// send that did not land is handed back as it is.
+/// as one that did not reach it ([`NotSent::said_of`]). `went` is whether every byte had gone
+/// ([`AllGone`]). Any other send that did not land is handed back as it is.
 fn ended_after_it_all_went(not_sent: NotSent, went: &AtomicBool) -> NotSent {
     let ended = not_sent.cause == Some(purlis_session_protocol::steps::Cause::Ended);
     if !ended || not_sent.refused || not_sent.reached || !went.load(Ordering::SeqCst) {
         return not_sent;
     }
     NotSent {
-        why: format!(
-            "{}, after all of it had gone to the runner, which may have taken it",
-            not_sent.why
-        ),
         reached: true,
         ..not_sent
     }
@@ -1474,7 +1485,7 @@ fn ended_after_it_all_went(not_sent: NotSent, went: &AtomicBool) -> NotSent {
 /// **How a send of `writing` that `asked` names ends** (#3070, #4398): the host's answer, or this
 /// send's time (`within`) run out, `Ok(Err(_))`, with what the host said by the end of the grace
 /// (`graced`), where it said anything. A link that ended once every byte had gone (`went`) is
-/// said as a send the host may have taken (#8550), whichever of the answer and the write ends
+/// kept as a send the host may have taken (#8550), whichever of the answer and the write ends
 /// first.
 async fn a_send_ends<T, S>(
     asked: impl std::future::Future<Output = Result<T, session::CallError>>,
@@ -1532,13 +1543,10 @@ async fn a_send_ends<T, S>(
     sent.map_err(|not_sent| ended_after_it_all_went(not_sent, went))
 }
 
-/// What a moving chat's conversation that did not land on the runner says, `why`.
+/// What a moving chat's conversation that did not land on the runner says, `why`: one not found
+/// here as well, which never went, so says it did not move.
 fn conversation_not_moved(why: &NotSent) -> String {
-    // Its link ended once all of it had gone: the runner may have taken it (#8550).
-    if why.reached {
-        return format!("its conversation went to the runner whole: {why}");
-    }
-    format!("its conversation did not move to the runner: {why}")
+    why.said_of("its conversation", "did not move to the runner")
 }
 
 /// A send given up because nothing of it moved (#3070), said as `why`.
@@ -3279,11 +3287,12 @@ impl HostLink {
             answered_within: answered_after_a_cancel,
         };
         let gone = Arc::clone(&all_gone.gone);
-        let went = Arc::clone(&all_gone.gone);
         // Past `graced`, so this send's own clock says it ran out, not this bound, by one answer
         // wait: a Cancel after the last byte waits that long for the host's answer (#8527).
         let until = Instant::now() + within + ANSWER_WITHIN + answered_after_a_cancel;
         let sent = self.transfer_until::<_, NotSent>(transfer, until, Some(all_gone), async move {
+            // Set by the write as its last byte goes, and read by how the send ends (#8550).
+            let gone: &AtomicBool = &gone;
             let writing = async move {
                 // Nothing moves while the runner has yet to open the stream either (#3070).
                 let opens_within = opens_within.unwrap_or(within + ANSWER_WITHIN);
@@ -3297,11 +3306,11 @@ impl HostLink {
                         ))
                     })?
                     .map_err(|_| ended_said(no_code_stream()))?;
-                write_the_bundle(&mut stream, file, most, stalls_after, &moved, &gone).await?;
+                write_the_bundle(&mut stream, file, most, stalls_after, &moved, gone).await?;
                 // Held until the host answers: let go of, the host could read its end early.
                 Ok::<_, NotSent>(stream)
             };
-            a_send_ends(asked, writing, within, graced, &went).await
+            a_send_ends(asked, writing, within, graced, gone).await
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -6800,7 +6809,7 @@ impl SessionHost for HostedSessions {
         for chat in chats {
             let here = of_a_chat(&self.root, chat)
                 .find()
-                .map_err(|why| format!("its conversation did not move to the runner: {why}"))?;
+                .map_err(|why| conversation_not_moved(&NotSent::from(why.to_string())))?;
             found.push((chat, here));
         }
         crate::runnercode::move_workspace_to(&link, &project, &self.root, workspace, &self.sent)?;

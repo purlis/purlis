@@ -503,15 +503,62 @@ fn unreadable(account: &ForgeAccount, e: &crate::secrets::VaultError) -> String 
 /// that failed, the app quit): from here on the everyday token is served to no chat until a
 /// successful read-back in [`keep`] records what it holds. If the record cannot be written this
 /// fails and the flow must not start.
-pub fn begin(_host: &HostScope, config_root: &Path, account: &ForgeAccount) -> Result<(), String> {
+///
+/// It also records a code **being asked for** ([`STARTING`]) until [`pending`] records the code
+/// itself, so a [`read_back`] made while the forge is asked records nothing.
+pub fn begin(host: &HostScope, config_root: &Path, account: &ForgeAccount) -> Result<(), String> {
+    begun(host, config_root, account, || {})
+}
+
+/// [`begin`], running `between` between its two writes: a test's stand-in for a [`read_back`]
+/// that lands there.
+#[cfg(any(test, feature = "fenced"))]
+pub fn begin_interrupted(
+    host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+    between: impl FnOnce(),
+) -> Result<(), String> {
+    begun(host, config_root, account, between)
+}
+
+fn begun(
+    host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+    between: impl FnOnce(),
+) -> Result<(), String> {
     if account.kind != Kind::GitHub {
         return Ok(());
     }
+    // The code being asked for is recorded first: a [`read_back`] in flight that writes after it
+    // records nothing, and one that wrote before it is cleared below (#8676's review).
+    let until = now().saturating_add(STARTING_LASTS.as_secs());
+    edit_flows(config_root, account, STARTING, Some(until))
+        .map_err(|why| format!("{why} Nothing was started."))?;
+    between();
+    // Should this fail, the entry is left to lapse: it fails closed, and another press may share it.
+    unknown_from_now(host, config_root, account)
+}
+
+/// [`begin`]'s second half: the account's scopes recorded as not known, if they are recorded.
+fn unknown_from_now(
+    _host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+) -> Result<(), String> {
     if !scopes_recorded(config_root, account)? {
         return Ok(());
     }
     mark_unknown(config_root, account).map_err(|why| format!("{why} Nothing was started."))
 }
+
+/// The record's entry for a code being asked of the forge, before [`pending`] names it.
+const STARTING: &str = "starting";
+
+/// How long a [`STARTING`] entry counts as a live code when no code follows it (the forge was
+/// not reached, or the app quit): longer than asking the forge takes.
+const STARTING_LASTS: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The account field that records each second sign-in's code still approvable: an object of the
 /// code the person typed (`user_code`, which names the flow and is no secret) to the time, in
@@ -571,22 +618,28 @@ pub fn waiting_said(config_root: &Path, account: &ForgeAccount) -> Option<String
         .iter()
         .find(|value| account_of(value).is_some_and(|a| a.id == account.id))
         .and_then(Value::as_object)?;
-    let how_long = match flows_of(fields) {
+    // Once every code has lapsed the app reads the scopes back itself ([`read_back`]); a record
+    // that cannot be read never lapses, so only a new sign-in (which rewrites it) ends that wait.
+    let (how_long, then) = match flows_of(fields) {
         Flows::None => return None,
         Flows::Until(until) => {
             let minutes = until.saturating_sub(now()).div_ceil(60).max(1);
-            if minutes == 1 {
+            let how_long = if minutes == 1 {
                 "about a minute".to_string()
             } else {
                 format!("about {minutes} minutes")
-            }
+            };
+            (how_long, "purlis then checks the sign-in again by itself")
         }
-        Flows::Unreadable => "up to about 15 minutes".to_string(),
+        Flows::Unreadable => (
+            "up to about 15 minutes".to_string(),
+            "then sign in again here",
+        ),
     };
     Some(format!(
         "A code you started for CI files on {} can still be allowed for {how_long}, so purlis \
          cannot tell what a sign-in as {} may do and gives the account to no chat. Wait until \
-         it expires, then sign in again here.",
+         it expires; {then}.",
         account.host, account.login
     ))
 }
@@ -661,6 +714,10 @@ fn edit_flows(
         Some(until) => {
             let kept = codes.get(code).and_then(Value::as_u64).unwrap_or(0);
             codes.insert(code.to_string(), Value::from(until.max(kept)));
+            // The code asked for is named now: it stands in for its [`STARTING`] entry.
+            if code != STARTING {
+                codes.remove(STARTING);
+            }
         }
         None => {
             codes.remove(code);
@@ -715,7 +772,7 @@ pub fn keep(
     }
     // Whatever the caller did, nothing below can leave the everyday token served on a path that
     // ends early: the account is not known to be clean until the read-back at the end says so.
-    begin(host, config_root, account)?;
+    unknown_from_now(host, config_root, account)?;
     // The code was approved, so it can fold nothing more in: it alone is retired. Another code the
     // person started earlier may still be live ([`Outcome::KeptAccountHeld`]).
     dead(host, config_root, account, code)?;
@@ -813,6 +870,84 @@ pub fn keep(
     } else {
         Outcome::KeptAccountHeld
     })
+}
+
+/// What [`read_back`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadBack {
+    /// A CI-permission code may still be approved: nothing was asked or recorded.
+    Waiting,
+    /// The forge said what the everyday token holds, without `workflow`: recorded, so it is
+    /// served to chats again. The account as listed now.
+    Recorded(ForgeAccount),
+    /// The everyday token holds `workflow`: recorded, and it is served to no chat
+    /// ([`super::everyday_holds_workflow`]). The account as listed now.
+    Folded(ForgeAccount),
+    /// The forge said nothing of what the token holds: still not known.
+    Unsaid,
+}
+
+/// Whether `account`'s scopes are for [`read_back`] to find out: a browser sign-in on GitHub,
+/// signed in, whose scopes are not known. A pasted token's are left alone: one that does not say
+/// what it may do never will.
+pub fn to_read_back(account: &ForgeAccount) -> bool {
+    account.kind == Kind::GitHub
+        && account.state == State::SignedIn
+        && account.scopes.is_none()
+        && matches!(account.method, Method::Device | Method::Pkce)
+}
+
+/// **Reads back what `account`'s everyday token holds, once no CI-permission code can be approved
+/// any more, and records it** (ADR 0128, amendment 2026-12-02). A second sign-in, cancelled or
+/// kept while another code was live, leaves the account's scopes not known, and the everyday
+/// token is served to no chat. Once every code has lapsed or ended nothing can fold `workflow`
+/// in unseen, so the forge's own word on the token is what `keep` would have recorded: the person
+/// never has to sign in again for their chats to be served.
+pub fn read_back(
+    _host: &HostScope,
+    config_root: &Path,
+    keyring: &dyn Store,
+    reach: Reach<'_>,
+    account: &ForgeAccount,
+) -> Result<ReadBack, String> {
+    if waiting_said(config_root, account).is_some() {
+        return Ok(ReadBack::Waiting);
+    }
+    let Some(everyday) = token(keyring, account)? else {
+        return Err(format!(
+            "the sign-in to {} as {} has no token in the keychain",
+            account.host, account.login
+        ));
+    };
+    let forge = Forge {
+        kind: account.kind,
+        host: account.host.clone(),
+    };
+    let checked = reach(&forge, Arc::new(Checking(everyday.clone())))
+        .map_err(|e| e.to_string())
+        .and_then(|transport| check(transport.as_ref(), &forge, true))
+        .map_err(|why| unechoed(why, &everyday))?;
+    if checked.login != account.login {
+        return Err(format!(
+            "the sign-in to {} as {} now answers as {}",
+            account.host, account.login, checked.login
+        ));
+    }
+    let Some(scopes) = checked.scopes else {
+        return Ok(ReadBack::Unsaid);
+    };
+    if grants(Kind::GitHub, &scopes, SCOPE) {
+        let account = set_scopes(config_root, account, scopes)?;
+        crate::forge::refresh::raise_once(&account, &Trouble::EverydayHoldsWorkflow);
+        return Ok(ReadBack::Folded(account));
+    }
+    // Under the one writing lock: a code asked for since the check above keeps it unknown.
+    Ok(
+        match write_scopes(config_root, account, Some(scopes), true)? {
+            Some(account) => ReadBack::Recorded(account),
+            None => ReadBack::Waiting,
+        },
+    )
 }
 
 /// What a sign-in's `account` is told when its scopes are not known.
