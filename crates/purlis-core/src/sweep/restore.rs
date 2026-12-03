@@ -376,8 +376,8 @@ const WORDS_AT_MOST: usize = 500;
 fn plain_words(said: &str) -> String {
     let flat: String = said
         .chars()
+        .map(|c| if c.is_control() || c.is_whitespace() { ' ' } else { c })
         .filter(|&c| !name::unseen(c))
-        .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let words: Vec<&str> = flat.split_whitespace().collect();
     let mut out = String::new();
@@ -395,20 +395,26 @@ fn plain_words(said: &str) -> String {
     out
 }
 
-/// The most characters of a name purlis did not choose that a sentence carries.
-const NAME_AT_MOST: usize = 60;
+/// About the most characters of a name purlis did not choose that a sentence carries.
+const NAME_AT_MOST: usize = 80;
 
 /// **A name purlis did not choose (a branch's, a folder's), as a sentence carries it**
-/// (D28.14): no control character, none drawn as nothing or turning the text around it
-/// ([`name::unseen`]), and cut past [`NAME_AT_MOST`] characters.
+/// (D28.14): no character drawn as nothing or turning the text around it ([`name::unseen`]),
+/// and past [`NAME_AT_MOST`] characters cut at a word: after the last `-`, `_`, `.` or `/` in
+/// the second half of what fits, or at [`NAME_AT_MOST`] where there is none.
 fn name_said(name: &str) -> String {
-    let mut kept = name
-        .chars()
-        .filter(|&c| !c.is_control() && !name::unseen(c));
-    let mut out: String = kept.by_ref().take(NAME_AT_MOST).collect();
-    if kept.next().is_some() {
-        out.push('…');
+    let kept: Vec<char> = name.chars().filter(|&c| !name::unseen(c)).collect();
+    if kept.len() <= NAME_AT_MOST {
+        return kept.into_iter().collect();
     }
+    let fits = &kept[..NAME_AT_MOST];
+    let end = fits
+        .iter()
+        .rposition(|c| "-_./".contains(*c))
+        .filter(|&at| at >= NAME_AT_MOST / 2)
+        .unwrap_or(NAME_AT_MOST);
+    let mut out: String = fits[..end].iter().collect();
+    out.push('…');
     out
 }
 
@@ -768,9 +774,14 @@ fn cut_again(
         // `restoring` stays open, and recovery finishes it, as for a Restore cut short.
         if stands(&line.path).unwrap_or(true) {
             tracing::warn!("purlis: a Restore's checkout stopped after its folder: {refused}");
-            return Err(RestoreStop::Partway {
-                left: format!("the folder `{}`", name_said(&line.piece)),
-            });
+            let folder = format!("the folder `{}`", name_said(&line.piece));
+            let left = match (&line.branch, plan.makes_branch) {
+                (Some(branch), true) => {
+                    format!("{folder} and the branch `{}`", name_said(branch))
+                }
+                _ => folder,
+            };
+            return Err(RestoreStop::Partway { left });
         }
         if plan.makes_branch
             && let Some(branch) = &line.branch
@@ -952,8 +963,9 @@ fn settle(
         )?;
         Ok(Settled::Stopped)
     };
-    // Where what is there cannot be read, a branch it set out to make may be there.
-    let unknown = || makes_branch.then(|| "what it had made".to_owned());
+    // Where what is there cannot be read, what Restore made may be there: its branch, or a
+    // folder git lists at its place. Never "nothing was changed" on a doubt.
+    let unknown = || Some("what it had made".to_owned());
     let isolation = git::isolation().unwrap_or_default();
     let ran = crate::gitbroker::in_a_checked_folder(
         with.plane,
@@ -1010,7 +1022,9 @@ fn settle(
                 }
                 (None, _) if !there => {
                     // A branch another folder is on stays: deleting it would leave that
-                    // folder on no branch.
+                    // folder on no branch. The check reads the listing above and the delete
+                    // is a later, separate git call, so a folder checked out on the branch in
+                    // between is not seen; the delete holds to the line's commit.
                     let open_elsewhere = made_branch
                         .is_some_and(|b| rows.iter().any(|row| row.branch.as_ref() == Some(b)));
                     let kept = match made_branch {

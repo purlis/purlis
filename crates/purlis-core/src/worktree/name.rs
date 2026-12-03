@@ -56,30 +56,31 @@ pub fn branch_name_ok(name: &str) -> Result<(), BadBranch> {
 }
 
 /// **Whether `c` is drawn as nothing, or turns the direction of the text around it** (D28.14):
-/// Unicode's bidirectional controls and marks, the zero-width and joining characters, the soft
-/// hyphen, the byte-order mark, the interlinear annotation marks and the tag characters. A
-/// sentence never carries one from a name purlis did not choose.
+/// every character of Unicode's general categories Cf (format: the bidirectional controls, the
+/// zero-width characters, the byte-order mark, the tag characters and the rest) and Cc
+/// (control), the line and paragraph separators, and the few characters of other categories
+/// that are drawn as nothing: the grapheme joiner, the Hangul fillers, Khmer's inherent vowels
+/// and the variation selectors. A sentence never carries one from a name purlis did not choose.
 pub fn unseen(c: char) -> bool {
+    use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
     matches!(
+        c.general_category(),
+        GeneralCategory::Format
+            | GeneralCategory::Control
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+    ) || matches!(
         c,
-        '\u{00ad}'
-            | '\u{034f}'
-            | '\u{061c}'
+        '\u{034f}'
             | '\u{115f}'
             | '\u{1160}'
             | '\u{17b4}'
             | '\u{17b5}'
             | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
             | '\u{3164}'
             | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
             | '\u{ffa0}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
+            | '\u{e0100}'..='\u{e01ef}'
     )
 }
 
