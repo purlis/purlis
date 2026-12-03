@@ -2061,8 +2061,10 @@ fn a_routed_pools_link_a_browser_ran_on_over_for_want_of_a_driver_is_let_go_of_o
 
     pool.old_browsers.started()[0].ends(Exit::Code(0));
     // The end reaches the routing on the link's own thread.
-    std::thread::sleep(Duration::from_millis(300));
-    sessions.let_go_has_run();
+    until("the routing hears the browser end", || {
+        sessions.let_go_has_run();
+        !sessions.a_browser_goes_over("builds")
+    });
     moved.store(true, Ordering::SeqCst);
     // The pool's own host goes, as a let-go drops it, and a fetch makes another.
     {
