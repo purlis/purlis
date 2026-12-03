@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796257586232,
+  "lastUpdate": 1796259188092,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6524,6 +6524,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 44, 38, 40, 38, 43, 40, 44, 40, 43 ms; worst 44 ms; commit d7fc089829bde44de4defb7d02b499b53b81904e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b746a32c1b371346b07ae203b44414f7b47e9f0d",
+          "message": "A run's uv finds its cache marker laid by purlis, and can neither remove nor replace it (#8670) (#8718)\n\n* A run's uv writes its cache's .git marker in its own temp folder (#8670)\n\nA persona's MCP server runs brokered, with its home in its own temp\nfolder, so uv caches in <tmp>/.cache/uv and writes an empty .git file at\nthe top of each bucket. The PLANTED rule denying a .git at any depth\nunder the temp folder refused it, so the server never started.\n\nGive back exactly <tmp>/.cache/uv/<bucket>/.git, a regular file only,\nafter that rule, in the full profile and at the floor, and pin the\nbucket, uv and .cache against removal or a move, so a .git made there\nis never carried with its folder into one where purlis runs git. Every\nother .git, a clone's .git/config among them, stays denied.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGDXFS6RYVAWAKJFFFNANK\nPurlis-Persona: steward\n\n* uv's cache marker is laid by purlis as a link to /dev/null; the run writes no .git (#8670)\n\nRound 2 of #8689. The allow for <tmp>/.cache/uv/<bucket>/.git is reverted: a .git\nfile is a gitfile pointer that sends git to a repository anywhere, its config with\nit, and at the floor the temp folder itself was not pinned. uv 0.7.12 opens\nsdists-v9/.git for writing at every start (no O_EXCL), so a read-only marker is\nfatal; purlis now lays it before the run, outside the sandbox, as a symlink to\n/dev/null. uv's write lands in /dev/null, the link cannot be changed or replaced\nby the run, and git reads no pointer in it. No allow under the temp folder remains.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VSVDZH5K1JZ16YEHEMGRKW\nPurlis-Persona: steward\n\n* Pin that a brokered run can neither remove nor replace uv's cache marker (#8670, round 2 of #8689)\n\nThe .git deny under the run's temp folder is now checked for unlink and\nmode as well as create and write, for the link purlis lays as well as a\nfile. A Seatbelt run at both levels writes through the marker and finds\nrm, mv and ln leave it pointing at /dev/null. lay_uv_cache_marker is\npub(crate) and says its tmp must be a folder purlis just made.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VZ8JY6YV062AKM1D9VSBET\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:58:34Z",
+          "tree_id": "1386d7fffebc9d54f614b23cdb0ca7e234e8dd6b",
+          "url": "https://github.com/purlis/purlis/commit/b746a32c1b371346b07ae203b44414f7b47e9f0d"
+        },
+        "date": 1796259180966,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 42, 41, 39, 45, 40, 41, 41, 38, 44 ms; worst 58 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 46, 42, 44, 43, 44, 44, 42, 44, 43 ms; worst 56 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 50, 47, 51, 49, 52, 48, 52, 47, 51 ms; worst 52 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 51, 47, 50, 51, 49, 46, 51, 48 ms; worst 51 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 40, 42, 55, 40, 41, 43, 40, 39 ms; worst 55 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 37, 40, 39, 37, 38, 38, 39, 41 ms; worst 41 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 40, 38, 43, 43, 42, 43, 43, 43, 43 ms; worst 43 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 45, 43, 42, 44, 43, 40, 43, 39, 42 ms; worst 45 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
