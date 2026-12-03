@@ -267,7 +267,8 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     harness_cards: 1,
     plane_fetch: 1,
     plane_saving: 1,
-    project_policy_state: 1,
+    // No `project_policy_state`: the policy is read on the prerequisites event, never on a focus
+    // (#7720, ADR 0130 §1).
     sandbox_state: 1,
     stale_clones: 1,
     workspace_saving: 1,

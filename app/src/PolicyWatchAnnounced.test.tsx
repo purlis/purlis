@@ -9,6 +9,8 @@ import { forgetDismissals } from "./dismissals";
 import { POLICY_WATCH_ANNOUNCED, PolicyWatchAnnounced } from "./PolicyWatchAnnounced";
 import { forgetPolicies, holdPolicy } from "./projectPolicy";
 import { WATCH } from "./projectPolicy.fixture";
+import { forgetPrerequisiteAnswers, PrerequisiteDialog } from "./PrerequisiteDialog";
+import { ProjectPolicyNotice } from "./ProjectPolicyNotice";
 
 /** The upgrade to `watch`, announced once on this machine (Q308a, instruction 45). */
 
@@ -17,6 +19,7 @@ afterEach(() => {
   clearMocks();
   forgetPolicies();
   forgetDismissals();
+  forgetPrerequisiteAnswers();
 });
 
 const PLANE = "/home/dev/plane";
@@ -74,5 +77,29 @@ describe("blocks are off by default, said once", () => {
     await waitFor(() => expect(screen.queryByText(/Blocks are now off by default/)).toBeNull());
     expect(sent("seen_on_this_machine")).toEqual([]);
     expect(sent("see_on_this_machine")).toEqual([]);
+  });
+
+  it("is said once where the policy was Never accepted and nothing loosens, with no modal and no prerequisite Notice (#7720)", async () => {
+    // Never alone is no prerequisite (ADR 0130 §3): the core's list is empty.
+    const asked: string[] = [];
+    mockIPC((cmd) => {
+      asked.push(cmd);
+      if (cmd === "seen_on_this_machine") return false;
+      if (cmd === "project_policy_state") return WATCH;
+      if (cmd === "project_prerequisites") return { plane: PLANE, list: [] };
+      return null;
+    });
+    const { container } = render(
+      <>
+        <ProjectPolicyNotice plane={PLANE} canAccept />
+        <PrerequisiteDialog plane={PLANE} canAccept />
+        <PolicyWatchAnnounced plane={PLANE} />
+      </>,
+    );
+    expect(await screen.findAllByText(/Blocks are now off by default/)).toHaveLength(1);
+    await waitFor(() => expect(asked).toContain("project_prerequisites"));
+    await act(async () => {});
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(container.querySelectorAll("[data-cause]")).toHaveLength(1);
   });
 });

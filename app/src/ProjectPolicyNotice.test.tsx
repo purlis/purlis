@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ProjectPolicyNotice } from "./ProjectPolicyNotice";
-import type { PolicyPress, PolicyState } from "./bindings";
+import { PREREQUISITES_CHANGED, type PolicyPress, type PolicyState } from "./bindings";
 
 /**
- * **A loosening of the project's `[policy]` waits for the person's press** (Q308a, Q308b): the
- * window names each family that waits and offers Accept, the window's alone; what the file says
- * that purlis could not read is said beside it, each value enforced meanwhile.
+ * **What the project's `[policy]` says that purlis could not read** (Q308a), each value enforced
+ * meanwhile, and the never-dispatch list's own presses (#7714, #7852). A loosening that waits and
+ * an acceptance that does not hold are the policy prerequisite's Notice's since #7720
+ * (`PrerequisiteDialog.test.tsx`, "the prerequisite's Notice").
  */
 
 afterEach(() => {
@@ -65,14 +67,17 @@ const PRESSED: PolicyState = { ...QUIET, press: PRESS };
 
 function core(state: PolicyState, after: PolicyState = QUIET) {
   const asked: { cmd: string; args: unknown }[] = [];
-  mockIPC((cmd, args) => {
-    asked.push({ cmd, args });
-    if (cmd === "project_policy_state") return state;
-    if (cmd === "accept_project_policy") return after;
-    if (cmd === "keep_project_nevers") return after;
-    if (cmd === "seal_unvouched_project_nevers") return after;
-    return null;
-  });
+  mockIPC(
+    (cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "project_policy_state") return state;
+      if (cmd === "accept_project_policy") return after;
+      if (cmd === "keep_project_nevers") return after;
+      if (cmd === "seal_unvouched_project_nevers") return after;
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
   return (cmd: string) => asked.filter((one) => one.cmd === cmd).map((one) => one.args);
 }
 
@@ -93,17 +98,6 @@ describe("the project's policy (Q308a)", () => {
     const { container } = render(<ProjectPolicyNotice plane={PLANE} canAccept />);
     await waitFor(() => expect(asked("project_policy_state")).toHaveLength(1));
     expect(container.querySelector("[data-cause]")).toBeNull();
-  });
-
-  it("names each family a loosening waits on, and Accept presses it", async () => {
-    const asked = core(LOOSENED);
-    render(<ProjectPolicyNotice plane={PLANE} canAccept />);
-    await waitFor(() => expect(screen.getByText(/guards\.merge from enforce to log/)).toBeTruthy());
-    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
-    await waitFor(() =>
-      expect(asked("accept_project_policy")).toEqual([{ plane: PLANE, shown: "d1" }]),
-    );
-    await waitFor(() => expect(screen.queryByText(/guards\.merge from/)).toBeNull());
   });
 
   it("after a new seal key, shows the never-dispatch pairs and keeps exactly those", async () => {
@@ -220,15 +214,6 @@ describe("the project's policy (Q308a)", () => {
     expect(screen.queryByRole("button", { name: "Keep these nevers" })).toBeNull();
   });
 
-  it("never offers Accept to a page that is not the window", async () => {
-    core(LOOSENED);
-    render(<ProjectPolicyNotice plane={PLANE} canAccept={false} />);
-    await waitFor(() =>
-      expect(screen.getByText(/Accept it from purlis's own window/)).toBeTruthy(),
-    );
-    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
-  });
-
   it("says each value it could not read, enforced meanwhile", async () => {
     core({
       ...QUIET,
@@ -241,30 +226,41 @@ describe("the project's policy (Q308a)", () => {
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   });
 
-  it("says an acceptance that does not hold enforces everything, and offers the press again", async () => {
-    const asked = core({ ...QUIET, unsealed: true, digest: "d2" });
-    render(<ProjectPolicyNotice plane={PLANE} canAccept />);
+  for (const [what, state] of [
+    ["Waiting", LOOSENED],
+    ["Broken", { ...QUIET, unsealed: true, digest: "d2" }],
+  ] as const)
+    it(`draws no policy-loosened Notice and no Accept under ${what}: the prerequisite's Notice says it`, async () => {
+      const asked = core(state);
+      const { container } = render(<ProjectPolicyNotice plane={PLANE} canAccept />);
+      await waitFor(() => expect(asked("project_policy_state")).toHaveLength(1));
+      await act(async () => {});
+      expect(container.querySelector('[data-cause="policy-loosened"]')).toBeNull();
+      expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    });
+
+  it("still says a value it could not read beside a loosening that waits", async () => {
+    core({
+      ...LOOSENED,
+      refused: ["policy.network is not off, log or enforce, so it is enforced"],
+    });
+    const { container } = render(<ProjectPolicyNotice plane={PLANE} canAccept />);
     await waitFor(() =>
-      expect(screen.getByText(/does not hold, so every family is enforced/)).toBeTruthy(),
+      expect(container.querySelector('[data-cause="policy-unreadable"]')).not.toBeNull(),
     );
-    // The press accepts the committed file as it was shown, never what was kept before.
-    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
-    await waitFor(() =>
-      expect(asked("accept_project_policy")).toEqual([{ plane: PLANE, shown: "d2" }]),
-    );
+    expect(container.querySelector('[data-cause="policy-loosened"]')).toBeNull();
   });
 
-  it("names the sandbox's level that waits, and says what runs without a sandbox leaves out", async () => {
-    core({
-      ...QUIET,
-      waiting: [{ family: "sandbox", accepted: "floor", committed: "off" }],
-      not_in_force: ["network", "ports", "processes"],
-    });
+  it("reads again when the core tells this project's new list, never because the window was focused", async () => {
+    const asked = core(QUIET);
     render(<ProjectPolicyNotice plane={PLANE} canAccept />);
-    await waitFor(() => expect(screen.getByText(/sandbox from floor to off/)).toBeTruthy());
-    expect(
-      screen.getByText(/Without a sandbox, network, ports and processes are not in force\./),
-    ).toBeTruthy();
+    await waitFor(() => expect(asked("project_policy_state")).toHaveLength(1));
+    fireEvent.focus(window);
+    await act(async () => {});
+    expect(asked("project_policy_state")).toHaveLength(1);
+    await act(() => emit(PREREQUISITES_CHANGED, { plane: "/home/dev/other", list: [] }));
+    await act(() => emit(PREREQUISITES_CHANGED, { plane: PLANE, list: [] }));
+    await waitFor(() => expect(asked("project_policy_state")).toHaveLength(2));
   });
 
   it("project_policy_notice_offers_accept_and_not_now", async () => {
@@ -360,14 +356,30 @@ describe("the project's policy (Q308a)", () => {
     expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
   });
 
-  it("says the merge opt-in as a change of the forge route, held until accepted", async () => {
-    core({
-      ...QUIET,
-      waiting: [{ family: "merges through the forge route", accepted: "held", committed: "log" }],
-    });
-    render(<ProjectPolicyNotice plane={PLANE} canAccept />);
+  it("draws the press beside a loosening that waits, and its Accept names the digest shown", async () => {
+    // The prerequisite's Notice names the families; the press is said here, with its own Accept,
+    // because the prerequisite's Accept accepts the settings without the press.
+    const asked = core({ ...LOOSENED, press: PRESS, digest: "d1+p1" });
+    const { container } = render(<ProjectPolicyNotice plane={PLANE} canAccept />);
     await waitFor(() =>
-      expect(screen.getByText(/merges through the forge route from held to log/)).toBeTruthy(),
+      expect(container.querySelector('[data-cause="policy-press"]')).not.toBeNull(),
     );
+    expect(container.querySelector('[data-cause="policy-loosened"]')).toBeNull();
+    expect(screen.queryByText(/guards\.merge from enforce to log/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() =>
+      expect(asked("accept_project_policy")).toEqual([{ plane: PLANE, shown: "d1+p1" }]),
+    );
+    await waitFor(() => expect(container.querySelector('[data-cause="policy-press"]')).toBeNull());
+  });
+
+  it("never offers the press's Accept to a page that is not the window", async () => {
+    core({ ...QUIET, press: { ...PRESS, reason: "past-the-cap" } });
+    render(<ProjectPolicyNotice plane={PLANE} canAccept={false} />);
+    await waitFor(() =>
+      expect(screen.getByText(/Accept it from purlis's own window/)).toBeTruthy(),
+    );
+    expect(screen.getByText(/A commit went past the most/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   });
 });
