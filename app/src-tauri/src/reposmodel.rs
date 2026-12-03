@@ -8,8 +8,8 @@
 //! No file here sleeps or reads the real clock (R-606).
 
 use purlis_core::reposmodel::{
-    self, CloneState, Facts, FirstReadings, FolderRow, MergeWatchState, Now, ReadState, Reading,
-    RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
+    self, CloneState, Facts, FirstReadings, FolderRow, FolderState, MergeWatchState, Now,
+    ReadState, Reading, RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
 };
 use purlis_core::sweep::Limits;
 use std::collections::BTreeMap;
@@ -285,6 +285,16 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
     // Its sub-group and its words, as the core makes them (M1, R-285).
     row.working = reposmodel::working_kind(&facts, row.untouched_since, &say.limits, say.now.at);
     row.words = reposmodel::words(&row, &say.limits, &say.now);
+    // A change's branch lands with its change, never alone (R-611): read from the change
+    // records only, so the model starts no process (R-279).
+    // Only a needs-you row has an act, so only its change is read.
+    if let (Some(plane), Some(branch), FolderState::NeedsYou(_)) =
+        (&measured.plane, &listed.branch, &row.state)
+    {
+        let change =
+            purlis_core::provenance::change_of_branch(plane, &folder.ws, &folder.repo, branch);
+        reposmodel::in_change(&mut row.words, &row.id, change.as_deref());
+    }
     Some(row)
 }
 

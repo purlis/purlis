@@ -173,8 +173,21 @@ fn urgency(need: &FolderNeedsYou) -> u8 {
     }
 }
 
-/// **A row's words, on a branch that belongs to `change`**.
-pub fn in_change(_words: &mut super::RowWords, _row_id: &str, _change: Option<&str>) {}
+/// **A row's act, on a branch that belongs to `change`** (R-611, D21.1): where the row's act is
+/// Merge and its branch is a member of a `purlis change`, it carries "Land the change…" in its
+/// place, which lands the change's branches in order. A row in no change, or whose act is not
+/// Merge, is left as it is. `change` is `provenance::change_of_branch`'s answer, the reading
+/// every merge carrier's refusal reads too, so the row and the refusal cannot disagree.
+pub fn in_change(words: &mut super::RowWords, row_id: &str, change: Option<&str>) {
+    use super::{Act, NeedsAct};
+    if change.is_none() {
+        return;
+    }
+    let merge = Act::Offer(NeedsAct::MergeWorktree.offer(row_id));
+    if words.act.as_ref() == Some(&merge) {
+        words.act = Some(Act::Offer(NeedsAct::LandChange.offer(row_id)));
+    }
+}
 
 /// **The Repos badge of one workspace** (R-293, D8.4, D11.4): its needs-you rows and its failed
 /// clones. The one place the count is made; a set-aside row is in no needs-you count, so it
