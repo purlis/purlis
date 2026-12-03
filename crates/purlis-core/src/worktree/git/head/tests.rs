@@ -129,7 +129,10 @@ fn a_gitoxide_key_in_a_clones_config_leaves_its_refs_to_git() {
     // The same key moves the refs a clone's in-process read would see (#8631 meets the review
     // of #8649): such a clone's refs are git's to read too.
     let dir = a_repository(OPEN);
-    assert!(clone_refs(dir.path()).is_some(), "the control is read in process");
+    assert!(
+        clone_refs(dir.path()).is_some(),
+        "the control is read in process"
+    );
     git(dir.path(), &["config", "gitoxide.core.refsNamespace", "x"]);
     assert!(clone_refs(dir.path()).is_none(), "read in process");
 }

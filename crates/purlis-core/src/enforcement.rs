@@ -876,6 +876,7 @@ impl Settings {
                             // As unread as a `HEAD` that does not read (below): no lineage.
                             lineage_denied: true,
                             protected: Vec::new(),
+                            dispatchable: Vec::new(),
                         },
                     },
                 }
