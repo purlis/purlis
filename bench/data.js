@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796269398508,
+  "lastUpdate": 1796269661261,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66906,6 +66906,48 @@ window.BENCHMARK_DATA = {
             "value": 102.25014250000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.096, 101.814, 102.250, 102.345, 102.536 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "366dd122cd15607cc9b2d0f939d076cece3fb64b",
+          "message": "Runners: a browser left running for want of a driver lets go of its link as it ends (#8680) (#8729)\n\n* Runners: a browser left running for want of a driver lets go of its link as it ends (#8680)\n\nWith no browser driver, the put back keeps a moved-off pool's browser\nrunning, and no window follows its end, so the link it ran over was held\nuntil the window quit. The put back now tells the routing which browsers it\nleft so (SessionHost::follow_the_ends_of); the routing follows each one's\nend over the host it holds for that link (SessionHost::when_a_program_ends)\nand hears it as the window's word of an end (a_browser_ended). A browser\nwhose engine ended before the window came back is no longer kept at all.\n\nADR 0068 amended (D-8680-1/2), changelog fragment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n* Routing: HeldForItsBrowsers is MovedOffHost, as it holds any host of a moved-off pool (#8680)\n\nIt held the hosts a fetch made and the ones the restart read through, not\nonly those kept for a browser. Its doc now says so.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n* Routing: when_a_program_ends is each host's own, asked by the routing (#8680)\n\nThe guard that the routing says every method of a chat's host counts it\nwith stayed_on and let_go_of_its_link: the routing asks it of a host it\nholds for a browser left running for want of a driver.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n* Routing: a runner's link is one RunnerLink, not a pool and a name passed by hand (#8680)\n\nMovedOffHost answers its link, BrowserOver says whether it goes over one,\nand the let-go checks (let_go_unless_used, a_chat_may_run_over) take it\nwhole, so a pool can no longer be paired with another link's name.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n* Routing: the pool of a <pool>/<runner> name is read in one place (#8680)\n\nThe routing split the name by hand three times; it calls\nhostedsessions::pool_named, the one home of that split.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n* Routing: a let-go pass begun no longer hides the one before it (#8680)\n\nlet_go_of kept only the last pass's handle, so a test's wait could return\nwhile an earlier pass still ran. The routing keeps each pass not known to\nhave finished, and the wait joins every one, one begun meanwhile too.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n* Review of #8680: a kept browser's link is built by RunnerLink, the end's work is hear_a_browser_end\n\nThe put back names a kept browser's link through RunnerLink::to, the one\nrule for the name a runner is reached as. The free function behind\na_browser_ended is hear_a_browser_end, so its call sites tell it from the\ntrait method. ADR 0068's D-8680-1 says the link's own end counts as the\nbrowser's, as for the window's follower.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n* Review of #8680: two browsers left for want of a driver keep their link until both end; the fragment is named for the change\n\nThe test #8630 has for taken-back browsers, for browsers no driver takes\nback: the end of one, heard over the link, leaves the other running over\nit. The changelog fragment drops the issue number from its name\n(changes/README.md).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAPQAZP43QCY9ETRFAPWXC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T02:37:56Z",
+          "tree_id": "2d1be5c36ea2f12679cabfe9d29f1200b3a96d98",
+          "url": "https://github.com/purlis/purlis/commit/366dd122cd15607cc9b2d0f939d076cece3fb64b"
+        },
+        "date": 1796269650444,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.552527,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.539, 0.545, 0.553, 0.562, 0.592 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2878315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.210, 16.222, 16.288, 16.298, 16.407 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.75413,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.988, 100.686, 100.754, 103.495, 103.854 ms"
           }
         ]
       }
