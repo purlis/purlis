@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796289292090,
+  "lastUpdate": 1796290689703,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -7314,6 +7314,78 @@ window.BENCHMARK_DATA = {
             "value": 40,
             "unit": "ms",
             "extra": "median of 10 switches: 39, 42, 40, 38, 43, 39, 40, 44, 44, 40 ms; worst 44 ms; commit 90f99dc01f155a8059fe7392f8d269bae8d71709, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c",
+          "message": "The leak guard cuts a one-letter flag's value after the whole letter, never inside it (#8771) (#8773)\n\nSources::add_tails indexed a short flag's value from byte 2, which panics\nwhen the flag letter is wider than a byte (-¡$x, \"A¡``-¡`# \"). A panic\nis an allow. The cut is now after the letter's width, and flag_values'\ncluster tail likewise. The proptest's two seeds are recorded, with a unit\ntest for each width of letter.\n\nCloses #8771.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X3BJGFX7J7W9PPBCWHY7J0\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T08:19:29Z",
+          "tree_id": "a180e41fe1b10998176236dadeee384a7977cf13",
+          "url": "https://github.com/purlis/purlis/commit/e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c"
+        },
+        "date": 1796290678849,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 41, 42, 43, 38, 41, 40, 40, 40 ms; worst 47 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 41, 45, 43, 43, 44, 43, 42, 48 ms; worst 54 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 47, 51, 50, 49, 50, 45, 51, 49, 50 ms; worst 55 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 55, 50, 46, 48, 51, 48, 50, 51, 49 ms; worst 57 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 40, 39, 56, 41, 40, 41, 41, 45 ms; worst 56 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 39, 37, 39, 38, 37, 39, 39, 38 ms; worst 40 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 38, 42, 42, 39, 41, 41, 43, 40, 43 ms; worst 46 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 41, 37, 40, 41, 41, 39, 42, 42, 41 ms; worst 58 ms; commit e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
