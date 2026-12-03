@@ -226,19 +226,20 @@ pub(super) fn merge_act(kind: Kind, name: &str) -> Option<crate::mergehold::Land
     }
 }
 
-/// **Whether a commit id reads as one**: hex digits, at least seven and at most a SHA-256's 64.
-/// `HEAD` or a branch name is no pin: the forge would read it as whatever it names then.
+/// **Whether a commit id reads as a whole one**: 40 hex digits (SHA-1) or 64 (SHA-256) (#8716).
+/// `HEAD` or a branch name is no pin: the forge would read it as whatever it names then. Nor is
+/// a shorter prefix: it could only fail at the forge, or match whichever commit it prefixes.
 pub(super) fn is_commit_id(text: &str) -> bool {
-    (7..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// **Whether a document merges a pull request without naming the head it merges** (#8712): any
-/// of its merge-now mutations ([`merge_act`] is [`LandAs::Merge`](crate::mergehold::LandAs)) with
-/// no `expectedHeadOid` (GitHub) or `sha` (GitLab) that [`is_commit_id`], or with more than one.
+/// of its merge or merge-queue mutations ([`merge_act`]) with no `expectedHeadOid` (GitHub) or
+/// `sha` (GitLab) that [`is_commit_id`], or with more than one. An enqueue is pinned as a merge is
+/// (#8716): without it the queue merges whatever the head is when the request reaches its front.
 /// A document that does not read counts as one. The merge routes carry only a pinned merge: the
 /// forge merges it only while the head is the commit named, so what is merged is what was asked.
 pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
-    use crate::mergehold::LandAs;
     let pin = match kind {
         Kind::GitHub => "expectedHeadOid",
         Kind::GitLab => "sha",
@@ -272,7 +273,7 @@ pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
             let Selection::Field(field) = selection else {
                 return true;
             };
-            if merge_act(kind, &field.name) != Some(LandAs::Merge) {
+            if merge_act(kind, &field.name).is_none() {
                 return false;
             }
             let mut pins = Vec::new();

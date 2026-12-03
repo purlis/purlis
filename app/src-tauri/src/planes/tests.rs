@@ -1038,6 +1038,7 @@ fn one_chat_on(program: &str) -> reopen::Record {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     }
 }
 

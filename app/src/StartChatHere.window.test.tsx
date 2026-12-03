@@ -73,6 +73,8 @@ function core({ refuse }: { refuse?: string } = {}) {
           stale: false,
         },
       ];
+    // A picked branch is the cockpit's narrowing (N1), so its head asks how far it is.
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     if (cmd === "branch_tree")
       return a.folder === "" && a.piece === "one"
         ? {
@@ -122,7 +124,7 @@ async function startFromThePreview() {
   await showTheExplorer();
   const repos = await showTheRepos();
   await userEvent.click(await within(repos).findByRole("row", { name: /^one in svc/ }));
-  const tree = await screen.findByRole("treegrid", { name: "Files of one in svc" });
+  const tree = await screen.findByRole("treegrid", { name: "Files of one" });
   await userEvent.click(await within(tree).findByRole("row", { name: /^README\.md/ }));
   await userEvent.click(
     await screen.findByRole("button", { name: /^Start a chat here on README\.md/ }),

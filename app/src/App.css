@@ -2926,7 +2926,7 @@ body {
   color: var(--text-muted);
 }
 
-.explorer .spot[aria-current="true"] .node-icon {
+.explorer .spot:is([aria-current="true"], [aria-current="location"]) .node-icon {
   color: var(--accent-text);
 }
 

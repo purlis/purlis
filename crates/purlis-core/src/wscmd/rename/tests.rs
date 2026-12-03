@@ -193,6 +193,17 @@ fn a_plane() -> Plane {
                 repo: "svc".into(),
                 piece: Some("fix".into()),
             }),
+            // R-377 (N1): each workspace's narrowing, keyed by its name.
+            focuses: std::collections::BTreeMap::from([
+                (
+                    "alpha".to_owned(),
+                    crate::reopen::Focus::named("alpha", "svc", Some("fix")).unwrap(),
+                ),
+                (
+                    "other".to_owned(),
+                    crate::reopen::Focus::named("other", "svc", None).unwrap(),
+                ),
+            ]),
         },
     )
     .unwrap();
@@ -375,6 +386,20 @@ fn everything_follows(plane: &Plane) {
     assert_eq!(
         record.focus.as_ref().map(|focus| focus.workspace.as_str()),
         Some("beta")
+    );
+    // And so does each workspace's narrowing (R-377): alpha's key is beta's now, with its place.
+    assert_eq!(
+        record.focuses,
+        std::collections::BTreeMap::from([
+            (
+                "beta".to_owned(),
+                crate::reopen::Focus::named("beta", "svc", Some("fix")).unwrap(),
+            ),
+            (
+                "other".to_owned(),
+                crate::reopen::Focus::named("other", "svc", None).unwrap(),
+            ),
+        ])
     );
 
     // This machine's pins, in the order they were pinned.
@@ -1260,4 +1285,30 @@ fn a_move_follows_every_tab_on_the_strip_and_every_view_in_a_pane() {
         Some("other"),
         "another strip stays"
     );
+}
+
+#[test]
+fn a_workspace_rename_re_keys_focuses() {
+    // R-377 (N1, #8178), over `Move::record` alone: alpha's entry becomes beta's, with its place.
+    let dir = tempfile::tempdir().unwrap();
+    let moved = Move::in_plane(dir.path(), "alpha", "beta");
+    let at = |ws: &str, piece: Option<&str>| crate::reopen::Focus::named(ws, "svc", piece).unwrap();
+    let mut record = Record {
+        focuses: std::collections::BTreeMap::from([
+            ("alpha".to_owned(), at("alpha", Some("fix"))),
+            ("other".to_owned(), at("other", None)),
+        ]),
+        ..Default::default()
+    };
+
+    assert!(moved.record(&mut record));
+
+    assert_eq!(
+        record.focuses,
+        std::collections::BTreeMap::from([
+            ("beta".to_owned(), at("beta", Some("fix"))),
+            ("other".to_owned(), at("other", None)),
+        ])
+    );
+    assert!(!moved.record(&mut record), "a second follow moves nothing");
 }

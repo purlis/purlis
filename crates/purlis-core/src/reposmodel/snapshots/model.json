@@ -7832,7 +7832,8 @@
           "number": 12,
           "title": "Probe the cache"
         }
-      ]
+      ],
+      "hysteresis": 5000000000.0
     }
   ],
   "proposal": {

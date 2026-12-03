@@ -3796,6 +3796,9 @@ fn commands() -> Builder<tauri::Wry> {
         // What the Repos view's event carries, and its name (V2.5).
         .typ::<purlis_core::reposmodel::changed::ReposModelChanged>()
         .constant("REPOS_MODEL_CHANGED", windows::REPOS_MODEL_CHANGED)
+        // What a window without the Repos view is told of the disks, and its name (D3, R-258).
+        .typ::<purlis_core::reposmodel::changed::ReposGlance>()
+        .constant("REPOS_GLANCE", windows::REPOS_GLANCE)
         // What `activity-line` carries (#1495).
         .typ::<activity::ActivityHeard>()
         // The event a launch without the session bus is told the bus answers on (`portal.rs`),
@@ -5013,6 +5016,7 @@ pub fn run() {
                 std::sync::Arc::new(|_, _| {}),
             );
             mergewatch::hold_for_the_app(&merge_watches);
+            app.manage(sweeper::AppClock(std::sync::Arc::clone(&app_clock)));
             app.manage(std::sync::Arc::clone(&merge_watches));
             // The registry is managed BEFORE a plane is opened, because opening one starts
             // programs, and a program that dies at once tells the board, which tells the

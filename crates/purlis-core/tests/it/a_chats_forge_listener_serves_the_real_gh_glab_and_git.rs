@@ -900,7 +900,7 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "-f",
             "merge_method=merge",
             "-f",
-            "sha=abc1234",
+            "sha=abc1234def5678abc1234def5678abc1234def56",
         ]);
         assert!(ok, "gh, a merge under log: {text}");
         assert!(s.forge_was_sent("pulls/1/merge"), "the merge was not sent");
@@ -922,7 +922,7 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "PUT",
             "projects/group%2Fproj/merge_requests/1/merge",
             "-f",
-            "sha=abc1234",
+            "sha=abc1234def5678abc1234def5678abc1234def56",
         ]);
         assert!(
             !text.contains("purlis refused"),

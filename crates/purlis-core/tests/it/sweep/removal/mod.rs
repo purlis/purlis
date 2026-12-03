@@ -18,9 +18,12 @@ use purlis_core::sweep::{
 
 use super::super::support;
 
+mod a_brokered_prune_keeps_a_folder_a_chat_stands_in;
+mod a_brokered_prune_writes_only_what_the_app_read;
 mod a_chat_opening_after_the_first_read_keeps_the_folder;
 mod a_crash_in_steps_fourteen_and_fifteen_rolls_forward_once;
 mod a_crash_or_a_full_disk_after_git_removes_the_folder_is_rolled_forward;
+mod a_folder_that_changed_after_its_mark_is_released_at_step_nine;
 mod a_gone_path_skips_a_marked_folder;
 mod a_held_folder_is_never_removed;
 mod a_holder_task_or_link_found_at_step_six_releases_the_mark;
@@ -29,6 +32,7 @@ mod a_re_cut_folder_s_claim_survives_a_roll_forward;
 mod a_record_that_cannot_be_read_keeps_the_folder;
 mod a_roll_forward_records_the_mark_s_own_actor;
 mod a_start_and_a_mark_never_both_proceed;
+mod an_older_purlis_tidies_beside_the_new_records;
 mod being_removed_refuses_a_chat_s_git;
 mod each_reader_gets_its_being_removed_sentence;
 mod every_claim_act_on_a_marked_folder_is_refused;
@@ -36,6 +40,8 @@ mod every_removal_path_takes_the_mark_the_line_and_the_hidden_ref;
 mod steps_two_to_five_start_no_process_and_ask_no_host;
 mod ten_concurrent_removals_all_finish;
 mod the_claims_lock_is_held_over_no_process;
+mod the_explorer_s_remove_refuses_an_unfinished_folder_and_keeps_its_ignored_files;
+mod the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch;
 
 /// The person's Remove of a finished folder.
 pub fn you() -> Mode {

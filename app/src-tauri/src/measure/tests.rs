@@ -170,7 +170,8 @@ fn a_move_the_branch_watch_hears_marks_its_folder_in_its_projects_worker() {
             data: None,
             time: Arc::clone(&clock) as _,
             measure: Arc::clone(&walks) as _,
-            volume: Arc::new(purlis_core::measure::FixedVolume::new(1, 2)),
+            // No disk: free space, read every minute where there is one, is D3's.
+            volume: Arc::new(purlis_core::measure::Volumes::new()),
             shown: Shown::new(),
             limits: purlis_core::sweep::Limits::default(),
             changed: None,

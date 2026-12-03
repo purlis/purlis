@@ -2015,6 +2015,7 @@ fn the_fixture_model() -> ReposModel {
                 number: 12,
                 title: "Probe the cache".to_owned(),
             }],
+            hysteresis: 5.0 * GB,
         }],
         proposal: Some(Proposal {
             because: Because::NotChosenYet,

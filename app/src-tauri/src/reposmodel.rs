@@ -37,10 +37,11 @@ use crate::reposevents::Viewers;
 /// - **Sizes are the measure worker's** (D2, [`Measured`], [`of_held`]): a gone folder is
 ///   `NoFolder`, one it has not measured `NotMeasured`. The totals' `can_go_build_outputs`
 ///   leaves out each folder a chat is mid-turn in.
-/// - **Phase 1 fills no more** (design §13 V2): `Disk`, `RepoHead`, Removed and the notices are
-///   their empty values until phase 2's D3, F3 and C3. C2's merge watch reads, but nothing
-///   hands what it heard to the model before C3.1, so `merge_watch` is `NotYet` (D28.11), never
-///   a time it was not read at.
+/// - **Disks are the measure worker's too** (D3, R-255): one `Disk` per filesystem holding
+///   folders, and each workspace's notices for the disks under pressure that hold its folders.
+/// - **Phase 1 fills no more** (design §13 V2): `RepoHead` and Removed are their empty values
+///   until phase 2's F3 and C3. C2's merge watch reads, but nothing hands what it heard to the
+///   model before C3.1, so `merge_watch` is `NotYet` (D28.11), never a time it was not read at.
 ///   `generation` is the last event's, which [`answer`] sets.
 ///
 /// [`FolderState::NotRead`]: purlis_core::reposmodel::FolderState::NotRead
@@ -56,6 +57,7 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
     let measured = Measured {
         sizes: held.measure_sizes(),
         mid_turn: held.mid_turn_folders(),
+        disks: held.measure_disks(),
     };
     assembled_with(held.sweeper_seen().as_ref(), &measured)
 }
@@ -67,6 +69,8 @@ pub(crate) struct Measured {
     pub(crate) sizes: BTreeMap<Folder, Size>,
     /// The folders a chat is mid-turn in.
     pub(crate) mid_turn: MidTurn,
+    /// The disks holding the project's folders, and each workspace's disk notices (D3).
+    pub(crate) disks: purlis_core::measure::disks::Seen,
 }
 
 /// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of
@@ -101,7 +105,7 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
     });
     ReposModel {
         workspaces,
-        disks: Vec::new(),
+        disks: measured.disks.disks.clone(),
         proposal: None,
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
@@ -144,7 +148,7 @@ fn workspace(seen: &Seen, ws: &str, measured: &Measured) -> WorkspaceRepos {
         repos,
         removed: Vec::new(),
         earlier: 0,
-        notices: Vec::new(),
+        notices: measured.disks.notices.get(ws).cloned().unwrap_or_default(),
     }
 }
 
