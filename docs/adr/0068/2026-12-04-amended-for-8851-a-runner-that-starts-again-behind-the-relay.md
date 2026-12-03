@@ -25,3 +25,14 @@ Follow-ups from the third review of #8816, which settled D-8805-1 to D-8805-3.
    that connection opens again, and it had waited until the window quit. A follower that never
    followed over any link names no runner. It is still not told when its runner goes, which is
    #8875. *D-8851-2, decided in implementation.*
+
+3. **A program a named relayed link leaves out counts as ended only because the routing follows
+   what such a link listed** (#8851). A runner's host lists over a relayed link only what was
+   opened for the window that link names (#4271). A browser opened over an unnamed relayed link
+   would be left out of every list while it still runs. Such a browser is never followed,
+   though. The routing follows only the browsers the put back was handed, and a relayed link
+   lists those only where it named the window, under the name the window keeps across
+   restarts. A browser it followed was therefore opened under that name, and the next named
+   link lists it for as long as it runs. Nothing changes in the code. A new follower of a
+   program it did not find in such a list must not count "not listed" as ended.
+   *D-8851-3, decided in implementation.*
