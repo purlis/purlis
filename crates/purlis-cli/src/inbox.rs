@@ -12,6 +12,11 @@
 //! so it takes the person's press ([`purlis_core::secrets::answers::Press`]), which only the
 //! window makes: this command has none to pass. A headless machine loosens only through the
 //! Organisation (spec §8.5).
+//!
+//! **Its caps are the ones in force** in the project it runs in (`asks.needs-you-*`, read
+//! through the policy's limits), as the window's are; outside any project it holds none, so it
+//! neither hides nor evicts what the window would keep. **A chat cannot read it**: its sandbox
+//! is denied the needs-you folder, and it is told that needs-you is the person's to read.
 
 use std::process::ExitCode;
 
@@ -50,14 +55,38 @@ pub fn run(command: &InboxCommand) -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
+    let caps = caps_here();
     match command {
-        InboxCommand::List { json } => list(&store, *json),
+        InboxCommand::List { json } => list(&store, *json, caps),
         InboxCommand::Deny { id } => answer(&store, id, "Denied", |store, id| {
-            store.deny(id, now(), Caps::none())
+            store.deny(id, now(), caps)
         }),
         InboxCommand::Dismiss { id } => answer(&store, id, "Dismissed", |store, id| {
-            store.dismiss(id, now(), Caps::none())
+            store.dismiss(id, now(), caps)
         }),
+    }
+}
+
+/// **The needs-you caps in force where this runs**: the project's, where it runs in one, and
+/// none outside any (review of #7472).
+fn caps_here() -> Caps {
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| purlis_core::plane::find_root(&cwd).ok())
+        .map_or_else(Caps::none, |root| {
+            Caps::from_limits(&|key| purlis_core::policy::decide::limit_in_plane(&root, key))
+        })
+}
+
+/// **What a failure to read or change needs-you is said as**: a chat's sandbox is denied its
+/// folder, so there it is the person's to read, from their own terminal (review of #7472).
+fn failed(doing: &str, why: &std::io::Error) -> String {
+    if why.kind() == std::io::ErrorKind::PermissionDenied && crate::brokered::in_a_chat() {
+        "purlis: needs-you is the person's to read and answer, and a chat may not open it. Ask \
+         the person to run `purlis inbox` in their own terminal, or to answer it in the window."
+            .to_owned()
+    } else {
+        format!("purlis: could not {doing} needs-you ({why})")
     }
 }
 
@@ -67,11 +96,11 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-fn list(store: &Store, json: bool) -> ExitCode {
-    let record = match store.read(now(), Caps::none()) {
+fn list(store: &Store, json: bool, caps: Caps) -> ExitCode {
+    let record = match store.read(now(), caps) {
         Ok(record) => record,
         Err(why) => {
-            eprintln!("purlis: could not read needs-you ({why})");
+            eprintln!("{}", failed("read", &why));
             return ExitCode::FAILURE;
         }
     };
@@ -186,7 +215,7 @@ fn answer(
             ExitCode::FAILURE
         }
         Err(why) => {
-            eprintln!("purlis: could not change needs-you ({why})");
+            eprintln!("{}", failed("change", &why));
             ExitCode::FAILURE
         }
     }

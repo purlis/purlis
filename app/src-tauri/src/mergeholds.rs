@@ -170,6 +170,11 @@ pub(crate) trait Project {
     /// How many commits `to` is ahead of `from` in the repo `on` names, as the forge counts
     /// them with the app's own login, where it says (R-123).
     fn commits(&self, on: &OnForge, from: &HeadSha, to: &HeadSha) -> Option<u32>;
+    /// Whether the person can be reached for chat `chat`'s ask (M75-19b, spec §6.8 point 8).
+    fn reach(&self, chat: u32) -> purlis_core::policy::needsyou::Reach;
+    /// Raises chat `chat`'s ask, which reached nobody, in needs-you, and says what the chat is
+    /// told ([`crate::needsyouasks::raise`]).
+    fn needs_you(&self, chat: u32, refused: &crate::needsyouasks::Refused<'_>) -> String;
 }
 
 impl Project for Held {
@@ -230,6 +235,27 @@ impl Project for Held {
         on.backend()
             .commits_between(&Caller::window(), &on.path, from.as_str(), to.as_str())
             .ok()
+    }
+
+    fn reach(&self, chat: u32) -> purlis_core::policy::needsyou::Reach {
+        crate::needsyouasks::reach(self, chat)
+    }
+
+    fn needs_you(&self, chat: u32, refused: &crate::needsyouasks::Refused<'_>) -> String {
+        let name = crate::needsyouasks::chat_name(self, chat);
+        let workspace = self
+            .chats()
+            .workspace_of(chat)
+            .flatten()
+            .unwrap_or_default();
+        crate::needsyouasks::raise(
+            self,
+            &crate::needsyouasks::Refused {
+                chat: &name,
+                workspace: &workspace,
+                ..refused.clone()
+            },
+        )
     }
 }
 
@@ -479,6 +505,27 @@ fn raise(project: &dyn Project, ask: &MergeAsk) -> Result<String, String> {
             decision.after_mode.word()
         ));
     }
+    // **An ask that reaches nobody is refused, and raised in needs-you** (M75-19b, spec §6.8
+    // point 8, Q314.2): the person is asked only for a chat someone is at.
+    if let purlis_core::policy::needsyou::Route::Refuse(why) =
+        purlis_core::policy::needsyou::route(project.reach(chat))
+    {
+        let line = serde_json::to_string(&request).map_err(|why| why.to_string())?;
+        let said = format!("merge request {}{}", request.number, repo_words(&request));
+        return Err(project.needs_you(
+            chat,
+            &crate::needsyouasks::Refused {
+                rules: decision.ids(),
+                action,
+                resource: (kind, &id),
+                request: &line,
+                said: &said,
+                workspace: "",
+                chat: "",
+                why,
+            },
+        ));
+    }
     let policy = Decided::from(&decision);
     let holds = project.holds();
     let resolve = |request: &Request| -> Result<(MergeKey, mergehold::Facts), String> {
@@ -549,6 +596,15 @@ fn raise(project: &dyn Project, ask: &MergeAsk) -> Result<String, String> {
     counted(project);
     project.moved();
     Ok(mergehold::handed_said(&request))
+}
+
+/// `" of owner/name"` where the request names its repo, else nothing.
+fn repo_words(request: &Request) -> String {
+    request
+        .repo
+        .as_ref()
+        .map(|repo| format!(" of {}", repo.as_str()))
+        .unwrap_or_default()
 }
 
 /// The repo and head a press names, checked as they are made: a refusal is the core's

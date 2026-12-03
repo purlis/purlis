@@ -749,6 +749,14 @@ pub enum PersonSaid {
     /// layer 1): purlis's own fixed words around the draft and the call that failed, never the
     /// error's. `number` is minted for it alone ([`Talk::drafted_word`]).
     Drafted { number: u32, word: DraftedWord },
+    /// **What the person decided of an ask of this chat's that waited in needs-you** (M75-19b,
+    /// spec §8.3): purlis's own words around the item's one line
+    /// ([`crate::policy::needsyou::Told::words`]). `number` is minted for it alone
+    /// ([`Talk::needs_you_word`]).
+    NeedsYou {
+        number: u32,
+        told: crate::policy::needsyou::Told,
+    },
 }
 
 /// A draft purlis made of a failure of its own in a chat (#5697): its id in the Inbox, and the
@@ -860,7 +868,8 @@ impl PersonSaid {
             | Self::Quiet { number, .. }
             | Self::QuestionLost { number }
             | Self::Proposal { number, .. }
-            | Self::Drafted { number, .. } => *number,
+            | Self::Drafted { number, .. }
+            | Self::NeedsYou { number, .. } => *number,
         }
     }
 }
@@ -1911,6 +1920,18 @@ impl Talk {
         said.push(PersonSaid::Drafted { number, word });
     }
 
+    /// **Keeps purlis's word to chat `chat` on an ask of its that waited in needs-you**
+    /// (M75-19b): handed to its next turn as any word of the person's is, until it has it. Each
+    /// note is taken from needs-you once, so each is a word of its own.
+    pub fn needs_you_word(&mut self, chat: u32, told: crate::policy::needsyou::Told) {
+        self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+        let number = NETWORK_NUMBERS + self.network;
+        self.person
+            .entry(chat)
+            .or_default()
+            .push(PersonSaid::NeedsYou { number, told });
+    }
+
     /// **Keeps purlis's word to chat `chat` that a server of its persona could not start**
     /// (qw381): handed to its next turn as any word of the person's is, until it has it. A name
     /// that is not a server name is not kept. **One word a server**: a later failure of the same
@@ -2725,6 +2746,7 @@ pub fn person_said(said: &PersonSaid) -> String {
         PersonSaid::QuestionLost { .. } => QUESTION_LOST.to_owned(),
         PersonSaid::Proposal { word, .. } => proposal_said(word),
         PersonSaid::Drafted { word, .. } => drafted_said(word),
+        PersonSaid::NeedsYou { told, .. } => format!("⬢ purlis: {}", told.words()),
     }
 }
 

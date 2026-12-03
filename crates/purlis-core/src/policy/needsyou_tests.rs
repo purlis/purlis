@@ -1240,3 +1240,24 @@ fn a_deferred_once_grant_serves_one_deciding_rule_and_an_ask_needs_one_for_each(
     ));
     assert!(late.spend("c1", &["guards-merge-hold"], &digest, &kind, &calm, NOW + 3));
 }
+
+/// Review of #7472: **a chat joining an item never takes it past [`MOST_ITEM_BYTES`]**, as a new
+/// item never starts past it; the chat that would is not named, and is not told it is there.
+#[test]
+fn joining_chats_never_takes_an_item_past_its_most_bytes() {
+    let request = "\u{1}".repeat(10_400);
+    let mut record = Record::default();
+    assert!(record.raise(raising(&request, "c0", Why::Unattended), NOW, caps()));
+    let mut refused = None;
+    for n in 1..40 {
+        let chat = format!("{n:0>128}");
+        if !record.raise(raising(&request, &chat, Why::Unattended), NOW, caps()) {
+            refused = Some(chat);
+            break;
+        }
+    }
+    let chat = refused.expect("a chat past the item's bytes is not named");
+    let item = &record.items()[0];
+    assert!(size_of(item) <= MOST_ITEM_BYTES, "{} bytes", size_of(item));
+    assert!(!item.chats.contains(&chat));
+}

@@ -95,7 +95,8 @@ pub const MOST_REQUEST: usize = 16 * 1024;
 
 /// **The most bytes one item takes in the file**, as serialised. A control character is six bytes
 /// in JSON (`\u0001`), so the field bounds alone allow about 100 KiB; an item past this is not
-/// kept, so the file's cap is shared among many items and not taken by one.
+/// kept, nor a chat that would take it past this, so the file's cap is shared among many items
+/// and not taken by one.
 pub const MOST_ITEM_BYTES: usize = 64 * 1024;
 
 /// The most chats one item names; a chat past it is not added.
@@ -820,6 +821,12 @@ impl Record {
                         return false;
                     }
                     one.chats.push(raise.chat.to_owned());
+                    // One more chat must not take the item past its bytes, as a new item may
+                    // not start past them (review of #7472).
+                    if size_of(one) > MOST_ITEM_BYTES {
+                        one.chats.pop();
+                        return false;
+                    }
                 }
                 one.last = one.last.max(now);
                 one.why = raise.why;
