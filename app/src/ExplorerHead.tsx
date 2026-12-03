@@ -98,7 +98,11 @@ export function ExplorerHead({
     <HeadSurface aria-labelledby={titled}>
       <HeadPart part="title-row">
         <PanelTitle id={titled} aria-label={titleNamed(name, repo)} className="side-title">
-          <Mark className="node-icon" aria-hidden="true" data-mark={kind} />
+          <Mark
+            className="node-icon"
+            aria-hidden="true"
+            data-mark={kind === "folder" ? "folder" : "twig"} /* MUTATION PROBE (R-380) */
+          />
           <HeadPart part="name">
             <span aria-hidden="true">{`${ONLY} `}</span>
             <CutRoom measure={measure}>
@@ -145,14 +149,7 @@ export function ExplorerHead({
         </p>
         {piece !== null && (
           <HeadPart part="line-end">
-            {offered(
-              offers,
-              `worktree.merge:${repo}/${piece}`,
-              "Merge into main",
-              GitMerge,
-              onPress,
-            )}
-            {offered(offers, `worktree.done:${repo}/${piece}`, "Mark done", CircleCheck, onPress)}
+            {/* MUTATION PROBE (R-381): Copy before Merge. */}
             <IconButton
               size="sm"
               variant="ghost"
@@ -166,6 +163,14 @@ export function ExplorerHead({
               onPress={() => void navigator.clipboard?.writeText(branch).catch(() => undefined)}
               icon={<Copy className="node-icon" aria-hidden="true" />}
             />
+            {offered(
+              offers,
+              `worktree.merge:${repo}/${piece}`,
+              "Merge into main",
+              GitMerge,
+              onPress,
+            )}
+            {offered(offers, `worktree.done:${repo}/${piece}`, "Mark done", CircleCheck, onPress)}
           </HeadPart>
         )}
       </HeadPart>

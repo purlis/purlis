@@ -92,7 +92,7 @@
    `explorer-head.hover` and `explorer-head.pressed` reach these rules (`parts::targets`). */
 [data-scope="explorer-head"][data-part="root"]
   [data-scope="button"][data-part="root"]:is([data-hovered], [data-open]):not([data-disabled]) {
-  border-color: var(--text-muted);
+  border-color: var(--border-subtle); /* MUTATION PROBE (R-470) */
   color: var(--text-primary);
   background-color: var(--surface-hover);
 }
@@ -102,4 +102,20 @@
   border-color: var(--text-secondary);
   color: var(--text-primary);
   background-color: var(--surface-hover);
+}
+
+/* MUTATION PROBE (#8810, reverted next): R-382, R-394, R-471. */
+[data-scope="explorer-head"][data-part="count"][data-empty] {
+  min-block-size: calc(var(--size-chrome) * 3);
+}
+
+[data-scope="explorer-head"][data-part="title-row"] > [data-scope="button"] {
+  min-block-size: 0;
+  block-size: var(--space-3);
+  inline-size: var(--space-3);
+  padding: 0;
+}
+
+[data-scope="explorer-head"] [data-scope="button"][data-part="shortcut"][data-off] {
+  display: none;
 }
