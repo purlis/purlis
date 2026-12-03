@@ -376,7 +376,13 @@ const WORDS_AT_MOST: usize = 500;
 fn plain_words(said: &str) -> String {
     let flat: String = said
         .chars()
-        .map(|c| if c.is_control() || c.is_whitespace() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || c.is_whitespace() {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|&c| !name::unseen(c))
         .collect();
     let words: Vec<&str> = flat.split_whitespace().collect();
