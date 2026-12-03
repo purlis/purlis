@@ -1872,7 +1872,7 @@ struct Shared {
     ends: Mutex<HashMap<String, TellEnd>>,
     /// How each program ended that nobody was waiting to be told of yet, by its id: one a
     /// window that comes back reattaches a moment after the host said so (#2006).
-    unclaimed_ends: Mutex<HashMap<String, Exit>>,
+    unclaimed_ends: Mutex<UnclaimedEnds>,
     /// What hears each held project's hook lines, by the project's stable id (#2000).
     hearing: Mutex<HashMap<String, Arc<Relayed>>>,
     /// Who is told what each confinement's proxy did, by its id (#1999).
@@ -1936,9 +1936,8 @@ struct StartsKept(HashMap<String, purlis_session_protocol::steps::StartId>);
 
 /// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
 /// program is first drawn or its end is told; one whose end nobody tells, as a program that went
-/// with its host, stays, so past this many every Start kept is let go of at once, as unclaimed
-/// ends are ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses
-/// only the `start` of its `view_first_frame` line.
+/// with its host, stays, so past this many every Start kept is let go of at once, and a chat
+/// started before then and not drawn yet loses only the `start` of its `view_first_frame` line.
 const MOST_STARTS_KEPT: usize = 1024;
 
 impl StartsKept {
@@ -2205,6 +2204,47 @@ pub(crate) type TellEnd = Box<dyn FnOnce(Ending) + Send>;
 
 /// The most ends of programs nobody waits for yet a window keeps (#2006).
 const MOST_UNCLAIMED_ENDS: usize = 1024;
+
+/// **How each program ended that nobody waits to be told of yet** (#2006), by its id: at most
+/// [`MOST_UNCLAIMED_ENDS`], past which the oldest is let go (#8733), so an end heard a moment
+/// before its follower asks is never lost with the rest.
+#[derive(Default)]
+struct UnclaimedEnds {
+    /// Each end, and when it was kept.
+    ends: HashMap<String, (u64, Exit)>,
+    /// Each program kept, by when, oldest first.
+    oldest_first: BTreeMap<u64, String>,
+    /// When the next end is kept.
+    next: u64,
+}
+
+impl UnclaimedEnds {
+    /// Program `program` ended, `exit`, and nobody waits for it yet.
+    fn keep(&mut self, program: String, exit: Exit) {
+        self.take(&program);
+        if self.ends.len() >= MOST_UNCLAIMED_ENDS
+            && let Some((_, oldest)) = self.oldest_first.pop_first()
+        {
+            self.ends.remove(&oldest);
+        }
+        let at = self.next;
+        self.next += 1;
+        self.oldest_first.insert(at, program.clone());
+        self.ends.insert(program, (at, exit));
+    }
+
+    /// How program `program` ended, kept no more.
+    fn take(&mut self, program: &str) -> Option<Exit> {
+        let (at, exit) = self.ends.remove(program)?;
+        self.oldest_first.remove(&at);
+        Some(exit)
+    }
+
+    /// Whether program `program`'s end is kept.
+    fn holds(&self, program: &str) -> bool {
+        self.ends.contains_key(program)
+    }
+}
 
 /// The most ends of views with no pane yet a link keeps (#8535). An end heard before its
 /// attach's answer is taken as the view is drawn, so what stays is the end of a view never
@@ -2806,7 +2846,7 @@ impl HostLink {
         if let (Ok(Answer::ProgramStarted { program, .. }), Some(named)) = (&answer, named) {
             // One that ended before its answer came is drawn by nothing: kept, it would stay.
             self.shared.with_starts(|starts| {
-                if !lock(&self.shared.unclaimed_ends).contains_key(program) {
+                if !lock(&self.shared.unclaimed_ends).holds(program) {
                     starts.keep(program.clone(), named);
                 }
             });
@@ -3628,7 +3668,7 @@ impl HostLink {
 
     /// Tell `tell` once program `program` ends.
     pub(crate) fn when_it_ends(&self, program: &str, tell: TellEnd) {
-        let ended = lock(&self.shared.unclaimed_ends).remove(program);
+        let ended = lock(&self.shared.unclaimed_ends).take(program);
         match ended {
             Some(exit) => self.told_ended(tell, exit),
             None => {
@@ -3644,7 +3684,7 @@ impl HostLink {
         match tell {
             Some(tell) => self.told_ended(tell, exit),
             None => {
-                lock(&self.shared.unclaimed_ends).insert(program.to_owned(), exit);
+                lock(&self.shared.unclaimed_ends).keep(program.to_owned(), exit);
             }
         }
     }
@@ -4149,11 +4189,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         // Nobody waits for it yet: a program a window that comes back is about
                         // to reattach is told it once it does (#2006). Kept within bounds.
                         None => {
-                            let mut unclaimed = lock(&shared.unclaimed_ends);
-                            if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
-                                unclaimed.clear();
-                            }
-                            unclaimed.insert(program, exit);
+                            lock(&shared.unclaimed_ends).keep(program, exit);
                             None
                         }
                     }
