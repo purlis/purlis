@@ -5183,3 +5183,22 @@ fn ends_heard_as_the_window_comes_back_past_the_most_kept_let_the_oldest_go() {
     assert!(unclaimed.holds("1"), "the next oldest is kept");
     assert!(unclaimed.holds(&MOST_UNCLAIMED_ENDS.to_string()));
 }
+
+/// **Past [`MOST_STARTS_KEPT`] only the oldest Start kept is let go of** (#8805), as past
+/// [`MOST_UNCLAIMED_ENDS`]: a chat started a moment ago still draws its first view as part of its
+/// Start, where every Start kept was once let go of at once.
+#[test]
+fn past_the_most_starts_kept_only_the_oldest_is_let_go_of() {
+    use purlis_session_protocol::steps::StartId;
+    let mut kept = StartsKept::default();
+    let newest = StartId::mint();
+    for program in 0..MOST_STARTS_KEPT {
+        kept.keep(program.to_string(), StartId::mint());
+    }
+
+    kept.keep("newest".to_owned(), newest.clone());
+
+    assert!(!kept.holds("0"), "the oldest is let go of");
+    assert!(kept.holds("1"), "the next oldest is kept");
+    assert_eq!(kept.take("newest"), Some(newest));
+}

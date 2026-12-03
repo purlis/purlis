@@ -1960,30 +1960,15 @@ impl Starts {
     }
 }
 
-/// What [`Starts`] holds.
-#[derive(Default)]
-struct StartsKept(HashMap<String, purlis_session_protocol::steps::StartId>);
+/// What [`Starts`] holds: the Start each program was started for, within [`MOST_STARTS_KEPT`].
+type StartsKept = OldestGoFirst<purlis_session_protocol::steps::StartId, MOST_STARTS_KEPT>;
 
-/// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
-/// program is first drawn or its end is told; one whose end nobody tells, as a program that went
-/// with its host, stays, so past this many every Start kept is let go of at once, and a chat
-/// started before then and not drawn yet loses only the `start` of its `view_first_frame` line.
+/// The most Starts kept for programs no view has drawn yet: a backstop, as
+/// [`MOST_UNCLAIMED_ENDS`] is. Each is let go of as its program is first drawn or its end is told;
+/// one whose end nobody tells, as a program that went with its host, stays, so past this many the
+/// oldest kept is let go of (#8805), and a chat started that long before and not drawn yet loses
+/// only the `start` of its `view_first_frame` line.
 const MOST_STARTS_KEPT: usize = 1024;
-
-impl StartsKept {
-    /// `program` was started for `start`, kept within [`MOST_STARTS_KEPT`].
-    fn keep(&mut self, program: String, start: purlis_session_protocol::steps::StartId) {
-        if self.0.len() >= MOST_STARTS_KEPT {
-            self.0.clear();
-        }
-        self.0.insert(program, start);
-    }
-
-    /// The Start `program` was started for, kept no more.
-    fn take(&mut self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
-        self.0.remove(program)
-    }
-}
 
 impl Shared {
     /// `then`, with the Starts of the programs on this link ([`Shared::starts`]): under the hold
@@ -2238,41 +2223,63 @@ const MOST_UNCLAIMED_ENDS: usize = 1024;
 /// **How each program ended that nobody waits to be told of yet** (#2006), by its id: at most
 /// [`MOST_UNCLAIMED_ENDS`], past which the oldest is let go (#8733), so an end heard a moment
 /// before its follower asks is never lost with the rest.
-#[derive(Default)]
-struct UnclaimedEnds {
-    /// Each end, and when it was kept.
-    ends: HashMap<String, (u64, Exit)>,
+type UnclaimedEnds = OldestGoFirst<Exit, MOST_UNCLAIMED_ENDS>;
+
+/// **What a link keeps by program, at most `MOST`, past which the oldest kept is let go of**
+/// (#8733, #8805): a backstop, so what was kept a moment ago is never lost with the rest.
+struct OldestGoFirst<V, const MOST: usize> {
+    /// Each one kept, and when.
+    kept: HashMap<String, (u64, V)>,
     /// Each program kept, by when, oldest first.
     oldest_first: BTreeMap<u64, String>,
-    /// When the next end is kept.
+    /// When the next is kept.
     next: u64,
 }
 
-impl UnclaimedEnds {
-    /// Program `program` ended, `exit`, and nobody waits for it yet.
-    fn keep(&mut self, program: String, exit: Exit) {
+impl<V, const MOST: usize> Default for OldestGoFirst<V, MOST> {
+    fn default() -> Self {
+        OldestGoFirst {
+            kept: HashMap::new(),
+            oldest_first: BTreeMap::new(),
+            next: 0,
+        }
+    }
+}
+
+impl<V, const MOST: usize> OldestGoFirst<V, MOST> {
+    /// `value` kept for program `program`, newest, in place of any kept for it before.
+    fn keep(&mut self, program: String, value: V) {
         self.take(&program);
-        if self.ends.len() >= MOST_UNCLAIMED_ENDS
+        if self.kept.len() >= MOST
             && let Some((_, oldest)) = self.oldest_first.pop_first()
         {
-            self.ends.remove(&oldest);
+            self.kept.remove(&oldest);
         }
         let at = self.next;
         self.next += 1;
         self.oldest_first.insert(at, program.clone());
-        self.ends.insert(program, (at, exit));
+        self.kept.insert(program, (at, value));
     }
 
-    /// How program `program` ended, kept no more.
-    fn take(&mut self, program: &str) -> Option<Exit> {
-        let (at, exit) = self.ends.remove(program)?;
+    /// What was kept for program `program`, kept no more.
+    fn take(&mut self, program: &str) -> Option<V> {
+        let (at, value) = self.kept.remove(program)?;
         self.oldest_first.remove(&at);
-        Some(exit)
+        Some(value)
     }
 
-    /// Whether program `program`'s end is kept.
+    /// Whether anything is kept for program `program`.
     fn holds(&self, program: &str) -> bool {
-        self.ends.contains_key(program)
+        self.kept.contains_key(program)
+    }
+
+    /// Everything `other` kept, kept here too, newer than what this kept, oldest of them first.
+    fn take_in(&mut self, mut other: Self) {
+        while let Some((_, program)) = other.oldest_first.pop_first() {
+            if let Some((_, value)) = other.kept.remove(&program) {
+                self.keep(program, value);
+            }
+        }
     }
 }
 
@@ -2487,8 +2494,8 @@ impl HostLink {
         if own.is(starts) {
             return;
         }
-        let kept = std::mem::take(&mut lock(&own.0).0);
-        lock(&starts.0).0.extend(kept);
+        let kept = std::mem::take(&mut *lock(&own.0));
+        lock(&starts.0).take_in(kept);
         *own = starts.clone();
     }
 
