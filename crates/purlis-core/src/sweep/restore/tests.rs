@@ -1130,3 +1130,138 @@ fn a_branch_git_would_not_make_is_not_said_to_be_taken() {
         "no branch made"
     );
 }
+
+#[test]
+fn a_checkout_that_fails_after_restore_made_its_branch_says_what_it_left() {
+    // R-174: the live Partway stops. Each keeps `restoring` open for recovery, and names what
+    // Restore made that is still there.
+    let heads = |fx: &Fx| fx.clone.join(".git/refs/heads");
+
+    // The checkout fails and the branch Restore made will not go.
+    let fx = a_plane();
+    let (id, _) = fx.removed("fix-a", How::Deleted, 1);
+    let with = Standing::Sweeps;
+    let said = folder_restore_cut(&fx.with(&with), WS, &id.to_string(), &|at| {
+        if at == Point::BranchMade {
+            read_only(fx.place("fix-a").parent().unwrap(), true);
+            read_only(&heads(&fx), true);
+        }
+        false
+    });
+    read_only(fx.place("fix-a").parent().unwrap(), false);
+    read_only(&heads(&fx), false);
+    assert_eq!(
+        said,
+        Err(RestoreStop::Partway {
+            left: "the branch `fix-a`".to_owned()
+        })
+    );
+    assert!(fx.branches().contains(&"fix-a".to_owned()));
+    assert!(matches!(
+        fx.restore_steps(id).last(),
+        Some(RestoreStep::Restoring { .. })
+    ));
+    assert_eq!(recover(&fx.with(&with), WS, id), Ok(Settled::Stopped));
+    assert!(
+        !fx.branches().contains(&"fix-a".to_owned()),
+        "recovery deletes it"
+    );
+
+    // The checkout fails with something at the place: neither is taken back.
+    let fx = a_plane();
+    let (id, _) = fx.removed("fix-a", How::Deleted, 1);
+    let said = folder_restore_cut(&fx.with(&with), WS, &id.to_string(), &|at| {
+        if at == Point::BranchMade {
+            std::fs::create_dir_all(fx.place("fix-a")).unwrap();
+            std::fs::write(fx.place("fix-a").join("theirs.txt"), "theirs\n").unwrap();
+        }
+        false
+    });
+    assert_eq!(
+        said,
+        Err(RestoreStop::Partway {
+            left: "the folder `fix-a` and the branch `fix-a`".to_owned()
+        })
+    );
+    assert!(fx.branches().contains(&"fix-a".to_owned()));
+    assert!(matches!(
+        fx.restore_steps(id).last(),
+        Some(RestoreStep::Restoring { .. })
+    ));
+}
+
+#[test]
+fn a_long_name_is_cut_at_about_eighty_characters_at_a_word() {
+    // D28.14: about 80 characters, at a word.
+    let name = "word-".repeat(40);
+    let said = RestoreStop::BranchTaken { name }.in_window();
+    let cut = said.split('`').nth(1).expect("the name between backticks");
+    let kept = cut.trim_end_matches('…');
+    assert!(cut.ends_with('…'), "{cut}");
+    assert!((70..=80).contains(&kept.chars().count()), "{kept}");
+    assert!(kept.ends_with("word"), "cut at a word: {kept}");
+
+    let run = "a".repeat(500);
+    let said = RestoreStop::BranchTaken { name: run }.in_window();
+    let cut = said.split('`').nth(1).unwrap();
+    assert_eq!(cut.trim_end_matches('…').chars().count(), 80, "{cut}");
+}
+
+#[test]
+fn every_format_character_is_kept_out_of_a_name() {
+    // D28.14: Unicode's whole Cf and Cc, not a list of the well-known ones.
+    for c in [
+        '\u{0600}',
+        '\u{0605}',
+        '\u{06dd}',
+        '\u{070f}',
+        '\u{0890}',
+        '\u{0891}',
+        '\u{08e2}',
+        '\u{110bd}',
+        '\u{110cd}',
+        '\u{13430}',
+        '\u{1343f}',
+        '\u{1bca0}',
+        '\u{1bca3}',
+        '\u{e0001}',
+        '\u{202e}',
+        '\u{0085}',
+    ] {
+        let name = format!("fix{c}a");
+        assert!(
+            !crate::worktree::name::plain_branch(&name),
+            "{:04X}",
+            c as u32
+        );
+        let said = RestoreStop::BranchTaken { name }.in_window();
+        assert!(said.contains("`fixa`"), "{:04X}: {said:?}", c as u32);
+    }
+}
+
+#[test]
+fn recovery_that_cannot_read_the_place_never_says_nothing_was_changed() {
+    // A Restore cut short after its checkout, on a kept branch, whose place then cannot be
+    // read: git lists its folder there, so the stop says what it left.
+    let fx = a_plane();
+    let (id, _) = fx.removed("fix-a", How::Kept, 1);
+    let with = Standing::Sweeps;
+    let _ = folder_restore_cut(&fx.with(&with), WS, &id.to_string(), &|at| {
+        at == Point::Readded
+    });
+    let parent = fx.place("fix-a").parent().unwrap().to_path_buf();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+
+    let settled = recover(&fx.with(&with), WS, id);
+    read_only(&parent, false);
+
+    assert_eq!(settled, Ok(Settled::Stopped));
+    let Some(RestoreStep::Stopped { why, .. }) = fx.restore_steps(id).last().cloned() else {
+        panic!("a stopped line");
+    };
+    assert!(!why.contains("nothing was changed"), "{why}");
+    assert!(why.starts_with("Restore stopped partway"), "{why}");
+}
