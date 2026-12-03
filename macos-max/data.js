@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796299857880,
+  "lastUpdate": 1796302264656,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -7674,6 +7674,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 58, 36, 38, 42, 42, 42, 42, 42, 44, 41 ms; worst 58 ms; commit 3f3fa376b7b4c1851f0d8b5301736b2c685e7111, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ad072c1dcab72fe44c500462fdc2bf8beaca2e63",
+          "message": "Repos view R2.1: folder_restore re-cuts a removed folder from its kept branch or its hidden ref (#8147) (#8764)\n\n* R2.1: red tests for folder_restore (R-171..R-176, R-521, R-545, B-9/B-14), with its types and stubs\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: the restore module's red tests and stubs (R-171..R-176, R-521, B-9/B-14)\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: folder_restore re-cuts a removed folder from its kept branch or its hidden ref (#8147)\n\nsweep::restore reads the Removed line as untrusted (check_line), runs every git\nin the checked clone with the thread's isolation, keeps its own restore record\nand lock, settles a cut-short Restore (recover), and stops with the spec's\nsentences. worktree::readd checks a folder out on an existing branch or a\ndetached commit. restore::finish is the seam R2.2 fills.\n\nPart of #7990.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review: sanitised words, an honest checkout stop, fail-closed lstat, one strict branch check\n\nGit's, the broker's and a path's words reach a sentence on one line and capped.\n'Nothing was left behind.' is said only when it is true; otherwise restoring\nstays open for recovery. An lstat that cannot tell is not 'nothing there'.\nreadd takes the same plain-branch rule and never guesses a remote's branch.\nThe second window's stop is the spec's own sentence.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: \"purlis no longer\" is prose, not a command named no\n\nspec.md's Restore sentence \"Cannot restore: purlis no longer keeps its\ncommits.\" read as a suggestion after its colon. A backticked command is\nstill checked.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 2: red tests for the partway stop, a branch open elsewhere, hidden characters, update-ref's refusal and the restore headroom\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 2: a partway stop, a branch open elsewhere kept, plain names, git's own refusal, 1 GB headroom\n\n- A stop that leaves a checked-out folder or a branch Restore made says so\n  (RestoreStop::Partway), never \"nothing was changed\".\n- Recovery never deletes Restore's branch while another folder is on it.\n- A name purlis did not choose reaches a sentence without control, bidi or\n  zero-width characters and cut at 60; plain_branch refuses them on a line.\n- update-ref's refusal is BranchTaken only when the name exists now.\n- D28.28: Limits.restore_headroom = 1 GB; Restore stops when free space is\n  under checkout_bytes plus it.\n- A note at finish: R2.2 enters the broker again for the folder readd made.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 3: red tests for the live partway stops, an 80-character word cut, Unicode's format characters and an unreadable place\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 3: names cut at about 80 at a word, Unicode's Cf and Cc kept out, a doubt never says nothing changed\n\n- name::unseen reads Unicode's general categories Cf and Cc (and Zl, Zp),\n  plus the few other characters drawn as nothing; plain_words keeps line\n  breaks as spaces.\n- A name in a sentence is cut at about 80 characters, after a - _ . or /.\n- A failed checkout over something at the place names the branch Restore\n  made too.\n- Recovery that cannot read the place says Partway, not nothing changed.\n- A comment that the open-elsewhere check and the delete are separate steps.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: rustfmt\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T11:29:40Z",
+          "tree_id": "0da33e10be1c753875c1957777594d257d60b99c",
+          "url": "https://github.com/purlis/purlis/commit/ad072c1dcab72fe44c500462fdc2bf8beaca2e63"
+        },
+        "date": 1796302257006,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 43, 43, 41, 40, 45, 42, 40, 39, 44 ms; worst 49 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 42, 45, 43, 43, 43, 46, 41, 50 ms; worst 53 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 48, 47, 53, 66, 52, 65, 51, 51, 49 ms; worst 66 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 50, 49, 49, 50, 56, 47, 55, 52, 46 ms; worst 56 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 44, 41, 41, 38, 39, 42, 43, 38, 40 ms; worst 45 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 42, 40, 38, 40, 39, 40, 39, 39, 40 ms; worst 42 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 43, 44, 43, 43, 41, 43, 42, 44 ms; worst 47 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 34, 39, 43, 43, 42, 40, 42, 42, 40 ms; worst 58 ms; commit ad072c1dcab72fe44c500462fdc2bf8beaca2e63, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
