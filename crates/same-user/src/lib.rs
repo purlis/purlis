@@ -63,7 +63,7 @@ pub use ancestry::{
 };
 
 #[cfg(unix)]
-pub use held::{Entry, EntryKind, HeldDirectory};
+pub use held::{Entry, EntryKind, HeldDirectory, Stat};
 #[cfg(windows)]
 mod win_ffi;
 #[cfg(windows)]

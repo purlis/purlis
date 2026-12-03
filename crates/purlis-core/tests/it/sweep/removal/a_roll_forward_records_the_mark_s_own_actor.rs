@@ -86,6 +86,7 @@ fn a_roll_forward_records_the_mark_s_own_actor() {
             limits: &limits,
             trigger: Trigger::Prune,
             sizes: None,
+            mounts: None,
         },
         "2026-11-29T10:00:00Z".parse().unwrap(),
         &mut |_: Say| {},

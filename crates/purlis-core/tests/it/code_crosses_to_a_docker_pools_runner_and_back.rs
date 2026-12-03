@@ -128,7 +128,9 @@ async fn code_stream(streams: &mut Acceptor) -> purlis_session_protocol::link::S
         .unwrap();
     match Viewer::default().accept_any(stream).await.unwrap() {
         Opened::Code(_, stream) => stream,
-        Opened::View(_) => panic!("a view, where a code stream was meant"),
+        Opened::View(_) | Opened::Forge(..) => {
+            panic!("another stream, where a code stream was meant")
+        }
     }
 }
 
