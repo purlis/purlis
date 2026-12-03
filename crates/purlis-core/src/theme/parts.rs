@@ -980,6 +980,11 @@ const CONTROL_GROUNDS: &[&str] = &[
 // release shipped is never reordered (`build.rs`, `families`).
 include!(concat!(env!("OUT_DIR"), "/theme_parts_families.rs"));
 
+/// **The narrowed head's step edges**, as its stylesheet draws them (D28.29, #8179): for the
+/// tests that hold each at 3:1 against the head's role.
+#[cfg(test)]
+pub(super) const EXPLORER_HEAD_EDGES: &[(&str, &str)] = explorer_head::EDGES;
+
 #[cfg(test)]
 pub(super) use dialog::DIALOG_TIERS;
 

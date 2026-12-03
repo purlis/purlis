@@ -131,16 +131,6 @@ fn a_ground(token: &str) -> bool {
 /// had to move, the two may swap sides instead (light words on a dark mark become dark words on
 /// a light one), when that leaves fewer pairs under their raised floors. Whether anything moved.
 fn lift(theme: &mut ResolvedTheme, pair: &Pair, pairs: &[Pair]) -> bool {
-    // **A ground's colour as words on a mark** (the narrowed head's steps, #8179): the ground is
-    // never moved, whichever side of the pair it is on, so the mark is what moves.
-    if a_ground(pair.front) && !a_ground(pair.back) {
-        let turned = Pair {
-            front: pair.back,
-            back: pair.front,
-            ..*pair
-        };
-        return lift(theme, &turned, pairs);
-    }
     let floor = Least::More.floor(pair.floor);
     let clears =
         |theme: &ResolvedTheme| check::ratio(theme, pair).is_none_or(|ratio| ratio >= floor);

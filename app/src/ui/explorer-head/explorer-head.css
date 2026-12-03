@@ -7,10 +7,9 @@
 
    **Its role and its steps** (`crates/purlis-core/src/theme/parts_explorer_head.rs`): the surface
    at rest is `explorer-head`, the list's selected ground the narrowed row wears; a button on it
-   takes `explorer-head-hover` under the pointer and `explorer-head-pressed` while pressed, each
-   at least 3:1 against the surface in every shipped theme, with its words and icon in the
-   surface's colour so they read on the step. The ghost's own hover was about 1.0:1 there
-   (K7998 §1).
+   takes `explorer-head-hover` under the pointer and `explorer-head-pressed` while pressed: a quiet
+   fill and an edge at least 3:1 against the surface in every shipped theme (D28.29). The ghost's
+   own hover alone was about 1.0:1 there (K7998 §1).
 
    In the `components` layer (`styles.css`), above the button family's. */
 
@@ -85,25 +84,21 @@
   flex: none;
 }
 
-/* **The steps**: a button on the head under the pointer (or holding its menu open), and pressed
-   (R-382): the steps' fills, and the role's colour for its words and icon on them. A theme's
+/* **The steps** (R-382, D28.29): a button on the head under the pointer (or holding its menu
+   open), and pressed. Each is the ghost's quiet fill with the primary words on it, and a 1px edge
+   on the button's own border, in a word role at least 3:1 against the head's role: the muted tier
+   under the pointer, the secondary pressed (`parts_explorer_head.rs`'s `EDGES`). A theme's
    `explorer-head.hover` and `explorer-head.pressed` reach these rules (`parts::targets`). */
 [data-scope="explorer-head"][data-part="root"]
   [data-scope="button"][data-part="root"]:is([data-hovered], [data-open]):not([data-disabled]) {
-  color: var(--list-selected);
-  background-color: var(--text-quiet);
+  border-color: var(--text-muted);
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
 }
 
 [data-scope="explorer-head"][data-part="root"]
   [data-scope="button"][data-part="root"][data-pressed]:not([data-disabled]) {
-  color: var(--list-selected);
-  background-color: var(--text-secondary);
-}
-
-[data-scope="explorer-head"][data-part="root"]
-  [data-scope="button"][data-part="root"]:is([data-hovered], [data-open], [data-pressed]):not(
-    [data-disabled]
-  )
-  [data-scope="button"]:is([data-part="icon"], [data-part="label"], [data-part="shortcut"]) {
-  color: inherit;
+  border-color: var(--text-secondary);
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
 }

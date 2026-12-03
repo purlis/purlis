@@ -4926,11 +4926,17 @@
         "explorer-head.hover.text": {
           "$ref": "#/$defs/part-text"
         },
+        "explorer-head.hover.border-colour": {
+          "$ref": "#/$defs/part-border-colour"
+        },
         "explorer-head.pressed.fill": {
           "$ref": "#/$defs/part-fill"
         },
         "explorer-head.pressed.text": {
           "$ref": "#/$defs/part-text"
+        },
+        "explorer-head.pressed.border-colour": {
+          "$ref": "#/$defs/part-border-colour"
         },
         "field.root.gap": {
           "$ref": "#/$defs/part-gap"
