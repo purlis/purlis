@@ -49,6 +49,8 @@ mod the_open_sweep_asks_the_forge_nothing;
 mod the_schedule_answers_each_trigger_on_a_virtual_clock;
 #[cfg(unix)]
 mod trash;
+#[cfg(unix)]
+mod trash_path;
 mod while_who_is_open_is_unknown_every_folder_is_held;
 
 /// A second clone, `repo` in workspace `ws` of `f`'s plane, one commit on `main`.
@@ -167,6 +169,7 @@ fn swept_hearing(
     let how = How {
         trigger: Trigger::ProjectOpened,
         mounts: None,
+        trash: None,
     };
     swept_how(plane, scope, mode, records, open, forge, heard, &how)
 }
@@ -178,6 +181,8 @@ pub const RUN_AT: i64 = 1_764_000_000;
 pub struct How<'a> {
     pub trigger: Trigger,
     pub mounts: Option<&'a (dyn sweep::mounts::Mounts + Sync)>,
+    /// The trash path the run removes through (A3b.2); `None` for today's guarded removal.
+    pub trash: Option<&'a sweep::TrashPath<'a>>,
 }
 
 /// [`swept_with`], asked with `how`.
@@ -235,6 +240,7 @@ fn swept_how(
         trigger: how.trigger,
         sizes: None,
         mounts: how.mounts,
+        trash: how.trash,
     };
     let mut said = Vec::new();
     let answer = sweep::run_heard(

@@ -123,6 +123,10 @@ impl sweep::Records for Steps {
         Ok(())
     }
 
+    fn kept_manifest(&self, _: &Mark, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::Error::other("no manifest is kept here"))
+    }
+
     fn keep_manifest(&self, _: &Mark, _: &[u8]) -> std::io::Result<()> {
         Ok(())
     }
@@ -182,6 +186,7 @@ fn swept_heard(
             trigger,
             sizes: None,
             mounts: None,
+            trash: None,
         },
         at(),
         &mut |line: Say| said.push(spoken(&line)),

@@ -2017,8 +2017,15 @@ fn the_explorer_judges_a_removal_that_stopped_short_of_the_branch_line_by_whethe
         crate::sweep::StepKind::Deleting,
     ] {
         let (at, swept, failed) = failed_at(step, "it stopped");
+        // A3b.2, J-2: a step 10 refused, the folder at its place, says so in the failure's
+        // short form.
+        let kept = if step == crate::sweep::StepKind::Moved {
+            "purlis could not remove it: git refused: it stopped."
+        } else {
+            "'done' was kept: it stopped"
+        };
         for (stands, says) in [
-            (Some(true), "'done' was kept: it stopped"),
+            (Some(true), kept),
             (None, "cannot tell"),
             (Some(false), "'done' was removed"),
         ] {

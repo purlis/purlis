@@ -288,6 +288,7 @@ fn each_branch_outcome_is_recorded_and_a_restore_ends_a_pending_delete() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        trash: None,
     };
     settle_owned(
         &plane,
@@ -390,6 +391,7 @@ fn a_sweep_leaves_a_pending_delete_whose_mark_another_process_holds() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        trash: None,
     };
     let elsewhere = records.lock_mark(&mark).unwrap().expect("its lock");
     settle_owned(
@@ -547,6 +549,7 @@ fn a_mark_another_process_left_after_its_branch_line_is_finished() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        trash: None,
     };
     settle_owned(
         &plane,
@@ -617,6 +620,7 @@ fn a_chat_s_removal_claims_its_folder_and_lets_it_go() {
         trigger: Trigger::You,
         sizes: None,
         mounts: None,
+        trash: None,
     };
     let swept = crate::sweep::run(&plane, &asked, at(), &mut |_| {});
     assert_eq!(swept.removed.len(), 1, "{swept:?}");
@@ -663,6 +667,7 @@ fn auto<'a>(
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        trash: None,
     }
 }
 
