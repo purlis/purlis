@@ -443,7 +443,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
             // take it refuses the removal, and a chat that hides its identity, and so looks like
             // the terminal, gains nothing by it. Its end is recorded once the removal is done.
             let marking = match (&ws, who.chat.is_none()) {
-                (Ok(ws), true) => match purlis_core::prune::mark_removal(
+                (Ok(ws), true) => match purlis_core::prune::mark_removal_telling(
                     &root,
                     &purlis_core::sweep::Folder {
                         ws: ws.clone(),
@@ -456,7 +456,15 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     now,
                 ) {
                     Ok(marking) => marking,
-                    Err(why) => {
+                    // The removal the person asked for is happening already: told so, never
+                    // refused (R-129).
+                    Err(purlis_core::prune::NotMarked::AlreadyRemoving) => {
+                        say(purlis_core::repocmd::Say::Plain(
+                            purlis_core::sweep::ALREADY_REMOVING.into(),
+                        ));
+                        return Ok(0);
+                    }
+                    Err(purlis_core::prune::NotMarked::Refused(why)) => {
                         say(purlis_core::repocmd::Say::Fail(
                             purlis_core::prune::refused_for_records(&why).into(),
                         ));
@@ -495,8 +503,9 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                 purlis_core::piececlaim::Judged::ByThePerson
             };
             let a_chat = matches!(judged, purlis_core::piececlaim::Judged::ByAChat(_));
+            let own = marking.as_ref().map(purlis_core::prune::Marking::id);
             let code =
-                match purlis_core::piececlaim::removing(&root, &at, &who, judged, now, || {
+                match purlis_core::piececlaim::removing(&root, &at, &who, judged, own, now, || {
                     // A chat's removal keeps what git ignores there (#3879); the person's own
                     // terminal removes as git does.
                     if a_chat

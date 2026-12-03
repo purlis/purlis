@@ -2611,6 +2611,7 @@ fn tidy_linked_why(
         match removed {
             Ok(removed) if removed.branch_deleted => Ok(Tidied::Removed),
             Ok(_) => Ok(Tidied::FolderRemoved),
+            Err(worktree::Refusal::BeingRemoved { .. }) => Err(vec![Kept::BeingRemoved]),
             Err(_) => Err(vec![Kept::Unread]),
         }
     })

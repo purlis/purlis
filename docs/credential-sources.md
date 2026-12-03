@@ -179,8 +179,13 @@ entry per code with the time it lapses) and a sign-in made while any code is une
 scopes as not known too (a record that cannot be read counts as unexpired). A code GitHub says is
 dead (it expired, was refused, or was used) ends **its own entry only**: while another is live, a
 second token's clean read-back, a refusal or a sign-in leaves the scopes unknown, and the words say
-to wait for the earlier code to expire (about how long, from the record) and then sign in again.
-Once none is live, the scopes stay unknown until a retry or a new sign-in reads them.
+to wait for the earlier code to expire (about how long, from the record).
+**Once none is live, the app reads the scopes back itself** (ADR 0128, amendment 2026-12-02): the
+renewal thread asks the forge what a browser sign-in's everyday token holds, every minute while its
+scopes are unknown, and records the answer, so chats are served again without a new sign-in (#8664).
+While a press is asking the forge for a code, an entry `starting` stands for it, so a read-back then
+records nothing. A press while the account's code is still live shows that code again: the app never
+asks GitHub for a second while one can be approved.
 
 **A chat's sandbox keeps a forge's addresses from the chat** (`sandbox::forgedeny`): a name it resolves
 to, and the ranges a forge publishes (GitHub's, vendored). **A forge with no published ranges** (GitLab,

@@ -401,6 +401,8 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 &folder,
                 &who(asker),
                 crate::piececlaim::Judged::ByAChat(asker.live.as_deref()),
+                // Its mark is taken inside, once the folder is held: none is its own yet.
+                None,
                 now,
                 || {
                     let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {
@@ -1389,6 +1391,11 @@ fn claim(
         Err(crate::piececlaim::Refusal::HeldByALiveChat(why)) => Answer::Said {
             lines: vec![Say::Fail(why.into())],
             code: crate::hookwire::CLAIM_HELD,
+        },
+        // And where purlis is removing the folder (R-128): the chat's sentence, naming it.
+        Err(crate::piececlaim::Refusal::BeingRemoved(why)) => Answer::Said {
+            lines: vec![Say::Fail(why.into())],
+            code: crate::hookwire::BEING_REMOVED,
         },
         Err(crate::piececlaim::Refusal::Otherwise(why)) => Answer::No { why },
     }

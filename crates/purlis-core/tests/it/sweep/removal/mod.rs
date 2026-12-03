@@ -9,7 +9,12 @@
 use std::path::{Path, PathBuf};
 
 use purlis_core::dispatchplace::OpenChats;
-use purlis_core::sweep::{self, Folder, Judge, Mark, Memory, Mode, Scope, Step, StepKind};
+use purlis_core::filelock::Held;
+use purlis_core::sweep::intent::StateRecords;
+use purlis_core::sweep::{
+    self, BranchFate, Folder, Judge, Mark, Memory, Mode, Records, RemovedLine, Scope, Step,
+    StepKind, UnreadableMark, Unrecorded,
+};
 
 use super::super::support;
 
@@ -19,9 +24,18 @@ mod a_chat_opening_after_the_first_read_keeps_the_folder;
 mod a_crash_in_steps_fourteen_and_fifteen_rolls_forward_once;
 mod a_crash_or_a_full_disk_after_git_removes_the_folder_is_rolled_forward;
 mod a_folder_that_changed_after_its_mark_is_released_at_step_nine;
+mod a_gone_path_skips_a_marked_folder;
+mod a_held_folder_is_never_removed;
 mod a_holder_task_or_link_found_at_step_six_releases_the_mark;
+mod a_re_cut_at_a_folder_git_is_removing_is_refused;
+mod a_re_cut_folder_s_claim_survives_a_roll_forward;
 mod a_record_that_cannot_be_read_keeps_the_folder;
+mod a_roll_forward_records_the_mark_s_own_actor;
+mod a_start_and_a_mark_never_both_proceed;
 mod an_older_purlis_tidies_beside_the_new_records;
+mod being_removed_refuses_a_chat_s_git;
+mod each_reader_gets_its_being_removed_sentence;
+mod every_claim_act_on_a_marked_folder_is_refused;
 mod every_removal_path_takes_the_mark_the_line_and_the_hidden_ref;
 mod steps_two_to_five_start_no_process_and_ask_no_host;
 mod ten_concurrent_removals_all_finish;
@@ -120,4 +134,127 @@ pub fn marked_by_another(mark: &Mark) -> Step {
         by: "you".to_owned(),
         writer: sweep::Writer { pid: 1 },
     }))
+}
+
+/// **The project's own app state, made** as a prune makes it, and its records: the `<state>`
+/// whose open markers every reader of the plane `stat`s.
+pub fn project_state(f: &support::Fixture) -> (PathBuf, StateRecords) {
+    let now = "2026-11-29T09:00:00Z".parse().unwrap();
+    purlis_core::prune::records_for(&f.plane, false, false, now).expect("the state is made");
+    let state = purlis_core::appstate::dir(&f.plane).expect("made");
+    let records = StateRecords::at(&state);
+    (state, records)
+}
+
+/// **`inner`, telling `on` of each step** once it is written, with its mark: the seam a test
+/// acts through between a removal's steps, in a fixed order and never by a clock.
+pub struct Hooked<'a> {
+    pub inner: &'a dyn Records,
+    pub on: &'a (dyn Fn(StepKind, &Mark) + Sync),
+}
+
+impl Records for Hooked<'_> {
+    fn step(&self, mark: &Mark, step: Step) -> std::io::Result<()> {
+        let kind = step.kind();
+        self.inner.step(mark, step)?;
+        (self.on)(kind, mark);
+        Ok(())
+    }
+    fn removed(&self, line: &RemovedLine) -> std::io::Result<()> {
+        self.inner.removed(line)
+    }
+    fn open_marks(&self, ws: &str) -> std::io::Result<Vec<Mark>> {
+        self.inner.open_marks(ws)
+    }
+    fn lock_mark(&self, mark: &Mark) -> std::io::Result<Option<Held>> {
+        self.inner.lock_mark(mark)
+    }
+    fn newer_version(&self) -> std::io::Result<bool> {
+        self.inner.newer_version()
+    }
+    fn unreadable_marks(&self, ws: &str) -> std::io::Result<Vec<UnreadableMark>> {
+        self.inner.unreadable_marks(ws)
+    }
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        self.inner.unrecorded()
+    }
+    fn being_removed(&self, folder: &Folder) -> std::io::Result<bool> {
+        self.inner.being_removed(folder)
+    }
+    fn steps_of(&self, id: ulid::Ulid) -> std::io::Result<Option<Vec<Step>>> {
+        self.inner.steps_of(id)
+    }
+    fn has_removed(&self, mark: &Mark) -> std::io::Result<bool> {
+        self.inner.has_removed(mark)
+    }
+    fn settle_marker(&self, mark: &Mark) -> std::io::Result<()> {
+        self.inner.settle_marker(mark)
+    }
+    fn branch_for(
+        &self,
+        mark: &Mark,
+        fate: BranchFate,
+        now: jiff::Timestamp,
+    ) -> std::io::Result<()> {
+        self.inner.branch_for(mark, fate, now)
+    }
+    fn restoring(&self, mark: &Mark) -> std::io::Result<bool> {
+        self.inner.restoring(mark)
+    }
+}
+
+/// The kinds of the steps `records` holds of mark `id`, in order.
+pub fn kinds_in(records: &StateRecords, id: ulid::Ulid) -> Vec<StepKind> {
+    records
+        .steps_of(id)
+        .expect("the mark reads")
+        .unwrap_or_default()
+        .iter()
+        .map(Step::kind)
+        .collect()
+}
+
+/// The ids of the marks `records` holds of `piece`, oldest first.
+pub fn marks_in(records: &StateRecords, piece: &str) -> Vec<ulid::Ulid> {
+    let mut ids: Vec<ulid::Ulid> = records
+        .marks()
+        .expect("the marks list")
+        .into_iter()
+        .filter_map(|(id, file)| match file {
+            purlis_core::sweep::intent::MarkFile::Lines(lines) => match lines.first() {
+                Some(line) => match &line.step {
+                    Step::Marked(marked) if marked.piece == piece => Some(id),
+                    _ => None,
+                },
+                None => None,
+            },
+            purlis_core::sweep::intent::MarkFile::Unreadable(_) => None,
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// A live chat, back in this launch.
+pub fn live(id: &str, number: u32) -> purlis_core::piececlaim::Live {
+    purlis_core::piececlaim::Live {
+        id: id.to_owned(),
+        chat: Some(number),
+        back: true,
+        title: None,
+    }
+}
+
+/// Chat `number`, whose stable id is `id`, on this machine.
+pub fn chat(id: &str, number: u32) -> purlis_core::pieces::Who {
+    purlis_core::pieces::Who::here(None, Some(number.to_string()), None).for_chat(Some(id.into()))
+}
+
+/// `folder` of `f`, as the claims name it.
+pub fn located(f: &support::Fixture, piece: &str) -> purlis_core::worktree::Located {
+    purlis_core::worktree::Located {
+        workspace: f.ws.clone(),
+        repo: f.repo.clone(),
+        piece: piece.to_owned(),
+    }
 }
