@@ -29,6 +29,15 @@ use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
+pub mod words;
+
+/// Text anyone could write, said as one plain line (D28.14): the one helper.
+pub use crate::finished::held::one_line;
+pub use words::words;
+pub use words::{
+    NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, gb_said,
+    put_away_stays, remove_stays, second_line, still_here, time_said, trail_words, working_kind,
+};
 
 /// **The model the Repos view draws** (design §7.1).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -282,6 +291,21 @@ pub enum Checks {
     Passing,
     Running,
     Failing,
+}
+
+impl Checks {
+    /// **A branch's checks, from the CI cell Changes reads** ([`crate::cistate::CI_STATES`]):
+    /// passing, failing, or running while any is still to run. One held by hand, cancelled or
+    /// skipped, or none recorded, says nothing either way.
+    pub fn of_ci(state: Option<&str>) -> Self {
+        match state {
+            Some("success") => Checks::Passing,
+            Some("failed") => Checks::Failing,
+            Some("running" | "pending") => Checks::Running,
+            // "manual", "canceled", "skipped", and no cell at all.
+            _ => Checks::None,
+        }
+    }
 }
 
 /// **How the forge of a repo answers**, per repo (design §4.3).

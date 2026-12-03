@@ -301,13 +301,21 @@ test("the pins a publish writes are not a change that starts another publish", (
   assert.ok(!pushPaths.some((p) => p.includes("fixture-images.json")), pushPaths.join(", "));
 });
 
+// The remote parity job's two halves (#8822) each bring up their own machines.
+const REMOTE_PARITY_HALVES = {
+  "remote-parity-routes": ["tests/remote-docker/up.sh", "tests/remote-podman/up.sh", "tests/ssh-runner/up.sh", "tests/ssh-runner/up-systemd.sh"],
+  "remote-parity-faults": ["tests/remote-docker/up.sh", "tests/ssh-runner/up.sh", "tests/ssh-runner/up-systemd.sh"],
+};
+
 test("remote parity prepares every fixture image before any machine comes up", () => {
   const ci = read(".github/workflows/ci.yml");
-  const job = jobs(ci).get("remote-parity").join("\n");
-  const prepareAt = job.indexOf("tools/fixture-images.mjs prepare-all");
-  assert.ok(prepareAt > 0, "no step prepares the fixture images");
-  for (const up of ["tests/remote-docker/up.sh", "tests/remote-podman/up.sh", "tests/ssh-runner/up.sh", "tests/ssh-runner/up-systemd.sh"]) {
-    assert.ok(job.indexOf(up) > prepareAt, `${up} comes before the images are prepared`);
+  for (const [half, ups] of Object.entries(REMOTE_PARITY_HALVES)) {
+    const job = jobs(ci).get(half).join("\n");
+    const prepareAt = job.indexOf("tools/fixture-images.mjs prepare-all");
+    assert.ok(prepareAt > 0, `no step of ${half} prepares the fixture images`);
+    for (const up of ups) {
+      assert.ok(job.indexOf(up) > prepareAt, `${up} comes before ${half} prepares the images`);
+    }
   }
   for (const script of ["tests/remote-docker/up.sh", "tests/remote-podman/up.sh", "tests/ssh-runner/up.sh", "tests/ssh-runner/up-systemd.sh"]) {
     assert.ok(!/docker build[^\n]*sshd\.Dockerfile|docker build[^\n]*systemd\.Dockerfile/.test(read(script)), `${script} builds its own image`);
@@ -316,7 +324,7 @@ test("remote parity prepares every fixture image before any machine comes up", (
 
 test("no step that runs after a failure runs where a fixture it needs did not come up", () => {
   const ci = read(".github/workflows/ci.yml");
-  const body = jobs(ci).get("remote-parity");
+  const body = jobs(ci).get("remote-parity-faults");
   const steps = [];
   for (const line of body) {
     if (/^ {6}- /.test(line)) steps.push([line]);

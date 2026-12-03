@@ -420,6 +420,9 @@ fn limits_default_holds_every_number_the_design_fixes() {
             index_lock_left_after: 10 * minute,
             manifest_depth: 64,
             restore_headroom: GB,
+            rename_retries: 3,
+            rename_retry_over: Duration::from_secs(1),
+            set_aside_after: 3,
         }
     );
     assert_eq!(
@@ -629,6 +632,9 @@ fn no_limit_literal_outside_limits() {
         "readers",
         "host_answer_within",
         "restore_headroom",
+        "rename_retries",
+        "rename_retry_over",
+        "set_aside_after",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {

@@ -101,6 +101,15 @@ impl Status for Spy {
     fn watched(&self) -> bool {
         self.asks.watched()
     }
+
+    /// The app's own reader (`Asks` asks the same).
+    fn heads(
+        &self,
+        plane: &std::path::Path,
+        ws: &str,
+    ) -> Option<BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
+        crate::panels::repo_heads(plane, ws)
+    }
 }
 
 impl Spy {
@@ -540,4 +549,222 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
     assert_eq!(each, 3, "each folder read once a round");
     drop(run.app);
     drop(project.dir);
+}
+
+/// Each repo's head in the model, by its name, as it would be assembled now.
+fn heads(run: &Running) -> BTreeMap<String, Option<purlis_core::reposmodel::RepoHead>> {
+    crate::reposmodel::assembled(run.held.sweeper_seen().as_ref())
+        .workspaces
+        .iter()
+        .flat_map(|ws| &ws.repos)
+        .map(|repo| (repo.repo.clone(), repo.head.clone()))
+        .collect()
+}
+
+/// **The repo head reads as Changes does** (M1, R-299; D15.1, C74): on the same fixture, each
+/// repo's `ahead`, `behind`, `checks` and `uncommitted` equal what Changes reads through
+/// `panels::repo_states`, read on the sweeper's thread only while a window holds the view open;
+/// closed, no head is kept, and none is read (the closed view's zero is
+/// `with_no_repos_view_open_the_model_starts_no_status`'s).
+#[test]
+fn the_repo_head_reads_as_changes_does() {
+    let project = two_repos(1, 1);
+    let alpha = project.root.join("workspaces/alpha");
+    // `api` tracks an origin it is two commits ahead of and one behind, with one file changed
+    // and one untracked; `web` tracks nothing and is clean.
+    let origin = project.dir.path().join("origin.git");
+    super::git(
+        project.dir.path(),
+        &["init", "-q", "--bare", "-b", "main", "origin.git"],
+    );
+    let api = alpha.join("api");
+    super::git(
+        &api,
+        &["remote", "add", "origin", &origin.display().to_string()],
+    );
+    super::git(&api, &["push", "-q", "-u", "origin", "main"]);
+    let other = project.dir.path().join("other");
+    super::git(
+        project.dir.path(),
+        &["clone", "-q", &origin.display().to_string(), "other"],
+    );
+    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+    super::git(&other, &["add", "theirs.txt"]);
+    super::git(&other, &["commit", "-q", "-m", "theirs"]);
+    super::git(&other, &["push", "-q", "origin", "main"]);
+    for n in 0..2 {
+        std::fs::write(api.join(format!("mine{n}.txt")), "mine\n").unwrap();
+        super::git(&api, &["add", "."]);
+        super::git(&api, &["commit", "-q", "-m", "mine"]);
+    }
+    super::git(&api, &["fetch", "-q", "origin"]);
+    std::fs::write(api.join("README.md"), "changed\n").unwrap();
+    std::fs::write(api.join("new.txt"), "untracked\n").unwrap();
+
+    let (cache, _) = a_cache(none);
+    let spy = Spy::of(cache, None);
+    let run = running(&project, &spy, "state");
+    run.an_event();
+    assert!(
+        heads(&run).values().all(Option::is_none),
+        "closed: no head is read: {:?}",
+        heads(&run)
+    );
+
+    run.open_view();
+    let changes = serde_json::to_value(
+        // Changes' reader without the pools' and runners' branches, which read this machine's
+        // store and add nothing to these four figures.
+        crate::panels::states_of(&project.root, "alpha", None).expect("Changes reads the clones"),
+    )
+    .unwrap();
+    let model = heads(&run);
+    let read = changes["repos"].as_array().expect("Changes' repos");
+    assert_eq!(read.len(), 2);
+    for state in read {
+        let name = state["name"].as_str().unwrap();
+        let head = model[name]
+            .clone()
+            .unwrap_or_else(|| panic!("{name} has a head: {model:?}"));
+        let n = |field: &str| u32::try_from(state[field].as_u64().unwrap()).unwrap();
+        assert_eq!(head.ahead, n("ahead"), "{name}");
+        assert_eq!(head.behind, n("behind"), "{name}");
+        assert_eq!(head.uncommitted, n("tracked") + n("untracked"), "{name}");
+        // Each CI state's reading is core's own test's (`Checks::of_ci`); this fixture records
+        // none, so its checks say nothing.
+        assert_eq!(state["ci"], serde_json::Value::Null, "{name}");
+        assert_eq!(head.checks, purlis_core::reposmodel::Checks::None, "{name}");
+        assert_eq!(
+            Some(head.branch.as_str()),
+            state["branch"].as_str(),
+            "{name}"
+        );
+    }
+    // The fixture says something: `api`'s figures are not zero.
+    let api = model["api"].clone().unwrap();
+    assert_eq!((api.ahead, api.behind, api.uncommitted), (2, 1, 2));
+
+    // Closed again: no head is kept to be drawn when it opens again.
+    run.close_view(Closed::ByTheView);
+    run.an_event();
+    assert!(
+        heads(&run).values().all(Option::is_none),
+        "{:?}",
+        heads(&run)
+    );
+    drop(run.app);
+    drop(project.dir);
+}
+
+/// **The repo head starts no forge refresh, and says its branch as one plain line** (M1, R-299,
+/// D28.14): the sweeper asks it every round the view is open, so it reads git and the CI cache
+/// and nothing more, where Changes' own listing may start a refresh; and a branch's name is
+/// text anyone could write, said without what draws as nothing or turns the text around.
+#[test]
+fn the_repo_head_starts_no_forge_refresh_and_says_its_branch_plainly() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let project = two_repos(1, 1);
+    let web = project.root.join("workspaces/alpha/web");
+    super::git(&web, &["checkout", "-q", "-b", "fix\u{202e}gnp.exe"]);
+    let refreshing = purlis_core::glrefresh::lock(&project.root);
+
+    // A branch named only with what draws as nothing keeps its head, said as unnamed.
+    let api = project.root.join("workspaces/alpha/api");
+    super::git(&api, &["checkout", "-q", "-b", "\u{202e}\u{2066}"]);
+
+    let heads = crate::panels::repo_heads(&project.root, "alpha").expect("the clones are read");
+
+    assert_eq!(heads["web"].branch, "fixgnp.exe");
+    assert_eq!(heads["api"].branch, "(unnamed branch)");
+    assert!(
+        !refreshing.exists(),
+        "no refresh started: {}",
+        refreshing.display()
+    );
+    // The control: Changes' own listing, with a refresher to start, starts one here.
+    let bin = project.dir.path().join("refresher");
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::panels::states_of(&project.root, "alpha", Some(&bin)).expect("Changes reads");
+    assert!(refreshing.exists(), "Changes' listing starts one");
+    drop(project.dir);
+}
+
+/// What a repo head's readers may never call (M1, R-299): Changes' listing and its forge
+/// refresh, a `gl-refresh` spawn, or the pools' and runners' reads, which read the machine's
+/// store. The sweeper asks the heads every round the view is open, and a test build has no
+/// refresher to start, so only the source can show none is reached.
+const NOT_FROM_A_HEAD: [&str; 11] = [
+    "refresh_if_it_is_due",
+    "states_of",
+    "repo_states",
+    "maybe_spawn",
+    "maybe_refresh_here",
+    "gl-refresh",
+    "glrefresh",
+    "pools::",
+    "runners::",
+    "on_its_runner",
+    "on_the_pools_it_left",
+];
+
+/// The body of `fn name` in `source`, without its comments: from its first `{` to the `}` that
+/// closes it.
+fn body_of(source: &str, name: &str) -> Option<String> {
+    let at = source.find(&format!("fn {name}("))?;
+    let open = at + source[at..].find('{')?;
+    let mut depth = 0usize;
+    for (i, c) in source[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let body = &source[open..=open + i];
+                    return Some(
+                        body.lines()
+                            .map(|line| line.split("//").next().unwrap_or(""))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Each of the head's readers, by name, with what it calls of [`NOT_FROM_A_HEAD`].
+fn reached_from_a_head(source: &str) -> Vec<(String, &'static str)> {
+    ["repo_heads", "heads_of", "clone_states"]
+        .iter()
+        .flat_map(|name| {
+            let body = body_of(source, name).unwrap_or_else(|| panic!("panels.rs has fn {name}"));
+            NOT_FROM_A_HEAD
+                .iter()
+                .filter(move |call| body.contains(**call))
+                .map(move |call| ((*name).to_owned(), *call))
+        })
+        .collect()
+}
+
+/// **A repo head's readers call no forge refresh and read no pool or runner** (M1, R-299): the
+/// bodies of `repo_heads`, `heads_of` and `clone_states` name none of [`NOT_FROM_A_HEAD`].
+#[test]
+fn a_repo_head_s_readers_call_no_refresh_and_no_pool_or_runner_read() {
+    // The check itself: a planted call is seen, in each reader and through a comment's end.
+    let planted = "fn repo_heads(root: &Path) -> X {\n    states_of(root, \"a\", None); // fine\n}\n\
+                   fn heads_of() { purlis_core::pools::runs_on(); }\n\
+                   fn clone_states() { let a = 1; // refresh_if_it_is_due\n }";
+    assert_eq!(
+        reached_from_a_head(planted),
+        [
+            ("repo_heads".to_owned(), "states_of"),
+            ("heads_of".to_owned(), "pools::"),
+        ]
+    );
+
+    let panels = include_str!("../../panels.rs");
+    assert_eq!(reached_from_a_head(panels), []);
 }

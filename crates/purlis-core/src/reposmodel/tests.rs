@@ -1593,7 +1593,7 @@ fn folder(repo: &str, piece: &str) -> Folder {
 
 fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
     let branch = format!("fix-{n}");
-    FolderRow {
+    let mut row = FolderRow {
         id: row_id(RowKind::Branch, repo, Some(&branch), None).unwrap_or_default(),
         kind: RowKind::Branch,
         repo: repo.to_owned(),
@@ -1613,14 +1613,20 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
         changed: None,
         settling: None,
         busy: None,
-        words: RowWords {
-            name: branch,
-            clamp: 1,
-            ..RowWords::default()
-        },
+        words: RowWords::default(),
         working: None,
         stale: false,
-    }
+    };
+    // Its words, as M1 makes them (R-285).
+    row.words = words(
+        &row,
+        &crate::sweep::Limits::default(),
+        &Now {
+            at: at(0),
+            zone: jiff::tz::TimeZone::UTC,
+        },
+    );
+    row
 }
 
 /// **A stale row leaves every size total unknown, as a row not read yet does** (D28.23, M5):
@@ -2389,4 +2395,115 @@ fn a_row_not_read_yet_with_a_kept_size_makes_the_bytes_unknown() {
     let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
     assert_eq!(totals.bytes, None);
     assert_eq!(totals.can_go, None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// M1 (#8151): the shared types, R-289.
+
+/// **The shared types serialize as their snapshot** (R-289, D17.8): each `Act`, each `Why`,
+/// each `BranchFate` and `RowOwner`, a `Reason` carrying an act, and a `RemovedEntry` with its
+/// `SetAsideNote`, each defined once, here (design §7.1).
+#[test]
+fn the_shared_model_types_serialize_as_their_snapshot() {
+    let acts = vec![
+        Act::Offer("mergeWorktree:branch 6:purlis/fix-1".to_owned()),
+        Act::TryAgain,
+        Act::Restore,
+        Act::Forget,
+        Act::NewFolder,
+        Act::CloneAgain,
+        Act::StartAnyway { task: 12 },
+        Act::PutBack,
+        Act::DeleteSetAside,
+        Act::Reveal,
+    ];
+    let whys = vec![
+        RemovedWhy::PrMerged {
+            number: 8015,
+            forge: "github".to_owned(),
+        },
+        RemovedWhy::MergedElsewhere {
+            number: 8016,
+            into: "release".to_owned(),
+        },
+        RemovedWhy::OnBase,
+        RemovedWhy::Carried,
+        RemovedWhy::InHistory,
+        RemovedWhy::ClosedPushed { number: 8017 },
+        RemovedWhy::NothingLeft,
+        RemovedWhy::NoBranch,
+        RemovedWhy::YouRemoved,
+        RemovedWhy::YouDeletedBranch,
+        RemovedWhy::YouDiscarded,
+        RemovedWhy::ByChat { chat: 3 },
+        RemovedWhy::FromTerminal,
+    ];
+    let fates = vec![BranchFate::Kept, BranchFate::Deleted, BranchFate::Gone];
+    let owners = vec![
+        RowOwner::Task("Fix the merge queue retry".to_owned()),
+        RowOwner::Chat("Review".to_owned()),
+        RowOwner::Request(8015),
+    ];
+    let reason = Reason {
+        kind: ReasonKind::Failed,
+        in_window: "purlis could not remove it: something has files open in it.".to_owned(),
+        next_step: Some("Close it there, then try again.".to_owned()),
+        act: Some(Act::TryAgain),
+    };
+    let entry = RemovedEntry {
+        id: "01JD0000000000000000000001".to_owned(),
+        at: at(-60),
+        repo: "purlis".to_owned(),
+        title: None,
+        branch_name: "fix-aside".to_owned(),
+        last_commit: Commit {
+            sha: "9f31e19d".to_owned(),
+            subject: "Retry once".to_owned(),
+            at: at(-3_600),
+        },
+        name: "Fix aside".to_owned(),
+        why_said: "You removed it".to_owned(),
+        freed: None,
+        why: RemovedWhy::YouRemoved,
+        branch: BranchFate::Kept,
+        tip_moved: true,
+        restore: RemovedRestore::Cannot(reason.clone()),
+        set_aside: Some(SetAsideNote {
+            why: SetAsideWhy::CouldNotFinish(FailWhy::InUse),
+            path: "/plane/.purlis/trash/01JD".to_owned(),
+        }),
+        busy: Some(Busy::PuttingBack),
+    };
+    assert_snapshot(
+        "src/reposmodel/snapshots/shared_types.json",
+        &serde_json::json!({
+            "acts": acts,
+            "whys": whys,
+            "branch_fates": fates,
+            "owners": owners,
+            "reason": reason,
+            "removed_entry": entry,
+        }),
+    );
+}
+
+#[test]
+fn a_repo_s_checks_read_every_ci_state_changes_records() {
+    let said: Vec<(&str, Checks)> = crate::cistate::CI_STATES
+        .iter()
+        .map(|state| (*state, Checks::of_ci(Some(state))))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("success", Checks::Passing),
+            ("failed", Checks::Failing),
+            ("running", Checks::Running),
+            ("pending", Checks::Running),
+            ("manual", Checks::None),
+            ("canceled", Checks::None),
+            ("skipped", Checks::None),
+        ]
+    );
+    assert_eq!(Checks::of_ci(None), Checks::None);
 }

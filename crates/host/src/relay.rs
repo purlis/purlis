@@ -93,6 +93,7 @@ use futures::future::BoxFuture;
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::browsing::Secret;
 use purlis_session_protocol::code;
+use purlis_session_protocol::forge;
 use purlis_session_protocol::grants::Power;
 use purlis_session_protocol::hostlink::{Down, Linked, Links};
 use purlis_session_protocol::link::{Acceptor, Link, Opener, Stream};
@@ -1113,14 +1114,28 @@ impl ClientLink {
     /// Join `from`, a code stream the other host opened, after its header, to a new stream on the
     /// client's link under the same header (1.34, #2046), byte for byte both ways. Only a
     /// `local-ui` client asked for one: the relay sends no transfer on for any other.
-    async fn join_code(&self, mut from: Stream, header: code::Header) {
+    async fn join_code(&self, from: Stream, header: code::Header) {
+        self.join_for_the_window(from, &header.to_bytes()).await;
+    }
+
+    /// Join `from`, a forge stream the other host opened (1.106, #8734), after its header, to a
+    /// new stream on the client's link under the same header, byte for byte both ways. **The
+    /// window's link alone**: no other client is handed a runner chat's forge call.
+    async fn join_forge(&self, from: Stream, header: &forge::Header) {
+        self.join_for_the_window(from, &header.to_bytes()).await;
+    }
+
+    /// Join `from` to a new stream on the client's link that opens with `header`, byte for byte
+    /// both ways, where the client is the window (`local-ui`); for any other client it is let go
+    /// of, which ends it for the other host.
+    async fn join_for_the_window(&self, mut from: Stream, header: &[u8]) {
         if self.scope != Scope::LocalUi {
             return;
         }
         let Ok(mut to) = self.opener.open().await else {
             return;
         };
-        if to.write_all(&header.to_bytes()).await.is_err() {
+        if to.write_all(header).await.is_err() {
             return;
         }
         let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
@@ -1825,6 +1840,15 @@ async fn join_one(
         drop(settling);
         if let Some(header) = read_by(by, code::Header::read_after_kind(&mut from)).await {
             client.join_code(from, header).await;
+        }
+        return;
+    }
+    // A forge stream (1.106, #8734) is joined as it comes, under its own header, to the
+    // window's link alone: the run it names is the window's to serve or refuse.
+    if kind == forge::FORGE {
+        drop(settling);
+        if let Some(header) = read_by(by, forge::Header::read_after_kind(&mut from)).await {
+            client.join_forge(from, &header).await;
         }
         return;
     }

@@ -48,6 +48,11 @@ struct Kept {
     manifests: Vec<(ulid::Ulid, Vec<u8>)>,
     /// Whether keeping a manifest fails, as an unwritable trash does.
     manifest_unwritable: bool,
+    /// Whether reading a kept manifest back fails, as one damaged on the disk does.
+    manifest_unreadable: bool,
+    /// The error every Removed line is refused with, where one is set: a roll-forward that
+    /// fails at step 14 while the intent record still takes its lines (R-119).
+    removed_fails: Option<io::ErrorKind>,
     step_calls: usize,
     writes: usize,
     healed: bool,
@@ -63,6 +68,9 @@ pub struct Memory {
     fail_writes_from: Option<usize>,
     /// Whether a failed write is a full disk's.
     full: bool,
+    /// The `step` call, counted from 1, that is kept and then answers an error, as a line that
+    /// reached the disk before its sync failed.
+    kept_then_fails: Option<usize>,
     /// The folder of the marks' lock files.
     locks: tempfile::TempDir,
 }
@@ -98,13 +106,35 @@ impl Memory {
             fail_from,
             fail_writes_from,
             full: false,
+            kept_then_fails: None,
             locks: tempfile::tempdir()?,
+        })
+    }
+
+    /// A fake whose `n`th `step` is kept and then answers an error, as a line that reached the
+    /// disk before its sync failed; every other step is written. `n` counts from 1.
+    pub fn kept_then_failing_at(n: usize) -> io::Result<Self> {
+        Ok(Self {
+            kept_then_fails: Some(n),
+            ..Self::failing_from(None, None)?
         })
     }
 
     /// From now on a tree manifest cannot be kept, as where its place cannot be written (R-110).
     pub fn manifest_unwritable(&self) {
         self.kept().manifest_unwritable = true;
+    }
+
+    /// From now on a kept tree manifest cannot be read back, or, with `false`, is read again:
+    /// a delete that waits for the next run while every line is still written (R-119).
+    pub fn manifest_unreadable(&self, unreadable: bool) {
+        self.kept().manifest_unreadable = unreadable;
+    }
+
+    /// From now on every Removed line is refused with `kind`, or, with `None`, taken again: the
+    /// cause of a failing roll-forward, and its fix (R-119, R-123).
+    pub fn removed_fails(&self, kind: Option<io::ErrorKind>) {
+        self.kept().removed_fails = kind;
     }
 
     /// The tree manifests kept, each by its mark, in order.
@@ -229,11 +259,21 @@ impl Records for Memory {
         }
         self.write(&mut kept)?;
         kept.steps.push((mark.clone(), step));
-        self.settle(&mut kept, mark)
+        self.settle(&mut kept, mark)?;
+        if self.kept_then_fails == Some(kept.step_calls) {
+            return Err(io::Error::other(format!(
+                "the fake kept step {} and then failed its sync",
+                kept.step_calls
+            )));
+        }
+        Ok(())
     }
 
     fn removed(&self, line: &RemovedLine) -> io::Result<()> {
         let mut kept = self.kept();
+        if let Some(kind) = kept.removed_fails {
+            return Err(io::Error::new(kind, "the fake's Removed cannot be written"));
+        }
         self.write(&mut kept)?;
         kept.lines.push(line.clone());
         Ok(())
@@ -339,5 +379,30 @@ impl Records for Memory {
     fn forget_manifest(&self, mark: &Mark) -> io::Result<()> {
         self.kept().manifests.retain(|(id, _)| *id != mark.id);
         Ok(())
+    }
+
+    fn kept_manifest(&self, mark: &Mark, tree: &str) -> io::Result<Vec<u8>> {
+        let kept = self.read()?;
+        if kept.manifest_unreadable {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the fake's kept manifest cannot be read",
+            ));
+        }
+        let lines = kept
+            .manifests
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == mark.id)
+            .map(|(_, lines)| lines.clone())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no manifest is kept"))?;
+        #[cfg(unix)]
+        if super::manifest::digest(&lines) != tree {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the kept manifest does not match its digest",
+            ));
+        }
+        Ok(lines)
     }
 }

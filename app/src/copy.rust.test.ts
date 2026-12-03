@@ -304,6 +304,12 @@ const PLACES: readonly Place[] = [
     opener: /\bpub mod said \{/g,
   },
   {
+    file: "crates/purlis-core/src/reposmodel/words.rs",
+    what: "a Repos view row's words, made in Rust (M1, R-285, R-633)",
+    opener:
+      /\b(?:pub )?fn (?:second_line|needs_said|trail_words|tip|held_short|still_here|put_away_stays|remove_stays|gb_said)\([^)]*\)[^{;]*\{/g,
+  },
+  {
     file: "app/src-tauri/src/panels.rs",
     what: "purlis's own panels' empty states",
     opener: EMPTY,
@@ -1928,6 +1934,18 @@ describe("the window's copy written in Rust", { timeout: 30_000 }, () => {
     expect(texts.some((text) => text.startsWith("purlis could not write its own records: "))).toBe(
       true,
     );
+  });
+
+  it("reads why a removal through the trash failed, in both forms, and the Explorer's line", () => {
+    const sweep = PLACES.find(({ file }) => file === "crates/purlis-core/src/sweep.rs");
+    if (sweep === undefined) throw new Error("the sweep's sentences left PLACES");
+    const texts = shown(sweep).map(({ text }) => text);
+    // R-197: the in-window form and the after-act form of a step's failure, and J-2.
+    expect(texts).toContain(
+      "Something has files open in this folder. Close it there, then try again.",
+    );
+    expect(texts).toContain("something has files open in it");
+    expect(texts.some((text) => text.startsWith("purlis could not remove it: "))).toBe(true);
   });
 
   it("follows the copy guide's rules: every command's error, in every file of the app", () => {

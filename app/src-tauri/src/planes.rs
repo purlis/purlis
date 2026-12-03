@@ -3166,6 +3166,15 @@ impl Held {
             .clone()
     }
 
+    /// The limits its sweeper was built with (R-003); `None` where it has none.
+    pub fn sweeper_limits(&self) -> Option<purlis_core::sweep::Limits> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|sweeper| sweeper.limits().clone())
+    }
+
     /// What its sweeper has seen so far; `None` where it has none. `repos_model` assembles the
     /// Repos view's model from it (V2.4).
     pub fn sweeper_seen(&self) -> Option<purlis_core::sweep::sweeper::Seen> {

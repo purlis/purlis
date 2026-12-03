@@ -96,13 +96,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-0",
+                "name": "Fix 0",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-0"
+                ]
               },
               "working": null,
               "stale": false
@@ -161,13 +163,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-1",
+                "name": "Fix 1",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 6:purlis/fix-1"
+                },
+                "tip": [
+                  "fix-1"
+                ]
               },
               "working": null,
               "stale": false
@@ -201,13 +208,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-2",
+                "name": "Fix 2",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-2"
+                ]
               },
               "working": null,
               "stale": false
@@ -241,13 +250,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-3",
+                "name": "Fix 3",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-3"
+                ]
               },
               "working": null,
               "stale": false
@@ -284,13 +295,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-4",
+                "name": "Fix 4",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-4"
+                ]
               },
               "working": null,
               "stale": false
@@ -333,13 +346,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-5",
+                "name": "Fix 5",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-5"
+                ]
               },
               "working": null,
               "stale": false
@@ -380,13 +395,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-6",
+                "name": "Fix 6",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-6"
+                ]
               },
               "working": null,
               "stale": false
@@ -426,13 +443,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-7",
+                "name": "Fix 7",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-7"
+                ]
               },
               "working": null,
               "stale": false
@@ -472,13 +491,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-8",
+                "name": "Fix 8",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-8"
+                ]
               },
               "working": null,
               "stale": false
@@ -519,13 +540,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-9",
+                "name": "Fix 9",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-9"
+                ]
               },
               "working": null,
               "stale": false
@@ -565,13 +588,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-10",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 10",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-10"
+                ]
               },
               "working": null,
               "stale": false
@@ -608,13 +633,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-11",
+                "name": "Fix 11",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-11"
+                ]
               },
               "working": null,
               "stale": false
@@ -652,13 +679,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-12",
+                "name": "Fix 12",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-12"
+                ]
               },
               "working": null,
               "stale": false
@@ -699,13 +728,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-13",
+                "name": "Fix 13",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-13"
+                ]
               },
               "working": null,
               "stale": false
@@ -751,13 +782,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-14",
+                "name": "Fix 14",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-14"
+                ]
               },
               "working": null,
               "stale": false
@@ -794,13 +827,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-15",
+                "name": "Fix 15",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-15"
+                ]
               },
               "working": null,
               "stale": false
@@ -837,13 +872,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-16",
+                "name": "Fix 16",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-16"
+                ]
               },
               "working": null,
               "stale": false
@@ -877,13 +914,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-17",
+                "name": "Fix 17",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-17"
+                ]
               },
               "working": null,
               "stale": false
@@ -917,13 +956,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-18",
+                "name": "Fix 18",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-18"
+                ]
               },
               "working": null,
               "stale": false
@@ -982,13 +1023,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-19",
+                "name": "Fix 19",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 6:purlis/fix-19"
+                },
+                "tip": [
+                  "fix-19"
+                ]
               },
               "working": null,
               "stale": false
@@ -1022,13 +1068,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-20",
+                "name": "Fix 20",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-20"
+                ]
               },
               "working": null,
               "stale": false
@@ -1062,13 +1110,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-21",
+                "name": "Fix 21",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-21"
+                ]
               },
               "working": null,
               "stale": false
@@ -1105,13 +1155,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-22",
+                "name": "Fix 22",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-22"
+                ]
               },
               "working": null,
               "stale": false
@@ -1154,13 +1206,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-23",
+                "name": "Fix 23",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-23"
+                ]
               },
               "working": null,
               "stale": false
@@ -1201,13 +1255,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-24",
+                "name": "Fix 24",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-24"
+                ]
               },
               "working": null,
               "stale": false
@@ -1247,13 +1303,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-25",
+                "name": "Fix 25",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-25"
+                ]
               },
               "working": null,
               "stale": false
@@ -1293,13 +1351,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-26",
+                "name": "Fix 26",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-26"
+                ]
               },
               "working": null,
               "stale": false
@@ -1340,13 +1400,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-27",
+                "name": "Fix 27",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-27"
+                ]
               },
               "working": null,
               "stale": false
@@ -1386,13 +1448,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-28",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 28",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-28"
+                ]
               },
               "working": null,
               "stale": false
@@ -1429,13 +1493,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-29",
+                "name": "Fix 29",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-29"
+                ]
               },
               "working": null,
               "stale": false
@@ -1473,13 +1539,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-30",
+                "name": "Fix 30",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-30"
+                ]
               },
               "working": null,
               "stale": false
@@ -1520,13 +1588,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-31",
+                "name": "Fix 31",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-31"
+                ]
               },
               "working": null,
               "stale": false
@@ -1572,13 +1642,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-32",
+                "name": "Fix 32",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-32"
+                ]
               },
               "working": null,
               "stale": false
@@ -1615,13 +1687,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-33",
+                "name": "Fix 33",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-33"
+                ]
               },
               "working": null,
               "stale": false
@@ -1658,13 +1732,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-34",
+                "name": "Fix 34",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-34"
+                ]
               },
               "working": null,
               "stale": false
@@ -1698,13 +1774,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-35",
+                "name": "Fix 35",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-35"
+                ]
               },
               "working": null,
               "stale": false
@@ -1738,13 +1816,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-36",
+                "name": "Fix 36",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-36"
+                ]
               },
               "working": null,
               "stale": false
@@ -1803,13 +1883,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-37",
+                "name": "Fix 37",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 6:purlis/fix-37"
+                },
+                "tip": [
+                  "fix-37"
+                ]
               },
               "working": null,
               "stale": false
@@ -1843,13 +1928,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-38",
+                "name": "Fix 38",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-38"
+                ]
               },
               "working": null,
               "stale": false
@@ -1883,13 +1970,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-39",
+                "name": "Fix 39",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-39"
+                ]
               },
               "working": null,
               "stale": false
@@ -1926,13 +2015,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-40",
+                "name": "Fix 40",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-40"
+                ]
               },
               "working": null,
               "stale": false
@@ -1975,13 +2066,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-41",
+                "name": "Fix 41",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-41"
+                ]
               },
               "working": null,
               "stale": false
@@ -2022,13 +2115,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-42",
+                "name": "Fix 42",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-42"
+                ]
               },
               "working": null,
               "stale": false
@@ -2068,13 +2163,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-43",
+                "name": "Fix 43",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-43"
+                ]
               },
               "working": null,
               "stale": false
@@ -2114,13 +2211,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-44",
+                "name": "Fix 44",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-44"
+                ]
               },
               "working": null,
               "stale": false
@@ -2161,13 +2260,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-45",
+                "name": "Fix 45",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-45"
+                ]
               },
               "working": null,
               "stale": false
@@ -2207,13 +2308,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-46",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 46",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-46"
+                ]
               },
               "working": null,
               "stale": false
@@ -2250,13 +2353,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-47",
+                "name": "Fix 47",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-47"
+                ]
               },
               "working": null,
               "stale": false
@@ -2294,13 +2399,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-48",
+                "name": "Fix 48",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-48"
+                ]
               },
               "working": null,
               "stale": false
@@ -2341,13 +2448,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-49",
+                "name": "Fix 49",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-49"
+                ]
               },
               "working": null,
               "stale": false
@@ -2393,13 +2502,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-50",
+                "name": "Fix 50",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-50"
+                ]
               },
               "working": null,
               "stale": false
@@ -2436,13 +2547,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-51",
+                "name": "Fix 51",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-51"
+                ]
               },
               "working": null,
               "stale": false
@@ -2479,13 +2592,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-52",
+                "name": "Fix 52",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-52"
+                ]
               },
               "working": null,
               "stale": false
@@ -2519,13 +2634,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-53",
+                "name": "Fix 53",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-53"
+                ]
               },
               "working": null,
               "stale": false
@@ -2559,13 +2676,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-54",
+                "name": "Fix 54",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-54"
+                ]
               },
               "working": null,
               "stale": false
@@ -2624,13 +2743,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-55",
+                "name": "Fix 55",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 6:purlis/fix-55"
+                },
+                "tip": [
+                  "fix-55"
+                ]
               },
               "working": null,
               "stale": false
@@ -2664,13 +2788,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-56",
+                "name": "Fix 56",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-56"
+                ]
               },
               "working": null,
               "stale": false
@@ -2704,13 +2830,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-57",
+                "name": "Fix 57",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-57"
+                ]
               },
               "working": null,
               "stale": false
@@ -2747,13 +2875,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-58",
+                "name": "Fix 58",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-58"
+                ]
               },
               "working": null,
               "stale": false
@@ -2796,13 +2926,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-59",
+                "name": "Fix 59",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-59"
+                ]
               },
               "working": null,
               "stale": false
@@ -2843,13 +2975,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-60",
+                "name": "Fix 60",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-60"
+                ]
               },
               "working": null,
               "stale": false
@@ -2889,13 +3023,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-61",
+                "name": "Fix 61",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-61"
+                ]
               },
               "working": null,
               "stale": false
@@ -2935,13 +3071,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-62",
+                "name": "Fix 62",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-62"
+                ]
               },
               "working": null,
               "stale": false
@@ -2982,13 +3120,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-63",
+                "name": "Fix 63",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-63"
+                ]
               },
               "working": null,
               "stale": false
@@ -3028,13 +3168,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-64",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 64",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-64"
+                ]
               },
               "working": null,
               "stale": false
@@ -3071,13 +3213,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-65",
+                "name": "Fix 65",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-65"
+                ]
               },
               "working": null,
               "stale": false
@@ -3115,13 +3259,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-66",
+                "name": "Fix 66",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-66"
+                ]
               },
               "working": null,
               "stale": false
@@ -3162,13 +3308,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-67",
+                "name": "Fix 67",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-67"
+                ]
               },
               "working": null,
               "stale": false
@@ -3214,13 +3362,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-68",
+                "name": "Fix 68",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-68"
+                ]
               },
               "working": null,
               "stale": false
@@ -3257,13 +3407,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-69",
+                "name": "Fix 69",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-69"
+                ]
               },
               "working": null,
               "stale": false
@@ -3300,13 +3452,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-70",
+                "name": "Fix 70",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-70"
+                ]
               },
               "working": null,
               "stale": false
@@ -3340,13 +3494,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-71",
+                "name": "Fix 71",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-71"
+                ]
               },
               "working": null,
               "stale": false
@@ -3380,13 +3536,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-72",
+                "name": "Fix 72",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-72"
+                ]
               },
               "working": null,
               "stale": false
@@ -3445,13 +3603,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-73",
+                "name": "Fix 73",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 6:purlis/fix-73"
+                },
+                "tip": [
+                  "fix-73"
+                ]
               },
               "working": null,
               "stale": false
@@ -3485,13 +3648,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-74",
+                "name": "Fix 74",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-74"
+                ]
               },
               "working": null,
               "stale": false
@@ -3525,13 +3690,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-75",
+                "name": "Fix 75",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-75"
+                ]
               },
               "working": null,
               "stale": false
@@ -3568,13 +3735,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-76",
+                "name": "Fix 76",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-76"
+                ]
               },
               "working": null,
               "stale": false
@@ -3617,13 +3786,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-77",
+                "name": "Fix 77",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-77"
+                ]
               },
               "working": null,
               "stale": false
@@ -3664,13 +3835,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-78",
+                "name": "Fix 78",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-78"
+                ]
               },
               "working": null,
               "stale": false
@@ -3710,13 +3883,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-79",
+                "name": "Fix 79",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-79"
+                ]
               },
               "working": null,
               "stale": false
@@ -3756,13 +3931,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-80",
+                "name": "Fix 80",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-80"
+                ]
               },
               "working": null,
               "stale": false
@@ -3803,13 +3980,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-81",
+                "name": "Fix 81",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-81"
+                ]
               },
               "working": null,
               "stale": false
@@ -3849,13 +4028,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-82",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 82",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-82"
+                ]
               },
               "working": null,
               "stale": false
@@ -3892,13 +4073,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-83",
+                "name": "Fix 83",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-83"
+                ]
               },
               "working": null,
               "stale": false
@@ -3936,13 +4119,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-84",
+                "name": "Fix 84",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-84"
+                ]
               },
               "working": null,
               "stale": false
@@ -3983,13 +4168,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-85",
+                "name": "Fix 85",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-85"
+                ]
               },
               "working": null,
               "stale": false
@@ -4035,13 +4222,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-86",
+                "name": "Fix 86",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-86"
+                ]
               },
               "working": null,
               "stale": false
@@ -4078,13 +4267,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-87",
+                "name": "Fix 87",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-87"
+                ]
               },
               "working": null,
               "stale": false
@@ -4121,13 +4312,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-88",
+                "name": "Fix 88",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-88"
+                ]
               },
               "working": null,
               "stale": false
@@ -4161,13 +4354,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-89",
+                "name": "Fix 89",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-89"
+                ]
               },
               "working": null,
               "stale": false
@@ -4201,13 +4396,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-90",
+                "name": "Fix 90",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-90"
+                ]
               },
               "working": null,
               "stale": false
@@ -4266,13 +4463,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-91",
+                "name": "Fix 91",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 6:purlis/fix-91"
+                },
+                "tip": [
+                  "fix-91"
+                ]
               },
               "working": null,
               "stale": false
@@ -4306,13 +4508,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-92",
+                "name": "Fix 92",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-92"
+                ]
               },
               "working": null,
               "stale": false
@@ -4346,13 +4550,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-93",
+                "name": "Fix 93",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-93"
+                ]
               },
               "working": null,
               "stale": false
@@ -4389,13 +4595,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-94",
+                "name": "Fix 94",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-94"
+                ]
               },
               "working": null,
               "stale": false
@@ -4438,13 +4646,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-95",
+                "name": "Fix 95",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-95"
+                ]
               },
               "working": null,
               "stale": false
@@ -4485,13 +4695,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-96",
+                "name": "Fix 96",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-96"
+                ]
               },
               "working": null,
               "stale": false
@@ -4531,13 +4743,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-97",
+                "name": "Fix 97",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-97"
+                ]
               },
               "working": null,
               "stale": false
@@ -4577,13 +4791,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-98",
+                "name": "Fix 98",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-98"
+                ]
               },
               "working": null,
               "stale": false
@@ -4624,13 +4840,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-99",
+                "name": "Fix 99",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-99"
+                ]
               },
               "working": null,
               "stale": false
@@ -4670,13 +4888,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-100",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 100",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-100"
+                ]
               },
               "working": null,
               "stale": false
@@ -4713,13 +4933,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-101",
+                "name": "Fix 101",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-101"
+                ]
               },
               "working": null,
               "stale": false
@@ -4757,13 +4979,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-102",
+                "name": "Fix 102",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-102"
+                ]
               },
               "working": null,
               "stale": false
@@ -4804,13 +5028,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-103",
+                "name": "Fix 103",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-103"
+                ]
               },
               "working": null,
               "stale": false
@@ -4856,13 +5082,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-104",
+                "name": "Fix 104",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-104"
+                ]
               },
               "working": null,
               "stale": false
@@ -4899,13 +5127,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-105",
+                "name": "Fix 105",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-105"
+                ]
               },
               "working": null,
               "stale": false
@@ -4942,13 +5172,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-106",
+                "name": "Fix 106",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-106"
+                ]
               },
               "working": null,
               "stale": false
@@ -4982,13 +5214,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-107",
+                "name": "Fix 107",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-107"
+                ]
               },
               "working": null,
               "stale": false
@@ -5022,13 +5256,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-108",
+                "name": "Fix 108",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-108"
+                ]
               },
               "working": null,
               "stale": false
@@ -5087,13 +5323,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-109",
+                "name": "Fix 109",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 6:purlis/fix-109"
+                },
+                "tip": [
+                  "fix-109"
+                ]
               },
               "working": null,
               "stale": false
@@ -5127,13 +5368,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-110",
+                "name": "Fix 110",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-110"
+                ]
               },
               "working": null,
               "stale": false
@@ -5167,13 +5410,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-111",
+                "name": "Fix 111",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-111"
+                ]
               },
               "working": null,
               "stale": false
@@ -5210,13 +5455,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-112",
+                "name": "Fix 112",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-112"
+                ]
               },
               "working": null,
               "stale": false
@@ -5259,13 +5506,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-113",
+                "name": "Fix 113",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-113"
+                ]
               },
               "working": null,
               "stale": false
@@ -5306,13 +5555,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-114",
+                "name": "Fix 114",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-114"
+                ]
               },
               "working": null,
               "stale": false
@@ -5352,13 +5603,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-115",
+                "name": "Fix 115",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-115"
+                ]
               },
               "working": null,
               "stale": false
@@ -5398,13 +5651,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-116",
+                "name": "Fix 116",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-116"
+                ]
               },
               "working": null,
               "stale": false
@@ -5445,13 +5700,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-117",
+                "name": "Fix 117",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-117"
+                ]
               },
               "working": null,
               "stale": false
@@ -5491,13 +5748,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-118",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 118",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-118"
+                ]
               },
               "working": null,
               "stale": false
@@ -5534,13 +5793,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-119",
+                "name": "Fix 119",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-119"
+                ]
               },
               "working": null,
               "stale": false
@@ -5612,13 +5873,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-0",
+                "name": "Fix 0",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-0"
+                ]
               },
               "working": null,
               "stale": false
@@ -5677,13 +5940,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-1",
+                "name": "Fix 1",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 3:web/fix-1"
+                },
+                "tip": [
+                  "fix-1"
+                ]
               },
               "working": null,
               "stale": false
@@ -5717,13 +5985,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-2",
+                "name": "Fix 2",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-2"
+                ]
               },
               "working": null,
               "stale": false
@@ -5757,13 +6027,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-3",
+                "name": "Fix 3",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-3"
+                ]
               },
               "working": null,
               "stale": false
@@ -5800,13 +6072,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-4",
+                "name": "Fix 4",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-4"
+                ]
               },
               "working": null,
               "stale": false
@@ -5849,13 +6123,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-5",
+                "name": "Fix 5",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-5"
+                ]
               },
               "working": null,
               "stale": false
@@ -5896,13 +6172,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-6",
+                "name": "Fix 6",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-6"
+                ]
               },
               "working": null,
               "stale": false
@@ -5942,13 +6220,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-7",
+                "name": "Fix 7",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-7"
+                ]
               },
               "working": null,
               "stale": false
@@ -5988,13 +6268,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-8",
+                "name": "Fix 8",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-8"
+                ]
               },
               "working": null,
               "stale": false
@@ -6035,13 +6317,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-9",
+                "name": "Fix 9",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-9"
+                ]
               },
               "working": null,
               "stale": false
@@ -6081,13 +6365,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-10",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 10",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-10"
+                ]
               },
               "working": null,
               "stale": false
@@ -6124,13 +6410,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-11",
+                "name": "Fix 11",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-11"
+                ]
               },
               "working": null,
               "stale": false
@@ -6168,13 +6456,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-12",
+                "name": "Fix 12",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-12"
+                ]
               },
               "working": null,
               "stale": false
@@ -6215,13 +6505,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-13",
+                "name": "Fix 13",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-13"
+                ]
               },
               "working": null,
               "stale": false
@@ -6267,13 +6559,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-14",
+                "name": "Fix 14",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-14"
+                ]
               },
               "working": null,
               "stale": false
@@ -6310,13 +6604,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-15",
+                "name": "Fix 15",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-15"
+                ]
               },
               "working": null,
               "stale": false
@@ -6353,13 +6649,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-16",
+                "name": "Fix 16",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-16"
+                ]
               },
               "working": null,
               "stale": false
@@ -6393,13 +6691,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-17",
+                "name": "Fix 17",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-17"
+                ]
               },
               "working": null,
               "stale": false
@@ -6433,13 +6733,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-18",
+                "name": "Fix 18",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-18"
+                ]
               },
               "working": null,
               "stale": false
@@ -6498,13 +6800,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-19",
+                "name": "Fix 19",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 3:web/fix-19"
+                },
+                "tip": [
+                  "fix-19"
+                ]
               },
               "working": null,
               "stale": false
@@ -6538,13 +6845,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-20",
+                "name": "Fix 20",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-20"
+                ]
               },
               "working": null,
               "stale": false
@@ -6578,13 +6887,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-21",
+                "name": "Fix 21",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-21"
+                ]
               },
               "working": null,
               "stale": false
@@ -6621,13 +6932,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-22",
+                "name": "Fix 22",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-22"
+                ]
               },
               "working": null,
               "stale": false
@@ -6670,13 +6983,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-23",
+                "name": "Fix 23",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-23"
+                ]
               },
               "working": null,
               "stale": false
@@ -6717,13 +7032,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-24",
+                "name": "Fix 24",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-24"
+                ]
               },
               "working": null,
               "stale": false
@@ -6763,13 +7080,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-25",
+                "name": "Fix 25",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-25"
+                ]
               },
               "working": null,
               "stale": false
@@ -6809,13 +7128,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-26",
+                "name": "Fix 26",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-26"
+                ]
               },
               "working": null,
               "stale": false
@@ -6856,13 +7177,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-27",
+                "name": "Fix 27",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-27"
+                ]
               },
               "working": null,
               "stale": false
@@ -6902,13 +7225,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-28",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 28",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-28"
+                ]
               },
               "working": null,
               "stale": false
@@ -6945,13 +7270,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-29",
+                "name": "Fix 29",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-29"
+                ]
               },
               "working": null,
               "stale": false
@@ -6989,13 +7316,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-30",
+                "name": "Fix 30",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-30"
+                ]
               },
               "working": null,
               "stale": false
@@ -7036,13 +7365,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-31",
+                "name": "Fix 31",
                 "short": null,
                 "second": null,
-                "clamp": 1,
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-31"
+                ]
               },
               "working": null,
               "stale": false
@@ -7088,13 +7419,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-32",
+                "name": "Fix 32",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-32"
+                ]
               },
               "working": null,
               "stale": false
@@ -7131,13 +7464,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-33",
+                "name": "Fix 33",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-33"
+                ]
               },
               "working": null,
               "stale": false
@@ -7174,13 +7509,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-34",
+                "name": "Fix 34",
                 "short": null,
                 "second": null,
                 "clamp": 1,
-                "trail": null,
+                "trail": "no folder",
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-34"
+                ]
               },
               "working": null,
               "stale": false
@@ -7214,13 +7551,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-35",
+                "name": "Fix 35",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-35"
+                ]
               },
               "working": null,
               "stale": false
@@ -7254,13 +7593,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-36",
+                "name": "Fix 36",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-36"
+                ]
               },
               "working": null,
               "stale": false
@@ -7319,13 +7660,18 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-37",
+                "name": "Fix 37",
                 "short": null,
-                "second": null,
-                "clamp": 1,
+                "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+                "clamp": 2,
                 "trail": null,
-                "act": null,
-                "tip": []
+                "act": {
+                  "kind": "offer",
+                  "of": "resolve:branch 3:web/fix-37"
+                },
+                "tip": [
+                  "fix-37"
+                ]
               },
               "working": null,
               "stale": false
@@ -7359,13 +7705,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-38",
+                "name": "Fix 38",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-38"
+                ]
               },
               "working": null,
               "stale": false
@@ -7399,13 +7747,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-39",
+                "name": "Fix 39",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-39"
+                ]
               },
               "working": null,
               "stale": false
@@ -7442,13 +7792,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-40",
+                "name": "Fix 40",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-40"
+                ]
               },
               "working": null,
               "stale": false
@@ -7491,13 +7843,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-41",
+                "name": "Fix 41",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-41"
+                ]
               },
               "working": null,
               "stale": false
@@ -7538,13 +7892,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-42",
+                "name": "Fix 42",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-42"
+                ]
               },
               "working": null,
               "stale": false
@@ -7584,13 +7940,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-43",
+                "name": "Fix 43",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-43"
+                ]
               },
               "working": null,
               "stale": false
@@ -7630,13 +7988,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-44",
+                "name": "Fix 44",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-44"
+                ]
               },
               "working": null,
               "stale": false
@@ -7677,13 +8037,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-45",
+                "name": "Fix 45",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-45"
+                ]
               },
               "working": null,
               "stale": false
@@ -7723,13 +8085,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-46",
-                "short": null,
-                "second": null,
-                "clamp": 1,
+                "name": "Fix 46",
+                "short": "Held by “Fix the merge queue”",
+                "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+                "clamp": 2,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-46"
+                ]
               },
               "working": null,
               "stale": false
@@ -7766,13 +8130,15 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-47",
+                "name": "Fix 47",
                 "short": null,
                 "second": null,
                 "clamp": 1,
                 "trail": null,
                 "act": null,
-                "tip": []
+                "tip": [
+                  "fix-47"
+                ]
               },
               "working": null,
               "stale": false
