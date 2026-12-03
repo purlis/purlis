@@ -118,3 +118,25 @@
   flex: 1 1 auto;
   gap: var(--space-1) var(--space-2);
 }
+
+/* PROBE (instruction 286), reverted next commit. */
+/* the_title_is_cut_the_same_with_one_and_two_chats: the count grows with the room left. */
+[data-scope="explorer-head"][data-part="count"] {
+  flex: 1 1 auto;
+}
+/* D28.30 (2), line three at twice the text, in the normal-density cells: the row cannot wrap. */
+:root[style*="font-size: 28"]:not([data-density="compact"])
+  [data-scope="explorer-head"][data-part="line"]
+  > [data-scope="button-row"] {
+  flex-wrap: nowrap;
+}
+:root[style*="font-size: 28"]:not([data-density="compact"])
+  [data-scope="explorer-head"][data-part="line"]
+  [data-scope="button"] {
+  flex: none;
+  white-space: nowrap;
+}
+/* R-464, at twice the text, in the compact cells: each row after the first lies over the one above. */
+:root[style*="font-size: 28"][data-density="compact"] [role="row"] + [role="row"] {
+  transform: translateY(calc(var(--size-chrome) * -1));
+}

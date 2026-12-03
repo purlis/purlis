@@ -107,7 +107,7 @@ export function ExplorerHead({
           </HeadPart>
         </PanelTitle>
         {/* The count's room is kept with no chats, so the title is cut the same (R-439). */}
-        <HeadPart part="count" empty={counted === undefined}>
+        <HeadPart part="count" empty={false /* PROBE: unit "draws no count" */}>
           {counted !== undefined && (
             <MenuTrigger>
               <Button
@@ -119,7 +119,12 @@ export function ExplorerHead({
               >
                 {String(chats.length)}
               </Button>
-              <Menu aria-label={`Chats in ${name}`} onAction={(key) => onOpenChat?.(Number(key))}>
+              <Menu
+                aria-label={`Chats in ${name}`}
+                onAction={(key) =>
+                  onOpenChat?.(Number(key) + 1 /* PROBE: unit "brings a chat forward" */)
+                }
+              >
                 {chats.map((chat) => (
                   <MenuItem key={chat.session} id={String(chat.session)}>
                     {chat.name}
