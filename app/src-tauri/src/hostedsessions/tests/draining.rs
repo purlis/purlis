@@ -3928,3 +3928,32 @@ fn a_retry_after_the_pool_moved_on_runs_on_its_new_runner() {
     until("the new runner runs it", || pool.new.ran().len() == 1);
     assert!(pool.old.ran().is_empty(), "the old runner never ran it");
 }
+
+/// **Following a program's end over a host whose link is let go of dials and holds nothing**
+/// (#8733): the routing may ask it of a host it let go of, and holding the project again would
+/// open a link to a runner it meant to leave. With no link open, the link the program ran over
+/// has ended, so its follower is told at once.
+#[test]
+fn following_a_programs_end_over_a_host_with_no_link_open_dials_nothing_and_tells_at_once() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
+    let told = Arc::new(AtomicBool::new(false));
+
+    host.when_a_program_ends(
+        "a-browser",
+        Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        }),
+    );
+
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link to the pool's runner is opened"
+    );
+    assert!(told.load(Ordering::SeqCst), "the follower is told at once");
+}

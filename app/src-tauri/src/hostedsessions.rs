@@ -4574,6 +4574,14 @@ impl HostedSessions {
         self.connection.of_project(&self.root, within)
     }
 
+    /// **The project's own link open now**, where one is: never waited for, held or dialled
+    /// (#8733), as [`Connection::held_link_of`].
+    fn link_open_now(&self) -> Option<Arc<HostLink>> {
+        lock(&self.stays_on)
+            .clone()
+            .or_else(|| self.connection.held_link_of(&self.root))
+    }
+
     /// The link, with this project held on it.
     fn link(&self) -> Result<(Arc<HostLink>, String), String> {
         held_on(&self.holding(), false)
@@ -6129,10 +6137,7 @@ impl SessionHost for HostedSessions {
             return said(Err(HostUnknown::NotAnswered));
         };
         drop(held);
-        let link = lock(&self.stays_on)
-            .clone()
-            .or_else(|| self.connection.held_link_of(&self.root));
-        match link {
+        match self.link_open_now() {
             Some(link) if link.id == on => link.ask_who_is_open(&project, said),
             _ => said(Err(HostUnknown::LinkLost)),
         }
@@ -7104,14 +7109,13 @@ impl SessionHost for HostedSessions {
             .collect()
     }
 
-    /// On the project's own link, which the host tells a program's end over (#8680).
+    /// On the project's own link open now, which the host tells a program's end over (#8680),
+    /// never held or dialled again for it (#8733): the routing asks this of a host it may have let
+    /// go of. With none open, the link the program ran over has ended, which counts as its end.
     fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
-        match self.link() {
-            Ok((link, _)) => link.when_it_ends(program, Box::new(move |_| tell())),
-            Err(why) => tracing::warn!(
-                "purlis: the end of program {program} will not be followed, so the link it runs \
-                 over is held until the window quits: {why}"
-            ),
+        match self.link_open_now() {
+            Some(link) => link.when_it_ends(program, Box::new(move |_| tell())),
+            None => tell(),
         }
     }
 
