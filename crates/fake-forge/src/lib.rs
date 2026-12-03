@@ -14,11 +14,10 @@
 //! A test's dev-dependency only: `tools/release-features.mjs` fails if a build that ships
 //! resolves this crate.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
@@ -33,24 +32,27 @@ pub struct FakeForge {
 }
 
 impl FakeForge {
-    /// A fake forge serving `acme/app` from a bare repo made in `dir`: one commit on `main`.
+    /// A fake forge serving `acme/app` from a bare repo made in `dir`: one commit on `main`, of a
+    /// `README.md`.
     ///
     /// # Panics
     ///
     /// When `git` cannot make the repo.
     #[must_use]
     pub fn new(dir: &Path) -> Arc<Self> {
-        let work = dir.join("work");
-        std::fs::create_dir(&work).expect("the work folder is made");
-        git_ok(&work, &["init", "-q", "-b", "main"]);
-        std::fs::write(work.join("README.md"), "hello\n").expect("the README is written");
-        git_ok(&work, &["add", "-A"]);
-        git_ok(&work, &["commit", "-q", "-m", "one"]);
+        // The commit is written straight into the bare repo, with git's plumbing: the runner
+        // runs no git that reaches another repository (a clone) outside its network entry point.
         let bare = dir.join("forge.git");
-        let (Some(from), Some(to)) = (work.to_str(), bare.to_str()) else {
-            panic!("the fake forge's folder is not UTF-8: {}", dir.display());
-        };
-        git_ok(dir, &["clone", "-q", "--bare", from, to]);
+        std::fs::create_dir(&bare).expect("the bare repo's folder is made");
+        git_ok(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        let blob = git_in(&bare, &["hash-object", "-w", "--stdin"], b"hello\n");
+        let tree = git_in(
+            &bare,
+            &["mktree"],
+            format!("100644 blob {blob}\tREADME.md\n").as_bytes(),
+        );
+        let commit = git_in(&bare, &["commit-tree", &tree, "-m", "one"], b"");
+        git_ok(&bare, &["update-ref", "refs/heads/main", &commit]);
         git_ok(&bare, &["config", "http.receivepack", "true"]);
         Arc::new(Self {
             bare,
@@ -85,47 +87,37 @@ impl FakeForge {
     }
 
     fn git(&self, rpc: &str, advertise: bool, body: &[u8]) -> Reply {
-        let mut command = Command::new("git");
-        // `git upload-pack`, not `git git-upload-pack`.
-        command
-            .arg(rpc.trim_start_matches("git-"))
-            .arg("--stateless-rpc");
+        // `git upload-pack`, not `git git-upload-pack`, in the bare repo, through purlis's one
+        // git runner (`every_git_call_goes_through_the_runner.rs`): no hook, fsmonitor or other
+        // program a repository's config names runs. The runner reads a bare repo only when it is
+        // named (`safe.bareRepository=explicit`), hence `--git-dir`.
+        let mut args = vec![
+            "--git-dir=.",
+            rpc.trim_start_matches("git-"),
+            "--stateless-rpc",
+        ];
         if advertise {
-            command.arg("--advertise-refs");
+            args.push("--advertise-refs");
         }
-        command.arg(&self.bare);
-        command
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match purlis_core::forklock::spawn(&mut command) {
-            Ok(child) => child,
-            Err(e) => {
-                return Reply::new(500, "text/plain", format!("git {rpc}: {e}").into_bytes());
-            }
-        };
-        let stdin = child.stdin.take();
-        let body = body.to_vec();
-        let writer = std::thread::spawn(move || {
-            if let Some(mut stdin) = stdin {
-                let _ = stdin.write_all(&body);
-            }
-        });
-        let out = child.wait_with_output();
-        let _ = writer.join();
-        let out = match out {
-            Ok(out) if out.status.success() => out,
+        args.push(".");
+        let out = match purlis_core::worktree::git::run_with_input(
+            &self.bare,
+            &args,
+            body.to_vec(),
+            GIT_TIME,
+        ) {
+            Ok(out) if out.code == Some(0) => out,
             // The fake forge says what went wrong, so a failure is a reading and not a guess.
             Ok(out) => {
                 return Reply::new(
                     500,
                     "text/plain",
-                    format!("git {rpc} failed: {}", String::from_utf8_lossy(&out.stderr))
-                        .into_bytes(),
+                    format!(
+                        "git {rpc} failed ({:?}): {}",
+                        out.code,
+                        String::from_utf8_lossy(&out.err)
+                    )
+                    .into_bytes(),
                 );
             }
             Err(e) => {
@@ -141,7 +133,7 @@ impl FakeForge {
         } else {
             "result"
         };
-        bytes.extend(out.stdout);
+        bytes.extend(out.out);
         Reply::new(200, &format!("application/x-git-{service}-{kind}"), bytes)
     }
 
@@ -315,28 +307,29 @@ fn graphql_answer(body: &str) -> String {
     format!(r#"{{"data":{{"repository":{repo}}}}}"#)
 }
 
-/// `git` in `dir` with no system or global config, failing with what it said.
+/// How long one git call of the fake forge may take.
+const GIT_TIME: Duration = Duration::from_secs(60);
+
+/// `git` in `dir`, through purlis's one git runner, failing with what it said.
 fn git_ok(dir: &Path, args: &[&str]) {
-    let out = purlis_core::forklock::output(
-        Command::new("git")
-            // A synthetic author: the commits are the fake forge's own.
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                &format!("user.email=t{}example.invalid", '@'),
-            ])
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1"),
-    )
-    .expect("git ran");
+    git_in(dir, args, b"");
+}
+
+/// [`git_ok`], with `input` on git's standard input: its first line of output, the name of the
+/// object it wrote.
+fn git_in(dir: &Path, args: &[&str], input: &[u8]) -> String {
+    // A synthetic author and committer: the commits are the fake forge's own.
+    let email = format!("user.email=t{}example.invalid", '@');
+    let mut all = vec!["--git-dir=.", "-c", "user.name=t", "-c", email.as_str()];
+    all.extend_from_slice(args);
+    let out = purlis_core::worktree::git::run_with_input(dir, &all, input.to_vec(), GIT_TIME)
+        .expect("git ran");
     assert!(
-        out.status.success(),
+        out.code == Some(0),
         "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&out.err)
     );
+    String::from_utf8_lossy(&out.out).trim().to_owned()
 }
 
 #[cfg(test)]
@@ -393,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bare_repo_is_advertised_over_smart_http() {
+    fn the_bare_repo_is_advertised_over_smart_http_for_a_fetch_and_a_push() {
         let dir = tempfile::tempdir().unwrap();
         let forge = FakeForge::new(dir.path());
 
@@ -403,6 +396,15 @@ mod tests {
         );
 
         assert_eq!(status, 200, "{body}");
+        assert!(body.contains("refs/heads/main"), "{body}");
+
+        let (status, body) = get(
+            &forge,
+            "https://github.com/acme/app.git/info/refs?service=git-receive-pack",
+        );
+
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("# service=git-receive-pack"), "{body}");
         assert!(body.contains("refs/heads/main"), "{body}");
     }
 }
