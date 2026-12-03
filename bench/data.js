@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796301194546,
+  "lastUpdate": 1796302339974,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67410,6 +67410,48 @@ window.BENCHMARK_DATA = {
             "value": 101.103183,
             "unit": "ms",
             "extra": "median of 5 runs: 100.378, 100.881, 101.103, 102.739, 103.777 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0073afdf8095b0facde078d275bd6072c4f22e68",
+          "message": "Auto-merge is held in every merge mode, and a pin is one top-level input (#8766) (#8798)\n\n* Auto-merge is held in every merge mode, and a pin is one top-level input (#8766)\n\nUnder guards.merge = log or off, enablePullRequestAutoMerge, a GitLab accept\nthat sets a merge strategy, and a GitLab REST merge that sets\nmerge_when_pipeline_succeeds or auto_merge are now Refusal::Merge and fall\nback to the hold, which refuses them with its reason, as under enforce:\nthe forge checks a pin only as auto-merge is turned on, so it would merge\na head pushed later. disablePullRequestAutoMerge is still carried.\n\nA GraphQL merge or enqueue counts as pinned only with exactly one argument,\ninput, naming expectedHeadOid (GitLab: sha) once at its top level. A\nrepeated input, another argument beside it, or a pin nested deeper is no pin.\n\nRe-applied from 47db9e43 onto main, now that #8765 landed squashed (#8769).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XKEAZJQJDVHZ2HQB7CWVRC\nPurlis-Persona: steward\n\n* The app's forge-route test holds auto-merge under log and off, as #8766 has it\n\n#8769 kept enablePullRequestAutoMerge among the node-id mutations forwarded\nunder log and off. #8766 holds auto-merge in every merge mode, so that case\nmoves to a test of its own asserting Refused(Merge).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XQB7SDSGSMPX8YK291BP92\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T12:07:28Z",
+          "tree_id": "771b31aba609315a2a62a5fb01b054c0626ae526",
+          "url": "https://github.com/purlis/purlis/commit/0073afdf8095b0facde078d275bd6072c4f22e68"
+        },
+        "date": 1796302332914,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5648845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.565, 0.565, 0.566, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.318051,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.258, 16.296, 16.318, 16.386, 16.416 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.56481600000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.959, 101.415, 101.565, 101.931, 101.985 ms"
           }
         ]
       }
