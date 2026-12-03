@@ -44,6 +44,7 @@ pub mod decide;
 pub mod deny_state;
 pub mod force;
 pub mod grants;
+pub mod growth;
 pub mod levels;
 pub mod limits;
 pub mod locality;
@@ -436,12 +437,32 @@ fn families_of_actions() -> &'static BTreeMap<String, &'static str> {
     })
 }
 
-/// A schema in Cedar's JSON form, its one (empty) namespace's object.
-fn schema_json(text: &str) -> Result<serde_json::Value, String> {
+/// A schema in Cedar's JSON form, every namespace's object under its name (`""` for none).
+fn namespaces_json(text: &str) -> Result<serde_json::Value, String> {
     let (fragment, _warnings) =
         SchemaFragment::from_cedarschema_str(text).map_err(|e| e.to_string())?;
-    let json = fragment.to_json_value().map_err(|e| e.to_string())?;
+    fragment.to_json_value().map_err(|e| e.to_string())
+}
+
+/// A schema in Cedar's JSON form, its one (empty) namespace's object.
+fn schema_json(text: &str) -> Result<serde_json::Value, String> {
+    let json = namespaces_json(text)?;
     Ok(json.get("").cloned().unwrap_or(serde_json::Value::Null))
+}
+
+/// The namespaces a schema declares, which it never may (its header: "No namespace"): what one
+/// declares is read by no check, since [`schema_json`] reads the empty namespace alone. Empty
+/// when the schema does not parse, which its caller reports apart.
+fn namespaces(text: &str) -> Vec<String> {
+    let Ok(json) = namespaces_json(text) else {
+        return Vec::new();
+    };
+    json.as_object()
+        .into_iter()
+        .flat_map(|all| all.keys())
+        .filter(|name| !name.is_empty())
+        .cloned()
+        .collect()
 }
 
 /// The groups an action of a schema's JSON form is a member of.
@@ -468,14 +489,19 @@ fn applies(action: &serde_json::Value) -> bool {
 
 /// **What is wrong with a schema's families and actions** (Q311.4, Q311.8, Q318.3): every
 /// family is declared as a group, with no `appliesTo` and in no group itself, so no action is
-/// named like a family; and every other action is in exactly one family. Empty for the embedded
-/// [`SCHEMA`].
+/// named like a family; every other action is in exactly one family; and no namespace is
+/// declared. Empty for the embedded [`SCHEMA`].
 pub fn check_schema(text: &str) -> Vec<String> {
     let json = match schema_json(text) {
         Ok(json) => json,
         Err(e) => return vec![format!("the schema does not parse: {e}")],
     };
-    let mut problems = Vec::new();
+    let mut problems: Vec<String> = namespaces(text)
+        .into_iter()
+        .map(|namespace| {
+            format!("the schema declares the namespace {namespace}: the policy schema has none")
+        })
+        .collect();
     let empty = serde_json::Map::new();
     let actions = json["actions"].as_object().unwrap_or(&empty);
     for family in FAMILIES {
