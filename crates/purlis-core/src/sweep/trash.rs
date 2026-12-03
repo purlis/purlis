@@ -93,6 +93,45 @@ impl Rename for OnDisk {
     }
 }
 
+/// **A rename on the disk that runs `midway` once the folder has moved** (test support,
+/// A3b.2): the point between step 10 and step 12 where another process may act on it.
+#[cfg(any(test, feature = "test-support"))]
+pub struct Midway<'a> {
+    midway: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a> Midway<'a> {
+    /// A rename whose first move runs `midway` after it.
+    pub fn new(midway: impl FnOnce() + Send + 'a) -> Self {
+        Self {
+            midway: std::sync::Mutex::new(Some(Box::new(midway))),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Rename for Midway<'_> {
+    fn rename(
+        &self,
+        from: &HeldDirectory,
+        name: &str,
+        into: &PrivateDirectory,
+        to: &str,
+    ) -> io::Result<()> {
+        OnDisk.rename(from, name, into, to)?;
+        let midway = self
+            .midway
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(midway) = midway {
+            midway();
+        }
+        Ok(())
+    }
+}
+
 /// **Where the folder went.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Landed {

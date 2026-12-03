@@ -10175,11 +10175,14 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `manifest`: `{"tree":"sha256:…","record":"sha256:…"}`, M1's two digests, and `entries`, the
     count its walk found); `in_place` for a folder on another disk (`ts`, the root's `dev` and
     `ino`, M0's `manifest` and `entries`); `deleting` (`ts`), appended before the first unlink;
-    `emptied` (`ts`, `bytes`) once an `in_place` folder is gone; `deleted` (`ts`, `bytes`);
+    `emptied` (`ts`, `bytes`) once an `in_place` folder is gone; `deleted` (`ts`, `bytes`),
+    `bytes` 0 where the folder was found gone and what it freed is not known;
     `forward_failed` (`ts`, `why`: a `FailWhy`, `{"kind":"in_use"}` or
     `{"kind":"no_permission","of":"…"}` and the like), never for a full disk; and `set_aside`
     (`ts`, `where`: a place as `moved`'s, its `at` also `"Plane"` for a folder set aside where
-    it stands, its path then below the project's root, and `why`: `{"kind":"changed_after_removal"}`,
+    it stands, its path then below the project's root: a plain relative path, no `..`, never
+    absolute, reached part by part by a held walk, `O_NOFOLLOW`, so a link on the way is
+    refused (`sweep::Place::open_held`); and `why`: `{"kind":"changed_after_removal"}`,
     `could_not_put_back`, `could_not_delete` or `could_not_finish` with a `FailWhy` as `of`,
     `unreadable` or `unexpected`). Nothing automatic acts on a mark whose last step, a
     `forward_failed` aside, is `set_aside`; three `forward_failed` lines after the last

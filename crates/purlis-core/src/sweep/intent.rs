@@ -489,16 +489,10 @@ impl StateRecords {
         let Some(root) = root else {
             return false;
         };
-        // Only a plain path below its root is read: one that climbs out, or is absolute, is
-        // never taken for gone.
-        let below = std::path::Path::new(&place.path)
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)));
-        if !below {
-            return false;
-        }
+        // Only a plain path below its root is read, by a held walk: one that climbs out, is
+        // absolute, or has a link on the way is never taken for gone.
         matches!(
-            std::fs::symlink_metadata(root.join(&place.path)),
+            place.open_held(root),
             Err(why) if why.kind() == io::ErrorKind::NotFound
         )
     }

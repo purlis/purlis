@@ -66,6 +66,9 @@ pub struct Memory {
     fail_writes_from: Option<usize>,
     /// Whether a failed write is a full disk's.
     full: bool,
+    /// The `step` call, counted from 1, that is kept and then answers an error, as a line that
+    /// reached the disk before its sync failed.
+    kept_then_fails: Option<usize>,
     /// The folder of the marks' lock files.
     locks: tempfile::TempDir,
 }
@@ -101,7 +104,17 @@ impl Memory {
             fail_from,
             fail_writes_from,
             full: false,
+            kept_then_fails: None,
             locks: tempfile::tempdir()?,
+        })
+    }
+
+    /// A fake whose `n`th `step` is kept and then answers an error, as a line that reached the
+    /// disk before its sync failed; every other step is written. `n` counts from 1.
+    pub fn kept_then_failing_at(n: usize) -> io::Result<Self> {
+        Ok(Self {
+            kept_then_fails: Some(n),
+            ..Self::failing_from(None, None)?
         })
     }
 
@@ -238,7 +251,14 @@ impl Records for Memory {
         }
         self.write(&mut kept)?;
         kept.steps.push((mark.clone(), step));
-        self.settle(&mut kept, mark)
+        self.settle(&mut kept, mark)?;
+        if self.kept_then_fails == Some(kept.step_calls) {
+            return Err(io::Error::other(format!(
+                "the fake kept step {} and then failed its sync",
+                kept.step_calls
+            )));
+        }
+        Ok(())
     }
 
     fn removed(&self, line: &RemovedLine) -> io::Result<()> {

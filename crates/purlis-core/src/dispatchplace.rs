@@ -1465,19 +1465,21 @@ fn removed_by_the_steps(
             }
         },
     );
-    the_window_says(at, &swept, &failed, |folder| {
+    the_window_says(at, &swept, &failed, trash.is_some(), |folder| {
         sweep::folder_stands(root, folder)
     })
 }
 
 /// **What the explorer's Remove says of `at`, from its run**: `Ok` where it went; else, in the
 /// window's words, why it stays, or how it stands where the run stopped part way. `failed` is
-/// what the run said failed, its last line the one said; `stands` whether a folder is at its
-/// place (`None` where that cannot be told).
+/// what the run said failed, its last line the one said; `through_trash` whether the run had
+/// the trash path; `stands` whether a folder is at its place (`None` where that cannot be
+/// told).
 fn the_window_says(
     at: &worktree::Located,
     swept: &crate::sweep::Swept,
     failed: &[String],
+    through_trash: bool,
     stands: impl Fn(&crate::sweep::Folder) -> Option<bool>,
 ) -> Result<(), String> {
     use crate::sweep;
@@ -1517,8 +1519,9 @@ fn the_window_says(
                 .unwrap_or("the removal stopped before it took the folder. Try again")
         ));
     };
-    // Step 10 refused (J-2): the folder is where it was, and the failure's short form says why.
-    if failure.step == sweep::StepKind::Moved && stands(folder) == Some(true) {
+    // Step 10 refused through the trash (J-2): the folder is where it was, and the failure's
+    // short form says why. Production's own failures at `Moved` keep their sentence below.
+    if through_trash && failure.step == sweep::StepKind::Moved && stands(folder) == Some(true) {
         return Err(format!(
             "purlis could not remove it: {}.",
             failure.why.short()

@@ -1080,6 +1080,31 @@ impl Place {
         plain.then(|| root.join(below))
     }
 
+    /// **This place's folder, opened below `root` by a held walk** (A3b.2): its path a plain
+    /// relative one, each part opened `O_NOFOLLOW` through the descriptor of the one above it,
+    /// so a `..`, an absolute or empty path, or a link anywhere on the way is refused, never
+    /// followed, though it would lead to the same folder.
+    #[cfg(unix)]
+    pub fn open_held(
+        &self,
+        root: &std::path::Path,
+    ) -> std::io::Result<purlis_same_user::HeldDirectory> {
+        let refused = || {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} is not a plain path below its root", self.path),
+            )
+        };
+        let below = self.below(root).ok_or_else(refused)?;
+        let below = below.strip_prefix(root).map_err(|_| refused())?;
+        let (Some(parent), Some(last)) =
+            (below.parent(), below.file_name().and_then(|n| n.to_str()))
+        else {
+            return Err(refused());
+        };
+        purlis_same_user::HeldDirectory::open_below(root, parent)?.open_dir(last)
+    }
+
     /// **This place among `places`**, the roots a trash path moves between (A3b.2).
     #[cfg(unix)]
     pub fn in_places(&self, places: &trash::Places<'_>) -> Option<std::path::PathBuf> {

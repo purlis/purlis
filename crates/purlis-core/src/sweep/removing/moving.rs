@@ -210,14 +210,20 @@ pub(super) fn through_the_trash(
         entries: m1.entries,
     }));
     if let Err(why) = r.asked.records.step(r.mark, moved) {
-        let fail = FailWhy::of_io(&why);
-        return back(
-            Stop::Failed(match fail {
-                FailWhy::DiskFull => FailWhy::DiskFull,
-                _ => FailWhy::Git(format!("its removal could not be recorded: {why}")),
-            }),
-            say,
-        );
+        // A line refused may have reached the records all the same (its sync failed): only
+        // where they are read and hold no `moved` is the folder put back. Otherwise it stays in
+        // the trash, never released, and the next run rolls it forward (R-118).
+        let recorded = r
+            .asked
+            .records
+            .steps_of(r.mark.id)
+            .map(|steps| steps.is_none_or(|steps| through_trash(&steps)));
+        if let Ok(false) = recorded {
+            return back(Stop::Failed(not_recorded(&why)), say);
+        }
+        piececlaim::let_go(r.plane, r.at, r.asked.asker.who, took, true, r.now);
+        say(Say::Fail(format!("{named}: {why}").into()));
+        return Went::Failed(r.failure(StepKind::Moved, not_recorded(&why)));
     }
 
     // From `moved` on, the removal only rolls forward.
@@ -244,6 +250,15 @@ pub(super) fn through_the_trash(
             say(Say::Fail(format!("{named}: {said}").into()));
             Went::Failed(r.failure(step, why))
         }
+    }
+}
+
+/// The failure a step's line that could not be recorded is: a full disk as itself, anything
+/// else said as the record's refusal.
+fn not_recorded(why: &io::Error) -> FailWhy {
+    match FailWhy::of_io(why) {
+        FailWhy::DiskFull => FailWhy::DiskFull,
+        _ => FailWhy::Git(format!("its removal could not be recorded: {why}")),
     }
 }
 
@@ -431,14 +446,8 @@ fn other_disk(
         entries: m0.entries,
     }));
     if let Err(why) = r.asked.records.step(r.mark, in_place) {
-        return r.released(
-            Stop::Failed(match FailWhy::of_io(&why) {
-                FailWhy::DiskFull => FailWhy::DiskFull,
-                _ => FailWhy::Git(format!("its removal could not be recorded: {why}")),
-            }),
-            took,
-            say,
-        );
+        // Nothing was moved or deleted yet: the folder is at its place, whatever was recorded.
+        return r.released(Stop::Failed(not_recorded(&why)), took, say);
     }
     piececlaim::let_go(r.plane, r.at, r.asked.asker.who, took, false, r.now);
     match roll_forward(
@@ -639,8 +648,8 @@ enum Deleted {
 
 /// **`there`, deleted through the `Deleter` seam** under the mark's lock, which its caller
 /// holds: its kept tree manifest read back first (one that cannot be read deletes nothing), and
-/// `deleting` appended before the first unlink. With `remainder` an earlier deleter began, and
-/// where it left nothing the delete is done, its bytes counted as 0.
+/// `deleting` appended before the first unlink. With `remainder` an earlier deleter began. A
+/// folder at neither place is done, its bytes counted as 0.
 fn delete(
     asked: &Asked<'_>,
     trash: &TrashPath<'_>,
@@ -652,16 +661,34 @@ fn delete(
     let records = asked.records;
     // A delete that began and whose folder is gone ended before the run died: nothing is left
     // to delete, and the bytes it freed are not known again.
-    // One not begun whose folder is at neither place was moved by something else: set aside,
-    // never deleted wherever it went.
-    if let Err(why) = there.path.symlink_metadata()
-        && why.kind() == io::ErrorKind::NotFound
-    {
-        return if remainder {
-            Ok(0)
-        } else {
-            Err(Deleted::Aside(SetAsideWhy::Unexpected))
-        };
+    // An `in_place` folder is reached as its place below the project's root, by a held walk:
+    // a link on the way, or a path that is not plain, sets it aside, never followed (the
+    // `repos` ruling on instruction 269). A trash entry is below a place purlis made private.
+    let found = if there.in_place {
+        there
+            .place
+            .open_held(trash.places.plane)
+            .map(|_| ())
+            .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why))
+    } else {
+        there
+            .path
+            .symlink_metadata()
+            .map(|_| ())
+            .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why))
+    };
+    match found {
+        Ok(()) => {}
+        // A folder at neither place is gone, whether a delete began or not: nothing is left to
+        // delete, the removal rolls forward (design §3.4's recovery rows), and the bytes it
+        // freed are not known (0). Nothing it went to is touched.
+        Err((true, _)) => return Ok(0),
+        // One reached through a link, or by a path that is not plain, is not where purlis put
+        // it: set aside, never deleted.
+        Err((false, why)) => {
+            tracing::warn!("purlis: a removed folder is not where it was: {why}");
+            return Err(Deleted::Aside(SetAsideWhy::Unexpected));
+        }
     }
     let kept = records
         .kept_manifest(mark, &there.tree)
@@ -717,7 +744,14 @@ fn delete_entry(
     now: jiff::Timestamp,
 ) -> Option<Went> {
     let records = asked.records;
-    let steps = records.steps_of(mark.id).ok()??;
+    let steps = match records.steps_of(mark.id) {
+        Ok(Some(steps)) => steps,
+        Ok(None) => return None,
+        Err(why) => {
+            tracing::warn!("purlis: a trash entry waits, its record unread: {why}");
+            return None;
+        }
+    };
     let Some(Step::Marked(marked)) = steps.first() else {
         return None;
     };
@@ -787,6 +821,12 @@ pub(super) fn through_trash(steps: &[Step]) -> bool {
         .any(|step| matches!(step.kind(), StepKind::Moved | StepKind::InPlace))
 }
 
+/// **Whether a failed roll-forward counts** (R-119): never for a full disk, nor for a lock that
+/// could not be had.
+pub(super) fn counts(why: &FailWhy) -> bool {
+    !matches!(why, FailWhy::DiskFull | FailWhy::GitBusy)
+}
+
 /// **How many roll-forwards failed since the count was last reset** (R-119, R-123): the
 /// `forward_failed` lines after the mark's last `set_aside`, or all of them where it has none.
 pub fn failures(steps: &[Step]) -> usize {
@@ -825,7 +865,7 @@ pub(super) fn roll_forward_counted(
     say(Say::Fail(
         format!("{}: {}", plain(&mark.folder).named(), stopped.said).into(),
     ));
-    if stopped.why == FailWhy::DiskFull {
+    if !counts(&stopped.why) {
         return;
     }
     if let Err(why) = asked.records.step(
@@ -843,6 +883,7 @@ pub(super) fn roll_forward_counted(
         return;
     }
     let Some(there) = deletable(plane, marked, steps, &trash.places) else {
+        tracing::warn!("purlis: a removal that keeps failing has no place to be set aside at");
         return;
     };
     set_aside(
