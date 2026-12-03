@@ -94,6 +94,10 @@ impl Records for Arriving<'_> {
         self.inner.forget_manifest(mark)
     }
 
+    fn kept_manifest(&self, mark: &Mark, tree: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.kept_manifest(mark, tree)
+    }
+
     fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> std::io::Result<()> {
         self.inner.keep_manifest(mark, lines)
     }

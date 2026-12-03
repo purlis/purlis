@@ -1347,6 +1347,35 @@ pub fn remove_from_the_explorer(
     forge: crate::finished::Forge<'_>,
     asked: &ExplorerRemove<'_>,
 ) -> Result<(), String> {
+    remove_from_the_explorer_through(
+        root,
+        workspace,
+        repo,
+        piece,
+        force,
+        no_discard_there,
+        forge,
+        asked,
+        None,
+    )
+}
+
+/// [`remove_from_the_explorer`], its steps through `trash` where one is given (A3b.2): a step
+/// 10 that fails reads "purlis could not remove it: {why}." (J-2), and a folder set aside reads
+/// design §7.1's sentence with its path (B-2). No production caller gives a trash path until
+/// A4.2's switch (B-12).
+#[allow(clippy::too_many_arguments)]
+pub fn remove_from_the_explorer_through(
+    root: &Path,
+    workspace: &str,
+    repo: &str,
+    piece: &str,
+    force: bool,
+    no_discard_there: impl FnOnce() -> bool,
+    forge: crate::finished::Forge<'_>,
+    asked: &ExplorerRemove<'_>,
+    trash: Option<&crate::sweep::TrashPath<'_>>,
+) -> Result<(), String> {
     let at = worktree::Located {
         workspace: workspace.to_owned(),
         repo: repo.to_owned(),
@@ -1356,7 +1385,7 @@ pub fn remove_from_the_explorer(
     let there = worktree::path_for(root, workspace, repo, piece)
         .is_ok_and(|folder| folder.symlink_metadata().is_ok());
     if !force && there {
-        return removed_by_the_steps(root, &at, forge, asked);
+        return removed_by_the_steps(root, &at, forge, asked, trash);
     }
     let commits = match read {
         ExplorerRead::Finished(commits) => Some(commits),
@@ -1390,6 +1419,7 @@ fn removed_by_the_steps(
     at: &worktree::Located,
     forge: crate::finished::Forge<'_>,
     asked: &ExplorerRemove<'_>,
+    trash: Option<&crate::sweep::TrashPath<'_>>,
 ) -> Result<(), String> {
     use crate::sweep;
     let records = crate::prune::records_for(root, false, false, asked.now)
@@ -1426,6 +1456,7 @@ fn removed_by_the_steps(
             trigger: sweep::Trigger::You,
             sizes: None,
             mounts: None,
+            trash,
         },
         asked.now,
         &mut |line| {
@@ -1434,19 +1465,21 @@ fn removed_by_the_steps(
             }
         },
     );
-    the_window_says(at, &swept, &failed, |folder| {
+    the_window_says(at, &swept, &failed, trash.is_some(), |folder| {
         sweep::folder_stands(root, folder)
     })
 }
 
 /// **What the explorer's Remove says of `at`, from its run**: `Ok` where it went; else, in the
 /// window's words, why it stays, or how it stands where the run stopped part way. `failed` is
-/// what the run said failed, its last line the one said; `stands` whether a folder is at its
-/// place (`None` where that cannot be told).
+/// what the run said failed, its last line the one said; `through_trash` whether the run had
+/// the trash path; `stands` whether a folder is at its place (`None` where that cannot be
+/// told).
 fn the_window_says(
     at: &worktree::Located,
     swept: &crate::sweep::Swept,
     failed: &[String],
+    through_trash: bool,
     stands: impl Fn(&crate::sweep::Folder) -> Option<bool>,
 ) -> Result<(), String> {
     use crate::sweep;
@@ -1459,6 +1492,10 @@ fn the_window_says(
             "'{piece}' was kept: {}. Nothing was removed.",
             kept.why()
         ));
+    }
+    // Set aside (B-2): design §7.1's sentence, with where the folder is.
+    if let Some((_, sweep::Removal::SetAside { why, path })) = swept.proposed.first() {
+        return Err(sweep::said::set_aside(why, path));
     }
     if let Some((_, sweep::Removal::Held { by })) = swept.proposed.first() {
         return Err(format!(
@@ -1482,6 +1519,11 @@ fn the_window_says(
                 .unwrap_or("the removal stopped before it took the folder. Try again")
         ));
     };
+    // Step 10 refused through the trash (J-2): the folder is where it was, and the failure's
+    // short form says why. Production's own failures at `Moved` keep their sentence below.
+    if through_trash && failure.step == sweep::StepKind::Moved && stands(folder) == Some(true) {
+        return Err(sweep::said::could_not_remove(&failure.why.short()));
+    }
     let why = why.unwrap_or_else(|| "the removal stopped".to_owned());
     // Only a stop at the branch or removed line, written once the folder went, says it is gone.
     // At any other step, the mark's and git's included, it is where it stands, and a step not

@@ -112,6 +112,7 @@ fn an_uncommitted_file_survives_every_trigger() {
     let how = How {
         trigger: Trigger::Timer,
         mounts: None,
+        trash: None,
     };
     let scope = Scope::Folders(vec![folder(&f, "clean")]);
     let (swept, said) = swept_as(
@@ -140,6 +141,7 @@ fn an_uncommitted_file_survives_every_trigger() {
         let how = How {
             trigger,
             mounts: None,
+            trash: None,
         };
         let scope = Scope::Folders(vec![folder(&f, "done")]);
         let (swept, said) = swept_as(
@@ -171,6 +173,7 @@ fn a_removed_folder_s_files_exist_nowhere() {
     let how = How {
         trigger: Trigger::You,
         mounts: None,
+        trash: None,
     };
     let scope = Scope::Folders(vec![folder(&f, "done")]);
     let (swept, said) = swept_as(

@@ -258,6 +258,17 @@ async fn a_bare_link_over_then<H: session::Host>(
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
+    a_bare_link_speaking(windows_end, hosts_end, hosting, closed, session::speaks()).await
+}
+
+/// [`a_bare_link_over_then`], the window speaking `speaks`: an older window's link.
+async fn a_bare_link_speaking<H: session::Host>(
+    windows_end: tokio::io::DuplexStream,
+    hosts_end: tokio::io::DuplexStream,
+    hosting: H,
+    closed: impl FnOnce() + Send + 'static,
+    speaks: purlis_session_protocol::version::Speaks,
+) -> Result<Link, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};
     use purlis_session_protocol::link;
 
@@ -265,12 +276,7 @@ async fn a_bare_link_over_then<H: session::Host>(
         std::sync::LazyLock::new(|| Credentials::mint().expect("credentials"));
 
     let (client, served) = tokio::join!(
-        link::connect(
-            windows_end,
-            session::speaks(),
-            Scope::LocalUi,
-            HELD.of(Scope::LocalUi)
-        ),
+        link::connect(windows_end, speaks, Scope::LocalUi, HELD.of(Scope::LocalUi)),
         link::serve_any(hosts_end, session::speaks(), &HELD)
     );
     let served = served.map_err(|why| why.to_string())?;
@@ -5089,4 +5095,258 @@ fn past_the_most_unclaimed_ends_only_the_oldest_is_let_go_of() {
     );
     assert_eq!(unclaimed.take("1"), Some(Exit::Code(0)));
     assert_eq!(unclaimed.take("1"), None, "an end is told once");
+}
+
+/// **A host that tells, as the window subscribes, that programs `0` to `ends - 1` ended**, in
+/// that order, with nobody waiting for any (#8805).
+#[derive(Clone)]
+struct EndsAsItSubscribes<H> {
+    inner: H,
+    ends: usize,
+}
+
+impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for EndsAsItSubscribes<H> {
+    async fn call(
+        &self,
+        command: session::Command,
+        peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        self.inner.call(command, peer).await
+    }
+
+    async fn link_ended(&self, peer: &session::Peer) {
+        self.inner.link_ended(peer).await;
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
+        let _inner = self.inner.subscribe(since, peer).await?;
+        let (pushing, pushed) = tokio::sync::mpsc::channel(self.ends);
+        for program in 0..self.ends {
+            pushing
+                .send(session::Pushed::Ended {
+                    program: program.to_string(),
+                    run: None,
+                    exit: Exit::Code(0),
+                })
+                .await
+                .expect("the window reads");
+        }
+        tokio::spawn(async move {
+            // Kept open while the link is, as a host's pushes are.
+            let _pushing = pushing;
+            std::future::pending::<()>().await;
+        });
+        Ok(pushed)
+    }
+}
+
+/// **The ends a link hears pushed and those a window hears as it comes back are bounded as one**
+/// (#8733, #8805): past [`MOST_UNCLAIMED_ENDS`] ends heard with nobody waiting, through `hear`,
+/// one more heard as the window comes back (`HostLink::ended_before`) lets the oldest go, and the
+/// newest is still told to a follower who asks.
+#[test]
+fn ends_heard_pushed_and_as_the_window_comes_back_let_the_oldest_go_past_the_most_kept() {
+    let runtime = a_runtime();
+    let link = runtime
+        .block_on(a_link_to(
+            EndsAsItSubscribes {
+                inner: Hosting::running_with(ComposesNothing, StandIns::default()),
+                ends: MOST_UNCLAIMED_ENDS,
+            },
+            || {},
+        ))
+        .expect("the window speaks to the host");
+    let newest_pushed = (MOST_UNCLAIMED_ENDS - 1).to_string();
+    until("every end pushed is kept", || {
+        lock(&link.shared.unclaimed_ends).holds(&newest_pushed)
+    });
+    assert!(lock(&link.shared.unclaimed_ends).holds("0"));
+
+    link.ended_before("came-back", Exit::Code(0));
+
+    let mut unclaimed = lock(&link.shared.unclaimed_ends);
+    assert!(!unclaimed.holds("0"), "the oldest is let go of");
+    assert!(unclaimed.holds("1"), "the next oldest is kept");
+    assert_eq!(unclaimed.take("came-back"), Some(Exit::Code(0)));
+}
+
+/// **A host that answers each look at a project's programs with `listed`**, as a host answers a
+/// link it does not know the window of (nothing), or an older window (no browsers).
+#[derive(Clone)]
+struct Lists<H> {
+    inner: H,
+    listed: Vec<session::HeldProgram>,
+}
+
+impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Lists<H> {
+    async fn call(
+        &self,
+        command: session::Command,
+        peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        match command {
+            session::Command::ProgramsOf { .. } => Ok(Answer::Programs(self.listed.clone())),
+            command => self.inner.call(command, peer).await,
+        }
+    }
+
+    async fn link_ended(&self, peer: &session::Peer) {
+        self.inner.link_ended(peer).await;
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
+        self.inner.subscribe(since, peer).await
+    }
+}
+
+/// A browser program `program` as a host lists it, `exit` where it ended.
+fn a_listed_browser(program: &str, exit: Option<Exit>) -> session::HeldProgram {
+    session::HeldProgram {
+        program: program.into(),
+        kind: session::ProgramKind::Browser,
+        number: 0,
+        process: exit.is_none().then_some(4343),
+        run: None,
+        exit,
+        confined: None,
+        plan: None,
+        sandbox: None,
+        cols: 1280,
+        rows: 800,
+        driver: None,
+        note: None,
+        logins: Vec::new(),
+        prompt_key: None,
+        armed_skills: None,
+        skills_not_there: None,
+        pools_held: None,
+        start_policy: None,
+    }
+}
+
+/// **A program its host does not list is told ended only where the host lists all it holds**
+/// (#8805): a host closes, hibernates or forgets as it quits or starts again a program it no
+/// longer lists, but lists nothing to a link it does not know the window of and no browser to an
+/// older window, so there a browser it leaves out may still run. One listed is as it is listed.
+#[test]
+fn a_program_its_host_leaves_out_has_ended_only_where_it_lists_all_it_holds() {
+    use purlis_session_protocol::version::Version;
+    let older = Version {
+        major: 1,
+        minor: 38,
+    };
+    let now = session::KNOWS_BROWSERS_TAKEN_BACK;
+    assert!(lists_all_it_holds(now, false, false), "this machine's host");
+    assert!(
+        lists_all_it_holds(now, true, true),
+        "a runner the window named itself to"
+    );
+    assert!(
+        !lists_all_it_holds(now, true, false),
+        "a runner it is unnamed to"
+    );
+    assert!(!lists_all_it_holds(older, false, false), "an older host");
+
+    let listed = [
+        a_listed_browser("runs", None),
+        a_listed_browser("ended", Some(Exit::Code(0))),
+    ];
+    for lists_all in [true, false] {
+        assert!(!listed_as_ended(&listed, "runs", lists_all));
+        assert!(listed_as_ended(&listed, "ended", lists_all));
+    }
+    assert!(listed_as_ended(&listed, "left-out", true));
+    assert!(
+        !listed_as_ended(&listed, "left-out", false),
+        "unknown is never ended"
+    );
+}
+
+/// **A program a host that started again no longer lists is told ended** (#8805): it forgot
+/// every program as it quit, and tells no new link of their ends.
+#[test]
+fn a_program_a_host_that_started_again_lists_no_more_is_told_ended() {
+    let runtime = a_runtime();
+    let link = runtime
+        .block_on(a_link_to(
+            Lists {
+                inner: Hosting::running_with(ComposesNothing, StandIns::default()),
+                listed: Vec::new(),
+            },
+            || {},
+        ))
+        .expect("the window speaks to the host");
+    assert!(link.lists_all_it_holds);
+    link.now_holds("project");
+    let told = Arc::new(AtomicBool::new(false));
+
+    link.told_if_it_ended(
+        "project".to_owned(),
+        "forgotten".to_owned(),
+        Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        }),
+    );
+
+    until("the follower is told the browser ended", || {
+        told.load(Ordering::SeqCst)
+    });
+}
+
+/// **A link to a host older than 1.39 is no link its host lists every browser to** (#8805, #2025):
+/// a browser it leaves out is not told ended.
+#[test]
+fn a_link_to_an_older_host_lists_not_all_it_holds() {
+    let runtime = a_runtime();
+    let link = runtime
+        .block_on(async {
+            let older = purlis_session_protocol::version::Speaks::new([
+                purlis_session_protocol::version::Version {
+                    major: 1,
+                    minor: 38,
+                },
+            ]);
+            let (a, b) = tokio::io::duplex(1 << 20);
+            let client = a_bare_link_speaking(
+                a,
+                b,
+                Hosting::running_with(ComposesNothing, StandIns::default()),
+                || {},
+                older,
+            )
+            .await?;
+            HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+        })
+        .expect("the window speaks to the host");
+
+    assert_eq!(link.version().minor, 38);
+    assert!(!link.lists_all_it_holds);
+}
+
+/// **Past [`MOST_STARTS_KEPT`] only the oldest Start kept is let go of** (#8805), as past
+/// [`MOST_UNCLAIMED_ENDS`]: a chat started a moment ago still draws its first view as part of its
+/// Start, where every Start kept was once let go of at once.
+#[test]
+fn past_the_most_starts_kept_only_the_oldest_is_let_go_of() {
+    use purlis_session_protocol::steps::StartId;
+    let mut kept = StartsKept::default();
+    let newest = StartId::mint();
+    for program in 0..MOST_STARTS_KEPT {
+        kept.keep(program.to_string(), StartId::mint());
+    }
+
+    kept.keep("newest".to_owned(), newest.clone());
+
+    assert!(!kept.holds("0"), "the oldest is let go of");
+    assert!(kept.holds("1"), "the next oldest is kept");
+    assert_eq!(kept.take("newest"), Some(newest));
 }

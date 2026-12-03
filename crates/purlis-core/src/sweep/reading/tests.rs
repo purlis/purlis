@@ -198,6 +198,7 @@ fn every_git_call_of_a_run_passes_through_the_checked_folder() {
         trigger: Trigger::ProjectOpened,
         sizes: None,
         mounts: None,
+        trash: None,
     };
     let broker = Recording {
         asked_isolation: &isolation,
@@ -321,6 +322,7 @@ fn a_folder_the_broker_refuses_keeps_its_workspace_s_folders() {
         trigger: Trigger::Prune,
         sizes: None,
         mounts: None,
+        trash: None,
     };
     let broker = Refusing {
         refused: folder("site", "lane-0"),
@@ -419,6 +421,7 @@ fn a_folder_whose_tip_could_not_be_read_is_kept_whole() {
         trigger: Trigger::You,
         sizes: None,
         mounts: None,
+        trash: None,
     };
     let broker = TipUnread {
         folder: folder("api", "lane-0"),
@@ -438,4 +441,58 @@ fn a_folder_whose_tip_could_not_be_read_is_kept_whole() {
             ))
         )]
     );
+}
+
+#[test]
+fn a_run_settles_its_marks_before_reading_only_where_it_removes() {
+    use crate::sweep::Judge;
+    let who = Who::here(None, None, None);
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let records = Counting::default();
+    let settles = |mode: Mode| {
+        settles_owned(&Asked {
+            scope: Scope::Every {
+                ws: vec!["alpha".to_owned()],
+            },
+            mode,
+            branches: BranchPolicy::KeepAll,
+            open: &OpenChats::nobody,
+            asker: Asker {
+                who: &who,
+                live: Some(&[]),
+                brokered: true,
+                stands_in: None,
+            },
+            who: &who,
+            isolation: &isolation,
+            forge: Forges::none(),
+            records: &records,
+            limits: &limits,
+            trigger: Trigger::Timer,
+            sizes: None,
+            mounts: None,
+            trash: None,
+        })
+    };
+    // The sweeper rolls the trash's marks forward itself only where the run does not, so a
+    // failure is counted once a run (R-119).
+    assert!(settles(Mode::Auto));
+    assert!(settles(Mode::You {
+        judge: Judge::Finished
+    }));
+    assert!(settles(Mode::Prune {
+        dry_run: false,
+        keep_branches: true,
+        repo: None,
+    }));
+    assert!(!settles(Mode::Propose));
+    assert!(!settles(Mode::Prune {
+        dry_run: true,
+        keep_branches: true,
+        repo: None,
+    }));
+    assert!(!settles(Mode::You {
+        judge: Judge::AllButCommits
+    }));
 }
