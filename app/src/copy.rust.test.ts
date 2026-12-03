@@ -1935,7 +1935,9 @@ describe("the window's copy written in Rust", { timeout: 30_000 }, () => {
     if (sweep === undefined) throw new Error("the sweep's sentences left PLACES");
     const texts = shown(sweep).map(({ text }) => text);
     // R-197: the in-window form and the after-act form of a step's failure, and J-2.
-    expect(texts).toContain("Something has files open in this folder. Close it there, then try again.");
+    expect(texts).toContain(
+      "Something has files open in this folder. Close it there, then try again.",
+    );
     expect(texts).toContain("something has files open in it");
     expect(texts.some((text) => text.startsWith("purlis could not remove it: "))).toBe(true);
   });
