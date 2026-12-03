@@ -122,10 +122,6 @@ fn shapes() -> Vec<Shape> {
             "mutation{ mergePullRequest(input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"abc1234def5678abc1234def5678abc1234def56\"}){ clientMutationId } }",
         ),
         gh(
-            "github enablePullRequestAutoMerge",
-            "enablePullRequestAutoMerge",
-        ),
-        gh(
             "github disablePullRequestAutoMerge",
             "disablePullRequestAutoMerge",
         ),
@@ -145,6 +141,41 @@ fn shapes() -> Vec<Shape> {
             r#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
         ),
         rest(
+            "gitlab cancel of merge when the pipeline succeeds",
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/merge_requests/3/cancel_merge_when_pipeline_succeeds",
+            "{}",
+        ),
+        mutation(
+            "gitlab mergeRequestAccept",
+            "gitlab.com",
+            "/api/graphql",
+            "mutation{ mergeRequestAccept(input:{projectPath:\"group/proj\", iid:\"3\", sha:\"abc1234def5678abc1234def5678abc1234def56\"}){ errors } }",
+        ),
+    ]
+}
+
+/// Every shape a chat turns auto-merge on by, which no mode carries (#8766): the forge checks a
+/// pin only as auto-merge is turned on, so it would merge a head pushed later.
+fn auto_merge_shapes() -> Vec<Shape> {
+    const PINNED: &str = "abc1234def5678abc1234def5678abc1234def56";
+    vec![
+        mutation(
+            "github enablePullRequestAutoMerge",
+            "api.github.com",
+            "/graphql",
+            "mutation{ enablePullRequestAutoMerge(input:{pullRequestId:\"PR_kwDO_1\"}){ clientMutationId } }",
+        ),
+        mutation(
+            "github enablePullRequestAutoMerge, pinned",
+            "api.github.com",
+            "/graphql",
+            &format!(
+                "mutation{{ enablePullRequestAutoMerge(input:{{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"{PINNED}\"}}){{ clientMutationId }} }}"
+            ),
+        ),
+        rest(
             "gitlab merge when the pipeline succeeds",
             "PUT",
             "gitlab.com",
@@ -159,17 +190,24 @@ fn shapes() -> Vec<Shape> {
             r#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
         ),
         rest(
-            "gitlab cancel of merge when the pipeline succeeds",
-            "POST",
+            "gitlab auto_merge",
+            "PUT",
             "gitlab.com",
-            "/api/v4/projects/42/merge_requests/3/cancel_merge_when_pipeline_succeeds",
-            "{}",
+            "/api/v4/projects/42/merge_requests/3/merge",
+            r#"{"sha":"abc1234def5678abc1234def5678abc1234def56","auto_merge":true}"#,
+        ),
+        rest(
+            "gitlab merge when the pipeline succeeds, as a form",
+            "PUT",
+            "gitlab.com",
+            "/api/v4/projects/42/merge_requests/3/merge",
+            "sha=abc1234def5678abc1234def5678abc1234def56&merge_when_pipeline_succeeds=1",
         ),
         mutation(
-            "gitlab mergeRequestAccept",
+            "gitlab mergeRequestAccept with a merge strategy",
             "gitlab.com",
             "/api/graphql",
-            "mutation{ mergeRequestAccept(input:{projectPath:\"group/proj\", iid:\"3\", sha:\"abc1234def5678abc1234def5678abc1234def56\"}){ errors } }",
+            "mutation{ mergeRequestAccept(input:{projectPath:\"group/proj\", iid:\"3\", sha:\"abc1234def5678abc1234def5678abc1234def56\", strategy: MERGE_WHEN_PIPELINE_SUCCEEDS}){ errors } }",
         ),
     ]
 }
@@ -191,11 +229,33 @@ fn send(s: &Scene, shape: &Shape) -> Outcome {
 fn every_shape_is_held_under_enforce() {
     purlis_core::unsteered!();
     let (s, lines) = in_mode(Mode::Enforce);
-    for shape in shapes() {
+    for shape in shapes().into_iter().chain(auto_merge_shapes()) {
         let out = send(&s, &shape);
         assert!(stopped(&out, Refusal::Merge), "{}: {out:?}", shape.what);
     }
     assert!(lines.lock().unwrap().is_empty());
+}
+
+/// **Auto-merge is held in every mode** (#8766), as an unpinned merge is: under `log` and `off`
+/// it is refused with the hold's reason, nobody is asked, nothing is forwarded and nothing is
+/// logged, on GitHub and on GitLab, pinned or not. Turning it off is still carried
+/// ([`shapes`]).
+#[test]
+fn auto_merge_is_held_with_the_holds_reason_under_log_and_off() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines) = in_mode(mode);
+        for shape in auto_merge_shapes() {
+            let out = send(&s, &shape);
+            assert!(
+                matches!(&out, Outcome::Held(held) if held.refusal == Refusal::Merge
+                    && held.said.contains("Nobody was asked")),
+                "{mode:?}, {}: {out:?}",
+                shape.what
+            );
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+    }
 }
 
 #[test]
@@ -664,10 +724,11 @@ fn the_gitlab_merge_flag_is_one_exact_key_in_the_query_and_nothing_else() {
             br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
         )
     };
-    assert!(forwarded(&put("merge_when_pipeline_succeeds=true")));
     assert!(forwarded(&put("merge_when_pipeline_succeeds=false")));
     let sent = lines.lock().unwrap().len();
     for refused in [
+        // Set, it asks to merge later, which no mode carries (#8766).
+        "merge_when_pipeline_succeeds=true",
         "merge_when_pipeline_succeeds=true&merge_when_pipeline_succeeds=false",
         "merge_when_pipeline_succeeds=true&merge_when_pipeline_succeeds=true",
         "Merge_When_Pipeline_Succeeds=true",
