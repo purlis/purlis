@@ -23,7 +23,7 @@ use purlis_core::handoffguard::Caller;
 use purlis_core::toolgate::{self, Call, Launched, Plane};
 use purlis_core::{
     cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps, handoffguard,
-    leakguard, planeroot, projectgit, proseguard, rootupdate,
+    leakguard, paramword, planeroot, projectgit, proseguard, rootupdate,
 };
 
 /// A hostile shape: its name, and the command at a given size in bytes.
@@ -191,6 +191,69 @@ fn shapes(deep: usize) -> Vec<Shape> {
         (
             "unclosed parameter expansions before a substitution",
             Box::new(|b| format!("{}$(ls)", fill("${a ", b))),
+        ),
+        // A line's words are indexed by text once, and each text spelt once, so a word read
+        // again and again is not read again for each of its copies (#8657 round 3: 4,000 of
+        // `cat $a` took 7 s, and 4,000 of `cat ${a:-b}` 22 s).
+        (
+            "one expansion read as a path again and again",
+            Box::new(|b| fill("cat $a ", b)),
+        ),
+        (
+            "one default read as a path again and again",
+            Box::new(|b| fill("cat ${a:-b} ", b)),
+        ),
+        (
+            "one quoted expansion read as a path on every line",
+            Box::new(|b| fill("cat \"$f\"; ", b)),
+        ),
+        (
+            "many distinct expansions read as paths",
+            Box::new(|b| {
+                let mut s = String::from("cat");
+                let mut i = 0;
+                while s.len() < b {
+                    s += &format!(" $a{i}");
+                    i += 1;
+                }
+                s
+            }),
+        ),
+        (
+            "a directory and a path each written by a default, again and again",
+            Box::new(|b| fill("cd ${x:-a}; cat ${y:-b}; ", b)),
+        ),
+        (
+            "a program a default writes, again and again",
+            Box::new(|b| fill("${x:-git} status; ", b)),
+        ),
+        (
+            // A `case` header is found where the subject stands, not by reading back over all
+            // that was written before it.
+            "case headers whose subject has a default, again and again",
+            Box::new(|b| fill("case ${1:-a} in a) ;; esac; ", b)),
+        ),
+        (
+            "empty defaults after a long run of blanks",
+            Box::new(|b| format!("echo{}{}", " ".repeat(b / 2), fill("${x:-}", b / 2))),
+        ),
+        (
+            "an operand that is part of a word, its source a default, again and again",
+            Box::new(|b| fill("gh pr create --body-file=${x:-a}${y:+'}'}/b ", b)),
+        ),
+        // A wrapper's value or an assignment cut at a substitution reports the rest of its
+        // segment once, however many follow (#8693 round 4).
+        (
+            "a wrapper's directory cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("env {}cat b", fill("-C ${x:-a}$(true) ", b))),
+        ),
+        (
+            "assignments cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("{}cat b", fill("x=$(true) ", b))),
+        ),
+        (
+            "a wrapper's directory cut at a substitution, again and again",
+            Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),
         ),
         (
             // A funsub in a `${…}` reads the word again from its `{`, as a `(` does (#7709,
@@ -377,6 +440,53 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 )
             }),
         ),
+        (
+            // Each expansion in one word is filled in from the line's values, and its place in
+            // the word found once (#8643, round 3).
+            "one name expanded many times in one word, bare and quoted",
+            Box::new(|b| {
+                format!(
+                    "a=x; cargo {}; echo \"{}\"",
+                    fill("$a", b / 2),
+                    fill("$a", b / 2)
+                )
+            }),
+        ),
+        (
+            // An operator on a value may carve a blank into the word at each place (#8643).
+            "an operator's expansion glued into one word again and again",
+            Box::new(|b| format!("echo {}", fill("a${b#?}", b))),
+        ),
+        (
+            // An expansion opened inside another's name, never closed (#8643).
+            "expansions opened inside each other's names",
+            Box::new(|b| format!("echo {}", fill("${x", b))),
+        ),
+        (
+            // One name set again and again, and each use read against every value (#8643).
+            "one name assigned and used many times",
+            Box::new(|b| format!("{} cargo {}", fill("a=v1; ", b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // A long value filled in at every use (#8643).
+            "a long value used many times",
+            Box::new(|b| format!("a={}; cargo {}", "x".repeat(b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // Every shell is asked which script it runs, and every writer read for it (#8595).
+            "files written and run by shells, one after another",
+            Box::new(|b| fill("echo x > f.sh; bash f.sh; cat f.sh | sh; ./f.sh; ", b)),
+        ),
+        (
+            // Names handed to programs, and names used by programs that set none (#8643).
+            "names handed to programs and used as arguments",
+            Box::new(|b| fill("make CC=$CC; t=x; cargo test $t; env P=$P:/x ls; ", b)),
+        ),
+        (
+            // Each push is read behind its runners for an option an expansion may be (#8643).
+            "pushes behind runners with filled words",
+            Box::new(|b| fill("xcrun npx git push origin \"HEAD:$b\" $nosuch; ", b)),
+        ),
     ]
 }
 
@@ -399,6 +509,13 @@ fn families(root: &Path) -> Vec<Family<'_>> {
             "the leak guard",
             Box::new(move |c| {
                 let _ = leakguard::leak_reason(c, "", &state);
+            }),
+        ),
+        (
+            // What every arm reads again where a `${…}` gives a word (#8657 round 3).
+            "the line with its defaults taken",
+            Box::new(|c| {
+                let _ = paramword::with_defaults_taken(c);
             }),
         ),
         (

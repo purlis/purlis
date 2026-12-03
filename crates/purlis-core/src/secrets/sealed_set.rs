@@ -273,14 +273,15 @@ impl Set {
             });
         }
         let live: Vec<String> = entries.iter().map(|entry| entry.mac.clone()).collect();
-        if !super::seal::keep(
+        if let Err(why) = super::seal::keep(
             &anchor_kind(store),
             clone,
             &Self::live_text(generation, &live),
         ) {
-            return Err(std::io::Error::other(
-                "purlis could not keep the answer's seal in the keyring, so nothing was changed",
-            ));
+            return Err(std::io::Error::other(format!(
+                "purlis could not keep the answer's seal in the keyring, so nothing was changed \
+                 ({why})"
+            )));
         }
         *self = Self {
             generation,

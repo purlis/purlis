@@ -998,6 +998,15 @@ impl ForgeProxy {
                 {
                     let said = match named {
                         Ok(requested) => sink.ask(chat, &requested),
+                        // Held only because this machine has not accepted the policy (#8647):
+                        // said, so the chat can tell the person what to press.
+                        Err(why) if self.merges.unaccepted() => format!(
+                            "purlis holds merges because {} Nobody was asked, so the merge will \
+                             not happen: {why}.",
+                            crate::enforcement::unaccepted_said(
+                                crate::enforcement::AcceptedOn::ThisMachine
+                            )
+                        ),
                         Err(why) => format!(
                             "purlis holds merges. Nobody was asked, so the merge will not happen: {why}."
                         ),

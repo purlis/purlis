@@ -158,7 +158,7 @@ fn a_chat_runs_it_with_exactly_its_hand_over() {
         program: "gh",
     };
     assert_eq!(
-        declared(&armed, &[], "dev", &asked).map(|ready| ready.tool.mint.clone()),
+        declared(None, &armed, &[], "dev", &asked).map(|ready| ready.tool.mint.clone()),
         Ok(Some(Mint {
             app: "Iv23liExample".to_owned()
         }))
