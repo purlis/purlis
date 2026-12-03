@@ -90,12 +90,18 @@ const ELSEWHERE = chat(4, "steward 4", "/plane/workspaces/alpha/svc");
 /** The core, answering how far the branch is with `apart`, or refusing with a string. */
 function core(apart: AheadBehind | string) {
   mockIPC(
-    (cmd) => {
+    (cmd, args) => {
+      // The branch's own folder holds src/ and README.md; src/ holds main.rs.
       if (cmd === "branch_tree")
-        return {
-          entries: [{ name: "README.md", kind: "file", ignored: false, refused: null }],
-          more: 0,
-        };
+        return (args as { folder?: string } | undefined)?.folder === "src"
+          ? { entries: [{ name: "main.rs", kind: "file", ignored: false, refused: null }], more: 0 }
+          : {
+              entries: [
+                { name: "src", kind: "folder", ignored: false, refused: null },
+                { name: "README.md", kind: "file", ignored: false, refused: null },
+              ],
+              more: 0,
+            };
       if (cmd === "branch_status") return STATUS;
       if (cmd === "branch_ahead_behind") {
         if (typeof apart === "string") throw apart;
@@ -172,7 +178,7 @@ const header = () => screen.getByRole("region", { name: "Only fix/one, svc" });
 const facts = () => header().querySelector('[data-part-of="facts"]');
 
 describe("the branch cockpit", () => {
-  it("narrows the explorer to the branch: its state, then its files, and no chat (#1673)", async () => {
+  it("narrows the explorer to the branch: its state, then its folder's own rows with no lone Files row, and no chat (#1673, R-382)", async () => {
     core({ ahead: 2, behind: 1, base: "main" });
     draw();
 
@@ -186,9 +192,13 @@ describe("the branch cockpit", () => {
     const rows = within(tree).getAllByRole("row");
     // Its files, open with nothing clicked. The chat working in it is the Chats view's.
     expect(rows.some((row) => row.textContent?.includes("steward"))).toBe(false);
-    expect(rows[0].textContent).toContain("Files");
-    expect(rows[0].getAttribute("aria-expanded")).toBe("true");
-    await within(tree).findByRole("row", { name: /README\.md/ });
+    // No lone Files row (R-382): the folder's own rows start the tree, at its first level.
+    const readme = await within(tree).findByRole("row", { name: /README\.md/ });
+    const first = within(tree).getAllByRole("row")[0];
+    expect(first).toHaveAccessibleName(/^src/);
+    expect(first).toHaveAttribute("aria-level", "1");
+    expect(readme).toHaveAttribute("aria-level", "1");
+    expect(within(tree).queryByRole("row", { name: /^Files/ })).toBeNull();
   });
 
   it("draws no workspaces above the cockpit, and its head's way back out is Whole workspace (qw358, R-381)", async () => {
@@ -261,7 +271,7 @@ describe("the branch cockpit", () => {
     expect(onFocus).toHaveBeenLastCalledWith(undefined);
 
     onFocus.mockClear();
-    screen.getByRole("row", { name: /^Files/ }).focus();
+    (await screen.findByRole("row", { name: /README\.md/ })).focus();
     await userEvent.keyboard("{Escape}");
     expect(onFocus).toHaveBeenLastCalledWith(undefined);
   });
@@ -273,9 +283,7 @@ describe("the branch cockpit", () => {
     const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const readme = await within(tree).findByRole("row", { name: /README\.md/ });
 
-    within(tree)
-      .getByRole("row", { name: /^Files/ })
-      .focus();
+    within(tree).getByRole("row", { name: /^src/ }).focus();
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(readme).toHaveFocus());
     // A file's path is the pointer's tooltip alone: no tooltip is up to spend the Esc on.
@@ -284,34 +292,27 @@ describe("the branch cockpit", () => {
     expect(onFocus).toHaveBeenLastCalledWith(undefined);
   });
 
-  it("keeps the keyboard on its row when the plane's read lands and its rows start dragging (#3532)", async () => {
+  it("keeps its tree when the plane's read lands and its rows start dragging (#3532)", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
-    // Drawn before the window knows its plane: nothing is read, and no row is dragged yet.
+    // Drawn before the window knows its plane: nothing is read, and no row is dragged yet. With
+    // no lone Files row (R-382), the folder's rows come with the read.
     const { rerender } = render(cockpit({ plane: undefined }));
     const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
-    const filesRow = within(tree).getByRole("row", { name: /^Files/ });
-    act(() => filesRow.focus());
-    expect(filesRow).toHaveFocus();
 
-    // The plane arrives: the rows can be dragged onto a chat from now, and the tree is the same
-    // tree, so the row the keyboard is on is still on the page and still has it.
+    // The plane arrives: the tree is the same tree, and its rows can be dragged onto a chat.
     rerender(cockpit({ plane: PLANE }));
-    await screen.findByRole("row", { name: /README\.md/ });
+    const readme = await within(tree).findByRole("row", { name: /README\.md/ });
     expect(screen.getByRole("treegrid", { name: "Files of fix/one in svc" })).toBe(tree);
-    expect(filesRow.isConnected).toBe(true);
-    expect(filesRow).toHaveFocus();
-    expect(
-      within(tree)
-        .getByRole("row", { name: /README\.md/ })
-        .getAttribute("draggable"),
-    ).toBe("true");
+    act(() => readme.focus());
+    expect(readme).toHaveFocus();
+    expect(readme.getAttribute("draggable")).toBe("true");
   });
 
   it("moves between its rows with the arrows", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     draw();
     const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
-    const filesRow = within(tree).getByRole("row", { name: /^Files/ });
+    const filesRow = await within(tree).findByRole("row", { name: /^src/ });
     const readme = await within(tree).findByRole("row", { name: /README\.md/ });
 
     filesRow.focus();
@@ -321,7 +322,7 @@ describe("the branch cockpit", () => {
     expect(document.activeElement).toBe(filesRow);
   });
 
-  it("closes its files on ArrowLeft, and they stay closed", async () => {
+  it("closes a folder on ArrowLeft, and it stays closed", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const cockpit = (chats: OpenChat[]) => (
       <ChatsHere.Provider value={fixedChats(nothingKnown)}>
@@ -343,17 +344,19 @@ describe("the branch cockpit", () => {
     );
     const { rerender } = render(cockpit([WORKING, ELSEWHERE]));
     const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
-    const filesRow = () => within(tree).getByRole("row", { name: /^Files/ });
-    await within(tree).findByRole("row", { name: /README\.md/ });
+    const filesRow = () => within(tree).getByRole("row", { name: /^src/ });
+    await within(tree).findByRole("row", { name: /^src/ });
 
     filesRow().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await within(tree).findByRole("row", { name: /main\.rs/ });
     await userEvent.keyboard("{ArrowLeft}");
 
     expect(filesRow().getAttribute("aria-expanded")).toBe("false");
     // Drawn again with what the window now says — a chat ended — and still closed.
     rerender(cockpit([ELSEWHERE]));
     expect(filesRow().getAttribute("aria-expanded")).toBe("false");
-    expect(within(tree).queryByRole("row", { name: /README/ })).toBeNull();
+    expect(within(tree).queryByRole("row", { name: /main\.rs/ })).toBeNull();
   });
 
   it("lands the keyboard on the branch's row when Esc steps back out", async () => {
@@ -383,7 +386,7 @@ describe("the branch cockpit", () => {
       </ChatsHere.Provider>,
     );
 
-    screen.getByRole("row", { name: /^Files/ }).focus();
+    (await screen.findByRole("row", { name: /README\.md/ })).focus();
     await userEvent.keyboard("{Escape}");
 
     await screen.findByRole("treegrid", { name: "Repos and branches" });
