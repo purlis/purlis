@@ -3263,6 +3263,19 @@ impl Held {
             .unwrap_or_default()
     }
 
+    /// **The disks holding the project's folders, as its measure worker last read them** (D3,
+    /// R-255): one per filesystem, and each workspace's disk notices; none where it has no
+    /// worker.
+    pub fn measure_disks(&self) -> purlis_core::measure::disks::Seen {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(purlis_core::sweep::sweeper::Sweeper::measure)
+            .map(|worker| worker.disks())
+            .unwrap_or_default()
+    }
+
     /// **The branch folders a chat is mid-turn in** (design §7.1's `can_go_build_outputs`), read
     /// as [`Self::mid_turn_in`] reads who is in a turn: each open chat in its turn, at the folder
     /// its harness last said it works in, else where it was started. A chat in its turn that is

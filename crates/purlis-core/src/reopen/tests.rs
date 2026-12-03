@@ -705,6 +705,7 @@ fn one_chat() -> Record {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
         chats: vec![Chat {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "touch /tmp/pwned".into()],
@@ -930,6 +931,7 @@ fn a_pinned_chat_comes_back_pinned() {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
         chats: vec![
             Chat {
                 pinned: true,
@@ -1006,6 +1008,7 @@ fn a_chat_comes_back_under_the_number_it_was_recorded_with() {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     };
 
     write(plane.path(), &record).expect("the record is written");
@@ -1068,6 +1071,7 @@ fn the_counter_written_down_is_never_below_a_number_the_record_names() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
     )
     .expect("the record is written");
@@ -1126,6 +1130,7 @@ fn a_vault_s_tab_comes_back_under_any_name_charter_gives_a_vault() {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     };
 
     write(plane.path(), &record).expect("the record is written");
@@ -1157,6 +1162,7 @@ fn a_view_tab_comes_back_as_it_was_recorded() {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     };
 
     write(plane.path(), &record).expect("the record is written");
@@ -1269,7 +1275,16 @@ fn the_branch_a_window_focused_comes_back_with_its_views() {
 
         write(plane.path(), &record).expect("the record is written");
 
-        assert_eq!(read(plane.path()), record, "{piece:?}");
+        // A record with only `focus` reads as that workspace's entry in `focuses` too (R-377).
+        let alpha = record.focus.clone().unwrap();
+        assert_eq!(
+            read(plane.path()),
+            Record {
+                focuses: BTreeMap::from([("alpha".to_owned(), alpha)]),
+                ..record
+            },
+            "{piece:?}"
+        );
     }
 }
 
@@ -3504,4 +3519,173 @@ fn a_chat_put_back_left_behind_keeps_its_home_across_a_relaunch_8509() {
     assert_eq!(back[0], left);
     assert_eq!(back[1].left_behind_in, None);
     assert_eq!(back[1].left_behind_container, None);
+}
+
+/// A focus on `repo`'s branch folder `piece` (or its own folder) in `workspace`.
+fn focus_on(workspace: &str, repo: &str, piece: Option<&str>) -> Focus {
+    Focus::named(workspace, repo, piece).expect("names purlis mints")
+}
+
+/// A plane at `root` holding the workspaces `names`, as `workspaces/<name>/`.
+fn with_workspaces(root: &Path, names: &[&str]) {
+    for name in names {
+        fs::create_dir_all(root.join("workspaces").join(name)).unwrap();
+    }
+}
+
+#[test]
+fn reopen_json_round_trips_with_and_without_focuses() {
+    // R-377 (N1, #8178): `focuses` is additive, with no version bump.
+    let plane = tempfile::tempdir().unwrap();
+    with_workspaces(plane.path(), &["alpha", "beta"]);
+    fs::create_dir_all(plane.path().join(".charter/app")).unwrap();
+
+    // An old record, with only `focus`, reads as that workspace's entry.
+    fs::write(
+        path(plane.path()),
+        r#"{"version":1,"at":0,"chats":[],"focus":{"workspace":"alpha","repo":"svc","piece":"fix"}}"#,
+    )
+    .unwrap();
+    let old = read(plane.path());
+    assert_eq!(old.focus, Some(focus_on("alpha", "svc", Some("fix"))));
+    assert_eq!(
+        old.focuses,
+        BTreeMap::from([("alpha".to_owned(), focus_on("alpha", "svc", Some("fix")))])
+    );
+
+    // A new one round-trips: the front workspace's `focus`, and every workspace's `focuses`.
+    let new = Record {
+        focus: Some(focus_on("alpha", "svc", Some("fix"))),
+        focuses: BTreeMap::from([
+            ("alpha".to_owned(), focus_on("alpha", "svc", Some("fix"))),
+            ("beta".to_owned(), focus_on("beta", "web", None)),
+        ]),
+        ..Default::default()
+    };
+    write(plane.path(), &new).expect("the record is written");
+    assert_eq!(read(plane.path()), new);
+    let text = fs::read_to_string(path(plane.path())).unwrap();
+    let on_disk: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(on_disk["version"], 1, "no version bump");
+    assert_eq!(
+        on_disk["focuses"]["beta"],
+        serde_json::json!({"workspace": "beta", "repo": "web", "piece": ""})
+    );
+
+    // A record with a field this build does not know still reads, `focuses` and all.
+    fs::write(
+        path(plane.path()),
+        r#"{"version":1,"at":0,"chats":[],"later":{"x":1},
+            "focuses":{"beta":{"workspace":"beta","repo":"web","piece":""}}}"#,
+    )
+    .unwrap();
+    let later = read(plane.path());
+    assert_eq!(later.focus, None);
+    assert_eq!(
+        later.focuses,
+        BTreeMap::from([("beta".to_owned(), focus_on("beta", "web", None))])
+    );
+
+    // A record that never narrowed writes no `focuses` at all.
+    write(plane.path(), &Record::default()).expect("the record is written");
+    let text = fs::read_to_string(path(plane.path())).unwrap();
+    assert!(!text.contains("focuses"), "{text}");
+}
+
+#[test]
+fn a_focuses_entry_that_names_no_branch_or_another_workspace_is_forgotten() {
+    let plane = tempfile::tempdir().unwrap();
+    fs::create_dir_all(plane.path().join(".charter/app")).unwrap();
+    fs::write(
+        path(plane.path()),
+        r#"{"version":1,"at":0,"chats":[],"focuses":{
+            "alpha":{"workspace":"alpha","repo":"../etc","piece":""},
+            "beta":{"workspace":"gamma","repo":"web","piece":""},
+            "../x":{"workspace":"../x","repo":"web","piece":""},
+            "delta":"delta/web",
+            "eps":{"workspace":"eps","repo":"web","piece":"fix"}}}"#,
+    )
+    .unwrap();
+
+    let back = read(plane.path());
+
+    assert_eq!(
+        back.focuses,
+        BTreeMap::from([("eps".to_owned(), focus_on("eps", "web", Some("fix")))])
+    );
+
+    // Not a map at all reads as none, and the rest of the record still comes back.
+    fs::write(
+        path(plane.path()),
+        r#"{"version":1,"at":0,"chats":[],"views":[{"view":"persona","key":"steward"}],"focuses":[1]}"#,
+    )
+    .unwrap();
+    let back = read(plane.path());
+    assert!(back.focuses.is_empty());
+    assert_eq!(back.views.len(), 1);
+}
+
+#[test]
+fn focuses_wins_where_both_name_the_workspace() {
+    // H-7: `focus` names alpha at fix, `focuses.alpha` names it at web's own folder.
+    let plane = tempfile::tempdir().unwrap();
+    with_workspaces(plane.path(), &["alpha"]);
+    fs::create_dir_all(plane.path().join(".charter/app")).unwrap();
+    fs::write(
+        path(plane.path()),
+        r#"{"version":1,"at":0,"chats":[],
+            "focus":{"workspace":"alpha","repo":"svc","piece":"fix"},
+            "focuses":{"alpha":{"workspace":"alpha","repo":"web","piece":""}}}"#,
+    )
+    .unwrap();
+
+    let back = read(plane.path());
+
+    assert_eq!(back.focus, Some(focus_on("alpha", "web", None)));
+    assert_eq!(back.focuses["alpha"], focus_on("alpha", "web", None));
+
+    // The record written back still carries `focus` for the front workspace, for an older build.
+    write(plane.path(), &back).expect("the record is written");
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(path(plane.path())).unwrap()).unwrap();
+    assert_eq!(
+        on_disk["focus"],
+        serde_json::json!({"workspace": "alpha", "repo": "web", "piece": ""})
+    );
+}
+
+#[test]
+fn a_gone_workspaces_focus_is_pruned_on_write() {
+    let plane = tempfile::tempdir().unwrap();
+    with_workspaces(plane.path(), &["alpha"]);
+    let record = Record {
+        focuses: BTreeMap::from([
+            ("alpha".to_owned(), focus_on("alpha", "svc", Some("fix"))),
+            ("gone".to_owned(), focus_on("gone", "svc", None)),
+        ]),
+        ..Default::default()
+    };
+
+    write(plane.path(), &record).expect("the record is written");
+
+    let back = read(plane.path());
+    assert_eq!(
+        back.focuses,
+        BTreeMap::from([("alpha".to_owned(), focus_on("alpha", "svc", Some("fix")))])
+    );
+}
+
+#[test]
+fn a_plane_whose_workspaces_cannot_be_listed_keeps_every_focus() {
+    // Nothing is pruned on a listing that did not answer: an unread folder is not a gone one.
+    let plane = tempfile::tempdir().unwrap();
+    fs::write(plane.path().join("workspaces"), "not a folder").unwrap();
+    let record = Record {
+        focuses: BTreeMap::from([("alpha".to_owned(), focus_on("alpha", "svc", None))]),
+        ..Default::default()
+    };
+
+    write(plane.path(), &record).expect("the record is written");
+
+    assert_eq!(read(plane.path()).focuses, record.focuses);
 }
