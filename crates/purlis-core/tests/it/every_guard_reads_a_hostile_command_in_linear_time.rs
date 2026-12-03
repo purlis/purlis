@@ -314,6 +314,33 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "braces and globs in arguments near a vault",
             Box::new(|b| format!("cat {}.charter/vaults/f.json", fill("{a,b}* ", b))),
         ),
+        // A word with the state folder in it, the shell deciding what follows (#8741 round 4).
+        (
+            "one long word of dots, braces and state folder names, then a vault named",
+            Box::new(|b| format!("cat {}/$d", fill(".{{.c{h{a.charte{.purli", b))),
+        ),
+        (
+            "many words that name the state folder and a long glob after it",
+            Box::new(|b| fill(".c*/v*a*u*l*t*x .charter/[*[*[*x \"$a\".purlis/.. ", b)),
+        ),
+        (
+            "a heredoc's long body read from a newline among an array's values, near a vault",
+            Box::new(|b| {
+                format!(
+                    "cat <<E; x=( a\n{}E\nc ); cat .charter/vaults/f.json",
+                    fill("$'b' \"$'\" $(true) c\n", b)
+                )
+            }),
+        ),
+        (
+            "a `$'` inside double quotes again and again, near a vault",
+            Box::new(|b| {
+                format!(
+                    "{}cat .charter/vaults/f.json",
+                    fill("echo \"$'\" \"$\"; ", b)
+                )
+            }),
+        ),
         (
             "plain commands with braces and substitutions, then a hook skip named",
             Box::new(|b| {

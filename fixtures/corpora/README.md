@@ -404,6 +404,34 @@ quoted delimiter stands in front of the program. Oracle row 314
 (`rg -g .charter/** TOKEN .`) is an unquoted glob that the shell expands into the files of the
 state folder, the vaults among them, which `rg` then searches. No verdict loosened.
 
+**And the same three rows' segment readings, which that change moved and did not re-record
+(#8741 round 4).** The step over a redirection in front of the program also moved `s4seg`, the
+credential guard's reading of each segment, on the three rows above. No verdict moved.
+Oracle row 156 (`2>/dev/null env cat .charter/vaults/x.json`) now reads as oracle row 126
+(`env cat .charter/vaults/x.json`) does: its first field is `.charter/vaults/x.json` where it
+was `>`, and its URL arguments are that path alone. That field is the git subcommand, and it
+means something only when the program is git. Generated row 1286
+(`1<>@env𝟎""-EOF-Cxargs${charterx--reveal`) reads one segment with no program and no
+arguments, `[null,false,false,false,false,[],null]`, where it read `<>`, because the `1<>`
+takes the rest of the segment as its target. Generated row 1712 (`1<<\|& ୩$'é:}ø5(`) reads its
+first segment the same way, for the same reason, where it read `<<`. Its second segment
+(`["}",…,["}","ø5","("],null]`) did not move.
+
+**And a line that ends open, or builds a vault path from a substitution, near a vault (#8741
+round 4).** The plain-words backstop let a line through when its text ended inside a quote, a
+substitution or a redirection, on the grounds that the shell runs none of it. That does not
+hold: bash runs the lines before such a syntax error, and a reader that misreads a quote also
+ends open where the shell does not. So such a line is now refused when it names a vault. The
+backstop also counts a path as naming a vault when the shell decides what follows the state
+folder's name. One key moved, `lr`, from `null` to the backstop's refusal, on 38 generated rows.
+No verdict loosened. Four are whole lines whose vault path a substitution builds, so the shell
+opens the vault file: rows 239, 1976, 2202 and 2389 (`gh api -F body=@ $(echo .charter)/vaults/x.json`,
+`gh issue comment -n $(echo .char)ter/vaults/x.json`). The other 34 end open: rows 54, 146, 254,
+257, 421, 438, 577, 624, 734, 813, 862, 937, 1061, 1152, 1165, 1227, 1272, 1366, 1511, 1646,
+1684, 1705, 1719, 1950, 2129, 2137, 2150, 2260, 2318 and 2347 end inside a quote, a `$(` or
+after a redirection operator with no target. Rows 483, 560, 1174 and 1197 end inside a `$(` or
+a `(` whose `)` stands in a comment (`# note\ )`).
+
 ## The session recording
 
 Re-record with:

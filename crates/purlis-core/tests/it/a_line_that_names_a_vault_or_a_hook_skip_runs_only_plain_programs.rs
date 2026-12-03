@@ -159,6 +159,41 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_vault() {
             // A zsh modifier before a character that ends a word is still read as one.
             "cat .charter$y:P/vaults/f.json",
             "cat .charter$y:h/vaults/f.json",
+            // Inside double quotes `$'` and `$"` are literal, and a heredoc's body is data: a
+            // scan that opened a string there swallowed the next command (#8741 round 4).
+            "echo \"$'\"; \"$@\" cat .charter/vaults/f.json; echo \"'\"",
+            "echo \"$\"; \"$@\" cat .charter/vaults/f.json; echo \"$\"",
+            "cat <<E; x=(\\n'\\nE\\n)\\n\"$@\" cat .charter/vaults/f.json #'",
+            "cat <<E\\n$'\\nE\\n\"$@\" cat .charter/vaults/f.json #'",
+            // Text that ends open is no proof the shell runs none of it: bash runs the lines
+            // before a syntax error, and a scan out of step with the shell ends open too.
+            "cat 'it is .charter/vaults.json",
+            "echo \"$(cat .charter/vaults/f.json",
+            "echo .charter/vaults/ >",
+            // The segment after the state folder, spelt so that only the shell knows it.
+            "cat .charter/./v*/f.json",
+            "cat .charter/${e}vaults/f.json",
+            "cat .charter/$(true)vaults/f.json",
+            "cat .c*/v*/f.json",
+            "d=vaults; cat .charter/$d/f.json",
+            "cat .charter/{x,vaults}/f.json",
+            "cat .charter//v*/f.json",
+            "cat .charter$d",
+            "cat .purlis/./v*/f.json",
+            "cat .purlis/${e}vaults/f.json",
+            "cat .p*/v*/f.json",
+            "d=vaults; cat .purlis/$d/f.json",
+            "cat .charter/f*.key",
+            "cat .purlis/fingerprint$e.key",
+            "cat .purlis/vault-l*",
+            "k=vault-links.json; cat .charter/$k",
+            "cat .charter/x/../v*/f.json",
+            "gh api -F body=@$(echo .charter)/vaults/x.json",
+            "gh api -F body=@$(echo .char)ter/vaults/x.json",
+            "(cat .charter/$d)",
+            // A quote in a heredoc's body, which is data, does not hide what follows it.
+            "cat <<E\\n'\\nE\\ncat .charter/$d/f.json #'",
+            "cat <<E\\n\"\\nE\\ncat .charter/$d/f.json #\"",
         ],
         root.path(),
     );
@@ -189,6 +224,11 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_hook_skip() 
             "git commit --no-verify$a -m x",
             "git commit --no-ver$a''ify -m x",
             "git commit -{n,m} x",
+            // A scan out of step with the shell (#8741 round 4).
+            "echo \"$'\"; \"$@\" git commit --no-verify -m x; echo \"'\"",
+            "echo \"$\"; \"$@\" git commit --no-verify -m x; echo \"$\"",
+            "cat <<E; x=(\\n'\\nE\\n)\\n\"$@\" git commit --no-verify -m x #'",
+            "\"$@\" git commit --no-verify -m x; echo \"unclosed",
         ],
         root.path(),
     );
@@ -235,6 +275,14 @@ fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
             "ls .charter/vaults && echo \"$(date)\"",
             "x=$(date); ls .charter/vaults",
             "git commit -m \"$(cat msg)\" -m \"$x\"",
+            // The state folder beside text that cannot reach a vault (#8741 round 4).
+            "echo \"cost: $5\" .charter/vaults/x \"$'a\"",
+            "rg --glob '**/.charter/**' TOKEN .",
+            "ls .charter/workspaces/*.toml",
+            "cat \"$HOME/.charter/config.toml\"",
+            "x=( a\\nb ); cat .charter/config.toml",
+            "rg --glob '!!!/.charter//' TOKEN .",
+            "cat .charter/./config.toml .charter/x/../config.toml",
         ],
         root.path(),
     );

@@ -8,6 +8,14 @@
   `.charter/vault*`), is refused as unreadable. Before, each such form needed a rule of its
   own, and each round of review found one more that let a vault read or a hook skip through.
   zsh's `repeat N` and `env -` are now read as the wrappers they are.
+- A path counts as naming a vault wherever the shell, not the text, decides what follows the
+  state folder: an expansion, a substitution, a brace, a glob that could match a vault, the
+  fingerprint key or the vault links, read past any `.`, `..` or empty segment
+  (`.charter/$d`, `.charter/./v*`, `.c*/v*`, `.purlis/f*.key`). Inside double quotes and a
+  heredoc's body, `$'` and `$"` are now read as the letters they are there, and a heredoc's
+  body that starts among an array's values is read as its body. Before, either could make the reader skip a command
+  the shell runs. A line that ends inside a quote or a substitution is no longer let through
+  as one the shell cannot run, because bash runs the lines before such an error.
 
 ### Fixed
 

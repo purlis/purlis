@@ -20,7 +20,12 @@
 //!
 //! A vault path also counts as named when it is built from braces or globs over the vault
 //! folder's name (`.charter/{vaults,x}`, `.charter/vault*`, `.purlis/v?ults`), and such a word
-//! is refused wherever it stands, since what it opens cannot be read from the text.
+//! is refused wherever it stands, since what it opens cannot be read from the text. So is any
+//! word with the state folder in it, or a glob that could match it (`.c*`), where the shell
+//! decides what entry of it comes next (#8741 round 4): an expansion, a substitution, a brace,
+//! or a glob that could match a guarded name, read past any `.`, `..` or empty segment
+//! (`.charter/$d`, `.charter/./v*`, `.c*/v*`, `.charter/f*.key`). A directory change or a symlink into the
+//! state folder is not read here (#8742).
 //!
 //! The scan reads each character of the line once (substitutions, quotes, heredoc bodies and
 //! all), and the words in front of one program are placed once ([`shellwrap::split_env_chdir`]),
@@ -37,7 +42,9 @@ use crate::shellwrap;
 /// word, or a word in front of it, that is not plain text, a part of the line that cannot be
 /// read, or a vault path built from braces or globs.
 pub fn unread_near_a_vault(cmd: &str) -> bool {
-    loose_vault_re().is_match(&loosened(cmd)) && Scan::run(cmd, Near::Vault).is_err()
+    (loose_vault_re().is_match(&loosened(cmd))
+        || naming(&shape(cmd, Quotes::Ignored)) != Naming::None)
+        && Scan::run(cmd, Near::Vault).is_err()
 }
 
 /// Whether `cmd` names `--no-verify`, or `-n` with `commit`, and runs a command this cannot
@@ -246,9 +253,6 @@ struct Scan {
     /// How many backquoted substitutions the scan stands in.
     backquotes: usize,
     pending: Vec<Pending>,
-    /// The text ended inside a quote, a substitution or a redirection: a syntax error, after
-    /// which the shell runs nothing.
-    ended_open: bool,
 }
 
 impl Scan {
@@ -262,23 +266,11 @@ impl Scan {
             near,
             backquotes: 0,
             pending: Vec::new(),
-            ended_open: false,
         };
-        match scan.list(Close::End, 0) {
-            // What was read before the text ended was read; what the shell cannot parse it
-            // does not run.
-            Err(Unread) if scan.ended_open => Ok(()),
-            read => read,
-        }
-    }
-
-    /// The text ends where something is still open: unread, and noted, where it is the line's
-    /// own end and not a heredoc body's.
-    fn open_end(&mut self) -> Unread {
-        if self.end == self.s.len() {
-            self.ended_open = true;
-        }
-        Unread
+        // Text that ends inside a quote, a substitution or a redirection is not read either: bash
+        // runs the lines before a syntax error, and a scan out of step with the shell ends open
+        // where the shell does not (#8741 round 4).
+        scan.list(Close::End, 0)
     }
 
     fn at(&self, k: usize) -> Option<char> {
@@ -296,8 +288,8 @@ impl Scan {
         loop {
             let Some(c) = self.at(0) else {
                 return match close {
-                    Close::End => cmd.finish().map_err(|_| self.open_end()),
-                    _ => Err(self.open_end()),
+                    Close::End => cmd.finish(),
+                    _ => Err(Unread),
                 };
             };
             let next = self.at(1);
@@ -468,6 +460,8 @@ impl Scan {
         while let Some(c) = self.at(0) {
             match c {
                 '\\' => self.i += 2,
+                // A body is read as double-quoted text is: `$'` and `$"` open nothing.
+                '$' if matches!(self.at(1), Some('\'' | '"')) => self.i += 1,
                 '$' => self.dollar(depth)?,
                 '`' => self.backquoted(depth)?,
                 _ => self.i += 1,
@@ -517,7 +511,7 @@ impl Scan {
                         self.i += 1;
                     }
                     if self.at(0).is_none() {
-                        return Err(self.open_end());
+                        return Err(Unread);
                     }
                     self.i += 1;
                 }
@@ -553,7 +547,7 @@ impl Scan {
             }
         }
         if self.i > self.end {
-            return Err(self.open_end());
+            return Err(Unread);
         }
         if self.i == start {
             return Err(Unread);
@@ -567,12 +561,18 @@ impl Scan {
     fn values(&mut self, depth: usize) -> Read<()> {
         loop {
             match self.at(0) {
-                None => return Err(self.open_end()),
+                None => return Err(Unread),
                 Some(')') => {
                     self.i += 1;
                     return Ok(());
                 }
-                Some(' ' | '\t' | '\n') => self.i += 1,
+                Some(' ' | '\t') => self.i += 1,
+                // bash and zsh read a pending heredoc's body at a newline among an array's
+                // values too (`cat <<E; x=(⏎'⏎E⏎)`).
+                Some('\n') => {
+                    self.i += 1;
+                    self.bodies(depth)?;
+                }
                 Some('\\') if self.at(1) == Some('\n') => self.i += 2,
                 Some(';' | '&' | '|' | '<' | '>' | '(' | '#') => return Err(Unread),
                 Some(_) => {
@@ -590,7 +590,7 @@ impl Scan {
         }
         loop {
             match self.at(0) {
-                None => return Err(self.open_end()),
+                None => return Err(Unread),
                 Some('"') => {
                     self.i += 1;
                     return Ok(());
@@ -601,6 +601,8 @@ impl Scan {
                     }
                     self.i += 2;
                 }
+                // Inside double quotes `$'` and `$"` open nothing: the `$` is a letter.
+                Some('$') if matches!(self.at(1), Some('\'' | '"')) => self.i += 1,
                 Some('$') => self.dollar(depth + 1)?,
                 Some('`') if self.backquotes > 0 => return Err(Unread),
                 Some('`') => self.backquoted(depth + 1)?,
@@ -636,7 +638,7 @@ impl Scan {
                 self.i += 2;
                 loop {
                     match self.at(0) {
-                        None => return Err(self.open_end()),
+                        None => return Err(Unread),
                         Some('\'') => {
                             self.i += 1;
                             return Ok(());
@@ -663,7 +665,7 @@ impl Scan {
         let mut nested = 1usize;
         loop {
             match self.at(0) {
-                None => return Err(self.open_end()),
+                None => return Err(Unread),
                 Some('\'') => return Err(Unread),
                 Some(c) if c == close => {
                     self.i += 1;
@@ -702,7 +704,7 @@ impl Scan {
         let mut parens = 0usize;
         loop {
             match self.at(0) {
-                None => return Err(self.open_end()),
+                None => return Err(Unread),
                 Some('\'' | '"' | '#') => return Err(Unread),
                 Some('(') => {
                     parens += 1;
@@ -745,9 +747,10 @@ impl Scan {
         }
         let hidden = match self.near {
             Near::Vault => {
-                word.magic
+                (word.magic
                     && loose_vault_re().is_match(&loosened(&word.text))
-                    && !literal_vault_re().is_match(&word.text)
+                    && !literal_vault_re().is_match(&word.text))
+                    || naming(&shape(&word.text, Quotes::Read)) == Naming::Hidden
             }
             Near::HookSkip => {
                 word.text
@@ -770,6 +773,293 @@ fn loosened(text: &str) -> String {
             c => c.to_ascii_lowercase(),
         })
         .collect()
+}
+
+/// In a [`shape`], a character a glob stands in (a bracket expression is one).
+const GLOB: char = '\u{1}';
+/// In a [`shape`], a brace, or a comma inside one.
+const BRACE: char = '\u{2}';
+/// In a [`shape`], a `$` or a backquote, quoted in `"…"` or not.
+const EXPANSION: char = '\u{3}';
+
+/// Whether the shell, and not the text, decides what stands at a character of a [`shape`].
+fn decided(c: char) -> bool {
+    matches!(c, GLOB | BRACE | EXPANSION)
+}
+
+/// How [`shape`] takes a quote.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quotes {
+    /// As the shell does, in one word the scan has read.
+    Read,
+    /// As no quote at all, in a whole line: what stands inside a quote is read as unquoted, so
+    /// a `'` in a heredoc's body, which is data, cannot hide the commands after it.
+    Ignored,
+}
+
+/// `text` as the shell reads its letters: lowercased (the state folder may sit on a filesystem
+/// that folds case), its quotes and backslashes taken out, and each character the shell decides
+/// marked [`GLOB`], [`BRACE`] or [`EXPANSION`]. Each character is read once.
+fn shape(text: &str, quotes: Quotes) -> Vec<char> {
+    let s: Vec<char> = text.chars().collect();
+    let mut out = Vec::with_capacity(s.len());
+    let mut quote = None;
+    let mut braces = 0usize;
+    // A `[` found no `]` after it once, so none after it will either.
+    let mut no_close = false;
+    let mut i = 0;
+    while i < s.len() {
+        let c = s[i];
+        i += 1;
+        match (quote, c) {
+            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+            (Some('\''), c) => out.extend(c.to_lowercase()),
+            (_, '\\') => {
+                if let Some(next) = s.get(i) {
+                    out.extend(next.to_lowercase());
+                    i += 1;
+                }
+            }
+            (_, '$') => {
+                out.push(EXPANSION);
+                i += error_word(&s[i..]);
+            }
+            (_, '`') => out.push(EXPANSION),
+            (Some(_), c) => out.extend(c.to_lowercase()),
+            (None, '\'' | '"') => {
+                if quotes == Quotes::Read {
+                    quote = Some(c);
+                }
+            }
+            (None, '[') => {
+                // A bracket expression stands in one character.
+                out.push(GLOB);
+                if !no_close {
+                    match s[i..].iter().position(|c| *c == ']') {
+                        Some(at) => i += at + 1,
+                        None => no_close = true,
+                    }
+                }
+            }
+            // zsh's globs too: `^x`, `x~y`, `x#`.
+            (None, '*' | '?' | ']' | '|' | '^' | '~' | '#') => out.push(GLOB),
+            // A zsh group (`(a|b)`) makes alternatives as a brace does; a substitution's or a
+            // subshell's words stay read.
+            (None, '(' | ')') => out.push(BRACE),
+            (None, '{') => {
+                braces += 1;
+                out.push(BRACE);
+            }
+            (None, '}') => {
+                braces = braces.saturating_sub(1);
+                out.push(BRACE);
+            }
+            (None, ',') if braces > 0 => out.push(BRACE),
+            (None, c) => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+/// How much of the text after a `$` is an error word, which the shell prints and never uses as
+/// a value (`{x:?.charter}`, `{x?a}`): the whole `{…}`, where the word holds only plain
+/// letters; otherwise nothing. It reads no further than the first character that is not a plain
+/// letter, and no `$` stands before that, so a line's words are read once.
+fn error_word(after: &[char]) -> usize {
+    if after.first() != Some(&'{') {
+        return 0;
+    }
+    let name = after[1..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+        .count();
+    let mut at = 1 + name;
+    if name == 0 {
+        return 0;
+    }
+    match (after.get(at), after.get(at + 1)) {
+        (Some('?'), _) => at += 1,
+        (Some(':'), Some('?')) => at += 2,
+        _ => return 0,
+    }
+    let word = after[at..].iter().take_while(|c| plain_char(**c)).count();
+    if after.get(at + word) == Some(&'}') {
+        at + word + 1
+    } else {
+        0
+    }
+}
+
+/// How a word, or a line, names a path into the state folder's secrets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Naming {
+    None,
+    /// Letter for letter (`.charter/vaults`).
+    Literal,
+    /// Through text the shell decides (`.charter/$d`, `.c*/v*`, `.charter/./v*`).
+    Hidden,
+}
+
+/// The state folder's names, its dot in front: each spelling, and `edm`, which predates them.
+fn state_names() -> &'static [Vec<char>] {
+    static NAMES: OnceLock<Vec<Vec<char>>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        crate::names::STATE_DIR
+            .spellings()
+            .chain([".edm"])
+            .map(|name| name.to_lowercase().chars().collect())
+            .collect()
+    })
+}
+
+/// The entries of the state folder whose content is a secret, as the leak guard lists them
+/// (`vaults`, and the `fingerprint`, `browser` and `active-` families), and the vault links: a
+/// name of each, which a glob is tried against.
+const GUARDED: [&str; 6] = [
+    "vaults",
+    "fingerprint.key",
+    "vault-links.json",
+    "browser",
+    "active-persona",
+    "active-workspace",
+];
+
+/// Whether `name`, written out, is one of the [`GUARDED`] entries.
+fn guarded(name: &str) -> bool {
+    name == "vaults"
+        || name == "vault-links.json"
+        || ["fingerprint", "browser", "active-"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
+/// Whether a part of a [`shape`] could expand to `name`: each character the shell decides
+/// stands for any text. In time `pattern` times `name`, and `name` is short.
+fn could_be(pattern: &[char], name: &[char]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        if p < pattern.len() && decided(pattern[p]) {
+            star = Some((p, n));
+            p += 1;
+        } else if p < pattern.len() && pattern[p] == name[n] {
+            p += 1;
+            n += 1;
+        } else if let Some((at, from)) = star {
+            p = at + 1;
+            n = from + 1;
+            star = Some((at, from + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|c| decided(*c))
+}
+
+/// Where the state folder's name stands in one path segment of a [`shape`]: by its letters,
+/// with a brace between them skipped (`.char{ter,}`), or as the whole segment, a glob that
+/// begins with its dot and could match it (`.c*`). Its start, its end, and whether it is a glob.
+fn state_in(seg: &[char]) -> Option<(usize, usize, bool)> {
+    for start in (0..seg.len()).filter(|at| seg[*at] == '.') {
+        'name: for name in state_names() {
+            let mut at = start;
+            for letter in name {
+                while seg.get(at) == Some(&BRACE) {
+                    at += 1;
+                }
+                if seg.get(at) != Some(letter) {
+                    continue 'name;
+                }
+                at += 1;
+            }
+            return Some((start, at, false));
+        }
+    }
+    (seg.first() == Some(&'.') && state_names().iter().any(|name| could_be(seg, name))).then_some((
+        0,
+        seg.len(),
+        true,
+    ))
+}
+
+/// How an entry of the state folder names a secret.
+fn next_naming(next: &[char]) -> Naming {
+    if next.iter().any(|c| matches!(*c, BRACE | EXPANSION)) {
+        return Naming::Hidden;
+    }
+    if next.contains(&GLOB) {
+        let could = GUARDED.iter().any(|name| {
+            let name: Vec<char> = name.chars().collect();
+            could_be(next, &name)
+        });
+        return if could { Naming::Hidden } else { Naming::None };
+    }
+    let name: String = next.iter().collect();
+    if guarded(&name) {
+        Naming::Literal
+    } else {
+        Naming::None
+    }
+}
+
+/// How the segments after the state folder's name an entry of it, walked as a path is: an empty
+/// segment or a `.` stays in the folder (`.charter//v*`, `.charter/./v*`), and a `..` climbs back
+/// to it (`.charter/x/../v*`). The walk stops where it leaves the folder or reaches the next
+/// state folder's name, which is read on its own, so each segment is walked once. `None` where no
+/// segment stands in the folder itself.
+fn entries(after: &[&[char]]) -> Option<Naming> {
+    let mut named: Option<Naming> = None;
+    let mut depth = 0usize;
+    for seg in after {
+        match *seg {
+            [] | ['.'] => continue,
+            ['.', '.'] if depth == 0 => break,
+            ['.', '.'] => depth -= 1,
+            _ if state_in(seg).is_some() => break,
+            _ => {
+                if depth == 0 {
+                    named = Some(named.unwrap_or(Naming::None).max(next_naming(seg)));
+                }
+                depth += 1;
+            }
+        }
+    }
+    named
+}
+
+/// How a [`shape`] names a path into the state folder's secrets: a word with the state folder's
+/// name in it, or a glob that could match it, followed by a guarded entry, or by anything the
+/// shell decides that could be one. A line's words are told apart by blanks and operators.
+fn naming(shape: &[char]) -> Naming {
+    let mut found = Naming::None;
+    for token in shape.split(|c| c.is_whitespace() || matches!(c, ';' | '&' | '<' | '>' | '=')) {
+        let segments: Vec<&[char]> = token.split(|c| *c == '/').collect();
+        for (k, seg) in segments.iter().enumerate() {
+            let Some((start, end, glob)) = state_in(seg) else {
+                continue;
+            };
+            let after = &seg[end..];
+            let here = if after.iter().any(|c| matches!(*c, BRACE | EXPANSION))
+                || (!glob && seg[start..end].contains(&BRACE))
+            {
+                // What follows the name may hold a `/` and a vault (`.charter$d`,
+                // `{.charter,x}/vaults`, `.char{ter/vaults,}`).
+                Naming::Hidden
+            } else {
+                match entries(&segments[k + 1..]) {
+                    // A folder the glob glued to the name matches may be the state folder.
+                    None if after.contains(&GLOB) => Naming::Hidden,
+                    None => Naming::None,
+                    Some(named) => named,
+                }
+            };
+            found = found.max(here);
+            if found == Naming::Hidden {
+                return found;
+            }
+        }
+    }
+    found
 }
 
 /// A path into the state folder's vaults, read loosely ([`loosened`]): the state folder with
@@ -840,10 +1130,13 @@ mod tests {
             "echo $(( 1 << 2 )) .charter/vaults/",
             // A quoted glob is no glob.
             "rg --glob '**/.charter/**' TOKEN .",
-            // Text that ends open is a syntax error, and the shell runs none of the line.
-            "cat 'it is .charter/vaults.json",
-            "echo \"$(cat .charter/vaults/f.json",
-            "echo .charter/vaults/ >",
+            // `$'` and `$"` inside double quotes, and in a heredoc's body, are letters.
+            "echo \"cost: $'\" .charter/vaults/x \"$\"",
+            "cat <<E\n$'it's\nE\ncat .charter/vaults/f.json",
+            // A glob or a name after the state folder that cannot be a guarded entry.
+            "ls .charter/workspaces/*.toml .charter/workspaces/$ws",
+            "cat \"$HOME/.charter/config.toml\" ~/.config/x",
+            "ls .c*/workspaces",
         ] {
             assert!(!unread_near_a_vault(line), "{line:?}");
         }
@@ -867,8 +1160,72 @@ mod tests {
             // What was read before the text ended open is still read.
             "$a cat .charter/vaults/f.json; echo \"unclosed",
             "x$(echo .charter/vaults/x.json)",
+            // A scan out of step with the shell (#8741 round 4).
+            "echo \"$'\"; \"$@\" cat .charter/vaults/f.json; echo \"'\"",
+            "echo \"$\"; \"$@\" cat .charter/vaults/f.json; echo \"$\"",
+            "cat <<E; x=(\n'\nE\n)\n\"$@\" cat .charter/vaults/f.json #'",
+            // Text that ends open: bash runs the lines before a syntax error.
+            "cat 'it is .charter/vaults.json",
+            "echo \"$(cat .charter/vaults/f.json",
+            "echo .charter/vaults/ >",
+            // The segment after the state folder, decided by the shell.
+            "cat .charter/./v*/f.json",
+            "cat .charter/${e}vaults/f.json",
+            "cat .charter/$(true)vaults/f.json",
+            "cat .c*/v*/f.json",
+            "d=vaults; cat .charter/$d",
+            "cat .charter/{x,vaults}/f.json",
+            "cat .charter$d",
+            "cat .CHARTER/[Vv]aults/f.json",
+            "cat .purlis/fingerprint$e.key",
+            "cat .purlis/f*.key",
+            "cat .purlis/vault-l*",
+            "k=vault-links.json; cat .purlis/$k",
+            "(cat .charter/$d)",
+            // A quote in a heredoc's body, which is data, does not hide what follows it.
+            "cat <<E\n'\nE\ncat .charter/$d #'",
+            "cat <<E\n\"\nE\ncat .charter/$d #\"",
         ] {
             assert!(unread_near_a_vault(line), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_names_a_vault_through_what_the_shell_decides() {
+        for (word, want) in [
+            (".charter/vaults/f.json", Naming::Literal),
+            ("\"$HOME\"/.purlis/fingerprint.key", Naming::Literal),
+            ("${x:-.charter/vaults/f.json}", Naming::Literal),
+            (".charter/vaults.json", Naming::None),
+            (".charter/workspaces/$ws", Naming::None),
+            ("'.charter/$d'", Naming::None),
+            (".charter/*.toml", Naming::None),
+            (".c*/workspaces", Naming::None),
+            (".charter/$d", Naming::Hidden),
+            ("\".charter/$d\"", Naming::Hidden),
+            (".charter/./v*", Naming::Hidden),
+            (".charter//v*", Naming::Hidden),
+            (".charter/x/../v*", Naming::Hidden),
+            (".charter/./x", Naming::None),
+            (".charter//", Naming::None),
+            (".charter/../v*", Naming::None),
+            (".charter/x/$d", Naming::None),
+            (".c*/v*", Naming::Hidden),
+            (".*/f*", Naming::Hidden),
+            ("{x,.charter}/vaults", Naming::Hidden),
+            (".char{ter/vaults,}", Naming::Hidden),
+            ("${x:-.charter}/vaults", Naming::Hidden),
+            (".charter*", Naming::Hidden),
+            (".charter/[v]aults", Naming::Hidden),
+            (".purlis/(vaults|x)", Naming::Hidden),
+            (".purlis/vault-l*", Naming::Hidden),
+            ("(cat .charter/$d)", Naming::Hidden),
+            // An error word is printed, never a value, unless it is more than plain letters.
+            ("${x:?.charter}/vaults", Naming::None),
+            ("${x:?'}'}.charter/$d", Naming::Hidden),
+            ("${x:?$y}.charter/$d", Naming::Hidden),
+        ] {
+            assert_eq!(naming(&shape(word, Quotes::Read)), want, "{word:?}");
         }
     }
 
