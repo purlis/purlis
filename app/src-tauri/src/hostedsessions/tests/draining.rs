@@ -2025,6 +2025,101 @@ fn put_back_with_no_driver(
     (planes, let_go)
 }
 
+/// **A browser left running for want of a driver on a pool a workspace still runs on holds its
+/// link only until it ends** (#8733): the routing holds no host for that browser alone there, so
+/// it follows its end over the pool's own. Once the workspace moves off, a host a fetch makes over
+/// that link is let go of, as over a link no browser goes on over.
+#[test]
+fn a_routed_pools_link_a_browser_ran_on_over_for_want_of_a_driver_is_let_go_of_once_the_workspace_moves_off()
+ {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let moved = Arc::new(AtomicBool::new(false));
+    let sessions = routed_until_moved_off(&pool, &window, &root, Arc::clone(&moved));
+    sessions.close_what_was_not_reattached();
+    // As the put back with no driver does: nothing is taken back or ended, and each end is
+    // followed where it runs.
+    let left = sessions.browsers_left();
+    assert_eq!(left.len(), 1, "the browser reaches the put back");
+    sessions.browsers_put_back(&left);
+    sessions.follow_the_ends_of(&left);
+    sessions.let_go_has_run();
+
+    pool.old_browsers.started()[0].ends(Exit::Code(0));
+    // The end reaches the routing on the link's own thread.
+    std::thread::sleep(Duration::from_millis(300));
+    sessions.let_go_has_run();
+    moved.store(true, Ordering::SeqCst);
+    // The pool's own host goes, as a let-go drops it, and a fetch makes another.
+    {
+        let replacing = sessions.pools_lock("builds");
+        let _held = lock(&replacing);
+        sessions.a_fetch_lets_go_of_the_pools_host("builds");
+    }
+    let held_before = sessions.hosts_of("builds");
+    let _ = sessions.fetches_back_from("builds", "w");
+    sessions.a_fetch_ends("builds", &held_before);
+    sessions.let_go_has_run();
+
+    assert!(
+        !sessions.hosts_of("builds").has_its_own(),
+        "the routing holds no host the fetch made"
+    );
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        [] as [u64; 0],
+        "no link to the pool's runner is kept"
+    );
+}
+
+/// [`moved_off_routing`], but workspace `w` runs on pool `builds` until `moved` is set: then no
+/// workspace does.
+fn routed_until_moved_off(
+    pool: &Pool,
+    window: &Arc<Connection>,
+    root: &Path,
+    moved: Arc<AtomicBool>,
+) -> crate::routedsessions::RoutedSessions {
+    let connection = Arc::clone(window);
+    let place = root.to_path_buf();
+    let config = pool.config.path().to_path_buf();
+    crate::routedsessions::RoutedSessions::new(
+        root,
+        Box::new(HostedSessions::new(Arc::clone(window), root)),
+        Arc::new(|_, _| Ok(None)),
+        Arc::new(move || {
+            if moved.load(Ordering::SeqCst) {
+                BTreeMap::new()
+            } else {
+                BTreeMap::from([("builds".to_owned(), vec!["w".to_owned()])])
+            }
+        }),
+        Arc::new(move |name| {
+            Ok(Box::new(HostedSessions::on_a_pools_runner(
+                connection.to_a_pool(name),
+                &place,
+            )) as Box<dyn SessionHost>)
+        }),
+    )
+    .taking_back_from(Arc::new({
+        let config = config.clone();
+        move |of| {
+            purlis_core::runners::draining(&config)
+                .unwrap()
+                .into_iter()
+                .filter(|kept| kept.pool() == of)
+                .map(|kept| Ok::<_, String>(format!("{of}/{}", kept.name())))
+                .collect()
+        }
+    }))
+    .asking_each_pool_linked_to(crate::routedsessions::pools_linked_to(
+        window, &config, root,
+    ))
+}
+
 /// **A host a fetch made after the put back, over a link a browser was taken back over, is let go
 /// of as that browser ends** (#8630 a): the fetch's end keeps it for the browser, and the routing
 /// does not hold it on once the browser has ended.

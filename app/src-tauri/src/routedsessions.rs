@@ -2682,22 +2682,21 @@ impl SessionHost for RoutedSessions {
         hear_a_browser_end(&self.shared, &self.chats_kept, program);
     }
 
-    /// **Each browser left running for want of a driver has its end followed over the host held
-    /// for it** (#8680), and that end is heard as the window's would be
-    /// ([`Self::a_browser_ended`]). One no host is held for holds no link of the put back's.
+    /// **Each browser left running for want of a driver has its end followed over a host of its
+    /// link** (#8680, #8733), and that end is heard as the window's would be
+    /// ([`Self::a_browser_ended`]): the host held for it, on a pool no workspace runs on now, else
+    /// the routing's own host of that link, on a pool one still does, so no browser goes on over a
+    /// link after it ended. One no host of its link is found for is not followed.
     fn follow_the_ends_of(&self, unfollowed: &[crate::host::LeftBrowser]) {
-        let followed: Vec<(String, Arc<dyn SessionHost>)> = {
-            let held = lock(&self.shared.held_for_browsers);
-            unfollowed
-                .iter()
-                .filter_map(|one| {
-                    let pool = one.pool.as_deref()?;
-                    let link = RunnerLink::to(pool, one.runner.as_deref());
-                    let host = held.iter().find(|held| held.link() == link)?;
-                    Some((one.browser.program.clone(), Arc::clone(&host.host)))
-                })
-                .collect()
-        };
+        let followed: Vec<(String, Arc<dyn SessionHost>)> = unfollowed
+            .iter()
+            .filter_map(|one| {
+                let pool = one.pool.as_deref()?;
+                let link = RunnerLink::to(pool, one.runner.as_deref());
+                let host = host_over(&self.shared, link)?;
+                Some((one.browser.program.clone(), host))
+            })
+            .collect();
         for (program, host) in followed {
             let shared = Arc::downgrade(&self.shared);
             let chats_kept = self.chats_kept.clone();
@@ -2712,6 +2711,28 @@ impl SessionHost for RoutedSessions {
             );
         }
     }
+}
+
+/// **A host that reaches its runner over `link`** (#8733): the one held for a browser over it,
+/// else the routing's own, the pool's for the pool's runner now and the one asked of a draining
+/// runner, else one left with chats that stayed on that draining runner.
+fn host_over(shared: &Shared, link: RunnerLink<'_>) -> Option<Arc<dyn SessionHost>> {
+    if let Some(held) = lock(&shared.held_for_browsers)
+        .iter()
+        .find(|held| held.link() == link)
+    {
+        return Some(Arc::clone(&held.host));
+    }
+    if link.named == link.pool {
+        return lock(&shared.pools).get(link.pool).cloned();
+    }
+    if let Some((_, asked)) = lock(&shared.asked).get(link.named) {
+        return Some(Arc::clone(asked));
+    }
+    lock(&shared.left)
+        .iter()
+        .find(|left| left.pool == link.pool && left.runner.as_deref() == Some(link.named))
+        .map(|left| Arc::clone(&left.host))
 }
 
 /// [`RoutedSessions::a_browser_ended`]'s work, for the window's word or a link's own (#8680).
