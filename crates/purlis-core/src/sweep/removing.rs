@@ -277,7 +277,11 @@ fn remove_one(
                 return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
             }
         };
-        // Step 2: a chat that holds or stands in it keeps it.
+        // Step 2: a chat that holds or stands in it keeps it, and one that claimed it since its
+        // workspace was first read holds it, whatever the reads said.
+        let mut before = before;
+        before.live =
+            piececlaim::live_with_claims_since(plane, &folder.ws, before.live, &one.claims);
         if let Some(kept) = holder(plane, asked, &at, path.as_deref(), &before) {
             drop(claims);
             return Went::Kept(kept);
@@ -326,7 +330,7 @@ fn remove_one(
     // there while it goes (#3901, #8024): its holder judged and its claim appended in one
     // window of the claims lock, as steps 2 to 5 are, with no process and no host. The
     // person's own takes nothing.
-    let took = match claim_for_a_chat(plane, asked, &at, path.as_deref(), now) {
+    let took = match claim_for_a_chat(plane, asked, &at, path.as_deref(), &one.claims, now) {
         Ok(took) => took,
         Err(kept) => {
             release(asked.records, &mark, now, Kept::from(kept.clone()).why());
@@ -426,24 +430,25 @@ fn remove_one(
 /// cannot be had or written.
 ///
 /// It is judged by who is open read again just before the lock, with no lock held (R-070), not
-/// by who was open when the chat asked: a chat that opened and claimed the folder since the
-/// check in place keeps it. A claim logged after that read began is a chat's that opened since,
-/// so it is counted live whatever the read said ([`piececlaim::live_with_claims_since`]).
+/// by who was open when the chat asked. A claim logged since `since`, taken before the run first
+/// read who is open in the workspace, is a chat's that opened since, so it is counted live
+/// whatever the read said ([`piececlaim::live_with_claims_since`]). No chat claims the folder
+/// once it is marked (A2.3), so what this read adds is a chat that opened before the mark.
 fn claim_for_a_chat(
     plane: &Path,
     asked: &Asked<'_>,
     at: &Located,
     path: Option<&Path>,
+    since: &piececlaim::ClaimsLogged,
     now: jiff::Timestamp,
 ) -> Result<piececlaim::Took, PruneKept> {
     if !matches!(asked.asker.judged(), piececlaim::Judged::ByAChat(_)) {
         return Ok(piececlaim::Took::Nothing);
     }
-    let since = piececlaim::claims_logged(plane, &at.workspace);
     let mut open = super::who_is_open(asked);
     let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
         .map_err(PruneKept::HeldOpen)?;
-    open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, &since);
+    open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, since);
     if let Some(kept) = holder(plane, asked, at, path, &open) {
         return Err(kept);
     }
