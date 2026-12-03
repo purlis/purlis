@@ -188,6 +188,30 @@ pub(crate) fn counted_wrapping(
     )
 }
 
+/// **[`counted_wrapping`], its Repos view's model following through `sends`** (K1): a test
+/// that holds part of a run back and reads what the window is sent.
+#[cfg(test)]
+pub(crate) fn counted_wrapping_telling(
+    time: Arc<dyn Time>,
+    counts: purlis_core::forklock::counting::Carried,
+    state: std::path::PathBuf,
+    open: Option<Arc<dyn WhoIsOpen>>,
+    wrap: Wraps,
+    sends: crate::reposevents::Sends,
+) -> Starts {
+    starting(
+        time,
+        Some(counts),
+        open,
+        Some(state),
+        Some(wrap),
+        Feeds {
+            sends: Some(sends),
+            ..Feeds::default()
+        },
+    )
+}
+
 /// **What a project's sweeper feeds besides its own runs**: the Repos view's model (V2.5), its
 /// measure worker (D2) and the merge watches (C2), each absent where a test leaves it out.
 #[derive(Default)]

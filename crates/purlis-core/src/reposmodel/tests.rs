@@ -1809,6 +1809,7 @@ fn every_folder_state() -> Vec<FolderState> {
         FolderState::Finished(Removal::Proposed(Because::SettingUnsaved(
             "full".to_owned(),
         ))),
+        FolderState::Finished(Removal::Proposed(Because::NotChosenYet)),
         FolderState::Finished(Removal::NotWorkedIn { restored: true }),
         FolderState::Finished(Removal::Young {
             until: at(86_400),
@@ -2010,10 +2011,10 @@ fn the_repos_model_serializes_as_its_snapshot() {
     assert_eq!(ws.repos.len(), 2);
     let rows: usize = ws.repos.iter().map(|r| r.folders.len()).sum();
     assert_eq!(rows, 168);
-    // Each repo's first row and every seventeenth after it is not read yet: eight of the 120
+    // Each repo's first row and every eighteenth after it is not read yet: seven of the 120
     // and three of the 48, left out of the totals.
-    assert_eq!(every_folder_state().len(), 17);
-    assert_eq!(ws.totals.folders, 157);
+    assert_eq!(every_folder_state().len(), 18);
+    assert_eq!(ws.totals.folders, 158);
     assert_snapshot("src/reposmodel/snapshots/model.json", &model);
 }
 
