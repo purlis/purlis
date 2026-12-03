@@ -21,13 +21,15 @@
 //! - [`Renewal::keep`] runs the sweep on a thread of its own until the [`Keeper`] is dropped.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use crate::forge::Failure;
-use crate::forge::accounts::{self, ForgeAccount, Method, State};
+use crate::forge::accounts::{self, ForgeAccount, Method, State, workflow};
+use crate::forge::http::TokenSource;
 use crate::forge::refresh::Refresher;
 use crate::forge::route::HostScope;
+use crate::forge::transport::Transport;
+use crate::forge::{Failure, Forge, ForgeError};
 
 /// How long before a token ends a sweep renews it: well ahead of [`super::super::refresh::AHEAD`],
 /// the five minutes a request renews at.
@@ -63,7 +65,14 @@ pub enum Outcome {
 pub struct Renewal {
     config_root: PathBuf,
     refresher: Refresher,
+    /// How an everyday token whose scopes are not known is read back ([`Renewal::read_back_scopes`]).
+    reach: Reacher,
 }
+
+/// An owned [`accounts::Reach`]: the forge a token is checked at.
+pub type Reacher = Arc<
+    dyn Fn(&Forge, Arc<dyn TokenSource>) -> Result<Arc<dyn Transport>, ForgeError> + Send + Sync,
+>;
 
 impl Renewal {
     /// In the host's process: only the host can claim the scope, as for any renewal.
@@ -71,6 +80,7 @@ impl Renewal {
         Renewal {
             refresher: Refresher::new(host, config_root),
             config_root: config_root.to_path_buf(),
+            reach: Arc::new(accounts::over_https),
         }
     }
 
@@ -80,7 +90,15 @@ impl Renewal {
         Renewal {
             refresher,
             config_root: config_root.to_path_buf(),
+            reach: Arc::new(accounts::over_https),
         }
+    }
+
+    /// [`Renewal::through`], reading scopes back at `reach`: a test's stand-in forge.
+    #[cfg(any(test, feature = "fenced"))]
+    pub fn reading_back_at(mut self, reach: Reacher) -> Renewal {
+        self.reach = reach;
+        self
     }
 
     /// The accounts a grant made, signed in, with when each token ends.
@@ -142,10 +160,44 @@ impl Renewal {
         }
     }
 
-    /// How long until the next sweep has anything to do, at `now`: until the earliest token is
-    /// [`LEAD`] from its end, never less than [`RETRY`] nor more than [`LONGEST_SLEEP`].
-    pub fn next_wake(&self, now: u64) -> Duration {
+    /// **Reads back the everyday scopes of each account whose scopes are not known** (ADR 0128,
+    /// amendment 2026-12-02), once no CI-permission code of it can be approved any more
+    /// ([`workflow::read_back`]): what makes a chat served again after a second sign-in without
+    /// the person signing in again. Each account's login, and what was found or why not.
+    pub fn read_back_scopes(&self) -> Vec<(String, Result<workflow::ReadBack, String>)> {
+        let host = self.refresher.host_scope();
+        let keyring = accounts::keyring_at(&self.config_root);
+        let reach = self.reach.clone();
+        let reach = move |forge: &Forge, tokens: Arc<dyn TokenSource>| reach(forge, tokens);
         self.renewable()
+            .into_iter()
+            .map(|(account, _)| account)
+            .filter(workflow::to_read_back)
+            .map(|account| {
+                let found = workflow::read_back(
+                    &host,
+                    &self.config_root,
+                    keyring.as_ref(),
+                    &reach,
+                    &account,
+                );
+                (account.login, found)
+            })
+            .collect()
+    }
+
+    /// How long until the next sweep has anything to do, at `now`: until the earliest token is
+    /// [`LEAD`] from its end, never less than [`RETRY`] nor more than [`LONGEST_SLEEP`]. An account
+    /// whose scopes are not known is looked at again after [`RETRY`]: a chat waits on it.
+    pub fn next_wake(&self, now: u64) -> Duration {
+        let renewable = self.renewable();
+        if renewable
+            .iter()
+            .any(|(account, _)| workflow::to_read_back(account))
+        {
+            return RETRY;
+        }
+        renewable
             .into_iter()
             .filter_map(|(_, ends)| ends)
             .map(|at| Duration::from_secs(at.saturating_sub(LEAD.as_secs()).saturating_sub(now)))
@@ -169,6 +221,29 @@ impl Renewal {
                                 "purlis: renewed its sign-in to {} before it ended",
                                 swept.host
                             );
+                        }
+                    }
+                    for (login, found) in self.read_back_scopes() {
+                        match found {
+                            Ok(workflow::ReadBack::Waiting) => {}
+                            Ok(workflow::ReadBack::Recorded(account)) => tracing::info!(
+                                account = %account.id,
+                                "purlis: read back what the sign-in to {} as {login} may do, so \
+                                 chats are given it again",
+                                account.host
+                            ),
+                            Ok(workflow::ReadBack::Folded(account)) => tracing::warn!(
+                                account = %account.id,
+                                "purlis: the sign-in to {} as {login} now allows CI files, so it \
+                                 is given to no chat",
+                                account.host
+                            ),
+                            Ok(workflow::ReadBack::Unsaid) => tracing::debug!(
+                                "purlis: the forge did not say what the sign-in as {login} may do"
+                            ),
+                            Err(why) => tracing::debug!(
+                                "purlis: what the sign-in as {login} may do was not read back: {why}"
+                            ),
                         }
                     }
                     // A stop, or the Keeper dropped, ends the loop; a timeout is the next sweep.
