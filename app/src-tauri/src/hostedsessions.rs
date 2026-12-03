@@ -7752,8 +7752,9 @@ impl FollowedEnd {
             }
             return self.over(&link);
         }
+        // No link of a connection that has gone is opened again (#8851).
         let Some(connection) = self.connection.upgrade() else {
-            return;
+            return self.tell.tell();
         };
         let (root, runner) = (self.root.clone(), self.runner.clone());
         connection.once_linked(

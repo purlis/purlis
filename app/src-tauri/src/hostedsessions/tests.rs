@@ -5097,53 +5097,6 @@ fn past_the_most_unclaimed_ends_only_the_oldest_is_let_go_of() {
     assert_eq!(unclaimed.take("1"), None, "an end is told once");
 }
 
-/// **A host that tells, as the window subscribes, that programs `0` to `ends - 1` ended**, in
-/// that order, with nobody waiting for any (#8805).
-#[derive(Clone)]
-struct EndsAsItSubscribes<H> {
-    inner: H,
-    ends: usize,
-}
-
-impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for EndsAsItSubscribes<H> {
-    async fn call(
-        &self,
-        command: session::Command,
-        peer: &session::Peer,
-    ) -> Result<Answer, session::Refusal> {
-        self.inner.call(command, peer).await
-    }
-
-    async fn link_ended(&self, peer: &session::Peer) {
-        self.inner.link_ended(peer).await;
-    }
-
-    async fn subscribe(
-        &self,
-        since: session::Since,
-        peer: &session::Peer,
-    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
-        let _inner = self.inner.subscribe(since, peer).await?;
-        let (pushing, pushed) = tokio::sync::mpsc::channel(self.ends);
-        for program in 0..self.ends {
-            pushing
-                .send(session::Pushed::Ended {
-                    program: program.to_string(),
-                    run: None,
-                    exit: Exit::Code(0),
-                })
-                .await
-                .expect("the window reads");
-        }
-        tokio::spawn(async move {
-            // Kept open while the link is, as a host's pushes are.
-            let _pushing = pushing;
-            std::future::pending::<()>().await;
-        });
-        Ok(pushed)
-    }
-}
-
 /// **The ends a link hears pushed and those a window hears as it comes back are bounded as one**
 /// (#8733, #8805): past [`MOST_UNCLAIMED_ENDS`] ends heard with nobody waiting, through `hear`,
 /// one more heard as the window comes back (`HostLink::ended_before`) lets the oldest go, and the
@@ -5153,10 +5106,10 @@ fn ends_heard_pushed_and_as_the_window_comes_back_let_the_oldest_go_past_the_mos
     let runtime = a_runtime();
     let link = runtime
         .block_on(a_link_to(
-            EndsAsItSubscribes {
-                inner: Hosting::running_with(ComposesNothing, StandIns::default()),
-                ends: MOST_UNCLAIMED_ENDS,
-            },
+            Says::ending(
+                Hosting::running_with(ComposesNothing, StandIns::default()),
+                MOST_UNCLAIMED_ENDS,
+            ),
             || {},
         ))
         .expect("the window speaks to the host");
@@ -5174,23 +5127,63 @@ fn ends_heard_pushed_and_as_the_window_comes_back_let_the_oldest_go_past_the_mos
     assert_eq!(unclaimed.take("came-back"), Some(Exit::Code(0)));
 }
 
-/// **A host that answers each look at a project's programs with `listed`**, as a host answers a
-/// link it does not know the window of (nothing), or an older window (no browsers).
+/// What a [`Says`] host answers a look at a project's programs with.
 #[derive(Clone)]
-struct Lists<H> {
-    inner: H,
-    listed: Vec<session::HeldProgram>,
+enum Listing {
+    /// As the host it stands in front of answers.
+    AsItsHost,
+    /// These: as a host answers a link it does not know the window of (nothing), or an older
+    /// window (no browsers), or a host that started again (nothing).
+    These(Vec<session::HeldProgram>),
+    /// Refused, as a runner that does not say its programs refuses it.
+    Refused,
 }
 
-impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Lists<H> {
+/// **A host that says what a test sets** (#8805, #8851): it answers each look at a project's
+/// programs as `listing` holds now, and tells, as the window subscribes, that programs `0` to
+/// `ends - 1` ended, in that order, with nobody waiting for any, then whatever `pushes` sends.
+#[derive(Clone)]
+struct Says<H> {
+    inner: H,
+    listing: Arc<Mutex<Listing>>,
+    ends: usize,
+    pushes: tokio::sync::broadcast::Sender<session::Pushed>,
+}
+
+impl<H> Says<H> {
+    fn listing(inner: H, listing: Listing) -> Self {
+        Says {
+            inner,
+            listing: Arc::new(Mutex::new(listing)),
+            ends: 0,
+            pushes: tokio::sync::broadcast::channel(16).0,
+        }
+    }
+
+    fn ending(inner: H, ends: usize) -> Self {
+        Says {
+            ends,
+            ..Says::listing(inner, Listing::AsItsHost)
+        }
+    }
+}
+
+impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Says<H> {
     async fn call(
         &self,
         command: session::Command,
         peer: &session::Peer,
     ) -> Result<Answer, session::Refusal> {
-        match command {
-            session::Command::ProgramsOf { .. } => Ok(Answer::Programs(self.listed.clone())),
-            command => self.inner.call(command, peer).await,
+        let listing = self.listing.lock().unwrap().clone();
+        match (command, listing) {
+            (session::Command::ProgramsOf { .. }, Listing::These(listed)) => {
+                Ok(Answer::Programs(listed))
+            }
+            (session::Command::ProgramsOf { .. }, Listing::Refused) => Err(session::Refusal {
+                code: "unknown".into(),
+                why: "this host does not say".into(),
+            }),
+            (command, _) => self.inner.call(command, peer).await,
         }
     }
 
@@ -5203,7 +5196,29 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Lists<H
         since: session::Since,
         peer: &session::Peer,
     ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
-        self.inner.subscribe(since, peer).await
+        let _inner = self.inner.subscribe(since, peer).await?;
+        let (pushing, pushed) = tokio::sync::mpsc::channel(self.ends.max(1));
+        for program in 0..self.ends {
+            pushing
+                .send(session::Pushed::Ended {
+                    program: program.to_string(),
+                    run: None,
+                    exit: Exit::Code(0),
+                })
+                .await
+                .expect("the window reads");
+        }
+        let mut pushes = self.pushes.subscribe();
+        tokio::spawn(async move {
+            // Kept open while the link is, as a host's pushes are.
+            while let Ok(pushed) = pushes.recv().await {
+                if pushing.send(pushed).await.is_err() {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await;
+        });
+        Ok(pushed)
     }
 }
 
@@ -5277,10 +5292,10 @@ fn a_program_a_host_that_started_again_lists_no_more_is_told_ended() {
     let runtime = a_runtime();
     let link = runtime
         .block_on(a_link_to(
-            Lists {
-                inner: Hosting::running_with(ComposesNothing, StandIns::default()),
-                listed: Vec::new(),
-            },
+            Says::listing(
+                Hosting::running_with(ComposesNothing, StandIns::default()),
+                Listing::These(Vec::new()),
+            ),
             || {},
         ))
         .expect("the window speaks to the host");
@@ -5300,6 +5315,63 @@ fn a_program_a_host_that_started_again_lists_no_more_is_told_ended() {
     until("the follower is told the browser ended", || {
         told.load(Ordering::SeqCst)
     });
+}
+
+/// **A host that refused to list a project's programs is asked again as the link comes back**
+/// (#8851): before, a refusal left the follower waiting until the window quit.
+#[test]
+fn a_host_that_refused_to_list_is_asked_again_as_the_link_comes_back() {
+    let runtime = a_runtime();
+    let host = Says::listing(
+        Hosting::running_with(ComposesNothing, StandIns::default()),
+        Listing::Refused,
+    );
+    let (listing, pushes) = (Arc::clone(&host.listing), host.pushes.clone());
+    let link = runtime
+        .block_on(a_link_to(host, || {}))
+        .expect("the window speaks to the host");
+    link.now_holds("project");
+    let told = Arc::new(AtomicBool::new(false));
+    link.told_if_it_ended(
+        "project".to_owned(),
+        "forgotten".to_owned(),
+        TellOnce::new(Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        })),
+    );
+    // Time for the first ask, which is refused.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!told.load(Ordering::SeqCst), "a refusal says nothing");
+    *listing.lock().unwrap() = Listing::These(Vec::new());
+
+    pushes.send(session::Pushed::LinkBack {}).unwrap();
+
+    until("the follower is told the browser ended", || {
+        told.load(Ordering::SeqCst)
+    });
+}
+
+/// **A follower whose connection has gone is told its program ended** (#8851): no link of that
+/// connection will be opened again, so before, it waited until the window quit.
+#[test]
+fn a_followed_end_whose_connection_has_gone_is_told() {
+    let told = Arc::new(AtomicBool::new(false));
+    FollowedEnd {
+        connection: std::sync::Weak::new(),
+        root: PathBuf::from("/nowhere"),
+        stays_on: std::sync::Weak::new(),
+        project: None,
+        program: "browser".to_owned(),
+        runner: None,
+        tell: TellOnce::new(Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        })),
+    }
+    .over_the_link_open_now();
+
+    assert!(told.load(Ordering::SeqCst));
 }
 
 /// **A link to a host older than 1.39 is no link its host lists every browser to** (#8805, #2025):

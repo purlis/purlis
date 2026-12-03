@@ -15,3 +15,13 @@ Follow-ups from the third review of #8816, which settled D-8805-1 to D-8805-3.
    answers is read as D-8805-2 reads it. A host that refused the ask, or did not answer it, is
    asked again at the next of these, where before it was never asked again. *D-8851-1,
    decided in implementation.*
+
+2. **A link that has ended is handed out as open no more, and a follower whose connection has
+   gone is told** (#8851). D-8805-1 stopped an ask that dials from getting a link its host let
+   go of, but the looks that only read the link open now (`Connection::held_link_of`,
+   `link_open_now`) still answered it, and so did a link a host stays on after it ended. Those
+   now answer none, as no program is reached over such a link. A follower that waits for the
+   project's next link on a connection that has gone is told its program ended. No link of
+   that connection opens again, and it had waited until the window quit. A follower that never
+   followed over any link names no runner. It is still not told when its runner goes, which is
+   #8875. *D-8851-2, decided in implementation.*
