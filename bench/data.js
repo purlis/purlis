@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796259483912,
+  "lastUpdate": 1796261771536,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66696,6 +66696,48 @@ window.BENCHMARK_DATA = {
             "value": 102.16936999999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.117, 101.774, 102.169, 102.222, 103.128 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e4bfee95e9b99820ce929c558d38bf9185c73812",
+          "message": "A vouching branch's rules must also restrict its creation; GitLab vouches for nothing on a full page of rules (#8588) (#8736)\n\n* A merge of main into an integration branch is held only for its own CI changes (#8588)\n\nA CI file the tip holds byte for byte as a forge branch it merged has it now\n(an integration branch a main merge was made into) is no change of the push's\nown, as one the branch's old tip had is not. The forge's own advertised tips\ncount, only those in the tip's history and not in the default branch, listed\nonly for a push that would otherwise be held. A workflow resolved by hand, a\nbranch the forge does not have, and an integration branch that has moved on\nare still held.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8W6S4F1RR2CM73BAGH6JCWS\nPurlis-Persona: steward\n\n* Only a protected branch the push merged vouches for its CI files, one for all of them (#8715)\n\nA stale branch the forge still has, never merged, could vouch for an older\nworkflow (or for deleting one main added) once a chat merged it with -s ours,\nand two branches could vouch for one file each. Only the tips of branches the\nforge protects count now (GitHub branches?protected=true, which covers\nrulesets; GitLab branches whose protected is true), one of them must account\nfor every held CI file, and a forge that does not say vouches for nothing.\nThe gate also looks again at a push refused for MOST_ROW, so a merge with many\nCI files all of one protected branch goes on.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAM8YDPJ65TQVFE75G3D4Y\nPurlis-Persona: steward\n\n* fmt the #8715 tests\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WAM8YDPJ65TQVFE75G3D4Y\nPurlis-Persona: steward\n\n* Only a branch whose rules stop a direct push vouches for its CI files (#8728)\n\nGitHub counts a branch matched by any ruleset as protected, a ~ALL or\nrelease/* pattern included, and GitLab wildcards do the same, so a chat\ncould push release/x, let main's workflows change, and merge it back with\nthe old workflows vouched for. A branch now vouches only where its rules\nstop a direct push: on GitHub a pull_request or update ruleset rule, or\nclassic protection requiring reviews or restricting pushes; on GitLab a\nrule of its own exact name keeping pushes to maintainers or no one, with\nno wildcard matching it. Any error reading the rules vouches for nothing.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WE4TY9G5SGA06VJ35N4491\nPurlis-Persona: steward\n\n* A vouching branch also needs a creation rule; GitLab vouches for nothing on a full page of rules (#8728 round 4)\n\nGitHub's rules/branches/<b> returns every matching ruleset's rules and purlis\nnever reads their conditions, so a release/* or ~ALL ruleset requiring pull\nrequests vouched for a branch a chat made itself. Now pull_request or update\nmust come with a creation rule (classic: restrictions plus block_creations).\nGitLab's protected_branches is read one page of 100; a full page may hide a\nwildcard rule past it, so it now fails closed. The changelog fragment and the\nADR 0128 amendment say exactly what vouches and what to set.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WG3RYWVXSN6DY70WN8P70Y\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T00:43:20Z",
+          "tree_id": "5b030448535824ae79c0624bfd2678b849ace9db",
+          "url": "https://github.com/purlis/purlis/commit/e4bfee95e9b99820ce929c558d38bf9185c73812"
+        },
+        "date": 1796261761137,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6899725,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.658, 0.685, 0.690, 0.703, 0.733 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.489465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.160, 16.313, 16.489, 16.619, 16.663 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.263449,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.112, 101.108, 101.263, 102.142, 102.297 ms"
           }
         ]
       }
