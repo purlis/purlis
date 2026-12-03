@@ -5374,6 +5374,39 @@ fn a_followed_end_whose_connection_has_gone_is_told() {
     assert!(told.load(Ordering::SeqCst));
 }
 
+/// **A project is held on a link no more once its host says it is not, or the link ends**
+/// (#8805): an end followed over it is asked of the host only once the project is held again.
+#[test]
+fn a_project_is_held_on_a_link_no_more_once_not_held_or_once_the_link_ends() {
+    let runtime = a_runtime();
+    let host = Says::listing(
+        Hosting::running_with(ComposesNothing, StandIns::default()),
+        Listing::These(Vec::new()),
+    );
+    let pushes = host.pushes.clone();
+    let link = runtime
+        .block_on(a_link_to(host, || {}))
+        .expect("the window speaks to the host");
+    link.now_holds("project");
+    assert!(lock(&link.shared.held).projects.contains("project"));
+
+    pushes
+        .send(session::Pushed::NotHeld {
+            project: "project".into(),
+            why: "the runner started again".into(),
+        })
+        .unwrap();
+    until("the project is held no more", || {
+        !lock(&link.shared.held).projects.contains("project")
+    });
+
+    link.now_holds("project");
+    link.end();
+    until("nothing is held on a link that ended", || {
+        lock(&link.shared.held).projects.is_empty()
+    });
+}
+
 /// **A link to a host older than 1.39 is no link its host lists every browser to** (#8805, #2025):
 /// a browser it leaves out is not told ended.
 #[test]

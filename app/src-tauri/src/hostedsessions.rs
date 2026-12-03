@@ -890,12 +890,7 @@ impl Connection {
         let at =
             |runner: Option<&str>| runner.map_or(Whereabouts::Gone, |runner| roster.of(runner));
         // No link of the pool is opened again: whoever waits for one is told so (#8805).
-        let of_the_pool: Vec<Arc<Connection>> = lock(&self.pools)
-            .iter()
-            .filter(|(named, _)| pool_named(named) == pool)
-            .map(|(_, of_it)| Arc::clone(of_it))
-            .collect();
-        for of_it in of_the_pool {
+        for of_it in self.of_the_pool(pool) {
             of_it.no_link_comes_again();
         }
         for link in self.links_of_pool(pool) {
@@ -1011,16 +1006,20 @@ impl Connection {
         }
     }
 
-    /// Every link the window holds to a runner of `pool`, its draining ones too (#4271), let go
-    /// of for a removal.
-    fn links_of_pool(&self, pool: &str) -> Vec<Arc<HostLink>> {
-        let of_the_pool: Vec<Arc<Connection>> = lock(&self.pools)
+    /// The connections to a runner of `pool`: its own and each of its draining runners' (#4271).
+    fn of_the_pool(&self, pool: &str) -> Vec<Arc<Connection>> {
+        lock(&self.pools)
             .iter()
             .filter(|(named, _)| pool_named(named) == pool)
             .map(|(_, of_it)| Arc::clone(of_it))
-            .collect();
+            .collect()
+    }
+
+    /// Every link the window holds to a runner of `pool`, its draining ones too (#4271), let go
+    /// of for a removal.
+    fn links_of_pool(&self, pool: &str) -> Vec<Arc<HostLink>> {
         let mut links = Vec::new();
-        for of_it in of_the_pool {
+        for of_it in self.of_the_pool(pool) {
             of_it.removals.fetch_add(1, Ordering::SeqCst);
             links.extend(lock(&of_it.projects).drain().map(|(_, link)| link));
             links.extend(lock(&of_it.left_on_draining).drain().flat_map(|(_, on)| on));
