@@ -10,10 +10,16 @@
 //!   a window can be reached from it; the app closed, a runner away, a pool and headless `purlis
 //!   serve` never run this code.
 //! - **A refused ask** is raised once in needs-you, one item for each rule that asks ([`raise`]),
-//!   under the caps in force ([`caps_in`]), and the chat is told [`needsyou::refusal`].
+//!   under the caps in force in its project ([`caps_in`]), which hold that project's items alone,
+//!   and the chat is told [`needsyou::refusal`].
 //! - **The chat is told the person's answer at its next call** ([`tell_next_call`]): at the read
 //!   of what the person said that every turn of a chat makes, its notes are taken from needs-you
-//!   and handed to it as purlis's own word.
+//!   and handed to it as purlis's own word. Taking them holds no cap and writes nothing where
+//!   there was none, so a turn in one project never evicts another project's item (review of
+//!   #7471, round 2).
+//! - **A chat is named by its ULID alone** ([`chat_name`]). Its number is dealt again after a
+//!   restart and needs-you is the machine's, so a note kept by number could reach another chat:
+//!   a chat with no ULID yet has its ask refused as not kept, and is told nothing.
 //!
 //! Harness permission prompts are not routed here: no rule asks them (spec §3.3 leaves Asks #9,
 //! #12 and #14 to slice 08), so they stay the pane's.
@@ -33,11 +39,9 @@ pub fn reach(held: &crate::planes::Held, session: u32) -> Reach {
 }
 
 /// **How the app names a chat in needs-you**: its ULID, which a This-chat or Once grant is keyed
-/// on, or its number where it has none yet.
-pub fn chat_name(held: &crate::planes::Held, session: u32) -> String {
-    held.chats()
-        .id_of(session)
-        .unwrap_or_else(|| session.to_string())
+/// on. None where it has none yet: never its number, which a restart deals to another chat.
+pub fn chat_name(held: &crate::planes::Held, session: u32) -> Option<String> {
+    held.chats().id_of(session)
 }
 
 /// **The machine's needs-you**, where the app keeps a data home (none in a test of its own).
@@ -60,18 +64,25 @@ pub struct Refused<'a> {
     pub said: &'a str,
     /// The workspace the chat works in (empty at the project root).
     pub workspace: &'a str,
-    /// The chat ([`chat_name`]).
-    pub chat: &'a str,
+    /// The chat ([`chat_name`]): none where it has no ULID, and then nothing is kept.
+    pub chat: Option<&'a str>,
     /// Why nobody was asked.
     pub why: Why,
 }
 
-/// **Raises `refused` in `store` at `now`, one item for each rule that asks**, under `caps`, and
-/// says what the chat is told ([`needsyou::refusal`]): that it is in needs-you only where every
-/// item is.
-pub fn raise_in(store: Option<&Store>, refused: &Refused<'_>, now: u64, caps: Caps) -> String {
+/// **Raises `refused` in `store` at `now`, one item for each rule that asks**, in `project` under
+/// its `caps` (which hold that project's items alone), and says what the chat is told
+/// ([`needsyou::refusal`]): that it is in needs-you only where every item is. A chat with no ULID
+/// keeps nothing.
+pub fn raise_in(
+    store: Option<&Store>,
+    refused: &Refused<'_>,
+    project: &str,
+    now: u64,
+    caps: Caps,
+) -> String {
     let digest = needsyou::digest_of(refused.action, refused.resource.1, refused.request);
-    let kept = store.is_some_and(|store| {
+    let kept = store.zip(refused.chat).is_some_and(|(store, chat)| {
         !refused.rules.is_empty()
             && refused.rules.iter().all(|rule| {
                 let raise = Raise {
@@ -80,7 +91,8 @@ pub fn raise_in(store: Option<&Store>, refused: &Refused<'_>, now: u64, caps: Ca
                     said: refused.said,
                     request: refused.request,
                     why: refused.why,
-                    chat: refused.chat,
+                    chat,
+                    project,
                 };
                 let narrowed = Narrowed {
                     resource_kind: refused.resource.0.to_owned(),
@@ -103,24 +115,26 @@ pub fn raise(held: &crate::planes::Held, refused: &Refused<'_>) -> String {
     raise_in(
         store(held).as_ref(),
         refused,
+        &held.root().to_string_lossy(),
         crate::sandboxing::now_secs(),
         caps_in(held.root()),
     )
 }
 
 /// **Hands chat `session` what the person answered of its asks in needs-you**, taken from
-/// `store` at `now`: each is a word of purlis's on the road the person's words take, so its next
-/// turn reads it once.
+/// `store`: each is a word of purlis's on the road the person's words take, so its next turn
+/// reads it once. No cap is held, so no other item is touched, and a chat with no ULID (`chat`
+/// none) is told nothing.
 pub fn tell_next_call_in(
     store: Option<&Store>,
     talk: &mut purlis_core::dispatchtalk::Talk,
     session: u32,
-    chat: &str,
-    now: u64,
-    caps: Caps,
+    chat: Option<&str>,
 ) {
-    let Some(store) = store else { return };
-    match store.take_told(chat, now, caps) {
+    let (Some(store), Some(chat)) = (store, chat) else {
+        return;
+    };
+    match store.take_told(chat) {
         Ok(told) => {
             for one in told {
                 talk.needs_you_word(session, one);
@@ -138,9 +152,7 @@ pub fn tell_next_call(held: &crate::planes::Held, session: u32) {
         Some(&store),
         &mut held.tasks().ledger().talk,
         session,
-        &chat,
-        crate::sandboxing::now_secs(),
-        caps_in(held.root()),
+        chat.as_deref(),
     );
 }
 

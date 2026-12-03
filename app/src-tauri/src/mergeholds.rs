@@ -251,7 +251,7 @@ impl Project for Held {
         crate::needsyouasks::raise(
             self,
             &crate::needsyouasks::Refused {
-                chat: &name,
+                chat: name.as_deref(),
                 workspace: &workspace,
                 ..refused.clone()
             },
@@ -521,7 +521,7 @@ fn raise(project: &dyn Project, ask: &MergeAsk) -> Result<String, String> {
                 request: &line,
                 said: &said,
                 workspace: "",
-                chat: "",
+                chat: None,
                 why,
             },
         ));

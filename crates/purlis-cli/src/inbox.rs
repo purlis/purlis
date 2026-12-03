@@ -13,10 +13,13 @@
 //! window makes: this command has none to pass. A headless machine loosens only through the
 //! Organisation (spec §8.5).
 //!
-//! **Its caps are the ones in force** in the project it runs in (`asks.needs-you-*`, read
-//! through the policy's limits), as the window's are; outside any project it holds none, so it
-//! neither hides nor evicts what the window would keep. **A chat cannot read it**: its sandbox
-//! is denied the needs-you folder, and it is told that needs-you is the person's to read.
+//! **What it lists is held to the caps in force** in the project it runs in (`asks.needs-you-*`,
+//! read through the policy's limits); outside any project it holds none. **A deny or a dismiss
+//! holds no cap and writes only the item it answers**: needs-you is the machine's, so one
+//! project's caps never evict another project's item (review of #7471, round 2).
+//!
+//! **A chat cannot read it**: its sandbox is denied the needs-you folder, and it is told that
+//! needs-you is the person's to read.
 
 use std::process::ExitCode;
 
@@ -55,15 +58,16 @@ pub fn run(command: &InboxCommand) -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
-    let caps = caps_here();
     match command {
-        InboxCommand::List { json } => list(&store, *json, caps),
-        InboxCommand::Deny { id } => answer(&store, id, "Denied", |store, id| {
-            store.deny(id, now(), caps)
-        }),
-        InboxCommand::Dismiss { id } => answer(&store, id, "Dismissed", |store, id| {
-            store.dismiss(id, now(), caps)
-        }),
+        InboxCommand::List { json } => list(&store, *json, caps_here()),
+        // An answer holds no cap: the store is the machine's, and this project's caps must never
+        // evict another project's item (review of #7471, round 2).
+        InboxCommand::Deny { id } => {
+            answer(&store, id, "Denied", |store, id| store.deny(id, now()))
+        }
+        InboxCommand::Dismiss { id } => {
+            answer(&store, id, "Dismissed", |store, id| store.dismiss(id))
+        }
     }
 }
 

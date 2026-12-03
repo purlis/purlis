@@ -39,9 +39,12 @@
 //!   items loses its least recently raised first, so one chat cannot evict the others; the
 //!   file's 4 MiB is held the same way, by bytes, and one item is at most [`MOST_ITEM_BYTES`]),
 //!   `asks.needs-you-max-days` (past it from the first raise an item goes) and
-//!   `asks.needs-you-quiet-days` (an item nobody raised again for that long goes). They are held
-//!   on every read as well as every write, and every field is bounded ([`MOST_FIELD`] and
-//!   its kin).
+//!   `asks.needs-you-quiet-days` (an item nobody raised again for that long goes). **Each
+//!   project's caps hold its own items alone**: the store is the machine's, so they are held on a
+//!   raise, over the items of the project that raises ([`Item::project`]), and a read applies
+//!   them only to what it shows. Telling a chat, a denial and a dismissal hold no cap and write
+//!   only what they changed, so one project's turn never evicts another project's item (review
+//!   of #7471, round 2). Every field is bounded ([`MOST_FIELD`] and its kin).
 //!
 //! # Where and how
 //!
@@ -482,6 +485,10 @@ pub struct Item {
     pub first: u64,
     /// When it was last raised.
     pub last: u64,
+    /// **The project that first raised it** (its plane root), whose caps alone hold it. Empty
+    /// in a file written before it was kept: no project's caps evict that item.
+    #[serde(default)]
+    pub project: String,
 }
 
 impl Item {
@@ -516,6 +523,8 @@ pub struct Raise<'a> {
     pub why: Why,
     /// The chat that asked.
     pub chat: &'a str,
+    /// The project it is raised in (its plane root), whose caps hold its items alone.
+    pub project: &'a str,
 }
 
 // ---- the person's answers -----------------------------------------------------------------
@@ -742,6 +751,7 @@ fn fits(raise: &Raise<'_>) -> bool {
         && within(raise.action, MOST_FIELD)
         && within(raise.chat, MOST_FIELD)
         && key.resource.len() <= MOST_RESOURCE
+        && raise.project.len() <= MOST_RESOURCE
         && raise.request.len() <= MOST_REQUEST
         && key.digest == digest_of(raise.action, &key.resource, raise.request)
 }
@@ -782,7 +792,8 @@ impl Record {
     }
 
     /// **Raises an item at `now`**: a new one, or the chat added to the one with the same key and
-    /// its last time moved. Then the caps are held. `true` when the item is in needs-you after
+    /// its last time moved. Then `caps`, the raising project's, are held over that project's
+    /// items alone ([`Record::hold_caps_of`]). `true` when the item is in needs-you after
     /// that: not where a field is past its bound or the digest is not the request's, nor where
     /// the caps let it go at once (a re-raise past the most days), and the chat is not to be told
     /// it is there.
@@ -844,6 +855,7 @@ impl Record {
                     chats: vec![raise.chat.to_owned()],
                     first: now,
                     last: now,
+                    project: raise.project.to_owned(),
                 };
                 if size_of(&item) > MOST_ITEM_BYTES {
                     return false;
@@ -851,28 +863,43 @@ impl Record {
                 self.items.push(item);
             }
         }
-        self.hold_caps(now, caps);
+        self.hold_caps_of(raise.project, now, caps);
         self.items.iter().any(|one| one.key == key)
     }
 
-    /// **Holds the caps at `now`**: what is too old or too quiet goes, then, while there are too
-    /// many, the least recently raised item of the chat holding the most (so one chat cannot
-    /// push the others out). Each [`Store`] read and write does it.
+    /// **Holds the caps at `now` over every item**: what [`Store::read`] shows. Never written:
+    /// one project's caps may hide another's item from its own view, never evict it.
     pub fn hold_caps(&mut self, now: u64, caps: Caps) {
+        self.hold(None, now, caps);
+    }
+
+    /// **Holds the caps of `project` at `now` over its own items**, as a raise in it does: what is
+    /// too old or too quiet goes, then, while it has too many, the least recently raised item of
+    /// the chat holding the most (so one chat cannot push the others out). Another project's
+    /// items are neither counted nor touched.
+    pub fn hold_caps_of(&mut self, project: &str, now: u64, caps: Caps) {
+        self.hold(Some(project), now, caps);
+    }
+
+    fn hold(&mut self, project: Option<&str>, now: u64, caps: Caps) {
+        let held_here = |one: &Item| project.is_none_or(|project| one.project == project);
         self.items.retain(|one| {
-            now.saturating_sub(one.first) <= caps.max_days.saturating_mul(DAY)
-                && now.saturating_sub(one.last) <= caps.quiet_days.saturating_mul(DAY)
+            !held_here(one)
+                || (now.saturating_sub(one.first) <= caps.max_days.saturating_mul(DAY)
+                    && now.saturating_sub(one.last) <= caps.quiet_days.saturating_mul(DAY))
         });
         self.items.sort_by_key(|one| one.last);
         let mut held: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-        for one in &self.items {
+        for one in self.items.iter().filter(|one| held_here(one)) {
             *held.entry(owner(one).to_owned()).or_default() += 1;
         }
-        while self.items.len() > caps.max_items {
+        let mut count: usize = held.values().sum();
+        while count > caps.max_items {
             // The heaviest chat; of equals, the one whose item is the least recent.
             let heaviest = self
                 .items
                 .iter()
+                .filter(|one| held_here(one))
                 .map(|one| (held[owner(one)], owner(one)))
                 .fold(None::<(usize, &str)>, |best, now| match best {
                     Some(best) if best.0 >= now.0 => Some(best),
@@ -880,11 +907,17 @@ impl Record {
                 })
                 .map(|(_, chat)| chat.to_owned());
             let Some(chat) = heaviest else { break };
-            if let Some(at) = self.items.iter().position(|one| owner(one) == chat) {
-                self.items.remove(at);
-                if let Some(count) = held.get_mut(&chat) {
-                    *count -= 1;
-                }
+            let Some(at) = self
+                .items
+                .iter()
+                .position(|one| held_here(one) && owner(one) == chat)
+            else {
+                break;
+            };
+            self.items.remove(at);
+            count -= 1;
+            if let Some(of_chat) = held.get_mut(&chat) {
+                *of_chat -= 1;
             }
         }
     }
@@ -1050,6 +1083,13 @@ impl Store {
     /// (permissions, a device error) is an error, and a change is then refused rather than
     /// written over what could not be read.
     pub fn read(&self, now: u64, caps: Caps) -> io::Result<Record> {
+        let mut record = self.load()?;
+        record.hold_caps(now, caps);
+        Ok(record)
+    }
+
+    /// The record as kept, no cap held: what a change starts from.
+    fn load(&self) -> io::Result<Record> {
         use std::io::Read as _;
         let file = match std::fs::File::open(self.file()) {
             Ok(file) => file,
@@ -1061,16 +1101,12 @@ impl Store {
         if text.len() as u64 > MOST_BYTES {
             return Ok(Record::default());
         }
-        let mut record: Record = serde_json::from_slice(&text).unwrap_or_default();
-        record.hold_caps(now, caps);
-        Ok(record)
+        Ok(serde_json::from_slice(&text).unwrap_or_default())
     }
 
     /// Raises an item ([`Record::raise`]); `true` when it is in needs-you after the caps.
     pub fn raise(&self, raise: Raise<'_>, now: u64, caps: Caps) -> io::Result<bool> {
-        let mut kept = false;
-        self.change(now, caps, |record| kept = record.raise(raise, now, caps))?;
-        Ok(kept)
+        self.raise_narrowed(raise, Narrowed::default(), now, caps)
     }
 
     /// [`Store::raise`], with the resource's kind and the narrowing context
@@ -1083,51 +1119,62 @@ impl Store {
         caps: Caps,
     ) -> io::Result<bool> {
         let mut kept = false;
-        self.change(now, caps, |record| {
+        self.change(|record| {
             kept = record.raise_narrowed(raise, narrowed, now, caps);
+            true
         })?;
         Ok(kept)
     }
 
     /// Denies the item whose id starts with `id` ([`Record::deny`]); none where no one item does.
-    pub fn deny(&self, id: &str, now: u64, caps: Caps) -> io::Result<Option<Item>> {
+    /// No cap is held: an answer evicts nothing.
+    pub fn deny(&self, id: &str, now: u64) -> io::Result<Option<Item>> {
         let mut gone = None;
-        self.change(now, caps, |record| {
+        self.change(|record| {
             if let Some(key) = record.find(id).map(|one| one.key.clone()) {
                 gone = record.deny(&key, now);
             }
+            gone.is_some()
         })?;
         Ok(gone)
     }
 
-    /// Dismisses the item whose id starts with `id` ([`Record::dismiss`]).
-    pub fn dismiss(&self, id: &str, now: u64, caps: Caps) -> io::Result<Option<Item>> {
+    /// Dismisses the item whose id starts with `id` ([`Record::dismiss`]). No cap is held.
+    pub fn dismiss(&self, id: &str) -> io::Result<Option<Item>> {
         let mut gone = None;
-        self.change(now, caps, |record| {
+        self.change(|record| {
             if let Some(key) = record.find(id).map(|one| one.key.clone()) {
                 gone = record.dismiss(&key);
             }
+            gone.is_some()
         })?;
         Ok(gone)
     }
 
-    /// The notes `chat` is to be told, taken ([`Record::take_told`]).
-    pub fn take_told(&self, chat: &str, now: u64, caps: Caps) -> io::Result<Vec<Told>> {
+    /// The notes `chat` is to be told, taken ([`Record::take_told`]). No cap is held, and the file
+    /// is written only where there was a note: a chat's every turn reads it.
+    pub fn take_told(&self, chat: &str) -> io::Result<Vec<Told>> {
         let mut mine = Vec::new();
-        self.change(now, caps, |record| mine = record.take_told(chat))?;
+        self.change(|record| {
+            mine = record.take_told(chat);
+            !mine.is_empty()
+        })?;
         Ok(mine)
     }
 
-    /// Reads the record, lets `change` edit it and writes it back under the lock on its folder.
-    /// A file that cannot be read for a reason other than being absent is not written over; one
-    /// that would pass [`MOST_BYTES`] is written without items first, the least recently raised of the
-    /// owner holding the most bytes each time, so one chat's flood never evicts another's item.
-    pub fn change(&self, now: u64, caps: Caps, change: impl FnOnce(&mut Record)) -> io::Result<()> {
+    /// Reads the record as kept, lets `change` edit it and, where it says it changed something,
+    /// writes it back under the lock on its folder. It holds no cap of its own: a raise holds its
+    /// project's ([`Record::raise_narrowed`]). A file that cannot be read for a reason other than
+    /// being absent is not written over; one that would pass [`MOST_BYTES`] is written without
+    /// items first, the least recently raised of the owner holding the most bytes each time, so
+    /// one chat's flood never evicts another's item.
+    pub fn change(&self, change: impl FnOnce(&mut Record) -> bool) -> io::Result<()> {
         crate::rewrite::create_dir_all(&self.dir)?;
         let _held = crate::rewrite::Lock::bounded(&self.dir)?;
-        let mut record = self.read(now, caps)?;
-        change(&mut record);
-        record.hold_caps(now, caps);
+        let mut record = self.load()?;
+        if !change(&mut record) {
+            return Ok(());
+        }
         let text = loop {
             let text = serde_json::to_vec(&record).map_err(io::Error::other)?;
             if text.len() as u64 <= MOST_BYTES {
