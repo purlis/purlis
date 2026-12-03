@@ -92,7 +92,8 @@
                   "act": null,
                   "tip": []
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:api/on-base",
@@ -133,7 +134,8 @@
                   "act": null,
                   "tip": []
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:api/squashed",
@@ -174,7 +176,8 @@
                   "act": null,
                   "tip": []
                 },
-                "working": null
+                "working": null,
+                "stale": false
               }
             ]
           },
@@ -231,7 +234,8 @@
                   "act": null,
                   "tip": []
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:web/slow-1",
@@ -266,7 +270,8 @@
                   "act": null,
                   "tip": []
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:web/slow-2",
@@ -301,7 +306,8 @@
                   "act": null,
                   "tip": []
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:web/slow-3",
@@ -336,7 +342,8 @@
                   "act": null,
                   "tip": []
                 },
-                "working": null
+                "working": null,
+                "stale": false
               }
             ]
           }
@@ -400,7 +407,8 @@
               "act": null,
               "tip": []
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -444,7 +452,8 @@
               "act": null,
               "tip": []
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -488,7 +497,8 @@
               "act": null,
               "tip": []
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -526,7 +536,8 @@
               "act": null,
               "tip": []
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -564,7 +575,8 @@
               "act": null,
               "tip": []
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -602,7 +614,8 @@
               "act": null,
               "tip": []
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -640,7 +653,8 @@
               "act": null,
               "tip": []
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         }
       ],
