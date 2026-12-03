@@ -306,9 +306,9 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "not_worked_in",
+        "kind": "proposed",
         "of": {
-          "restored": true
+          "kind": "not_chosen_yet"
         }
       }
     },
@@ -348,10 +348,9 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "young",
+        "kind": "not_worked_in",
         "of": {
-          "until": "2025-11-25T16:00:00Z",
-          "restored": false
+          "restored": true
         }
       }
     },
@@ -391,9 +390,10 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "held",
+        "kind": "young",
         "of": {
-          "by": "Fix the merge queue"
+          "until": "2025-11-25T16:00:00Z",
+          "restored": false
         }
       }
     },
@@ -433,7 +433,10 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "other_disk"
+        "kind": "held",
+        "of": {
+          "by": "Fix the merge queue"
+        }
       }
     },
     "reasons": [],
@@ -472,8 +475,7 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "retrying",
-        "of": 2
+        "kind": "other_disk"
       }
     },
     "reasons": [],
@@ -512,11 +514,8 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "failed",
-        "of": {
-          "kind": "no_permission",
-          "of": "/x"
-        }
+        "kind": "retrying",
+        "of": 2
       }
     },
     "reasons": [],
@@ -555,15 +554,10 @@
     "state": {
       "kind": "finished",
       "of": {
-        "kind": "set_aside",
+        "kind": "failed",
         "of": {
-          "why": {
-            "kind": "could_not_finish",
-            "of": {
-              "kind": "disk_full"
-            }
-          },
-          "path": "/trash/01J"
+          "kind": "no_permission",
+          "of": "/x"
         }
       }
     },
@@ -601,9 +595,18 @@
     "path": "/plane/.worktrees/purlis/fix-14",
     "title": null,
     "state": {
-      "kind": "removing",
+      "kind": "finished",
       "of": {
-        "by_you": true
+        "kind": "set_aside",
+        "of": {
+          "why": {
+            "kind": "could_not_finish",
+            "of": {
+              "kind": "disk_full"
+            }
+          },
+          "path": "/trash/01J"
+        }
       }
     },
     "reasons": [],
@@ -640,9 +643,9 @@
     "path": "/plane/.worktrees/purlis/fix-15",
     "title": null,
     "state": {
-      "kind": "dormant",
+      "kind": "removing",
       "of": {
-        "has_folder": false
+        "by_you": true
       }
     },
     "reasons": [],
@@ -679,7 +682,10 @@
     "path": "/plane/.worktrees/purlis/fix-16",
     "title": null,
     "state": {
-      "kind": "gone"
+      "kind": "dormant",
+      "of": {
+        "has_folder": false
+      }
     },
     "reasons": [],
     "size": {
@@ -696,6 +702,42 @@
     "busy": null,
     "words": {
       "name": "fix-16",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": []
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-17",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-17-00000011",
+    "branch": "fix-17",
+    "path": "/plane/.worktrees/purlis/fix-17",
+    "title": null,
+    "state": {
+      "kind": "gone"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "fix-17",
       "short": null,
       "second": null,
       "clamp": 1,

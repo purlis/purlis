@@ -8,27 +8,27 @@
       },
       "totals": {
         "bytes": null,
-        "folders": 157,
+        "folders": 158,
         "can_go": null,
         "can_go_finished": null,
         "can_go_build_outputs": null,
         "dormant": null,
         "dormant_can_go": null,
         "dormant_can_go_count": 0,
-        "set_aside_bytes": 15059523809.52381,
+        "set_aside_bytes": 12047619047.619047,
         "unmeasured": 0,
         "upper_bound": false
       },
       "counts": {
         "needs_you": 10,
         "working": 10,
-        "finished": 100,
-        "finished_can_go": 30,
+        "finished": 104,
+        "finished_can_go": 40,
         "finished_held": 10,
-        "dormant": 9,
+        "dormant": 8,
         "unfinished": 10,
-        "gone": 9,
-        "set_aside": 10
+        "gone": 8,
+        "set_aside": 8
       },
       "repos": [
         {
@@ -38,14 +38,14 @@
           },
           "subtotal": {
             "bytes": null,
-            "folders": 112,
+            "folders": 113,
             "can_go": null,
             "can_go_finished": null,
             "can_go_build_outputs": null,
             "dormant": null,
             "dormant_can_go": null,
             "dormant_can_go_count": 0,
-            "set_aside_bytes": 10541666666.666666,
+            "set_aside_bytes": 9035714285.714285,
             "unmeasured": 0,
             "upper_bound": false
           },
@@ -402,9 +402,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "not_worked_in",
+                  "kind": "proposed",
                   "of": {
-                    "restored": true
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -448,10 +448,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
+                  "kind": "not_worked_in",
                   "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
+                    "restored": true
                   }
                 }
               },
@@ -495,9 +494,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "young",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
                   }
                 }
               },
@@ -541,7 +541,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "held",
+                  "of": {
+                    "by": "Fix the merge queue"
+                  }
                 }
               },
               "reasons": [],
@@ -584,8 +587,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
@@ -628,11 +630,8 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
-                  "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
-                  }
+                  "kind": "retrying",
+                  "of": 2
                 }
               },
               "reasons": [],
@@ -675,15 +674,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
+                  "kind": "failed",
                   "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
+                    "kind": "no_permission",
+                    "of": "/x"
                   }
                 }
               },
@@ -725,9 +719,18 @@
               "path": "/plane/.worktrees/purlis/fix-14",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
                 }
               },
               "reasons": [],
@@ -768,9 +771,9 @@
               "path": "/plane/.worktrees/purlis/fix-15",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "removing",
                 "of": {
-                  "has_folder": false
+                  "by_you": true
                 }
               },
               "reasons": [],
@@ -811,7 +814,10 @@
               "path": "/plane/.worktrees/purlis/fix-16",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
               },
               "reasons": [],
               "size": {
@@ -851,7 +857,7 @@
               "path": "/plane/.worktrees/purlis/fix-17",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "gone"
               },
               "reasons": [],
               "size": {
@@ -889,6 +895,46 @@
               "piece": "fix-18-00000012",
               "branch": "fix-18",
               "path": "/plane/.worktrees/purlis/fix-18",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-18",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-19",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-19-00000013",
+              "branch": "fix-19",
+              "path": "/plane/.worktrees/purlis/fix-19",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -936,46 +982,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-18",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-19",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-19-00000013",
-              "branch": "fix-19",
-              "path": "/plane/.worktrees/purlis/fix-19",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-19",
                 "short": null,
                 "second": null,
@@ -996,7 +1002,7 @@
               "path": "/plane/.worktrees/purlis/fix-20",
               "title": null,
               "state": {
-                "kind": "unfinished"
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -1036,10 +1042,7 @@
               "path": "/plane/.worktrees/purlis/fix-21",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -1081,13 +1084,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -1132,8 +1129,10 @@
                 "of": {
                   "kind": "proposed",
                   "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
                   }
                 }
               },
@@ -1177,9 +1176,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "not_worked_in",
+                  "kind": "proposed",
                   "of": {
-                    "restored": true
+                    "kind": "setting_unsaved",
+                    "of": "full"
                   }
                 }
               },
@@ -1223,10 +1223,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
+                  "kind": "proposed",
                   "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -1270,9 +1269,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "not_worked_in",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "restored": true
                   }
                 }
               },
@@ -1316,7 +1315,11 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "young",
+                  "of": {
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
+                  }
                 }
               },
               "reasons": [],
@@ -1359,8 +1362,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "held",
+                  "of": {
+                    "by": "Fix the merge queue"
+                  }
                 }
               },
               "reasons": [],
@@ -1403,11 +1408,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
-                  "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
-                  }
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
@@ -1450,16 +1451,8 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
-                  "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
-                  }
+                  "kind": "retrying",
+                  "of": 2
                 }
               },
               "reasons": [],
@@ -1500,9 +1493,13 @@
               "path": "/plane/.worktrees/purlis/fix-31",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "failed",
+                  "of": {
+                    "kind": "no_permission",
+                    "of": "/x"
+                  }
                 }
               },
               "reasons": [],
@@ -1543,9 +1540,18 @@
               "path": "/plane/.worktrees/purlis/fix-32",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "finished",
                 "of": {
-                  "has_folder": false
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
                 }
               },
               "reasons": [],
@@ -1586,7 +1592,10 @@
               "path": "/plane/.worktrees/purlis/fix-33",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "removing",
+                "of": {
+                  "by_you": true
+                }
               },
               "reasons": [],
               "size": {
@@ -1626,7 +1635,10 @@
               "path": "/plane/.worktrees/purlis/fix-34",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
               },
               "reasons": [],
               "size": {
@@ -1664,6 +1676,86 @@
               "piece": "fix-35-00000023",
               "branch": "fix-35",
               "path": "/plane/.worktrees/purlis/fix-35",
+              "title": null,
+              "state": {
+                "kind": "gone"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-35",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-36",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-36-00000024",
+              "branch": "fix-36",
+              "path": "/plane/.worktrees/purlis/fix-36",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-36",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-37",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-37-00000025",
+              "branch": "fix-37",
+              "path": "/plane/.worktrees/purlis/fix-37",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -1711,86 +1803,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-35",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-36",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-36-00000024",
-              "branch": "fix-36",
-              "path": "/plane/.worktrees/purlis/fix-36",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-36",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-37",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-37-00000025",
-              "branch": "fix-37",
-              "path": "/plane/.worktrees/purlis/fix-37",
-              "title": null,
-              "state": {
-                "kind": "unfinished"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-37",
                 "short": null,
                 "second": null,
@@ -1811,10 +1823,7 @@
               "path": "/plane/.worktrees/purlis/fix-38",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -1854,16 +1863,7 @@
               "path": "/plane/.worktrees/purlis/fix-39",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -1905,11 +1905,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
-                  }
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -1952,9 +1948,12 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "not_worked_in",
+                  "kind": "proposed",
                   "of": {
-                    "restored": true
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
                   }
                 }
               },
@@ -1998,10 +1997,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
+                  "kind": "proposed",
                   "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
+                    "kind": "setting_unsaved",
+                    "of": "full"
                   }
                 }
               },
@@ -2045,9 +2044,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "proposed",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -2091,7 +2090,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "not_worked_in",
+                  "of": {
+                    "restored": true
+                  }
                 }
               },
               "reasons": [],
@@ -2134,8 +2136,11 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "young",
+                  "of": {
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
+                  }
                 }
               },
               "reasons": [],
@@ -2178,10 +2183,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
+                  "kind": "held",
                   "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
+                    "by": "Fix the merge queue"
                   }
                 }
               },
@@ -2225,16 +2229,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
-                  "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
-                  }
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
@@ -2275,9 +2270,10 @@
               "path": "/plane/.worktrees/purlis/fix-48",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "retrying",
+                  "of": 2
                 }
               },
               "reasons": [],
@@ -2318,9 +2314,13 @@
               "path": "/plane/.worktrees/purlis/fix-49",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "finished",
                 "of": {
-                  "has_folder": false
+                  "kind": "failed",
+                  "of": {
+                    "kind": "no_permission",
+                    "of": "/x"
+                  }
                 }
               },
               "reasons": [],
@@ -2361,7 +2361,19 @@
               "path": "/plane/.worktrees/purlis/fix-50",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "finished",
+                "of": {
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
+                }
               },
               "reasons": [],
               "size": {
@@ -2401,7 +2413,10 @@
               "path": "/plane/.worktrees/purlis/fix-51",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "removing",
+                "of": {
+                  "by_you": true
+                }
               },
               "reasons": [],
               "size": {
@@ -2439,6 +2454,129 @@
               "piece": "fix-52-00000034",
               "branch": "fix-52",
               "path": "/plane/.worktrees/purlis/fix-52",
+              "title": null,
+              "state": {
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-52",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-53",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-53-00000035",
+              "branch": "fix-53",
+              "path": "/plane/.worktrees/purlis/fix-53",
+              "title": null,
+              "state": {
+                "kind": "gone"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-53",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-54",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-54-00000036",
+              "branch": "fix-54",
+              "path": "/plane/.worktrees/purlis/fix-54",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-54",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-55",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-55-00000037",
+              "branch": "fix-55",
+              "path": "/plane/.worktrees/purlis/fix-55",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -2486,129 +2624,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-52",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-53",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-53-00000035",
-              "branch": "fix-53",
-              "path": "/plane/.worktrees/purlis/fix-53",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-53",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-54",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-54-00000036",
-              "branch": "fix-54",
-              "path": "/plane/.worktrees/purlis/fix-54",
-              "title": null,
-              "state": {
-                "kind": "unfinished"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-54",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-55",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-55-00000037",
-              "branch": "fix-55",
-              "path": "/plane/.worktrees/purlis/fix-55",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-55",
                 "short": null,
                 "second": null,
@@ -2629,16 +2644,7 @@
               "path": "/plane/.worktrees/purlis/fix-56",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
-                }
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -2678,14 +2684,7 @@
               "path": "/plane/.worktrees/purlis/fix-57",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
-                  }
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -2727,10 +2726,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "not_worked_in",
-                  "of": {
-                    "restored": true
-                  }
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -2773,10 +2769,12 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
+                  "kind": "proposed",
                   "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
                   }
                 }
               },
@@ -2820,9 +2818,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "proposed",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "kind": "setting_unsaved",
+                    "of": "full"
                   }
                 }
               },
@@ -2866,7 +2865,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "proposed",
+                  "of": {
+                    "kind": "not_chosen_yet"
+                  }
                 }
               },
               "reasons": [],
@@ -2909,8 +2911,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "not_worked_in",
+                  "of": {
+                    "restored": true
+                  }
                 }
               },
               "reasons": [],
@@ -2953,10 +2957,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
+                  "kind": "young",
                   "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
                   }
                 }
               },
@@ -3000,15 +3004,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
+                  "kind": "held",
                   "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
+                    "by": "Fix the merge queue"
                   }
                 }
               },
@@ -3050,9 +3048,9 @@
               "path": "/plane/.worktrees/purlis/fix-65",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
@@ -3093,9 +3091,10 @@
               "path": "/plane/.worktrees/purlis/fix-66",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "finished",
                 "of": {
-                  "has_folder": false
+                  "kind": "retrying",
+                  "of": 2
                 }
               },
               "reasons": [],
@@ -3136,7 +3135,14 @@
               "path": "/plane/.worktrees/purlis/fix-67",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "finished",
+                "of": {
+                  "kind": "failed",
+                  "of": {
+                    "kind": "no_permission",
+                    "of": "/x"
+                  }
+                }
               },
               "reasons": [],
               "size": {
@@ -3176,7 +3182,19 @@
               "path": "/plane/.worktrees/purlis/fix-68",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "finished",
+                "of": {
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
+                }
               },
               "reasons": [],
               "size": {
@@ -3214,6 +3232,172 @@
               "piece": "fix-69-00000045",
               "branch": "fix-69",
               "path": "/plane/.worktrees/purlis/fix-69",
+              "title": null,
+              "state": {
+                "kind": "removing",
+                "of": {
+                  "by_you": true
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-69",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-70",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-70-00000046",
+              "branch": "fix-70",
+              "path": "/plane/.worktrees/purlis/fix-70",
+              "title": null,
+              "state": {
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-70",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-71",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-71-00000047",
+              "branch": "fix-71",
+              "path": "/plane/.worktrees/purlis/fix-71",
+              "title": null,
+              "state": {
+                "kind": "gone"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-71",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-72",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-72-00000048",
+              "branch": "fix-72",
+              "path": "/plane/.worktrees/purlis/fix-72",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-72",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-73",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-73-00000049",
+              "branch": "fix-73",
+              "path": "/plane/.worktrees/purlis/fix-73",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -3261,178 +3445,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-69",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-70",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-70-00000046",
-              "branch": "fix-70",
-              "path": "/plane/.worktrees/purlis/fix-70",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-70",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-71",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-71-00000047",
-              "branch": "fix-71",
-              "path": "/plane/.worktrees/purlis/fix-71",
-              "title": null,
-              "state": {
-                "kind": "unfinished"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-71",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-72",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-72-00000048",
-              "branch": "fix-72",
-              "path": "/plane/.worktrees/purlis/fix-72",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-72",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-73",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-73-00000049",
-              "branch": "fix-73",
-              "path": "/plane/.worktrees/purlis/fix-73",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-73",
                 "short": null,
                 "second": null,
@@ -3453,14 +3465,7 @@
               "path": "/plane/.worktrees/purlis/fix-74",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
-                  }
-                }
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -3500,13 +3505,7 @@
               "path": "/plane/.worktrees/purlis/fix-75",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "not_worked_in",
-                  "of": {
-                    "restored": true
-                  }
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -3548,11 +3547,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
-                  "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
-                  }
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -3595,9 +3590,12 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "proposed",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
                   }
                 }
               },
@@ -3641,7 +3639,11 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "proposed",
+                  "of": {
+                    "kind": "setting_unsaved",
+                    "of": "full"
+                  }
                 }
               },
               "reasons": [],
@@ -3684,8 +3686,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "proposed",
+                  "of": {
+                    "kind": "not_chosen_yet"
+                  }
                 }
               },
               "reasons": [],
@@ -3728,10 +3732,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
+                  "kind": "not_worked_in",
                   "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
+                    "restored": true
                   }
                 }
               },
@@ -3775,15 +3778,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
+                  "kind": "young",
                   "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
                   }
                 }
               },
@@ -3825,9 +3823,12 @@
               "path": "/plane/.worktrees/purlis/fix-82",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "held",
+                  "of": {
+                    "by": "Fix the merge queue"
+                  }
                 }
               },
               "reasons": [],
@@ -3868,9 +3869,9 @@
               "path": "/plane/.worktrees/purlis/fix-83",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "finished",
                 "of": {
-                  "has_folder": false
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
@@ -3911,7 +3912,11 @@
               "path": "/plane/.worktrees/purlis/fix-84",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "finished",
+                "of": {
+                  "kind": "retrying",
+                  "of": 2
+                }
               },
               "reasons": [],
               "size": {
@@ -3951,7 +3956,14 @@
               "path": "/plane/.worktrees/purlis/fix-85",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "finished",
+                "of": {
+                  "kind": "failed",
+                  "of": {
+                    "kind": "no_permission",
+                    "of": "/x"
+                  }
+                }
               },
               "reasons": [],
               "size": {
@@ -3989,6 +4001,224 @@
               "piece": "fix-86-00000056",
               "branch": "fix-86",
               "path": "/plane/.worktrees/purlis/fix-86",
+              "title": null,
+              "state": {
+                "kind": "finished",
+                "of": {
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-86",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-87",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-87-00000057",
+              "branch": "fix-87",
+              "path": "/plane/.worktrees/purlis/fix-87",
+              "title": null,
+              "state": {
+                "kind": "removing",
+                "of": {
+                  "by_you": true
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-87",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-88",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-88-00000058",
+              "branch": "fix-88",
+              "path": "/plane/.worktrees/purlis/fix-88",
+              "title": null,
+              "state": {
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-88",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-89",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-89-00000059",
+              "branch": "fix-89",
+              "path": "/plane/.worktrees/purlis/fix-89",
+              "title": null,
+              "state": {
+                "kind": "gone"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-89",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-90",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-90-0000005a",
+              "branch": "fix-90",
+              "path": "/plane/.worktrees/purlis/fix-90",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-90",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-91",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-91-0000005b",
+              "branch": "fix-91",
+              "path": "/plane/.worktrees/purlis/fix-91",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -4036,225 +4266,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-86",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-87",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-87-00000057",
-              "branch": "fix-87",
-              "path": "/plane/.worktrees/purlis/fix-87",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-87",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-88",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-88-00000058",
-              "branch": "fix-88",
-              "path": "/plane/.worktrees/purlis/fix-88",
-              "title": null,
-              "state": {
-                "kind": "unfinished"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-88",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-89",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-89-00000059",
-              "branch": "fix-89",
-              "path": "/plane/.worktrees/purlis/fix-89",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-89",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-90",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-90-0000005a",
-              "branch": "fix-90",
-              "path": "/plane/.worktrees/purlis/fix-90",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-90",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-91",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-91-0000005b",
-              "branch": "fix-91",
-              "path": "/plane/.worktrees/purlis/fix-91",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
-                  }
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-91",
                 "short": null,
                 "second": null,
@@ -4275,13 +4286,7 @@
               "path": "/plane/.worktrees/purlis/fix-92",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "not_worked_in",
-                  "of": {
-                    "restored": true
-                  }
-                }
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -4321,14 +4326,7 @@
               "path": "/plane/.worktrees/purlis/fix-93",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "young",
-                  "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
-                  }
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -4370,10 +4368,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
-                  "of": {
-                    "by": "Fix the merge queue"
-                  }
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -4416,7 +4411,13 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "proposed",
+                  "of": {
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
+                  }
                 }
               },
               "reasons": [],
@@ -4459,8 +4460,11 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "proposed",
+                  "of": {
+                    "kind": "setting_unsaved",
+                    "of": "full"
+                  }
                 }
               },
               "reasons": [],
@@ -4503,10 +4507,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
+                  "kind": "proposed",
                   "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -4550,15 +4553,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
+                  "kind": "not_worked_in",
                   "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
+                    "restored": true
                   }
                 }
               },
@@ -4600,9 +4597,13 @@
               "path": "/plane/.worktrees/purlis/fix-99",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "young",
+                  "of": {
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
+                  }
                 }
               },
               "reasons": [],
@@ -4643,9 +4644,12 @@
               "path": "/plane/.worktrees/purlis/fix-100",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "finished",
                 "of": {
-                  "has_folder": false
+                  "kind": "held",
+                  "of": {
+                    "by": "Fix the merge queue"
+                  }
                 }
               },
               "reasons": [],
@@ -4686,7 +4690,10 @@
               "path": "/plane/.worktrees/purlis/fix-101",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "finished",
+                "of": {
+                  "kind": "other_disk"
+                }
               },
               "reasons": [],
               "size": {
@@ -4726,7 +4733,11 @@
               "path": "/plane/.worktrees/purlis/fix-102",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "finished",
+                "of": {
+                  "kind": "retrying",
+                  "of": 2
+                }
               },
               "reasons": [],
               "size": {
@@ -4764,6 +4775,271 @@
               "piece": "fix-103-00000067",
               "branch": "fix-103",
               "path": "/plane/.worktrees/purlis/fix-103",
+              "title": null,
+              "state": {
+                "kind": "finished",
+                "of": {
+                  "kind": "failed",
+                  "of": {
+                    "kind": "no_permission",
+                    "of": "/x"
+                  }
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-103",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-104",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-104-00000068",
+              "branch": "fix-104",
+              "path": "/plane/.worktrees/purlis/fix-104",
+              "title": null,
+              "state": {
+                "kind": "finished",
+                "of": {
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-104",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-105",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-105-00000069",
+              "branch": "fix-105",
+              "path": "/plane/.worktrees/purlis/fix-105",
+              "title": null,
+              "state": {
+                "kind": "removing",
+                "of": {
+                  "by_you": true
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-105",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-106",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-106-0000006a",
+              "branch": "fix-106",
+              "path": "/plane/.worktrees/purlis/fix-106",
+              "title": null,
+              "state": {
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-106",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-107",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-107-0000006b",
+              "branch": "fix-107",
+              "path": "/plane/.worktrees/purlis/fix-107",
+              "title": null,
+              "state": {
+                "kind": "gone"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-107",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-108",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-108-0000006c",
+              "branch": "fix-108",
+              "path": "/plane/.worktrees/purlis/fix-108",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-108",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 6:purlis/fix-109",
+              "kind": "branch",
+              "repo": "purlis",
+              "piece": "fix-109-0000006d",
+              "branch": "fix-109",
+              "path": "/plane/.worktrees/purlis/fix-109",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -4811,271 +5087,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-103",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-104",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-104-00000068",
-              "branch": "fix-104",
-              "path": "/plane/.worktrees/purlis/fix-104",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-104",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-105",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-105-00000069",
-              "branch": "fix-105",
-              "path": "/plane/.worktrees/purlis/fix-105",
-              "title": null,
-              "state": {
-                "kind": "unfinished"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-105",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-106",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-106-0000006a",
-              "branch": "fix-106",
-              "path": "/plane/.worktrees/purlis/fix-106",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-106",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-107",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-107-0000006b",
-              "branch": "fix-107",
-              "path": "/plane/.worktrees/purlis/fix-107",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-107",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-108",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-108-0000006c",
-              "branch": "fix-108",
-              "path": "/plane/.worktrees/purlis/fix-108",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
-                  }
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-108",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 6:purlis/fix-109",
-              "kind": "branch",
-              "repo": "purlis",
-              "piece": "fix-109-0000006d",
-              "branch": "fix-109",
-              "path": "/plane/.worktrees/purlis/fix-109",
-              "title": null,
-              "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "not_worked_in",
-                  "of": {
-                    "restored": true
-                  }
-                }
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-109",
                 "short": null,
                 "second": null,
@@ -5096,14 +5107,7 @@
               "path": "/plane/.worktrees/purlis/fix-110",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "young",
-                  "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
-                  }
-                }
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -5143,13 +5147,7 @@
               "path": "/plane/.worktrees/purlis/fix-111",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "held",
-                  "of": {
-                    "by": "Fix the merge queue"
-                  }
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -5191,7 +5189,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -5234,8 +5232,13 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "proposed",
+                  "of": {
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
+                  }
                 }
               },
               "reasons": [],
@@ -5278,10 +5281,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
+                  "kind": "proposed",
                   "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
+                    "kind": "setting_unsaved",
+                    "of": "full"
                   }
                 }
               },
@@ -5325,15 +5328,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
+                  "kind": "proposed",
                   "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -5375,9 +5372,12 @@
               "path": "/plane/.worktrees/purlis/fix-116",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "not_worked_in",
+                  "of": {
+                    "restored": true
+                  }
                 }
               },
               "reasons": [],
@@ -5418,9 +5418,13 @@
               "path": "/plane/.worktrees/purlis/fix-117",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "finished",
                 "of": {
-                  "has_folder": false
+                  "kind": "young",
+                  "of": {
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
+                  }
                 }
               },
               "reasons": [],
@@ -5461,7 +5465,13 @@
               "path": "/plane/.worktrees/purlis/fix-118",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "finished",
+                "of": {
+                  "kind": "held",
+                  "of": {
+                    "by": "Fix the merge queue"
+                  }
+                }
               },
               "reasons": [],
               "size": {
@@ -5501,7 +5511,10 @@
               "path": "/plane/.worktrees/purlis/fix-119",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "finished",
+                "of": {
+                  "kind": "other_disk"
+                }
               },
               "reasons": [],
               "size": {
@@ -5548,7 +5561,7 @@
             "dormant": null,
             "dormant_can_go": null,
             "dormant_can_go_count": 0,
-            "set_aside_bytes": 4517857142.857142,
+            "set_aside_bytes": 3011904761.904762,
             "unmeasured": 0,
             "upper_bound": false
           },
@@ -5905,9 +5918,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "not_worked_in",
+                  "kind": "proposed",
                   "of": {
-                    "restored": true
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -5951,10 +5964,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
+                  "kind": "not_worked_in",
                   "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
+                    "restored": true
                   }
                 }
               },
@@ -5998,9 +6010,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "young",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
                   }
                 }
               },
@@ -6044,7 +6057,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "held",
+                  "of": {
+                    "by": "Fix the merge queue"
+                  }
                 }
               },
               "reasons": [],
@@ -6087,8 +6103,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
@@ -6131,11 +6146,8 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
-                  "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
-                  }
+                  "kind": "retrying",
+                  "of": 2
                 }
               },
               "reasons": [],
@@ -6178,15 +6190,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
+                  "kind": "failed",
                   "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
+                    "kind": "no_permission",
+                    "of": "/x"
                   }
                 }
               },
@@ -6228,9 +6235,18 @@
               "path": "/plane/.worktrees/web/fix-14",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
                 }
               },
               "reasons": [],
@@ -6271,9 +6287,9 @@
               "path": "/plane/.worktrees/web/fix-15",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "removing",
                 "of": {
-                  "has_folder": false
+                  "by_you": true
                 }
               },
               "reasons": [],
@@ -6314,7 +6330,10 @@
               "path": "/plane/.worktrees/web/fix-16",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
               },
               "reasons": [],
               "size": {
@@ -6354,7 +6373,7 @@
               "path": "/plane/.worktrees/web/fix-17",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "gone"
               },
               "reasons": [],
               "size": {
@@ -6392,6 +6411,46 @@
               "piece": "fix-18-00000012",
               "branch": "fix-18",
               "path": "/plane/.worktrees/web/fix-18",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-18",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 3:web/fix-19",
+              "kind": "branch",
+              "repo": "web",
+              "piece": "fix-19-00000013",
+              "branch": "fix-19",
+              "path": "/plane/.worktrees/web/fix-19",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -6439,46 +6498,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-18",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 3:web/fix-19",
-              "kind": "branch",
-              "repo": "web",
-              "piece": "fix-19-00000013",
-              "branch": "fix-19",
-              "path": "/plane/.worktrees/web/fix-19",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-19",
                 "short": null,
                 "second": null,
@@ -6499,7 +6518,7 @@
               "path": "/plane/.worktrees/web/fix-20",
               "title": null,
               "state": {
-                "kind": "unfinished"
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -6539,10 +6558,7 @@
               "path": "/plane/.worktrees/web/fix-21",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -6584,13 +6600,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -6635,8 +6645,10 @@
                 "of": {
                   "kind": "proposed",
                   "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
                   }
                 }
               },
@@ -6680,9 +6692,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "not_worked_in",
+                  "kind": "proposed",
                   "of": {
-                    "restored": true
+                    "kind": "setting_unsaved",
+                    "of": "full"
                   }
                 }
               },
@@ -6726,10 +6739,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
+                  "kind": "proposed",
                   "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -6773,9 +6785,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "not_worked_in",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "restored": true
                   }
                 }
               },
@@ -6819,7 +6831,11 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "young",
+                  "of": {
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
+                  }
                 }
               },
               "reasons": [],
@@ -6862,8 +6878,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "held",
+                  "of": {
+                    "by": "Fix the merge queue"
+                  }
                 }
               },
               "reasons": [],
@@ -6906,11 +6924,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
-                  "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
-                  }
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
@@ -6953,16 +6967,8 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
-                  "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
-                  }
+                  "kind": "retrying",
+                  "of": 2
                 }
               },
               "reasons": [],
@@ -7003,9 +7009,13 @@
               "path": "/plane/.worktrees/web/fix-31",
               "title": null,
               "state": {
-                "kind": "removing",
+                "kind": "finished",
                 "of": {
-                  "by_you": true
+                  "kind": "failed",
+                  "of": {
+                    "kind": "no_permission",
+                    "of": "/x"
+                  }
                 }
               },
               "reasons": [],
@@ -7046,9 +7056,18 @@
               "path": "/plane/.worktrees/web/fix-32",
               "title": null,
               "state": {
-                "kind": "dormant",
+                "kind": "finished",
                 "of": {
-                  "has_folder": false
+                  "kind": "set_aside",
+                  "of": {
+                    "why": {
+                      "kind": "could_not_finish",
+                      "of": {
+                        "kind": "disk_full"
+                      }
+                    },
+                    "path": "/trash/01J"
+                  }
                 }
               },
               "reasons": [],
@@ -7089,7 +7108,10 @@
               "path": "/plane/.worktrees/web/fix-33",
               "title": null,
               "state": {
-                "kind": "gone"
+                "kind": "removing",
+                "of": {
+                  "by_you": true
+                }
               },
               "reasons": [],
               "size": {
@@ -7129,7 +7151,10 @@
               "path": "/plane/.worktrees/web/fix-34",
               "title": null,
               "state": {
-                "kind": "not_read"
+                "kind": "dormant",
+                "of": {
+                  "has_folder": false
+                }
               },
               "reasons": [],
               "size": {
@@ -7167,6 +7192,86 @@
               "piece": "fix-35-00000023",
               "branch": "fix-35",
               "path": "/plane/.worktrees/web/fix-35",
+              "title": null,
+              "state": {
+                "kind": "gone"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-35",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 3:web/fix-36",
+              "kind": "branch",
+              "repo": "web",
+              "piece": "fix-36-00000024",
+              "branch": "fix-36",
+              "path": "/plane/.worktrees/web/fix-36",
+              "title": null,
+              "state": {
+                "kind": "not_read"
+              },
+              "reasons": [],
+              "size": {
+                "kind": "known",
+                "total": 1505952380.952381,
+                "build_outputs": 1000000000.0,
+                "measured_at": "2025-11-24T16:00:00Z",
+                "stale": false
+              },
+              "untouched_since": null,
+              "owner": null,
+              "last_commit": null,
+              "request": null,
+              "ahead": null,
+              "behind": null,
+              "changed": null,
+              "settling": null,
+              "busy": null,
+              "words": {
+                "name": "fix-36",
+                "short": null,
+                "second": null,
+                "clamp": 1,
+                "trail": null,
+                "act": null,
+                "tip": []
+              },
+              "working": null,
+              "stale": false
+            },
+            {
+              "id": "branch 3:web/fix-37",
+              "kind": "branch",
+              "repo": "web",
+              "piece": "fix-37-00000025",
+              "branch": "fix-37",
+              "path": "/plane/.worktrees/web/fix-37",
               "title": null,
               "state": {
                 "kind": "needs_you",
@@ -7214,86 +7319,6 @@
               "settling": null,
               "busy": null,
               "words": {
-                "name": "fix-35",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 3:web/fix-36",
-              "kind": "branch",
-              "repo": "web",
-              "piece": "fix-36-00000024",
-              "branch": "fix-36",
-              "path": "/plane/.worktrees/web/fix-36",
-              "title": null,
-              "state": {
-                "kind": "working"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
-                "name": "fix-36",
-                "short": null,
-                "second": null,
-                "clamp": 1,
-                "trail": null,
-                "act": null,
-                "tip": []
-              },
-              "working": null,
-              "stale": false
-            },
-            {
-              "id": "branch 3:web/fix-37",
-              "kind": "branch",
-              "repo": "web",
-              "piece": "fix-37-00000025",
-              "branch": "fix-37",
-              "path": "/plane/.worktrees/web/fix-37",
-              "title": null,
-              "state": {
-                "kind": "unfinished"
-              },
-              "reasons": [],
-              "size": {
-                "kind": "known",
-                "total": 1505952380.952381,
-                "build_outputs": 1000000000.0,
-                "measured_at": "2025-11-24T16:00:00Z",
-                "stale": false
-              },
-              "untouched_since": null,
-              "owner": null,
-              "last_commit": null,
-              "request": null,
-              "ahead": null,
-              "behind": null,
-              "changed": null,
-              "settling": null,
-              "busy": null,
-              "words": {
                 "name": "fix-37",
                 "short": null,
                 "second": null,
@@ -7314,10 +7339,7 @@
               "path": "/plane/.worktrees/web/fix-38",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "due"
-                }
+                "kind": "working"
               },
               "reasons": [],
               "size": {
@@ -7357,16 +7379,7 @@
               "path": "/plane/.worktrees/web/fix-39",
               "title": null,
               "state": {
-                "kind": "finished",
-                "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "turned_off",
-                    "of": {
-                      "by": "local"
-                    }
-                  }
-                }
+                "kind": "unfinished"
               },
               "reasons": [],
               "size": {
@@ -7408,11 +7421,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "proposed",
-                  "of": {
-                    "kind": "setting_unsaved",
-                    "of": "full"
-                  }
+                  "kind": "due"
                 }
               },
               "reasons": [],
@@ -7455,9 +7464,12 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "not_worked_in",
+                  "kind": "proposed",
                   "of": {
-                    "restored": true
+                    "kind": "turned_off",
+                    "of": {
+                      "by": "local"
+                    }
                   }
                 }
               },
@@ -7501,10 +7513,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "young",
+                  "kind": "proposed",
                   "of": {
-                    "until": "2025-11-25T16:00:00Z",
-                    "restored": false
+                    "kind": "setting_unsaved",
+                    "of": "full"
                   }
                 }
               },
@@ -7548,9 +7560,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "held",
+                  "kind": "proposed",
                   "of": {
-                    "by": "Fix the merge queue"
+                    "kind": "not_chosen_yet"
                   }
                 }
               },
@@ -7594,7 +7606,10 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "other_disk"
+                  "kind": "not_worked_in",
+                  "of": {
+                    "restored": true
+                  }
                 }
               },
               "reasons": [],
@@ -7637,8 +7652,11 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "retrying",
-                  "of": 2
+                  "kind": "young",
+                  "of": {
+                    "until": "2025-11-25T16:00:00Z",
+                    "restored": false
+                  }
                 }
               },
               "reasons": [],
@@ -7681,10 +7699,9 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "failed",
+                  "kind": "held",
                   "of": {
-                    "kind": "no_permission",
-                    "of": "/x"
+                    "by": "Fix the merge queue"
                   }
                 }
               },
@@ -7728,16 +7745,7 @@
               "state": {
                 "kind": "finished",
                 "of": {
-                  "kind": "set_aside",
-                  "of": {
-                    "why": {
-                      "kind": "could_not_finish",
-                      "of": {
-                        "kind": "disk_full"
-                      }
-                    },
-                    "path": "/trash/01J"
-                  }
+                  "kind": "other_disk"
                 }
               },
               "reasons": [],
