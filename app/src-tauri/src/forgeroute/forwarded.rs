@@ -108,12 +108,18 @@ pub async fn serve<S>(
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let carried = match routes {
-        Some(routes) => tokio::task::spawn_blocking(move || match peer_of() {
-            Some(peer) => routes.forwarded(&peer, header.run(), header.door()),
-            None => Err(NotServed::NotPaired),
-        })
-        .await
-        .unwrap_or(Err(NotServed::NoDoor)),
+        Some(routes) => {
+            let run = header.run().to_owned();
+            let door = header.door();
+            crate::off_the_window_background("forge-stream", "a runner's forge stream", move || {
+                Ok(match peer_of() {
+                    Some(peer) => routes.forwarded(&peer, &run, door),
+                    None => Err(NotServed::NotPaired),
+                })
+            })
+            .await
+            .unwrap_or(Err(NotServed::NoDoor))
+        }
         None => Err(NotServed::NoDoor),
     };
     let refused = match carried {
