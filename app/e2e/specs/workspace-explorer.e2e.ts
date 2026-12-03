@@ -77,8 +77,17 @@ async function untilListed(expected: string[]): Promise<void> {
  * Focused rather than assumed, for the reason in this file's own docstring: one app process
  * serves the whole run, so what this spec finds depends on what ran before it.
  */
-/** The header of the fixture branch's cockpit, and nothing else that names the branch. */
-const COCKPIT_HEAD = 'section.cockpit-head[aria-label="Branch fix-login"]';
+/** The narrowed head's title for the fixture branch (N2.1), and nothing else that names the
+ *  branch. `aria/` finds the element that holds the name as its `aria-label`: the title. */
+const COCKPIT_TITLE = "aria/Explorer: only fix-login, svc";
+
+/** **The narrowed head itself**: the region its title names (`aria-labelledby`), whose text is
+ *  the title and both lines under it. */
+async function cockpitHead(): Promise<ReturnType<typeof $>> {
+  const title = await $(COCKPIT_TITLE);
+  await title.waitForDisplayed({ timeout: 20_000 });
+  return $(`[aria-labelledby="${await title.getAttribute("id")}"]`);
+}
 
 async function onAlpha(): Promise<void> {
   await untilListed(["alpha", "beta"]);
@@ -598,30 +607,30 @@ describe("the explorer", () => {
       await menu.waitForDisplayed({ timeout: 20_000 });
       await pressMenuPath(ROW.focus);
 
-      // By role and name: the header region, the breadcrumb, and the cockpit's own tree.
-      // The cockpit's own header: the Search view's scope list names the branch too (#1676).
-      const head = await $(COCKPIT_HEAD);
+      // By its name: the narrowed head, "Only fix-login", and the cockpit's own tree. Inside the
+      // Explorer: the Search view's scope list names the branch too (#1676).
+      const head = await cockpitHead();
       await head.waitForDisplayed({ timeout: 20_000 });
-      await browser.waitUntil(
-        async () => (await head.getText()).includes("0 ahead, 0 behind main"),
-        {
-          timeout: 60_000,
-          timeoutMsg: `the header never counted the branch against main: ${await head.getText()}`,
-        },
-      );
-      await expect(head).toHaveText(expect.stringMatching(/No changes|\d+ changes?/));
-      await expect(await $("aria/Breadcrumb")).toBeDisplayed();
+      await browser.waitUntil(async () => (await head.getText()).includes("svc · ↑0 ↓0"), {
+        timeout: 60_000,
+        timeoutMsg: `the header never counted the branch against main: ${await head.getText()}`,
+      });
+      await expect(head).toHaveText(expect.stringMatching(/\d+ changes?/));
+      // No breadcrumb: the head names the place once (D8.13).
+      await expect(await $("aria/Breadcrumb")).not.toBeExisting();
       // Explorer's own: the Repos view keeps its tree, in the Panel (#1737).
       await expect(
         await $('[data-testid="explorer"] [role="treegrid"][aria-label="Repos and branches"]'),
       ).not.toBeExisting();
-      const files = await $(inExplorer('[data-row="file:svc/fix-login:"]'));
-      await expect(files).toHaveAttribute("aria-expanded", "true");
+      // The folder's own rows, with no lone Files row above them (R-382).
+      await expect(await $(inExplorer('[data-row="file:svc/fix-login:"]'))).not.toBeExisting();
       await explorerRow("fix-login", "README.md");
 
       await browser.execute(() => {
         document
-          .querySelector<HTMLElement>('[data-testid="explorer"] [data-row="file:svc/fix-login:"]')
+          .querySelector<HTMLElement>(
+            '[data-testid="explorer"] [data-row="file:svc/fix-login:README.md"]',
+          )
           ?.focus();
       });
       await browser.keys(["Escape"]);
@@ -631,11 +640,11 @@ describe("the explorer", () => {
         timeout: 20_000,
         timeoutMsg: "Esc did not step back out of the cockpit",
       });
-      await expect(await $(COCKPIT_HEAD)).not.toBeExisting();
+      await expect(await $(COCKPIT_TITLE)).not.toBeExisting();
     } finally {
       // One app process serves the whole run: the explorer and the clone are left as found.
-      const crumb = await $("aria/Breadcrumb");
-      if (await crumb.isExisting()) await crumb.$("button").click();
+      const whole = await $("aria/Whole workspace");
+      if (await whole.isExisting()) await whole.click();
       execFileSync("git", ["config", "--unset-all", "branch.fix-login.charterBase"], {
         cwd: clone,
         stdio: "pipe",

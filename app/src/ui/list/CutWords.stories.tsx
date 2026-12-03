@@ -124,17 +124,18 @@ export const ACutNameInThreeBoxes: Story = {
   },
 };
 
-/** **A first word wider than its box** is drawn whole and clipped at the box's edge, with no
- *  "…"; its reader hears it whole. */
+/** **A first word wider than its box** is cut by characters and ends with "…" (D28.30), never
+ *  clipped to nothing; its reader hears it whole. */
 export const AFirstWordWiderThanItsBox: Story = {
   args: { text: ONE_LONG_WORD, width: 120 },
   play: async ({ canvasElement }) => {
     await untilFitted(canvasElement);
     const name = canvasElement.querySelector<HTMLElement>('[data-part="cut-words"]');
-    await expect(name?.dataset.clipped).toBe("true");
+    await expect(name?.dataset.clipped).toBeUndefined();
     const drawn = name?.querySelector('[aria-hidden="true"]')?.textContent ?? "";
-    await expect(drawn).toBe("Supercalifragilisticexpialidocious-and-then-some");
-    await expect(drawn.includes(ELLIPSIS)).toBe(false);
+    await expect(drawn.endsWith(ELLIPSIS)).toBe(true);
+    await expect(drawn.length).toBeGreaterThan(ELLIPSIS.length);
+    await expect(ONE_LONG_WORD.startsWith(drawn.slice(0, -ELLIPSIS.length))).toBe(true);
     await expect(getComputedStyle(name as Element).textOverflow).toBe("clip");
     expectCutAtWords(canvasElement, "a first word wider than its box");
   },
