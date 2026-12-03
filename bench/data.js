@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796319325348,
+  "lastUpdate": 1796326617311,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67704,6 +67704,48 @@ window.BENCHMARK_DATA = {
             "value": 100.967938,
             "unit": "ms",
             "extra": "median of 5 runs: 100.177, 100.926, 100.968, 101.170, 102.331 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8d67ee4b9c3a384c9845fc9b4fdce2d0c29ff600",
+          "message": "Repos view M1: RowWords gives each row its name, second line and trail in Rust, with Limits behind every number (#8151) (#8806)\n\n* Repos view M1: red tests for RowWords, WorkingKind, the row logic, times and the repo head (#8151)\n\nThe tests M1's ticket names, each red before its code: the row words' smoke cases ported\nfrom the #7997 prototype, WorkingKind's sub-groups, the three time forms over\ntests/fixtures/day_said.cases.json, the seven row functions, Limits behind every number,\ngb_said's zero, a busy row's act, a reason's second line, the shared types' snapshot, the\nnames lints (R-295, R-280), the window guard (R-003, R-286, R-454) and the repo head as\nChanges reads it (R-299). The core's words module is signatures only.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XTPSXE20YRWW8C9ZEN5P4A\nPurlis-Persona: steward\n\n* Repos view M1: RowWords, WorkingKind, the row logic, times and the repo head, made in Rust (#8151)\n\nEach row's name, second line, clamp, trail, act and tip come from\npurlis_core::reposmodel::words, from its state and sweep::Limits; the\nprototype's row logic moves beside it; times take three forms. A repo's\nhead is Changes' reading, asked by the sweeper only while the view is\nopen. The recorded fixtures (model.json, reposModel.rows.json,\nReposView.tracer.json) are reblessed: their words are core's now.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XTPSXE20YRWW8C9ZEN5P4A\nPurlis-Persona: steward\n\n* Repos view M1: the review's fixes (#8151)\n\nA workspace whose repo heads could not be read keeps its last heads and\nsays so in the log, never reads as none; a repo's checks map from\nChanges' closed CI vocabulary in core (Checks::of_ci); a clock time that\ncannot be said falls back to the latest listing, never 1970; a row's own\nchat, its title cut at a word, is not said to work in it; a title's\ntrailing year is a word, not a ticket; the Needs-you verbs are one list,\nNeedsAct, that M2 registers from; Limits is read once per assembly; the\nassembly's mark: None names #8803.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XTPSXE20YRWW8C9ZEN5P4A\nPurlis-Persona: steward\n\n* Prettier leaves ReposView.tracer.json as serde writes it, as reposModel.rows.json (#8151)\n\nThe tracer test compares the fixture byte for byte with what the app\nsends; a non-empty tip is now in it, which Prettier would fold.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XTPSXE20YRWW8C9ZEN5P4A\nPurlis-Persona: steward\n\n* Repos view M1: the review's second round, and CI's reds (#8151)\n\nThe repo head reads a refresh-free reader of git and the CI cache\n(panels::clone_states), which Changes' states_of is plus its refresh;\nthe branch it says is one plain line. one_line drops every character\nworktree::name::unseen names. The Unwired second line is the copy row's\nfixed sentence. A branch whose words strip to nothing is named as it is.\nThe assembly states the limits its sweeper was built with\n(Sweeper::limits). The new guard tests open by shedding the shell's\nsteering, and ci-scope lists the guard that walks the window's sources.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XTPSXE20YRWW8C9ZEN5P4A\nPurlis-Persona: steward\n\n* Repos view M1: the delta review's last round (#8151)\n\nA guard reads the bodies of the repo head's readers (repo_heads,\nheads_of, clone_states) and refuses any forge refresh, Changes' listing,\ngl-refresh spawn or pool or runner read; seen red with a planted call.\nA branch whose name is only what draws as nothing keeps its head, said\nas '(unnamed branch)'. Sweeper::limits' doc sits on it, and panels'\nlong doc line is wrapped.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XTPSXE20YRWW8C9ZEN5P4A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T18:51:06Z",
+          "tree_id": "2736253d7f08906d56b8de975f5c3d61822b8a8d",
+          "url": "https://github.com/purlis/purlis/commit/8d67ee4b9c3a384c9845fc9b4fdce2d0c29ff600"
+        },
+        "date": 1796326610347,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.566608,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.561, 0.567, 0.568, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.280696,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.161, 16.261, 16.281, 16.287, 16.378 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1061525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.481, 100.637, 101.106, 101.760, 106.062 ms"
           }
         ]
       }
