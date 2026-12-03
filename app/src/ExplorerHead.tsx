@@ -17,7 +17,7 @@
  * whose hover and pressed steps its buttons take. Every control is the real `Button`, `IconButton`
  * and `Menu`: none is drawn here (R-455).
  */
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import {
   ChevronsDownUp,
   CircleCheck,
@@ -29,15 +29,7 @@ import {
   Plus,
 } from "lucide-react";
 import type { Catalogued, Offer } from "./actions";
-import {
-  chatCountSaid,
-  factsSaid,
-  headNamed,
-  ONLY,
-  titleNamed,
-  type Facts,
-  type HeadKind,
-} from "./headWords";
+import { chatCountSaid, factsSaid, ONLY, titleNamed, type Facts, type HeadKind } from "./headWords";
 import { Button, IconButton } from "./ui/button/Button";
 import { CutRoom, CutWords } from "./ui/list/CutWords";
 import type { Measure } from "./ui/list/wordCut";
@@ -59,7 +51,7 @@ export interface ExplorerHeadProps {
   /** The branch folder, `null` for a repo's own folder. */
   piece: string | null;
   /** The branch git has checked out there: what Copy branch name copies, and what a repo's own
-   *  folder is "on". */
+   *  folder is "on"; "" on a detached HEAD, where Copy branch name copies nothing. */
   branch: string;
   /** Line two's counts, as far as they are read. */
   facts: Pick<Facts, "apart" | "changes">;
@@ -99,11 +91,13 @@ export function ExplorerHead({
   measure,
 }: ExplorerHeadProps) {
   const counted = chatCountSaid(chats.length, kind);
+  // The place is named once, by its title: the head's region takes the title's name (#8810).
+  const titled = useId();
   const Mark = kind === "folder" ? FolderGit2 : GitBranch;
   return (
-    <HeadSurface aria-label={headNamed(name, repo, kind)}>
+    <HeadSurface aria-labelledby={titled}>
       <HeadPart part="title-row">
-        <PanelTitle aria-label={titleNamed(name, repo)} className="side-title">
+        <PanelTitle id={titled} aria-label={titleNamed(name, repo)} className="side-title">
           <Mark className="node-icon" aria-hidden="true" data-mark={kind} />
           <HeadPart part="name">
             <span aria-hidden="true">{`${ONLY} `}</span>
@@ -163,7 +157,12 @@ export function ExplorerHead({
               size="sm"
               variant="ghost"
               aria-label="Copy branch name"
-              tooltip={`Copy branch name\n${branch}`}
+              tooltip={
+                branch === ""
+                  ? "Copy branch name\nNo branch is checked out here: HEAD is detached."
+                  : `Copy branch name\n${branch}`
+              }
+              isDisabled={branch === ""}
               onPress={() => void navigator.clipboard?.writeText(branch).catch(() => undefined)}
               icon={<Copy className="node-icon" aria-hidden="true" />}
             />

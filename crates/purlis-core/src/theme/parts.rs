@@ -6186,14 +6186,17 @@ fn targets(rule: &Rule, property: Prop, sized: bool) -> Vec<String> {
     // **The narrowed head's steps are drawn on its buttons** (N2.1 #8179, R-382): `hover` on one
     // under the pointer or holding its menu open, `pressed` on one pressed. No element of the
     // head's own is either, so a theme's step reaches the button family's root inside the head.
-    if rule.family.name == "explorer-head"
+    if rule.family.name == explorer_head::EXPLORER_HEAD.name
         && let Some(state) = match part {
             "hover" => Some(":is([data-hovered], [data-open])"),
             "pressed" => Some("[data-pressed]"),
             _ => None,
         }
     {
-        let at = format!("[data-scope=\"explorer-head\"][data-part=\"{part}\"]");
+        let at = format!(
+            "[data-scope=\"{}\"][data-part=\"{part}\"]",
+            rule.family.name
+        );
         let button =
             format!("[data-scope=\"button\"][data-part=\"root\"]{state}:not([data-disabled])");
         return vec![own.replace(&at, &button)];

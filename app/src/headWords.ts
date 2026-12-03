@@ -17,11 +17,6 @@ export const onlySaid = (name: string) => `${ONLY} ${name}`;
 /** The word the title row draws before the name, which is cut apart from it. */
 export const ONLY = "Only";
 
-/** **The head's own name** (R-438): "Only <name>, <repo>" for a branch, "Only <name>" for a
- *  repo's own folder, whose name is its repo. */
-export const headNamed = (name: string, repo: string, kind: HeadKind) =>
-  kind === "folder" ? onlySaid(name) : `${onlySaid(name)}, ${repo}`;
-
 /** **The title's accessible name**: "Explorer: only <name>, <repo>" (R-438); a repo's own folder,
  *  whose name is its repo, says it once. */
 export const titleNamed = (name: string, repo: string) =>

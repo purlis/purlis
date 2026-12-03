@@ -407,7 +407,7 @@ export const Explorer = memo(function Explorer({
   const [changedOnly, setChangedOnly] = useState(false);
   /** What the file rows are narrowed to: names holding it, any case. */
   const [filter, setFilter] = useState("");
-  /** The cockpit's *Files* rows the operator closed: open until they do (FM-5). */
+  /** The folds that start open (a workspace of one repo's rows) that the person closed. */
   const [shut, setShut] = useState<ReadonlySet<string>>(kept.shut);
   // Written only when they differ from what is kept (`projectViews.keepFacet`), so the first
   // draw writes nothing.
@@ -1001,7 +1001,6 @@ export const Explorer = memo(function Explorer({
     choosesMany: onAddToChat !== undefined,
     onRowKey: onAddToChat === undefined ? undefined : picks.key,
   };
-  /** A branch's *Files* row, and its folders under it as they are opened. */
   /** **A repo of several, as a folder** (#3343): its own folder's row, closed until opened, with
    *  how many files it changed and its branch; a press opens it in place. It never becomes the
    *  filter's *Selected* scope, which is the workspace's own files (ADR 0038, amended
@@ -1127,7 +1126,7 @@ export const Explorer = memo(function Explorer({
                   },
             changes: changesOf(cockpitStatus),
           }}
-          trouble={apart?.trouble ?? cockpitStatus?.trouble}
+          trouble={troublesOf(apart?.trouble, cockpitStatus?.trouble)}
           offers={offers}
           onPress={onPress}
           chats={chatsIn(chats, cockpit.path)}
@@ -2494,8 +2493,8 @@ function carriedBy(at: FileRows, path: string, folder: boolean, refused?: string
   return carriedReference({ plane, ...at.place, path, folder });
 }
 
-/** A row as it can be picked (#1151): nothing on a refused row, the branch's own *Files* row, or
- *  where the tree hands no rows to a chat. */
+/** A row as it can be picked (#1151): nothing on a refused row, a folder's own top row, or where
+ *  the tree hands no rows to a chat. */
 function pickOf(
   at: FileRows,
   path: string,
@@ -2544,13 +2543,13 @@ function usePickingPress(at: FileRows, picked: Pickable | undefined, run: () => 
 }
 
 /**
- * **A branch folder's *Files* row, or a folder's row**, with what it holds under it once opened:
+ * **A repo's own folder's row, or a folder's row**, with what it holds under it once opened:
  * a row of the tree family that folds (`fold`), unless it is one of *Changed only*'s, which is
  * always open.
  */
 function FilesRow({
   branch,
-  name = "Files",
+  name,
   always = false,
   repo = false,
   managed = false,
@@ -2571,9 +2570,8 @@ function FilesRow({
   trail?: ReactNode;
   /** A repo's own folder, drawn as the repo, in the *Files* section. */
   repo?: boolean;
-  /** Its name: *Files* for the branch's own folder in the cockpit, the repo's for a repo's own
-   *  folder in the *Files* section, the folder's name below either. */
-  name?: string;
+  /** Its name: the repo's for a repo's own folder in the *Files* section, else the folder's. */
+  name: string;
   /** Always open: a folder of *Changed only*'s, which does not fold. */
   always?: boolean;
   at: FileRows;
@@ -2609,8 +2607,8 @@ function FilesRow({
       )}
       busy={level !== undefined && "pending" in level}
       hasChildItems
-      // A folder's menu (FM-10). The branch's own *Files* row has one too (#1143): its folder
-      // placed whole, the rows its branch's row offers (`actions.fileRows`).
+      // A folder's menu (FM-10). A repo's own folder's row has one too (#1143): its folder placed
+      // whole, the rows its repo's row offers (`actions.fileRows`).
       menu={
         bare
           ? undefined
@@ -2628,8 +2626,7 @@ function FilesRow({
       carries={bare ? undefined : carriedBy(at, branch.folder, true)}
       content={
         <>
-          {/* The branch's own folder is the *Files* row, or a repo's own folder by its name in
-              the *Files* section; a folder under either is drawn by name. */}
+          {/* A repo's own folder by its name in the *Files* section; a folder under it by name. */}
           {branch.folder === "" ? (
             repo ? (
               <FolderGit2 className="node-icon" />
@@ -3147,8 +3144,15 @@ function cockpitOf(
       path: state.panels?.paths[focus.repo],
     };
   const { piece } = stands;
+  // Named by its branch, or its folder on a detached HEAD; `on` is git's branch alone, which Copy
+  // branch name copies, never the folder's name (#8810).
   const name = piece?.branch || focus.piece;
-  return { ref: { repo: focus.repo, piece: focus.piece }, name, on: name, path: piece?.path };
+  return {
+    ref: { repo: focus.repo, piece: focus.piece },
+    name,
+    on: piece?.branch ?? "",
+    path: piece?.path,
+  };
 }
 
 /** What a branch's row is called: its branch, or the folder's name when the folder has none
@@ -3293,6 +3297,13 @@ function changesOf(read: StatusRead | undefined): number | undefined {
   const status = read?.status ?? undefined;
   if (status === undefined) return undefined;
   return status.folders.find((one) => one.folder === "")?.count ?? 0;
+}
+
+/** **Why line two's counts could not be read**: each read's trouble, both when both failed
+ *  (#8810), and none when neither did. */
+function troublesOf(...troubles: (string | undefined)[]): string | undefined {
+  const said = troubles.filter((one): one is string => one !== undefined && one !== "");
+  return said.length === 0 ? undefined : [...new Set(said)].join(" · ");
 }
 
 /** **The chats working in the narrowed place** (N2.1, R-439): each whose folder is it or is

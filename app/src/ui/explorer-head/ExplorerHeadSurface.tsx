@@ -14,7 +14,7 @@ import type { ComponentPropsWithoutRef, ReactNode } from "react";
 export function HeadSurface({
   children,
   ...rest
-}: { children: ReactNode } & Pick<ComponentPropsWithoutRef<"section">, "aria-label">) {
+}: { children: ReactNode } & Pick<ComponentPropsWithoutRef<"section">, "aria-labelledby">) {
   return (
     <section {...rest} data-scope="explorer-head" data-part="root">
       {children}
