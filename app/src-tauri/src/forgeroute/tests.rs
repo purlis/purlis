@@ -3443,3 +3443,116 @@ async fn a_stream_reaching_an_app_with_no_forge_routes_is_answered_403_as_any_re
     );
     assert!(answer.contains(forwarded::REFUSED), "{answer:?}");
 }
+
+// ---- a runner chat's start (#8734, B) ----
+
+#[test]
+fn a_runner_chats_start_holds_a_route_made_for_its_runner_until_its_session_takes_it() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1")
+        .expect("a route for its runner");
+    assert!(guard.params().is_some());
+    // Its runner's streams reach it; a desktop chat's route would refuse them.
+    assert!(
+        scene
+            .routes
+            .forwarded(&runner(), "job-1", Door::Plain)
+            .is_ok()
+    );
+    guard.commit(4);
+    assert!(scene.routes.is_live("job-1"), "its session holds it");
+
+    // A start that returns before its chat opens leaves no route behind.
+    lock(&scene.pairing.runs).insert("job-2".to_owned(), PathBuf::from("/p/one"));
+    drop(scene.routes.guard_runner(&runner(), "chat-9", "job-2"));
+    assert!(!scene.routes.is_live("job-2"));
+}
+
+#[test]
+fn a_runner_chat_whose_runner_is_not_paired_or_names_no_project_starts_with_no_route() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    assert!(
+        scene
+            .routes
+            .guard_runner(&peer("runner-9", 1), "chat-9", "job-1")
+            .is_none()
+    );
+    assert!(
+        scene
+            .routes
+            .guard_runner(&runner(), "chat-9", "job-404")
+            .is_none()
+    );
+    assert!(!scene.routes.is_live("job-1"));
+    assert!(!scene.routes.is_live("job-404"));
+}
+
+#[test]
+fn a_runner_chats_start_carries_its_routes_sentinel_certificate_hosts_and_repos() {
+    use purlis_session_protocol::forge::{Repo, RepoKind};
+    let scene = Scene::new();
+    let params = runner_route(&scene, "job-1");
+
+    let carried = forwarded::start_of(&params).expect("its certificate is read");
+
+    assert_eq!(carried.sentinel, params.sentinel);
+    assert_eq!(carried.ca, std::fs::read_to_string(&params.ca).unwrap());
+    assert!(carried.ca.contains("BEGIN CERTIFICATE"), "{}", carried.ca);
+    let mut hosts = carried.hosts.clone();
+    hosts.sort();
+    assert!(hosts.contains(&"github.com".to_owned()), "{hosts:?}");
+    assert!(hosts.contains(&"gitlab.com".to_owned()), "{hosts:?}");
+    let mut repos = carried.repos;
+    repos.sort_by(|a, b| a.host.cmp(&b.host));
+    assert_eq!(
+        repos,
+        [
+            Repo {
+                host: "github.com".into(),
+                owner: "acme".into(),
+                name: "app".into(),
+                kind: RepoKind::GitHub,
+            },
+            Repo {
+                host: "gitlab.com".into(),
+                owner: "group".into(),
+                name: "proj".into(),
+                kind: RepoKind::GitLab,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_links_runner_is_looked_up_once_and_a_link_that_reached_none_is_looked_up_again() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let found = Arc::new(AtomicBool::new(false));
+    let link = {
+        let (asked, found) = (Arc::clone(&asked), Arc::clone(&found));
+        forwarded::LinkPeer::new(move || {
+            asked.fetch_add(1, Ordering::SeqCst);
+            found.load(Ordering::SeqCst).then(runner)
+        })
+    };
+
+    assert_eq!(link.peer(), None);
+    assert_eq!(link.peer(), None);
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "no one yet: asked again");
+
+    found.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        assert_eq!(link.peer(), Some(runner()));
+    }
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        3,
+        "found once, kept for the link"
+    );
+}

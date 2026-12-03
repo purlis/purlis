@@ -21,9 +21,9 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use purlis_session_protocol::forge::{Door, Header};
+use purlis_session_protocol::forge::{Door, Forwarded, Header, Repo, RepoKind};
 
-use super::{ForgeRoutes, RunnerPeer};
+use super::{ForgeRoutes, RouteParams, RunnerPeer};
 
 /// **The most live routes one runner may hold on this desktop** (#8734): each holds two
 /// listeners, a folder and a relay here, so a runner can make this machine hold no more than
@@ -55,6 +55,62 @@ pub enum NotServed {
     NoRoutes,
     /// The look for the runner and its run did not finish (its blocking task failed).
     NotLookedUp,
+}
+
+/// **What a runner chat's start carries of its route** (1.107, #8734): the sentinel its forge
+/// programs send, the certificate authority they trust (read from the route's folder), the hosts
+/// the route serves and the repos recorded for its run. The runner opens its doors from it, and
+/// carries each connection to them back here on a forge stream.
+pub fn start_of(params: &RouteParams) -> std::io::Result<Forwarded> {
+    use purlis_core::forgewire::ForgeKind;
+    let inputs = &params.inputs;
+    Ok(Forwarded {
+        sentinel: params.sentinel.clone(),
+        ca: std::fs::read_to_string(&params.ca)?,
+        hosts: inputs.hosts.clone(),
+        repos: inputs
+            .repos
+            .iter()
+            .map(|repo| Repo {
+                host: repo.host().to_owned(),
+                owner: repo.owner().to_owned(),
+                name: repo.name().to_owned(),
+                kind: match repo.kind() {
+                    ForgeKind::GitHub => RepoKind::GitHub,
+                    ForgeKind::GitLab => RepoKind::GitLab,
+                },
+            })
+            .collect(),
+    })
+}
+
+/// **The runner one relayed link reached, looked up once for the link** (#8734): its forge
+/// streams are each served for it, and the runner store is read for the first of them, not for
+/// every one. A link that reached no runner this desktop pinned is looked up again at its next
+/// stream. Whether the runner is still paired is asked of each stream all the same
+/// ([`ForgeRoutes::forwarded`]), so a pairing removed while the link is up serves it nothing.
+pub struct LinkPeer {
+    resolve: Box<dyn Fn() -> Option<RunnerPeer> + Send + Sync>,
+    found: std::sync::OnceLock<RunnerPeer>,
+}
+
+impl LinkPeer {
+    /// A link whose runner `resolve` names.
+    pub fn new(resolve: impl Fn() -> Option<RunnerPeer> + Send + Sync + 'static) -> Self {
+        Self {
+            resolve: Box::new(resolve),
+            found: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The runner the link reached, where it reached one this desktop pinned.
+    pub fn peer(&self) -> Option<RunnerPeer> {
+        if let Some(found) = self.found.get() {
+            return Some(found.clone());
+        }
+        let found = (self.resolve)()?;
+        Some(self.found.get_or_init(|| found).clone())
+    }
 }
 
 impl ForgeRoutes {

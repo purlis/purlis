@@ -5748,7 +5748,9 @@ impl Chats {
         // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
         let route = purlis_core::opening::phase("route", || {
-            if reattaching && on_a_runner() {
+            // **A chat started on a runner gets its runner's route** (#8734), made below once
+            // its runner is known, never one of this desktop's own.
+            if (reattaching && on_a_runner()) || on_the_runner {
                 return Ok(None);
             }
             identity
@@ -5822,6 +5824,23 @@ impl Chats {
                 chosen.own.map(|own| own.name)
             }
             _ => None,
+        };
+        // **Its route on this desktop, made for the runner it starts on** (#8734; ADR 0128 D9 as
+        // amended 2026-12-03): only a chat's fresh runner names the project and the chat it serves
+        // ([`crate::forgeroute::pairings`]), so only one started there gets one. Its start
+        // carries it to the runner, which opens doors for its chat from it; a pool's own runner,
+        // or a route that cannot be made, leaves the chat the token connections it had.
+        #[cfg(feature = "forge-wiring")]
+        let route = match (route, own_runner.as_ref(), &self.pools_in) {
+            (None, Some(_), Some(config)) => identity
+                .id
+                .as_deref()
+                .zip(identity.run.as_deref())
+                .and_then(|(chat_id, run)| {
+                    let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
+                    crate::forgeroute::guard_runner(&peer, chat_id, run)
+                }),
+            (route, ..) => route,
         };
         // A restart there sends none of this machine's branches over what the chat did (#4569).
         let its_code_is_there =
@@ -6777,6 +6796,26 @@ impl Chats {
                     .filter(|_| !runner_without_sandbox),
             );
         }
+        // What its start carries of its runner's route (#8734): read here, as the chat starts.
+        #[cfg(feature = "forge-wiring")]
+        let forge = route
+            .as_ref()
+            .filter(|_| on_the_runner)
+            .and_then(|route| route.params())
+            .and_then(
+                |params| match crate::forgeroute::forwarded::start_of(params) {
+                    Ok(forge) => Some(forge),
+                    Err(why) => {
+                        tracing::warn!(
+                            "purlis: a runner chat's forge route could not be read ({why}); it \
+                             keeps its token connections"
+                        );
+                        None
+                    }
+                },
+            );
+        #[cfg(not(feature = "forge-wiring"))]
+        let forge = None;
         let opened = match (reattaching, chat.number) {
             (true, Some(number)) => self.sessions.reattach(number, &announce),
             _ if on_the_runner => self
@@ -6817,6 +6856,7 @@ impl Chats {
                         profile_held: profile_held.clone(),
                         alone,
                         size,
+                        forge,
                     },
                     composed_hearing.unwrap_or_default(),
                     &announce,

@@ -350,6 +350,15 @@ impl Repo {
         self.kind
     }
 
+    /// Its owner: a GitLab group may be a `group/subgroup` path.
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.name)
     }

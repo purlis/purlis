@@ -3905,6 +3905,14 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 /// to), or refused.
 async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
+    // The runner this link reached, looked up at its first forge stream and kept for the link.
+    #[cfg(feature = "forge-wiring")]
+    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new(move || {
+        let config = purlis_core::machine::config_root()?;
+        crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+    }));
+    #[cfg(not(feature = "forge-wiring"))]
+    let link = reached;
     while let Ok(stream) = views.accept().await {
         let reader = match viewer.accept_any(stream).await {
             Ok(Opened::View(reader)) => reader,
@@ -3917,7 +3925,7 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
                 continue;
             }
             Ok(Opened::Forge(header, stream)) => {
-                serve_forge_stream(reached.clone(), header, stream);
+                serve_forge_stream(&link, header, stream);
                 continue;
             }
             Err(_) => continue,
@@ -3938,25 +3946,29 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
 }
 
 /// **A runner chat's forge call** (#8734): served on a task of its own through this window's
-/// routes, as sent by the runner `reached` names, or answered refused.
+/// routes, as sent by the runner `link` reached, or answered refused.
+#[cfg(feature = "forge-wiring")]
 fn serve_forge_stream(
-    reached: Option<String>,
+    link: &Arc<crate::forgeroute::forwarded::LinkPeer>,
     header: purlis_session_protocol::forge::Header,
     stream: purlis_session_protocol::link::Stream,
 ) {
-    #[cfg(feature = "forge-wiring")]
+    let link = Arc::clone(link);
     tokio::spawn(crate::forgeroute::forwarded::serve(
         crate::forgeroute::routes(),
-        move || {
-            let config = purlis_core::machine::config_root()?;
-            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
-        },
+        move || link.peer(),
         header,
         stream,
     ));
-    // Without the forge route in this build, the stream is dropped, which ends it for the runner.
-    #[cfg(not(feature = "forge-wiring"))]
-    let _ = (reached, header, stream);
+}
+
+/// Without the forge route in this build, the stream is dropped, which ends it for the runner.
+#[cfg(not(feature = "forge-wiring"))]
+fn serve_forge_stream(
+    _: &Option<String>,
+    _: purlis_session_protocol::forge::Header,
+    _: purlis_session_protocol::link::Stream,
+) {
 }
 
 /// Draw one stream of a view into its pane, each chunk handed over as the bytes it is (#4745),
@@ -6289,6 +6301,8 @@ impl SessionHost for HostedSessions {
                 Vec::new()
             },
             confinement: confinement.clone(),
+            // Its forge route on this desktop, which its runner opens its doors from (#8734).
+            forge: named.forge.clone(),
             ..StartProgram::of(project, ProgramKind::Harness)
         };
         let unheard = |confinement: &Option<String>| {

@@ -41,7 +41,10 @@
 //!   only for a runner paired with this desktop (D9), and the project is the pairing's, never
 //!   the caller's. Its chat's connections come as forge streams over the link, each served only
 //!   through the route made for its run for that same runner ([`forwarded`], #8734), and a
-//!   runner holds at most [`forwarded::MOST_ROUTES_PER_RUNNER`] live routes.
+//!   runner holds at most [`forwarded::MOST_ROUTES_PER_RUNNER`] live routes. **The window's own
+//!   start of the chat makes the route** ([`ForgeRoutes::guard_runner`]), with the chat and run it
+//!   minted, and carries it to the runner in its start ([`forwarded::start_of`]); the runner's
+//!   word names neither.
 //!
 //! **Stubs, each filled by the slice named.** [`Listener`]: A2. [`RouteParams`] into the chat's
 //! environment: B. [`HeldActs`] and its list of held refusals: F (F2's registry replaces
@@ -1472,6 +1475,24 @@ impl ForgeRoutes {
         }
     }
 
+    /// **A runner chat's start** (#8734): the route [`Self::for_runner`] makes for `run` of
+    /// `chat` on `peer`, held as [`Self::guard`] holds a desktop chat's, so a start that returns
+    /// before the chat is open stops it and an open chat's session takes it. `None` where it gets
+    /// none ([`RunnerForward::TokenConnections`] or [`RunnerForward::Refused`]): the chat keeps
+    /// the token connections it had.
+    pub fn guard_runner(&self, peer: &RunnerPeer, chat: &str, run: &str) -> Option<RouteGuard<'_>> {
+        match self.for_runner(peer, chat, run) {
+            RunnerForward::Desktop(params) => Some(RouteGuard {
+                routes: self,
+                run: run.to_owned(),
+                params: Some(params),
+                armed: true,
+                unhanded: false,
+            }),
+            RunnerForward::TokenConnections | RunnerForward::Refused => None,
+        }
+    }
+
     /// **The route the app's own git takes for chat `session`** (one login, slice K): what `purlis
     /// worktree push` and `update` run for a chat through, so the git the app runs for it reaches
     /// the forge through this run's proxy with its sentinel, as the chat's own git does, and holds
@@ -2252,6 +2273,12 @@ pub fn guard_reattached(
     chain: Option<&str>,
 ) -> Option<RouteGuard<'static>> {
     Some(routes()?.guard_reattached(chat, run, project, chain))
+}
+
+/// A chat started on its fresh runner `peer` (`chats.rs`, #8734): its runner's route
+/// ([`ForgeRoutes::guard_runner`]).
+pub fn guard_runner(peer: &RunnerPeer, chat: &str, run: &str) -> Option<RouteGuard<'static>> {
+    routes()?.guard_runner(peer, chat, run)
 }
 
 /// The route the app's own git takes for chat `session` ([`ForgeRoutes::git_route`]).

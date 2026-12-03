@@ -2556,6 +2556,7 @@ impl purlis_host::Compose for ComposesConfined {
 
 pub(crate) fn by_its_names() -> Named {
     Named {
+        forge: None,
         runner: None,
         its_code_is_there: false,
         asked_to_run: crate::host::AskedToRun::default(),
