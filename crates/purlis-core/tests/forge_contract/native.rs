@@ -134,6 +134,7 @@ fn json_of(field: &Field) -> (String, Value) {
             (name.clone(), v)
         }
         Field::File(..) => panic!("a file is sent in a form, never as JSON"),
+        Field::EmptyList(..) => panic!("a recording here names no empty list"),
     }
 }
 
@@ -207,6 +208,7 @@ fn expected(kind: Kind, call: &Call) -> Exactly {
             let name = match f {
                 Field::Text(name, _) | Field::Typed(name, _) => name.clone(),
                 Field::File(..) => panic!("a file is a call's one field"),
+                Field::EmptyList(..) => panic!("a recording here names no empty list"),
             };
             let flat = name
                 .split_once("[][")

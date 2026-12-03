@@ -299,6 +299,26 @@ impl BaseObjects for LocalForge {
         out.map(|_| ())
     }
 
+    fn advertised_heads(&self, _: &std::path::Path) -> Option<Vec<(String, String)>> {
+        let out = git_in(
+            &self.0,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short) %(objectname)",
+                "refs/heads",
+            ],
+        )
+        .ok()?;
+        Some(
+            String::from_utf8(out)
+                .ok()?
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .map(|(name, id)| (name.to_owned(), id.to_owned()))
+                .collect(),
+        )
+    }
+
     fn advertised(&self, _: &std::path::Path) -> Option<Vec<String>> {
         let out = git_in(
             &self.0,
@@ -908,3 +928,362 @@ fn every_reason_a_ci_file_push_is_not_had_reaches_its_chat_whole_when_withdrawn(
 }
 
 mod follows_a_published_push;
+
+// ---- the branch a held merge offers to protect (#8747) ----
+
+/// A forge where `m75-policy` has a workflow of its own and `main` has moved on, and the chat's
+/// merge of `main` into it, pushed as the new branch `sync`.
+struct IntegrationMerge {
+    _dir: tempfile::TempDir,
+    forge: PathBuf,
+    main: HeadSha,
+    tip: HeadSha,
+    pack: Vec<u8>,
+}
+
+fn integration_merge() -> IntegrationMerge {
+    let dir = tempfile::tempdir().unwrap();
+    let forge = std::fs::canonicalize(dir.path()).unwrap();
+    git_in(&forge, &["init", "-q", "-b", "main", "."]).unwrap();
+    commit_with(&forge, &[(CI, b"v1\n")], "m0");
+    git_in(&forge, &["checkout", "-q", "-b", "m75-policy"]).unwrap();
+    let integration = commit_with(
+        &forge,
+        &[(".github/workflows/policy.yml", b"own\n")],
+        "its own workflow",
+    );
+    git_in(&forge, &["checkout", "-q", "main"]).unwrap();
+    let main = commit_with(&forge, &[("README", b"main moved\n")], "m1");
+    git_in(&forge, &["checkout", "-q", "-b", "sync", "m75-policy"]).unwrap();
+    git_in(&forge, &["merge", "-q", "--no-edit", "main"]).unwrap();
+    let head = git_in(&forge, &["rev-parse", "HEAD"]).unwrap();
+    let tip = HeadSha::try_from(String::from_utf8(head).unwrap().trim().to_owned()).unwrap();
+    git_in(&forge, &["checkout", "-q", "main"]).unwrap();
+    // The forge has no `sync` yet: the push makes it.
+    git_in(&forge, &["branch", "-q", "-D", "sync"]).unwrap();
+    let pack = thin_pack(&forge, &tip, &[&main, &integration]);
+    IntegrationMerge {
+        _dir: dir,
+        forge,
+        main,
+        tip,
+        pack,
+    }
+}
+
+/// What the held push of `scene` offers to protect, with `config_root` holding the record of the
+/// branches chats made.
+fn offered(scene: &IntegrationMerge, config_root: &std::path::Path) -> Option<String> {
+    let parent = tempfile::tempdir().unwrap();
+    let from = LocalForge(scene.forge.clone());
+    let quarantine = Quarantine::open(parent.path(), &scene.main, &from).unwrap();
+    quarantine
+        .take_in_known(&scene.pack, &scene.tip, &scene.main, &from)
+        .unwrap();
+    let forge = TwoTips {
+        default_tip: scene.main.clone(),
+        branch_tip: scene.main.clone(),
+    };
+    protect_offer(
+        config_root,
+        &forge,
+        &Repo::try_from("acme/app").unwrap(),
+        &Merged {
+            quarantine: &quarantine,
+            from: &from,
+            against: &scene.main,
+            tip: &scene.tip,
+            pushed: "sync",
+        },
+        &AT,
+    )
+}
+
+/// acme/app on github.com, the forge's repo 42.
+const AT: Placed<'static> = Placed {
+    host: "github.com",
+    repo_id: 42,
+    path: "acme/app",
+};
+
+/// `lines` written as the record of the branches chats made, under the config home `root`.
+fn recorded(root: &std::path::Path, lines: &[serde_json::Value]) {
+    let file = purlis_core::forge::createdbranches::file_in(root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(file, text).unwrap();
+}
+
+#[test]
+fn a_held_merge_of_main_offers_to_protect_the_integration_branch_it_merged() {
+    let scene = integration_merge();
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(offered(&scene, home.path()), Some("m75-policy".to_owned()));
+}
+
+#[test]
+fn a_branch_a_chat_made_through_the_route_is_never_offered_for_protecting() {
+    let scene = integration_merge();
+    let home = tempfile::tempdir().unwrap();
+    let tip = git_in(&scene.forge, &["rev-parse", "m75-policy"]).unwrap();
+    purlis_core::forge::createdbranches::record(
+        home.path(),
+        "01PROJECT",
+        "chat",
+        &[purlis_core::forge::createdbranches::CreatedBranch {
+            host: "github.com".to_owned(),
+            repo: "acme/app".to_owned(),
+            repo_id: Some(42),
+            branch: "m75-policy".to_owned(),
+            tip: String::from_utf8(tip).unwrap().trim().to_owned(),
+            fast_forward_only: false,
+        }],
+    )
+    .unwrap();
+    assert_eq!(offered(&scene, home.path()), None);
+}
+
+#[test]
+fn a_branch_the_record_cannot_place_is_never_offered_for_protecting() {
+    let scene = integration_merge();
+    let tip = "a".repeat(40);
+    let mut offers = Vec::new();
+    for (case, line) in [
+        (
+            "a line from before the project id was a key",
+            serde_json::json!({"chat": "c", "host": "github.com", "repo": "acme/app",
+                "repo_id": 42, "branch": "m75-policy", "tip": tip}),
+        ),
+        (
+            "a line from before the repo id was a key",
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "acme/app", "branch": "m75-policy", "tip": tip}),
+        ),
+        (
+            "a gone line",
+            serde_json::json!({"chat": "", "host": "github.com", "repo": "acme/app",
+                "repo_id": 42, "branch": "m75-policy", "tip": "", "gone": true}),
+        ),
+        (
+            "a push to the repo made again at its path, with another id",
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "acme/app", "repo_id": 41, "branch": "m75-policy", "tip": tip}),
+        ),
+        (
+            "a line that does not parse",
+            serde_json::json!("{\"branch\":\"m75-policy\""),
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let line = match &line {
+            serde_json::Value::String(raw) => {
+                let file = purlis_core::forge::createdbranches::file_in(home.path());
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, format!("{raw}\n")).unwrap();
+                None
+            }
+            other => Some(other.clone()),
+        };
+        if let Some(line) = line {
+            recorded(home.path(), &[line]);
+        }
+        offers.push((case, offered(&scene, home.path())));
+    }
+    // Every case is read before any is judged, so a run shows each one that offers.
+    let offering: Vec<_> = offers.iter().filter(|(_, offer)| offer.is_some()).collect();
+    assert!(offering.is_empty(), "offered for: {offering:?}");
+}
+
+#[test]
+fn a_branch_the_route_never_saw_is_offered_beside_a_record_of_other_branches() {
+    let scene = integration_merge();
+    let home = tempfile::tempdir().unwrap();
+    recorded(
+        home.path(),
+        &[
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "acme/app", "repo_id": 42, "branch": "sync", "tip": "a".repeat(40)}),
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "other/app", "repo_id": 7, "branch": "m75-policy", "tip": "a".repeat(40)}),
+        ],
+    );
+    assert_eq!(offered(&scene, home.path()), Some("m75-policy".to_owned()));
+}
+
+#[test]
+fn the_press_refuses_a_branch_whose_rules_vouch_now() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(
+        still_offered(home.path(), &AT, "m75-policy", || false),
+        Ok(())
+    );
+    let refused = still_offered(home.path(), &AT, "m75-policy", || true).unwrap_err();
+    assert!(
+        refused.contains("m75-policy is protected already"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn the_press_refuses_a_branch_a_chat_pushed_since_the_ask() {
+    let home = tempfile::tempdir().unwrap();
+    recorded(
+        home.path(),
+        &[
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+            "repo": "acme/app", "repo_id": 42, "branch": "m75-policy", "tip": "a".repeat(40)}),
+        ],
+    );
+    let refused = still_offered(home.path(), &AT, "m75-policy", || false).unwrap_err();
+    assert!(refused.contains("seen a chat push m75-policy"), "{refused}");
+}
+
+fn main_at() -> Result<(Base, HeadSha), String> {
+    Ok((
+        Base::try_from("main").unwrap(),
+        HeadSha::try_from("1".repeat(40)).unwrap(),
+    ))
+}
+
+#[test]
+fn protect_this_branch_protects_a_branch_the_forge_has_that_is_not_the_default() {
+    let there = |_: &Base| Ok(Some(HeadSha::try_from("2".repeat(40)).unwrap()));
+    assert_eq!(
+        protectable("m75-policy", "acme/app", main_at, there),
+        Ok(())
+    );
+}
+
+#[test]
+fn protect_this_branch_never_protects_the_default_branch() {
+    for name in ["main", "Main"] {
+        let there = |_: &Base| Ok(Some(HeadSha::try_from("1".repeat(40)).unwrap()));
+        let refused = protectable(name, "acme/app", main_at, there).unwrap_err();
+        assert!(
+            refused.contains("is the default branch of acme/app"),
+            "{refused}"
+        );
+        assert!(refused.contains("nothing was protected"), "{refused}");
+    }
+}
+
+#[test]
+fn protect_this_branch_refuses_a_branch_the_forge_does_not_have_or_could_not_say() {
+    let refused = protectable("m75-policy", "acme/app", main_at, |_| Ok(None)).unwrap_err();
+    assert_eq!(
+        refused,
+        "m75-policy is not on acme/app now, so nothing was protected."
+    );
+    let refused = protectable("m75-policy", "acme/app", main_at, |_| {
+        Err("HTTP 502".to_owned())
+    })
+    .unwrap_err();
+    assert!(refused.contains("could not read m75-policy"), "{refused}");
+    let refused = protectable(
+        "m75-policy",
+        "acme/app",
+        || Err("HTTP 401".to_owned()),
+        |_| Ok(None),
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("could not read the default branch"),
+        "{refused}"
+    );
+}
+
+/// A forge for the press that writes down each call it is made, in order.
+struct Calls {
+    vouches: bool,
+    made: std::cell::RefCell<Vec<&'static str>>,
+}
+
+impl Calls {
+    fn new(vouches: bool) -> Self {
+        Self {
+            vouches,
+            made: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Pressed for Calls {
+    fn default_branch(&self) -> Result<(Base, HeadSha), String> {
+        self.made.borrow_mut().push("default branch");
+        main_at()
+    }
+
+    fn branch_tip(&self, _: &Base) -> Result<Option<HeadSha>, String> {
+        self.made.borrow_mut().push("branch tip");
+        Ok(Some(HeadSha::try_from("2".repeat(40)).unwrap()))
+    }
+
+    fn vouches(&self, _: &str) -> bool {
+        self.made.borrow_mut().push("vouches");
+        self.vouches
+    }
+
+    fn make(&self, _: &str) -> Result<u64, String> {
+        self.made.borrow_mut().push("POST");
+        Ok(77)
+    }
+}
+
+/// The press reads the record of chats' pushes and the branch's rules again **before** the
+/// ruleset's `POST`, and sends no `POST` when either says the branch is no longer the person's
+/// to protect (#8807).
+#[test]
+fn the_press_reads_the_record_and_the_rules_again_before_its_post() {
+    let home = tempfile::tempdir().unwrap();
+    let forge = Calls::new(false);
+    assert_eq!(press(home.path(), &AT, "m75-policy", &forge), Ok(77));
+    assert_eq!(
+        *forge.made.borrow(),
+        ["default branch", "branch tip", "vouches", "POST"]
+    );
+
+    let forge = Calls::new(true);
+    let refused = press(home.path(), &AT, "m75-policy", &forge).unwrap_err();
+    assert!(refused.contains("protected already"), "{refused}");
+    assert!(!forge.made.borrow().contains(&"POST"), "{:?}", forge.made);
+
+    recorded(
+        home.path(),
+        &[
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+            "repo": "acme/app", "repo_id": 42, "branch": "m75-policy", "tip": "a".repeat(40)}),
+        ],
+    );
+    let forge = Calls::new(false);
+    let refused = press(home.path(), &AT, "m75-policy", &forge).unwrap_err();
+    assert!(refused.contains("seen a chat push m75-policy"), "{refused}");
+    assert!(!forge.made.borrow().contains(&"POST"), "{:?}", forge.made);
+}
+
+/// A ruleset made that the record could not keep is said plainly: its id, its branch, and where
+/// on GitHub the person removes it, since Settings › Accounts will not list it (#8807).
+#[test]
+fn a_ruleset_the_record_could_not_keep_is_named_with_where_to_remove_it() {
+    let home = tempfile::tempdir().unwrap();
+    // A folder where the record's file goes: it cannot be read, so nothing can be kept.
+    std::fs::create_dir_all(purlis_core::forge::protect::path(home.path())).unwrap();
+    let said = record(
+        home.path(),
+        purlis_core::forge::protect::Protected {
+            account: "a1".to_owned(),
+            host: "github.com".to_owned(),
+            repo: "acme/app".to_owned(),
+            branch: "m75-policy".to_owned(),
+            ruleset: 77,
+        },
+    )
+    .unwrap_err();
+    for part in [
+        "ruleset 77",
+        "m75-policy",
+        "acme/app",
+        "https://github.com/acme/app/settings/rules/77",
+    ] {
+        assert!(said.contains(part), "no {part:?} in: {said}");
+    }
+}

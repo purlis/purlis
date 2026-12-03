@@ -80,6 +80,13 @@ pub trait BaseObjects {
         None
     }
 
+    /// **The branches the forge advertises now, by name**: each its name and full id, at most
+    /// [`KNOWN_AT_MOST`]. `None` where the forge did not answer or the source does not list: no
+    /// branch is then offered for protecting (#8747).
+    fn advertised_heads(&self, _into: &Path) -> Option<Vec<(String, String)>> {
+        None
+    }
+
     /// Fetches every commit of `tips`, with its history, into the repository at `into`, within
     /// [`FetchLimits::DEFAULT`]: a source refuses a run that would pass them.
     fn fetch_all(&self, into: &Path, tips: &[HeadSha]) -> Result<(), String> {
@@ -336,6 +343,23 @@ impl BaseObjects for FromForge {
         )
         .ok()?;
         crate::diffscan::tips(run)
+    }
+
+    fn advertised_heads(&self, into: &Path) -> Option<Vec<(String, String)>> {
+        if self.url.contains('@') {
+            return None;
+        }
+        let bound = self.cache.as_ref().map_or(git::NETWORK, |cache| {
+            cache.left().min(git::NETWORK).max(Duration::from_secs(1))
+        });
+        let run = git::run_network_within(
+            into,
+            self.helper.as_deref(),
+            &["ls-remote", "--heads", "--", &self.url],
+            bound,
+        )
+        .ok()?;
+        crate::diffscan::heads(run)
     }
 
     fn fetch_all(&self, into: &Path, tips: &[HeadSha]) -> Result<(), String> {
@@ -809,6 +833,54 @@ impl Quarantine {
             })
             .cloned()
             .collect()
+    }
+
+    /// **The integration branch a held push of `pushed` merged** (#8747): the one branch the forge
+    /// advertises (`from`), other than `pushed`, whose tip `tip` merged and `against` lacks, and
+    /// that no other such branch's tip has in its history. A merge of `main` into `m75-policy`
+    /// names `m75-policy`, not an older task branch `m75-policy` itself merged. What the hold's
+    /// ask offers to protect, so the next such merge is vouched for. `None` where there is no such
+    /// branch, more than one, two names at one tip, or git or the forge could not say: nothing is
+    /// then offered.
+    pub fn integration_branch(
+        &self,
+        from: &dyn BaseObjects,
+        against: &HeadSha,
+        tip: &HeadSha,
+        pushed: &str,
+    ) -> Option<String> {
+        let named: Vec<(String, HeadSha)> = from
+            .advertised_heads(&self.path)?
+            .into_iter()
+            .filter(|(name, _)| name != pushed)
+            .filter_map(|(name, id)| Some((name, HeadSha::try_from(id.as_str()).ok()?)))
+            .collect();
+        let ids: Vec<HeadSha> = named.iter().map(|(_, id)| id.clone()).collect();
+        let merged = self.merged_tips(&ids, against, tip);
+        if merged.is_empty() {
+            return None;
+        }
+        // The tips no other of them has in its history: one `git merge-base --independent`.
+        let mut asked = vec!["merge-base", "--independent"];
+        asked.extend(merged.iter().map(HeadSha::as_str));
+        let newest = git::run(&self.path, &asked, git::READ).ok()?;
+        if !newest.ok() {
+            return None;
+        }
+        let newest: Vec<&str> = newest.out.lines().map(str::trim).collect();
+        let [only] = newest[..] else {
+            return None;
+        };
+        let only = HeadSha::try_from(only).ok()?;
+        let names: Vec<&String> = named
+            .iter()
+            .filter(|(_, id)| *id == only)
+            .map(|(name, _)| name)
+            .collect();
+        let [name] = names[..] else {
+            return None;
+        };
+        Some(name.clone())
     }
 
     /// **Whether commit `descendant` descends from `ancestor`** (or is it), by git's own

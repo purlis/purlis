@@ -294,6 +294,9 @@ pub enum Answer {
     /// **A held push the person approved whose outcome is not known** (#7691): the forge gave no
     /// clear answer to moving the branch, in these words, and the ask has ended.
     Unknown { why: String },
+    /// **A held push the person answered by protecting `branch`** (#8747), the integration branch
+    /// it merged: nothing was pushed, and the same push, sent again, is vouched for by `branch`.
+    Protected { branch: String },
     /// **A held push withdrawn because its branch is behind `base`** (#7691, #7697): nothing was
     /// pushed, and the remedy is to merge it in and push again.
     Behind { base: String },
@@ -410,6 +413,11 @@ impl Outcome {
                  quoted as data: {} — fetch the branch and check whether it has one new commit \
                  on its base with your changes; if it has not, push again.",
                 quoted(why)
+            ),
+            Answer::Protected { branch } => format!(
+                "The person protected {} instead, so nothing was pushed — push again: the CI \
+                 files it holds are no change of this push's now.",
+                code(branch)
             ),
             Answer::Behind { base } => format!(
                 "Withdrawn, so nothing was pushed: {} — run `purlis worktree update --merge`, \

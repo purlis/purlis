@@ -96,6 +96,32 @@ fn rulesets_and_branch_protection_are_refused_to_read_and_to_write() {
     assert!(is_refused(&out, Refusal::Ruleset), "{out:?}");
 }
 
+/// **The ruleset the person's Protect this branch press makes, and its removal, are refused to a
+/// chat that sends them byte for byte** (#8747): a chat that could make one could let its own
+/// pushes past the CI-file hold.
+#[test]
+fn the_protect_this_branch_press_s_own_requests_are_refused_to_a_chat() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::Kind;
+    use purlis_core::forge::http::{ApiRoot, request_for};
+    use purlis_core::forge::protect::{make_call, remove_call};
+    let s = Scene::single();
+    let root = ApiRoot::of(Kind::GitHub, "github.com");
+    for call in [
+        make_call("acme/app", "m75-policy").expect("a branch git allows"),
+        remove_call("acme/app", 9),
+    ] {
+        let (method, url, body) = request_for(&root, &call).unwrap();
+        let target = url.strip_prefix("https://api.github.com").unwrap();
+        let body = body.map(|b| b.to_string()).unwrap_or_default();
+        let out = s.send(method.as_str(), "api.github.com", target, body.as_bytes());
+        assert!(
+            is_refused(&out, Refusal::Ruleset),
+            "{method} {target}: {out:?}"
+        );
+    }
+}
+
 #[test]
 fn repository_administration_is_refused_to_read_and_to_write() {
     purlis_core::unsteered!();

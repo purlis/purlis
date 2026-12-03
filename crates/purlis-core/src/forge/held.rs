@@ -308,20 +308,13 @@ impl GitHubHeld {
         let Some(rules) = rules.as_array() else {
             return false;
         };
-        let has = |kinds: &[&str]| {
-            rules
-                .iter()
-                .any(|rule| text(rule, "type").is_some_and(|kind| kinds.contains(&kind)))
-        };
-        if has(&["pull_request", "update"]) && has(&["creation"]) {
+        // The same rules the person's Protect this branch press makes (#8747).
+        if super::protect::github_rules_vouch(rules) {
             return true;
         }
         let classic = format!("{}/branches/{at}/protection", Self::repo_path(repo));
         match self.0.find(self.0.person(), &classic) {
-            Ok(Some(protection)) => {
-                protection["restrictions"].is_object()
-                    && protection["block_creations"]["enabled"].as_bool() == Some(true)
-            }
+            Ok(Some(protection)) => super::protect::github_classic_vouches(&protection),
             _ => false,
         }
     }
@@ -598,6 +591,10 @@ impl HeldForge for GitHubHeld {
             |branch| &branch["commit"]["sha"],
             |branch| text(branch, "name").is_some_and(|name| self.stops_a_push(repo, name)),
         )
+    }
+
+    fn vouches(&self, repo: &Repo, branch: &str) -> bool {
+        self.stops_a_push(repo, branch)
     }
 
     fn source_id(&self, repo: &Repo) -> Result<String, String> {

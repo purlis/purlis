@@ -154,6 +154,11 @@ fn only_the_windows_own_connection_can_press() {
         NotDone::NotTheWindow
     );
     assert_eq!(held.dont(id, approval).unwrap_err(), NotDone::NotTheWindow);
+    // Nor is Protect this branch (#8747): an ask put away as protected is the window's alone.
+    assert_eq!(
+        held.protected(id, approval, "m75-policy").unwrap_err(),
+        NotDone::NotTheWindow
+    );
     assert_eq!(held.every().len(), 1, "the ask waits, untouched");
     assert!(forge.log().is_empty());
     // The window's Don't ends it.

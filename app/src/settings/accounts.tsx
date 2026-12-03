@@ -14,6 +14,7 @@ import { Button } from "../ui/button/Button";
 import { Badge } from "../ui/badge/Badge";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../ui/table/Table";
 import { applications, projectAccounts, unconfirmedClones } from "./oneLogin";
+import { protectedBranches } from "./protectedBranches";
 import { signedCommits } from "./signing";
 
 /**
@@ -51,6 +52,7 @@ export function accountsGroup(plane?: PlaneId): SettingsGroup {
     help: "The GitHub and GitLab accounts signed in on this machine. Their tokens are kept in your system keychain, never in a project, and never reach a chat. The forge work you do in this window uses them: the repo picker, discover, saves and the requests they open, and each workspace's request and checks. A host with no account here uses gh or glab, and chats always do.",
     settings: [
       forgeAccounts,
+      protectedBranches,
       applications,
       ...(plane === undefined ? [] : [unconfirmedClones(plane)]),
       projectAccounts,

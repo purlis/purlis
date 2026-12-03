@@ -11,7 +11,14 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import type { HeldActShown } from "./bindings";
 import { HeldActRow, onceMoreSaid, type FirstPress } from "./HeldActAsks";
-import { CI_PUSH, CI_PUSH_NEEDS_SIGN_IN, FORK, RELEASE, TAG } from "./HeldActAsks.fixtures";
+import {
+  CI_PUSH,
+  CI_PUSH_MERGED,
+  CI_PUSH_NEEDS_SIGN_IN,
+  FORK,
+  RELEASE,
+  TAG,
+} from "./HeldActAsks.fixtures";
 import { expectFocusInSight } from "./stories.testkit";
 
 /** One ask, as Asks draws it, with the two presses walked: what it said last is written beside it. */
@@ -36,6 +43,7 @@ function OneAsk({ act }: { act: HeldActShown }) {
             setFirst(undefined);
             setSaid("Put away; nothing was made");
           }}
+          onProtect={() => setSaid("Protected; the chat was told to push again")}
         />
       </ul>
       <p role="status">{said}</p>
@@ -111,6 +119,34 @@ export const CiFilePushWaitsOnTheSignIn: Story = {
     await userEvent.tab();
     await expect(canvas.getByRole("button", { name: "Don't" })).toHaveFocus();
     expectFocusInSight();
+  },
+};
+
+/**
+ * A merge of `main` into an integration branch no rule protects (#8747): the row says so and
+ * offers Protect this branch beside the push. Tab walks the changed lines, the push, then Protect
+ * this branch, and Don't.
+ */
+export const CiFilePushOffersToProtectItsBranch: Story = {
+  args: { act: CI_PUSH_MERGED },
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByText(/This push merges m75-policy/)).toBeInTheDocument();
+    const lines = within(canvas.getByRole("figure", { name: "Changed lines" }));
+    await userEvent.tab();
+    await expect(lines.getByRole("button", { name: /^Copy/ })).toHaveFocus();
+    await userEvent.tab();
+    await expect(lines.getByText(/policy-nightly\.yml|ci\.yml/).closest("pre")).toHaveFocus();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Push the branch" })).toHaveFocus();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Protect this branch" })).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(canvas.getByText("Protected; the chat was told to push again")).toBeInTheDocument(),
+    );
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Don't" })).toHaveFocus();
   },
 };
 

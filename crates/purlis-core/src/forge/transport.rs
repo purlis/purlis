@@ -65,6 +65,10 @@ pub enum Field {
     /// sends it: the CLI's `-F name=@path` would read a path from disk, so the CLI transport
     /// refuses a call with a file rather than write one.
     File(String, String, String),
+    /// An empty list, named with its `[]`: `a[b][]` sets key `b` of object `a` to `[]`, where a
+    /// forge reads a missing list otherwise (a ruleset's `exclude`, #8807). The CLI transport
+    /// sends the bare name, as `gh api` takes an empty array.
+    EmptyList(String),
 }
 
 impl Field {
@@ -74,6 +78,12 @@ impl Field {
 
     pub fn typed(name: &str, value: &str) -> Field {
         Field::Typed(name.to_string(), value.to_string())
+    }
+
+    /// An empty list named `name`, which ends `[]`.
+    pub fn empty_list(name: &str) -> Field {
+        debug_assert!(name.ends_with("[]"), "an empty list's name ends []: {name}");
+        Field::EmptyList(name.to_string())
     }
 
     /// A file field named `name`, sent as `file_name` with `bytes`.

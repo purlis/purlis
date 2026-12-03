@@ -77,6 +77,10 @@ impl BaseObjects for LocalForge {
         Ok(())
     }
 
+    fn advertised_heads(&self, _into: &Path) -> Option<Vec<(String, String)>> {
+        Some(self.heads())
+    }
+
     fn advertised(&self, _into: &Path) -> Option<Vec<String>> {
         let out = git(
             &self.path,
@@ -89,6 +93,25 @@ impl BaseObjects for LocalForge {
                 .map(str::to_owned)
                 .collect(),
         )
+    }
+}
+
+impl LocalForge {
+    fn heads(&self) -> Vec<(String, String)> {
+        let out = git(
+            &self.path,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short) %(objectname)",
+                "refs/heads",
+            ],
+        );
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(name, id)| (name.to_owned(), id.to_owned()))
+            .collect()
     }
 }
 
@@ -542,4 +565,89 @@ fn quarantine_free_check(s: &Scene, tip: &HeadSha) -> PushCheck {
         .take_in_known(&pack, tip, &s.main, &forge)
         .expect("it takes in");
     check_push_since(Kind::GitHub, None, &quarantine.trees(), &s.main, None, tip)
+}
+
+/// **The integration branch a held push merged, as the ask offers it for protecting** (#8747), as
+/// `forgewiring` reads it for a push of the new branch `sync`.
+fn offered(s: &Scene, tip: &HeadSha) -> Option<String> {
+    let forge = LocalForge {
+        path: s.forge.clone(),
+    };
+    let parent = tempfile::tempdir().unwrap();
+    let quarantine = Quarantine::open(parent.path(), &s.main, &forge).expect("it opens");
+    let pack = pack_of(&s.chat, tip, &s.known());
+    quarantine
+        .take_in_known(&pack, tip, &s.main, &forge)
+        .expect("it takes in");
+    quarantine.integration_branch(&forge, &s.main, tip, "sync")
+}
+
+#[test]
+fn a_held_merge_of_main_names_the_integration_branch_it_merged_for_protecting() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let tip = merge_main_into(&s, "origin/m75-policy", "ours", |_| {});
+    // Held where nothing is protected, and the branch the ask offers to protect is the one merged.
+    let (_, checked) = through_the_gate_protecting(&s, &tip, Some(&[]));
+    assert!(matches!(checked, PushCheck::Hold(_)), "{checked:?}");
+    assert_eq!(offered(&s, &tip), Some("m75-policy".to_owned()));
+}
+
+#[test]
+fn an_older_branch_the_integration_branch_merged_is_not_the_one_named() {
+    purlis_core::unsteered!();
+    let s = scene();
+    // A task branch merged into m75-policy earlier, still on the forge.
+    git(
+        &s.forge,
+        &["checkout", "-q", "-b", "old-task", "m75-policy"],
+    );
+    write(&s.forge, "src/old-task.txt", "a task's work\n");
+    commit(&s.forge, "a task's work");
+    git(&s.forge, &["checkout", "-q", "m75-policy"]);
+    git(
+        &s.forge,
+        &["merge", "-q", "--no-ff", "--no-edit", "old-task"],
+    );
+    git(&s.forge, &["checkout", "-q", "main"]);
+    git(&s.chat, &["fetch", "-q", "origin"]);
+    let tip = merge_main_into(&s, "origin/m75-policy", "ours", |_| {});
+    let forge = LocalForge {
+        path: s.forge.clone(),
+    };
+    let known: Vec<HeadSha> = forge
+        .heads()
+        .iter()
+        .map(|(_, id)| HeadSha::try_from(id.as_str()).unwrap())
+        .collect();
+    let parent = tempfile::tempdir().unwrap();
+    let quarantine = Quarantine::open(parent.path(), &s.main, &forge).expect("it opens");
+    let pack = pack_of(&s.chat, &tip, &known.iter().collect::<Vec<_>>());
+    quarantine
+        .take_in_known(&pack, &tip, &s.main, &forge)
+        .expect("it takes in");
+    assert_eq!(
+        quarantine.integration_branch(&forge, &s.main, &tip, "sync"),
+        Some("m75-policy".to_owned())
+    );
+}
+
+#[test]
+fn a_push_that_merged_two_integration_branches_names_none() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let tip = merge_main_into(&s, "origin/m75-policy", "ours", |chat| {
+        let _ = crate::support::git_tried(chat, &["merge", "-q", "--no-edit", "origin/phase-1"]);
+    });
+    assert_eq!(offered(&s, &tip), None);
+}
+
+#[test]
+fn a_push_of_main_s_own_history_names_none() {
+    purlis_core::unsteered!();
+    let s = scene();
+    git(&s.chat, &["checkout", "-q", "-B", "sync", "origin/main"]);
+    write(&s.chat, "src/new.txt", "new\n");
+    let tip = commit(&s.chat, "a change on main");
+    assert_eq!(offered(&s, &tip), None);
 }

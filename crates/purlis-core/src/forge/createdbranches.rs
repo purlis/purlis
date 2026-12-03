@@ -351,6 +351,39 @@ pub fn tip_for(
     .map(|t| t.tip)
 }
 
+/// **Whether the record has any line that may be of `branch` of the repo `repo_id` (path
+/// `repo_path`) on `host`** (#8747): a push of any chat, a `gone` line, a line written before the
+/// project or repo id was a key (by the repo's path), or one of another repo id at the same path
+/// (a repo made again there). Read now. `Ok(false)`
+/// only where no line could be of the branch: no file, or none that names it. A line that does not
+/// parse is of the branch where its text names it. What Protect this branch offers only where it
+/// is false: a branch the route ever saw may be a chat's, and a chat's own branch must never
+/// vouch for its next merge.
+pub fn ever_recorded(
+    config_root: &Path,
+    host: &str,
+    repo_id: u64,
+    repo_path: &str,
+    branch: &str,
+) -> io::Result<bool> {
+    let text = match std::fs::read_to_string(file_in(config_root)) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(why) => return Err(why),
+        Ok(text) => text,
+    };
+    let named = serde_json::to_string(branch).map_err(io::Error::other)?;
+    Ok(text
+        .lines()
+        .any(|raw| match serde_json::from_str::<Line>(raw) {
+            Ok(line) => {
+                line.host.eq_ignore_ascii_case(host)
+                    && line.branch == branch
+                    && (line.repo_id == Some(repo_id) || line.repo.eq_ignore_ascii_case(repo_path))
+            }
+            Err(_) => raw.contains(&named),
+        }))
+}
+
 /// The tip a chat may move a branch from, and whether it may move it only forward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedTip {

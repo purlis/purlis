@@ -266,6 +266,25 @@ fn the_persons_dont_tells_the_chat_it_was_kept_from_pushing() {
 }
 
 #[test]
+fn a_push_the_person_answered_by_protecting_its_branch_tells_the_chat_to_push_again() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let id = s.ask(10);
+    assert_eq!(s.held.protected(id, the_person(), "m75-policy"), Ok(true));
+    assert!(s.forge.log().is_empty(), "nothing was pushed");
+    assert_eq!(
+        s.told(),
+        vec![Answer::Protected {
+            branch: "m75-policy".to_owned()
+        }]
+    );
+    let line = s.line();
+    assert!(line.contains("protected `m75-policy`"), "{line}");
+    assert!(line.contains("push again"), "{line}");
+    assert!(!line.contains("don't retry"), "{line}");
+}
+
+#[test]
 fn an_ask_nobody_answers_in_time_expires_and_the_chat_is_told() {
     purlis_core::unsteered!();
     let s = scene();

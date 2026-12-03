@@ -450,22 +450,7 @@ impl ProjectContext {
         quarantine: Option<&Quarantine>,
     ) -> Result<(Box<dyn purlis_core::heldact::HeldForge>, ForgeAccount), String> {
         let account = served.account.clone();
-        let scope = HostScope::claim()
-            .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
-        let signed_in = SignedIn::new(&scope, &self.config_root);
-        let forge = Forge {
-            kind: account.kind,
-            host: account.host.clone(),
-        };
-        let tokens = Arc::new(CredentialTokens::new(
-            &account.host,
-            Arc::new(AccountSource {
-                signed_in,
-                account: account.id.clone(),
-            }),
-        ));
-        let person = crate::forgeaccounts::token_check(&forge, tokens)
-            .map_err(|why| format!("purlis could not reach {}: {why}", account.host))?;
+        let (forge, person) = as_the_person(&self.config_root, &account)?;
         let files: Arc<dyn TipFiles> = match quarantine {
             Some(quarantine) => Arc::new(quarantine.trees()),
             None => Arc::new(NoClone),
@@ -476,6 +461,275 @@ impl ProjectContext {
         });
         Ok((held_forge(forge, person, files, workflow), account))
     }
+}
+
+/// **The forge of `account`, and a transport that carries its sign-in**: the person's own, made
+/// only by the app itself ([`HostScope::claim`]), never a chat's.
+pub(crate) fn as_the_person(
+    config_root: &Path,
+    account: &ForgeAccount,
+) -> Result<(Forge, Arc<dyn purlis_core::forge::transport::Transport>), String> {
+    let scope =
+        HostScope::claim().ok_or_else(|| "only the app itself acts as the person".to_owned())?;
+    let signed_in = SignedIn::new(&scope, config_root);
+    let forge = Forge {
+        kind: account.kind,
+        host: account.host.clone(),
+    };
+    let tokens = Arc::new(CredentialTokens::new(
+        &account.host,
+        Arc::new(AccountSource {
+            signed_in,
+            account: account.id.clone(),
+        }),
+    ));
+    let person = crate::forgeaccounts::token_check(&forge, tokens)
+        .map_err(|why| format!("purlis could not reach {}: {why}", account.host))?;
+    Ok((forge, person))
+}
+
+impl crate::heldacts::Protecting for ProjectContext {
+    /// **Protect this branch** (#8747): the ruleset of `purlis_core::forge::protect` made for
+    /// `branch`, the one the app bound to the ask when it held the push, with the sign-in of the
+    /// account the person chose for the repo, and kept in the record Settings › Accounts lists.
+    /// What made the branch offered is read again first: a branch the route has a record of now,
+    /// or one whose rules vouch now, is refused.
+    fn protect(&self, session: u32, repo: &Repo, branch: &str) -> Result<(), String> {
+        if !self.sessions.is_open(session) {
+            return Err("this chat is not open".to_owned());
+        }
+        let served = self.served(repo)?;
+        // Read as the person right before the POST: the branch must be on the forge, and never
+        // the default branch.
+        let (held, _) = self.forge_of(&served, None)?;
+        let ruleset = press(
+            &self.config_root,
+            &Placed {
+                host: &served.repo.host,
+                repo_id: served.repo.repo_id,
+                path: &served.repo.path,
+            },
+            branch,
+            &AsThePerson {
+                config_root: &self.config_root,
+                held: held.as_ref(),
+                repo,
+                path: &served.repo.path,
+                account: &served.account,
+            },
+        )?;
+        record(
+            &self.config_root,
+            purlis_core::forge::protect::Protected {
+                account: served.account.id.clone(),
+                host: served.account.host.clone(),
+                repo: served.repo.path.clone(),
+                branch: branch.to_owned(),
+                ruleset,
+            },
+        )
+    }
+}
+
+/// **What the press reads of the forge, and the one write it makes** (#8747), so its order can
+/// be tested: every read before [`Pressed::make`].
+trait Pressed {
+    fn default_branch(&self) -> Result<(Base, HeadSha), String>;
+    fn branch_tip(&self, branch: &Base) -> Result<Option<HeadSha>, String>;
+    fn vouches(&self, branch: &str) -> bool;
+    /// The ruleset's `POST`: answers its id.
+    fn make(&self, branch: &str) -> Result<u64, String>;
+}
+
+/// The press as the person: the reads over the held forge of the account the person chose for
+/// the repo, and the `POST` with that account's own sign-in.
+struct AsThePerson<'a> {
+    config_root: &'a Path,
+    held: &'a dyn purlis_core::heldact::HeldForge,
+    repo: &'a Repo,
+    /// The repo's path as the project confirmed it, `owner/name`: where the ruleset is made.
+    path: &'a str,
+    account: &'a ForgeAccount,
+}
+
+impl Pressed for AsThePerson<'_> {
+    fn default_branch(&self) -> Result<(Base, HeadSha), String> {
+        self.held.default_branch(self.repo)
+    }
+
+    fn branch_tip(&self, branch: &Base) -> Result<Option<HeadSha>, String> {
+        self.held.branch_tip(self.repo, branch)
+    }
+
+    fn vouches(&self, branch: &str) -> bool {
+        self.held.vouches(self.repo, branch)
+    }
+
+    fn make(&self, branch: &str) -> Result<u64, String> {
+        let (forge, person) = as_the_person(self.config_root, self.account)?;
+        purlis_core::forge::protect::make(person.as_ref(), &forge, self.path, branch)
+    }
+}
+
+/// **The press's steps, in their order** (#8747): the branch is one the forge has and not the
+/// default ([`protectable`]), what made it offered still holds ([`still_offered`]), and only then
+/// the ruleset is made. Answers its id.
+fn press(
+    config_root: &Path,
+    at: &Placed<'_>,
+    branch: &str,
+    forge: &dyn Pressed,
+) -> Result<u64, String> {
+    protectable(
+        branch,
+        at.path,
+        || forge.default_branch(),
+        |base| forge.branch_tip(base),
+    )?;
+    still_offered(config_root, at, branch, || forge.vouches(branch))?;
+    forge.make(branch)
+}
+
+/// **The ruleset the press made is kept in the record** Settings › Accounts lists. Where it cannot
+/// be, the ruleset is on the forge all the same, and Settings will not list it: the refusal names
+/// it, its branch and repo, and the page on GitHub where the person removes it (#8807).
+fn record(config_root: &Path, made: purlis_core::forge::protect::Protected) -> Result<(), String> {
+    let (host, repo, branch, ruleset) = (
+        made.host.clone(),
+        made.repo.clone(),
+        made.branch.clone(),
+        made.ruleset,
+    );
+    purlis_core::forge::protect::keep(config_root, made).map_err(|why| {
+        format!(
+            "purlis made ruleset {ruleset} on {repo}, so {branch} is protected, but could not \
+             record it ({why}). Settings will not list it. To remove it, delete ruleset {ruleset} \
+             at https://{host}/{repo}/settings/rules/{ruleset}."
+        )
+    })
+}
+
+/// Which repo a branch is of, as the record of the branches chats made keys it.
+struct Placed<'a> {
+    host: &'a str,
+    repo_id: u64,
+    /// `owner/name`.
+    path: &'a str,
+}
+
+/// **Whether the route has no record of `branch`** (#8747): no line of any chat's push, no `gone`
+/// line, no line written before its keys, of the repo's id or its path. Only such a branch, which
+/// the route never saw, is the person's to protect: m75-policy's case. A record that cannot be
+/// read is one.
+fn unrecorded(config_root: &Path, at: &Placed<'_>, branch: &str) -> bool {
+    matches!(
+        purlis_core::forge::createdbranches::ever_recorded(
+            config_root,
+            at.host,
+            at.repo_id,
+            at.path,
+            branch
+        ),
+        Ok(false)
+    )
+}
+
+/// **What made `branch` offered still holds at the press** (#8747): the route has no record of
+/// it, and its rules do not vouch, read now. Each refusal says what changed.
+fn still_offered(
+    config_root: &Path,
+    at: &Placed<'_>,
+    branch: &str,
+    vouches_now: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    if !unrecorded(config_root, at, branch) {
+        return Err(format!(
+            "purlis has seen a chat push {branch} since this ask was made, or cannot read its \
+             record, so nothing was protected."
+        ));
+    }
+    if vouches_now() {
+        return Err(format!(
+            "{branch} is protected already, so nothing was protected. Its chat can push again."
+        ));
+    }
+    Ok(())
+}
+
+/// **Whether Protect this branch may protect `branch` of `repo`** (#8747), read from the forge
+/// as the person right before the ruleset is made: never the default branch, which this press
+/// does not protect, and only a branch the forge has now. Each refusal says why.
+fn protectable(
+    branch: &str,
+    repo: &str,
+    default: impl FnOnce() -> Result<(Base, HeadSha), String>,
+    tip_of: impl FnOnce(&Base) -> Result<Option<HeadSha>, String>,
+) -> Result<(), String> {
+    let base = Base::try_from(branch).map_err(|_| {
+        format!("{branch} is not a branch name purlis can send, so nothing was protected.")
+    })?;
+    let (main, _) = default().map_err(|why| {
+        format!(
+            "purlis could not read the default branch of {repo} ({why}), so nothing was protected."
+        )
+    })?;
+    if main.as_str().eq_ignore_ascii_case(branch) {
+        return Err(format!(
+            "{branch} is the default branch of {repo}. Protect this branch protects an integration \
+             branch only, so nothing was protected."
+        ));
+    }
+    match tip_of(&base) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(format!(
+            "{branch} is not on {repo} now, so nothing was protected."
+        )),
+        Err(why) => Err(format!(
+            "purlis could not read {branch} of {repo} ({why}), so nothing was protected."
+        )),
+    }
+}
+
+/// A held push, as [`protect_offer`] reads what it merged.
+struct Merged<'a> {
+    quarantine: &'a Quarantine,
+    from: &'a dyn purlis_core::heldact::BaseObjects,
+    /// The default branch's tip now.
+    against: &'a HeadSha,
+    tip: &'a HeadSha,
+    /// The branch the push updates.
+    pushed: &'a str,
+}
+
+/// **The branch a held push's ask offers to protect** (#8747): the integration branch the push
+/// merged ([`Quarantine::integration_branch`]), on GitHub alone so far, where its rules do not
+/// vouch now. Never a branch a chat made or last pushed through the route, nor one whose record
+/// cannot be read: protecting a chat's own branch would let its CI files vouch for the chat's next
+/// merge. Any branch the route has a record of is not offered ([`unrecorded`]). `None` offers
+/// nothing.
+fn protect_offer(
+    config_root: &Path,
+    forge: &dyn purlis_core::heldact::HeldForge,
+    repo: &Repo,
+    merged: &Merged<'_>,
+    at: &Placed<'_>,
+) -> Option<String> {
+    if forge.kind() != purlis_core::forge::Kind::GitHub {
+        return None;
+    }
+    let branch = merged.quarantine.integration_branch(
+        merged.from,
+        merged.against,
+        merged.tip,
+        merged.pushed,
+    )?;
+    if !purlis_core::heldact::valid_rev(&branch) {
+        return None;
+    }
+    if !unrecorded(config_root, at, &branch) {
+        return None;
+    }
+    (!forge.vouches(repo, &branch)).then_some(branch)
 }
 
 /// Nobody's session: for a read made outside a chat's run.
@@ -1028,8 +1282,27 @@ impl CiPushGate {
                         fast_forward_only: *fast_forward_only,
                     },
                 };
+                let offer = protect_offer(
+                    &self.context.config_root,
+                    forge,
+                    repo,
+                    &Merged {
+                        quarantine: &quarantine,
+                        from,
+                        against: &default_tip,
+                        tip,
+                        pushed: branch.as_str(),
+                    },
+                    &Placed {
+                        host,
+                        repo_id: at.repo_id,
+                        path: repo_path,
+                    },
+                );
                 self.quarantines
                     .keep(session, repo.as_str(), quarantine, pusher);
+                // The offer is the ask's, bound to its id when the ask is listed (#8747).
+                self.context.offer_for(session, repo, branch, tip, offer);
                 let asked = Requested::CiPush {
                     repo: repo.clone(),
                     branch: branch.clone(),
@@ -1087,6 +1360,22 @@ impl ProjectContext {
             cache,
             ..self.fetch_source(served, &url)?
         })
+    }
+
+    /// The branch chat `session`'s held push of `tip` to `branch` of `repo` offers to protect, if
+    /// any (#8747): kept for the ask the push raises, and bound to its id.
+    fn offer_for(
+        &self,
+        session: u32,
+        repo: &Repo,
+        branch: &Base,
+        tip: &HeadSha,
+        offer: Option<String>,
+    ) {
+        if let Some(held) = self.held.upgrade() {
+            held.held_acts()
+                .offer_for(session, repo, branch, tip, offer);
+        }
     }
 
     /// Whether a held act of chat `session` in `repo` waits on the person in this project.
@@ -1178,6 +1467,7 @@ impl AppHeldSinks {
         let reads = context.clone();
         held.held_acts()
             .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
+        held.held_acts().set_protecting(context.clone());
         Some((held, context))
     }
 }

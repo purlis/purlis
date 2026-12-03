@@ -1102,6 +1102,28 @@ export const commands = {
 	/**  **Don't**, on a held act: the ask is put away and nothing is done. */
 	dontHeldAct: (plane: PlaneId, ask: number) => typedError<boolean, string>(__TAURI_INVOKE("dont_held_act", { plane, ask })),
 	/**
+	 *  **Protect this branch**, on a held CI-file push (#8747): the integration branch it merged is
+	 *  protected with the person's own sign-in, so the chat's next push of the merge goes through.
+	 *  `branch` is the one the window shows, which must be the ask's own.
+	 *  The window's alone (`WINDOW_ONLY`): no chat protects a branch to let its own push by.
+	 */
+	protectHeldBranch: (plane: PlaneId, ask: number, branch: string) => typedError<string, string>(__TAURI_INVOKE("protect_held_branch", { plane, ask, branch })),
+	/**  **The branches the press protected**, oldest first. */
+	protectedBranches: () => typedError<ProtectedBranchRow[], string>(__TAURI_INVOKE("protected_branches")),
+	/**
+	 *  **Remove**: the ruleset `ruleset` of `repo` on `host` is deleted on the forge, with the sign-in
+	 *  of the account that made it, and leaves the list. Where the forge refuses, a 404 included
+	 *  (which GitHub also answers a sign-in that may not administer the repo), it stays listed and
+	 *  the refusal is said: [`forget_protected_branch`] is the person's own step.
+	 */
+	unprotectBranch: (host: string, repo: string, ruleset: string) => typedError<null, string>(__TAURI_INVOKE("unprotect_branch", { host, repo, ruleset })),
+	/**
+	 *  **Forget it here**: the record of ruleset `ruleset` of `repo` on `host` leaves the list, and
+	 *  nothing is sent to the forge. The person's own step, after Remove was refused: where the
+	 *  ruleset is still on the forge, it stays there.
+	 */
+	forgetProtectedBranch: (host: string, repo: string, ruleset: string) => typedError<null, string>(__TAURI_INVOKE("forget_protected_branch", { host, repo, ruleset })),
+	/**
 	 *  **This project's sites, or also the open web**, on chat `session`'s browser Ask (#2013): its
 	 *  browser starts at its next browser call, reaching that; the chat is told on its next turn.
 	 *  With `always`, **Always for this persona** (#2241): kept for every chat as the chat's
@@ -12069,6 +12091,12 @@ export type HeldActShown = {
 	 *  changes nothing the press makes.
 	 */
 	ci_sign_in: HeldCiSignIn | null,
+	/**
+	 *  **The integration branch a held CI-file push merged, which the row offers to protect**
+	 *  (#8747): the app read it when it held the push, and its rules do not vouch for the files
+	 *  the merge carries. Never part of `digest`: protecting it pushes nothing.
+	 */
+	protect: string | null,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
@@ -16772,6 +16800,17 @@ export type ProposedWhole = {
 	applies: boolean,
 	/**  Why it is not shown, or not applied, in a sentence. */
 	why: string | null,
+};
+
+/**  One protected branch, as Settings lists it. */
+export type ProtectedBranchRow = {
+	/**  The account whose sign-in made the ruleset. */
+	account: string,
+	host: string,
+	repo: string,
+	branch: string,
+	/**  The forge's id of the ruleset, as text, which Remove names. */
+	ruleset: string,
 };
 
 /**  One layer's protection at a start, as the start row says it. */

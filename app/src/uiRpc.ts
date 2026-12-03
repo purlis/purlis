@@ -544,6 +544,10 @@ export const commands = {
 	heldActsWaiting: __WINDOW_ONLY_RESULT,
 	pressHeldAct: __WINDOW_ONLY_RESULT,
 	dontHeldAct: __WINDOW_ONLY_RESULT,
+	protectHeldBranch: __WINDOW_ONLY_RESULT,
+	protectedBranches: __WINDOW_ONLY_RESULT,
+	unprotectBranch: __WINDOW_ONLY_RESULT,
+	forgetProtectedBranch: __WINDOW_ONLY_RESULT,
 	allowChatBrowser: __WINDOW_ONLY_RESULT,
 	keepChatBrowserOff: __WINDOW_ONLY_RESULT,
 	answerPoolLogin: __WINDOW_ONLY_RESULT,
@@ -8591,6 +8595,12 @@ export type HeldActShown = {
 	 *  changes nothing the press makes.
 	 */
 	ci_sign_in: HeldCiSignIn | null,
+	/**
+	 *  **The integration branch a held CI-file push merged, which the row offers to protect**
+	 *  (#8747): the app read it when it held the push, and its rules do not vouch for the files
+	 *  the merge carries. Never part of `digest`: protecting it pushes nothing.
+	 */
+	protect: string | null,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
@@ -13294,6 +13304,17 @@ export type ProposedWhole = {
 	applies: boolean,
 	/**  Why it is not shown, or not applied, in a sentence. */
 	why: string | null,
+};
+
+/**  One protected branch, as Settings lists it. */
+export type ProtectedBranchRow = {
+	/**  The account whose sign-in made the ruleset. */
+	account: string,
+	host: string,
+	repo: string,
+	branch: string,
+	/**  The forge's id of the ruleset, as text, which Remove names. */
+	ruleset: string,
 };
 
 /**  One layer's protection at a start, as the start row says it. */

@@ -431,10 +431,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ". An Undo in Rules I made that could not take its rule's grant away: said in the list's own dialog, beside the rule, which stays (#6010)",
   },
   "HeldActAsks.tsx": {
-    count: 4,
+    count: 5,
     why:
       ACTION +
-      ". A held act's own row (one login F2): the sign-in a CI-file push waits on, with Allow CI files beside it (#8265), the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
+      ". A held act's own row (one login F2): the sign-in a CI-file push waits on, with Allow CI files beside it (#8265), the branch a merge's push offers to protect, with Protect this branch beside it (#8747), the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
   },
   "KillSwitch.tsx": {
     count: 1,
@@ -868,6 +868,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ACTION +
       ". The Profiles group's lines (#2034): the list's read refusal, and what was just done; " +
       "its Add profile, Import again and Remove… are the way on",
+  },
+  "settings/protectedBranches.tsx": {
+    count: 1,
+    why:
+      ACTION +
+      ". The Protected branches list's read refusal (#8747), in the list's own place; reading Settings again is the way on",
   },
   "settings/Collection.tsx": {
     count: 3,

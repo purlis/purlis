@@ -456,7 +456,7 @@ pub fn request_for(
                 if field_name(field) == "operationName" {
                     body.insert("operationName".into(), field_value(field));
                 } else {
-                    set(&mut vars, field_name(field), field_value(field))?;
+                    put(&mut vars, field)?;
                 }
             }
             body.insert("variables".into(), Value::Object(vars));
@@ -474,7 +474,12 @@ pub fn request_for(
             };
             let mut url = format!("{}/{}", root.rest, path.trim_start_matches('/'));
             if method == http::Method::GET {
-                for field in &call.fields {
+                // An empty list puts nothing in a query.
+                for field in call
+                    .fields
+                    .iter()
+                    .filter(|f| !matches!(f, Field::EmptyList(..)))
+                {
                     let joint = if url.contains('?') { '&' } else { '?' };
                     let value = match field_value(field) {
                         Value::String(s) => s,
@@ -493,7 +498,7 @@ pub fn request_for(
             }
             let mut body = Map::new();
             for field in &call.fields {
-                set(&mut body, field_name(field), field_value(field))?;
+                put(&mut body, field)?;
             }
             Ok((method, url, Some(Value::Object(body))))
         }
@@ -502,7 +507,24 @@ pub fn request_for(
 
 fn field_name(field: &Field) -> &str {
     match field {
-        Field::Text(name, _) | Field::Typed(name, _) | Field::File(name, _, _) => name,
+        Field::Text(name, _)
+        | Field::Typed(name, _)
+        | Field::File(name, _, _)
+        | Field::EmptyList(name) => name,
+    }
+}
+
+/// Put `field` in `into`: an empty list `a[b][]` as key `b` of object `a` set to `[]`, as
+/// `gh api` reads a bare `a[b][]`, and any other field by its name ([`set`]).
+fn put(into: &mut Map<String, Value>, field: &Field) -> Result<(), String> {
+    match field {
+        Field::EmptyList(name) => {
+            let list = name
+                .strip_suffix("[]")
+                .ok_or_else(|| format!("the empty list {name} does not end []"))?;
+            set(into, list, Value::Array(Vec::new()))
+        }
+        _ => set(into, field_name(field), field_value(field)),
     }
 }
 
@@ -533,6 +555,9 @@ pub(super) fn form_of(
     for field in fields {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         match field {
+            Field::EmptyList(name) => {
+                return Err(format!("the empty list {name} cannot be sent in a form"));
+            }
             Field::Text(name, value) | Field::Typed(name, value) => {
                 plain(name)?;
                 body.extend_from_slice(
@@ -577,6 +602,8 @@ fn field_value(field: &Field) -> Value {
         Field::Text(_, value) => Value::String(value.clone()),
         // Sent in a form, never in JSON ([`form_of`]); a GET's query names only its file.
         Field::File(_, file_name, _) => Value::String(file_name.clone()),
+        // Put as a list of its own ([`put`]); a query leaves it out.
+        Field::EmptyList(_) => Value::Array(Vec::new()),
         Field::Typed(_, value) => match value.as_str() {
             "true" => Value::Bool(true),
             "false" => Value::Bool(false),
@@ -604,10 +631,16 @@ fn set(into: &mut Map<String, Value>, name: &str, value: Value) -> Result<(), St
     let key = &rest[1..close];
     let tail = &rest[close + 1..];
     if key.is_empty() && !tail.is_empty() {
-        let inner_key = tail
+        // `a[][b]`, or `a[][b][c]`: the keys of the object, each a plain name, and no list in
+        // them.
+        let keys: Vec<&str> = tail
             .strip_prefix('[')
             .and_then(|t| t.strip_suffix(']'))
-            .filter(|k| !k.is_empty() && !k.contains(['[', ']']))
+            .map(|t| t.split("][").collect())
+            .filter(|keys: &Vec<&str>| {
+                keys.iter()
+                    .all(|k| !k.is_empty() && !k.contains(['[', ']']))
+            })
             .ok_or_else(|| format!("the field {name} nests past a list of objects"))?;
         let slot = into
             .entry(head.to_string())
@@ -615,8 +648,23 @@ fn set(into: &mut Map<String, Value>, name: &str, value: Value) -> Result<(), St
         let Value::Array(items) = slot else {
             return Err(format!("the field {name} is both a value and a list"));
         };
+        // A new object starts where the last one already has the whole path, as `gh api` does.
         let fresh = match items.last() {
-            Some(Value::Object(last)) => last.contains_key(inner_key),
+            Some(Value::Object(last)) => {
+                let mut at = Some(last);
+                let mut had = true;
+                for (i, k) in keys.iter().enumerate() {
+                    match at.and_then(|m| m.get(*k)) {
+                        Some(Value::Object(inner)) if i + 1 < keys.len() => at = Some(inner),
+                        Some(_) if i + 1 == keys.len() => {}
+                        _ => {
+                            had = false;
+                            break;
+                        }
+                    }
+                }
+                had
+            }
             Some(_) => return Err(format!("the field {name} mixes values and objects")),
             None => true,
         };
@@ -624,7 +672,11 @@ fn set(into: &mut Map<String, Value>, name: &str, value: Value) -> Result<(), St
             items.push(Value::Object(Map::new()));
         }
         if let Some(Value::Object(last)) = items.last_mut() {
-            last.insert(inner_key.to_string(), value);
+            return set(
+                last,
+                &format!("{}{}", keys[0], &tail[keys[0].len() + 2..]),
+                value,
+            );
         }
         return Ok(());
     }
@@ -967,6 +1019,59 @@ mod tests {
             serde_json::json!({"tree": [{"path": "a.png", "sha": "1"},
                                         {"path": "b.png", "sha": "2"}]})
         );
+    }
+
+    /// `a[][k][j]` sets key `j` of object `k` of the last object of list `a`, starting the next
+    /// object only where the last has that whole path (a ruleset's rule and its parameters,
+    /// #8747).
+    #[test]
+    fn a_list_of_objects_takes_an_object_of_its_own_in_each() {
+        let root = ApiRoot::at("https://x.example");
+        let write = Call::write(
+            Method::Post,
+            "repos/o/r/rulesets",
+            vec![
+                Field::text("rules[][type]", "pull_request"),
+                Field::typed("rules[][parameters][count]", "0"),
+                Field::typed("rules[][parameters][stale]", "false"),
+                Field::text("rules[][type]", "creation"),
+            ],
+        );
+        let (_, _, body) = request_for(&root, &write).unwrap();
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({"rules": [
+                {"type": "pull_request", "parameters": {"count": 0, "stale": false}},
+                {"type": "creation"},
+            ]})
+        );
+    }
+
+    /// An empty list `a[b][]` is key `b` of object `a` set to `[]`, beside a list of values in
+    /// the same object, and a `GET` leaves it out of its query (#8807).
+    #[test]
+    fn an_empty_list_is_sent_as_an_empty_array() {
+        let root = ApiRoot::at("https://x.example");
+        let write = Call::write(
+            Method::Post,
+            "repos/o/r/rulesets",
+            vec![
+                Field::text("conditions[ref_name][include][]", "refs/heads/b"),
+                Field::empty_list("conditions[ref_name][exclude][]"),
+            ],
+        );
+        let (_, _, body) = request_for(&root, &write).unwrap();
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({"conditions": {"ref_name": {
+                "include": ["refs/heads/b"],
+                "exclude": [],
+            }}})
+        );
+        let mut get = Call::get("repos/o/r", super::super::LIST_TIMEOUT);
+        get.fields = vec![Field::text("a", "1"), Field::empty_list("b[]")];
+        let (_, url, _) = request_for(&root, &get).unwrap();
+        assert!(url.ends_with("/repos/o/r?a=1"), "{url}");
     }
 
     /// A call with a file is sent as `multipart/form-data`, the file's bytes decoded from the

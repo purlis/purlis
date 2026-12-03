@@ -351,6 +351,11 @@ pub trait HeldForge: Send + Sync {
     fn protected_tips(&self, _repo: &Repo) -> Result<Vec<HeadSha>, String> {
         Err("this forge does not say which of its branches are protected".to_owned())
     }
+    /// **Whether `branch`'s rules make it vouch** for the CI files a merge of it carries, read now
+    /// (#8747): what [`Self::protected_tips`] reads of each branch. A forge that cannot say says no.
+    fn vouches(&self, _repo: &Repo, _branch: &str) -> bool {
+        false
+    }
     /// The forge's id for `repo`: what a fork is bound to, so a repo deleted and made again under
     /// the name is not the one the person was asked about.
     fn source_id(&self, repo: &Repo) -> Result<String, String>;
