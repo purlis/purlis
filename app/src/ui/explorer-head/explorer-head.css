@@ -103,3 +103,10 @@
   color: var(--text-primary);
   background-color: var(--surface-hover);
 }
+
+/* **Line three** (D28.30): its buttons are a `ButtonRow` that wraps, spaced as the head's own
+   lines are, so at the text's own size they share one line and at twice it go onto two. */
+[data-scope="explorer-head"][data-part="line"] > [data-scope="button-row"] {
+  flex: 1 1 auto;
+  gap: var(--space-1) var(--space-2);
+}

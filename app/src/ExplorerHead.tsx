@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import type { Catalogued, Offer } from "./actions";
 import { chatCountSaid, factsSaid, ONLY, titleNamed, type Facts, type HeadKind } from "./headWords";
-import { Button, IconButton } from "./ui/button/Button";
+import { Button, ButtonRow, IconButton } from "./ui/button/Button";
 import { CutRoom, CutWords } from "./ui/list/CutWords";
 import type { Measure } from "./ui/list/wordCut";
 import { Menu, MenuItem, MenuTrigger } from "./ui/menu/Menu";
@@ -170,17 +170,21 @@ export function ExplorerHead({
         )}
       </HeadPart>
       <HeadPart part="line">
-        <Button
-          size="sm"
-          onPress={() => onNewChatHere?.()}
-          icon={<Plus className="node-icon" aria-hidden="true" />}
-        >
-          New chat here
-        </Button>
-        {/* Its Esc cap's room is kept; N2.2 draws the cap while the keyboard is in Files. */}
-        <Button size="sm" variant="ghost" shortcut="Esc" shortcutOff onPress={onWholeWorkspace}>
-          Whole workspace
-        </Button>
+        {/* A row that wraps (D28.30): at twice the text its buttons go onto a second line, and a
+            label wider than the head breaks over lines, never clipped (WCAG 1.4.4, 1.4.10). */}
+        <ButtonRow size="sm">
+          <Button
+            size="sm"
+            onPress={() => onNewChatHere?.()}
+            icon={<Plus className="node-icon" aria-hidden="true" />}
+          >
+            New chat here
+          </Button>
+          {/* Its Esc cap's room is kept; N2.2 draws the cap while the keyboard is in Files. */}
+          <Button size="sm" variant="ghost" shortcut="Esc" shortcutOff onPress={onWholeWorkspace}>
+            Whole workspace
+          </Button>
+        </ButtonRow>
       </HeadPart>
     </HeadSurface>
   );
