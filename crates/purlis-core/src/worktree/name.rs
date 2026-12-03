@@ -55,18 +55,48 @@ pub fn branch_name_ok(name: &str) -> Result<(), BadBranch> {
     Ok(())
 }
 
+/// **Whether `c` is drawn as nothing, or turns the direction of the text around it** (D28.14):
+/// Unicode's bidirectional controls and marks, the zero-width and joining characters, the soft
+/// hyphen, the byte-order mark, the interlinear annotation marks and the tag characters. A
+/// sentence never carries one from a name purlis did not choose.
+pub fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
 /// **Whether `name` is a plain branch name** (R-172), for a name purlis did not choose itself (a
 /// Removed line's): a cut's rule
 /// ([`branch_name_ok`]), and none of what makes a ref name mean something else to git: no
 /// space, control character or `~^:?*[\\`, so no refspec or pattern; no `..`, `@{`, `//` or
 /// part beginning with `.`; not `@`, not ending in `/`, `.` or `.lock`; not beginning with `/`
-/// or `refs/`; and not a name git keeps for itself ([`reserved`]). Stricter than git's
-/// own grammar, never looser, so a name it refuses is one git might also refuse.
+/// or `refs/`; not a name git keeps for itself ([`reserved`]); and no character that is drawn
+/// as nothing or turns the text around it ([`unseen`]), so a name reads as what it is (D28.14).
+/// Stricter than git's own grammar, never looser, so a name it refuses is one git might also
+/// refuse.
 pub fn plain_branch(name: &str) -> bool {
     branch_name_ok(name).is_ok()
         && !name
             .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
+            .any(|c| c.is_whitespace() || c.is_control() || unseen(c) || "~^:?*[\\".contains(c))
         && !name.contains("..")
         && !name.contains("@{")
         && !name.contains("//")

@@ -1723,7 +1723,7 @@ impl Default for Limits {
             readers: 8,
             host_answer_within: Duration::from_secs(2),
             reserve: 1 << 20,
-            restore_headroom: 0,
+            restore_headroom: GB,
         }
     }
 }

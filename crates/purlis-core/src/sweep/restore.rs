@@ -117,14 +117,18 @@ impl RestoreStop {
             Self::FinishRemovingFirst => "Finish removing it first.".to_owned(),
             Self::DeleteFirst => "Delete it first.".to_owned(),
             Self::FolderThere { name } => format!(
-                "Cannot restore: a folder named `{name}` is there now. Move or remove it, then \
-                 try again."
+                "Cannot restore: a folder named `{}` is there now. Move or remove it, then try \
+                 again.",
+                name_said(name)
             ),
-            Self::OpenElsewhere { branch, path } => {
-                format!("Cannot restore: `{branch}` is open in another folder (`{path}`).")
-            }
+            Self::OpenElsewhere { branch, path } => format!(
+                "Cannot restore: `{}` is open in another folder (`{}`).",
+                name_said(branch),
+                plain_words(path)
+            ),
             Self::BranchTaken { name } => format!(
-                "Cannot restore: a branch named `{name}` exists now. Rename it, then try again."
+                "Cannot restore: a branch named `{}` exists now. Rename it, then try again.",
+                name_said(name)
             ),
             Self::CommitsGone { sha } => format!(
                 "Cannot restore: purlis no longer keeps its commits. Its last commit was `{sha}`"
@@ -157,7 +161,10 @@ impl RestoreStop {
                                        folder. Try again in a moment."
                 .to_owned(),
             Self::Refused { why } => format!("Cannot restore: {}.", why.trim_end_matches('.')),
-            Self::Partway { .. } => String::new(),
+            Self::Partway { left } => format!(
+                "Restore stopped partway and left {left}. Restore the folder again, or remove \
+                 what it left."
+            ),
             Self::Unreadable { why } => format!(
                 "Cannot restore: purlis could not read what it needs ({why}), so nothing was \
                  changed."
@@ -369,6 +376,7 @@ const WORDS_AT_MOST: usize = 500;
 fn plain_words(said: &str) -> String {
     let flat: String = said
         .chars()
+        .filter(|&c| !name::unseen(c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let words: Vec<&str> = flat.split_whitespace().collect();
@@ -383,6 +391,23 @@ fn plain_words(said: &str) -> String {
             out.push(' ');
         }
         out.extend(word.chars().take(WORDS_AT_MOST));
+    }
+    out
+}
+
+/// The most characters of a name purlis did not choose that a sentence carries.
+const NAME_AT_MOST: usize = 60;
+
+/// **A name purlis did not choose (a branch's, a folder's), as a sentence carries it**
+/// (D28.14): no control character, none drawn as nothing or turning the text around it
+/// ([`name::unseen`]), and cut past [`NAME_AT_MOST`] characters.
+fn name_said(name: &str) -> String {
+    let mut kept = name
+        .chars()
+        .filter(|&c| !c.is_control() && !name::unseen(c));
+    let mut out: String = kept.by_ref().take(NAME_AT_MOST).collect();
+    if kept.next().is_some() {
+        out.push('…');
     }
     out
 }
@@ -603,7 +628,12 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
         }
     };
     let (free, _) = with.volume.free(clone).map_err(unreadable)?;
-    if free < line.checkout_bytes {
+    // D28.28: the folder, and headroom beside it, so a Restore never fills the disk.
+    if free
+        < line
+            .checkout_bytes
+            .saturating_add(with.limits.restore_headroom)
+    {
         return Err(RestoreStop::DiskFull {
             free,
             needs: line.checkout_bytes,
@@ -713,8 +743,15 @@ fn cut_again(
         )
         .map_err(unreadable)?;
         if !made.ok() {
-            let stop = RestoreStop::BranchTaken {
-                name: branch.clone(),
+            // Only a name that is there now is taken; any other refusal is git's to say.
+            let stop = if ref_at(&clone, &name::as_ref(branch))?.is_some() {
+                RestoreStop::BranchTaken {
+                    name: branch.clone(),
+                }
+            } else {
+                RestoreStop::Refused {
+                    why: git_words(&made.err),
+                }
             };
             return Err(stopped(with, records, line, stop));
         }
@@ -730,7 +767,10 @@ fn cut_again(
         // A folder git did check out (a note after it failed) is no checkout that failed: its
         // `restoring` stays open, and recovery finishes it, as for a Restore cut short.
         if stands(&line.path).unwrap_or(true) {
-            return Err(unreadable(plain_words(&refused.in_window())));
+            tracing::warn!("purlis: a Restore's checkout stopped after its folder: {refused}");
+            return Err(RestoreStop::Partway {
+                left: format!("the folder `{}`", name_said(&line.piece)),
+            });
         }
         if plan.makes_branch
             && let Some(branch) = &line.branch
@@ -738,10 +778,9 @@ fn cut_again(
         {
             // The branch it made is still there: `restoring` stays open, so recovery deletes
             // it, and the window never says nothing was left behind.
-            return Err(unreadable(format!(
-                "the branch `{branch}` it made could not be deleted yet; purlis deletes it when \
-                 it next recovers"
-            )));
+            return Err(RestoreStop::Partway {
+                left: format!("the branch `{}`", name_said(branch)),
+            });
         }
         let stop = match refused {
             worktree::Refusal::GitRefused { err, .. } => RestoreStop::CouldNotCheckOut {
@@ -756,6 +795,8 @@ fn cut_again(
     if cut(Point::Readded) {
         return Err(cut_short());
     }
+    // R2.2: `finish` runs git in the folder `readd` just made, a folder the broker has not yet
+    // checked, so it must enter `gitbroker::in_a_checked_folder` again for that folder.
     finish(with.plane, line).map_err(unreadable)?;
     if cut(Point::Finished) {
         return Err(cut_short());
@@ -892,9 +933,14 @@ fn settle(
     let Some(makes_branch) = open_restoring(records, line.id)? else {
         return Ok(Settled::Nothing);
     };
-    let leave = |records: &StateRecords| -> Result<Settled, RestoreStop> {
-        let stop = RestoreStop::Unreadable {
-            why: "a restore was cut short".to_owned(),
+    // `stopped` with what Restore left, as far as it can tell: never "nothing was changed"
+    // over a folder or a branch of its own making.
+    let leave = |records: &StateRecords, left: Option<String>| -> Result<Settled, RestoreStop> {
+        let stop = match left {
+            Some(left) => RestoreStop::Partway { left },
+            None => RestoreStop::Unreadable {
+                why: "a restore was cut short".to_owned(),
+            },
         };
         record(
             records,
@@ -906,6 +952,8 @@ fn settle(
         )?;
         Ok(Settled::Stopped)
     };
+    // Where what is there cannot be read, a branch it set out to make may be there.
+    let unknown = || makes_branch.then(|| "what it had made".to_owned());
     let isolation = git::isolation().unwrap_or_default();
     let ran = crate::gitbroker::in_a_checked_folder(
         with.plane,
@@ -919,7 +967,23 @@ fn settle(
             let at_place = rows.iter().find(|row| same_place(&row.path, &line.path));
             // What cannot be told is left alone: nothing is removed on it.
             let Ok(there) = stands(&line.path) else {
-                return leave(records);
+                return leave(records, unknown());
+            };
+            // What Restore made that is still there: the folder git lists at its place, and
+            // the branch it made, while it is still at the line's commit.
+            let made_branch = match (&line.branch, makes_branch) {
+                (Some(branch), true) => ref_at(&clone, &name::as_ref(branch))?
+                    .is_some_and(|tip| tip.eq_ignore_ascii_case(&line.sha))
+                    .then_some(branch),
+                _ => None,
+            };
+            let left = |folder: bool, branch: Option<&String>| {
+                let folder = folder.then(|| format!("the folder `{}`", name_said(&line.piece)));
+                let branch = branch.map(|b| format!("the branch `{}`", name_said(b)));
+                match (folder, branch) {
+                    (Some(f), Some(b)) => Some(format!("{f} and {b}")),
+                    (f, b) => f.or(b),
+                }
             };
             match (at_place, &line.branch) {
                 (Some(row), Some(branch))
@@ -941,27 +1005,30 @@ fn settle(
                         restored(with, records, line)?;
                         Ok(Settled::Restored)
                     } else {
-                        leave(records)
+                        leave(records, left(true, made_branch))
                     }
                 }
-                (None, branch) if !there => {
-                    if makes_branch
-                        && let Some(branch) = branch
-                        && ref_at(&clone, &name::as_ref(branch))?
-                            .is_some_and(|tip| tip.eq_ignore_ascii_case(&line.sha))
-                    {
-                        unmake_branch(&clone, line, branch);
-                    }
-                    leave(records)
+                (None, _) if !there => {
+                    // A branch another folder is on stays: deleting it would leave that
+                    // folder on no branch.
+                    let open_elsewhere = made_branch
+                        .is_some_and(|b| rows.iter().any(|row| row.branch.as_ref() == Some(b)));
+                    let kept = match made_branch {
+                        Some(branch) if !open_elsewhere => {
+                            (!unmake_branch(&clone, line, branch)).then_some(branch)
+                        }
+                        other => other,
+                    };
+                    leave(records, left(false, kept))
                 }
-                _ => leave(records),
+                (at_place, _) => leave(records, left(at_place.is_some(), made_branch)),
             }
         },
     );
     match ran {
         Ok(settled) => settled,
         // A folder at the place that is not the one Restore checked out: left alone.
-        Err(NotRun::Folder(_)) => leave(records),
+        Err(NotRun::Folder(_)) => leave(records, unknown()),
         Err(NotRun::Repo(why)) => Err(RestoreStop::Refused {
             why: plain_words(&why),
         }),
