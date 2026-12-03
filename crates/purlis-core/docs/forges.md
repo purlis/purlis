@@ -681,9 +681,9 @@ the boundary, not the step order.
 
 | | GitHub | GitLab |
 |---|---|---|
-| Owner | a new org holding only the two repos below | a new group holding only the two repos below, no subgroups |
-| Account | a machine account that owns no repos, an **org member** with the org's base permission set to **No permission**, given **Write** on `api` only | a separate user that owns no repos, a **Developer** member of `api` only, not of the group |
-| Token | a **fine-grained** personal access token, resource owner the org, repository access `api` only, with Contents read, Pull requests read and write, Issues read and write, Checks read, Commit statuses read, Actions read, and Metadata read | a personal access token with the `api` scope; what it can reach is bounded by the account |
+| Owner | a new org holding only the three repos below | a new group holding only the two repos below, no subgroups |
+| Account | a machine account that owns no repos, an **org member** (role `member`) with the org's base permission set to **No permission**, given **Write** on `api` and `queue` only | a separate user that owns no repos, a **Developer** member of `api` only, not of the group |
+| Token | a **fine-grained** personal access token, resource owner the org, repository access `api` and `queue` only, with Contents read and write, Pull requests read and write, Issues read and write, Merge queues read and write, Commit statuses read, Actions read, and Metadata read, **approved by the org** when the org requires approval: a token still pending reads public repos and is refused every write (HTTP 403, "Resource not accessible by personal access token") | a personal access token with the `api` scope; what it can reach is bounded by the account |
 | Expiry | set one (90 days or less) and rotate before it by replacing the environment's secret | the same |
 
 If a live night shows that a fine-grained token cannot answer `reachable` or `about` as an
@@ -693,14 +693,20 @@ the token. It needs the same expiry and rotation. An expired token turns the nig
 nightly's issue says so.
 
 The account matters as much as the token: the `reachable` case expects the account to reach
-`api` and nothing else of the owner's, and the `about` case expects no admin rights, so
-neither forge shows the push-protection setting.
+`api` (and on GitHub `queue`) and nothing else of the owner's, and the `about` case expects no
+admin rights, so neither forge shows the push-protection setting.
 
-Each forge's owner holds exactly two repos:
+Each forge's owner holds these repos, and no other:
 
 - **`web`**: public, no description, topic `frontend`, default branch `main`.
-- **`api`**: private, no description, no topics, default branch `main`, issues on, a label
-  `alpha`. Its `main` holds at the top level exactly `Cargo.toml` and `src/` (a `src/lib.rs`).
+- **`api`**: no description, no topics, default branch `main`, issues on, a label `alpha`,
+  merge commits allowed. Its `main` holds at the top level exactly `Cargo.toml` and `src/` (a
+  `src/lib.rs`). **Private on GitLab; public on GitHub**, where a Free org enforces rulesets on
+  public repos only (spec-verified-forge §7). The live `about` case expects the visibility the
+  forge holds, which the run reads by a field of the forge's own when it starts.
+- **`queue`**, GitHub only: public, no description, no topics, default branch `main`, with a
+  ruleset that requires a merge queue on `main`. The live `owned` case lists it and the live
+  `reachable` case expects it.
 
 And `api` holds these branches and requests, made in this order:
 

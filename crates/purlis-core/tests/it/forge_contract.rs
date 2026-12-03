@@ -320,9 +320,14 @@ mod cases {
             .backend
             .owned(&over.caller, &Owner::new(&scene.owner))
             .unwrap();
+        // GitHub's live fixture holds `queue` beside the two (spec §7).
+        let want: Vec<_> = [Some(scene.api()), scene.queue(), Some(scene.web())]
+            .into_iter()
+            .flatten()
+            .collect();
         assert_eq!(
             by_path(repos),
-            [scene.api(), scene.web()],
+            want,
             "every field typed; a null description is empty"
         );
         spent(&over);
@@ -337,9 +342,14 @@ mod cases {
             .backend
             .reachable(&over.caller, &Owner::new(&scene.owner))
             .unwrap();
+        // The account has Write on `queue` too where the owner holds it (spec §7).
+        let want: Vec<_> = [Some(scene.api()), scene.queue()]
+            .into_iter()
+            .flatten()
+            .collect();
         assert_eq!(
-            repos,
-            [scene.api()],
+            by_path(repos),
+            want,
             "only the declared owner's repos the account reaches"
         );
         spent(&over);
@@ -358,7 +368,8 @@ mod cases {
         assert_eq!(
             over.backend.about(&over.caller, &repo),
             Ok(About {
-                visibility: Visibility::Private,
+                // Private in the recordings; public on GitHub's live fixture (spec §7).
+                visibility: over.scene.api_visibility,
                 issues: Issues::Open,
                 // The account is no admin, so neither forge names the setting.
                 push_protection: PushProtection::Unknown,
@@ -486,14 +497,7 @@ mod cases {
         assert_eq!(
             over.backend
                 .head(&over.caller, &scene.path("api"), &open(scene)),
-            Ok(purlis_core::forge::pr::HeadAt {
-                sha: "0123456789abcdef0123456789abcdef01234567".to_string(),
-                base: "main".to_string(),
-                title: "Add the parser".to_string(),
-                author: "octo".to_string(),
-                // Both recordings are of a repo that merges only by squashing.
-                squash: true,
-            })
+            Ok(scene.head_at.clone())
         );
         spent(&over);
     }
@@ -1352,6 +1356,18 @@ mod cases {
                 why.contains("does not read the milestones") && why.contains(&path),
                 "{why}"
             );
+            spent(&over);
+            return;
+        }
+        if let How::Live = how {
+            // The fixture provisions no milestones (`docs/forges.md`): whatever the repo holds,
+            // the listing reads, and holds only open ones, each on the repo's own page.
+            let read = read.expect("GitHub lists the open milestones");
+            let page = format!("https://{}/{path}/milestone/", over.host);
+            for m in &read.listed {
+                assert_eq!(m.state, "open", "{m:?}");
+                assert!(m.url.starts_with(&page), "{m:?}");
+            }
             spent(&over);
             return;
         }
@@ -3027,12 +3043,17 @@ mod the_live_scene {
 
     fn github(landed: Value) -> Vec<(String, Value)> {
         vec![
-            ("repos/fixture/api".into(), json!({"id": 101, "full_name": "fixture/api"})),
+            (
+                "repos/fixture/api".into(),
+                json!({"id": 101, "full_name": "fixture/api", "private": false}),
+            ),
             ("repos/fixture/web".into(), json!({"id": 102, "full_name": "fixture/web"})),
+            ("repos/fixture/queue".into(), json!({"id": 103, "full_name": "fixture/queue"})),
             (
                 "repos/fixture/api/pulls?state=open&head=fixture:charter%2Fsave&base=main&per_page=1"
                     .into(),
-                json!([{"number": 2, "state": "open", "head": {"ref": "charter/save", "sha": SHA}}]),
+                json!([{"number": 2, "state": "open", "title": "Add one CI job",
+                        "user": {"login": "ana"}, "head": {"ref": "charter/save", "sha": SHA}}]),
             ),
             (
                 "repos/fixture/api/pulls?state=closed&head=fixture:charter%2Flanded&per_page=1"
@@ -3058,6 +3079,21 @@ mod the_live_scene {
             ("101", "102", "101")
         );
         assert_eq!((scene.open, scene.head.as_str()), (2, SHA));
+        assert_eq!(
+            scene.head_at,
+            purlis_core::forge::pr::HeadAt {
+                sha: SHA.into(),
+                base: "main".into(),
+                title: "Add one CI job".into(),
+                author: "ana".into(),
+                squash: false,
+            }
+        );
+        assert_eq!(
+            (scene.queue_id.as_deref(), scene.api_visibility),
+            (Some("103"), Visibility::Public),
+            "the fixture's `queue`, and `api` by its private flag"
+        );
         assert_eq!((scene.merged, scene.merge.as_str()), (1, MERGE));
         assert_eq!(scene.opened_from, live::OPENED_FROM);
         assert_eq!(
@@ -3084,12 +3120,16 @@ mod the_live_scene {
     fn gitlab_reads_iids_and_escapes_the_repo_as_one_segment() {
         purlis_core::unsteered!();
         let get = answering(vec![
-            ("projects/fixture%2Fapi".into(), json!({"id": 201})),
+            (
+                "projects/fixture%2Fapi".into(),
+                json!({"id": 201, "visibility": "private"}),
+            ),
             ("projects/fixture%2Fweb".into(), json!({"id": 202})),
             (
                 "projects/fixture%2Fapi/merge_requests?state=opened&source_branch=charter%2Fsave&target_branch=main&per_page=1"
                     .into(),
-                json!([{"id": 9001, "iid": 2, "sha": SHA}]),
+                json!([{"id": 9001, "iid": 2, "sha": SHA, "title": "Add one CI job",
+                        "author": {"username": "ana"}}]),
             ),
             (
                 "projects/fixture%2Fapi/merge_requests?state=merged&source_branch=charter%2Flanded&per_page=1"
@@ -3103,6 +3143,19 @@ mod the_live_scene {
             ("201", "202")
         );
         assert_eq!((scene.open, scene.head.as_str()), (2, SHA));
+        assert_eq!(
+            (
+                scene.head_at.title.as_str(),
+                scene.head_at.author.as_str(),
+                scene.head_at.squash
+            ),
+            ("Add one CI job", "ana", false)
+        );
+        assert_eq!(
+            (scene.queue_id.clone(), scene.api_visibility),
+            (None, Visibility::Private),
+            "no `queue` on GitLab; `api` by its visibility word"
+        );
         assert_eq!((scene.merged, scene.merge.as_str()), (1, MERGE));
         assert_eq!(
             scene.issue_url(5),
@@ -3153,7 +3206,11 @@ mod the_live_scene {
     fn a_fixture_with_no_open_request_says_which_one_it_lacks() {
         purlis_core::unsteered!();
         let mut answers = github(json!([]));
-        answers[2].1 = json!([]);
+        answers
+            .iter_mut()
+            .find(|(path, _)| path.contains("state=open"))
+            .expect("the open request's listing")
+            .1 = json!([]);
         let refused =
             live::discover(Kind::GitHub, "github.com", "fixture", &answering(answers)).unwrap_err();
         assert!(
