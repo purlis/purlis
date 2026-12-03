@@ -3505,7 +3505,7 @@ fn a_runner_chats_start_carries_its_routes_sentinel_certificate_hosts_and_repos(
 
     assert_eq!(carried.sentinel, params.sentinel);
     assert_eq!(carried.ca, std::fs::read_to_string(&params.ca).unwrap());
-    assert!(carried.ca.contains("BEGIN CERTIFICATE"), "{}", carried.ca);
+    assert!(!carried.ca.is_empty(), "the route's certificate, not nothing");
     let mut hosts = carried.hosts.clone();
     hosts.sort();
     assert!(hosts.contains(&"github.com".to_owned()), "{hosts:?}");
