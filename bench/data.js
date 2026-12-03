@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796263419266,
+  "lastUpdate": 1796268003574,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66780,6 +66780,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1010975,
             "unit": "ms",
             "extra": "median of 5 runs: 100.773, 101.395, 102.101, 102.634, 102.783 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "beb08c1b5b2d24a32dcb3889e4bf8cb020991514",
+          "message": "Repos view A2.3: a folder being removed is held (#8145) (#8674)\n\n* A2.3 tests: a folder being removed is held (red)\n\nRed tests, before the code, for #8145: R-126 every claim act on a marked\nfolder is refused, and a chat claiming after step 6; R-127 and R-512 every\norder of a start and a mark; R-128/R-523 the guard's ask answered\nBEING_REMOVED over every spelling of the path, a silent app lets it through,\nand an unseen write before the judge releases the mark; R-129 the person's\nremove exits 0; R-130 each reader's sentence; R-131/R-519 gone paths skip a\nmarked folder and recovery unlocks an ended mark's lock; and A2.2's review\ncases (a re-cut's claim survives a roll-forward, a roll-forward records the\nmark's own actor, a re-cut at a git_removing mark is refused).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3 tests: the new test files (red)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: a folder being removed is held (#8145)\n\nThe open marker holds a folder from its mark until its removal ends:\n\n- piececlaim: every claim act (take, take_telling, a chat's removing) reads\n  the marker under the claims lock and is refused with Refusal::BeingRemoved\n  in the chat's sentence; an unreadable marker is held (fail closed).\n  starting() orders a chat's start against a mark (R-127).\n- gitbroker answers a WorktreeClaim on a marked folder with BEING_REMOVED (4),\n  and the plain-git guard and gitask refuse on it as on CLAIM_HELD; an app that\n  does not answer still lets the git run (ADR 0027 amendment).\n- worktree: a re-cut at a marked place, and the gone-folder paths (remove,\n  clear_gone), are refused unless the mark is this thread's own removal's.\n- sweep: a gone folder another removal holds is kept, its branch left to its\n  mark; recovery unlocks a registration whose lock names an ended mark; a\n  roll-forward's piece-log line is purlis's own, not the settling chat's.\n- The person's own remove of a marked folder says \"purlis is already removing\n  this folder.\" and exits 0.\n- The app refuses a start in a marked folder, before opening and again once\n  registered, closing the session, with the window's sentence.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3 review: every chat start is checked, and plainer refusals\n\n- The start check moves into open_it, so a chat on no profile is refused in a\n  marked folder as one on a profile is; the person's own shell is not held.\n- R-523's test carries its ticket name.\n- A start that cannot read the marker, or hold the claims lock, says which;\n  a prune's kept line says apart a folder being removed and one it could not\n  read; the window's sentence is one constant.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: tests for checking the mark for every caller (red)\n\nRed against the current behaviour:\n- a removal judged as the terminal's that names no mark of its own, and\n  worktree::remove of a present folder, each meet another mark's folder;\n- the CLI's remove with a chat id and no session, and no app;\n- an app start whose session opens while a mark is written, and a start in a\n  path that names a branch folder but cannot be read.\nThreads the caller's own mark id through piececlaim::removing (unused yet),\nand gives the test host a hook that runs while a session opens.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: check the mark for every caller\n\n- piececlaim::removing reads the folder's open marker under the claims lock\n  for every caller; only the caller's own mark id passes. The terminal passes\n  its marking's id, the broker and an unrecorded sweep none.\n- worktree::remove and remove_keeping_branch check the marker for a present\n  folder too, so a dispatch's tidying and discard meet another mark's folder;\n  the removal's own work runs under its mark and passes.\n- The app reads the marker again once a session is registered, and closes it\n  where a mark appeared; a path that names a branch folder but cannot be read\n  is held.\n- An open mark whose record does not begin with its mark holds every branch\n  from a prune's gone-folder pass. git's registration unlock uses a write\n  limit. not_marked says why it is safe outside the claims lock.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: tests for the follow-ups to checking the mark (red)\n\nRed against the current behaviour:\n- an open mark listed with no steps to read is skipped by prune's pass over\n  branches whose folder is gone, rather than keeping every branch;\n- an app start in a gone branch folder is said to be unreadable rather than\n  gone, and one spelled through a link to the project starts;\n- a dispatch's tidy keeps a folder another removal holds as unread.\nAdds the being_removed kept reason (record, window, plane format, bindings)\nand branch_a_mark_holds with the current behaviour.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: follow-ups to checking the mark\n\n- An open mark whose steps cannot be found keeps every branch from prune's\n  pass over branches whose folder is gone, as one that does not begin with\n  its mark does.\n- The app reads a chat's path, and the project's, with their links resolved\n  as far as they are there, so a branch folder named through a link is held.\n  A gone one is said to be gone.\n- A dispatch's tidy keeps a folder another removal holds as being_removed,\n  not unread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T02:36:22Z",
+          "tree_id": "b964e318907869dcd822290b0dd56c7ba96d62f1",
+          "url": "https://github.com/purlis/purlis/commit/beb08c1b5b2d24a32dcb3889e4bf8cb020991514"
+        },
+        "date": 1796267994666,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5115315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.503, 0.507, 0.512, 0.517, 0.520 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 17.3488005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.070, 16.500, 17.349, 17.507, 17.514 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 105.53863949999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.874, 101.750, 105.539, 105.683, 107.127 ms"
           }
         ]
       }
