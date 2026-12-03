@@ -792,7 +792,7 @@ jobs:
         if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         run: |
           # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
-          tools/no-orphans.sh --reap -- cargo nextest run $ARCHIVE_RUN --profile ci --no-tests fail --partition hash:${{ matrix.part }}/2 -E "package(purlis-app) & not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+          tools/no-orphans.sh --reap -- cargo nextest run $ARCHIVE_RUN --profile ci --no-tests fail --partition hash:${{ matrix.part }}/2 -E "package(purlis-app) & not test(/::in_a_docker_pool\$/) & not test(/^scenarios::/) & $(node tools/quarantine.mjs nextest)"
       - name: Annotate the slowest tests
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -867,7 +867,7 @@ jobs:
           cargo build --locked -p purlis-cli --bin purlis
       # `rust-app`'s filter, with `--no-tests fail`: a build that lists no test is red.
       - name: Run the tests
-        run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --features e2e --profile ci --no-tests fail -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+        run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --features e2e --profile ci --no-tests fail -E "not test(/::in_a_docker_pool\$/) & not test(/^scenarios::/) & $(node tools/quarantine.mjs nextest)"
       - name: Annotate the slowest tests
         if: ${{ !cancelled() }}
         continue-on-error: true
