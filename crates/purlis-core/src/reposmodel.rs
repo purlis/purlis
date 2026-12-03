@@ -328,6 +328,9 @@ pub struct FolderRow {
     pub words: RowWords,
     /// Working's three sub-groups.
     pub working: Option<WorkingKind>,
+    /// Its state is a reading kept from an earlier launch, not read again yet (M5, R-078,
+    /// D28.21): drawn as it was, while the open sweep reads behind it.
+    pub stale: bool,
 }
 
 /// **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for
@@ -978,7 +981,8 @@ impl FirstReadings {
 /// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
 /// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
 /// sweep), and so is `bytes`, whatever that row's kept size (D28.20): it may turn out to be
-/// removing or set aside.
+/// removing or set aside. A `stale` row, a kept reading the open sweep has not read again yet,
+/// leaves them `None` the same way, though it is counted in the state it is drawn in (D28.23).
 /// `dormant` and its figures are phase 4's E1 and E2.
 ///
 /// [`Kind::Harness`]: crate::measure::Kind::Harness
@@ -1026,6 +1030,12 @@ pub fn tally<'a>(
         };
         if let Some(count) = count {
             *count += 1;
+        }
+        // A kept reading not read again yet (M5, D28.23): counted as it is drawn, but like a
+        // row not read yet it may turn out to be removing or set aside, so no size total is
+        // known until the open sweep reads it.
+        if row.stale {
+            not_read = true;
         }
         totals.folders += 1;
         // A removing row is drawn, but its bytes are out of the totals and its size is not

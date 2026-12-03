@@ -353,8 +353,10 @@ pub struct Recovered {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {}
 
-/// **Why a folder stays** (design §2.1, C43).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
+/// ([`kept`]), never to the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Kept {
     /// Its task, as said: it has not ended, or its record cannot be read.
     Task(String),
@@ -454,7 +456,7 @@ impl From<PruneKept> for Kept {
 
 /// **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
 /// too ([`crate::reposmodel::FolderState::Finished`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Removal {
@@ -499,7 +501,7 @@ impl Removal {
 }
 
 /// **Why a finished folder is proposed and not removed** (design §3.8).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Because {
@@ -1459,6 +1461,11 @@ pub mod mounted {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod open_read;
+#[cfg(any(test, feature = "test-support"))]
+pub use open_read::OPEN_READ_K;
+
 /// **What a run tells as it goes** ([`run_heard`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
@@ -1479,7 +1486,7 @@ pub enum Heard {
 
 /// **One folder of a workspace's listing** (V2.4): what a row is keyed and drawn by before
 /// the folder is read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedFolder {
     pub folder: Folder,
     /// Its branch; `None` for a folder on no branch.
@@ -1730,6 +1737,7 @@ pub const TRASH: &str = "trash";
 
 #[cfg(unix)]
 pub mod intent;
+pub mod kept;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
 #[cfg(unix)]

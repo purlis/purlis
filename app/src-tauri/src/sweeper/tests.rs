@@ -285,26 +285,28 @@ fn a_project_open_starts_no_process_on_the_opening_thread() {
     // project's folders (`git -C <plane>/workspaces/…`), which is how they are told apart here.
     // The open's other reads are not this ticket's: auto-save's `HEAD` read on the opening
     // thread is #8444, against ADR 0086's row A1.
+    //
+    // Its later part (M5): the project was read in an earlier launch, so the ask answers the
+    // kept readings at once, marked stale, and the open sweep reads behind them, at most V1.2's
+    // recorded `k` per folder.
     use crate::reposmodel::tests as model;
-    use purlis_core::reposmodel::{FolderState, ReadState};
+    use crate::reposmodel::tests::kept;
+    use purlis_core::reposmodel::ReadState;
     let project = model::a_project();
-    let folders: Vec<String> = [
-        project.root.join("workspaces"),
-        std::fs::canonicalize(project.root.join("workspaces")).expect("its folders"),
-    ]
-    .iter()
-    .map(|at| format!(" -C {}/", at.display()))
-    .collect();
-    let in_its_folders = |tally: &Tally| -> Vec<String> {
-        tally
-            .programs
-            .iter()
-            .filter(|program| folders.iter().any(|at| program.contains(at.as_str())))
-            .cloned()
-            .collect()
-    };
+    let data = tempfile::tempdir().unwrap();
+    let first = kept::a_first_launch(&project, data.path());
+
     let (clock, scope, gate) = (a_clock(), a_scope(), Arc::new(model::Gate::default()));
-    let planes = model::sweeping(&clock, &scope, &project, Some(&gate));
+    let planes = model::sweeping_handing(
+        &clock,
+        &scope,
+        &kept::a_state(&project, "state-again"),
+        crate::sweeper::Hands {
+            data: crate::sweeper::Data::At(data.path().to_path_buf()),
+            wrap: Some(kept::after_listing(&gate)),
+            ..crate::sweeper::Hands::default()
+        },
+    );
     let app = model::an_app(planes);
     let _released = model::Released(Arc::clone(&gate));
     let (answer, opening) = counting::counted(|| {
@@ -313,7 +315,7 @@ fn a_project_open_starts_no_process_on_the_opening_thread() {
         model::asked(&app, &plane)
     });
     assert_eq!(
-        in_its_folders(&opening),
+        kept::in_its_folders(&project, &opening),
         Vec::<String>::new(),
         "{opening:?}"
     );
@@ -325,21 +327,25 @@ fn a_project_open_starts_no_process_on_the_opening_thread() {
         ReadState::Reading { done: 0, of: 2 },
         "{answer:#?}"
     );
-    assert!(
-        alpha
-            .repos
-            .iter()
-            .flat_map(|repo| &repo.folders)
-            .all(|row| row.state == FolderState::NotRead),
-        "{answer:#?}"
-    );
+    assert_eq!(model::rows(&answer), model::rows(&first), "{answer:#?}");
+    assert_eq!(kept::stale_marks(&answer), [true, true], "{answer:#?}");
     gate.release();
     clock.until_waiting(1);
     // The control: the same reading of a scope sees the Repos modules' processes, here the
     // sweeper's, in the scope it was handed.
     let sweeper = scope.snapshot();
     assert!(listings(&sweeper) >= 2, "{sweeper:?}");
-    assert!(!in_its_folders(&sweeper).is_empty(), "{sweeper:?}");
+    assert!(
+        !kept::in_its_folders(&project, &sweeper).is_empty(),
+        "{sweeper:?}"
+    );
+    // Behind the kept readings, the open sweep starts at most `k` per folder, its listings
+    // aside, as V1.2 counts them.
+    let per_folder = sweeper.started.saturating_sub(listings(&sweeper));
+    assert!(
+        per_folder <= purlis_core::sweep::OPEN_READ_K * 2,
+        "{per_folder} processes for 2 folders: {sweeper:?}"
+    );
     drop(project.dir);
 }
 

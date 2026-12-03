@@ -227,6 +227,25 @@ pub(crate) fn sweeping(
     registry.telling_sweeper(starts)
 }
 
+/// A registry whose sweepers run on `clock`, counting in `scope`, with nobody open, their app
+/// state in `state`, handed `hands`: a data home for the kept readings, a StateCache, a
+/// wrapping of the steps.
+pub(crate) fn sweeping_handing(
+    clock: &Arc<VirtualClock>,
+    scope: &Carried,
+    state: &Path,
+    hands: crate::sweeper::Hands,
+) -> Planes {
+    let registry = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None);
+    registry.telling_sweeper(crate::sweeper::counted_handing(
+        Arc::clone(clock) as _,
+        scope.clone(),
+        state.to_path_buf(),
+        Some(Arc::new(Nobody)),
+        hands,
+    ))
+}
+
 /// The app on Tauri's mock runtime, holding what `planes` holds.
 pub(crate) fn an_app(planes: Planes) -> tauri::App<MockRuntime> {
     let app = mock_builder()
@@ -255,7 +274,7 @@ pub(crate) fn asked_by(app: &tauri::App<MockRuntime>, window: &str, plane: &Plan
 }
 
 /// Each row of `alpha`, as `(repo, piece, state)`.
-fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
+pub(crate) fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
     model
         .workspaces
         .iter()
@@ -266,7 +285,7 @@ fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
         .collect()
 }
 
-fn read_of(model: &ReposModel) -> Option<ReadState> {
+pub(crate) fn read_of(model: &ReposModel) -> Option<ReadState> {
     model
         .workspaces
         .iter()
@@ -427,6 +446,7 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
         at,
+        stale: false,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned()],
@@ -517,6 +537,7 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
         at,
+        stale: false,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned(), "beta".to_owned()],
@@ -600,3 +621,8 @@ pub(crate) async fn answer(
     let read = super::asked(planes, viewers, window, plane)?;
     crate::answer("repos_model", super::READING, read).await
 }
+
+#[path = "tests/kept.rs"]
+pub(crate) mod kept;
+#[path = "tests/status.rs"]
+mod status;
