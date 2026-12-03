@@ -391,10 +391,10 @@ fn folders_by_git(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
 /// read it ([`crate::worktree::git::head::open`], #8068) and `HEAD` is still `sha`, as
 /// [`head_commit`] and the committed files are read: a decision read `HEAD` twice by running
 /// `git ls-tree`, most of a commit claim's time. The folders are `parent`'s tree entries that
-/// are trees, as `ls-tree -d` lists them (a submodule is none). None where git is to answer: a
-/// repository read elsewhere, a `HEAD` that moved, a `parent` that is no tree, one that does not
-/// read, and a name git would quote rather than write out (`core.quotePath`), which its listing
-/// then leaves out.
+/// are trees or gitlinks (a submodule, mode 160000), as `ls-tree -d` lists both. None where git
+/// is to answer: a repository read elsewhere, a `HEAD` that moved, a `parent` that is no tree,
+/// one that does not read, and a name git would quote rather than write out (`core.quotePath`),
+/// which its listing then leaves out.
 fn folders_in_process(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
     use gix::bstr::ByteSlice;
     crate::worktree::link::of_own(root).ok()?;
@@ -411,7 +411,7 @@ fn folders_in_process(root: &Path, sha: &str, parent: &str) -> Option<Vec<String
     let mut names = Vec::new();
     for entry in tree.iter() {
         let entry = entry.ok()?;
-        if !entry.mode().is_tree() {
+        if !entry.mode().is_tree() && !entry.mode().is_commit() {
             continue;
         }
         let name = entry.filename();
