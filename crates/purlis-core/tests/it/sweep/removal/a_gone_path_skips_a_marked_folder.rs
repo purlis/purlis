@@ -6,7 +6,9 @@
 //! and `clear_gone`) reads the open marker first and leaves a folder another removal holds,
 //! its registration and its branch as they are. A registration lock whose reason names a mark
 //! that has ended is purlis's leftover, and recovery takes it off; a lock naming an open mark,
-//! or written by anyone else, stays.
+//! or written by anyone else, stays. Through the trash (A3b.2, R-519's later part), a prune in
+//! another run between step 10 and step 12 finds the registration listed and locked, leaves it,
+//! and the removal ends as it began.
 
 use std::path::Path;
 
@@ -187,4 +189,55 @@ fn recovery_unlocks_a_registration_whose_lock_names_an_ended_mark_and_only_that_
         registered(&f, "theirs").and_then(|p| p.locked).as_deref(),
         Some("on a USB disk")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_prune_elsewhere_between_the_move_and_step_12_skips_the_folder() {
+    use std::sync::{Arc, Mutex};
+
+    use super::super::trash_path::{Bench, Scripted, kinds_of, removed_by_you};
+
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    cut(&f, "done");
+    let records = Arc::new(sweep::Memory::new().unwrap());
+    // Straight after the move, before step 12: git's own prune, then purlis's, as another run
+    // makes them; and git's list read there.
+    let seen = Arc::new(Mutex::new(None));
+    let (plane, clone, scope) = (f.plane.clone(), f.clone.clone(), every(&f));
+    let (elsewhere, listed) = (records.clone(), seen.clone());
+    let (ws, repo) = (f.ws.clone(), f.repo.clone());
+    let rename = Scripted::default().after(move |_| {
+        git(&clone, &["worktree", "prune"]);
+        let (swept, said) = swept_with(&plane, scope, prune(), &*elsewhere, &OpenChats::nobody);
+        assert!(swept.failed.is_empty(), "{said:?}");
+        let piece = worktree::list(&plane, &ws, &repo)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.piece == "done");
+        *listed.lock().unwrap() = Some(piece.and_then(|p| p.locked));
+    });
+    let bench = Bench::new(&f, rename);
+
+    let (swept, said) = removed_by_you(&f, "done", &*records, &bench);
+
+    let listed = seen.lock().unwrap().clone().expect("the prune ran");
+    assert!(
+        listed.as_deref().and_then(sweep::purlis_locked).is_some(),
+        "listed and locked by the removal before step 12: {listed:?}"
+    );
+    assert_eq!(swept.removed.len(), 1, "{said:?} {swept:?}");
+    let kinds = kinds_of(&records, "done");
+    assert_eq!(
+        kinds[..4],
+        [
+            sweep::StepKind::Marked,
+            sweep::StepKind::Moved,
+            sweep::StepKind::Branch,
+            sweep::StepKind::Removed
+        ],
+        "{kinds:?}"
+    );
+    assert!(registered(&f, "done").is_none(), "step 12 cleared it");
 }

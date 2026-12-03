@@ -71,6 +71,7 @@ fn nothing_uncommitted_ignored_or_own_state_is_removed() {
             let how = How {
                 trigger: Trigger::Timer,
                 mounts: None,
+                trash: None,
             };
             let scope = Scope::Folders(vec![folder(&f, "done")]);
             let (swept, said) = swept_as(&f.plane, scope, mode.clone(), &records, &open, &how);

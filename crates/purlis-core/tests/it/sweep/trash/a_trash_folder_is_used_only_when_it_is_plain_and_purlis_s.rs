@@ -109,7 +109,10 @@ fn a_trash_folder_is_used_only_when_it_is_plain_and_purlis_s() {
         let Err(Refused::Trash { why, .. }) = &answer else {
             panic!("{planted}: {answer:?}");
         };
-        assert!(why.contains("not a regular file"), "{planted}: {why}");
+        assert!(
+            why.to_string().contains("not a regular file"),
+            "{planted}: {why}"
+        );
         assert!(folder.join("notes.md").is_file(), "{planted}");
     }
 

@@ -89,6 +89,7 @@ pub fn removing(cause: Cause) -> (Vec<StepKind>, purlis_core::sweep::Swept, Stri
     let how = How {
         trigger: purlis_core::sweep::Trigger::You,
         mounts: (cause == Cause::Mounted).then_some(&MountedInside as _),
+        trash: None,
     };
     let scope = Scope::Folders(vec![folder(&f, "done")]);
     let (swept, said) = swept_as(
@@ -186,6 +187,7 @@ fn what_is_mounted_is_asked_before_the_folder_is_walked() {
     let how = How {
         trigger: purlis_core::sweep::Trigger::You,
         mounts: Some(&seam),
+        trash: None,
     };
     let scope = Scope::Folders(vec![folder(&f, "done")]);
     let (swept, said) = swept_as(

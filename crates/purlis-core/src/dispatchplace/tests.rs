@@ -1977,7 +1977,7 @@ fn the_explorer_says_a_folder_that_went_before_its_record_was_finished_was_remov
         crate::sweep::StepKind::Removed,
     ] {
         let (at, swept, failed) = failed_at(step, "the record could not be written");
-        let said = the_window_says(&at, &swept, &failed, |_| Some(false)).unwrap_err();
+        let said = the_window_says(&at, &swept, &failed, false, |_| Some(false)).unwrap_err();
         assert!(!said.contains("was kept"), "{step:?}: {said}");
         assert!(said.contains("was removed"), "{step:?}: {said}");
         assert!(
@@ -1990,7 +1990,7 @@ fn the_explorer_says_a_folder_that_went_before_its_record_was_finished_was_remov
 #[test]
 fn the_explorer_says_it_cannot_tell_where_git_may_have_removed_the_folder() {
     let (at, swept, failed) = failed_at(crate::sweep::StepKind::GitRemoving, "git stopped");
-    let said = the_window_says(&at, &swept, &failed, |_| None).unwrap_err();
+    let said = the_window_says(&at, &swept, &failed, false, |_| None).unwrap_err();
     assert!(!said.contains("was kept"), "{said}");
     assert!(said.contains("cannot tell"), "{said}");
     assert!(said.contains("git stopped"), "{said}");
@@ -1999,7 +1999,7 @@ fn the_explorer_says_it_cannot_tell_where_git_may_have_removed_the_folder() {
 #[test]
 fn the_explorer_says_a_folder_git_did_not_remove_was_kept() {
     let (at, swept, failed) = failed_at(crate::sweep::StepKind::GitRemoving, "git stopped");
-    let said = the_window_says(&at, &swept, &failed, |_| Some(true)).unwrap_err();
+    let said = the_window_says(&at, &swept, &failed, false, |_| Some(true)).unwrap_err();
     assert!(said.contains("'done' was kept: git stopped"), "{said}");
     assert!(said.contains("Nothing was removed"), "{said}");
 }
@@ -2017,16 +2017,31 @@ fn the_explorer_judges_a_removal_that_stopped_short_of_the_branch_line_by_whethe
         crate::sweep::StepKind::Deleting,
     ] {
         let (at, swept, failed) = failed_at(step, "it stopped");
+        let kept = "'done' was kept: it stopped";
         for (stands, says) in [
-            (Some(true), "'done' was kept: it stopped"),
+            (Some(true), kept),
             (None, "cannot tell"),
             (Some(false), "'done' was removed"),
         ] {
-            let said = the_window_says(&at, &swept, &failed, |_| stands).unwrap_err();
+            let said = the_window_says(&at, &swept, &failed, false, |_| stands).unwrap_err();
             if !said.contains(says) || !said.contains("it stopped") {
                 wrong.push(format!("{step:?}, {stands:?}: {said}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_explorer_says_why_a_step_10_through_the_trash_could_not_remove_it() {
+    // A3b.2, J-2: only through the trash does a failure at `Moved` mean step 10 refused, the
+    // folder at its place; production's own failures there keep their sentence.
+    let (at, swept, failed) = failed_at(crate::sweep::StepKind::Moved, "it stopped");
+    let said = the_window_says(&at, &swept, &failed, true, |_| Some(true)).unwrap_err();
+    assert_eq!(said, "purlis could not remove it: git refused: it stopped.");
+    let said = the_window_says(&at, &swept, &failed, false, |_| Some(true)).unwrap_err();
+    assert!(said.starts_with("'done' was kept: it stopped"), "{said}");
+    // Through the trash, a folder not at its place is said as before.
+    let said = the_window_says(&at, &swept, &failed, true, |_| None).unwrap_err();
+    assert!(said.contains("cannot tell"), "{said}");
 }
