@@ -680,25 +680,25 @@ pub(crate) fn tips(asked: git::Run) -> Option<Vec<String>> {
     )
 }
 
-/// **The branches `git ls-remote --heads` advertised**, each its name and full id, at most
-/// [`KNOWN_AT_MOST`]: `None` where git did not answer. A line that is no branch is skipped.
+/// **The branches `git ls-remote --heads` advertised**, each its name and full id: `None` where
+/// git did not answer, or where it advertised more than [`KNOWN_AT_MOST`], since a list cut short
+/// could leave out the branch asked about (#8807). A line that is no branch is skipped.
 pub(crate) fn heads(asked: git::Run) -> Option<Vec<(String, String)>> {
     if !asked.ok() {
         return None;
     }
     let full = |id: &str| matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit());
-    Some(
-        asked
-            .out
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .filter_map(|(id, name)| {
-                let name = name.strip_prefix("refs/heads/")?;
-                (full(id) && !name.is_empty()).then(|| (name.to_owned(), id.to_ascii_lowercase()))
-            })
-            .take(KNOWN_AT_MOST)
-            .collect(),
-    )
+    let named: Vec<(String, String)> = asked
+        .out
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter_map(|(id, name)| {
+            let name = name.strip_prefix("refs/heads/")?;
+            (full(id) && !name.is_empty()).then(|| (name.to_owned(), id.to_ascii_lowercase()))
+        })
+        .take(KNOWN_AT_MOST + 1)
+        .collect();
+    (named.len() <= KNOWN_AT_MOST).then_some(named)
 }
 
 /// Whether `url` names the same repository from any folder: a URL with a scheme, or an absolute
@@ -2962,6 +2962,24 @@ mod tests {
         .expect("answered");
         assert_eq!(kept.len(), KNOWN_AT_MOST);
         assert_eq!(kept, (0..KNOWN_AT_MOST).map(id).collect::<Vec<_>>());
+    }
+
+    /// A forge that advertises more branches than the cap is not read at all: the integration
+    /// branch a held push merged could be one of those cut off, so nothing is offered (#8807).
+    #[test]
+    fn a_branch_listing_past_the_cap_is_no_answer() {
+        let listing = |count: usize| git::Run {
+            code: Some(0),
+            out: (0..count)
+                .map(|n| format!("{n:040x}\trefs/heads/b{n}\n"))
+                .collect(),
+            err: String::new(),
+        };
+        assert_eq!(
+            heads(listing(KNOWN_AT_MOST)).map(|kept| kept.len()),
+            Some(KNOWN_AT_MOST)
+        );
+        assert_eq!(heads(listing(KNOWN_AT_MOST + 1)), None);
     }
 
     #[test]

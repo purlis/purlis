@@ -178,6 +178,12 @@ pub fn argv(forge: &Forge, call: &Call) -> Vec<String> {
         let (flag, name, value) = match field {
             Field::Text(name, value) => ("-f", name, value),
             Field::Typed(name, value) => ("-F", name, value),
+            // `gh api` reads a bare `a[]`, with no `=`, as an empty array.
+            Field::EmptyList(name) => {
+                args.push("-F".to_string());
+                args.push(name.clone());
+                continue;
+            }
             // Refused before `argv` is built ([`Transport::send`]); never sent as a path.
             Field::File(..) => continue,
         };

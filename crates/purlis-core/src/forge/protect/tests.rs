@@ -22,7 +22,7 @@ fn the_ruleset_the_press_makes_is_one_the_vouch_takes() {
 }
 
 #[test]
-fn the_ruleset_the_press_makes_targets_the_exact_branch_requires_a_pull_request_with_each_parameter_sent_restricts_creation_and_lets_nobody_by()
+fn the_ruleset_the_press_makes_targets_the_exact_branch_excludes_nothing_requires_a_pull_request_with_each_parameter_sent_stops_creation_deletion_and_force_push_and_lets_nobody_by()
  {
     let body = sent("m75-policy");
     assert_eq!(
@@ -31,7 +31,10 @@ fn the_ruleset_the_press_makes_targets_the_exact_branch_requires_a_pull_request_
             "name": "purlis: protect m75-policy",
             "target": "branch",
             "enforcement": "active",
-            "conditions": {"ref_name": {"include": ["refs/heads/m75-policy"]}},
+            "conditions": {"ref_name": {
+                "include": ["refs/heads/m75-policy"],
+                "exclude": [],
+            }},
             "rules": [
                 {"type": "pull_request", "parameters": {
                     "required_approving_review_count": 0,
@@ -41,10 +44,28 @@ fn the_ruleset_the_press_makes_targets_the_exact_branch_requires_a_pull_request_
                     "required_review_thread_resolution": false,
                 }},
                 {"type": "creation"},
+                {"type": "deletion"},
+                {"type": "non_fast_forward"},
             ],
         })
     );
     assert!(body.get("bypass_actors").is_none());
+}
+
+/// Over the CLI transport too, `exclude` is sent as an empty list: `gh api` reads a bare
+/// `a[]`, with no `=`, as `[]` (#8807).
+#[test]
+fn the_press_sends_an_empty_exclude_over_the_cli_too() {
+    let forge = crate::forge::Forge {
+        kind: Kind::GitHub,
+        host: "github.com".to_owned(),
+    };
+    let argv = crate::forge::cli::argv(&forge, &make_call("acme/app", "m75-policy").unwrap());
+    let at = argv
+        .iter()
+        .position(|word| word == "conditions[ref_name][exclude][]")
+        .unwrap_or_else(|| panic!("no bare exclude in {argv:?}"));
+    assert_eq!(argv[at - 1], "-F", "{argv:?}");
 }
 
 #[test]

@@ -1166,7 +1166,7 @@ impl FakeForge {
             .iter()
             .map(|f| match f {
                 Field::Text(n, v) | Field::Typed(n, v) => (n.clone(), v.clone()),
-                Field::File(..) => panic!("no file in a mint"),
+                Field::File(..) | Field::EmptyList(..) => panic!("no file or list in a mint"),
             })
             .collect()
     }

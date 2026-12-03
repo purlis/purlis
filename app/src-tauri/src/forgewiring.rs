@@ -502,13 +502,7 @@ impl crate::heldacts::Protecting for ProjectContext {
         // Read as the person right before the POST: the branch must be on the forge, and never
         // the default branch.
         let (held, _) = self.forge_of(&served, None)?;
-        protectable(
-            branch,
-            repo.as_str(),
-            || held.default_branch(repo),
-            |base| held.branch_tip(repo, base),
-        )?;
-        still_offered(
+        let ruleset = press(
             &self.config_root,
             &Placed {
                 host: &served.repo.host,
@@ -516,12 +510,15 @@ impl crate::heldacts::Protecting for ProjectContext {
                 path: &served.repo.path,
             },
             branch,
-            || held.vouches(repo, branch),
+            &AsThePerson {
+                config_root: &self.config_root,
+                held: held.as_ref(),
+                repo,
+                path: &served.repo.path,
+                account: &served.account,
+            },
         )?;
-        let (forge, person) = as_the_person(&self.config_root, &served.account)?;
-        let ruleset =
-            purlis_core::forge::protect::make(person.as_ref(), &forge, &served.repo.path, branch)?;
-        purlis_core::forge::protect::keep(
+        record(
             &self.config_root,
             purlis_core::forge::protect::Protected {
                 account: served.account.id.clone(),
@@ -531,9 +528,85 @@ impl crate::heldacts::Protecting for ProjectContext {
                 ruleset,
             },
         )
-        .map_err(|why| format!("{branch} is protected, but purlis could not list it: {why}"))?;
-        Ok(())
     }
+}
+
+/// **What the press reads of the forge, and the one write it makes** (#8747), so its order can
+/// be tested: every read before [`Pressed::make`].
+trait Pressed {
+    fn default_branch(&self) -> Result<(Base, HeadSha), String>;
+    fn branch_tip(&self, branch: &Base) -> Result<Option<HeadSha>, String>;
+    fn vouches(&self, branch: &str) -> bool;
+    /// The ruleset's `POST`: answers its id.
+    fn make(&self, branch: &str) -> Result<u64, String>;
+}
+
+/// The press as the person: the reads over the held forge of the account the person chose for
+/// the repo, and the `POST` with that account's own sign-in.
+struct AsThePerson<'a> {
+    config_root: &'a Path,
+    held: &'a dyn purlis_core::heldact::HeldForge,
+    repo: &'a Repo,
+    /// The repo's path as the project confirmed it, `owner/name`: where the ruleset is made.
+    path: &'a str,
+    account: &'a ForgeAccount,
+}
+
+impl Pressed for AsThePerson<'_> {
+    fn default_branch(&self) -> Result<(Base, HeadSha), String> {
+        self.held.default_branch(self.repo)
+    }
+
+    fn branch_tip(&self, branch: &Base) -> Result<Option<HeadSha>, String> {
+        self.held.branch_tip(self.repo, branch)
+    }
+
+    fn vouches(&self, branch: &str) -> bool {
+        self.held.vouches(self.repo, branch)
+    }
+
+    fn make(&self, branch: &str) -> Result<u64, String> {
+        let (forge, person) = as_the_person(self.config_root, self.account)?;
+        purlis_core::forge::protect::make(person.as_ref(), &forge, self.path, branch)
+    }
+}
+
+/// **The press's steps, in their order** (#8747): the branch is one the forge has and not the
+/// default ([`protectable`]), what made it offered still holds ([`still_offered`]), and only then
+/// the ruleset is made. Answers its id.
+fn press(
+    config_root: &Path,
+    at: &Placed<'_>,
+    branch: &str,
+    forge: &dyn Pressed,
+) -> Result<u64, String> {
+    protectable(
+        branch,
+        at.path,
+        || forge.default_branch(),
+        |base| forge.branch_tip(base),
+    )?;
+    still_offered(config_root, at, branch, || forge.vouches(branch))?;
+    forge.make(branch)
+}
+
+/// **The ruleset the press made is kept in the record** Settings › Accounts lists. Where it cannot
+/// be, the ruleset is on the forge all the same, and Settings will not list it: the refusal names
+/// it, its branch and repo, and the page on GitHub where the person removes it (#8807).
+fn record(config_root: &Path, made: purlis_core::forge::protect::Protected) -> Result<(), String> {
+    let (host, repo, branch, ruleset) = (
+        made.host.clone(),
+        made.repo.clone(),
+        made.branch.clone(),
+        made.ruleset,
+    );
+    purlis_core::forge::protect::keep(config_root, made).map_err(|why| {
+        format!(
+            "purlis made ruleset {ruleset} on {repo}, so {branch} is protected, but could not \
+             record it ({why}). Settings will not list it. To remove it, delete ruleset {ruleset} \
+             at https://{host}/{repo}/settings/rules/{ruleset}."
+        )
+    })
 }
 
 /// Which repo a branch is of, as the record of the branches chats made keys it.

@@ -456,7 +456,7 @@ pub fn request_for(
                 if field_name(field) == "operationName" {
                     body.insert("operationName".into(), field_value(field));
                 } else {
-                    set(&mut vars, field_name(field), field_value(field))?;
+                    put(&mut vars, field)?;
                 }
             }
             body.insert("variables".into(), Value::Object(vars));
@@ -474,7 +474,12 @@ pub fn request_for(
             };
             let mut url = format!("{}/{}", root.rest, path.trim_start_matches('/'));
             if method == http::Method::GET {
-                for field in &call.fields {
+                // An empty list puts nothing in a query.
+                for field in call
+                    .fields
+                    .iter()
+                    .filter(|f| !matches!(f, Field::EmptyList(..)))
+                {
                     let joint = if url.contains('?') { '&' } else { '?' };
                     let value = match field_value(field) {
                         Value::String(s) => s,
@@ -493,7 +498,7 @@ pub fn request_for(
             }
             let mut body = Map::new();
             for field in &call.fields {
-                set(&mut body, field_name(field), field_value(field))?;
+                put(&mut body, field)?;
             }
             Ok((method, url, Some(Value::Object(body))))
         }
@@ -502,7 +507,24 @@ pub fn request_for(
 
 fn field_name(field: &Field) -> &str {
     match field {
-        Field::Text(name, _) | Field::Typed(name, _) | Field::File(name, _, _) => name,
+        Field::Text(name, _)
+        | Field::Typed(name, _)
+        | Field::File(name, _, _)
+        | Field::EmptyList(name) => name,
+    }
+}
+
+/// Put `field` in `into`: an empty list `a[b][]` as key `b` of object `a` set to `[]`, as
+/// `gh api` reads a bare `a[b][]`, and any other field by its name ([`set`]).
+fn put(into: &mut Map<String, Value>, field: &Field) -> Result<(), String> {
+    match field {
+        Field::EmptyList(name) => {
+            let list = name
+                .strip_suffix("[]")
+                .ok_or_else(|| format!("the empty list {name} does not end []"))?;
+            set(into, list, Value::Array(Vec::new()))
+        }
+        _ => set(into, field_name(field), field_value(field)),
     }
 }
 
@@ -533,6 +555,9 @@ pub(super) fn form_of(
     for field in fields {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         match field {
+            Field::EmptyList(name) => {
+                return Err(format!("the empty list {name} cannot be sent in a form"));
+            }
             Field::Text(name, value) | Field::Typed(name, value) => {
                 plain(name)?;
                 body.extend_from_slice(
@@ -577,6 +602,8 @@ fn field_value(field: &Field) -> Value {
         Field::Text(_, value) => Value::String(value.clone()),
         // Sent in a form, never in JSON ([`form_of`]); a GET's query names only its file.
         Field::File(_, file_name, _) => Value::String(file_name.clone()),
+        // Put as a list of its own ([`put`]); a query leaves it out.
+        Field::EmptyList(_) => Value::Array(Vec::new()),
         Field::Typed(_, value) => match value.as_str() {
             "true" => Value::Bool(true),
             "false" => Value::Bool(false),
@@ -1018,6 +1045,33 @@ mod tests {
                 {"type": "creation"},
             ]})
         );
+    }
+
+    /// An empty list `a[b][]` is key `b` of object `a` set to `[]`, beside a list of values in
+    /// the same object, and a `GET` leaves it out of its query (#8807).
+    #[test]
+    fn an_empty_list_is_sent_as_an_empty_array() {
+        let root = ApiRoot::at("https://x.example");
+        let write = Call::write(
+            Method::Post,
+            "repos/o/r/rulesets",
+            vec![
+                Field::text("conditions[ref_name][include][]", "refs/heads/b"),
+                Field::empty_list("conditions[ref_name][exclude][]"),
+            ],
+        );
+        let (_, _, body) = request_for(&root, &write).unwrap();
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({"conditions": {"ref_name": {
+                "include": ["refs/heads/b"],
+                "exclude": [],
+            }}})
+        );
+        let mut get = Call::get("repos/o/r", super::super::LIST_TIMEOUT);
+        get.fields = vec![Field::text("a", "1"), Field::empty_list("b[]")];
+        let (_, url, _) = request_for(&root, &get).unwrap();
+        assert!(url.ends_with("/repos/o/r?a=1"), "{url}");
     }
 
     /// A call with a file is sent as `multipart/form-data`, the file's bytes decoded from the

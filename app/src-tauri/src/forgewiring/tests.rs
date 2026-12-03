@@ -1191,3 +1191,99 @@ fn protect_this_branch_refuses_a_branch_the_forge_does_not_have_or_could_not_say
         "{refused}"
     );
 }
+
+/// A forge for the press that writes down each call it is made, in order.
+struct Calls {
+    vouches: bool,
+    made: std::cell::RefCell<Vec<&'static str>>,
+}
+
+impl Calls {
+    fn new(vouches: bool) -> Self {
+        Self {
+            vouches,
+            made: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Pressed for Calls {
+    fn default_branch(&self) -> Result<(Base, HeadSha), String> {
+        self.made.borrow_mut().push("default branch");
+        main_at()
+    }
+
+    fn branch_tip(&self, _: &Base) -> Result<Option<HeadSha>, String> {
+        self.made.borrow_mut().push("branch tip");
+        Ok(Some(HeadSha::try_from("2".repeat(40)).unwrap()))
+    }
+
+    fn vouches(&self, _: &str) -> bool {
+        self.made.borrow_mut().push("vouches");
+        self.vouches
+    }
+
+    fn make(&self, _: &str) -> Result<u64, String> {
+        self.made.borrow_mut().push("POST");
+        Ok(77)
+    }
+}
+
+/// The press reads the record of chats' pushes and the branch's rules again **before** the
+/// ruleset's `POST`, and sends no `POST` when either says the branch is no longer the person's
+/// to protect (#8807).
+#[test]
+fn the_press_reads_the_record_and_the_rules_again_before_its_post() {
+    let home = tempfile::tempdir().unwrap();
+    let forge = Calls::new(false);
+    assert_eq!(press(home.path(), &AT, "m75-policy", &forge), Ok(77));
+    assert_eq!(
+        *forge.made.borrow(),
+        ["default branch", "branch tip", "vouches", "POST"]
+    );
+
+    let forge = Calls::new(true);
+    let refused = press(home.path(), &AT, "m75-policy", &forge).unwrap_err();
+    assert!(refused.contains("protected already"), "{refused}");
+    assert!(!forge.made.borrow().contains(&"POST"), "{:?}", forge.made);
+
+    recorded(
+        home.path(),
+        &[
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+            "repo": "acme/app", "repo_id": 42, "branch": "m75-policy", "tip": "a".repeat(40)}),
+        ],
+    );
+    let forge = Calls::new(false);
+    let refused = press(home.path(), &AT, "m75-policy", &forge).unwrap_err();
+    assert!(refused.contains("seen a chat push m75-policy"), "{refused}");
+    assert!(!forge.made.borrow().contains(&"POST"), "{:?}", forge.made);
+}
+
+/// A ruleset made that the record could not keep is said plainly: its id, its branch, and where
+/// on GitHub the person removes it, since Settings › Accounts will not list it (#8807).
+#[test]
+fn a_ruleset_the_record_could_not_keep_is_named_with_where_to_remove_it() {
+    let home = tempfile::tempdir().unwrap();
+    // A folder where the record's file goes: it cannot be read, so nothing can be kept.
+    std::fs::create_dir_all(purlis_core::forge::protect::path(home.path())).unwrap();
+    let said = record(
+        home.path(),
+        purlis_core::forge::protect::Protected {
+            account: "a1".to_owned(),
+            host: "github.com".to_owned(),
+            repo: "acme/app".to_owned(),
+            branch: "m75-policy".to_owned(),
+            ruleset: 77,
+        },
+    )
+    .unwrap_err();
+    for part in [
+        "ruleset 77",
+        "m75-policy",
+        "acme/app",
+        "https://github.com/acme/app/settings/rules/77",
+    ] {
+        assert!(said.contains(part), "no {part:?} in: {said}");
+    }
+}

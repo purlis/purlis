@@ -38,6 +38,10 @@ pub const STOP_A_PUSH: &[&str] = &["pull_request", "update"];
 /// The rule type that stops a branch being made: creations restricted.
 pub const STOP_A_CREATION: &str = "creation";
 
+/// The rules the press adds beside those that vouch, so the branch is protected whole: it cannot
+/// be deleted, and its history cannot be rewritten by a force-push (#8807).
+pub const PRESS_ALSO_STOPS: &[&str] = &["deletion", "non_fast_forward"];
+
 /// The rule the press asks for of [`STOP_A_PUSH`]: a pull request, so the branch still takes
 /// merges. `update` would stop those too.
 pub const PRESS_STOPS_A_PUSH: &str = "pull_request";
@@ -68,9 +72,11 @@ pub fn ruleset_name(branch: &str) -> String {
 }
 
 /// **The ruleset the press makes for `branch`**, as the fields of `POST repos/<o>/<r>/rulesets`:
-/// active, on branches, its one target the exact ref `refs/heads/<branch>` (never a pattern),
-/// a pull request required and creations restricted, and **no bypass list**, so nobody, the
-/// person included, pushes to it or makes it again directly. The pull request rule's parameters
+/// active, on branches, its one target the exact ref `refs/heads/<branch>` (never a pattern) and
+/// nothing excluded (sent as an empty list, which GitHub may refuse to go without), a pull
+/// request required, creations, deletions and force-pushes restricted ([`PRESS_ALSO_STOPS`]),
+/// and **no bypass list**, so nobody, the person included, pushes to it, deletes it, rewrites it
+/// or makes it again directly. The pull request rule's parameters
 /// are each sent, never left to the forge's defaults: no approval, review or thread resolution is
 /// required, so the branch takes merges as it did, through a pull request.
 pub fn github_ruleset(branch: &str) -> Vec<Field> {
@@ -82,6 +88,7 @@ pub fn github_ruleset(branch: &str) -> Vec<Field> {
             "conditions[ref_name][include][]",
             &format!("refs/heads/{branch}"),
         ),
+        Field::empty_list("conditions[ref_name][exclude][]"),
         Field::text("rules[][type]", PRESS_STOPS_A_PUSH),
         Field::typed("rules[][parameters][required_approving_review_count]", "0"),
         Field::typed(
@@ -95,6 +102,8 @@ pub fn github_ruleset(branch: &str) -> Vec<Field> {
             "false",
         ),
         Field::text("rules[][type]", STOP_A_CREATION),
+        Field::text("rules[][type]", PRESS_ALSO_STOPS[0]),
+        Field::text("rules[][type]", PRESS_ALSO_STOPS[1]),
     ]
 }
 
