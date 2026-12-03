@@ -138,6 +138,37 @@ pub fn decision(
     decided
 }
 
+/// **What the project's policy decides of an act chat `chat`'s forge route sends** (M75-30a,
+/// #7039): a forge operation, or `guards.git`'s `update` of a pull request's head (`rewrites`
+/// set), `context.via` the route. None for a chat this app does not have open. `spend` false
+/// foresees: a Once grant that would serve is not spent.
+pub fn route_decision(
+    held: &Held,
+    chat: u32,
+    rewrites: Option<bool>,
+    action: &str,
+    resource: (&str, &str),
+    spend: bool,
+) -> Option<decide::Decision> {
+    let facts = facts_of(held, chat);
+    let floor = purlis_core::enforcement::in_force(held.root());
+    let sealed = sealed_for(held, chat);
+    crate::timedgrants::sweep(held.root(), held.hooks(), &sealed.standing, sealed.at());
+    let decided = decide::for_chats_route(
+        held.root(),
+        chat,
+        facts.as_ref(),
+        &floor,
+        &sealed,
+        rewrites,
+        action,
+        resource,
+        spend,
+    );
+    crate::timedgrants::end_quietly(held.root(), held.hooks(), None, &sealed.take_retired());
+    decided
+}
+
 /// **What the policy decides of chat `chat`'s ask before any answer is applied**, read without
 /// spending a Once grant: what the Allowed list asks to tell whether a timed grant still serves.
 pub fn unanswered(
