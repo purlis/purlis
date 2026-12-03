@@ -26,7 +26,8 @@ const STEP_FILL: &str = "surface.hover";
 /// **Each step's edge**, as `explorer-head.css` draws it on the button's 1px border: a word role
 /// the engine already holds at 4.5:1 on the role (`check::PAIRS`), so each is at least 3:1 against
 /// it as an edge (R-382, D28.29). The engine has no default edge for a part apart from its root's,
-/// so the stylesheet draws it and this says what it draws.
+/// so the stylesheet draws it and this says what it draws, for the tests that hold it.
+#[cfg(test)]
 pub(super) const EDGES: &[(&str, &str)] = &[("hover", "text.muted"), ("pressed", "text.secondary")];
 
 /// **The narrowed head** (R-382): one quiet surface down to a rule, and the steps its buttons take.

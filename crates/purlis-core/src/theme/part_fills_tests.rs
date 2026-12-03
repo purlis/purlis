@@ -151,7 +151,9 @@ const APART: &[Drawn] = &[
         family: "explorer-head",
         part: "hover",
         css: "ui/explorer-head/explorer-head.css",
-        own: &["[data-scope=\"explorer-head\"][data-part=\"root\"]\n  [data-scope=\"button\"][data-part=\"root\"]:is([data-hovered], [data-open]):not([data-disabled])"],
+        own: &[
+            "[data-scope=\"explorer-head\"][data-part=\"root\"]\n  [data-scope=\"button\"][data-part=\"root\"]:is([data-hovered], [data-open]):not([data-disabled])",
+        ],
         around: &[],
         on: None,
     },
@@ -159,7 +161,9 @@ const APART: &[Drawn] = &[
         family: "explorer-head",
         part: "pressed",
         css: "ui/explorer-head/explorer-head.css",
-        own: &["[data-scope=\"explorer-head\"][data-part=\"root\"]\n  [data-scope=\"button\"][data-part=\"root\"][data-pressed]:not([data-disabled])"],
+        own: &[
+            "[data-scope=\"explorer-head\"][data-part=\"root\"]\n  [data-scope=\"button\"][data-part=\"root\"][data-pressed]:not([data-disabled])",
+        ],
         around: &[],
         on: None,
     },
