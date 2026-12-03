@@ -1559,6 +1559,56 @@ pub(crate) fn clear_registration(
     Ok(true)
 }
 
+/// **Step 7 of a removal** (A3b.1, R-114, design §3.4): git's registration of `piece` locked
+/// with purlis's reason for `mark` (`git worktree lock --reason "purlis is removing this folder
+/// (<mark>)"`), so a plain `git worktree prune`, from any process, leaves it while purlis acts.
+/// A registration git no longer lists, one already locked (for any reason, this mark's
+/// included), and a lock git refuses are each a refusal, and nothing is changed.
+pub(crate) fn lock_registration(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    mark: ulid::Ulid,
+) -> Result<(), Refusal> {
+    relocation_refusal(plane)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let stuck = |terminal: String| Refusal::Stuck {
+        what: "worktree lock".into(),
+        window: format!("git would not lock its record of '{piece}'."),
+        terminal,
+    };
+    let Some(found) = list(plane, ws, repo)?
+        .into_iter()
+        .find(|p| p.piece == piece)
+    else {
+        return Err(stuck(format!("git no longer lists '{piece}'")));
+    };
+    if found.locked.is_some() {
+        return Err(stuck(format!(
+            "git's record of '{piece}' is already locked"
+        )));
+    }
+    let at = within_workspace(plane, ws, &found.path)?;
+    let reason = crate::sweep::lock_reason(mark);
+    let locked = git::run(
+        &clone,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            &reason,
+            "--",
+            &at.display().to_string(),
+        ],
+        git::WRITES_RECORD,
+    )?;
+    if !locked.ok() {
+        return Err(stuck(locked.err.trim().to_owned()));
+    }
+    Ok(())
+}
+
 /// **Takes git's lock off the registration of `piece`** where purlis's `mark` wrote it
 /// (A2.3, R-131): `Ok(false)` where git lists it no more or it is not locked; a lock for any
 /// other reason is a refusal, and is left.

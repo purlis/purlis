@@ -44,6 +44,10 @@ struct Kept {
     restoring: Vec<ulid::Ulid>,
     /// Whether every read of a mark fails, as a record that cannot be read does.
     unreadable: bool,
+    /// Each kept tree manifest, by its mark, in order.
+    manifests: Vec<(ulid::Ulid, Vec<u8>)>,
+    /// Whether keeping a manifest fails, as an unwritable trash does.
+    manifest_unwritable: bool,
     step_calls: usize,
     writes: usize,
     healed: bool,
@@ -96,6 +100,16 @@ impl Memory {
             full: false,
             locks: tempfile::tempdir()?,
         })
+    }
+
+    /// From now on a tree manifest cannot be kept, as where its place cannot be written (R-110).
+    pub fn manifest_unwritable(&self) {
+        self.kept().manifest_unwritable = true;
+    }
+
+    /// The tree manifests kept, each by its mark, in order.
+    pub fn manifests(&self) -> Vec<(ulid::Ulid, Vec<u8>)> {
+        self.kept().manifests.clone()
     }
 
     /// From now on every write is held: the process that died has come back.
@@ -306,5 +320,19 @@ impl Records for Memory {
 
     fn restoring(&self, mark: &Mark) -> io::Result<bool> {
         Ok(self.read()?.restoring.contains(&mark.id))
+    }
+
+    /// Kept in memory, apart from the writes [`Memory::failing_write_at`] counts, so a test of
+    /// those keeps its count; [`Memory::manifest_unwritable`] fails it.
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> io::Result<()> {
+        let mut kept = self.kept();
+        if kept.manifest_unwritable {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the manifest's place cannot be written",
+            ));
+        }
+        kept.manifests.push((mark.id, lines.to_vec()));
+        Ok(())
     }
 }

@@ -56,6 +56,10 @@ pub struct Asked<'a> {
     /// **The size cache a dry run says each folder's size from** (R-157, design §5.3): none
     /// says no size, and nothing is ever measured for it.
     pub sizes: Option<&'a crate::measure::sizes::Sizes>,
+    /// **What is mounted in a folder, as step 9 asks it** (A3b.1, R-140, D-16): `None` for this
+    /// machine's (Linux's mount table; elsewhere the manifest walk's device comparison). A test
+    /// passes a fake.
+    pub mounts: Option<&'a (dyn mounts::Mounts + Sync)>,
 }
 
 /// **Who asks a prune or a sweep**, as an open chat's hold on a folder is judged. It moved here
@@ -367,6 +371,10 @@ pub enum Kept {
     /// git's registration of it is locked, for the reason git holds, where it holds one
     /// (C45): written by whoever locked it, so it is said only cleaned and cut.
     Locked(Option<String>),
+    /// A git lock in its git record, as step 9 says it (R-115).
+    GitLock(String),
+    /// Another disk is mounted inside it, as its row says it (R-140).
+    Mounted(String),
 }
 
 impl Kept {
@@ -380,6 +388,7 @@ impl Kept {
             Self::Locked(Some(reason)) => {
                 format!("git's record of it is locked: \"{reason}\"")
             }
+            Self::GitLock(said) | Self::Mounted(said) => said.trim_end_matches('.').to_owned(),
         }
     }
 }
@@ -411,6 +420,12 @@ pub enum PruneKept {
     /// git's registration of it is locked, for a reason that is not purlis's (C45), as git
     /// holds it: raw, until [`Kept`] cleans it.
     Locked(Option<String>),
+    /// A git lock in its git record at step 9 (A3b.1, R-115): [`said::GIT_BUSY`] for a fresh
+    /// one, [`said::git_lock_left`] for one left behind. Never a failure.
+    GitLock(String),
+    /// Another disk is mounted at it or below it, or what is could not be told (A3a, A3b.1's
+    /// step 9, R-140).
+    Mounted(mounts::Kept),
 }
 
 impl From<PruneKept> for Kept {
@@ -448,6 +463,13 @@ impl From<PruneKept> for Kept {
             PruneKept::Locked(reason) => {
                 Self::Locked(reason.as_deref().and_then(finished::held::one_line))
             }
+            PruneKept::GitLock(said) => Self::GitLock(said),
+            PruneKept::Mounted(kept @ mounts::Kept::Mounted { .. }) => {
+                Self::Mounted(kept.in_window())
+            }
+            PruneKept::Mounted(mounts::Kept::Unknown { why }) => Self::Not(NotFinished::Unread(
+                format!("what is mounted in it could not be told: {why}"),
+            )),
         }
     }
 }
@@ -910,6 +932,41 @@ pub struct Place {
     pub path: String,
 }
 
+impl Place {
+    /// **Where this place is now** (A3b.1, R-104): its path below its root as the project at
+    /// `plane` has it today, `State` its data home's app state ([`crate::appstate::dir`]) and
+    /// `Project` its state folder in use, so a mark written before the project or its data home
+    /// moved still finds its entry ([`Place::resolve_in`]). `None` where there is no data home.
+    pub fn resolve(&self, plane: &std::path::Path) -> Option<std::path::PathBuf> {
+        self.resolve_in(
+            &crate::appstate::dir(plane)?,
+            crate::names::STATE_DIR.dir_in(plane).path(),
+        )
+    }
+
+    /// **This place below `state` or `project_state`**, the roots as they are now. `None` where
+    /// the path is not a plain relative one (empty, absolute, or climbing out with `..`): a
+    /// place is never read outside its root.
+    pub fn resolve_in(
+        &self,
+        state: &std::path::Path,
+        project_state: &std::path::Path,
+    ) -> Option<std::path::PathBuf> {
+        let below = std::path::Path::new(&self.path);
+        let plain = below.components().next().is_some()
+            && below
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !plain {
+            return None;
+        }
+        Some(match self.at {
+            PlaceRoot::State => state.join(below),
+            PlaceRoot::Project => project_state.join(below),
+        })
+    }
+}
+
 /// The root a [`Place`] is relative to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaceRoot {
@@ -1190,6 +1247,10 @@ pub trait Records: Sync {
     /// `restoring` or `restored`, which ends a `pending` delete as `kept`. `Err` where it cannot
     /// be read, and the branch is not deleted.
     fn restoring(&self, mark: &Mark) -> io::Result<bool>;
+    /// **Step 8's tree manifest, kept** (A3b.1, R-110): `lines` written and synced at
+    /// `<state>/trash/<mark>.manifest`, under the trash's read denial, before anything moves.
+    /// `Err` where it cannot be: the mark then ends `released` with its folder in place.
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> io::Result<()>;
 }
 
 /// A mark whose intent record cannot be read (R-102), with the folder it names where its first
@@ -1294,6 +1355,13 @@ impl Records for NotRecorded {
     fn restoring(&self, _: &Mark) -> io::Result<bool> {
         Ok(false)
     }
+
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a run that records nothing keeps no manifest",
+        ))
+    }
 }
 
 /// The `"v"` of the stores this build writes and reads: the intent record and Removed.
@@ -1360,6 +1428,16 @@ pub mod said {
     /// [`super::Because::AnotherWindowSweeps`] (design §7.1's *Proposed, other window* row).
     pub const ANOTHER_WINDOW_SWEEPS: &str =
         "Another purlis window removes finished folders for this project.";
+
+    /// A fresh `index.lock` in a folder's git record at step 9 (A3b.1, R-115): the folder is
+    /// kept, and no failure is counted.
+    pub const GIT_BUSY: &str = "Git is busy in this folder";
+
+    /// An `index.lock` older than `Limits::index_lock_left_after` in a folder's git record at
+    /// step 9 (A3b.1, R-115), at `path`: the folder is kept, and the person told how to free it.
+    pub fn git_lock_left(path: &str) -> String {
+        format!("A git lock is left in this folder. If no git is running, delete `{path}`.")
+    }
 
     /// [`super::Because::StateUnwritable`] (design §3.8), with why.
     pub fn state_unwritable(why: &str) -> String {
@@ -1596,6 +1674,10 @@ impl Records for Counting {
     fn restoring(&self, _: &Mark) -> io::Result<bool> {
         self.answer(false)
     }
+
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> io::Result<()> {
+        self.answer(())
+    }
 }
 
 impl Counting {
@@ -1676,6 +1758,9 @@ pub struct Limits {
     /// The reserve kept on each volume the records are written to, in bytes: spent to finish
     /// the mark in hand on a full disk (R-134, design §3.4).
     pub reserve: u64,
+    /// How old an `index.lock` in a folder's git record is before step 9 reads it as left
+    /// behind rather than a git at work (design §3.4, R-115).
+    pub index_lock_left_after: Duration,
 }
 
 impl Limits {
@@ -1720,6 +1805,7 @@ impl Default for Limits {
             readers: 8,
             host_answer_within: Duration::from_secs(2),
             reserve: 1 << 20,
+            index_lock_left_after: MINUTE.saturating_mul(10),
         }
     }
 }
@@ -1731,8 +1817,9 @@ pub const TRASH: &str = "trash";
 #[cfg(unix)]
 pub mod intent;
 #[cfg(any(test, feature = "test-support"))]
-mod memory;
 #[cfg(unix)]
+pub mod manifest;
+mod memory;
 pub mod mounts;
 mod reading;
 #[cfg(unix)]
