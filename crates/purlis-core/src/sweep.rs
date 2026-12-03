@@ -346,6 +346,24 @@ pub enum FailWhy {
     Git(String),
 }
 
+// F2.1's stand-in until A3b.2 (#8817) lands with `FailWhy::short` and its words (R-197): the
+// same words, dropped for A3b.2's on merge.
+impl FailWhy {
+    /// The after-act form of a failure, for a `{why}` slot.
+    pub fn short(&self) -> String {
+        let bare = |said: &str| said.trim_end().trim_end_matches('.').to_owned();
+        match self {
+            Self::InUse => "something has files open in it".to_owned(),
+            Self::NoPermission(why) => format!("purlis may not change it: {}", bare(why)),
+            Self::DiskFull => "the disk is too full to record it".to_owned(),
+            Self::NameTaken => "something else took its place".to_owned(),
+            Self::PlaceTaken(_) => "something else is where it was".to_owned(),
+            Self::GitBusy => "git is busy in it".to_owned(),
+            Self::Git(said) => format!("git refused: {}", bare(said)),
+        }
+    }
+}
+
 /// What `recover` settled and set aside (phase 2's A4).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recovered {
