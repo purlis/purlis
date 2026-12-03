@@ -59,7 +59,7 @@ type Canvas = HTMLElement;
 function withTheLongName() {
   const folder = (branch: string) => ({
     ...aFolder("purlis", branch, FINISHED),
-    path: `/Users/dev/charter/workspaces/smart-ide/.worktrees/purlis/${branch}`,
+    path: `/Users/dev/purlis/workspaces/smart-ide/.worktrees/purlis/${branch}`,
   });
   return aModel([
     aWorkspace(
@@ -297,7 +297,7 @@ export const OwnFolderHead: Story = {
     chats: [
       aChatIn("smart-ide", "site", "", 3, "steward 3"),
       aChatIn("smart-ide", "site", "", 4, "steward 4"),
-    ].map((one) => ({ ...one, cwd: "/Users/dev/charter/workspaces/smart-ide/repos/site/src" })),
+    ].map((one) => ({ ...one, cwd: "/Users/dev/purlis/workspaces/smart-ide/repos/site/src" })),
   },
   play: async ({ canvasElement }) => {
     const head = await headOf(canvasElement, "Explorer: only site");
