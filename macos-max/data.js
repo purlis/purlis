@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796259188092,
+  "lastUpdate": 1796260191750,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6596,6 +6596,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 38, 45, 43, 42, 44, 43, 40, 43, 39, 42 ms; worst 45 ms; commit b746a32c1b371346b07ae203b44414f7b47e9f0d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "858d5085026761c814e6e147bfec93a27b0c3853",
+          "message": "Main fix: Dependabot alerts (cross-spawn, minimatch, glob) (#8725)\n\n* Main fix: Dependabot alerts 43, 44, 45, 47, 49 (cross-spawn 7.1.2, minimatch 11.0.10, glob 14.0.7, cookie 0.18.3)\n\ncross-spawn moves within its parents' ranges; the minimatch and glob\noverrides from #5757 have their floors raised to the fixed versions,\nsame major. cookie is updated in the CI-only artifact-isolation probe.\nAll of it is dev, build or CI tooling: nothing ships, so no changelog\nfragment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8W6CB212RJJ13SNM13WSH5Y\nPurlis-Persona: steward\n\n* Leave the isolation probe's cookie as main has it: its Windows run is investigated apart\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:27:39Z",
+          "tree_id": "c77f68466935d70d95d4f2016ae3ea3a5ef9fcdd",
+          "url": "https://github.com/purlis/purlis/commit/858d5085026761c814e6e147bfec93a27b0c3853"
+        },
+        "date": 1796260181279,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 44, 39, 39, 40, 44, 41, 39, 43 ms; worst 46 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 44, 43, 42, 45, 42, 43, 43, 43, 45 ms; worst 55 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 50, 52, 50, 51, 51, 47, 53, 47, 52 ms; worst 57 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 49, 46, 48, 50, 49, 47, 50, 49, 50 ms; worst 58 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 41, 43, 43, 40, 41, 43, 40, 41 ms; worst 46 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 44, 42, 41, 39, 38, 39, 40, 38, 40 ms; worst 44 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 39, 42, 42, 43, 42, 42, 42, 43 ms; worst 46 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 36, 43, 42, 43, 42, 41, 44, 39, 44 ms; worst 44 ms; commit 858d5085026761c814e6e147bfec93a27b0c3853, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
