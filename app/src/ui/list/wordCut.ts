@@ -38,11 +38,16 @@ export interface Cut {
   width: number;
 }
 
+/** The grapheme segmenter, made the first time a word is cut by characters: most names never
+ *  are, and a module that loads makes none. */
+let segmenter: Intl.Segmenter | undefined;
+
 /** A word's characters as a reader sees them: grapheme clusters, so a cut never splits an emoji
  *  from its modifier or a letter from its accent. */
-const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const charactersOf = (word: string): string[] =>
-  Array.from(segmenter.segment(word), (one) => one.segment);
+const charactersOf = (word: string): string[] => {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return Array.from(segmenter.segment(word), (one) => one.segment);
+};
 
 /** A name's words, split at white space. */
 const wordsOf = (name: string): string[] => name.trim().split(/\s+/u).filter(Boolean);
