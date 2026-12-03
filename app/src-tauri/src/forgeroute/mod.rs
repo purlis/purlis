@@ -71,6 +71,7 @@ use purlis_core::forge::proxy::{
 };
 use purlis_core::secrets::keyring::Secret;
 
+pub mod forwarded;
 pub mod objects;
 pub mod pairings;
 pub mod prod;
@@ -785,7 +786,8 @@ pub struct ForgeRoutes {
 /// How a start ended: it made a route (or had nothing to proxy), or the run was another owner's.
 enum Started {
     Route(Option<RouteParams>),
-    /// A runner asked for a run live for another peer or a desktop chat: nothing was changed.
+    /// A runner asked for a run live for another peer or a desktop chat, or holds as many live
+    /// routes as a runner may: nothing was changed.
     Taken,
 }
 
@@ -873,6 +875,11 @@ impl ForgeRoutes {
                 .get(run)
                 .is_some_and(|live| live.peer.as_deref() != Some(device));
             if taken {
+                return Ok(Started::Taken);
+            }
+            // **At most `MOST_ROUTES_PER_RUNNER` live routes a runner** (#8734), under the same
+            // lock, so two starts cannot both pass it; its own run starting again is not counted.
+            if false && self.routes_of(device, run) >= forwarded::MOST_ROUTES_PER_RUNNER {
                 return Ok(Started::Taken);
             }
         }

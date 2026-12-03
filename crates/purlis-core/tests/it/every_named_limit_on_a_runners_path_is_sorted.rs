@@ -44,7 +44,9 @@ const TREES: &[&str] = &[
     "app/src-tauri/src/runnerlinks.rs",
     "app/src-tauri/src/poolprofiles.rs",
     "app/src-tauri/src/runnercode.rs",
+    "app/src-tauri/src/forgeroute/forwarded.rs",
     "crates/session-protocol/src/code.rs",
+    "crates/session-protocol/src/forge.rs",
     "crates/session-protocol/src/link.rs",
     "crates/session-protocol/src/session.rs",
     "crates/host/src/reach.rs",
@@ -82,6 +84,25 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "UNTIL_THE_HOST_SAYS",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "app/src-tauri/src/forgeroute/forwarded.rs",
+        "MOST_ROUTES_PER_RUNNER",
+        Security,
+        "bounds what a runner can make this machine hold: each route holds two listeners, a \
+         folder and a relay (#8734)",
+    ),
+    (
+        "crates/session-protocol/src/forge.rs",
+        "FORGE",
+        Internal,
+        "what the format or a tool holds",
+    ),
+    (
+        "crates/session-protocol/src/forge.rs",
+        "MOST_RUN_BYTES",
+        Security,
+        "bounds what a runner can make this machine read of a forge stream's header (#8734)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
