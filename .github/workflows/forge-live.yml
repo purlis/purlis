@@ -108,17 +108,17 @@ jobs:
           OUTCOME: ${{ runner.temp }}/outcome
         run: node tools/forge-live-probe.mjs
       - uses: ./.github/actions/rust-toolchain
-        if: steps.provisioned.outputs.ready == 'true' && steps.probe.outputs.go != 'false'
+        if: steps.provisioned.outputs.ready == 'true' && (matrix.forge != 'github' || steps.probe.outputs.go == 'true')
       # Built before the token is handed over, so it is not in any build script's environment.
       # That is all this ordering buys: code running in this job can still read the runner's
       # memory, which is why the token lives in an environment only `main` may deploy to. No
       # cache: this job holds a token, and a cache is written by whichever job saved it last.
       - name: Build the contract suite
-        if: steps.provisioned.outputs.ready == 'true' && steps.probe.outputs.go != 'false'
+        if: steps.provisioned.outputs.ready == 'true' && (matrix.forge != 'github' || steps.probe.outputs.go == 'true')
         run: cargo test -p purlis-core --locked --test it --no-run
       # One thread: the cases share one fixture, and the scene is read once per run.
       - name: Every contract case, against the real forge
-        if: steps.provisioned.outputs.ready == 'true' && steps.probe.outputs.go != 'false'
+        if: steps.provisioned.outputs.ready == 'true' && (matrix.forge != 'github' || steps.probe.outputs.go == 'true')
         env:
           TOKEN: ${{ secrets.FORGE_LIVE_TOKEN }}
           OWNER: ${{ vars.FORGE_LIVE_OWNER }}

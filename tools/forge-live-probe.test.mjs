@@ -5,9 +5,20 @@
 // push turns the night red and names the ref; only four refusals by a rule let the night go on.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
-import { classify, expiry, judge, probes, renewal } from "./forge-live-probe.mjs";
+import {
+  classify,
+  expiry,
+  gitEnv,
+  judge,
+  lookedUp,
+  probes,
+  renewal,
+  settle,
+  tokenAnswer,
+} from "./forge-live-probe.mjs";
 
 const OK = { outcome: "ok", why: "" };
 const refusedByRule = (p) => ({ ...p, outcome: "refused", why: "[remote rejected] (push declined due to repository rule violations)" });
@@ -122,4 +133,97 @@ test("from 14 days before expiry the night says by when to renew", () => {
   });
   assert.equal(night, "enforced", "a warning alone does not stop the night");
   assert.equal(said[0], "- Renew by 2026-12-18");
+});
+
+test("a push whose answer was lost but whose ref is on the forge is accepted, and named", () => {
+  const ref = "refs/tags/probe-42";
+  const lost = classify({
+    ref,
+    status: 128,
+    stderr: "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502\nfatal: the remote end hung up unexpectedly\n",
+  });
+  assert.equal(lost.outcome, "unreachable");
+  const there = lookedUp({ ref, status: 0, stdout: `0123abcd\t${ref}\n` });
+  assert.equal(there.outcome, "present");
+  const answer = settle(lost, there);
+  assert.equal(answer.outcome, "accepted");
+  const pushes = probes("42").map(refusedByRule);
+  pushes[1] = { ...pushes[1], ...answer };
+  const { night, said } = judge({ owner: "fixtures", token: OK, pushes });
+  assert.equal(night, "red");
+  assert.match(said.join("\n"), /Accepted:\*\* `refs\/tags\/probe-42` on `fixtures\/api`/);
+});
+
+test("a push whose answer was lost and whose ref is not on the forge stays forge-unavailable", () => {
+  const ref = "refs/heads/probe/42";
+  const lost = { outcome: "unreachable", why: "git push timed out" };
+  const absent = lookedUp({ ref, status: 0, stdout: "0123abcd\trefs/heads/probe/421\n" });
+  assert.equal(absent.outcome, "absent", "only the exact ref counts");
+  const answer = settle(lost, absent);
+  assert.deepEqual(answer, lost);
+  const pushes = probes("42").map(refusedByRule);
+  pushes[0] = { ...pushes[0], ...answer };
+  const { night, said } = judge({ owner: "fixtures", token: OK, pushes });
+  assert.equal(night, "forge-unavailable");
+  assert.doesNotMatch(said.join("\n"), /may exist/);
+});
+
+test("a lost push the forge cannot be asked about again names the ref as may exist", () => {
+  const ref = "refs/heads/probe/42";
+  const lost = { outcome: "unreachable", why: "git push timed out" };
+  const unasked = lookedUp({
+    ref,
+    status: 128,
+    stderr: "fatal: unable to access 'https://github.com/fixtures/queue.git/': Could not resolve host: github.com\n",
+  });
+  assert.equal(unasked.outcome, "unreachable");
+  const answer = settle(lost, unasked);
+  assert.equal(answer.outcome, "unreachable");
+  const pushes = probes("42").map(refusedByRule);
+  pushes[2] = { ...pushes[2], ...answer };
+  const { night, said } = judge({ owner: "fixtures", token: OK, pushes });
+  assert.equal(night, "forge-unavailable");
+  assert.match(said.join("\n"), /`refs\/heads\/probe\/42` on `fixtures\/queue` may exist/);
+});
+
+test("an answered push is never second-guessed by ls-remote", () => {
+  const refused = refusedByRule({ repo: "api", ref: "refs/heads/probe/42" });
+  assert.equal(settle(refused, { outcome: "present", why: "" }), refused);
+});
+
+test("a rate-limited API answer is forge-unavailable, not a refused token", () => {
+  const headers = (h) => (name) => h[name] ?? null;
+  assert.equal(tokenAnswer(403, headers({ "x-ratelimit-remaining": "0" })).outcome, "unreachable");
+  assert.equal(tokenAnswer(429, headers({ "retry-after": "60" })).outcome, "unreachable");
+  assert.equal(tokenAnswer(403, headers({ "x-ratelimit-remaining": "4999" })).outcome, "refused");
+  assert.equal(tokenAnswer(401, headers({ "retry-after": "60" })).outcome, "refused");
+  assert.equal(tokenAnswer(503, headers({})).outcome, "unreachable");
+  assert.equal(tokenAnswer(200, headers({})).outcome, "ok");
+  const { night, said } = judge({
+    owner: "fixtures",
+    token: tokenAnswer(403, headers({ "x-ratelimit-remaining": "0" })),
+  });
+  assert.equal(night, "forge-unavailable");
+  assert.doesNotMatch(said.join("\n"), /rotate/);
+});
+
+test("the token's credential helper answers for github.com and for no other host", () => {
+  const env = gitEnv({
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    TOKEN: "not-a-real-token",
+  });
+  const fill = (host) =>
+    spawnSync("git", ["credential", "fill"], {
+      input: `protocol=https\nhost=${host}\n\n`,
+      encoding: "utf8",
+      env,
+    });
+  const github = fill("github.com");
+  assert.equal(github.status, 0, github.stderr);
+  assert.match(github.stdout, /^password=not-a-real-token$/m);
+  const other = fill("gitlab.com");
+  assert.doesNotMatch(other.stdout, /not-a-real-token/, "the token goes to github.com only");
 });

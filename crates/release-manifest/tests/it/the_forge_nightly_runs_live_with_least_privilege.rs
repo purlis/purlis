@@ -328,7 +328,9 @@ fn an_unprovisioned_forge_says_so_and_runs_nothing() {
 
 /// The probe opens the night (A5, #8835): no case runs on GitHub until four probe pushes were
 /// refused by a rule. It stops a night it found red, and says `go=false` when it could not reach
-/// the forge, so the toolchain, the build and the cases each wait on it.
+/// the forge, so the toolchain, the build and the cases each wait on it. The gate fails closed:
+/// on GitHub they run only on the probe's `go=true`, so a probe that was skipped or never wrote
+/// its output lets no case run, and no step may `continue-on-error` past it.
 #[test]
 fn the_enforcement_probe_runs_before_any_case_and_gates_them() {
     let (_, jobs) = nightly();
@@ -338,6 +340,12 @@ fn the_enforcement_probe_runs_before_any_case_and_gates_them() {
         .iter()
         .position(|s| s.iter().any(|l| l.trim() == "id: probe"))
         .expect("a probe step");
+    assert!(
+        steps[probe].iter().any(|l| l.trim()
+            == "if: steps.provisioned.outputs.ready == 'true' && matrix.forge == 'github'"),
+        "the probe runs on every provisioned GitHub night: {:#?}",
+        steps[probe]
+    );
     assert_eq!(
         step_value(&steps[probe], "env", "RUN_ID"),
         Some("${{ github.run_id }}"),
@@ -348,14 +356,23 @@ fn the_enforcement_probe_runs_before_any_case_and_gates_them() {
         .position(|s| step_uses(s) == Some("./.github/actions/rust-toolchain"))
         .expect("the toolchain step");
     assert!(probe < toolchain, "the probe is the night's first step");
+    for step in &steps {
+        assert!(
+            !step
+                .iter()
+                .any(|l| l.trim_start().starts_with("continue-on-error")),
+            "no step's failure is swallowed, the probe's least: {step:#?}"
+        );
+    }
     for step in &steps[probe + 1..] {
         if step_uses(step).is_some_and(|u| u.starts_with("actions/upload-artifact@")) {
             continue;
         }
         assert!(
             step.iter().any(|l| l.trim()
-                == "if: steps.provisioned.outputs.ready == 'true' && steps.probe.outputs.go != 'false'"),
-            "a step after the probe runs whatever it found: {step:#?}"
+                == "if: steps.provisioned.outputs.ready == 'true' && (matrix.forge != 'github' || steps.probe.outputs.go == 'true')"),
+            "on GitHub, a step after the probe runs only when the probe said go=true, so a \
+             skipped or failed probe stops the night: {step:#?}"
         );
     }
 }

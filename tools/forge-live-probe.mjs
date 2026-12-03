@@ -11,12 +11,15 @@
 // and all four pushes must be refused by a rule. One that is accepted turns the night red and
 // names the ref, for the person to delete (the token cannot: `only-live` refuses deletions too).
 // A forge that cannot be reached is `forge-unavailable`: nothing was proved, and nothing claims it.
+// A push whose answer was lost (a timeout, `RPC failed`) may still have landed, so `git ls-remote`
+// asks again: a ref that is there is accepted, and one it cannot check is named as "may exist".
+// An API 403 or 429 that is rate limiting is `forge-unavailable` too, not a refused token.
 //
 // It also reads `github-authentication-token-expiration` and, from 14 days before the token
 // expires, says by when to renew it (`wizard-forge-live-github.sh --rotate`).
 //
 // The token is read from `TOKEN` in the environment and reaches git only through a credential
-// helper set by `GIT_CONFIG_*` variables, which reads it from the environment when git asks: it
+// helper for `https://github.com` set by `GIT_CONFIG_*` variables, which reads it from the environment when git asks: it
 // is never written to disk, never in any argv, never printed.
 //
 // Run: `node tools/forge-live-probe.mjs`, with `TOKEN`, `OWNER`, `RUN_ID` and `OUTCOME` (the
@@ -88,6 +91,36 @@ export function classify({ ref, status, stdout = "", stderr = "" }) {
   }
   if (RULESET.test(stderr)) return { outcome: "refused", why: lastLine(stderr) };
   return { outcome: "denied", why: lastLine(stderr) || `git exited ${status}` };
+}
+
+/**
+ * What `git ls-remote <url> <ref>` says about a ref after a push whose answer was lost:
+ * `present` (it is on the forge), `absent`, or `unreachable` (the forge could not be asked).
+ */
+export function lookedUp({ ref, status, stdout = "", stderr = "" }) {
+  if (status === 0) {
+    const found = stdout.split("\n").some((l) => l.split("\t")[1]?.trim() === ref);
+    return found ? { outcome: "present", why: "" } : { outcome: "absent", why: "" };
+  }
+  return { outcome: "unreachable", why: lastLine(stderr) || `git exited ${status}` };
+}
+
+/**
+ * A push whose answer was lost (a timeout, `RPC failed`, a dropped stream) may still have
+ * landed. `lookup` is what [`lookedUp`] found afterwards: a ref that is there was `accepted`; one
+ * that is not stays `unreachable`; and when the forge could not be asked either, it stays
+ * `unreachable` but `mayExist`, so the night names the ref.
+ */
+export function settle(answer, lookup) {
+  if (answer.outcome !== "unreachable") return answer;
+  if (lookup.outcome === "present") {
+    return {
+      outcome: "accepted",
+      why: `the push's answer was lost (${answer.why}), but ls-remote finds the ref`,
+    };
+  }
+  if (lookup.outcome === "absent") return answer;
+  return { ...answer, mayExist: true, why: `${answer.why}; ls-remote could not check (${lookup.why})` };
 }
 
 function lastLine(text) {
@@ -166,7 +199,11 @@ export function judge({ owner, token, pushes = [], renew = null }) {
   if (accepted.length > 0 || denied.length > 0) return { night: "red", said };
   if (unreachable.length > 0) {
     for (const p of unreachable) {
-      said.push(`- forge-unavailable: \`${p.ref}\` on \`${owner}/${p.repo}\` (${p.why}).`);
+      said.push(
+        p.mayExist
+          ? `- forge-unavailable: \`${p.ref}\` on \`${owner}/${p.repo}\` may exist: the push's answer was lost and the forge could not be asked again (${p.why}). Check for the ref, and delete it by hand if it is there.`
+          : `- forge-unavailable: \`${p.ref}\` on \`${owner}/${p.repo}\` (${p.why}).`,
+      );
     }
     return { night: "forge-unavailable", said };
   }
@@ -174,6 +211,24 @@ export function judge({ owner, token, pushes = [], renew = null }) {
     `- Enforced: ${pushes.length} probe pushes to ${REPOS.map((r) => `\`${r}\``).join(" and ")}, each refused by a rule.`,
   );
   return { night: "enforced", said };
+}
+
+/**
+ * What the API's answer about the token means: `ok`, `refused` (the token itself was declined),
+ * or `unreachable` (GitHub could not answer, or was rate limiting: a 403 or 429 with
+ * `x-ratelimit-remaining: 0` or `retry-after` says nothing about the token). `header` reads one
+ * response header by name.
+ */
+export function tokenAnswer(status, header) {
+  if (status >= 500) return { outcome: "unreachable", why: `HTTP ${status}` };
+  if (
+    (status === 403 || status === 429) &&
+    (header("x-ratelimit-remaining") === "0" || header("retry-after") != null)
+  ) {
+    return { outcome: "unreachable", why: `HTTP ${status}, rate limited` };
+  }
+  if (status >= 200 && status < 300) return { outcome: "ok", why: "" };
+  return { outcome: "refused", why: `HTTP ${status}` };
 }
 
 /** Asks GitHub's API about `api` with the token: whether it answers, and the token's expiry. */
@@ -193,10 +248,38 @@ async function askAboutToken(owner, token) {
     return { outcome: "unreachable", why: e.cause?.code ?? e.name ?? String(e) };
   }
   const expires = reply.headers.get("github-authentication-token-expiration");
-  if (reply.status >= 500) return { outcome: "unreachable", why: `HTTP ${reply.status}`, expires };
-  if (reply.status === 401) return { outcome: "refused", why: "HTTP 401", expires };
-  if (!reply.ok) return { outcome: "refused", why: `HTTP ${reply.status}`, expires };
-  return { outcome: "ok", why: "", expires };
+  return { ...tokenAnswer(reply.status, (name) => reply.headers.get(name)), expires };
+}
+
+/**
+ * The environment git runs with: the token reaches it only through a credential helper, scoped
+ * to `https://github.com`, that prints it from `TOKEN` when git asks, so its value is in no argv
+ * and no file. An empty helper first drops any the runner configured for GitHub.
+ */
+export function gitEnv(env = process.env) {
+  return {
+    ...env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "credential.https://github.com.helper",
+    GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
+    GIT_CONFIG_VALUE_1:
+      '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$TOKEN"; }; f',
+  };
+}
+
+/** Asks the forge, with the same credential, whether `ref` of `owner/repo` exists. */
+function lsRemote(owner, { repo, ref }) {
+  const run = spawnSync("git", ["ls-remote", `https://github.com/${owner}/${repo}.git`, ref], {
+    encoding: "utf8",
+    timeout: 60_000,
+    env: gitEnv(),
+  });
+  if (run.error || run.signal) {
+    return { outcome: "unreachable", why: run.error?.code ?? `git ls-remote ${run.signal}` };
+  }
+  return lookedUp({ ref, status: run.status ?? -1, stdout: run.stdout ?? "", stderr: run.stderr ?? "" });
 }
 
 /** Pushes one fresh commit to `ref` of `owner/repo`, with the token handed by the environment. */
@@ -208,18 +291,7 @@ function push(dir, owner, { repo, ref }) {
       cwd: dir,
       encoding: "utf8",
       timeout: 120_000,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: "0",
-        // An empty helper first drops any the runner configured; then one that prints the token
-        // from the environment when git asks for it, so its value is in no argv and no file.
-        GIT_CONFIG_COUNT: "2",
-        GIT_CONFIG_KEY_0: "credential.helper",
-        GIT_CONFIG_VALUE_0: "",
-        GIT_CONFIG_KEY_1: "credential.helper",
-        GIT_CONFIG_VALUE_1:
-          '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$TOKEN"; }; f',
-      },
+      env: gitEnv(),
     },
   );
   const stderr = run.error ? `${run.stderr ?? ""}\n${run.error.message}` : (run.stderr ?? "");
@@ -274,7 +346,8 @@ async function main() {
     const dir = scratchRepo();
     try {
       for (const probe of probes(RUN_ID)) {
-        const answer = push(dir, OWNER, probe);
+        let answer = push(dir, OWNER, probe);
+        if (answer.outcome === "unreachable") answer = settle(answer, lsRemote(OWNER, probe));
         pushes.push({ ...probe, ...answer });
         console.log(`${OWNER}/${probe.repo} ${probe.ref}: ${answer.outcome} (${answer.why})`);
       }
