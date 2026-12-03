@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796269769924,
+  "lastUpdate": 1796271237824,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -7098,6 +7098,78 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 37, 35, 43, 41, 44, 41, 40, 42, 45, 42 ms; worst 45 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2a22516f2a2a6b57c4be9a8632f610cb04d92b66",
+          "message": "N1: one narrowing value per workspace on the cockpit focus, kept across a relaunch (#8178) (#8701)\n\n* N1: red tests for reopen.json's per-workspace focuses (R-377)\n\nThe field alone, so they compile; each fails on behaviour.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: reopen.json keeps each workspace's narrowing in focuses (R-377)\n\nfocuses: { \"<ws>\": Focus } beside focus, with no version bump. A record\nwith only focus reads as that workspace's entry, and focuses wins where\nboth name it. A gone workspace's key is pruned as the record is written,\na rename re-keys it, and a copy or backup restore drops it. window_focus\ntakes every workspace's value and still feeds the watch only the front\none; reopened_focuses hands them back at a launch.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: red tests for one narrowing value per workspace (R-376)\n\nnarrowing.test.ts pins narrow, widen with no stack, the rename re-key\nand the said/kept round-trip; the guard pins that no window code names\npickedSpot.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: one narrowing value per workspace, through narrow and widen (R-376)\n\npickedSpot retires into the cockpit focus, made per workspace. narrow\n(ws, place) replaces the workspace's value with no stack and opens the\nsidebar on Files; widen(ws) is the only way out. The Explorer's own pick,\na new branch's answer and the cockpit's acts go through them, a rename\nre-keys the value, and the window tells the core every workspace's value\nwhile only the front one feeds the watch. The narrowed row is said as\naria-current=\"location\".\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: the narrowing's lifecycle lives in narrowing.ts's hooks\n\nuseNarrowings (narrow, widen, a new branch's answer), useNarrowed (the\nplace as drawn, the just-cut hold, a gone folder forgotten) and\nuseNarrowingsSaid (window_focus), so PlaneView and the stories run one\ncopy of each rule.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: red stories and count for one narrowing per workspace (R-376, R-377, R-378, R-458, R-559)\n\nThe narrowed stories written again on the real Explorer over a typed\nReposModel fixture (ExplorerNarrowing.stories.tsx, through a stage in\nnarrowing.testkit.tsx), and narrowing_asks_a_fixed_number_of_times,\nwhich is red here: a widen reads the workspace's own folder again.\nThe Explorer's read tests name the clone's own folder that a narrowed\nwindow will hold.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: a narrowed Explorer holds the whole workspace's first level (R-559)\n\nWhile Files lists a branch or a repo's own folder, the folders its\nwide view reads (the workspace's own folder, and its one clone's own\nfolder) stay read and watched, and its closed repos' counts too. A\nwiden asks for no tree again: a fixed set that does not grow with the\nworkspace's branch folders. Counted on 2 and on 168 folders.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: a changelog fragment for each workspace's narrowing\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: format\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: a picked branch's head, and the tests that read it\n\nA pick is the cockpit's narrowing now, so its head is drawn and asks\nhow far the branch is from its base: a mocked core that answers null\nto that reads \"No base recorded\" instead of throwing. The file-row\ntests find the narrowed tree by the cockpit's name. The stage draws\nits two regions as plain landmarks on the window's ground, and its\nbutton follows the copy guide.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: revert the wide hold; a widen reads the workspace's first level once (R-559, D28)\n\nReverts dba3a7a0 by the ruling on R-559 (repos, instruction 228): held\nis what is still held at the widen, and a narrowed Explorer reads and\nwatches nothing of the workspace in the background. A widen is pinned\nat workspace_tree 1 and repos_changed 1, the same on 2 and 168\nfolders, and reads no branch tree again.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: the stories drive the window's own ways, by keys; a rename window test\n\nFrom the review of the branch:\n- useExplorerWays (narrowing.ts) holds the Explorer's pick, the\n  cockpit's focus and a clone's Focus, each through narrow or widen;\n  PlaneView and the stories' stage both use it, so the plays run the\n  window's wiring, not a copy of it.\n- ANewBranch reads what the window told the record, not a spy the\n  stage fed itself; shown red by a newBranch that does not narrow.\n- The plays Tab into Repos, choose a clone's Focus with Shift+F10 and\n  keys, press the stage's buttons with Enter, and Tab out again.\n- A window test: after a rename's answer, the record is told gamma's\n  narrowing is what alpha's was (red with a renamedIn that keeps the\n  old key).\n- apartSaid is as it was; the two tests whose mocked core answered\n  null to branch_ahead_behind answer it instead.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: the keyboard window test's core answers how far a picked branch is\n\nA pick is the cockpit's narrowing, so its head asks branch_ahead_behind;\nthe mocked core answered null, which CI's web part 3 raised as an\nunhandled error.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: NarrowedAtTwiceTheText checks what N1 owns (D28.26)\n\nAt twice the text the page does not scroll sideways, the Files rows lie\napart, and the narrowed row is drawn and marked. The Explorer's own\nsideways scroll stays by design (#1796, fit=\"content\"), so its views\nare not held to T3's nothing-scrolls-sideways here.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: ExplorerNarrowing's story baselines, drawn by PR #8701's stories run\n\nPulled with node tools/story-baselines-pull.mjs 8701 from run\n46950819885: 8 stories, 12 cells, both browsers. Reviewed: the narrowed\nrow marked in each, the mark kept on Search, each workspace's place\nafter a relaunch, and at twice the text the Explorer's own sideways\nscroll (#1796, D28.26).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: session-protocol lists reopened_focuses as the window's alone\n\nThe command was renamed from reopened_focus (R-377); the list of what\nis served on a link or is the window's alone named the old one, which\nipc::tests::every_command_is_served_on_a_link_by_name_or_is_the_windows_alone\ncaught on CI.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n* N1: review fixes: a copy keeps the front's narrowing; tighter plays\n\nFrom the review of #8701 (repos, instruction 236):\n- reopen::arrival: a copy or backup restore keeps focuses as\n  {front: focus}, so reopened_focuses brings the front back narrowed\n  (it answered [] and the first window_focus widened it, a regression\n  from main). New test a_copys_arrival_keeps_the_front_workspaces_\n  narrowing_in_focuses, over arrive's in-memory record: red before,\n  green after. plane-format.md and the changelog fragment say so.\n- window_focus feeds the front's branch watch before it reads\n  focuses, and an entry purlis would not mint is dropped as the record\n  drops one, never costing the others (red then green in views.rs).\n- TwoWorkspaces asserts focus is null while docs is on its whole, and\n  X first after the relaunch. ANewBranch starts on Search and asserts\n  one narrow to the cut, by the record and by Files opening (red with\n  a newBranch that skips narrow).\n- A rename of a narrowed workspace not in front (red with renamedIn\n  keeping the old key). The loosened tests pin \"Files of one\".\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VPSHTJM270KHFWYHJ3RRCH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T02:50:42Z",
+          "tree_id": "8c6d7070e2819363afc76064d96d212fab9aaf2e",
+          "url": "https://github.com/purlis/purlis/commit/2a22516f2a2a6b57c4be9a8632f610cb04d92b66"
+        },
+        "date": 1796271227021,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 44, 38, 39, 41, 42, 41, 39, 45 ms; worst 45 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 43, 44, 44, 43, 43, 42, 48, 44 ms; worst 54 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 50, 50, 49, 50, 50, 50, 49, 52, 56 ms; worst 56 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 51, 50, 46, 50, 50, 48, 46, 51, 64 ms; worst 64 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 42, 56, 37, 38, 39, 40, 41, 43 ms; worst 56 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 40, 37, 40, 38, 40, 39, 37, 39 ms; worst 42 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 44, 41, 42, 43, 42, 45, 43, 44 ms; worst 46 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 44, 41, 39, 39, 44, 42, 43, 40, 43 ms; worst 59 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
