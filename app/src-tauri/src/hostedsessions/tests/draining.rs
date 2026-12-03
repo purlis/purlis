@@ -3989,3 +3989,39 @@ fn following_a_programs_end_over_a_host_with_no_link_open_dials_nothing() {
         "the follower is not told of an end nobody heard"
     );
 }
+
+/// **A program's end the link let go of before anyone followed it is still told to its follower**
+/// (#8805): past [`MOST_UNCLAIMED_ENDS`] the oldest end kept for nobody goes, and a browser's
+/// follower that asked later waited for ever, its link held until the window quit. The host
+/// still lists the browser as ended, and the follower is told so.
+#[test]
+fn a_programs_end_the_link_let_go_of_before_it_was_followed_is_still_told() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
+    let (link, _) = host
+        .link()
+        .expect("the project is held on the pool's runner");
+    pool.old_browsers.started()[0].ends(Exit::Code(0));
+    until("the link keeps the end for nobody", || {
+        lock(&link.shared.unclaimed_ends).holds(&program)
+    });
+    // As MOST_UNCLAIMED_ENDS later ends would let it go.
+    lock(&link.shared.unclaimed_ends).take(&program);
+    let told = Arc::new(AtomicBool::new(false));
+
+    host.when_a_program_ends(
+        &program,
+        Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        }),
+    );
+
+    until("the follower is told the browser ended", || {
+        told.load(Ordering::SeqCst)
+    });
+}

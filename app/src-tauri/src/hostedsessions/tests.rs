@@ -5090,3 +5090,96 @@ fn past_the_most_unclaimed_ends_only_the_oldest_is_let_go_of() {
     assert_eq!(unclaimed.take("1"), Some(Exit::Code(0)));
     assert_eq!(unclaimed.take("1"), None, "an end is told once");
 }
+
+/// **A host that tells, as the window subscribes, that programs `0` to `ends - 1` ended**, in
+/// that order, with nobody waiting for any (#8805).
+#[derive(Clone)]
+struct EndsAsItSubscribes<H> {
+    inner: H,
+    ends: usize,
+}
+
+impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for EndsAsItSubscribes<H> {
+    async fn call(
+        &self,
+        command: session::Command,
+        peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        self.inner.call(command, peer).await
+    }
+
+    async fn link_ended(&self, peer: &session::Peer) {
+        self.inner.link_ended(peer).await;
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
+        let _inner = self.inner.subscribe(since, peer).await?;
+        let (pushing, pushed) = tokio::sync::mpsc::channel(self.ends);
+        for program in 0..self.ends {
+            pushing
+                .send(session::Pushed::Ended {
+                    program: program.to_string(),
+                    run: None,
+                    exit: Exit::Code(0),
+                })
+                .await
+                .expect("the window reads");
+        }
+        tokio::spawn(async move {
+            // Kept open while the link is, as a host's pushes are.
+            let _pushing = pushing;
+            std::future::pending::<()>().await;
+        });
+        Ok(pushed)
+    }
+}
+
+/// **Past [`MOST_UNCLAIMED_ENDS`] ends heard with nobody waiting, the link lets the oldest go**
+/// (#8733, #8805), as the host pushes them: the newest is still told to a follower who asks.
+#[test]
+fn a_link_that_hears_more_ends_than_it_keeps_lets_the_oldest_go() {
+    let runtime = a_runtime();
+    let link = runtime
+        .block_on(a_link_to(
+            EndsAsItSubscribes {
+                inner: Hosting::running_with(ComposesNothing, StandIns::default()),
+                ends: MOST_UNCLAIMED_ENDS + 1,
+            },
+            || {},
+        ))
+        .expect("the window speaks to the host");
+    let newest = MOST_UNCLAIMED_ENDS.to_string();
+    until("the newest end is kept", || {
+        lock(&link.shared.unclaimed_ends).holds(&newest)
+    });
+
+    let unclaimed = lock(&link.shared.unclaimed_ends);
+    assert!(!unclaimed.holds("0"), "the oldest is let go of");
+    assert!(unclaimed.holds("1"), "the next oldest is kept");
+}
+
+/// **The ends a window hears as it comes back are bounded as those the host pushes are**
+/// (`HostLink::ended_before`, #8733): past [`MOST_UNCLAIMED_ENDS`] the oldest goes.
+#[test]
+fn ends_heard_as_the_window_comes_back_past_the_most_kept_let_the_oldest_go() {
+    let runtime = a_runtime();
+    let link = runtime
+        .block_on(a_link_to(
+            Hosting::running_with(ComposesNothing, StandIns::default()),
+            || {},
+        ))
+        .expect("the window speaks to the host");
+
+    for program in 0..=MOST_UNCLAIMED_ENDS {
+        link.ended_before(&program.to_string(), Exit::Code(0));
+    }
+
+    let unclaimed = lock(&link.shared.unclaimed_ends);
+    assert!(!unclaimed.holds("0"), "the oldest is let go of");
+    assert!(unclaimed.holds("1"), "the next oldest is kept");
+    assert!(unclaimed.holds(&MOST_UNCLAIMED_ENDS.to_string()));
+}

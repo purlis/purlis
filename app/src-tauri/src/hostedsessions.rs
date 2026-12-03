@@ -3721,6 +3721,31 @@ impl HostLink {
         }
     }
 
+    /// **Whoever waits for program `program`'s end is told it now, where the host lists it as
+    /// ended in `project`** (#8805): an end this link let go of past [`MOST_UNCLAIMED_ENDS`]
+    /// before anyone followed it, or one it never heard, is not waited for for ever. A host that
+    /// does not answer, or still runs it, tells nothing here.
+    fn told_if_it_ended(&self, project: String, program: String) {
+        let (client, shared) = (Arc::clone(&self.client), Arc::clone(&self.shared));
+        self.runtime.spawn(async move {
+            let Ok(Answer::Programs(programs)) = client.call(Command::ProgramsOf { project }).await
+            else {
+                return;
+            };
+            let Some(exit) = programs
+                .into_iter()
+                .find(|one| one.program == program)
+                .and_then(|one| one.exit)
+            else {
+                return;
+            };
+            let tell = lock(&shared.ends).remove(&program);
+            if let Some(tell) = tell {
+                tokio::task::spawn_blocking(move || tell(Ending::Exited(exit)));
+            }
+        });
+    }
+
     /// Program `program` ended, `exit`, before this window was there to be told (#2006): whoever
     /// waits for its end is told, off the caller's thread.
     fn ended_before(&self, program: &str, exit: Exit) {
@@ -7161,10 +7186,18 @@ impl SessionHost for HostedSessions {
     /// never held or dialled again for it (#8733): a hold may reach a runner the routing meant to
     /// leave. With none open, on the next one opened for the project (#8805), since a link down
     /// for a moment is no end.
+    ///
+    /// The host is asked too whether it lists the program as ended already (#8805), so an end the
+    /// link heard and let go of before this follower came is told it all the same.
     fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
         let program = program.to_owned();
-        let follow =
-            move |link: Arc<HostLink>| link.when_it_ends(&program, Box::new(move |_| tell()));
+        let project = purlis_core::scaffold::planefile::id_to_hold_by(&self.root).ok();
+        let follow = move |link: Arc<HostLink>| {
+            link.when_it_ends(&program, Box::new(move |_| tell()));
+            if let Some(project) = project {
+                link.told_if_it_ended(project, program);
+            }
+        };
         let stays = lock(&self.stays_on).clone();
         match stays {
             Some(link) => follow(link),
