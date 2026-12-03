@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796299226621,
+  "lastUpdate": 1796300726346,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67326,6 +67326,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9721815,
             "unit": "ms",
             "extra": "median of 5 runs: 100.170, 101.899, 101.972, 102.262, 102.877 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ad072c1dcab72fe44c500462fdc2bf8beaca2e63",
+          "message": "Repos view R2.1: folder_restore re-cuts a removed folder from its kept branch or its hidden ref (#8147) (#8764)\n\n* R2.1: red tests for folder_restore (R-171..R-176, R-521, R-545, B-9/B-14), with its types and stubs\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: the restore module's red tests and stubs (R-171..R-176, R-521, B-9/B-14)\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: folder_restore re-cuts a removed folder from its kept branch or its hidden ref (#8147)\n\nsweep::restore reads the Removed line as untrusted (check_line), runs every git\nin the checked clone with the thread's isolation, keeps its own restore record\nand lock, settles a cut-short Restore (recover), and stops with the spec's\nsentences. worktree::readd checks a folder out on an existing branch or a\ndetached commit. restore::finish is the seam R2.2 fills.\n\nPart of #7990.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review: sanitised words, an honest checkout stop, fail-closed lstat, one strict branch check\n\nGit's, the broker's and a path's words reach a sentence on one line and capped.\n'Nothing was left behind.' is said only when it is true; otherwise restoring\nstays open for recovery. An lstat that cannot tell is not 'nothing there'.\nreadd takes the same plain-branch rule and never guesses a remote's branch.\nThe second window's stop is the spec's own sentence.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: \"purlis no longer\" is prose, not a command named no\n\nspec.md's Restore sentence \"Cannot restore: purlis no longer keeps its\ncommits.\" read as a suggestion after its colon. A backticked command is\nstill checked.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 2: red tests for the partway stop, a branch open elsewhere, hidden characters, update-ref's refusal and the restore headroom\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 2: a partway stop, a branch open elsewhere kept, plain names, git's own refusal, 1 GB headroom\n\n- A stop that leaves a checked-out folder or a branch Restore made says so\n  (RestoreStop::Partway), never \"nothing was changed\".\n- Recovery never deletes Restore's branch while another folder is on it.\n- A name purlis did not choose reaches a sentence without control, bidi or\n  zero-width characters and cut at 60; plain_branch refuses them on a line.\n- update-ref's refusal is BranchTaken only when the name exists now.\n- D28.28: Limits.restore_headroom = 1 GB; Restore stops when free space is\n  under checkout_bytes plus it.\n- A note at finish: R2.2 enters the broker again for the folder readd made.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 3: red tests for the live partway stops, an 80-character word cut, Unicode's format characters and an unreadable place\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1 review round 3: names cut at about 80 at a word, Unicode's Cf and Cc kept out, a doubt never says nothing changed\n\n- name::unseen reads Unicode's general categories Cf and Cc (and Zl, Zp),\n  plus the few other characters drawn as nothing; plain_words keeps line\n  breaks as spaces.\n- A name in a sentence is cut at about 80 characters, after a - _ . or /.\n- A failed checkout over something at the place names the branch Restore\n  made too.\n- Recovery that cannot read the place says Partway, not nothing changed.\n- A comment that the open-elsewhere check and the delete are separate steps.\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n* R2.1: rustfmt\n\nPart of #7990, #8147.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WYJF415HK2W0SX14RSF5D3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T11:29:40Z",
+          "tree_id": "0da33e10be1c753875c1957777594d257d60b99c",
+          "url": "https://github.com/purlis/purlis/commit/ad072c1dcab72fe44c500462fdc2bf8beaca2e63"
+        },
+        "date": 1796300716130,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.38796949999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.365, 0.371, 0.388, 0.388, 0.398 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.396068999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.265, 16.340, 16.396, 16.458, 16.689 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6377765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.429, 101.510, 101.638, 102.418, 102.520 ms"
           }
         ]
       }
