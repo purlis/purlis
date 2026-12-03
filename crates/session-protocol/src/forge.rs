@@ -73,11 +73,13 @@ impl Header {
         })
     }
 
+    /// The door the chat's connection came in by.
     #[must_use]
     pub fn door(&self) -> Door {
         self.door
     }
 
+    /// The run the connection is of: the window's own id for it, never a chat's.
     #[must_use]
     pub fn run(&self) -> &str {
         &self.run

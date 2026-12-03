@@ -37,12 +37,14 @@ pairing, so it could never be served.
    and from nowhere else. A stream says no device, no key, no chat, no project and no repo.
 4. **A stream names a run, and the desktop serves it only through the route it made for that
    run (D-8734-2).** It is served where **the runner is still paired**, and **the run's route is
-   live and was made for that same runner**; otherwise it is refused. The route of a runner's
-   run is made by the desktop's own start of the chat, with the chat id and the run id that
-   start minted and the project it started the chat in. **The runner's word names neither the
-   chat nor the project** (this closes #7363's concern for forwarding). A fresh runner's
-   pairing still names its one chat and its checkout, and a start for another chat or another
-   project is refused, as before.
+   live and was made for that same runner**, by its device and its key: a runner paired again
+   under the same device with another key is another runner. Otherwise it is refused.
+   **From pull request B, the route of a runner's run is made by the desktop's own start of
+   the chat**, with the chat id and the run id that start minted and the project it started
+   the chat in, so **the runner's word names neither the chat nor the project** (this closes
+   #7363's concern for forwarding once B lands). Until then nothing makes such a route, and
+   every forge stream is refused. A fresh runner's pairing still names its one chat and its
+   checkout, and a start for another chat or another project is refused, as before.
 5. **The desktop serves a stream through the run's own doors (D-8734-3).** A `plain` stream is
    carried into the run's `gh` socket, and a `connect` stream into the run's door relay, the
    one the app's own git uses (`sandbox::egress::relay`), which proves the run's hand-off to the
@@ -65,6 +67,11 @@ pairing, so it could never be served.
    for, never from the runner. A fresh runner's pairing names its checkout as well, and the two
    must agree.
 
+**Where this departs from D9's words.** D9 has each forwarded request carry "the runner's
+identity and the chat id". A forge stream carries neither: the runner is the link's, and the
+chat is the desktop's own record of the run (decisions 3 and 4). What a stream could say of
+either would be the runner's word, which is the thing D9 says is not trusted.
+
 ## What did not change
 
 The route's proxy, allowlist and refusals are the desktop's, unchanged. A runner holds no forge
@@ -78,6 +85,12 @@ there is no new tier.
 - The forge stream's header, written and read, and `accept_any` telling it from a view's and a
   code stream.
 - The relay joins a forge stream to the window's link, and to no other client's.
-- `ForgeRoutes::forwarded` refuses an unpaired runner, a run made for another runner or for a
-  desktop chat, and a run with no live route; a runner's start is refused over the cap; and the
-  route a stream reaches refuses a repo the desktop did not record.
+- `ForgeRoutes::forwarded` refuses an unpaired runner, a run made for a desktop chat, for
+  another runner or for the same device under another key, and a run with no live route; a
+  runner's start is refused over the cap.
+- `forwarded::serve` answers every refusal with the same `403`.
+- A runner's route is its project's own proxy, which refuses a repo the desktop did not
+  record. This is the proxy's own test, read through the route `forwarded` names; no stream is
+  carried end to end until pull request B gives the runner its side.
+- `pairings::peer_reached` knows a runner by the name its relayed link reported, and a
+  cluster's or fresh runner only with the key it was pinned with.

@@ -1535,7 +1535,7 @@ fn a_run_live_for_a_desktop_chat_or_another_peer_is_not_taken_over_by_a_runner()
             "chat-o",
             "job-2",
             Path::new("/p/one"),
-            Some("runner-2".to_owned()),
+            Some(peer("runner-2", 7)),
             None,
         )
         .unwrap();
@@ -1573,7 +1573,7 @@ fn two_peers_asking_for_one_run_at_once_leave_it_to_exactly_one() {
                                 "chat-9",
                                 "job-1",
                                 Path::new("/p/one"),
-                                Some(device.to_owned()),
+                                Some(peer(device, 7)),
                                 None,
                             )
                             .unwrap();
@@ -1592,7 +1592,14 @@ fn two_peers_asking_for_one_run_at_once_leave_it_to_exactly_one() {
             .collect();
         assert_eq!(made.len(), 1, "{outcomes:?}");
         assert_eq!(
-            scene.routes.live().get("job-1").unwrap().peer.as_deref(),
+            scene
+                .routes
+                .live()
+                .get("job-1")
+                .unwrap()
+                .peer
+                .as_ref()
+                .map(|peer| peer.device.as_str()),
             Some(made[0])
         );
     }
@@ -3272,7 +3279,8 @@ fn a_stream_from_a_runner_this_desktop_did_not_pair_is_refused() {
 fn a_stream_naming_a_run_that_is_not_its_runners_own_is_refused() {
     use purlis_session_protocol::forge::Door;
     let scene = Scene::new();
-    // A desktop chat's run, another runner's run, and a run with no route at all.
+    // A desktop chat's run, another runner's run, one made for this device under another key, and
+    // a run with no route at all.
     scene
         .routes
         .start("chat-d", "desk-1", Path::new("/p/one"))
@@ -3284,12 +3292,24 @@ fn a_stream_naming_a_run_that_is_not_its_runners_own_is_refused() {
             "chat-o",
             "other-1",
             Path::new("/p/one"),
-            Some("runner-2".to_owned()),
+            Some(peer("runner-2", 7)),
             None,
         )
         .unwrap();
 
-    for run in ["desk-1", "other-1", "job-404"] {
+    // The same device under another key: a runner paired again since, which is another runner.
+    scene
+        .routes
+        .start_for(
+            "chat-k",
+            "old-key-1",
+            Path::new("/p/one"),
+            Some(peer("runner-1", 9)),
+            None,
+        )
+        .unwrap();
+
+    for run in ["desk-1", "other-1", "old-key-1", "job-404"] {
         assert_eq!(
             scene.routes.forwarded(&runner(), run, Door::Plain),
             Err(forwarded::NotServed::NotItsRun),
@@ -3328,7 +3348,7 @@ fn a_runner_holds_at_most_its_cap_of_live_routes_and_starting_its_own_again_is_n
 }
 
 #[test]
-fn a_forwarded_run_reaches_a_proxy_that_refuses_a_repo_the_desktop_did_not_record() {
+fn a_runners_route_is_its_projects_own_proxy_which_refuses_a_repo_the_desktop_did_not_record() {
     use purlis_session_protocol::forge::Door;
     let scene = Scene::new();
     let params = runner_route(&scene, "job-1");
@@ -3354,4 +3374,46 @@ fn a_forwarded_run_reaches_a_proxy_that_refuses_a_repo_the_desktop_did_not_recor
         comment(&scene, "job-1", &params.sentinel),
         Outcome::Forward(_)
     ));
+}
+
+/// What a forge stream the desktop does not serve is answered, read whole.
+async fn answer_to_a_stream(
+    routes: Option<&'static ForgeRoutes>,
+    peer: Option<RunnerPeer>,
+    run: &str,
+) -> String {
+    use purlis_session_protocol::forge::{Door, Header};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut runner, window) = tokio::io::duplex(64 * 1024);
+    runner
+        .write_all(b"GET /user HTTP/1.1\r\nHost: github.localhost\r\n\r\n")
+        .await
+        .unwrap();
+    let header = Header::new(Door::Plain, run).unwrap();
+    forwarded::serve(routes, move || peer, header, window).await;
+    let mut answer = String::new();
+    runner.read_to_string(&mut answer).await.unwrap();
+    answer
+}
+
+#[tokio::test]
+async fn a_stream_the_desktop_does_not_serve_is_answered_403_in_words_that_name_no_check() {
+    // Leaked: `serve` is handed the app's routes, which live as long as it does.
+    let scene: &'static Scene = Box::leak(Box::new(Scene::new()));
+    let refusals = [
+        // A link that reached no paired runner, a stranger, a run that is not its own, and an
+        // app with no routes at all.
+        answer_to_a_stream(Some(&scene.routes), None, "job-1").await,
+        answer_to_a_stream(Some(&scene.routes), Some(peer("runner-9", 1)), "job-1").await,
+        answer_to_a_stream(Some(&scene.routes), Some(runner()), "job-404").await,
+        answer_to_a_stream(None, Some(runner()), "job-1").await,
+    ];
+    for answer in &refusals {
+        assert!(answer.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{answer}");
+        assert!(answer.contains(forwarded::REFUSED), "{answer}");
+    }
+    assert!(
+        refusals.iter().all(|answer| answer == &refusals[0]),
+        "every refusal reads the same, so none says which check failed"
+    );
 }

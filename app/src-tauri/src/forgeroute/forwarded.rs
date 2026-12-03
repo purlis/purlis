@@ -68,7 +68,7 @@ impl ForgeRoutes {
         let live = self.live();
         let live = live
             .get(run)
-            .filter(|live| live.peer.as_deref() == Some(peer.device.as_str()))
+            .filter(|live| live.peer.as_ref() == Some(peer))
             .ok_or(NotServed::NotItsRun)?;
         match door {
             Door::Plain => live
@@ -84,43 +84,62 @@ impl ForgeRoutes {
         }
     }
 
-    /// How many live routes `device` holds, `run` aside: what [`MOST_ROUTES_PER_RUNNER`] is
+    /// How many live routes `peer` holds, `run` aside: what [`MOST_ROUTES_PER_RUNNER`] is
     /// checked against, so the same run starting again is not counted twice.
-    pub(super) fn routes_of(&self, device: &str, run: &str) -> usize {
+    pub(super) fn routes_of(&self, peer: &RunnerPeer, run: &str) -> usize {
         self.live()
             .iter()
-            .filter(|(of, live)| of.as_str() != run && live.peer.as_deref() == Some(device))
+            .filter(|(of, live)| of.as_str() != run && live.peer.as_ref() == Some(peer))
             .count()
     }
 }
 
-/// **Serve one forge stream** that the link of `peer` carried (`None`: a link that reached no
-/// paired runner): carry it into the run's door, or answer it [`REFUSED`] and end it.
-pub async fn serve<S>(routes: &ForgeRoutes, peer: Option<&RunnerPeer>, header: &Header, stream: S)
-where
+/// **Serve one forge stream** (#8734) of `header`'s run: carry it into the run's door, or answer
+/// it [`REFUSED`] and end it. `routes` is the app's, `None` where it has none; `peer_of` names the
+/// runner the stream's link reached (`None`: one this desktop did not pair). Who that is, and
+/// whether the run is its own, are read off the async runtime, since both read the runner store
+/// and the route table.
+pub async fn serve<S>(
+    routes: Option<&'static ForgeRoutes>,
+    peer_of: impl FnOnce() -> Option<RunnerPeer> + Send + 'static,
+    header: Header,
+    mut stream: S,
+) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    use tokio::io::AsyncWriteExt;
-    let carried = match peer {
-        Some(peer) => routes.forwarded(peer, header.run(), header.door()),
-        None => Err(NotServed::NotPaired),
+    let carried = match routes {
+        Some(routes) => tokio::task::spawn_blocking(move || match peer_of() {
+            Some(peer) => routes.forwarded(&peer, header.run(), header.door()),
+            None => Err(NotServed::NotPaired),
+        })
+        .await
+        .unwrap_or(Err(NotServed::NoDoor)),
+        None => Err(NotServed::NoDoor),
     };
-    let mut stream = stream;
     let refused = match carried {
         Ok(into) => carry(&mut stream, into).await.err(),
         Err(why) => Some(why),
     };
     if let Some(why) = refused {
         tracing::info!(?why, "purlis: a runner's forge stream was not served");
-        let body = format!("{{\"message\":{}}}", serde_json::Value::from(REFUSED));
-        let answer = format!(
-            "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: \
-             {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(answer.as_bytes()).await;
-        let _ = stream.shutdown().await;
+        refuse(&mut stream).await;
     }
+}
+
+/// Answer a stream `403` with [`REFUSED`], and end it.
+async fn refuse<S>(stream: &mut S)
+where
+    S: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+    let body = format!("{{\"message\":{}}}", serde_json::Value::from(REFUSED));
+    let answer = format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(answer.as_bytes()).await;
+    let _ = stream.shutdown().await;
 }
 
 /// Carry `stream` into the door `into` names, both ways, until either end shuts. Refused only

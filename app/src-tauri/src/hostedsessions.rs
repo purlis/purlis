@@ -3898,27 +3898,22 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
 }
 
 /// **A runner chat's forge call** (#8734): served on a task of its own through this window's
-/// routes, as sent by the runner `reached` names, or answered refused where there are none.
+/// routes, as sent by the runner `reached` names, or answered refused.
 fn serve_forge_stream(
     reached: Option<String>,
     header: purlis_session_protocol::forge::Header,
     stream: purlis_session_protocol::link::Stream,
 ) {
     #[cfg(feature = "forge-wiring")]
-    tokio::spawn(async move {
-        let peer =
-            reached
-                .zip(purlis_core::machine::config_root())
-                .and_then(|(reached, config)| {
-                    crate::forgeroute::pairings::peer_reached(&config, &reached)
-                });
-        match crate::forgeroute::routes() {
-            Some(routes) => {
-                crate::forgeroute::forwarded::serve(routes, peer.as_ref(), &header, stream).await;
-            }
-            None => drop(stream),
-        }
-    });
+    tokio::spawn(crate::forgeroute::forwarded::serve(
+        crate::forgeroute::routes(),
+        move || {
+            let config = purlis_core::machine::config_root()?;
+            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+        },
+        header,
+        stream,
+    ));
     // Without the forge route in this build, the stream is dropped, which ends it for the runner.
     #[cfg(not(feature = "forge-wiring"))]
     let _ = (reached, header, stream);
