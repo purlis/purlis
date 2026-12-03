@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796297637681,
+  "lastUpdate": 1796299226621,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67284,6 +67284,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6911685,
             "unit": "ms",
             "extra": "median of 5 runs: 100.888, 101.314, 101.691, 101.792, 102.811 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3f3fa376b7b4c1851f0d8b5301736b2c685e7111",
+          "message": "Main fix: the merge guard reads a padded line once, leaving numbers unfilled only in API calls (#8743)\n\n* A padded line of number references is read once again (#8686)\n\n#8686's check_segment filled each `$(echo 5)` in with its literal print and\nhanded the whole segment back to be read as a line, so the padded line of\na_shell_filled_forge_api_argument_is_held was read twice: linear, but about\n2.5 times its cost before #8686 (1.42 s against 0.56 s locally at 3,000\nreferences, 5.25 s on CI against a 4 s bound).\n\nA number past the words that may be the program, outside a push, is one\nword of digits however the shell fills it in, so it is no longer filled in\nand the segment is not read again for it. Any other value still is: a\ndifferential over 811 lines (each merge and release word replaced by a\nquoted, unquoted or partial substitution or name) answers as before, and\nthe narrower rule of leaving every quoted value unfilled was refused\nbecause it let `x=-c; bash \"$x\" 'gh pr merge 5'` through.\n\nAlso: each expansion's binding is worked out once for the hold and the\nreadings, a name is copied out of the text only when quotes split it, and\nthe line's map of names is no longer cloned. Locally the padded line now\ntakes 0.86 s.\n\nTests: the line is read once (counted with the work meter, seen red at\n367 KB against 209 KB), the padded line four times as long takes under six\ntimes as long (seen red at 7.8 times with each word compared to every\nother), and a value filled into a shell's option is still read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n\n(Applied from 27deb56599 onto main 858d508502: this sandbox cannot move its branch.)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WP99RQ3BFWQYQA72J3G5DZ\nPurlis-Persona: steward\n\n* A number is left unfilled only where its digits cannot join code read again\n\n#8740 left every number past the lead words unfilled, so a name bound to digits\nthat joins the text beside it into code read again got through what main\nholds: `n=1; eval \"\\$$n\"` after `set -- 'gh pr merge 5'`, `bash -c \"\\$$n\"`,\n`sh -c \"eval \\\\\\$$n\"`, `git -c alias.x$n='!…' x1` (the review of #8740).\n\nNow a number is left as written only in a `gh api` or `glab api` call (a\ncertain program, nothing planted on the line, no IFS set), where no word is\nrun as code, and there only when it stands alone: not after a `$`, a\nbackslash or a `{` (quotes between removed), and not in a word with a `=`.\nAn allow-list of one call is what can be shown safe; a deny-list of programs\nthat run their words (eval, shells, git -c, source, wrappers) cannot.\n\nTests: the review's lines, for gh, glab and the REST merge and for gh release\ncreate against the release floor, are held by merge_reason and\nrelease_floor_reason (63 checks, all seen red on e34ba47a5f). A differential\nreads 451 lines (number spellings by places digits pick a request, release,\ntag, ref or key) with every number filled in and with the rule, and the 902\nverdicts agree.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WP99RQ3BFWQYQA72J3G5DZ\nPurlis-Persona: steward\n\n* The number rule is the API call alone, and the differential covers joined digits\n\nThe check that a number's digits stand alone inside a gh or glab api call\ncould change no answer: no word of an API call is run as code, and the\ndifferential agrees with it removed. Dropped, so what ships is what a test\nholds: without the api-call rule, 20 lines and 63 hold checks go red.\n\nThe differential also reads 31 lines where digits are written once and join\na name, a slice or a positional index read again (eval, bash -c, watch,\ndeclare, printf -v, read, alias, git config, gh alias, gh extension), and\nlines where a function, an alias or PATH may plant gh. 493 lines, 986\nverdicts, the same filled in or not.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WP99RQ3BFWQYQA72J3G5DZ\nPurlis-Persona: steward\n\n* The padded line's shape is counted with the work meter, and only the needed change stays\n\nThe wall-clock ratio test (four times the references in under six times\nthe time, named \"about four times\") is replaced by a unit test that counts\nwith the work meter, as the read-once test does: at four times the\nreferences, the floor reads no more per byte of line beyond the `echo`\nbodies, which grow faster than the line. Wall clock is never a gate (ADR\n0086, amended 2026-11-27). Seen red twice: by an extra reading only on the\nlong line (the per-byte count), and by a reading of every prefix of the\nline (cut short at the work meter's limit and refused).\n\nThe padded line is built by one helper for the unit tests, not once per\ntest. The bindings worked out once per expansion are `bound_to`. The\nallocation changes that ride along (the name map not cloned, names copied\nonly where quotes split them, outside_expansions borrowing) are back as\nmain has them: each, put back alone, moved the padded-line test by less\nthan its run-to-run noise (1.37-1.41 s), where working each binding out\nonce saves about 0.05 s.\n\nPadded-line test, debug, three runs each: main 1.92-1.97 s, #8740 1.37-1.40 s,\nthis branch 1.37-1.39 s (4 s bound).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WP99RQ3BFWQYQA72J3G5DZ\nPurlis-Persona: steward\n\n* A test of #8740 says where a number is left unfilled now\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WP99RQ3BFWQYQA72J3G5DZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T11:08:49Z",
+          "tree_id": "018a799fa58ae23f2a12452158424950a502f730",
+          "url": "https://github.com/purlis/purlis/commit/3f3fa376b7b4c1851f0d8b5301736b2c685e7111"
+        },
+        "date": 1796299216686,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5654680000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.564, 0.564, 0.565, 0.577, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2741555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.176, 16.259, 16.274, 16.284, 16.334 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9721815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.170, 101.899, 101.972, 102.262, 102.877 ms"
           }
         ]
       }
