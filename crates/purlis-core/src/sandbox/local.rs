@@ -1428,6 +1428,10 @@ pub fn policy_accepted_record(root: &Path) -> PolicyAccepted {
 pub fn policy_accepted_as_read(root: &Path) -> (PolicyAccepted, u64) {
     // A tightening the keyring did not take, kept again first where its time has come (#8684).
     keep_unkept_again(root);
+    // Never half-way through a keep ([`KEEPING`]). Taken after the try above, which keeps.
+    let _settled = KEEPING
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let held = read(root);
     let counter = held.policy_counter;
     // A seal key another program made seals nothing (the re-review of #6992, S4).
@@ -1630,7 +1634,7 @@ fn keep_over(
     // add, so two keeps of the same anchor at once (two reads at a launch) can each find the
     // other's item in the way, and both fail with the anchor gone.
     let _keeping = KEEPING
-        .lock()
+        .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let clone = anchor_key(root);
     if let Some(counter) = over
@@ -1688,8 +1692,13 @@ fn keep_accepted(
 /// What [`accept_policy`] says where the keyring did not take the acceptance's seal.
 const NOT_KEPT: &str = "purlis could not keep the acceptance's seal in the keyring";
 
-/// Keeps [`accept_policy`] to one at a time in this process (#8684).
-static KEEPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Keeps [`accept_policy`] to one at a time in this process (#8684), and **keeps every read of
+/// the acceptance from landing half-way through one** ([`policy_accepted_as_read`]): a keep
+/// writes the keyring's anchor before the record, and a read between the two finds an anchor
+/// with no record to match, which is Broken. A chat that started on that read would run
+/// `strict` for its life, every dispatch denied (the scenario host's strict-template start on
+/// #8801). Reads share it; a keep holds it alone.
+static KEEPING: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 /// **A tightening the app kept as accepted and the keyring did not take** (#8684): what is kept
 /// again on a later read ([`keep_tightening`], [`keep_unkept_again`]).
