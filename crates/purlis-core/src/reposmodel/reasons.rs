@@ -1,0 +1,444 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Every kept reason in window words** (F2.1, R-297; design §7.1's table, word for word from
+//! spec.md's Window copy rows owned by F2.1): one [`Reason`] per cause, its words and, apart,
+//! its next step. A button is an [`Act`], never words: "Try again" is [`Act::TryAgain`].
+//!
+//! - **The core's clauses stay in the terminal.** `Kept::why` and `NotFinished::why` are what
+//!   prune prints, and carry `purlis worktree …` and git's "worktree" (`CONTEXT.md`); nothing
+//!   here passes one on to the window but an unread folder's cause, said by [`unread`].
+//! - **Text anyone could write is said as one plain line** ([`one_line`], D28.14): a chat's
+//!   title, a path git names, the cause git gives.
+//! - **Numbers come from [`Limits`]** (R-003): the grace's hours.
+//! - **`{why}` slots** ([`failed`], [`set_aside`]) take a `FailWhy`'s words, which A3b.2 writes
+//!   (R-197): this file words no failure of its own.
+
+use super::{Act, Facts, FolderState, Reason, ReasonKind, one_line};
+use crate::dispatchplace::HostUnknown;
+use crate::finished::{NotFinished, Unasked};
+use crate::sweep::{Because, Kept, Limits, Removal, SetAsideWhy, said as sweep_said};
+pub use super::words::Now;
+
+impl Reason {
+    /// **The reason as the window says it**: its words, then its next step.
+    pub fn sentence(&self) -> String {
+        match &self.next_step {
+            Some(next) => format!("{} {next}", self.in_window),
+            None => self.in_window.clone(),
+        }
+    }
+}
+
+/// A reason of `kind`: its words, its next step, and no act.
+fn reason(kind: ReasonKind, in_window: impl Into<String>, next_step: Option<&str>) -> Reason {
+    Reason {
+        kind,
+        in_window: in_window.into(),
+        next_step: next_step.map(str::to_owned),
+        act: None,
+    }
+}
+
+/// **Every reason `facts` keep a folder for**, in window words (R-297, R-310, R-502): each
+/// cause once, in the order the sweep gave them. A finished folder's sub-status is its reason,
+/// where it stays (held, proposed, young, on another disk, failed, set aside); a due or retrying
+/// one has none, since `Retrying` has no words (D7.22). A removing folder, or one not read yet,
+/// has none.
+pub fn said(facts: &Facts, limits: &Limits, now: &Now) -> Vec<Reason> {
+    let mut said: Vec<Reason> = Vec::new();
+    let mut add = |one: Reason| {
+        if !said.contains(&one) {
+            said.push(one);
+        }
+    };
+    match super::state(facts) {
+        FolderState::Finished(Removal::SetAside { why, path }) => {
+            add(set_aside_said(&why, &path));
+            if facts.mark.as_ref().is_some_and(|mark| mark.path_gone) {
+                add(gone());
+            }
+        }
+        FolderState::Finished(removal) => {
+            if let Some(one) = of_removal(&removal, facts, limits, now) {
+                add(one);
+            }
+        }
+        FolderState::Gone => add(gone()),
+        FolderState::NeedsYou(_) | FolderState::Working | FolderState::Unfinished => {
+            let reading = facts.reading.as_ref();
+            if let Some(Removal::Held { by }) = reading.and_then(|r| r.finished.as_ref()) {
+                add(held(by));
+            }
+            for kept in reading.into_iter().flat_map(|reading| &reading.kept) {
+                for one in of_kept(kept, facts.open_request) {
+                    add(one);
+                }
+            }
+        }
+        FolderState::NotRead | FolderState::Removing { .. } | FolderState::Dormant { .. } => {}
+    }
+    said
+}
+
+/// The reasons of one thing the sweep keeps a folder for.
+fn of_kept(kept: &Kept, open_request: Option<u64>) -> Vec<Reason> {
+    match kept {
+        Kept::Task(_) => vec![reason(
+            ReasonKind::TaskRunning,
+            "Its task is still running.",
+            None,
+        )],
+        Kept::HeldBy { by, .. } => vec![held(by)],
+        // Kept before F2.1, or a chat's own prune: no chat was named.
+        Kept::Held(_) => vec![held(A_CHAT)],
+        Kept::HeldNotKnown { host, .. } => vec![held_not_known(*host)],
+        Kept::Linked(by) => vec![linked_into(by)],
+        Kept::Locked(_) => vec![reason(
+            ReasonKind::Locked,
+            "Git has this folder locked.",
+            None,
+        )],
+        Kept::GitLock(said) => vec![git_busy(said)],
+        Kept::Mounted(said) => vec![reason(ReasonKind::Mount, said.clone(), None)],
+        Kept::Not(not) => not.in_window(open_request),
+    }
+}
+
+/// How a hold that named no chat names it, as `finished::held` does.
+const A_CHAT: &str = "a chat";
+
+impl NotFinished {
+    /// **Why a folder is not finished, in window words** (R-297), each cause with its next
+    /// step: [`NotFinished::Several`] says each. Commits ahead with a pull request open are that
+    /// request's: the person waits on it, not on the commits (UI.3). The clause prune prints
+    /// is [`NotFinished::why`].
+    pub fn in_window(&self, open_request: Option<u64>) -> Vec<Reason> {
+        match self {
+            Self::Ahead | Self::AheadUnasked(_) if open_request.is_some() => {
+                let number = open_request.unwrap_or_default();
+                vec![reason(
+                    ReasonKind::OpenRequest,
+                    format!("Pull request #{number} is open."),
+                    None,
+                )]
+            }
+            Self::Ahead => vec![reason(
+                ReasonKind::Ahead,
+                "Has commits that are not merged or in a pull request.",
+                None,
+            )],
+            Self::AheadUnasked(why) => vec![ahead_unasked(why)],
+            Self::Unread(why) => vec![unread(why)],
+            Self::Uncommitted(paths) => vec![reason(
+                ReasonKind::Uncommitted,
+                format!("Has uncommitted changes ({}).", named(paths)),
+                Some("Commit or discard them."),
+            )],
+            Self::ClosedNotOnOrigin(number) => vec![reason(
+                ReasonKind::ClosedNotOnOrigin,
+                format!(
+                    "Pull request #{number} closed without merging, and its commits are not \
+                     pushed."
+                ),
+                Some("Push the branch, or delete it."),
+            )],
+            Self::Ignored(paths) => vec![reason(
+                ReasonKind::Ignored,
+                format!(
+                    "Has files git ignores that a build did not make ({}).",
+                    named(paths)
+                ),
+                None,
+            )],
+            Self::LinkedInto(by) => vec![linked_into(by)],
+            Self::OwnState(_) => vec![reason(
+                ReasonKind::OwnState,
+                "Has git state of its own, such as a bisect in progress.",
+                None,
+            )],
+            Self::Several(each) => each
+                .iter()
+                .flat_map(|one| one.in_window(open_request))
+                .collect(),
+        }
+    }
+}
+
+/// The most paths a reason names; the rest are counted.
+const NAMED_AT_MOST: usize = 5;
+
+/// Paths as a reason names them: each as one plain line, in backticks, the first few, then how
+/// many more.
+fn named(paths: &[String]) -> String {
+    let mut named: Vec<String> = paths
+        .iter()
+        .filter_map(|path| one_line(path))
+        .take(NAMED_AT_MOST)
+        .map(|path| format!("`{path}`"))
+        .collect();
+    if paths.len() > NAMED_AT_MOST {
+        named.push(format!("and {} more", paths.len() - NAMED_AT_MOST));
+    }
+    named.join(", ")
+}
+
+/// **Commits ahead, and whether a merged pull request holds them could not be told** (#5439),
+/// by cause (D28.31): not asked yet, offline, no forge, or anything else in its own words.
+fn ahead_unasked(why: &Unasked) -> Reason {
+    let could_not = |cause: &str| {
+        format!(
+            "Has commits that are not merged, and purlis could not ask about a pull request: \
+             {cause}."
+        )
+    };
+    let said = match why {
+        Unasked::NotAskedYet(_) => "purlis has not checked its pull request yet.".to_owned(),
+        Unasked::Offline(_) => could_not("you are offline"),
+        Unasked::NoForge(_) => could_not("no forge is set up for this clone"),
+        Unasked::Other(why) => could_not(
+            one_line(why)
+                .as_deref()
+                .unwrap_or("the forge did not say")
+                .trim_end_matches('.'),
+        ),
+    };
+    reason(ReasonKind::AheadUnasked, said, None)
+}
+
+/// **A folder purlis could not read** (design §7.1's `Unread` row): git's or the system's
+/// cause, as one plain line, never a clause that names a `purlis worktree` command, and a next
+/// step by cause: an owner's or a permission's, else git's own status.
+fn unread(why: &str) -> Reason {
+    // The core's clauses end on the command that clears them ("…: `purlis worktree remove …`
+    // clears it"), which stays in the terminal: the cause is said up to the clause that names
+    // one, and git's "worktree" never reaches the window (`CONTEXT.md`).
+    let cause = match why.find("worktree").or_else(|| why.find("Worktree")) {
+        Some(at) => why[..at]
+            .rfind([':', ','])
+            .map_or("", |end| &why[..end]),
+        None => why,
+    };
+    let cause = one_line(cause.trim_end_matches('.'))
+        .unwrap_or_else(|| "git would not say why".to_owned());
+    // EACCES, EPERM and an owner that is not this user's (D28.31): the system's own words.
+    let lower = why.to_lowercase();
+    let next = if ["permission denied", "operation not permitted", "os error 13", "os error 1)", "owner"]
+        .iter()
+        .any(|said| lower.contains(said))
+    {
+        "Check who owns it."
+    } else {
+        "Run `git status` in it to see."
+    };
+    reason(
+        ReasonKind::Unread,
+        format!("purlis could not read this folder: {cause}."),
+        Some(next),
+    )
+}
+
+/// **Other folders use files from it** (design §7.1's `LinkedInto` row, D28.31): each named by
+/// its folder, the piece of the core's `<repo> · <piece>`, so no git runs to name its branch.
+fn linked_into(by: &[String]) -> Reason {
+    let names: Vec<String> = by
+        .iter()
+        .filter_map(|one| one_line(one.rsplit_once(" · ").map_or(one, |(_, piece)| piece)))
+        .map(|one| format!("`{one}`"))
+        .collect();
+    let verb = if names.len() == 1 { "uses" } else { "use" };
+    reason(
+        ReasonKind::LinkedInto,
+        format!("{} {verb} files from it.", names.join(" and ")),
+        None,
+    )
+}
+
+/// git's lock in its record (A3b.1): a fresh one is busy; one left behind says how to free it,
+/// in A3b.1's words.
+fn git_busy(said: &str) -> Reason {
+    let in_window = if said == sweep_said::GIT_BUSY {
+        format!("{said}.")
+    } else {
+        said.to_owned()
+    };
+    reason(ReasonKind::GitBusy, in_window, None)
+}
+
+/// **The hold, in window words** (C93, `CONTEXT.md`): the chat, its title as one plain line,
+/// and what frees it. Its short form, used only in Stays, is `RowWords::short`.
+pub fn held(by: &str) -> Reason {
+    let by = one_line(by).unwrap_or_else(|| A_CHAT.to_owned());
+    reason(
+        ReasonKind::Held,
+        format!("“{by}” holds it."),
+        Some("Close that chat, or mark the branch done."),
+    )
+}
+
+/// What every held-not-known reason starts with.
+const NOT_KNOWN: &str = "purlis does not know yet which chats are open";
+
+/// **Who is open is not known yet, and why** (R-630, D24.12; spec.md's draft rows): one
+/// sentence per cause of H1.1's. `None` is an open chat with no id, or claims that cannot be
+/// read: no cause is said (D28.31). A window that has heard from no host yet hands the first
+/// cause (`finished::held`).
+pub fn held_not_known(host: Option<HostUnknown>) -> Reason {
+    let Some(host) = host else {
+        return reason(ReasonKind::HeldNotKnown, format!("{NOT_KNOWN}."), None);
+    };
+    let (cause, next) = match host {
+        HostUnknown::NotAnswered => (
+            "the session host has not answered",
+            "purlis asks again on its next look.",
+        ),
+        HostUnknown::LinkLost => (
+            "it lost its link to the session host",
+            "purlis asks again once the host is back.",
+        ),
+        HostUnknown::HostTooOld => (
+            "the session host is older than this purlis",
+            "Restart the session host to update it.",
+        ),
+    };
+    reason(
+        ReasonKind::HeldNotKnown,
+        format!("{NOT_KNOWN}: {cause}."),
+        Some(next),
+    )
+}
+
+/// Only git's record of it is left: Forget it clears that record (UI.3). New folder, where its
+/// branch exists, is the row's menu's; Restore folder stays the Removed line's.
+fn gone() -> Reason {
+    Reason {
+        act: Some(Act::Forget),
+        ..reason(
+            ReasonKind::Gone,
+            "Its folder is gone from the disk. Git still lists it.",
+            None,
+        )
+    }
+}
+
+/// **A finished folder's sub-status, where it stays**: `None` for one due, and for one retrying
+/// (D7.22: its retries are silent).
+fn of_removal(removal: &Removal, facts: &Facts, limits: &Limits, now: &Now) -> Option<Reason> {
+    Some(match removal {
+        Removal::Due | Removal::Retrying(_) => return None,
+        Removal::Held { by } => held(by),
+        Removal::Proposed(because) => proposed(because),
+        Removal::NotWorkedIn { restored: false } => reason(
+            ReasonKind::NotWorkedIn,
+            "Nobody has worked in it, so purlis leaves it.",
+            Some("Remove it yourself when you like."),
+        ),
+        Removal::Young {
+            restored: false, ..
+        } => reason(
+            ReasonKind::Young,
+            format!(
+                "Made today. purlis removes it after {} hours, or once its work merges.",
+                limits.grace.as_secs() / SECONDS_AN_HOUR
+            ),
+            None,
+        ),
+        Removal::NotWorkedIn { restored: true } | Removal::Young { restored: true, .. } => {
+            restored(facts, now)
+        }
+        Removal::OtherDisk => reason(
+            ReasonKind::OtherDisk,
+            "It is on another disk, so purlis does not remove it by itself.",
+            None,
+        ),
+        Removal::Failed(why) => failed(&fail_said(why)),
+        Removal::SetAside { why, path } => set_aside_said(why, path),
+    })
+}
+
+const SECONDS_AN_HOUR: u64 = 60 * 60;
+
+/// **A restored folder in its grace** (D14.3): the day of its Restore, where its record says
+/// it (D28.31), never worked out from the grace, which may have changed since.
+fn restored(facts: &Facts, now: &Now) -> Reason {
+    let day = facts
+        .restored_at
+        .map(|at| super::day_said_in(at, now.at, &now.zone));
+    let in_window = match day {
+        Some(day) => format!("Restored on {day}. purlis leaves it until it is worked in again."),
+        None => "Restored. purlis leaves it until it is worked in again.".to_owned(),
+    };
+    reason(ReasonKind::Restored, in_window, None)
+}
+
+/// **Why a finished folder is proposed and not removed** (design §3.8, D14.2, D17.4, C72, UI.8).
+fn proposed(because: &Because) -> Reason {
+    let said = match because {
+        Because::TurnedOff { .. } => "Finished. Remove finished folders is off.".to_owned(),
+        Because::NotChosenYet => "Finished. purlis is waiting for your answer above.".to_owned(),
+        Because::Listed => "Finished. Listed: purlis asks before removing.".to_owned(),
+        Because::AnotherWindowSweeps => sweep_said::ANOTHER_WINDOW_SWEEPS.to_owned(),
+        Because::NewerVersion => sweep_said::NEWER_VERSION.to_owned(),
+        Because::StateUnwritable(why) => {
+            sweep_said::state_unwritable(&one_line(why).unwrap_or_default())
+        }
+        // F2.2's and A2.1's notices word these (spec.md's Window copy); the row says it is
+        // finished and listed.
+        Because::NoDataFolder
+        | Because::SettingsUnreadable
+        | Because::SettingUnsaved(_)
+        | Because::DiskFull => "Finished. Listed: purlis asks before removing.".to_owned(),
+    };
+    reason(ReasonKind::Proposed, said, None)
+}
+
+/// **A failed removal** (design §3.9): `why` is a `FailWhy`'s words; Try again is its act.
+pub fn failed(why: &str) -> Reason {
+    Reason {
+        act: Some(Act::TryAgain),
+        ..reason(
+            ReasonKind::Failed,
+            format!("purlis could not remove it: {}.", why.trim_end_matches('.')),
+            None,
+        )
+    }
+}
+
+/// A `FailWhy`'s words for a `{why}` slot.
+fn fail_said(why: &crate::sweep::FailWhy) -> String {
+    why.short()
+}
+
+/// **A set-aside entry purlis could not finish** (C70): `why` is a `FailWhy`'s words.
+pub fn set_aside_could_not_finish(why: &str, path: &str) -> Reason {
+    reason(
+        ReasonKind::SetAside,
+        format!(
+            "purlis moved this folder aside and could not finish: {}. It is at `{path}`.",
+            why.trim_end_matches('.')
+        ),
+        None,
+    )
+}
+
+/// **A set-aside entry** (design §3.4, C70): the four sentences, each with where it is.
+pub fn set_aside_said(why: &SetAsideWhy, path: &str) -> Reason {
+    let kept = |what: &str| {
+        reason(
+            ReasonKind::SetAside,
+            format!("purlis kept this folder aside: {what}. It is at `{path}`."),
+            None,
+        )
+    };
+    match why {
+        SetAsideWhy::ChangedAfterRemoval => kept("files changed while it was being removed"),
+        SetAsideWhy::Unreadable => kept("it could not read its own record of the removal"),
+        SetAsideWhy::Unexpected => kept("it found it where it did not expect it"),
+        SetAsideWhy::CouldNotPutBack(fail)
+        | SetAsideWhy::CouldNotDelete(fail)
+        | SetAsideWhy::CouldNotFinish(fail) => set_aside_could_not_finish(&fail_said(fail), path),
+    }
+}
+
+#[cfg(test)]
+mod tests;

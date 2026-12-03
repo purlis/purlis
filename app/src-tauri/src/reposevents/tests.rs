@@ -1296,3 +1296,59 @@ fn a_project_held_again_carries_its_generation_on() {
     drop(app);
     drop(project.dir);
 }
+
+/// **`folder_why_kept` answers at once, and one event follows with a fresh reading** (F2.1,
+/// R-310): the answer is the kept reading's, before any git runs for it; the folder is then read
+/// again on the sweeper's thread, and the one event that follows carries what it holds now.
+#[test]
+fn why_kept_answers_at_once_and_a_fresh_reading_follows() {
+    let project = model::a_project_of(&[("api", &["dirty"])]);
+    let folder = purlis_core::worktree::list(&project.root, "alpha", "api")
+        .expect("listed")
+        .into_iter()
+        .find(|found| found.piece == "dirty")
+        .expect("the folder")
+        .path;
+    // The open sweep reads it with `a.md`; then `b.md` is written, which no reading holds yet.
+    std::fs::write(folder.join("a.md"), "one\n").unwrap();
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let open = Open(Arc::new(Mutex::new(OpenChats::nobody())));
+    let (planes, plane) = following(&project, &clock, &open, &sent);
+    after_the_run(&planes, &plane, &clock, 2);
+    std::fs::write(folder.join("b.md"), "two\n").unwrap();
+    let before = sent.of(&plane).len();
+    let app = model::an_app(planes);
+
+    let id = model::id_of("api", "dirty");
+    let (said, tally) = purlis_core::forklock::counting::counted(|| {
+        model::why_kept(&app, &plane, &id)
+    });
+    assert_eq!(
+        said,
+        ["Has uncommitted changes (`a.md`). Commit or discard them."],
+        "the kept reading, at once"
+    );
+    assert_eq!(tally.started, 0, "no process: {:?}", tally.programs);
+
+    let held = app.state::<Planes>().held(&plane).expect("held");
+    assert_eq!(held.folders_read_again(), 1, "read again");
+    let planes = app.state::<Planes>();
+    after_the_run(&planes, &plane, &clock, 4);
+    let events = sent.of(&plane);
+    assert_eq!(events.len(), before + 1, "one event follows: {events:#?}");
+    let row = events[before]
+        .rows_upserted
+        .iter()
+        .find(|up| up.row.id == id)
+        .expect("the folder's row");
+    assert_eq!(
+        row.row
+            .reasons
+            .iter()
+            .map(purlis_core::reposmodel::Reason::sentence)
+            .collect::<Vec<_>>(),
+        ["Has uncommitted changes (`a.md`, `b.md`). Commit or discard them."],
+        "the fresh reading"
+    );
+    drop(project.dir);
+}

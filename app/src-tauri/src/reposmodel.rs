@@ -247,7 +247,8 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         path: Some(listed.path.display().to_string()),
         title: None,
         state: reposmodel::state(&facts),
-        reasons: Vec::new(),
+        // Every reason it is kept for, in window words (F2.1, R-297).
+        reasons: reposmodel::reasons::said(&facts, &say.limits, &say.now),
         size: if listed.gone {
             Size::NoFolder
         } else {
@@ -317,6 +318,21 @@ pub(crate) fn view_closed(planes: &Planes, viewers: &Viewers, window: &str, plan
             held.repos_view(false);
         }
     });
+}
+
+/// What [`folder_why_kept`]'s door says it is doing.
+pub(crate) const WHY_KEPT: &str = "reading why the folder was kept";
+
+/// Stub.
+pub(crate) fn why_kept(
+    planes: &Planes,
+    plane: &PlaneId,
+    _ws: &str,
+    _id: &str,
+) -> Result<impl FnOnce() -> Result<Vec<purlis_core::reposmodel::Reason>, String> + Send + 'static, String>
+{
+    let _held = planes.held(plane)?;
+    Ok(|| Ok(Vec::new()))
 }
 
 /// What [`repos_model`]'s door says it is doing.
