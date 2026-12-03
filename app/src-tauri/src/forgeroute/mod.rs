@@ -1491,8 +1491,6 @@ impl ForgeRoutes {
         run: &str,
     ) -> Result<Option<RouteGuard<'_>>, String> {
         Ok(match self.for_runner(peer, chat, run) {
-            // SWITCHED OFF to see its tests fail in CI
-            RunnerForward::Desktop(_) if std::hint::black_box(true) => None,
             RunnerForward::Desktop(params) => Some(RouteGuard {
                 routes: self,
                 run: run.to_owned(),
@@ -1517,9 +1515,6 @@ impl ForgeRoutes {
         chat: &str,
         run: &str,
     ) -> Option<RouteGuard<'_>> {
-        if std::hint::black_box(true) {
-            return None; // SWITCHED OFF
-        }
         if self.is_live(run) {
             return Some(RouteGuard {
                 routes: self,

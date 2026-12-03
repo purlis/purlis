@@ -44,6 +44,7 @@ fn window() -> (Opens, mpsc::Receiver<(Door, UnixStream)>) {
 
 #[test]
 fn a_chats_doors_carry_each_connection_to_the_window_and_go_once_dropped() {
+    purlis_core::unsteered!();
     let root = tempfile::tempdir().unwrap();
     let (opens, told) = window();
     let (doors, inputs) =

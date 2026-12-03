@@ -200,9 +200,7 @@ impl Drop for RunnerDoors {
             let _ = thread.join();
         }
         self.slots.end_all();
-        if !std::hint::black_box(true) {
-            let _ = std::fs::remove_dir_all(&self.dir); // SWITCHED OFF
-        }
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
