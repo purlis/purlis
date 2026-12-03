@@ -925,9 +925,6 @@ fn forwarded_route(
     sandboxed: bool,
     beside: &dyn Beside,
 ) -> Option<crate::forgewire::Inputs> {
-    if std::hint::black_box(true) {
-        return None; // SWITCHED OFF to see its tests fail in CI
-    }
     let forwarded = start.forge.as_ref().filter(|_| sandboxed)?;
     let opens = beside.forge_streams()?;
     let opened = crate::forgewire::route_root(&crate::sandbox::Machine::this())

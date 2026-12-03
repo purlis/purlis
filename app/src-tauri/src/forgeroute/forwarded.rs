@@ -65,12 +65,7 @@ pub fn start_of(params: &RouteParams) -> std::io::Result<Forwarded> {
     let inputs = &params.inputs;
     Ok(Forwarded {
         sentinel: params.sentinel.clone(),
-        // SWITCHED OFF to see its test fail in CI
-        ca: if std::hint::black_box(true) {
-            String::new()
-        } else {
-            std::fs::read_to_string(&params.ca)?
-        },
+        ca: std::fs::read_to_string(&params.ca)?,
         hosts: inputs.hosts.clone(),
         repos: inputs
             .repos
