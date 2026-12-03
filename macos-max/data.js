@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796271237824,
+  "lastUpdate": 1796276939700,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -7170,6 +7170,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 59, 44, 41, 39, 39, 44, 42, 43, 40, 43 ms; worst 59 ms; commit 2a22516f2a2a6b57c4be9a8632f610cb04d92b66, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "88ec0ef288dde05e2a6508d39327a8e9fdbe6b79",
+          "message": "The window always shows when the project's policy isn't accepted on this machine (#7720) (#8756)\n\n* The window always shows when the project's policy isn't accepted on this machine (#7720)\n\nThe policy prerequisite's Notice replaces ProjectPolicyNotice's for Broken and\nWaiting: it stands with no Dismiss while the entry is in the core's list, and\nReview policy… raises the alert again. The answer that grants nothing is told\nto the core (defer_project_prerequisite). A project behind shows a dot on its\nrail tab named by the core's words. The pane mark is held from the event, and\nthe window no longer reads project_policy_state on focus.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VRHEK8JQY10NSZ49QGAF7D\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n* stories: put the PrerequisiteDialog and Rail pictures back to 918fafd4's, to draw them again in a person's commit\n\nThe bot's baselines commit (7c6b0cc) leaves CI at action_required; the next commit pulls the same pictures with blpull.mjs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WX4N295YR7MQ30JMYX5760\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image (#7720)\n\nPulled with blpull from stories run 46961012381 of 918fafd4, the same pictures as github-actions[bot]'s 7c6b0cc.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WX4N295YR7MQ30JMYX5760\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-03T04:40:49Z",
+          "tree_id": "e56807206b22317b132dab1a88d95fe952eab47e",
+          "url": "https://github.com/purlis/purlis/commit/88ec0ef288dde05e2a6508d39327a8e9fdbe6b79"
+        },
+        "date": 1796276931657,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 43, 41, 38, 39, 41, 44, 42, 41, 45 ms; worst 50 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 44, 46, 45, 44, 43, 42, 44, 45 ms; worst 55 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 51, 51, 50, 51, 50, 50, 51, 54, 51 ms; worst 54 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 46, 49, 45, 50, 51, 44, 53, 65, 50 ms; worst 65 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 43, 43, 41, 35, 37, 42, 39, 40, 42 ms; worst 44 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 39, 39, 38, 39, 38, 39, 38, 39, 39 ms; worst 39 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 43, 44, 43, 44, 44, 40, 44 ms; worst 46 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 38, 40, 43, 43, 42, 39, 42, 45, 42 ms; worst 57 ms; commit 88ec0ef288dde05e2a6508d39327a8e9fdbe6b79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
