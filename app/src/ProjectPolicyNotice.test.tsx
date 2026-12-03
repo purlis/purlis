@@ -356,21 +356,62 @@ describe("the project's policy (Q308a)", () => {
     expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
   });
 
-  it("draws the press beside a loosening that waits, and its Accept names the digest shown", async () => {
-    // The prerequisite's Notice names the families; the press is said here, with its own Accept,
-    // because the prerequisite's Accept accepts the settings without the press.
+  it("withholds the press's Accept while a loosening waits, and says the dialog comes first", async () => {
+    // The press's Accept accepts the settings too, so while the prerequisite's dialog has rows
+    // to show, Accept is the dialog's alone: the press still stands, with its diff.
     const asked = core({ ...LOOSENED, press: PRESS, digest: "d1+p1" });
     const { container } = render(<ProjectPolicyNotice plane={PLANE} canAccept />);
     await waitFor(() =>
       expect(container.querySelector('[data-cause="policy-press"]')).not.toBeNull(),
     );
+    expect(screen.getByText(/waits for you in its own dialog first/)).toBeTruthy();
+    expect(screen.getByText(/guards-merge-ban/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    // The families that wait are the prerequisite's Notice's to name, never said twice.
     expect(container.querySelector('[data-cause="policy-loosened"]')).toBeNull();
     expect(screen.queryByText(/guards\.merge from enforce to log/)).toBeNull();
+    expect(asked("accept_project_policy")).toEqual([]);
+  });
+
+  it("withholds the press's Accept where this machine's acceptance does not hold", async () => {
+    core({ ...QUIET, unsealed: true, press: PRESS, digest: "d1+p1" });
+    render(<ProjectPolicyNotice plane={PLANE} canAccept />);
+    await waitFor(() =>
+      expect(screen.getByText(/waits for you in its own dialog first/)).toBeTruthy(),
+    );
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
+  it("where nothing waits, the press's Accept names the digest it was shown with", async () => {
+    const asked = core({ ...QUIET, press: PRESS, digest: "d1+p1" });
+    const { container } = render(<ProjectPolicyNotice plane={PLANE} canAccept />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy());
+    expect(screen.queryByText(/waits for you in its own dialog first/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() =>
       expect(asked("accept_project_policy")).toEqual([{ plane: PLANE, shown: "d1+p1" }]),
     );
     await waitFor(() => expect(container.querySelector('[data-cause="policy-press"]')).toBeNull());
+  });
+
+  it("after Not now, a different press shows", async () => {
+    let state: PolicyState = { ...PRESSED, digest: "d1+p1" };
+    mockIPC((cmd) => (cmd === "project_policy_state" ? state : null), {
+      shouldMockEvents: true,
+    });
+    render(<ProjectPolicyNotice plane={PLANE} canAccept />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy());
+    await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Not now" })).toBeNull());
+    // The same press read again stays put away.
+    await act(() => emit(PREREQUISITES_CHANGED, { plane: PLANE, list: [] }));
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: "Not now" })).toBeNull();
+    // A commit past the cap is a new press: it shows.
+    state = { ...QUIET, press: { ...PRESS, reason: "past-the-cap" }, digest: "d1+p2" };
+    await act(() => emit(PREREQUISITES_CHANGED, { plane: PLANE, list: [] }));
+    await waitFor(() => expect(screen.getByText(/A commit went past the most/)).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();
   });
 
   it("never offers the press's Accept to a page that is not the window", async () => {

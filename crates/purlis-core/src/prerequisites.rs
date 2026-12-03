@@ -125,16 +125,20 @@ impl Prerequisite {
 }
 
 /// **A project's prerequisites**, in the core's order ([`Kind`]): none where it needs nothing.
+/// With them, the digest of the loosening press the same evaluation found, which is no
+/// prerequisite (`Standing::waits` leaves it out) but is told with the list: a press a move of
+/// `HEAD` alone raised, with no entry moving, still reaches the window's press Notice.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct List {
     entries: Vec<Prerequisite>,
+    press: Option<String>,
 }
 
 impl List {
-    /// The list of `entries`, put in the core's order.
-    fn of(mut entries: Vec<Prerequisite>) -> Self {
+    /// The list of `entries`, put in the core's order, with the digest of the press beside them.
+    fn of(mut entries: Vec<Prerequisite>, press: Option<String>) -> Self {
         entries.sort_by_key(Prerequisite::kind);
-        Self { entries }
+        Self { entries, press }
     }
 
     /// Each prerequisite, in the core's order.
@@ -317,7 +321,10 @@ pub fn evaluate(root: &Path) -> List {
         entries.push(Prerequisite::StandIn);
     }
     entries.extend(policy(root).map(|policy| Prerequisite::Policy(Box::new(policy))));
-    List::of(entries)
+    List::of(
+        entries,
+        crate::policy::press::of(root).map(|press| press.digest),
+    )
 }
 
 /// **The policy prerequisite of the project at `root`**, where it is open (ADR 0130 §3).

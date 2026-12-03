@@ -636,3 +636,33 @@ fn a_press_past_the_cap_that_a_shipped_update_made_names_no_commit() {
     assert_eq!(press.reason, Reason::PastTheCap, "{press:?}");
     assert!(press.commit.is_some(), "{press:?}");
 }
+
+#[test]
+fn a_press_a_commit_alone_raises_is_told_by_the_prerequisite_list_though_no_entry_moves() {
+    let m = machine();
+    let ban = forbid_merge("guards-merge-ban", "");
+    let root = plane(&m, &[("purlis.toml", STRICT), ("policy.cedar", &ban)]);
+    if let Some(first) = of(&root) {
+        accept(&root, &the_persons_press(), &first.digest).expect("the first press");
+    }
+    let told = std::sync::Arc::new(std::sync::Mutex::new(0_usize));
+    let counting = std::sync::Arc::clone(&told);
+    let kept = crate::prerequisites::Kept::new(std::sync::Arc::new(move |_: &_| {
+        *counting.lock().expect("told") += 1;
+    }));
+    assert_eq!(host(&root, &merge(true)).after_mode, Outcome::Deny);
+    let before = kept.evaluate(&root);
+    // A commit, with no settings file changed: the window's `plane-changed` never sees `.git`.
+    commit(&root, &[("policy.cedar", "-")]);
+    assert!(of(&root).is_some(), "the commit raises a press");
+    let after = kept.evaluate(&root);
+    assert_eq!(after.entries(), before.entries(), "no prerequisite moved");
+    assert_eq!(
+        *told.lock().expect("told"),
+        2,
+        "the open, and the press the commit raised"
+    );
+    // And a list that did not move is not told again.
+    kept.evaluate(&root);
+    assert_eq!(*told.lock().expect("told"), 2);
+}

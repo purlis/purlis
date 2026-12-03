@@ -116,6 +116,21 @@ const acceptMeans = (press: PolicyPress): string =>
     ? "Accept, and your chats here run that way from now on."
     : POLICY_ACCEPT_MEANS;
 
+/**
+ * What the press says where the policy prerequisite stands (a loosening waits, or this machine's
+ * acceptance does not hold): its own Accept is withheld, because an Accept accepts the settings
+ * too, and those are the prerequisite's dialog's to show and accept first.
+ */
+export const PRESS_AFTER_PREREQUISITE =
+  "The project's policy waits for you in its own dialog first. Once you accept it there, Accept for these changes shows here.";
+
+/**
+ * Whether the policy prerequisite stands in this read: a loosening waits, or this machine's
+ * acceptance does not hold. Then the press offers no Accept of its own.
+ */
+const prerequisiteStands = (state: PolicyState): boolean =>
+  state.waiting.length > 0 || state.unsealed;
+
 /** Whether an answer is a policy state to draw: one of any other shape says nothing. */
 const drawable = (data: PolicyState | null | undefined): data is PolicyState =>
   Array.isArray(data?.waiting);
@@ -143,11 +158,14 @@ export const notInForceSaid = (state: PolicyState): string => {
  * meanwhile, and **a never-dispatch list a new seal key left unread** (#7714, #7852), each with
  * its own press. A loosening that waits and an acceptance that does not hold are the policy
  * prerequisite's, said by its Notice (`PrerequisiteDialog.tsx`, #7720; ADR 0130 §6), never
- * here. **The loosening press** (M75-15) is said here, with its diff and its own Accept: the
- * prerequisite never opens for a press alone (`Standing::waits`), and its Accept accepts the
- * settings without the press, so a past-the-cap lockout stands in the window only here. Read as the project opens, when its settings file changes, and when the core tells a new
- * prerequisite list (another window's Accept), never because the window was focused: the pane
- * heads' mark is held from the same read (`holdPolicy`).
+ * here. **The loosening press** (M75-15) is said here, with its diff: the prerequisite never
+ * opens for a press alone (`Standing::waits`), and its Accept accepts the settings without the
+ * press, so a past-the-cap lockout stands in the window only here. Its own Accept is offered only
+ * where the prerequisite does not stand, so it accepts what its body shows and nothing the
+ * dialog has yet to: where it stands, the press says the dialog comes first. Read as the project
+ * opens, when its settings file changes, and when the core tells a new prerequisite list (another
+ * window's Accept, or a press a move of `HEAD` alone raised), never because the window was
+ * focused: the pane heads' mark is held from the same read (`holdPolicy`).
  */
 export function ProjectPolicyNotice({
   plane,
@@ -162,7 +180,8 @@ export function ProjectPolicyNotice({
   const [busy, setBusy] = useState(false);
   const onDisk = usePlaneChanged([plane], SETTINGS);
   const [again, setAgain] = useState(0);
-  const [pressHidden, setPressHidden] = useState(false);
+  // The press hidden by Not now, by the digest it was shown with: a different press shows.
+  const [pressHiddenAt, setPressHiddenAt] = useState<string>();
   const [refusedHidden, setRefusedHidden] = useState(false);
   const [orphanedHidden, setOrphanedHidden] = useState(false);
   const [neversSaid, setNeversSaid] = useState<string>();
@@ -201,7 +220,9 @@ export function ProjectPolicyNotice({
 
   if (state === undefined) return null;
 
-  // The press's Accept names both reads' digest, so it accepts the settings and the press at once.
+  // The press's Accept names both reads' digest. It is offered only where nothing waits and the
+  // acceptance holds, so the settings' half accepts nothing the body does not show: it only
+  // holds the press to the file it was shown with.
   const accept = () => {
     if (busy) return;
     setBusy(true);
@@ -337,24 +358,27 @@ export function ProjectPolicyNotice({
       </Notice>
     ) : null;
   // The loosening press (M75-15): why it is raised, what Accept changes, and its own Accept. The
-  // families that wait are the prerequisite's Notice's to name, never said twice.
+  // families that wait are the prerequisite's Notice's to name, never said twice; while they
+  // wait, or the acceptance does not hold, the dialog comes first and the press has no Accept.
   const press = state.press ?? null;
+  const first = prerequisiteStands(state);
   const pressBody =
     press === null ? null : (
       <p>
-        {`${pressReasonSaid(press)} ${acceptMeans(press)}`}
-        {!canAccept && " Accept it from purlis's own window on this machine."}
+        {`${pressReasonSaid(press)} ${first ? PRESS_AFTER_PREREQUISITE : acceptMeans(press)}`}
+        {!first && !canAccept && " Accept it from purlis's own window on this machine."}
         {said !== undefined && ` ${said}`}
       </p>
     );
+  const hidePress = () => setPressHiddenAt(state.digest);
   const pressed =
-    press === null || pressHidden ? null : canAccept ? (
+    press === null || pressHiddenAt === state.digest ? null : canAccept && !first ? (
       <Notice
         cause="policy-press"
         label="The project's policy"
         fixes={[
           { label: "Accept", onPress: accept, busy, allows: true },
-          { label: "Not now", onPress: () => setPressHidden(true) },
+          { label: "Not now", onPress: hidePress },
         ]}
         under={<LooseningPress press={press} />}
       >
@@ -364,7 +388,7 @@ export function ProjectPolicyNotice({
       <Notice
         cause="policy-press"
         label="The project's policy"
-        onDismiss={() => setPressHidden(true)}
+        onDismiss={hidePress}
         under={<LooseningPress press={press} />}
       >
         {pressBody}
