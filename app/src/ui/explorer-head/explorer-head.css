@@ -118,15 +118,3 @@
   flex: 1 1 auto;
   gap: var(--space-1) var(--space-2);
 }
-
-/* PROBE 2 (instruction 286), reverted next commit. */
-/* the_title_is_cut_the_same_with_one_and_two_chats: the count's button runs past the count's room,
-   which keeps its width, so the name's room is the same. */
-[data-scope="explorer-head"][data-part="count"] [data-scope="button"][data-part="root"] {
-  flex: none;
-  min-inline-size: calc(var(--size-chrome) * 3);
-}
-/* R-464, at twice the text, in the compact cells: the page scrolls sideways. */
-:root[style*="font-size: 28"][data-density="compact"] body {
-  min-inline-size: 200vw;
-}
