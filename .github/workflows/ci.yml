@@ -813,7 +813,13 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Sixty, not the forty-five of the jobs it was copied from: it builds the app twice before a
+    # test runs (its binary, then its tests, 22 to 28 minutes) and runs the whole suite in one
+    # part (11 to 15 minutes). On main it took 29 to 34 minutes on 2026-11-30 and 32 to 43 on
+    # 2026-12-03, so a fetch that stalled five minutes (job 144068643261) or a slow runner (job
+    # 144071203763) cut it at 5597 of 5599 and 4960 of 5467 tests. No test hung: nextest's ci
+    # profile ends a test at five minutes.
+    timeout-minutes: 60
     env:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:

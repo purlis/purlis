@@ -57,6 +57,12 @@ pub enum Refusal {
     /// A milestone (`milestoneId`) the forge does not place in the repo of the issue or pull
     /// request the mutation writes: one it cannot place, or another repo's (#8360).
     MilestoneNotCarried,
+    /// A pull request or issue edit by GraphQL that asks for more than the REST write does
+    /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
+    /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
+    /// `CLOSED`, or no one pull request; or a mutation that sets assignees, which no route of a
+    /// chat's carries.
+    GraphqlEditNotCarried,
     /// Approving or reviewing in a way that counts toward a merge.
     Approval,
     /// A release, or a tag.
@@ -167,6 +173,9 @@ impl Refusal {
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
+            ),
+            Self::GraphqlEditNotCarried => Some(
+                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; assignees and projects are not set from a chat, so ask the person",
             ),
             // A chat put back after a restart keeps the credential of a route that went with the
             // old app (ADR 0128 D3a); the app's own git has one for it (#7694, #7878).
@@ -870,13 +879,19 @@ impl ChatPolicy {
     /// and GraphQL merges, auto-merge and the merge queue of [`graphql::merge_mutation`] and
     /// [`rest::merge_class`], each still tied to a recorded repo of the chat by the same checks
     /// as any write. A request that is anything else is decided exactly as [`Self::decide`] does.
+    ///
+    /// **A merge or an enqueue is carried only pinned to its head** (#8712, #8716): a REST merge
+    /// names its `sha`, and a GraphQL merge or enqueue its `expectedHeadOid` (GitLab: `sha`)
+    /// ([`graphql::merges_unpinned`]), each a whole commit id, read from the body the forge is
+    /// sent ([`refuse_unpinned`]). One that does not is [`Refusal::Merge`], and falls back to the
+    /// hold. Auto-merge is not held to this: `enablePullRequestAutoMerge` is carried as it is sent.
     pub fn decide_merging(
         &self,
         head: &RequestHead,
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Decision {
-        self.decide_as(head, body, objects, true)
+        refuse_unpinned(self.decide_as(head, body, objects, true))
     }
 
     /// **The merge a GraphQL merge mutation asks for, to be held for the person** (#7543): what
@@ -898,7 +913,9 @@ impl ChatPolicy {
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Option<Result<crate::heldact::Requested, &'static str>> {
-        let Decision::Allow(allowed) = self.decide_merging(head, body, objects) else {
+        // The merge routes as they open, before the pin [`Self::decide_merging`] asks of a merge
+        // it carries: the person's press merges the head it showed them, pinned or not.
+        let Decision::Allow(allowed) = self.decide_as(head, body, objects, true) else {
             return None;
         };
         let Class::GraphqlMutation(name) = &allowed.class else {
@@ -1864,9 +1881,83 @@ impl crate::heldact::Recorded for RecordedRepos {
     }
 }
 
+/// **A GraphQL merge or enqueue the merge routes would carry, refused where it does not pin its
+/// head** ([`graphql::merges_unpinned`]). The pin is read from the body the forge is sent, its
+/// canonical re-serialisation, never the chat's own bytes (#8716): the bytes checked are the bytes
+/// sent. A carried mutation with no body to read has no pin.
+fn refuse_unpinned(decided: Decision) -> Decision {
+    if let Decision::Allow(allowed) = &decided
+        && matches!(allowed.class, Class::GraphqlMutation(_))
+        && graphql::merges_unpinned(
+            allowed.kind,
+            allowed.canonical_body.as_deref().unwrap_or_default(),
+        )
+    {
+        return Decision::Refuse(Refusal::Merge);
+    }
+    decided
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_ci_storage_host, is_gitlab_ci_storage};
+    use super::{
+        Allowed, Class, Decision, Kind, Refusal, Surface, is_ci_storage_host, is_gitlab_ci_storage,
+        refuse_unpinned,
+    };
+
+    const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+
+    fn merge_document(pin: Option<&str>) -> Vec<u8> {
+        let mut input = serde_json::json!({ "pullRequestId": "PR_kwDO_7" });
+        if let Some(pin) = pin {
+            input["expectedHeadOid"] = pin.into();
+        }
+        serde_json::to_vec(&serde_json::json!({
+            "query": "mutation($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}",
+            "variables": { "input": input },
+        }))
+        .expect("json")
+    }
+
+    fn carried(sent: Option<Vec<u8>>) -> Decision {
+        Decision::Allow(Allowed {
+            kind: Kind::GitHub,
+            host: "api.github.com".to_owned(),
+            port: 443,
+            repo_id: Some(1),
+            repo: "acme/app".to_owned(),
+            class: Class::GraphqlMutation("mergePullRequest".to_owned()),
+            upstream: "https://api.github.com/graphql".to_owned(),
+            canonical_body: sent,
+            canonical_media: Some("application/json".to_owned()),
+            created: Vec::new(),
+            fast_forward_only: Vec::new(),
+            surface: Surface::Api,
+            touched: Vec::new(),
+        })
+    }
+
+    /// **The pin is read from the bytes the forge is sent** (#8716), never from the chat's own.
+    #[test]
+    fn a_merge_is_judged_by_the_body_it_sends() {
+        let pinned = merge_document(Some(HEAD));
+        let unpinned = merge_document(None);
+        assert_eq!(
+            refuse_unpinned(carried(Some(unpinned))),
+            Decision::Refuse(Refusal::Merge),
+            "an unpinned merge is sent"
+        );
+        assert_eq!(
+            refuse_unpinned(carried(None)),
+            Decision::Refuse(Refusal::Merge),
+            "nothing to read is no pin"
+        );
+        assert_eq!(
+            refuse_unpinned(carried(Some(pinned.clone()))),
+            carried(Some(pinned)),
+            "a pinned merge is sent"
+        );
+    }
 
     #[test]
     fn gitlab_com_artifact_storage_is_named_exactly() {

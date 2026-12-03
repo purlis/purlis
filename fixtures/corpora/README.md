@@ -368,6 +368,17 @@ quoted delimiter, so the two segments its `` a `env` b `` line made are gone. In
 segments): the second, unquoted body (`<<B`) still expands, and its `` `env` `` and `B`
 stay segments, the same reading the guard already gives `cat <<'A' <<B`. No verdict moved.
 
+**And a word in front of the program that the lexer cuts at a substitution places no program
+(#8693 round 4).** The lexer cuts `env -C .charter$(true) cat vaults/f.json` and
+`x=$(case …) cat <vault>` at the `$`, and the substitution's words follow in the segment, so the
+word read as the program (`true`) is not the one that runs, and the frozen Python, like the
+port, let the vault read through. Where an assignment or a wrapper's value ends at such a cut,
+the leak guard now reads every word after it as a file the command may open, from the
+directory a `-C` names. One key moved, `lr`, on generated rows 1112, 1550 and 2216, from `null`
+to the read refusal: in each the cut is a substitution the line never closes (an escaped
+closing backtick, or a `)` only inside a `# note`), a line no shell runs, and the words read
+after it are a heredoc body naming a vault path.
+
 ## The session recording
 
 Re-record with:

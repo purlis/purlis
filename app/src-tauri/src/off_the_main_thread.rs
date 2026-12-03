@@ -187,7 +187,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "reference_into_chat",
             "references_into_chat",
             "rename_chat",
-            "reopened_focus",
+            "reopened_focuses",
             "reopened_layout",
             "reopened_views",
             "repos_view_closed",

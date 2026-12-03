@@ -537,7 +537,8 @@ fn one_measure_worker_runs_per_held_project() {
             None,
             crate::sweeper::Measuring {
                 measure: Arc::clone(&walked) as _,
-                volume: Arc::new(purlis_core::measure::FixedVolume::new(1, 2)),
+                // No disk: one byte free of two would read as the floor and set the pace (D3).
+                volume: Arc::new(purlis_core::measure::Volumes::new()),
                 shown: purlis_core::measure::worker::Shown::new(),
                 data: Some(data.path().to_owned()),
             },
@@ -649,4 +650,37 @@ fn two_held_projects_listings_share_one_merge_watch_until_they_are_let_go_of() {
         "let go of, nothing is watched"
     );
     drop((one.dir, two.dir));
+}
+
+/// A2.4, delta review: a brokered prune reads who is open through a reader of its own, on the
+/// app's clock. A reader shares a call to the host with any read made at once on another thread
+/// (`AskTheHost`), so the sweeper's reader would hand a prune the answer to a call the sweeper
+/// sent before a chat opened, and the sweeper the prune's.
+#[test]
+fn a_brokered_prune_reads_who_is_open_through_a_reader_of_its_own() {
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    let sweepers: Arc<dyn WhoIsOpen> = Arc::new(Host {
+        answered: AtomicBool::new(true),
+        held: std::sync::Mutex::new(None),
+        reads_held: AtomicBool::new(false),
+    });
+    let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&sweepers)));
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+
+    let first = crate::gitbroker::a_prune_s_reader(&held);
+    let second = crate::gitbroker::a_prune_s_reader(&held);
+
+    assert!(
+        matches!(first, purlis_core::gitbroker::Open::Reading(_)),
+        "who is open is read once the project has a sweeper: {first:?}"
+    );
+    assert_ne!(
+        first,
+        purlis_core::gitbroker::Open::Reading(sweepers),
+        "the sweeper's own reader"
+    );
+    assert_ne!(first, second, "one prune's reader is the next one's");
+    drop(project.dir);
 }

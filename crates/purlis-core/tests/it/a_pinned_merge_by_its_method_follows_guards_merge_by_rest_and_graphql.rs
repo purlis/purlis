@@ -1,0 +1,390 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A merge pinned to its head follows `guards.merge` whichever way the chat sends it** (#8712).
+//!
+//! `gh api -X PUT …/pulls/N/merge -f merge_method=merge -f sha=<head>` and `gh pr merge --merge
+//! --match-head-commit <head>` (GraphQL `mergePullRequest` with `mergeMethod: MERGE` and
+//! `expectedHeadOid`) were each read as carrying the merge label `merge`: the merge method's enum
+//! value was scanned as text a bot merges on. So `log` never let them through: the REST merge fell
+//! back to the hold and raised an Ask, and the GraphQL merge was refused with nobody asked.
+//!
+//! - Under `log` (and `off`) each is carried, and `log` records one line.
+//! - Under `enforce` each is the held act the window asks the person about.
+//! - Where there is nobody to ask, each is refused.
+//! - **A merge that does not pin its head is never carried**, in any mode: what it would merge is
+//!   whatever the head is when the forge reads it.
+//! - Another repo's pull request is refused in every mode, and nobody is asked.
+
+use std::sync::{Arc, Mutex};
+
+use purlis_core::enforcement::Mode;
+use purlis_core::forge::mergestance::PolicyMergeStance;
+use purlis_core::forge::proxy::{ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal};
+use purlis_core::heldact::Requested;
+
+use crate::support::forge_proxy::{Scene, graphql};
+
+const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+
+/// Which repo, and which pull request number, a node id is.
+struct Pulls;
+
+impl ObjectRepo for Pulls {
+    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
+        match id {
+            "PR_kwDO_7" => Some("acme/app".to_owned()),
+            "PR_other" => Some("acme/other".to_owned()),
+            _ => None,
+        }
+    }
+
+    fn pull_of(&self, kind: Kind, host: &str, id: &str) -> Option<(String, u64)> {
+        let path = self.repo_of(kind, host, id)?;
+        Some((path, 7))
+    }
+}
+
+#[derive(Default)]
+struct Asked(Mutex<Vec<Requested>>);
+
+struct Sink(Arc<Asked>);
+
+impl HeldSink for Sink {
+    fn ask(&self, _: &ChatId, requested: &Requested) -> String {
+        self.0.0.lock().unwrap().push(requested.clone());
+        "purlis holds merges. It has asked the person.".to_owned()
+    }
+}
+
+type Lines = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A scene whose `guards.merge` is `mode`, with a person to ask where `asks`, the lines `log`
+/// recorded, and what the person was asked.
+fn scene(mode: Mode, asks: bool) -> (Scene, Lines, Arc<Asked>) {
+    let lines: Lines = Arc::default();
+    let kept = lines.clone();
+    let stance = PolicyMergeStance::reading(
+        move || mode,
+        move |chat, said| {
+            kept.lock()
+                .unwrap()
+                .push((chat.to_owned(), said.to_owned()));
+        },
+    );
+    let asked = Arc::new(Asked::default());
+    let sink = asked.clone();
+    let s = Scene::tuned(Pulls, move |proxy| {
+        let proxy = proxy.with_merge_stance(Arc::new(stance));
+        if asks {
+            proxy.with_held(Box::new(Sink(sink)))
+        } else {
+            proxy
+        }
+    });
+    (s, lines, asked)
+}
+
+/// What `gh api -X PUT repos/acme/app/pulls/7/merge -f merge_method=<method> [-f sha=<head>]`
+/// sends, on the repo `repo`.
+fn rest_merge(s: &Scene, repo: &str, method: &str, sha: Option<&str>) -> Outcome {
+    let mut body = serde_json::json!({ "merge_method": method });
+    if let Some(sha) = sha {
+        body["sha"] = sha.into();
+    }
+    s.send(
+        "PUT",
+        "api.github.com",
+        &format!("/repos/{repo}/pulls/7/merge"),
+        &serde_json::to_vec(&body).unwrap(),
+    )
+}
+
+/// What `gh pr merge --<method> [--match-head-commit <head>]` sends: one `mergePullRequest` whose
+/// input is a variable.
+fn gh_pr_merge(s: &Scene, id: &str, method: &str, head: Option<&str>) -> Outcome {
+    let mut input = serde_json::json!({ "pullRequestId": id, "mergeMethod": method });
+    if let Some(head) = head {
+        input["expectedHeadOid"] = head.into();
+    }
+    s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            "mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}",
+            serde_json::json!({ "input": input }),
+        ),
+    )
+}
+
+fn forwarded(out: &Outcome) -> bool {
+    matches!(out, Outcome::Forward(_))
+}
+
+fn asked_for(out: &Outcome) -> bool {
+    matches!(out, Outcome::Held(held) if held.refusal == Refusal::Merge
+        && held.said.contains("It has asked the person"))
+}
+
+#[test]
+fn under_log_a_rest_merge_that_pins_its_head_is_carried_and_logged_by_every_method() {
+    purlis_core::unsteered!();
+    let (s, lines, asked) = scene(Mode::Log, true);
+    for method in ["merge", "squash", "rebase"] {
+        let out = rest_merge(&s, "acme/app", method, Some(HEAD));
+        assert!(forwarded(&out), "{method}: {out:?}");
+    }
+    assert_eq!(
+        *lines.lock().unwrap(),
+        vec![("chat-a".to_owned(), "github.com/acme/app".to_owned()); 3]
+    );
+    assert!(asked.0.lock().unwrap().is_empty(), "nobody is asked");
+}
+
+#[test]
+fn under_log_gh_pr_merge_with_its_head_pinned_is_carried_and_logged_by_every_method() {
+    purlis_core::unsteered!();
+    let (s, lines, asked) = scene(Mode::Log, true);
+    for method in ["MERGE", "SQUASH", "REBASE"] {
+        let out = gh_pr_merge(&s, "PR_kwDO_7", method, Some(HEAD));
+        assert!(forwarded(&out), "{method}: {out:?}");
+    }
+    assert_eq!(
+        *lines.lock().unwrap(),
+        vec![("chat-a".to_owned(), "github.com/acme/app".to_owned()); 3]
+    );
+    assert!(asked.0.lock().unwrap().is_empty(), "nobody is asked");
+}
+
+#[test]
+fn under_off_both_are_carried_and_nothing_is_logged() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Off, true);
+    assert!(forwarded(&rest_merge(&s, "acme/app", "merge", Some(HEAD))));
+    assert!(forwarded(&gh_pr_merge(
+        &s,
+        "PR_kwDO_7",
+        "MERGE",
+        Some(HEAD)
+    )));
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+#[test]
+fn under_enforce_both_raise_an_ask_and_nothing_is_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, asked) = scene(Mode::Enforce, true);
+    let out = rest_merge(&s, "acme/app", "merge", Some(HEAD));
+    assert!(asked_for(&out), "rest: {out:?}");
+    let out = gh_pr_merge(&s, "PR_kwDO_7", "MERGE", Some(HEAD));
+    assert!(asked_for(&out), "graphql: {out:?}");
+    assert_eq!(asked.0.lock().unwrap().len(), 2, "one ask for each");
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+#[test]
+fn under_enforce_with_nobody_to_ask_both_are_refused() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Enforce, false);
+    for out in [
+        rest_merge(&s, "acme/app", "merge", Some(HEAD)),
+        gh_pr_merge(&s, "PR_kwDO_7", "MERGE", Some(HEAD)),
+    ] {
+        assert!(matches!(out, Outcome::Refused(Refusal::Merge)), "{out:?}");
+    }
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_merge_that_does_not_pin_its_head_is_never_carried_in_any_mode() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Off, Mode::Log, Mode::Enforce] {
+        let (s, lines, _) = scene(mode, true);
+        for out in [
+            rest_merge(&s, "acme/app", "merge", None),
+            rest_merge(&s, "acme/app", "squash", Some("")),
+            rest_merge(&s, "acme/app", "squash", Some("main")),
+            gh_pr_merge(&s, "PR_kwDO_7", "MERGE", None),
+            gh_pr_merge(&s, "PR_kwDO_7", "SQUASH", Some("")),
+            gh_pr_merge(&s, "PR_kwDO_7", "SQUASH", Some("HEAD")),
+        ] {
+            assert!(!forwarded(&out), "{mode:?}: {out:?}");
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+#[test]
+fn another_repos_pull_request_is_refused_in_every_mode_and_nobody_is_asked() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Off, Mode::Log, Mode::Enforce] {
+        let (s, lines, asked) = scene(mode, true);
+        let out = rest_merge(&s, "acme/other", "merge", Some(HEAD));
+        assert!(
+            matches!(out, Outcome::Refused(Refusal::OtherRepo)),
+            "{mode:?}: {out:?}"
+        );
+        for id in ["PR_other", "PR_unknown"] {
+            let out = gh_pr_merge(&s, id, "MERGE", Some(HEAD));
+            assert!(
+                matches!(out, Outcome::Refused(_)),
+                "{mode:?}, {id}: {out:?}"
+            );
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+        assert!(asked.0.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+#[test]
+fn the_method_is_exempt_only_as_its_own_enum_value_and_a_merge_command_elsewhere_still_holds() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Log, true);
+    let put = |body: serde_json::Value| {
+        s.send(
+            "PUT",
+            "api.github.com",
+            "/repos/acme/app/pulls/7/merge",
+            &serde_json::to_vec(&body).unwrap(),
+        )
+    };
+    for body in [
+        serde_json::json!({"merge_method": "merge", "sha": HEAD, "commit_title": "merge"}),
+        serde_json::json!({"merge_method": "merge", "sha": HEAD, "commit_message": "bors r+"}),
+        serde_json::json!({"merge_method": "ship-it", "sha": HEAD}),
+    ] {
+        let out = put(body.clone());
+        assert!(!forwarded(&out), "{body}: {out:?}");
+    }
+    let doc = |input: serde_json::Value| {
+        s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(
+                "mutation($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}",
+                serde_json::json!({ "input": input }),
+            ),
+        )
+    };
+    for input in [
+        serde_json::json!({"pullRequestId": "PR_kwDO_7", "mergeMethod": "MERGE", "expectedHeadOid": HEAD, "commitHeadline": "merge"}),
+        serde_json::json!({"pullRequestId": "PR_kwDO_7", "mergeMethod": "MERGE", "expectedHeadOid": HEAD, "commitBody": "bors r+"}),
+        serde_json::json!({"pullRequestId": "PR_kwDO_7", "mergeMethod": "ship-it", "expectedHeadOid": HEAD}),
+    ] {
+        let out = doc(input.clone());
+        assert!(!forwarded(&out), "{input}: {out:?}");
+    }
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// What `gh api graphql` sends for an enqueue: `enqueuePullRequest`, pinned where `head` is.
+fn enqueue(s: &Scene, head: Option<&str>) -> Outcome {
+    let mut input = serde_json::json!({ "pullRequestId": "PR_kwDO_7" });
+    if let Some(head) = head {
+        input["expectedHeadOid"] = head.into();
+    }
+    s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            "mutation($input:EnqueuePullRequestInput!){enqueuePullRequest(input: $input){mergeQueueEntry{position}}}",
+            serde_json::json!({ "input": input }),
+        ),
+    )
+}
+
+/// **A pin is a whole commit id** (#8716): 40 hex digits (SHA-1) or 64 (SHA-256). A shorter one
+/// could only fail at the forge, or be read as a prefix of whatever commit it matches.
+#[test]
+fn under_log_a_pin_shorter_than_a_whole_commit_id_is_not_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Log, true);
+    for pin in [
+        &HEAD[..7],
+        &HEAD[..12],
+        &HEAD[..39],
+        "6dcb09b5b57875f334f61aebed695e2e4193db5e0",
+    ] {
+        let out = rest_merge(&s, "acme/app", "merge", Some(pin));
+        assert!(!forwarded(&out), "rest {pin}: {out:?}");
+        let out = gh_pr_merge(&s, "PR_kwDO_7", "MERGE", Some(pin));
+        assert!(!forwarded(&out), "graphql {pin}: {out:?}");
+        let out = enqueue(&s, Some(pin));
+        assert!(!forwarded(&out), "enqueue {pin}: {out:?}");
+    }
+    assert!(lines.lock().unwrap().is_empty());
+    let sha256 = format!("{HEAD}{}", &HEAD[..24]);
+    assert!(forwarded(&rest_merge(
+        &s,
+        "acme/app",
+        "merge",
+        Some(&sha256)
+    )));
+    assert!(forwarded(&gh_pr_merge(
+        &s,
+        "PR_kwDO_7",
+        "MERGE",
+        Some(&sha256)
+    )));
+}
+
+/// **A REST merge's `sha` is a JSON string** (#8716): a 40-digit JSON number read as its digits
+/// would be forwarded as a number, which the forge may read otherwise.
+#[test]
+fn under_log_a_rest_merge_whose_sha_is_a_number_is_not_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Log, true);
+    let digits = "1234567890123456789012345678901234567890";
+    for body in [
+        format!(r#"{{"merge_method":"merge","sha":{digits}}}"#),
+        format!(r#"{{"merge_method":"merge","sha":["{HEAD}"]}}"#),
+        r#"{"merge_method":"merge","sha":true}"#.to_owned(),
+    ] {
+        let out = s.send(
+            "PUT",
+            "api.github.com",
+            "/repos/acme/app/pulls/7/merge",
+            body.as_bytes(),
+        );
+        assert!(!forwarded(&out), "{body}: {out:?}");
+    }
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// **On GitHub a pinned merge's body is JSON** (#8716): a form-encoded pin is safe only while
+/// GitHub keeps refusing a body that is not JSON.
+#[test]
+fn under_log_a_form_encoded_github_merge_is_not_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, _) = scene(Mode::Log, true);
+    let body = format!("merge_method=merge&sha={HEAD}");
+    let out = s.send(
+        "PUT",
+        "api.github.com",
+        "/repos/acme/app/pulls/7/merge",
+        body.as_bytes(),
+    );
+    assert!(!forwarded(&out), "{out:?}");
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+/// **An enqueue names the head it queues, as a merge does** (#8716): without `expectedHeadOid`
+/// the queue would merge whatever the head is when it reaches the front. `land-direct.sh` and
+/// `tools/land.mjs` already send it.
+#[test]
+fn under_log_an_enqueue_is_carried_only_pinned_to_its_head() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines, _) = scene(mode, true);
+        for pin in [None, Some(""), Some("HEAD")] {
+            let out = enqueue(&s, pin);
+            assert!(!forwarded(&out), "{mode:?}, {pin:?}: {out:?}");
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+        let out = enqueue(&s, Some(HEAD));
+        assert!(forwarded(&out), "{mode:?}: {out:?}");
+    }
+}

@@ -165,6 +165,7 @@ fn a_fill_line_armed_by_any_road_is_never_run() {
         program: PathBuf::from("/usr/bin/dash-api-key"),
     }];
     let refused = declared(
+        None,
         &armed,
         &tools,
         "qa",

@@ -48,6 +48,8 @@ function core() {
     asked.push({ cmd, args: a });
     if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
     if (cmd === "opened_chats") return [];
+    // A picked branch is the cockpit (N1, R-376), which counts how far it is from its base.
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     // Both pinned, so the strip draws a tab for each: it is where a workspace is selected.
     if (cmd === "plane_pins") return { project: false, workspaces: ["alpha", "beta"], missing: [] };
     if (cmd === "plane_sidebar")
@@ -150,7 +152,7 @@ function core() {
       return { entries: [], more: 0 };
     }
     if (cmd === "plane_file") return { kind: "text", text: "read me\n" };
-    if (cmd === "reopened_focus") return null;
+    if (cmd === "reopened_focuses") return [];
     if (cmd === "chat_states") return [];
     if (cmd === "chats_that_would_not_start") return [];
     if (cmd === "running_sessions") return [];
@@ -325,10 +327,11 @@ describe("Explorer in sections (#1677)", () => {
     const before = explorer().getByRole("treegrid", { name: "Files of alpha" });
     expect(await within(before).findByRole("row", { name: /^README\.md/ })).toBeVisible();
 
-    // Picked in the Repos view, which is what Files lists (P-10).
+    // Picked in the Repos view, which is what Files lists (P-10): the workspace's one narrowing,
+    // the cockpit's, since the pick retired into it (N1, R-376).
     await userEvent.click(await reposView().findByRole("row", { name: /^one/ }));
 
-    const after = await explorer().findByRole("treegrid", { name: "Files of one in svc" });
+    const after = await explorer().findByRole("treegrid", { name: "Files of one" });
     expect(await within(after).findByRole("row", { name: /^lib\.rs/ })).toBeVisible();
     // A branch is one row of Repos and branches: its files are drawn once, in Files.
     expect(

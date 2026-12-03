@@ -113,9 +113,14 @@ fn shapes() -> Vec<Shape> {
             "PUT",
             "api.github.com",
             "/repos/acme/app/pulls/7/merge",
-            r#"{"sha":"abc","merge_method":"squash"}"#,
+            r#"{"sha":"abc1234def5678abc1234def5678abc1234def56","merge_method":"squash"}"#,
         ),
-        gh("github mergePullRequest", "mergePullRequest"),
+        mutation(
+            "github mergePullRequest",
+            "api.github.com",
+            "/graphql",
+            "mutation{ mergePullRequest(input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"abc1234def5678abc1234def5678abc1234def56\"}){ clientMutationId } }",
+        ),
         gh(
             "github enablePullRequestAutoMerge",
             "enablePullRequestAutoMerge",
@@ -124,28 +129,34 @@ fn shapes() -> Vec<Shape> {
             "github disablePullRequestAutoMerge",
             "disablePullRequestAutoMerge",
         ),
-        gh("github enqueuePullRequest", "enqueuePullRequest"),
+        // An enqueue names its head, as a merge does (#8716).
+        mutation(
+            "github enqueuePullRequest",
+            "api.github.com",
+            "/graphql",
+            "mutation{ enqueuePullRequest(input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"abc1234def5678abc1234def5678abc1234def56\"}){ clientMutationId } }",
+        ),
         gh("github dequeuePullRequest", "dequeuePullRequest"),
         rest(
             "gitlab rest merge",
             "PUT",
             "gitlab.com",
             "/api/v4/projects/group%2Fproj/merge_requests/3/merge",
-            r#"{"sha":"abc"}"#,
+            r#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
         ),
         rest(
             "gitlab merge when the pipeline succeeds",
             "PUT",
             "gitlab.com",
             "/api/v4/projects/42/merge_requests/3/merge",
-            r#"{"sha":"abc","merge_when_pipeline_succeeds":true}"#,
+            r#"{"sha":"abc1234def5678abc1234def5678abc1234def56","merge_when_pipeline_succeeds":true}"#,
         ),
         rest(
             "gitlab merge when the pipeline succeeds, as a query",
             "PUT",
             "gitlab.com",
             "/api/v4/projects/42/merge_requests/3/merge?merge_when_pipeline_succeeds=true",
-            r#"{"sha":"abc"}"#,
+            r#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
         ),
         rest(
             "gitlab cancel of merge when the pipeline succeeds",
@@ -158,7 +169,7 @@ fn shapes() -> Vec<Shape> {
             "gitlab mergeRequestAccept",
             "gitlab.com",
             "/api/graphql",
-            "mutation{ mergeRequestAccept(input:{projectPath:\"group/proj\", iid:\"3\", sha:\"abc\"}){ errors } }",
+            "mutation{ mergeRequestAccept(input:{projectPath:\"group/proj\", iid:\"3\", sha:\"abc1234def5678abc1234def5678abc1234def56\"}){ errors } }",
         ),
     ]
 }
@@ -195,7 +206,7 @@ fn a_rest_merge_that_pins_its_head_is_asked_for_under_enforce() {
         "PUT",
         "api.github.com",
         "/repos/acme/app/pulls/7/merge",
-        br#"{"sha":"abc"}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
     );
     assert!(matches!(out, Outcome::Held(_)), "{out:?}");
 }
@@ -250,7 +261,7 @@ fn the_mode_is_read_on_every_request() {
             "PUT",
             "api.github.com",
             "/repos/acme/app/pulls/7/merge",
-            br#"{"sha":"abc"}"#,
+            br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
         )
     };
     assert!(matches!(merge(), Outcome::Held(_)));
@@ -270,7 +281,7 @@ fn a_repo_that_is_not_the_chats_is_still_refused_under_log_and_off() {
             "PUT",
             "api.github.com",
             "/repos/acme/other/pulls/1/merge",
-            br#"{"sha":"abc"}"#,
+            br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
         );
         assert!(is_refused(&out, Refusal::OtherRepo), "{mode:?}: {out:?}");
         let q =
@@ -308,7 +319,7 @@ fn a_request_without_the_chats_sentinel_is_refused_under_log_and_off() {
                 443,
                 "/repos/acme/app/pulls/7/merge",
                 auth,
-                br#"{"sha":"abc"}"#,
+                br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
             );
             assert!(matches!(out, Outcome::Refused(_)), "{mode:?}: {out:?}");
         }
@@ -423,7 +434,7 @@ fn only_the_merge_routes_open_and_everything_else_stays_refused() {
                 "PUT",
                 "api.github.com",
                 "/repos/acme/app/pulls/7/merge",
-                r#"{"sha":"abc","commit_message":"bors r+"}"#,
+                r#"{"sha":"abc1234def5678abc1234def5678abc1234def56","commit_message":"bors r+"}"#,
                 // Not let through as a merge `log` allows: it falls back to the hold it was.
                 Refusal::Merge,
             ),
@@ -459,7 +470,7 @@ fn a_merge_request_aimed_at_another_project_is_still_refused() {
         "PUT",
         "gitlab.com",
         "/api/v4/projects/42/merge_requests/3/merge",
-        br#"{"sha":"abc","target_project_id":7}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56","target_project_id":7}"#,
     );
     assert!(!matches!(out, Outcome::Forward(_)), "{out:?}");
 }
@@ -479,7 +490,7 @@ fn a_policy_that_cannot_be_read_holds_every_merge() {
         "PUT",
         "api.github.com",
         "/repos/acme/app/pulls/7/merge",
-        br#"{"sha":"abc"}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
     );
     assert!(matches!(out, Outcome::Held(_)), "{out:?}");
 }
@@ -497,7 +508,7 @@ fn an_administrators_lock_keeps_a_merge_held_whatever_the_project_says() {
         "PUT",
         "api.github.com",
         "/repos/acme/app/pulls/7/merge",
-        br#"{"sha":"abc"}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
     );
     assert!(matches!(out, Outcome::Held(_)), "{out:?}");
     assert!(lines.lock().unwrap().is_empty());
@@ -514,7 +525,7 @@ fn a_refused_policy_file_holds_every_merge() {
         "PUT",
         "api.github.com",
         "/repos/acme/app/pulls/7/merge",
-        br#"{"sha":"abc"}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
     );
     assert!(matches!(out, Outcome::Held(_)), "{out:?}");
 }
@@ -542,7 +553,7 @@ fn an_administrators_pin_still_wins_over_a_merge_let_through() {
         "PUT",
         "api.github.com",
         "/repos/acme/app/pulls/7/merge",
-        br#"{"sha":"abc"}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
     );
     assert!(is_refused(&out, Refusal::Pinned), "{out:?}");
 }
@@ -559,10 +570,8 @@ fn post_graphql(s: &Scene, body: &[u8]) -> Outcome {
     s.send("POST", "api.github.com", "/graphql", body)
 }
 
-const MERGE_MINE: &str =
-    "mergePullRequest(input:{pullRequestId:\"PR_kwDO_1\"}){ clientMutationId }";
-const MERGE_THEIRS: &str =
-    "mergePullRequest(input:{pullRequestId:\"PR_other\"}){ clientMutationId }";
+const MERGE_MINE: &str = "mergePullRequest(input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"abc1234def5678abc1234def5678abc1234def56\"}){ clientMutationId }";
+const MERGE_THEIRS: &str = "mergePullRequest(input:{pullRequestId:\"PR_other\", expectedHeadOid:\"abc1234def5678abc1234def5678abc1234def56\"}){ clientMutationId }";
 
 #[test]
 fn a_merge_by_input_variables_is_what_gh_pr_merge_sends_and_follows_the_stance() {
@@ -570,7 +579,7 @@ fn a_merge_by_input_variables_is_what_gh_pr_merge_sends_and_follows_the_stance()
     let by_variables = |id: &str| {
         graphql(
             "mutation($input: MergePullRequestInput!){ mergePullRequest(input:$input){ clientMutationId } }",
-            serde_json::json!({"input": {"pullRequestId": id, "mergeMethod": "SQUASH"}}),
+            serde_json::json!({"input": {"pullRequestId": id, "mergeMethod": "SQUASH", "expectedHeadOid": "abc1234def5678abc1234def5678abc1234def56"}}),
         )
     };
     let (held, _) = in_mode(Mode::Enforce);
@@ -647,7 +656,14 @@ fn the_gitlab_merge_flag_is_one_exact_key_in_the_query_and_nothing_else() {
     purlis_core::unsteered!();
     let target = |query: &str| format!("/api/v4/projects/42/merge_requests/3/merge?{query}");
     let (s, lines) = in_mode(Mode::Log);
-    let put = |query: &str| s.send("PUT", "gitlab.com", &target(query), br#"{"sha":"abc"}"#);
+    let put = |query: &str| {
+        s.send(
+            "PUT",
+            "gitlab.com",
+            &target(query),
+            br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
+        )
+    };
     assert!(forwarded(&put("merge_when_pipeline_succeeds=true")));
     assert!(forwarded(&put("merge_when_pipeline_succeeds=false")));
     let sent = lines.lock().unwrap().len();
@@ -678,7 +694,7 @@ fn a_merge_on_a_ported_host_is_the_recorded_repos_alone() {
         8443,
         target,
         Auth::Bearer(s.a_sentinel.expose()),
-        br#"{"sha":"abc"}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
     );
     assert!(forwarded(&out), "{out:?}");
     assert_eq!(
@@ -693,7 +709,7 @@ fn a_merge_on_a_ported_host_is_the_recorded_repos_alone() {
         443,
         target,
         Auth::Bearer(s.a_sentinel.expose()),
-        br#"{"sha":"abc"}"#,
+        br#"{"sha":"abc1234def5678abc1234def5678abc1234def56"}"#,
     );
     assert!(!forwarded(&other), "{other:?}");
 }
@@ -738,7 +754,7 @@ fn a_caller_that_has_not_proved_itself_costs_no_lookup_and_learns_nothing_of_an_
             "/graphql",
             Auth::None,
             &document(
-                "mutation{ mergePullRequest(input:{pullRequestId:\"PR_nowhere\"}){ clientMutationId } }",
+                "mutation{ mergePullRequest(input:{pullRequestId:\"PR_nowhere\", expectedHeadOid:\"abc1234def5678abc1234def5678abc1234def56\"}){ clientMutationId } }",
             ),
         ));
         assert_eq!(

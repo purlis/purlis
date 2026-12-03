@@ -56,7 +56,19 @@ it holds every merge for your press, though the hook runs `watch` as `log`. Unde
 merge through its own forge route (REST, GraphQL, auto-merge, the merge queue, GitLab's merge and
 merge when the pipeline succeeds, and so `gh pr merge` and `glab mr merge`) goes through, and
 `log` writes one line to the chat's enforcement log (the chat and the repo, never the request);
-under `enforce` it is still a held act the window asks you about. Only a repo your chat's own run
+under `enforce` it is still a held act the window asks you about. **A merge or an enqueue goes
+through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
+a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and
+`enqueuePullRequest` their `expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's
+merge its `sha`, each a whole commit id of 40 or 64 hex digits. The pin is read from the bytes the
+forge is sent. One that is not pinned is held in every mode, since the forge, or the queue, would
+merge whatever the head is when it reads it (#8712, #8716). **Auto-merge is not pinned by this
+rule**: under `enforce` the route and the hook refuse it and ask nobody, since your press merges
+at once; under `log` or `off`, GitHub's `enablePullRequestAutoMerge` goes through as it is sent,
+with or without `expectedHeadOid`, and without it the forge merges whatever head the request has
+when its checks pass. (GitLab's merge when the pipeline succeeds is a REST merge, so it names its
+`sha`.) Keep `enforce`, or the forge's own setting that allows auto-merge off, if a chat
+should not merge a head pushed later. Only a repo your chat's own run
 recorded, a branch merge, a tag, a release, a ruleset and the repository's administration stay
 refused, an administrator's lock keeps the family enforced, and a policy purlis cannot read is
 `enforce` (ADR 0128, amended 2026-11-22).

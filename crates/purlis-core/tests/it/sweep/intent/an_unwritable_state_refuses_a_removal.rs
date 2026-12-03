@@ -67,6 +67,7 @@ fn an_unwritable_state_refuses_a_removal() {
             dry_run: false,
             keep_branches: false,
             forge: purlis_core::finished::Forge::none(),
+            open: &purlis_core::dispatchplace::OpenChats::nobody,
             records: &s.records,
         },
         &purlis_core::prune::Asker {

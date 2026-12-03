@@ -1,0 +1,90 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **`pressure_holds_tasks_and_never_the_person`** (R-542, design §12), with the cases phase 2
+//! holds (D3, #8163): 50 GB / 10% on two filesystems, the 5 GB hysteresis, the floor reading,
+//! and, before the first yes, no build output cleared at all (nothing clears in phase 2).
+//! Phase 4's D5 adds the task hold, Start anyway and the one-per-reading resume at 20 GB, and
+//! D4 the clearing above and at the floor.
+
+use std::sync::Arc;
+
+use purlis_core::forge::budget::VirtualClock;
+use purlis_core::reposmodel::Pressure;
+
+use super::{GB, MINUTE, advance_to_its_due, both_lanes, then_idle, two_disks, worker_on};
+
+#[test]
+fn pressure_holds_tasks_and_never_the_person() {
+    // alpha: 400 GB, so 50 GB; beta: 1 TB, so 100 GB.
+    let disks = two_disks(60 * GB, 400 * GB, 120 * GB, 1_000 * GB);
+    let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+    let worker = worker_on(&disks, &clock);
+    then_idle(&clock, || worker.swept(&both_lanes(), &[]));
+    let pressure = |worker: &purlis_core::measure::worker::Worker| -> Vec<Pressure> {
+        worker
+            .disks()
+            .disks
+            .into_iter()
+            .map(|disk| disk.pressure)
+            .collect()
+    };
+    assert_eq!(pressure(&worker), [Pressure::Off, Pressure::Off]);
+
+    // Each step is one 60 s reading: (alpha's free, beta's free, what each disk reads).
+    let on50 = Pressure::On { threshold: 50e9 };
+    let on100 = Pressure::On { threshold: 100e9 };
+    let steps = [
+        (
+            49,
+            120,
+            [on50.clone(), Pressure::Off],
+            "50 GB on the small disk",
+        ),
+        (
+            60,
+            99,
+            [Pressure::Off, on100.clone()],
+            "10% on the large one; the small off past 55",
+        ),
+        (
+            54,
+            104,
+            [Pressure::Off, on100.clone()],
+            "on stays on until the threshold plus 5 GB",
+        ),
+        (52, 105, [Pressure::Off, Pressure::Off], "off at 105"),
+        (
+            14,
+            105,
+            [Pressure::Floor, Pressure::Off],
+            "under 15 GB is the floor",
+        ),
+        (
+            15,
+            105,
+            [on50.clone(), Pressure::Off],
+            "at 15 GB it is pressure, not the floor",
+        ),
+        (54, 105, [on50, Pressure::Off], "and holds until 55"),
+        (55, 105, [Pressure::Off, Pressure::Off], "off at 55"),
+    ];
+    for (alpha, beta, is, why) in steps {
+        disks.volumes.set_free(&disks.alpha, alpha * GB);
+        disks.volumes.set_free(&disks.beta, beta * GB);
+        advance_to_its_due(&clock, MINUTE);
+        assert_eq!(pressure(&worker), is, "{why}");
+    }
+
+    // At the floor, before the first yes: no build output was cleared.
+    disks.volumes.set_free(&disks.alpha, GB);
+    advance_to_its_due(&clock, MINUTE);
+    assert_eq!(pressure(&worker)[0], Pressure::Floor);
+    for root in [&disks.alpha, &disks.beta] {
+        assert!(
+            root.join("api/lane/target/debug/app").exists(),
+            "{} keeps its build output",
+            root.display()
+        );
+    }
+}

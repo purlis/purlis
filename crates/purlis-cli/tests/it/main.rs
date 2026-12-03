@@ -38,6 +38,8 @@ mod a_chats_ssh_reaches_a_listed_host_through_its_route;
 mod a_chats_ssh_route_carries_from_inside_its_sandbox;
 mod a_file_tool_names_its_path_to_the_app_and_nowhere_else;
 mod a_finder_launch_finds_the_harness;
+#[cfg(unix)]
+mod a_folder_being_removed_is_held;
 mod a_guard_decides_within_its_budget;
 mod a_harness_denial_hook_sends_one_tool_line_and_never_its_reason;
 mod a_harness_denial_hook_tells_the_app_its_reason_on_a_line_of_its_own;

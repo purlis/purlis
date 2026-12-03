@@ -1744,7 +1744,7 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "recent_planes",
     "relaunch_ask",
     "rename_chat",
-    "reopened_focus",
+    "reopened_focuses",
     "reopened_layout",
     "reopened_views",
     "repo_instructions",

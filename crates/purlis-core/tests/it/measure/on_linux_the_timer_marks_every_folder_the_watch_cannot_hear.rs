@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::Carried;
-use purlis_core::measure::FixedVolume;
+use purlis_core::measure::Volumes;
 use purlis_core::measure::worker::Shown;
 use purlis_core::sweep::Limits;
 
@@ -27,7 +27,8 @@ fn on_linux_the_timer_marks_every_folder_the_watch_cannot_hear() {
             &p.plane,
             &clock,
             &measure,
-            Arc::new(FixedVolume::new(1, 2)),
+            // No disk: free space, read every minute where there is one, is D3's.
+            Arc::new(Volumes::new()),
             &Shown::new(),
             Carried::default(),
             None,

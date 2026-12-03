@@ -744,6 +744,180 @@ fn a_socket_allowed_once_goes_when_the_session_it_was_allowed_in_ends() {
     chats.close(third).expect("closed");
 }
 
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn only_a_restart_owed_solely_a_new_forge_route_is_held_to_its_earlier_route() {
+    // #8673 round 2: holding a restart to the route its earlier run has keeps the old program
+    // running, with everything it had. That is right for the relaunch put-back (#7962) alone; a
+    // restart owed for a tightening always happens.
+    use purlis_core::sandbox::grant::What;
+    let plane = tempfile::tempdir().expect("a plane");
+    let chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(Pretend::default()),
+        plane.path().to_path_buf(),
+    );
+    let size = Size {
+        columns: 80,
+        rows: 24,
+    };
+    let chat = Chat {
+        program: "/bin/sleep".to_owned(),
+        args: vec!["5".to_owned()],
+        name: "put back".to_owned(),
+        ..Default::default()
+    };
+    let session = chats.start(&chat, size).expect("started");
+    let id = chats.id_of(session).expect("an id");
+    let owed = |told: &[&str]| -> Vec<String> { told.iter().map(|&one| one.to_owned()).collect() };
+
+    assert_eq!(
+        chats
+            .take_route_hold(session, &owed(&[A_NEW_FORGE_ROUTE]))
+            .held,
+        Some(id.clone()),
+        "the relaunch put-back is held"
+    );
+    // A server's grant taken back by the person (`owe_restart_serving`), beside the put-back.
+    let taken_back = "⬢ purlis: running a server on port `3000` — taken back by the person; \
+                      this chat restarted without it.";
+    assert_eq!(
+        chats
+            .take_route_hold(session, &owed(&[A_NEW_FORGE_ROUTE, taken_back]))
+            .held,
+        None,
+        "a grant taken back restarts"
+    );
+    // The person's own Restart, which tells nothing.
+    assert_eq!(chats.take_route_hold(session, &[]).held, None);
+
+    // A grant revoked since it last restarted narrows the restart, whatever it is owed.
+    let host = What::Host(purlis_core::sandbox::hosts::Host::parse("a.example").unwrap());
+    chats.hold_grant(session, host.clone(), 1).expect("granted");
+    assert!(chats.revoke(&id, &host));
+    assert_eq!(
+        chats
+            .take_route_hold(session, &owed(&[A_NEW_FORGE_ROUTE]))
+            .held,
+        None,
+        "a revoke restarts"
+    );
+    chats.close(session).expect("closed");
+}
+
+/// A chat put back after an app restart, as [`Chats::start_recorded_told`] leaves it: owed a
+/// restart solely for a new forge route (#7962), with nothing taken back from it yet.
+#[cfg(feature = "forge-wiring")]
+fn a_chat_owed_only_a_new_route() -> (tempfile::TempDir, Chats, u32, String) {
+    let plane = tempfile::tempdir().expect("a plane");
+    let chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(Pretend::default()),
+        plane.path().to_path_buf(),
+    );
+    let chat = Chat {
+        program: "/bin/sleep".to_owned(),
+        args: vec!["5".to_owned()],
+        name: "put back".to_owned(),
+        ..Default::default()
+    };
+    let size = Size {
+        columns: 80,
+        rows: 24,
+    };
+    let session = chats.start(&chat, size).expect("started");
+    let id = chats.id_of(session).expect("an id");
+    chats.owe_restart(session, A_NEW_FORGE_ROUTE.to_owned());
+    (plane, chats, session, id)
+}
+
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_restart_the_person_asks_for_on_a_chat_owed_a_new_route_is_never_held_to_its_route() {
+    // #8704 round 3: a project-level tightening (a host, folder, socket, service or port revoked
+    // for every chat, a pin or policy changed) reaches a running chat only through the restart
+    // the person asks for. On a chat put back, which is owed a new route already, that ask
+    // added nothing to what it is told, so the restart stayed "solely a new route" and was held:
+    // with the forge offline it never started, and the old program kept the looser sandbox.
+    let (_plane, chats, session, id) = a_chat_owed_only_a_new_route();
+    let told = lock(&chats.owed)[&session].clone();
+    assert_eq!(
+        chats.take_route_hold(session, &told).held,
+        Some(id),
+        "held before the person asks"
+    );
+
+    chats.ask_restart(session).expect("asked");
+
+    let told = lock(&chats.owed)[&session].clone();
+    assert_eq!(told, [A_NEW_FORGE_ROUTE], "the ask tells it nothing more");
+    assert_eq!(
+        chats.take_route_hold(session, &told).held,
+        None,
+        "an asked restart starts, with no route if none can be made"
+    );
+    chats.close(session).expect("closed");
+}
+
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_host_allow_ended_by_keep_blocked_is_never_held_to_its_route() {
+    // #8704 round 3: Keep blocked takes a chat's Allow of the host back as a Revoke does, so
+    // its next restart narrows it and is never held to the old run's route either.
+    use purlis_core::sandbox::grant::What;
+    let (_plane, chats, session, id) = a_chat_owed_only_a_new_route();
+    let host = purlis_core::sandbox::grant::host("live.example.com").expect("a host");
+    chats
+        .hold_grant(session, What::Host(host.clone()), 1)
+        .expect("held");
+
+    assert!(chats.end_grants_of_host(session, &id, &host, &|_, _| Ok(())));
+
+    let told = lock(&chats.owed)[&session].clone();
+    assert_eq!(
+        chats.take_route_hold(session, &told).held,
+        None,
+        "a host taken back restarts"
+    );
+    chats.close(session).expect("closed");
+}
+
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_restarts_narrowed_mark_is_taken_once_and_decides_whether_it_is_held() {
+    // #8704 round 3: the mark is taken and read in one hold, so a revoke between a look and a
+    // take can never be taken unread. What was taken decides `held`, and is handed back for a
+    // restart that does not start to put back.
+    use purlis_core::sandbox::grant::What;
+    let (_plane, chats, session, id) = a_chat_owed_only_a_new_route();
+    let told = lock(&chats.owed)[&session].clone();
+    let host = What::Host(purlis_core::sandbox::hosts::Host::parse("a.example").unwrap());
+    chats.hold_grant(session, host.clone(), 1).expect("granted");
+    assert!(chats.revoke(&id, &host));
+
+    assert_eq!(
+        chats.take_route_hold(session, &told),
+        RouteHold {
+            held: None,
+            narrowed: Some(id.clone()),
+        },
+        "narrowed: taken, and not held"
+    );
+    assert!(
+        !lock(&chats.narrowed_since).contains(&id),
+        "the mark is gone with the take"
+    );
+    assert_eq!(
+        chats.take_route_hold(session, &told),
+        RouteHold {
+            held: Some(id),
+            narrowed: None,
+        },
+        "the next restart, narrowed by nothing since, is held again"
+    );
+    chats.close(session).expect("closed");
+}
+
 #[test]
 fn a_chats_grants_are_its_own_queue_its_restart_and_end_when_it_closes() {
     // #1342 and #1348 (D-1348-1).
@@ -1278,7 +1452,7 @@ fn no_claude_sandbox_for(chats: &Chats, root: &std::path::Path) {
     }
 }
 
-fn chat(program: &str, name: &str, resume: Option<&str>) -> Chat {
+pub(crate) fn chat(program: &str, name: &str, resume: Option<&str>) -> Chat {
     Chat {
         program: program.to_owned(),
         args: vec![],
@@ -1529,9 +1703,9 @@ fn the_branch_the_window_focused_is_written_into_the_record_once() {
     // FM-5: the cockpit's branch is remembered with the window's views.
     let (chats, wrote) = recorded();
 
-    chats.hold_focus(Some(a_focus()));
+    chats.hold_focus(Some(a_focus()), each(&[a_focus()]));
     let so_far = lock(&wrote).len();
-    chats.hold_focus(Some(a_focus()));
+    chats.hold_focus(Some(a_focus()), each(&[a_focus()]));
 
     let last = lock(&wrote).last().cloned().expect("a record was written");
     assert_eq!(last.focus, Some(a_focus()));
@@ -1540,8 +1714,39 @@ fn the_branch_the_window_focused_is_written_into_the_record_once() {
         so_far,
         "the same focus was written twice"
     );
-    chats.hold_focus(None);
+    chats.hold_focus(None, BTreeMap::new());
     assert_eq!(lock(&wrote).last().cloned().unwrap().focus, None);
+}
+
+/// `focuses` keyed by each focus's workspace.
+fn each(focuses: &[Focus]) -> BTreeMap<String, Focus> {
+    focuses
+        .iter()
+        .map(|focus| (focus.workspace.clone(), focus.clone()))
+        .collect()
+}
+
+#[test]
+fn each_workspaces_narrowing_is_written_into_the_record_and_followed_by_a_rename() {
+    // R-377 (N1): every workspace's narrowing, not only the front one's, is kept.
+    let (chats, wrote) = recorded();
+    let beta = Focus {
+        workspace: "beta".into(),
+        repo: "web".into(),
+        piece: None,
+    };
+
+    chats.hold_focus(Some(a_focus()), each(&[a_focus(), beta.clone()]));
+
+    let last = lock(&wrote).last().cloned().expect("a record was written");
+    assert_eq!(last.focus, Some(a_focus()));
+    assert_eq!(last.focuses, each(&[a_focus(), beta.clone()]));
+
+    // Another workspace narrowed while the front one's stands is a change, and written.
+    let so_far = lock(&wrote).len();
+    chats.hold_focus(Some(a_focus()), each(&[a_focus()]));
+    assert_eq!(lock(&wrote).len(), so_far + 1);
+    assert_eq!(chats.focuses(), each(&[a_focus()]));
 }
 
 #[test]
@@ -1551,12 +1756,13 @@ fn a_record_s_focus_is_held_for_the_window_when_it_is_put_back() {
     chats.put_back(
         &Record {
             focus: Some(a_focus()),
+            focuses: each(&[a_focus()]),
             ..Default::default()
         },
         SIZE,
     );
 
-    assert_eq!(chats.focus(), Some(a_focus()));
+    assert_eq!(chats.focuses(), each(&[a_focus()]));
     assert!(lock(&wrote).is_empty(), "putting a record back wrote it");
 }
 
@@ -4398,6 +4604,7 @@ fn putting_a_record_back_writes_it_once_when_every_chat_is_back() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4678,6 +4885,7 @@ fn the_chat_that_was_in_front_comes_back_in_front() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4710,6 +4918,7 @@ fn a_record_is_put_back_as_one_session_for_each_chat_it_holds() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4734,6 +4943,7 @@ fn a_chat_put_back_with_a_conversation_is_resumed_by_it() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4772,6 +4982,7 @@ fn the_chat_that_was_in_front_is_the_one_the_window_is_told_to_show() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4798,6 +5009,7 @@ fn a_chat_put_back_with_no_conversation_says_so_and_starts_a_new_one() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4824,6 +5036,7 @@ fn the_record_names_the_process_each_chat_runs_as_now_and_not_the_one_it_was_put
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4889,6 +5102,7 @@ fn a_claude_chat_reopened_after_its_workspace_was_renamed_starts_fresh_and_says_
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     };
     // What `charter workspace rename alpha beta` does to the record.
     assert!(purlis_core::wscmd::rename::Move::in_plane(&root, "alpha", "beta").record(&mut record));
@@ -4932,6 +5146,7 @@ fn a_chat_that_could_not_be_started_stays_in_the_record_for_the_next_launch() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -4974,6 +5189,7 @@ fn a_record_cannot_ask_a_launch_to_start_an_unbounded_number_of_programs() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5007,6 +5223,7 @@ fn a_chat_that_could_not_be_started_is_named_with_the_reason() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5033,6 +5250,7 @@ fn a_chat_that_could_not_be_started_is_still_recorded_after_a_later_change() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5054,6 +5272,7 @@ fn one_recorded(program: &str) -> Record {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
     }
 }
 
@@ -5498,6 +5717,7 @@ fn of_two_waiting_chats_with_one_name_forget_drops_only_the_one_named_by_its_id(
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5550,6 +5770,7 @@ fn a_record_holding_one_id_twice_puts_back_two_chats_with_their_own_ids_and_keep
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5748,6 +5969,7 @@ fn a_chat_whose_program_has_gone_is_left_out_and_the_others_still_come_back() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5973,6 +6195,7 @@ fn a_record_written_before_chats_kept_their_numbers_is_put_back_as_it_always_was
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -5996,6 +6219,7 @@ fn a_chat_put_back_is_one_the_next_quit_records_again() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );
@@ -8273,6 +8497,7 @@ fn a_chat_put_back_keeps_the_name_it_was_given() {
             clone_seat: None,
             layout: None,
             focus: None,
+            focuses: Default::default(),
         },
         SIZE,
     );

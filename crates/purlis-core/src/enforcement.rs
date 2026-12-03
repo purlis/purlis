@@ -1708,7 +1708,10 @@ pub fn resolved_once<T>(work: impl FnOnce() -> T) -> T {
 fn resolve_in_the_app(root: &Path) -> Resolved {
     #[cfg(test)]
     RESOLUTIONS.with(|count| count.set(count.get() + 1));
-    let accepted = accepted(root);
+    // The counter of the record read here, so a tightening decided over it is kept only over it
+    // (the review of #8700).
+    let (record, counter) = crate::sandbox::local::policy_accepted_as_read(root);
+    let accepted = accepted_of(root, record);
     let settings = Settings::read(root);
     let resolved = Resolved::accepting(
         &Resolved::of(&settings, &crate::sandbox::policy::Locks::of(root)),
@@ -1718,9 +1721,9 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
     // once is no tightening the project made, and would need a press to undo.
     if resolved != accepted
         && !settings.unread
-        && let Err(why) = crate::sandbox::local::accept_policy(root, resolved.as_kept())
+        && let Err(why) = crate::sandbox::local::keep_tightening(root, resolved.as_kept(), counter)
     {
-        tracing::warn!("purlis: the accepted policy was not kept ({why})");
+        tracing::warn!("purlis: the accepted policy was not kept ({why}); it is tried again later");
     }
     resolved
 }
@@ -1838,6 +1841,11 @@ pub struct Standing {
     /// what happens after an update macOS treats as a different app. Then nothing holds, and
     /// the press is [`press_with_new_key`].
     pub key_foreign: bool,
+    /// **Why the acceptance is not kept, where the keyring did not take its seal** (#8684): what
+    /// it said, in a sentence with no secret. Broken meanwhile, which is strict; purlis keeps it
+    /// again on a later read once the keyring answers
+    /// ([`crate::sandbox::local::keep_tightening`]).
+    pub seal_not_kept: Option<String>,
     /// Whether this plane's acceptance broke because purlis replaced its seal key on this
     /// machine since it was sealed (#7714), never because something edited it
     /// ([`crate::sandbox::local::broken_by_a_new_key`]): enforced as broken all the same.
@@ -1924,6 +1932,7 @@ pub fn standing(root: &Path) -> Standing {
         unsealed: broken,
         key_foreign: crate::secrets::seal::key_is_foreign(),
         new_key: crate::sandbox::local::broken_by_a_new_key(root),
+        seal_not_kept: crate::sandbox::local::seal_not_kept(root),
         nevers_new_key: crate::dispatchnever::vouched_for_a_new_key(root),
         nevers_to_keep: crate::dispatchnever::to_keep_after_a_new_key(root),
         nevers_unshowable: crate::dispatchnever::holds_a_name_it_cannot_show(root),

@@ -687,20 +687,29 @@ impl From<purlis_core::reopen::Focus> for Focused {
     }
 }
 
-/// The branch this plane's window had its sidebar focused on when it was last recorded — at a
-/// launch, the record's — or `null` for the whole workspace.
+/// **Each workspace's narrowing** this plane's window had when it was last recorded (R-377, N1):
+/// at a launch, the record's `focuses`, with a record's lone `focus` read as its workspace's
+/// entry. Empty while no workspace is narrowed.
 #[tauri::command]
 #[specta::specta]
-pub(crate) fn reopened_focus(
+pub(crate) fn reopened_focuses(
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
-) -> Result<Option<Focused>, String> {
-    Ok(planes.held(&plane)?.chats().focus().map(Focused::from))
+) -> Result<Vec<Focused>, String> {
+    Ok(planes
+        .held(&plane)?
+        .chats()
+        .focuses()
+        .into_values()
+        .map(Focused::from)
+        .collect())
 }
 
-/// Which branch the window's sidebar is focused on now, or `null` for the whole workspace, so
-/// the record brings it back with the view tabs at the next launch. A name charter would not
-/// mint is refused rather than written down.
+/// What the window is narrowed to now (R-377, N1): `focus`, the workspace in front's narrowing
+/// or `null` for its whole, and `focuses`, every workspace's, one entry each, so the record
+/// brings each back at the next launch. **Only `focus` feeds the branch watch** (UI.6, review3
+/// H4): the workspace in front is the one on screen. A name purlis would not mint is refused
+/// rather than written down.
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn window_focus(
@@ -708,6 +717,7 @@ pub(crate) fn window_focus(
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     focus: Option<Focused>,
+    focuses: Vec<Focused>,
 ) -> Result<(), String> {
     use tauri::Manager as _;
     let focus = focus.map(held_focus).transpose()?;
@@ -721,11 +731,31 @@ pub(crate) fn window_focus(
             repo: focus.repo.clone(),
             piece: focus.piece.clone(),
         });
-    planes.held(&plane)?.chats().hold_focus(focus);
+    // The front's watch is fed first: nothing about another workspace's narrowing stops it.
     window
         .state::<crate::branchwatch::BranchWatch>()
         .focus(window.label(), cockpit);
+    let focuses = held_focuses(focuses)?;
+    planes.held(&plane)?.chats().hold_focus(focus, focuses);
     Ok(())
+}
+
+/// Every workspace's narrowing as the window said it, keyed by its workspace: one entry each.
+/// **An entry purlis would not mint is dropped**, as the record drops one on the way in
+/// (`reopen::focuses_held`), and the others are kept.
+fn held_focuses(
+    focuses: Vec<Focused>,
+) -> Result<std::collections::BTreeMap<String, purlis_core::reopen::Focus>, String> {
+    let mut each = std::collections::BTreeMap::new();
+    for focus in focuses {
+        let Ok(focus) = held_focus(focus) else {
+            continue;
+        };
+        if each.insert(focus.workspace.clone(), focus).is_some() {
+            return Err("A workspace has one narrowing, and the window named two.".to_owned());
+        }
+    }
+    Ok(each)
 }
 
 /// The focus the window said, held to the names charter mints.
@@ -761,6 +791,22 @@ mod tests {
                 .expect("approved");
         }
         (dir, config)
+    }
+
+    #[test]
+    fn each_workspaces_narrowing_is_held_once_and_to_the_names_purlis_mints() {
+        let focused = |workspace: &str, repo: &str| Focused {
+            workspace: workspace.into(),
+            repo: repo.into(),
+            piece: None,
+        };
+        let each = held_focuses(vec![focused("alpha", "svc"), focused("beta", "web")]).unwrap();
+        assert_eq!(each.keys().collect::<Vec<_>>(), ["alpha", "beta"]);
+        assert!(held_focuses(vec![focused("alpha", "svc"), focused("alpha", "web")]).is_err());
+        // One entry purlis would not mint is dropped, as the record drops it on the way in, and
+        // the others are kept: it never costs the front workspace its watch (review of #8701).
+        let kept = held_focuses(vec![focused("alpha", "svc"), focused("beta", "a/b")]).unwrap();
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["alpha"]);
     }
 
     #[test]

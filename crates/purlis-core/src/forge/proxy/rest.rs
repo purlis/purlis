@@ -298,6 +298,51 @@ fn merge_class(kind: Kind, method: &str, rel: &[String]) -> Option<Class> {
         .then_some(Class::MergeWrite)
 }
 
+/// **Whether `method` on `rel` merges now**: GitHub's pull request merge and GitLab's merge
+/// request merge, the merge routes of [`merge_class`] that must name the head they merge
+/// ([`pins_its_head`]). GitLab's cancel of merge-when-pipeline-succeeds merges nothing.
+fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
+    method == "PUT"
+        && match kind {
+            Kind::GitHub => matches(rel, &["pulls", "#", "merge"]),
+            Kind::GitLab => matches(rel, &["merge_requests", "#", "merge"]),
+        }
+}
+
+/// **Whether a merge's body names the head it merges**: one `sha`, a whole commit id in hex
+/// (#8712). The forge merges only while the head is that commit, so what is merged is what was
+/// pinned.
+///
+/// In a JSON body the `sha` is a JSON string (#8716): a number, read as its digits, would be sent
+/// as a number. On GitHub the body is JSON: a form-encoded pin holds only while GitHub keeps
+/// refusing a body that is not JSON. GitLab reads a form's `sha` as the pin it is.
+fn pins_its_head(kind: Kind, body: Option<&Body>) -> bool {
+    let Some(body) = body else {
+        return false;
+    };
+    match &body.json {
+        Some(json) => {
+            body.form.is_empty()
+                && matches!(json.get("sha"), Some(serde_json::Value::String(sha))
+                    if super::graphql::is_commit_id(sha))
+        }
+        None => {
+            kind == Kind::GitLab
+                && matches!(body_values(body, "sha").as_slice(),
+                    [sha] if super::graphql::is_commit_id(sha))
+        }
+    }
+}
+
+/// The merge method a GitHub merge's body names, where it is one value and one of the three the
+/// forge takes (`merge`, `squash`, `rebase`): an enum, read as no text (#8712).
+fn merge_method_word(body: &Body) -> Option<String> {
+    match body_values(body, "merge_method").as_slice() {
+        [word] if matches!(word.as_str(), "merge" | "squash" | "rebase") => Some(word.clone()),
+        _ => None,
+    }
+}
+
 /// **Whether `guards.merge` = `log` or `off` would let `method` on `rel` through** (#7779): one of
 /// [`merge_class`]'s routes, which accepting the project's policy can open. Any other merge stays
 /// refused whatever is accepted.
@@ -875,10 +920,19 @@ fn check_body(
     if body.label_by_id {
         return Err(Refusal::LabelById);
     }
-    if body
-        .strings
-        .iter()
-        .any(|text| commands::has_merge_command(text))
+    // The merge method of a merge the merge routes open is an enum the forge reads, not text a
+    // bot reads: `merge_method=merge` names no merge label (#8712). Only one copy of its value is
+    // set aside, so the same word in a title or a message is still read.
+    let method_word = (merging && kind == Kind::GitHub && merges_now(kind, method, rel))
+        .then(|| merge_method_word(body))
+        .flatten();
+    let mut set_aside = method_word.is_some();
+    let mut texts = body.strings.iter().filter(|text| {
+        let skip = set_aside && Some(text.as_str()) == method_word.as_deref();
+        set_aside &= !skip;
+        !skip
+    });
+    if texts.any(|text| commands::has_merge_command(text))
         || body
             .labels
             .iter()
@@ -1284,6 +1338,11 @@ pub(crate) fn decide(
         .or_else(|| merging.then(|| merge_class(kind, method, rel)).flatten())
         .ok_or(Refusal::NotOnList)?;
     check_body(kind, method, rel, target, body, repo, merging)?;
+    // A merge the merge routes carry names the head it merges (#8712): one without it would merge
+    // whatever the head is when the forge reads it. It falls back to the hold.
+    if merging && merges_now(kind, method, rel) && !pins_its_head(kind, body) {
+        return Err(Refusal::Merge);
+    }
     if let Some(row) = relation_write(kind, method, rel) {
         check_relation(row, rel, body, repo, objects)?;
     }

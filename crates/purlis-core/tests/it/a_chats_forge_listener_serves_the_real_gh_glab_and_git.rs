@@ -892,7 +892,16 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
     );
     let s = setup_in(None, World::with_merge_stance(Arc::new(stance)));
     if have_gh {
-        let (ok, text) = s.gh(&["api", "-X", "PUT", "repos/acme/app/pulls/1/merge"]);
+        let (ok, text) = s.gh(&[
+            "api",
+            "-X",
+            "PUT",
+            "repos/acme/app/pulls/1/merge",
+            "-f",
+            "merge_method=merge",
+            "-f",
+            "sha=abc1234def5678abc1234def5678abc1234def56",
+        ]);
         assert!(ok, "gh, a merge under log: {text}");
         assert!(s.forge_was_sent("pulls/1/merge"), "the merge was not sent");
         // Another repo, and the token, stay out of reach.
@@ -912,6 +921,8 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "-X",
             "PUT",
             "projects/group%2Fproj/merge_requests/1/merge",
+            "-f",
+            "sha=abc1234def5678abc1234def5678abc1234def56",
         ]);
         assert!(
             !text.contains("purlis refused"),

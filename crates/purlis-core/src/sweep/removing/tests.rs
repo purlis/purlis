@@ -874,3 +874,36 @@ fn step_six_reads_the_holder_last_so_a_claim_made_while_it_reads_keeps_the_folde
         "{kept:?}"
     );
 }
+
+#[test]
+fn an_open_mark_whose_branch_cannot_be_read_holds_every_branch() {
+    let mark = Mark {
+        id: ulid::Ulid::from_parts(1, 9),
+        folder: Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "done".to_owned(),
+        },
+    };
+    // The control: a mark that begins with its marking holds its branch alone.
+    assert_eq!(
+        super::branch_a_mark_holds(
+            &mark,
+            Ok(Some(vec![Step::Marked(Box::new(marked("done", "b", "t")))]))
+        ),
+        Ok(Some(("api".to_owned(), "b".to_owned())))
+    );
+    // Listed as open, but with no steps to read.
+    assert!(super::branch_a_mark_holds(&mark, Ok(None)).is_err());
+    // Its steps do not begin with its marking.
+    assert!(
+        super::branch_a_mark_holds(
+            &mark,
+            Ok(Some(vec![Step::GitRemoving {
+                ts: at().to_string()
+            }]))
+        )
+        .is_err()
+    );
+    assert!(super::branch_a_mark_holds(&mark, Err(std::io::Error::other("unread"))).is_err());
+}
