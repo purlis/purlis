@@ -986,7 +986,7 @@ fn flag_values<'a>(flag: &str, rest: &'a [String]) -> Vec<&'a str> {
             let Some(at) = cluster.find(letter) else {
                 continue;
             };
-            let tail = &cluster[at + 1..];
+            let tail = &cluster[at + letter.len_utf8()..];
             if tail.is_empty() {
                 out.extend(next());
             } else {
@@ -2160,8 +2160,10 @@ impl Sources {
     /// begins, its quotes still open there, or `None` where that place cannot be found in it.
     fn add_tails(&mut self, text: &str, whole: Option<&str>) {
         let mut at: Vec<usize> = Vec::new();
-        if text.starts_with('-') && !text.starts_with("--") && text.len() > 2 {
-            at.push(2);
+        // After the dash and the option letter, wherever that letter's bytes end: it need not
+        // be ASCII (`-¡…`), and a byte index inside it is not a place the word can be split.
+        if text.starts_with('-') && !text.starts_with("--") {
+            at.extend(text.char_indices().nth(2).map(|(after, _)| after));
         }
         if let Some(eq) = text.find('=') {
             at.push(eq + 1);
@@ -3070,6 +3072,23 @@ mod tests {
         assert!(reason(&format!("ag -f TOKEN {vault}")).is_some());
         assert!(reason(&format!("ag --follow TOKEN {vault}")).is_some());
         assert_eq!(file_operands("ag", &words("ag -f TOKEN a.txt")), ["a.txt"]);
+    }
+
+    /// A multi-byte character right after a leading dash, then quotes: the shape the property
+    /// below found on main (ecef341f3), where the guard sliced inside the character and panicked.
+    #[test]
+    fn a_multibyte_character_after_a_dash_does_not_make_the_guard_panic() {
+        let state = std::path::Path::new("/nonexistent-plane-state");
+        for cmd in [
+            "-¡\"\"'`'",
+            "-\u{feff}\"\"'`'",
+            "-é",
+            "-\u{feff}",
+            "x -😀'`'",
+            "--¡=\"\"",
+        ] {
+            let _ = leak_reason(cmd, "", state);
+        }
     }
 
     proptest! {
