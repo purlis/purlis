@@ -900,21 +900,32 @@ pub(crate) fn ignored_kept(
         Ok(None) | Err(_) => return None,
         Ok(Some(risk)) => risk,
     };
-    let Some(ignored) = risk.ignored else {
-        return Some(Err(format!(
+    Some(ignored_kept_of(&folder, risk.ignored, repo, piece))
+}
+
+/// [`ignored_kept`] from a reading already had: `ignored`, the folder's `git status
+/// --ignored` paths, `None` where git would not say. No git starts.
+pub(crate) fn ignored_kept_of(
+    folder: &Path,
+    ignored: Option<Vec<String>>,
+    repo: &str,
+    piece: &str,
+) -> Result<Vec<String>, String> {
+    let Some(ignored) = ignored else {
+        return Err(format!(
             "git would not say which files it ignores in {repo} · {piece}, and a removal \
              deletes them"
-        )));
+        ));
     };
-    let hidden = crate::guest::hidden_by_purlis(&folder);
-    Some(Ok(ignored
+    let hidden = crate::guest::hidden_by_purlis(folder);
+    Ok(ignored
         .into_iter()
         .filter(|path| {
             !crate::guest::is_purlis_own(&hidden, path)
-                && !regenerated(&folder, path)
-                && !a_link(&folder, path)
+                && !regenerated(folder, path)
+                && !a_link(folder, path)
         })
-        .collect()))
+        .collect())
 }
 
 /// The folders only the harness or a known build writes, wherever they stand, by the end of

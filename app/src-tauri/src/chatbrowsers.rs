@@ -4491,9 +4491,11 @@ pub type ListedTeller = Arc<dyn Fn(crate::planes::PlaneId) + Send + Sync + 'stat
 
 /// **Browser `program`'s engine ended by itself** (#2385), in whichever project its chat is:
 /// it leaves its chat's rows, and an Ask about it ends with an Update
-/// (`crate::browserneedsyou::settled`), at once, before the chat calls again.
+/// (`crate::browserneedsyou::settled`), at once, before the chat calls again. A link to a runner
+/// that the put back kept only for it is let go of (#8630).
 pub fn engine_ended(projects: &[Arc<crate::planes::Held>], program: &str) {
     for held in projects {
+        held.chats().a_browser_ended(program);
         let listing = held.browsers().listing();
         if held.browsers().engine_ended(program) {
             held.browsers_listed_since(listing);
@@ -5134,7 +5136,7 @@ pub(crate) fn is_the_same_login(
 
 /// **Chat `session`'s browser login `name`** (#2016): read for the chat as the app records it,
 /// never as the line says, exactly as a declared tool's run is (`purlis_core::secrets::brokered`).
-fn login_of(held: &crate::planes::Held, session: u32, name: &str) -> ReadLogin {
+pub(crate) fn login_of(held: &crate::planes::Held, session: u32, name: &str) -> ReadLogin {
     // The persona the chat was started as, as every brokered read of a vault takes it, and
     // whether it runs with no sandbox at all, from the same run of it (#2560).
     let (asker, unconfined) = login_asker_of(held, session, name).map_err(|why| {
@@ -5187,7 +5189,8 @@ fn login_of(held: &crate::planes::Held, session: u32, name: &str) -> ReadLogin {
         name,
         unconfined,
         Some(&secret_missing(held, &asker, &moved)),
-    )?;
+    )
+    .map_err(|why| vault_noticed(held, &asker, name, unconfined, &why))?;
     // Kept under the chat's profile on this device, bound to the login as declared and allowed
     // (#2021), and opened from it where a store of it is there.
     let kept = held.chats().profile_of(session).map(|profile| KeptLogin {
@@ -5230,6 +5233,27 @@ fn login_of(held: &crate::planes::Held, session: u32, name: &str) -> ReadLogin {
     })
 }
 
+/// **What chat `asker` is told of its browser login `name`'s refusal `why`** (#8583), in
+/// `held`: [`crate::vaultroute::login_refused_said`], which raises the vault's Notice where only
+/// the login's vault is refused.
+fn vault_noticed(
+    held: &crate::planes::Held,
+    asker: &purlis_core::secrets::brokered::Asker,
+    name: &str,
+    unconfined: bool,
+    why: &str,
+) -> String {
+    crate::vaultroute::login_refused_said(
+        held.plane_id(),
+        held.vault_refusals(),
+        asker,
+        name,
+        unconfined,
+        &**held.vault_refused_teller(),
+        why,
+    )
+}
+
 /// **Whether `persona` declares browser login `name` and this machine allowed it**, as a chat
 /// with no sandbox reads its declarations at the call: never for no persona.
 fn allowed_login_of(held: &crate::planes::Held, persona: Option<&str>, name: &str) -> bool {
@@ -5266,7 +5290,7 @@ fn narrowed_without(persona: Option<&str>, name: &str) -> String {
 /// the person's own (`purlis_core::poollogins::owned`), never for a runner chat with no sandbox,
 /// and the login checked before anyone is asked about it. Never a kept login: a runner keeps
 /// none, so nothing is kept, and nothing opens from one.
-fn pool_login_of(
+pub(crate) fn pool_login_of(
     held: &crate::planes::Held,
     browse: &BrowseAsk,
     name: &str,
@@ -5291,6 +5315,19 @@ fn pool_login_of(
              filled"
         ));
     };
+    // Its tools are the runner's, never this window's record of a sandbox here: the login is
+    // the persona's as declared and allowed here, checked before anyone is asked about it. Its
+    // vault refused alone raises that vault's Notice, as on this machine (#8583).
+    asker.confines = None;
+    // One the person allowed from its notice still needs its opt-in here (#4595, ADR 0089).
+    let grants = held.login_grants();
+    let chat = held.chats().id_of(session);
+    let granted = grants.granted(session, chat.as_deref(), asker.persona.as_deref(), name);
+    let identity = match &granted {
+        Some(tool) => purlis_core::secrets::brokered::granted_login_identity(&asker, tool)?,
+        None => purlis_core::secrets::brokered::login_allowed(&asker, name, true)
+            .map_err(|why| vault_noticed(held, &asker, name, true, &why))?,
+    };
     let config = held.chats().pools_in().ok_or_else(|| {
         format!("purlis keeps no pools on this machine, so no login {name} was filled on {pool}")
     })?;
@@ -5299,17 +5336,6 @@ fn pool_login_of(
     let reached = crate::hooks::reached_over_the_link();
     let bound = purlis_core::poollogins::Bound::over_the_link(&config, pool, reached.as_deref())
         .map_err(|why| format!("no login {name} was filled on pool {pool}: {why}"))?;
-    // Its tools are the runner's, never this window's record of a sandbox here: the login is
-    // the persona's as declared and allowed here, checked before anyone is asked about it.
-    asker.confines = None;
-    // One the person allowed from its notice still needs its opt-in here (#4595, ADR 0089).
-    let grants = held.login_grants();
-    let chat = held.chats().id_of(session);
-    let granted = grants.granted(session, chat.as_deref(), asker.persona.as_deref(), name);
-    let identity = match &granted {
-        Some(tool) => purlis_core::secrets::brokered::granted_login_identity(&asker, tool)?,
-        None => purlis_core::secrets::brokered::login_allowed(&asker, name, true)?,
-    };
     if let Err((why, raised)) = held.browsers().pool_login(
         session,
         &persona,
@@ -5348,7 +5374,9 @@ fn pool_login_of(
             name,
             true,
             Some(&missing),
-        )?,
+        )
+        // An Allow taken back while the opt-in waited (#8583).
+        .map_err(|why| vault_noticed(held, &asker, name, true, &why))?,
     };
     // And since the read, which may have waited on the person (#5074).
     if let Some(tool) = &granted

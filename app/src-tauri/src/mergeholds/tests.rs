@@ -485,8 +485,6 @@ fn a_github_merge_at_head() -> Vec<serde_json::Value> {
         Some("PUT"),
         "repos/o/r/pulls/12/merge",
         json!([{"text": ["merge_method", "merge"]},
-               {"text": ["commit_title", "Merge request 12 of o/r"]},
-               {"text": ["commit_message", "Merged in purlis on the person's press."]},
                {"text": ["sha", HEAD]}]),
         json!({"merged": true, "message": "Pull Request successfully merged"}),
     ));

@@ -764,15 +764,18 @@ async fn a_start_id_that_is_not_one_is_written_nowhere() {
     assert!(!line.contains("/home"), "{line}");
 }
 
-/// **The view of a program that ended reaches the window, and only then its end** (#8488): host
-/// B opens the view's stream, sends its last screen, closes it and says the view ended, all at
-/// once, and host A reads the stream and the end on tasks of their own. On two workers that end
-/// used to be handled first now and then, about one attach in ten, and the stream was let go of
-/// for a view host A no longer kept: the window waited for a view that never came. A race, so
-/// two hundred attaches, each of which must draw its last screen and hear the end only after
-/// its last byte; `relay::tests` holds the order deterministically.
+/// **The view of a program that ended reaches the window, all of it, and so does its end**
+/// (#8488): host B opens the view's stream, sends its last screen, closes it and says the view
+/// ended, all at once, and host A reads the stream and the end on tasks of their own. On two
+/// workers that end used to be handled first now and then, about one attach in ten, and the
+/// stream was let go of for a view host A no longer kept: the window waited for a view that never
+/// came. A race, so two hundred attaches, each of which must draw its whole last screen and hear
+/// its end. In either order: the relay hands the end on only after the stream's last byte
+/// (`relay::tests` holds that deterministically), but the link carries each stream's frames on a
+/// queue of its own, so the window may read the end first (D-8488-5), as it may from a host that
+/// is not relayed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_view_of_a_program_that_ended_reaches_the_window_before_its_end() {
+async fn a_view_of_a_program_that_ended_reaches_the_window_whole_with_its_end() {
     for attach in 0..200 {
         let mut window = a_window(over_the_link).await;
         window
@@ -794,10 +797,10 @@ async fn a_view_of_a_program_that_ended_reaches_the_window_before_its_end() {
             .unwrap_or_else(|_| panic!("attach {attach}: no view reached the window"))
             .unwrap();
         let mut reader = Viewer::default().accept(stream).await.unwrap();
-        let (mut drawn, mut last_byte) = (Vec::new(), false);
-        loop {
+        let (mut drawn, mut last_byte, mut ended) = (Vec::new(), false, false);
+        let by = tokio::time::Instant::now() + PATIENCE;
+        while !(last_byte && ended) {
             tokio::select! {
-                biased;
                 chunk = reader.next(), if !last_byte => match chunk {
                     Some(chunk) => {
                         let (Chunk::Snapshot(bytes) | Chunk::Live(bytes)) = chunk.unwrap();
@@ -805,16 +808,18 @@ async fn a_view_of_a_program_that_ended_reaches_the_window_before_its_end() {
                     }
                     None => last_byte = true,
                 },
-                told = window.events.recv() => {
-                    if let Some(Told::Pushed(Pushed::ViewEnded { view, .. })) = told {
-                        assert!(last_byte, "attach {attach}: the end came before the last byte");
-                        assert_eq!(view, attached.view);
-                        break;
+                told = window.events.recv(), if !ended => match told {
+                    Some(Told::Pushed(Pushed::ViewEnded { view, .. })) => {
+                        assert_eq!(view, attached.view, "attach {attach}: the end is its view's");
+                        ended = true;
                     }
-                }
-                () = tokio::time::sleep(PATIENCE) => {
-                    panic!("attach {attach}: the view's end is told");
-                }
+                    Some(_) => {}
+                    None => panic!("attach {attach}: the window's link ended"),
+                },
+                () = tokio::time::sleep_until(by) => panic!(
+                    "attach {attach}: the whole view and its end reach the window \
+                     (last byte: {last_byte}, end: {ended})"
+                ),
             }
         }
         assert_eq!(drawn, b"finished\r\n", "attach {attach}: its last screen");

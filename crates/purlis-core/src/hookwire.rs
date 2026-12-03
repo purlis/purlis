@@ -2584,7 +2584,8 @@ pub enum GitWork {
     /// where no live chat holds it, as a brokered write does ([`crate::piececlaim::take`]). It
     /// answers an empty `Said` with exit 0 where the chat may write, and a `Said` with exit
     /// [`CLAIM_HELD`] and the refusal as its one line where another live chat holds the folder:
-    /// the one answer the asking guard refuses on. Any `No` (a chat the app does not have open,
+    /// one answer the asking guard refuses on, beside [`BEING_REMOVED`] where purlis is removing
+    /// the folder. Any `No` (a chat the app does not have open,
     /// a name that cannot be a branch folder, a claim it could not judge) lets the git run, as
     /// no answer does. Asked with [`GitAsk::alive`] off: the guard's wait is bounded, and a
     /// liveness line would only spend it. A kind of its own, so an app that does not know it
@@ -2610,6 +2611,13 @@ pub enum GitWork {
 /// the folder: the one answer the guard on a chat's own git refuses on (#3931, the review of
 /// #4129). Not 1, which any failure could say.
 pub const CLAIM_HELD: u8 = 3;
+
+/// The exit status a [`GitWork::WorktreeClaim`] is answered with where purlis is removing the
+/// folder (A2.3, R-128, D12.2), or cannot tell whether it is (fail closed): the guard on a
+/// chat's own git refuses on it too, with the one line the answer carries. An app older than
+/// this answers no such status, and its guard lets the git run, as no answer does: the
+/// removal's safety never rests on the guard.
+pub const BEING_REMOVED: u8 = 4;
 
 /// What plain git would do in a branch folder, as a [`GitWork::WorktreeClaim`] names it.
 ///
@@ -2673,8 +2681,14 @@ pub enum UpdateStep {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         take_base_baselines: bool,
     },
-    /// Stage the files a stopped rebase or merge named, once resolved, and go on.
+    /// Stage the files a stopped rebase or merge named, once resolved, and every other tracked
+    /// change in the folder, and go on (#8364).
     Continue,
+    /// [`Self::Continue`], committing a stopped merge with `message` in place of purlis's own
+    /// (#8364). A rebase keeps each commit's own message, so it is refused there. **A step of
+    /// its own** for [`Self::Merge`]'s reason: an app that does not know it answers nothing,
+    /// where one that dropped the message would commit with another.
+    ContinueWith { message: String },
     /// Put the branch back where it was before the rebase or merge began.
     Abort,
     /// Fetch the remote, and move nothing else.
@@ -2860,10 +2874,18 @@ pub enum Answer {
     /// Waiting** ([`crate::enforcement::Resolved::unaccepted`], ADR 0130 §7), by their keys: a
     /// refusal by one names the unaccepted policy as its cause. Absent from an older app, which
     /// leaves every refusal its own words.
+    ///
+    /// **`pressed`: whether the person pressed Accept for this project since the asking chat
+    /// started**, by the app's record of both ([`crate::enforcement::Presses`]; ADR 0125 as
+    /// amended 2026-11-26): only then does the hook run this answer without its start's floor
+    /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
+    /// the floor holds.
     Policy {
         spelled: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unaccepted: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pressed: bool,
     },
     /// **What the session host decided** ([`Ask::Decide`], M75 slice 04): the outcome, the
     /// deciding rules with their level and owner, the family, the mode and the outcome after it.

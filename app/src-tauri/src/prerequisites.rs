@@ -90,6 +90,9 @@ pub struct PolicyPrerequisite {
     /// Whether nothing was ever kept on this machine for the project: under Waiting, the chats
     /// keep the shipped `watch` until the press, and the window says so.
     pub nothing_kept: bool,
+    /// Under Broken, what the keyring said where it did not take the acceptance's seal (#8684),
+    /// with no secret: purlis keeps it again on its own once the keyring answers.
+    pub seal_not_kept: Option<String>,
     /// The project's policy as it stands, from the same read: the waiting rows among it.
     pub policy: PolicyState,
 }
@@ -124,6 +127,7 @@ impl Prerequisite {
                 needs_new_key: policy.needs_new_key,
                 after_new_key: policy.after_new_key,
                 nothing_kept: policy.nothing_kept,
+                seal_not_kept: policy.standing.seal_not_kept.clone(),
                 policy: crate::policypress::state_of_standing(policy.standing.clone(), None),
             }),
         }

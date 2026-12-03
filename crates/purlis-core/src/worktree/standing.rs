@@ -390,11 +390,48 @@ pub fn without_hidden_refs() -> String {
     format!("--exclude={REMOVED}*")
 }
 
-/// **A new removal's id** for [`drop_carried`]'s hidden ref, until a removal's mark gives it
-/// (A2.1): a ULID at the system clock's time. `None` where no randomness could be had, and the
-/// branch is then kept.
+/// **A removal's id** for [`drop_carried`]'s hidden ref: its mark's, inside [`under_mark`]
+/// (R-060); else a new ULID at the system clock's time. `None` where no randomness could be
+/// had, and the branch is then kept.
 pub fn removal_id() -> Option<ulid::Ulid> {
-    crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok()
+    MARK.with(std::cell::Cell::get)
+        .or_else(|| crate::sweep::mark_id(&crate::forge::budget::SystemClock::new()).ok())
+}
+
+/// **The mark of the removal running on this thread**, inside [`under_mark`]; `None` outside
+/// one. What a path that clears a gone folder compares a folder's open marker with, so that a
+/// removal's own work is never held by its own mark (A2.3, R-131).
+pub fn current_mark() -> Option<ulid::Ulid> {
+    MARK.with(std::cell::Cell::get)
+}
+
+thread_local! {
+    /// The mark of the removal running on this thread, inside [`under_mark`].
+    static MARK: std::cell::Cell<Option<ulid::Ulid>> = const { std::cell::Cell::new(None) };
+}
+
+/// **Runs `work` as the removal marked `id`** (R-060): a branch [`drop_at`] deletes in it is
+/// kept under `refs/purlis/removed/<id>`, the hidden ref its Removed line's Restore reads.
+pub fn under_mark<T>(id: ulid::Ulid, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<ulid::Ulid>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MARK.with(|mark| mark.set(self.0));
+        }
+    }
+    let _restore = Restore(MARK.with(|mark| mark.replace(Some(id))));
+    work()
+}
+
+/// The commit the hidden ref of the removal `id` keeps, or `None` where there is none.
+pub fn hidden_tip(plane: &Path, ws: &str, repo: &str, id: ulid::Ulid) -> Option<String> {
+    let clone = clone_dir(plane, ws, repo).ok()?;
+    let at = format!("{REMOVED}{id}^{{commit}}");
+    git::run(&clone, &["rev-parse", "--verify", "-q", &at], git::READ)
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.out.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
 }
 
 /// **Whether `branch`'s commit `tip` reached a branch it may be deleted against**: its recorded
@@ -411,7 +448,9 @@ pub(crate) fn reached(clone: &Path, branch: &str, tip: &str) -> bool {
         .is_ok_and(|seen| seen.ok())
     };
     match super::recorded_base_of(clone, branch) {
-        super::RecordedBase::Base(base) => return inside(&name::as_ref(&base)),
+        super::RecordedBase::Base(base) => {
+            return super::base_ref(clone, &base).is_some_and(|into| inside(&into));
+        }
         // What cannot be read says nothing the branch reached (fail closed).
         super::RecordedBase::Unread => return false,
         super::RecordedBase::None => {}
@@ -696,14 +735,13 @@ fn landed_in_clone(clone: &Path, branch: &str) -> Landed {
     if base.starts_with(DETACHED_PREFIX) || name::branch_name_ok(base).is_err() {
         return Landed::Unknown;
     }
+    // A base the clone has no ref of is no answer, as git's `merge-base` failing on it was.
+    let Some(into) = super::base_ref(&clone, base) else {
+        return Landed::Unknown;
+    };
     let asked = git::run(
         &clone,
-        &[
-            "merge-base",
-            "--is-ancestor",
-            &name::as_ref(branch),
-            &name::as_ref(base),
-        ],
+        &["merge-base", "--is-ancestor", &name::as_ref(branch), &into],
         git::READ,
     );
     match asked {
@@ -778,7 +816,7 @@ pub fn change_in_history(plane: &Path, ws: &str, repo: &str, piece: &str, branch
 fn landed_in_history(clone: &Path, branch: &str, base: Option<&str>) -> Option<String> {
     let mut into: Vec<String> = Vec::new();
     if let Some(base) = base {
-        into.push(name::as_ref(base));
+        into.extend(super::base_ref(clone, base));
         if let Ok(Some(upstream)) = super::fresh::upstream_of(clone, base, &name::as_ref(base)) {
             into.push(upstream);
         }
@@ -895,7 +933,7 @@ fn patch_landed(clone: &Path, branch: &str, target: &str) -> Option<bool> {
 /// **This lets a folder go, never a commit** ([`Landed::Carried`]): the folder is taken away
 /// and the branch stays, an ordinary branch of the repo, since git does not find it merged.
 pub(crate) fn carried_in(clone: &Path, branch: &str, base: &str) -> Option<bool> {
-    carried_in_refs(clone, &name::as_ref(branch), &name::as_ref(base))
+    carried_in_refs(clone, &name::as_ref(branch), &super::base_ref(clone, base)?)
 }
 
 /// [`carried_in`], for two full refs: the base may be a remote-tracking branch (#3879).

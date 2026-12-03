@@ -87,9 +87,10 @@ pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
 pub use judge::{ForgeJudge, Judged, Pass};
 pub use policy::{
-    Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, GITLAB_COM, GithubAlias,
-    HeldHeads, NoObjects, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal,
-    TipSource, TouchedRepo, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, DispatchRef,
+    DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, NoObjects, NotYours, ObjectRepo,
+    PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo, is_ci_storage_host,
+    is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -435,6 +436,9 @@ pub struct ForgeProxy {
     /// Where each chat's policy asks whether the chat holds a pull request's head in a branch
     /// folder of its own (#8356).
     held_heads: Option<HeldHeads>,
+    /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
+    /// (#8381).
+    dispatchable: Option<DispatchableWorkflows>,
     /// Told each refusal of a chat that proved itself, of the two kinds a forge refusal is
     /// ([`Refused`]): what Settings › Project › Policy counts under "Would have blocked".
     refusals: Option<RefusalSink>,
@@ -478,6 +482,7 @@ impl ForgeProxy {
             tips: None,
             recorded: None,
             held_heads: None,
+            dispatchable: None,
             refusals: None,
             counted: Mutex::new(HashMap::new()),
             renewing: Mutex::new(HashMap::new()),
@@ -652,6 +657,16 @@ impl ForgeProxy {
         self
     }
 
+    /// Where each chat's policy reads the workflows it may dispatch in a repo
+    /// ([`DispatchableWorkflows`], #8381): asked at every dispatch, so a workflow the project
+    /// drops is refused at once, for chats already running too. Without it, nothing is
+    /// dispatched.
+    #[must_use]
+    pub fn with_dispatchable_workflows(mut self, dispatchable: DispatchableWorkflows) -> Self {
+        self.dispatchable = Some(dispatchable);
+        self
+    }
+
     /// Where a recorded branch the forge no longer lists is told, so its record ends.
     #[must_use]
     pub fn with_gone(mut self, sink: GoneSink) -> Self {
@@ -738,6 +753,9 @@ impl ForgeProxy {
         }
         if let Some(held) = &self.held_heads {
             policy = policy.with_held_heads(held.clone());
+        }
+        if let Some(dispatchable) = &self.dispatchable {
+            policy = policy.with_dispatchable_workflows(dispatchable.clone());
         }
         self.policies
             .lock()
@@ -996,6 +1014,15 @@ impl ForgeProxy {
                 {
                     let said = match named {
                         Ok(requested) => sink.ask(chat, &requested),
+                        // Held only because this machine has not accepted the policy (#8647):
+                        // said, so the chat can tell the person what to press.
+                        Err(why) if self.merges.unaccepted() => format!(
+                            "purlis holds merges because {} Nobody was asked, so the merge will \
+                             not happen: {why}.",
+                            crate::enforcement::unaccepted_said(
+                                crate::enforcement::AcceptedOn::ThisMachine
+                            )
+                        ),
                         Err(why) => format!(
                             "purlis holds merges. Nobody was asked, so the merge will not happen: {why}."
                         ),

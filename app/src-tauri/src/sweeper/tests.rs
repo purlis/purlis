@@ -18,6 +18,8 @@ use tauri::Manager;
 
 use crate::planes::{PlaneId, Planes};
 
+mod in_the_host;
+
 fn git(dir: &Path, args: &[&str]) {
     let ran = purlis_core::forklock::output(
         std::process::Command::new("git")
@@ -231,6 +233,7 @@ fn run_once_is_counted_in_its_own_scope_and_an_act_only_to_accepted() {
                 isolation: &isolation,
                 limits: &Limits::default(),
                 stopped: &|| false,
+                cache: &purlis_core::finished::RequestCache::empty(),
             },
         )
     });
@@ -507,4 +510,144 @@ fn a_folder_kept_not_known_before_the_put_back_is_judged_after_it() {
         [&on_base()]
     );
     drop(project.dir);
+}
+
+/// A `Measure` that keeps each folder it walks, answering 4 KiB a path.
+#[derive(Default)]
+struct Walked(std::sync::Mutex<Vec<PathBuf>>);
+
+impl purlis_core::measure::Measure for Walked {
+    fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        self.0.lock().unwrap().push(paths[0].clone());
+        vec![Some(4); paths.len()]
+    }
+}
+
+#[test]
+fn one_measure_worker_runs_per_held_project() {
+    let (one, two, not_held) = (a_project(), a_project(), a_project());
+    let (clock, scope) = (a_clock(), a_scope());
+    let walked = Arc::new(Walked::default());
+    let data = tempfile::tempdir().unwrap();
+    let measuring = |project: &Project| {
+        crate::sweeper::counted_measuring(
+            Arc::clone(&clock) as _,
+            scope.clone(),
+            project.state.clone(),
+            None,
+            crate::sweeper::Measuring {
+                measure: Arc::clone(&walked) as _,
+                // No disk: one byte free of two would read as the floor and set the pace (D3).
+                volume: Arc::new(purlis_core::measure::Volumes::new()),
+                shown: purlis_core::measure::worker::Shown::new(),
+                data: Some(data.path().to_owned()),
+            },
+            None,
+        )
+    };
+    // Each project's sweeper holds its own app state's lock: a registry each, as two windows
+    // of one app share none.
+    let (planes_one, planes_two) = (
+        a_registry().telling_sweeper(measuring(&one)),
+        a_registry().telling_sweeper(measuring(&two)),
+    );
+    let (first, second) = (planes_one.open(&one.root), planes_two.open(&two.root));
+    let folder_of = |project: &Project| {
+        std::fs::canonicalize(
+            purlis_core::worktree::path_for(&project.root, "alpha", "api", "on-base").unwrap(),
+        )
+        .unwrap()
+    };
+    let walks_of = |project: &Project| {
+        let at = folder_of(project);
+        walked
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|one| std::fs::canonicalize(one).is_ok_and(|one| one == at))
+            .count()
+    };
+
+    // Per project: its worker's first wait, its sweeper's after the open sweep, and its
+    // worker's after the launch pass.
+    clock.until_waiting(6);
+
+    assert_eq!(walks_of(&not_held), 0, "a project not held has no worker");
+    assert_eq!(
+        walked.0.lock().unwrap().len(),
+        2,
+        "one worker each, one walk each"
+    );
+    assert_eq!(
+        (walks_of(&one), walks_of(&two)),
+        (1, 1),
+        "each its own folder"
+    );
+    for (planes, plane) in [(&planes_one, &first), (&planes_two, &second)] {
+        let held = planes.held(plane).expect("held");
+        assert!(
+            matches!(
+                held.measure_sizes().get(&on_base()),
+                Some(purlis_core::reposmodel::Size::Known { stale: false, .. })
+            ),
+            "its own worker's figures: {:?}",
+            held.measure_sizes()
+        );
+    }
+    drop((one.dir, two.dir, not_held.dir));
+}
+
+#[test]
+fn two_held_projects_listings_share_one_merge_watch_until_they_are_let_go_of() {
+    // C2, R-209 and R-210 through the sweeper: each held project's listing tells the merge
+    // watches its clones with folders; two projects with the same repo on one account share one
+    // watch, and once both are let go of nothing is watched.
+    let (one, two) = (a_project(), a_project());
+    let (clock, scope) = (a_clock(), a_scope());
+    let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
+    // A registry each, since each project's app state is its own.
+    let holding = |project: &Project| {
+        a_registry().telling_sweeper(crate::sweeper::counted_watching(
+            Arc::clone(&clock) as _,
+            scope.clone(),
+            project.state.clone(),
+            None,
+            Arc::clone(&watches),
+        ))
+    };
+    let (planes_one, planes_two) = (holding(&one), holding(&two));
+    let first = planes_one.open(&one.root);
+    let second = planes_two.open(&two.root);
+    // Two sweepers wait for their timers, and the one merge watch, hidden, for a change: the
+    // watch may begin a wait the second listing ends, so the waits are counted until three are
+    // under way at once.
+    let mut begun = 3;
+    loop {
+        clock.until_waiting(begun);
+        if clock.waiting_for().len() == 3 {
+            break;
+        }
+        begun += 1;
+    }
+    let mut waiting = clock.waiting_for();
+    waiting.sort_unstable();
+    assert_eq!(waiting, [timer(), timer(), u64::MAX]);
+    assert_eq!(
+        watches.watched().into_values().collect::<Vec<_>>(),
+        [vec!["acme/api".to_owned()]],
+        "one watch, one read of the repo both projects have"
+    );
+    planes_one.close(&first).expect("it closes");
+    assert_eq!(
+        watches.watched().len(),
+        1,
+        "the other project still reads it"
+    );
+    planes_two.close(&second).expect("it closes");
+    assert!(
+        watches.watched().is_empty(),
+        "let go of, nothing is watched"
+    );
+    drop((one.dir, two.dir));
 }

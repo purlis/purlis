@@ -290,12 +290,16 @@ pub fn at_launch(
 /// be resumed by: its conversation went with that runner, and it ends with it
 /// ([`NotBack::WithItsRunner`]). One whose runner was left behind on another engine ends so too
 /// ([`NotBack::LeftBehind`]): its conversation is there, where purlis never links again.
+/// `still_left_behind` says whether a home volume is still a runner's left behind, of the container
+/// the mark names where it names one (#8581): a plain chat marked with one that is not, removed
+/// since, comes back ended with its runner (#8531).
 pub fn at_launch_where(
     root: &Path,
     record: &reopen::Record,
     running: &[dispatchrecord::Record],
     left_running: &dyn Fn(&Chat) -> bool,
     runner_of: &dyn Fn(&Chat) -> Option<Whereabouts>,
+    still_left_behind: &dyn Fn(&str, Option<&str>) -> bool,
 ) -> AtLaunch {
     let mut carry_on = Vec::new();
     let mut listed = Vec::new();
@@ -328,6 +332,9 @@ pub fn at_launch_where(
         let gone = off.is_some();
         // Where a plain chat put back unstarted had its runner left behind, its home (#8509).
         let mut left_behind_in = None;
+        // And the container it was left in, which a home name reused after `--remove` is not
+        // (#8581).
+        let mut left_behind_container = None;
         let standing = match stands {
             Vouched::No | Vouched::Persons => {
                 // A chat no task of which is owed (#8471): its conversation went with its runner
@@ -340,13 +347,22 @@ pub fn at_launch_where(
                 if let Some(number) = chat.number.filter(|_| !left_running(chat)) {
                     if chat.ended_with_its_runner {
                         back_without_its_runner.push(number);
-                        left_behind_in.clone_from(&chat.left_behind_in);
+                        // Its mark is judged again against the runners left behind: a home
+                        // removed since (`purlis pool left-behind --remove`) took its
+                        // conversation, so it ended with its runner (#8531).
+                        if let Some(home) = chat.left_behind_in.clone().filter(|home| {
+                            still_left_behind(home, chat.left_behind_container.as_deref())
+                        }) {
+                            left_behind_in = Some(home);
+                            left_behind_container.clone_from(&chat.left_behind_container);
+                        }
                     } else if let Some(off) =
                         runner_of(chat).filter(|now| *now != Whereabouts::Kept)
                     {
                         back_without_its_runner.push(number);
-                        if let Whereabouts::LeftBehind { home } = off {
+                        if let Whereabouts::LeftBehind { home, container } = off {
                             left_behind_in = Some(home);
+                            left_behind_container = Some(container);
                         }
                     }
                 }
@@ -386,6 +402,7 @@ pub fn at_launch_where(
         // reattached hot, its pane its terminal (#8509).
         back.push(Chat {
             left_behind_in,
+            left_behind_container,
             ..chat.clone()
         });
     }
@@ -422,7 +439,7 @@ pub fn at_launch_beside(
     running: &[dispatchrecord::Record],
     left_running: &dyn Fn(&Chat) -> bool,
 ) -> AtLaunch {
-    at_launch_where(root, record, running, left_running, &|_| None)
+    at_launch_where(root, record, running, left_running, &|_| None, &|_, _| true)
 }
 
 /// One task the launch restored, as the news of the chat that asked it is made from it.

@@ -16,8 +16,9 @@
 //!   ([`Sweeper::start_counted`]) and never takes [`counting::carried`] from the thread that
 //!   builds it, so the opening thread counts none of its work (D25.3).
 //! - **One thread, in order** (R-072): `recover`, the sweep, the measure pass, on one
-//!   [`Limiter`] of [`Limits::readers`]. In phase 1 `recover` and the measure pass are empty
-//!   (phase 2's A4 and D2).
+//!   [`Limiter`] of [`Limits::readers`]. `recover` is empty until phase 2's A4; the measure pass
+//!   hands the project's measure worker the sweep's readings (D2), and the worker's `du` takes
+//!   its places from the same limiter.
 //! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
 //!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
@@ -29,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::dispatchplace::OpenChats;
+use crate::dispatchplace::{HostUnknown, OpenChats};
 use crate::filelock;
 use crate::forge::budget::Time;
 use crate::forklock::counting::{self, Carried};
@@ -37,9 +38,11 @@ use crate::pieces::Who;
 use crate::worktree::git;
 
 use super::{
-    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mark, Mode,
-    Pending, Records, Removal, RemovedLine, Schedule, Scope, Step, Swept, Timestamp, Trigger,
+    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mode, Pending,
+    Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
 };
+#[cfg(not(unix))]
+use super::{Mark, RemovedLine, Step};
 
 /// The lock file in the project's app state (`<data>/app-state/<clone key>/`).
 pub const LOCK_FILE: &str = "sweeper.lock";
@@ -53,6 +56,113 @@ pub const RECORDS: [&str; 2] = ["removed-folders", "removing"];
 pub trait WhoIsOpen: Send + Sync {
     /// The chats open now. Read at the start of each run and again for each folder.
     fn open_chats(&self) -> OpenChats;
+}
+
+/// **What the session host said of who is open** (H1.1, R-630): told once, from any thread,
+/// with its chats, or why they are not known.
+pub type Said = Box<dyn FnOnce(Result<OpenChats, HostUnknown>) + Send>;
+
+/// **The session host's side of who is open, bounded** (H1.1, R-630, D24.12): a call to the host
+/// is started by the asker and waited for on the shared clock ([`Time::wait_until_or`]) at most
+/// `within`, `sweep::Limits.host_answer_within`. Past it, who is open reads not known with
+/// [`HostUnknown::NotAnswered`], and the sweeper's thread goes on.
+///
+/// **One call at a time.** A read while a call is under way waits for that call's answer, until
+/// that call's own bound. A read once a call has gone unanswered past its bound reads not known at
+/// once and asks nothing more, so a hung host costs the run one bound, not one for each folder
+/// read; once that call is answered or lost, or a whole further bound has passed with no word of
+/// it, as the next run finds it, the next read asks again, and a late answer is never taken for
+/// who is open now. A call the host never answers costs it at most one more call each two bounds.
+///
+/// **A shared answer is never older than a read on the same thread** (R-070). Only reads made
+/// at once, from other threads, share a call, and so take an answer to a call sent before they
+/// began. The sweeper reads who is open from its one thread, each read after the last has
+/// returned, which it does only once that call is answered or past its bound: a read after a
+/// run's mark therefore never joins a call sent before it, and asks again. A second reader on
+/// another thread that needs who is open as of its own read is to ask through an `AskTheHost`
+/// of its own.
+pub struct AskTheHost {
+    time: Arc<dyn Time>,
+    within: u64,
+    asking: Mutex<Option<Arc<Asking>>>,
+}
+
+/// One call to the host, and what it said once it has.
+struct Asking {
+    by: u64,
+    said: Mutex<Option<Result<OpenChats, HostUnknown>>>,
+}
+
+impl Asking {
+    fn said(&self) -> Option<Result<OpenChats, HostUnknown>> {
+        self.said
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl AskTheHost {
+    /// Waits on `time`, at most `within` for each call.
+    pub fn new(time: Arc<dyn Time>, within: std::time::Duration) -> AskTheHost {
+        AskTheHost {
+            time,
+            within: u64::try_from(within.as_millis()).unwrap_or(u64::MAX),
+            asking: Mutex::new(None),
+        }
+    }
+
+    /// Who is open, as the host says it within its bound: `ask` starts the call and hands the
+    /// host's answer to the [`Said`] it is given, whenever it comes. Called with no lock held but
+    /// this one's own, which is let go before `ask` runs and before the wait.
+    pub fn open_chats(&self, ask: impl FnOnce(Said)) -> OpenChats {
+        let (asking, new) = {
+            let mut held = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*held {
+                Some(asking)
+                    if asking.said().is_none()
+                        && self.time.monotonic() < asking.by.saturating_add(self.within) =>
+                {
+                    if self.time.monotonic() >= asking.by {
+                        return not_answered(HostUnknown::NotAnswered);
+                    }
+                    (Arc::clone(asking), false)
+                }
+                _ => {
+                    let asking = Arc::new(Asking {
+                        by: self.time.monotonic().saturating_add(self.within),
+                        said: Mutex::new(None),
+                    });
+                    *held = Some(Arc::clone(&asking));
+                    (asking, true)
+                }
+            }
+        };
+        if new {
+            let (told, time) = (Arc::clone(&asking), Arc::clone(&self.time));
+            ask(Box::new(move |said| {
+                let mut kept = told.said.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.get_or_insert(said);
+                drop(kept);
+                time.wake();
+            }));
+        }
+        self.time
+            .wait_until_or(asking.by, &|| asking.said().is_some());
+        match asking.said() {
+            Some(Ok(open)) => open,
+            Some(Err(why)) => not_answered(why),
+            None => not_answered(HostUnknown::NotAnswered),
+        }
+    }
+}
+
+/// Who is open, not known, because the session host did not say, for `why`.
+fn not_answered(why: HostUnknown) -> OpenChats {
+    OpenChats {
+        unknown_why: Some(why),
+        ..not_known()
+    }
 }
 
 /// **How this app stands to its project's sweeper** (design §3.2, §3.9).
@@ -135,14 +245,17 @@ impl Lock {
     }
 }
 
-/// **The records a phase-1 run reads** (design §3.4, §3.6): only the version check, over the
-/// project's Removed and intent record. Nothing writes them before phase 2's R1, so every write
-/// and every read of a mark is refused: an error, never "nothing open" (D26.11).
+#[cfg(not(unix))]
+/// **The records a run reads where the intent record is not built** (Windows, D27.2): only the
+/// version check, over the project's Removed and intent record. Every write and every read of a
+/// mark is refused: an error, never "nothing open" (D26.11). On unix it is
+/// [`super::intent::StateRecords`].
 #[derive(Debug, Clone)]
 pub struct StateRecords {
     pub state: PathBuf,
 }
 
+#[cfg(not(unix))]
 impl StateRecords {
     fn not_yet() -> io::Error {
         io::Error::new(
@@ -152,6 +265,7 @@ impl StateRecords {
     }
 }
 
+#[cfg(not(unix))]
 impl Records for StateRecords {
     fn step(&self, _: &Mark, _: Step) -> io::Result<()> {
         Err(Self::not_yet())
@@ -169,11 +283,56 @@ impl Records for StateRecords {
         Err(Self::not_yet())
     }
 
+    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<super::UnreadableMark>> {
+        Err(Self::not_yet())
+    }
+
+    fn unrecorded(&self) -> Option<super::Unrecorded> {
+        None
+    }
+
     fn newer_version(&self) -> io::Result<bool> {
         let folders = RECORDS.map(|name| self.state.join(name));
         super::newer_version_in(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())
     }
+
+    fn being_removed(&self, _: &super::Folder) -> io::Result<bool> {
+        Err(Self::not_yet())
+    }
+
+    fn steps_of(&self, _: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        Err(Self::not_yet())
+    }
+
+    fn has_removed(&self, _: &Mark) -> io::Result<bool> {
+        Err(Self::not_yet())
+    }
+
+    fn settle_marker(&self, _: &Mark) -> io::Result<()> {
+        Err(Self::not_yet())
+    }
+
+    fn branch_for(&self, _: &Mark, _: super::BranchFate, _: jiff::Timestamp) -> io::Result<()> {
+        Err(Self::not_yet())
+    }
+
+    fn restoring(&self, _: &Mark) -> io::Result<bool> {
+        Err(Self::not_yet())
+    }
 }
+
+#[cfg(not(unix))]
+impl StateRecords {
+    /// The records in `state`.
+    pub fn at(state: &Path) -> Self {
+        Self {
+            state: state.to_path_buf(),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub use super::intent::StateRecords;
 
 /// **What [`run_once`] runs with**: the project, who is open, the records, the isolation of its
 /// git and the limits.
@@ -186,6 +345,8 @@ pub struct Run<'a> {
     /// Whether the sweeper is being stopped: from then on who is open reads as not known, so
     /// every folder not yet judged is kept without reading it, and the run ends soon.
     pub stopped: &'a (dyn Fn() -> bool + Sync),
+    /// The RequestCache it answers from (R-087, R-222).
+    pub cache: &'a crate::finished::RequestCache,
 }
 
 /// **Who is open, not known** (R-069): every folder is kept, and no claim is judged.
@@ -208,7 +369,6 @@ pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
 /// sweeper's thread keeps for `repos_model` (V2.4).
 pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) + Sync)) -> Swept {
     let who = Who::here(None, None, None);
-    let cache = crate::finished::RequestCache::empty();
     let open = || {
         if (with.stopped)() {
             not_known()
@@ -230,12 +390,14 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
         },
         who: &who,
         isolation: with.isolation,
-        // Fresh only for phase 2's acts, which bring the forge they ask; before them every run
-        // is cache only, from a cache phase 2's C2 fills.
-        forge: pending.forges(crate::finished::Forges::none(), &cache),
+        // A fresh run answers from the cache and asks no forge on a miss until C3.1 brings the
+        // one it asks; a cache-only run answers from the cache alone, which the merge watches
+        // fill (C2).
+        forge: pending.forges(crate::finished::Forges::unasked(), with.cache),
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
+        sizes: None,
     };
     super::run_heard(
         with.plane,
@@ -247,10 +409,78 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
 }
 
 /// **The one limiter** of the sweeper's thread (R-072): at most [`Limits::readers`] folders read
-/// at once, shared by the readings and, from phase 2's D2, `du`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// at once, shared by the readings and the measure worker's `du` (D2). A reading takes every
+/// place free ([`Limiter::take_free`]) and reads that many folders at once; each `du` takes one
+/// ([`Limiter::take`]); so readers and `du` together never pass its width.
+#[derive(Debug, Clone)]
 pub struct Limiter {
     pub width: usize,
+    free: Arc<(Mutex<usize>, std::sync::Condvar)>,
+}
+
+impl PartialEq for Limiter {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width
+    }
+}
+
+impl Eq for Limiter {}
+
+impl Limiter {
+    /// A limiter of `width` places, all free. A width of 0 is one place.
+    pub fn new(width: usize) -> Limiter {
+        let width = width.max(1);
+        Limiter {
+            width,
+            free: Arc::new((Mutex::new(width), std::sync::Condvar::new())),
+        }
+    }
+
+    /// **One place**, waiting for one to be free.
+    pub fn take(&self) -> Permit {
+        self.taking(|_| 1)
+    }
+
+    /// **Every place free**, waiting for at least one.
+    pub fn take_free(&self) -> Permit {
+        self.taking(|free| free)
+    }
+
+    fn taking(&self, how_many: impl Fn(usize) -> usize) -> Permit {
+        let (free, freed) = &*self.free;
+        let mut places = lock(free);
+        while *places == 0 {
+            places = freed.wait(places).unwrap_or_else(PoisonError::into_inner);
+        }
+        let n = how_many(*places).clamp(1, *places);
+        *places -= n;
+        Permit {
+            limiter: self.clone(),
+            n,
+        }
+    }
+}
+
+/// **Places taken from a [`Limiter`]**, given back when dropped.
+#[derive(Debug)]
+pub struct Permit {
+    limiter: Limiter,
+    n: usize,
+}
+
+impl Permit {
+    /// How many places it holds.
+    pub fn count(&self) -> usize {
+        self.n
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        let (free, freed) = &*self.limiter.free;
+        *lock(free) += self.n;
+        freed.notify_all();
+    }
 }
 
 /// **What the sweeper's thread runs, in order** (R-072): `recover`, the sweep, the measure pass.
@@ -268,9 +498,10 @@ pub trait Steps: Send + Sync {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept;
-    /// Phase 2's D2: measures folders through the same limiter. Empty in phase 1.
-    fn measure(&self, limiter: &Limiter) {
-        let _ = limiter;
+    /// **The measure pass** (D2): hands the measure worker what the sweep read of each folder,
+    /// its `--ignored` reading, so its `du` runs through the same limiter and starts no git.
+    fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
+        let _ = (pending, swept, limiter);
     }
 }
 
@@ -280,6 +511,10 @@ pub struct Real {
     pub open: Arc<dyn WhoIsOpen>,
     pub isolation: git::Isolated,
     pub state: PathBuf,
+    /// The RequestCache its runs answer from (R-222, R-087): the app's merge watches fill it.
+    pub cache: Arc<crate::finished::RequestCache>,
+    /// The project's measure worker (D2); none where it did not start.
+    pub measure: Option<Arc<crate::measure::worker::Worker>>,
 }
 
 impl Steps for Real {
@@ -290,8 +525,10 @@ impl Steps for Real {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept {
+        // Every place free: the measure worker's `du` holds the others (R-072).
+        let places = limiter.take_free();
         let limits = Limits {
-            readers: limiter.width,
+            readers: places.count(),
             ..Limits::default()
         };
         run_once_heard(
@@ -299,15 +536,25 @@ impl Steps for Real {
             &Run {
                 plane: &self.plane,
                 open: &*self.open,
-                records: &StateRecords {
-                    state: self.state.clone(),
-                },
+                records: &StateRecords::at(&self.state),
                 isolation: &self.isolation,
                 limits: &limits,
                 stopped,
+                cache: &self.cache,
             },
             heard,
         )
+    }
+
+    fn measure(&self, pending: &Pending, swept: &Swept, _: &Limiter) {
+        if let Some(worker) = &self.measure {
+            // A run of every folder read each of its workspaces whole.
+            let whole: Vec<String> = match &pending.scope {
+                Scope::Every { ws } => ws.clone(),
+                Scope::Folders(_) => Vec::new(),
+            };
+            worker.swept(&swept.ignored, &whole);
+        }
     }
 }
 
@@ -407,12 +654,23 @@ pub struct Built {
     /// The steps it runs, given the app state, once it holds the lock.
     pub steps: Box<dyn Fn(PathBuf) -> Box<dyn Steps> + Send>,
     pub limits: Limits,
+    /// Told each workspace's listing as it is heard (C2): the app's merge watches learn from it
+    /// which clones have branch folders. It must only take note and return: it runs on the
+    /// sweep's own threads, inside the run's count.
+    pub listed: Option<Listed>,
+    /// The project's measure worker (D2), whose limiter the sweeper's thread shares; none where
+    /// it did not start, and the sweeper's thread then has a limiter of its own.
+    pub measure: Option<Arc<crate::measure::worker::Worker>>,
 }
+
+/// What a sweeper tells each workspace's listing to: its name and the listing ([`Built::listed`]).
+pub type Listed = Arc<dyn Fn(&str, &Listing) + Send + Sync>;
 
 /// **One project's sweeper**: its thread, stopped and joined when dropped.
 pub struct Sweeper {
     shared: Arc<Shared>,
     time: Arc<dyn Time>,
+    measure: Option<Arc<crate::measure::worker::Worker>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -436,6 +694,7 @@ impl Sweeper {
             seen: Mutex::default(),
         });
         let time = Arc::clone(&built.time);
+        let measure = built.measure.clone();
         let thread = {
             let shared = Arc::clone(&shared);
             std::thread::Builder::new()
@@ -445,6 +704,7 @@ impl Sweeper {
         Ok(Sweeper {
             shared,
             time,
+            measure,
             thread: Some(thread),
         })
     }
@@ -467,6 +727,11 @@ impl Sweeper {
     /// What it has seen so far.
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
+    }
+
+    /// The project's measure worker, beside it (D2); none where it did not start.
+    pub fn measure(&self) -> Option<&Arc<crate::measure::worker::Worker>> {
+        self.measure.as_ref()
     }
 }
 
@@ -544,9 +809,10 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let mut state = (built.state)();
     let mut held = Lock::try_in(state.as_deref().map_err(String::as_str));
     let mut steps = None;
-    let limiter = Limiter {
-        width: built.limits.readers,
-    };
+    let limiter = built.measure.as_ref().map_or_else(
+        || Limiter::new(built.limits.readers),
+        |worker| worker.limiter().clone(),
+    );
     let time = &*built.time;
     let mut every = every_folder(&built.plane);
     lock(&shared.seen).workspaces = every.workspaces().into_iter().map(str::to_owned).collect();
@@ -585,14 +851,25 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
             let steps =
                 steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
+            let listed = built.listed.as_deref();
             let heard = |one: Heard| {
                 let at = wall(time);
-                lock(&shared.seen).heard(one, at);
+                let ws = match &one {
+                    Heard::Listed { ws, .. } => Some(ws.clone()),
+                    Heard::Read { .. } => None,
+                };
+                let mut seen = lock(&shared.seen);
+                seen.heard(one, at);
+                let listing = ws.and_then(|ws| Some((seen.listings.get(&ws)?.clone(), ws)));
+                drop(seen);
+                if let (Some(listed), Some((listing, ws))) = (listed, listing) {
+                    listed(&ws, &listing);
+                }
             };
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
-                steps.measure(&limiter);
+                steps.measure(&pending, &swept, &limiter);
                 swept
             });
             schedule.ran(&swept, Timestamp::read(time));

@@ -668,6 +668,183 @@ fn a_pane_draws_the_screen_then_what_follows_and_is_told_when_the_program_ends()
     assert_eq!(hosted.sessions.running(), [id], "the tab stays");
 }
 
+/// The program [`EndsBeforeItAnswers`] says ended, behind each view's end it tells early.
+const TOLD_AFTER_THE_END: &str = "told-after-the-end";
+
+/// **A host whose view ends before it answers the attach** (#8535): the view is opened (and,
+/// where `closes`, its stream closed), then the window is told it ended and, behind that, that
+/// [`TOLD_AFTER_THE_END`] ended, and only once the window has heard that, so the view's end too,
+/// is the attach answered. A view it closed is never told ended by the host itself: it was asked
+/// to close it.
+#[derive(Clone)]
+struct EndsBeforeItAnswers<H> {
+    inner: H,
+    /// Whether the view's stream is closed before its end is told; otherwise it carries on.
+    closes: bool,
+    /// Where the window's link subscribed last is told what the host pushes.
+    pushing: Arc<Mutex<Option<tokio::sync::mpsc::Sender<session::Pushed>>>>,
+    /// Raised once the window heard [`TOLD_AFTER_THE_END`] end.
+    heard: Arc<tokio::sync::Notify>,
+}
+
+impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for EndsBeforeItAnswers<H> {
+    async fn call(
+        &self,
+        command: session::Command,
+        peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        let session::Command::AttachView { program, .. } = &command else {
+            return self.inner.call(command, peer).await;
+        };
+        let program = program.clone();
+        let answer = self.inner.call(command, peer).await?;
+        let Answer::Attached(attached) = &answer else {
+            return Ok(answer);
+        };
+        let view = attached.view;
+        if self.closes {
+            self.inner
+                .call(session::Command::DetachView { program, view }, peer)
+                .await?;
+        }
+        let pushing = lock(&self.pushing).clone().expect("the window subscribed");
+        let heard = self.heard.notified();
+        for pushed in [
+            session::Pushed::ViewEnded {
+                view,
+                why: session::ViewEnd::ProgramEnded,
+            },
+            session::Pushed::Ended {
+                program: TOLD_AFTER_THE_END.to_owned(),
+                run: None,
+                exit: Exit::Code(0),
+            },
+        ] {
+            pushing.send(pushed).await.expect("the window reads");
+        }
+        heard.await;
+        Ok(answer)
+    }
+
+    async fn link_ended(&self, peer: &session::Peer) {
+        self.inner.link_ended(peer).await;
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
+        let mut inner = self.inner.subscribe(since, peer).await?;
+        let (pushing, pushed) = tokio::sync::mpsc::channel(64);
+        *lock(&self.pushing) = Some(pushing.clone());
+        tokio::spawn(async move {
+            while let Some(one) = inner.recv().await {
+                if pushing.send(one).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(pushed)
+    }
+}
+
+/// **A view that ends before its attach is answered is told it ended once it is drawn**
+/// (#8535): the window keeps an end it hears for a view it has no pane for yet, so the pane is
+/// told its program ended after the last of what its stream carried, as it is for a view ended
+/// later. It once dropped such an end, and the pane waited for one that had come.
+#[test]
+fn a_view_ended_before_its_attach_is_answered_tells_its_pane_once_drawn() {
+    let ended_early = EndedEarly::on(true);
+    ended_early.program.writes(b"the last screen");
+    let (sink, seen) = a_pane();
+
+    ended_early
+        .sessions
+        .watch(ended_early.id, sink)
+        .expect("a view opens");
+
+    until("the pane is told its view ended", || {
+        seen.lock().unwrap().ends_with(ENDED)
+    });
+    assert!(
+        seen.lock().unwrap().contains("the last screen"),
+        "what the stream carried is drawn first"
+    );
+}
+
+/// **A view ended before its attach is answered still draws what its stream carries after**
+/// (#8535, #8488): an end the window heard before the view's last byte (whichever came first on
+/// the link) tells the pane only once its stream has ended, never before what it carries.
+#[test]
+fn a_view_ended_before_its_last_byte_tells_its_pane_only_after_it() {
+    let ended_early = EndedEarly::on(false);
+    ended_early.program.writes(b"ready> ");
+    let (sink, seen) = a_pane();
+
+    ended_early
+        .sessions
+        .watch(ended_early.id, sink)
+        .expect("a view opens");
+    until("the screen is drawn", || {
+        seen.lock().unwrap().contains("ready> ")
+    });
+    ended_early.program.writes(b"after its end was told");
+    until("what follows is drawn", || {
+        seen.lock().unwrap().ends_with("after its end was told")
+    });
+    ended_early.program.ends(Exit::Code(0));
+
+    until("the pane is told its view ended", || {
+        seen.lock().unwrap().ends_with(ENDED)
+    });
+}
+
+/// A chat whose host ends each view before it answers its attach ([`EndsBeforeItAnswers`]).
+struct EndedEarly {
+    sessions: HostedSessions,
+    id: u32,
+    program: purlis_host::standin::StandIn,
+    _dir: tempfile::TempDir,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl EndedEarly {
+    /// Each view's stream closed before its end is told where `closes`.
+    fn on(closes: bool) -> EndedEarly {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let runs = StandIns::default();
+        let hosting = EndsBeforeItAnswers {
+            inner: Hosting::running_with(
+                crate::sessionhost::Composes::as_the_tests_ship(),
+                runs.clone(),
+            ),
+            closes,
+            pushing: Arc::default(),
+            heard: Arc::default(),
+        };
+        let heard = Arc::clone(&hosting.heard);
+        let (connection, _) = in_memory(hosting, &runtime);
+        let (dir, root) = a_project();
+        let sessions = HostedSessions::new(connection, &root);
+        let id = sessions.open(None, &a_shell("true"), &|_| {}).unwrap();
+        // The project's own link, the one its views are attached over, subscribed last.
+        let (link, _) = sessions.link().expect("the project's link");
+        link.when_it_ends(TOLD_AFTER_THE_END, Box::new(move |_| heard.notify_one()));
+        EndedEarly {
+            sessions,
+            id,
+            program: runs.last(),
+            _dir: dir,
+            _runtime: runtime,
+        }
+    }
+}
+
 /// **A view is told its snapshot is whole once every piece of it is handed over** (SC-4b, #7631):
 /// a screen many chunks long, as a slow link carries it, is taken only once it has all come, so
 /// a hibernated chat's kept screen is never a look cut short.
@@ -1629,9 +1806,10 @@ impl OneHost {
     }
 }
 
-/// A `local-ui` link to `hosting` over an in-memory stream, whose serving is kept in `serving`.
-async fn a_served_link(
-    hosting: Hosting,
+/// A `local-ui` link to `hosting` over an in-memory stream, whose serving is kept in `serving`:
+/// a test ends the link as a killed host would by aborting it.
+pub(crate) async fn a_served_link<H: session::Host>(
+    hosting: H,
     serving: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
 ) -> Result<HostLink, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};
@@ -4875,4 +5053,19 @@ fn a_start_the_relay_had_no_answer_to_ends_as_given_up_and_a_refused_one_as_refu
 fn a_start_refused_as_not_answered_may_have_run_and_one_refused_not_started_did_not() {
     assert!(!says_nothing_started(session::NOT_ANSWERED));
     assert!(says_nothing_started(session::NOT_STARTED));
+}
+
+#[test]
+fn an_early_end_past_the_most_kept_lets_the_oldest_go_and_keeps_the_newest() {
+    let mut views = Views::default();
+    let most = u32::try_from(MOST_EARLY_VIEW_ENDS).expect("the most fits a view's number");
+    for view in 0..=most {
+        views.keep_early_end(view);
+    }
+    assert_eq!(views.ended_early.len(), MOST_EARLY_VIEW_ENDS);
+    assert!(!views.ended_early.contains(&0), "the oldest end is let go");
+    assert!(
+        views.ended_early.contains(&(most - 1)) && views.ended_early.contains(&most),
+        "an end whose attach's answer may still be on its way is kept"
+    );
 }

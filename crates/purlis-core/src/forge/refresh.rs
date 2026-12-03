@@ -259,6 +259,12 @@ pub struct Refresher {
 }
 
 impl Refresher {
+    /// The host's scope this refresher was made with, for another act of the host's that its
+    /// owner performs ([`super::credential::renewal::Renewal::read_back_scopes`]).
+    pub(crate) fn host_scope(&self) -> HostScope {
+        self.scope.again()
+    }
+
     /// A refresher for the accounts under `config_root`, in the host's process: only the host
     /// can claim the scope this takes.
     pub fn new(host: &HostScope, config_root: &Path) -> Refresher {
@@ -809,7 +815,7 @@ fn due(account: &ForgeAccount, kept: &Kept, now: u64, ahead: Duration) -> bool {
 }
 
 /// How a refresh went.
-enum Renewed {
+pub(super) enum Renewed {
     Granted(super::oauth::Granted),
     /// The forge said the grant is over ([`ENDS_IT`]): the sign-in has ended.
     Refused,
@@ -820,7 +826,7 @@ enum Renewed {
 
 /// `spent` traded for a new pair at `at`, with the public client id the account signed in
 /// through and no secret.
-fn renewed(
+pub(super) fn renewed(
     endpoint: &dyn Endpoint,
     at: &Endpoints,
     client_id: &str,

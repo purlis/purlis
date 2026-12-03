@@ -258,10 +258,36 @@ pub enum Held {
 /// command the release floor does not read as a merge.
 ///
 /// **A help is no merge** (#6960): a line that [`asks_for_help`] is not held in any mode.
+///
+/// The line is read as written and on each line with its `${…}` words taken
+/// ([`crate::paramword::with_defaults_taken`]), and what they hold put together as two
+/// readings' are ([`held_on_both`]).
+///
+/// **A line no reading can read whole is held as [`Held::Unreadable`]** (#8657 round 3), on
+/// its own and not only behind the gate: a part whose end cannot be found may hide a merge
+/// after it, from the line as written and from the line with its defaults taken alike
+/// ([`crate::shellseg::Unread::NoEnd`]). A nesting too deep is the caps' to refuse.
 pub fn held(cmd: &str) -> Option<Held> {
-    // Read twice where a `${…}` held a blank or an operator, and what both readings hold put
-    // together ([`crate::shellseg::on_both_readings`], #7709, rounds 4 and 6).
-    crate::shellseg::on_both_readings(|| held_once(cmd), held_on_both)
+    let (held, unread) = crate::shellseg::unread_within(|| {
+        // Read twice where a `${…}` held a blank or an operator, and what both readings hold
+        // put together ([`crate::shellseg::on_both_readings`], #7709, rounds 4 and 6).
+        let held = crate::shellseg::on_both_readings(|| held_once(cmd), held_on_both);
+        // And with the words taken (#7752): `${x:-gh} pr merge 1` merges where `x` is unset.
+        let Ok(lines) = crate::paramword::with_defaults_taken(cmd) else {
+            crate::shellseg::met_an_unreadable_line();
+            return held;
+        };
+        lines.iter().fold(held, |held, taken| {
+            held_on_both(
+                held,
+                crate::shellseg::on_both_readings(|| held_once(taken), held_on_both),
+            )
+        })
+    });
+    if unread == Some(crate::shellseg::Unread::NoEnd) {
+        return held_on_both(held, Some(Held::Unreadable));
+    }
+    held
 }
 
 /// What a line read both ways holds: a request one reading names and the other does not hold
@@ -1107,10 +1133,11 @@ impl MergeForge for ByForge<'_> {
 
     fn merge_at(&self, key: &MergeKey, squash: bool) -> Result<Merged, String> {
         let pr = Self::pr(key);
+        // No commit text of purlis's: the forge writes what its own Merge button would (#8559).
         let how = crate::forge::pr::MergeAs {
             squash,
-            title: format!("Merge request {} of {}", key.number, key.repo.as_str()),
-            message: "Merged in purlis on the person's press.".to_owned(),
+            title: None,
+            message: None,
         };
         let head = key.head.as_str();
         let queued = self
@@ -1150,10 +1177,11 @@ impl MergeForge for ByForge<'_> {
                 self.path
             ));
         }
+        // No commit text of purlis's: the forge writes what its own Merge button would (#8559).
         let how = crate::forge::pr::MergeAs {
             squash,
-            title: format!("Merge request {} of {}", key.number, key.repo.as_str()),
-            message: "Merged in purlis on the person's press.".to_owned(),
+            title: None,
+            message: None,
         };
         self.backend
             .enqueue_at(&self.caller, &self.path, &pr, key.head.as_str(), &how)

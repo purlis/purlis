@@ -183,7 +183,23 @@ fn reminted(record: Record, here: &CloneSeat) -> Record {
             ..chat
         })
         .collect();
-    seated(Record { chats, ..record }, here)
+    // **Each workspace's narrowing is device-bound in content** (R-377, R-486): a copy, a backup
+    // restore among them, comes back on the whole of each workspace but the front one, whose
+    // `focus` is kept, as it always was, and stays its entry of `focuses`, which is what the
+    // window reads back (`reopened_focuses`).
+    let focuses = record
+        .focus
+        .iter()
+        .map(|front| (front.workspace.clone(), front.clone()))
+        .collect();
+    seated(
+        Record {
+            chats,
+            focuses,
+            ..record
+        },
+        here,
+    )
 }
 
 /// [`CloneSeat`] as `reopen.json` keeps it: `{"key", "root", "device"}`.
@@ -272,6 +288,101 @@ mod tests {
         let (arrival, record) = arrive(read(root), &here, || known);
         write(root, &record).expect("the record is written");
         (arrival, read(root))
+    }
+
+    #[test]
+    fn a_copys_arrival_keeps_the_front_workspaces_narrowing_in_focuses() {
+        // N1 review of #8701: what `arrive` hands the launch, before anything is written and
+        // read again, still names the front workspace's narrowing in `focuses`; the window reads
+        // `reopened_focuses` from it, and an empty one would widen the front at the first
+        // `window_focus`, as main never did.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("a");
+        a_project_with_a_chat(&root, Some(DEVICE));
+        let front = Focus::named("alpha", "svc", Some("fix")).unwrap();
+        let record = Record {
+            focus: Some(front.clone()),
+            focuses: std::collections::BTreeMap::from([
+                ("alpha".to_owned(), front.clone()),
+                (
+                    "beta".to_owned(),
+                    Focus::named("beta", "web", None).unwrap(),
+                ),
+            ]),
+            ..read(&root)
+        };
+        let here = CloneSeat::of(&root, Some(OTHER_DEVICE.to_owned()));
+
+        let (arrival, arrived) = arrive(record, &here, Vec::new);
+
+        assert_eq!(arrival, Arrival::Copied);
+        assert_eq!(arrived.focus, Some(front.clone()));
+        assert_eq!(
+            arrived.focuses,
+            std::collections::BTreeMap::from([("alpha".to_owned(), front)]),
+            "the front's narrowing is kept, and beta comes back on its whole workspace"
+        );
+    }
+
+    #[test]
+    fn a_backup_restore_drops_focuses() {
+        // R-377, R-486 (N1, #8178): `focuses` is Clone state, device-bound in content. A backup
+        // restored onto another machine reads as a copy, and is written back with no workspace's
+        // narrowing but the front one's: its `focus` is kept, as it always was, and its entry.
+        let dir = tempfile::tempdir().unwrap();
+        let (original, restored) = (dir.path().join("a"), dir.path().join("b"));
+        a_project_with_a_chat(&original, Some(DEVICE));
+        for root in [&original, &restored] {
+            for ws in ["alpha", "beta"] {
+                std::fs::create_dir_all(root.join("workspaces").join(ws)).unwrap();
+            }
+        }
+        let front = Focus::named("alpha", "svc", Some("fix")).unwrap();
+        let record = Record {
+            focus: Some(front.clone()),
+            focuses: std::collections::BTreeMap::from([
+                ("alpha".to_owned(), front.clone()),
+                (
+                    "beta".to_owned(),
+                    Focus::named("beta", "web", None).unwrap(),
+                ),
+            ]),
+            ..read(&original)
+        };
+        write(&original, &record).expect("the record is written");
+        copied(&original, &restored);
+
+        let (arrival, on_disk) = launched(&restored, Some(OTHER_DEVICE));
+
+        assert_eq!(arrival, Arrival::Copied);
+        let text = std::fs::read_to_string(path(&restored)).unwrap();
+        assert!(!text.contains("\"beta\""), "{text}");
+        assert_eq!(on_disk.focus, Some(front.clone()));
+        assert_eq!(
+            on_disk.focuses,
+            std::collections::BTreeMap::from([("alpha".to_owned(), front)]),
+            "beta comes back on its whole workspace"
+        );
+    }
+
+    #[test]
+    fn a_moved_project_keeps_its_focuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (was, now) = (dir.path().join("a"), dir.path().join("b"));
+        a_project_with_a_chat(&was, Some(DEVICE));
+        std::fs::create_dir_all(was.join("workspaces/alpha")).unwrap();
+        let focus = Focus::named("alpha", "svc", None).unwrap();
+        let record = Record {
+            focuses: std::collections::BTreeMap::from([("alpha".to_owned(), focus.clone())]),
+            ..read(&was)
+        };
+        write(&was, &record).expect("the record is written");
+        std::fs::rename(&was, &now).unwrap();
+
+        let (arrival, on_disk) = launched(&now, Some(DEVICE));
+
+        assert_eq!(arrival, Arrival::Moved);
+        assert_eq!(on_disk.focuses.get("alpha"), Some(&focus));
     }
 
     #[test]

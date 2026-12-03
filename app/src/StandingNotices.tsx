@@ -325,8 +325,10 @@ export const StandingNotices = memo(function StandingNotices({
       {/* **The project turned the sandbox off** (#2071, SO-8): reaches each person only on
           their one Accept. */}
       <TeamSandboxOffNotice plane={plane} />
-      {/* **A loosening of the project's `[policy]`** (Q308a): reaches each person only on their
-          one Accept; a value it could not read is said beside it, enforced meanwhile. */}
+      {/* **What the project's `[policy]` says beside its prerequisite** (Q308a, M75-15): a value
+          it could not read, enforced meanwhile; a shipped rule the project's own replaced; the
+          never-dispatch list's own presses; and the loosening press, whose Accept waits while
+          the prerequisite below stands. A loosening that waits is the prerequisite's to say. */}
       <ProjectPolicyNotice plane={plane} />
       {/* **What the project needs from you before its chats can work** (ADR 0130 §4): each open
           prerequisite raised as an alert of the dialog family, one at a time. */}

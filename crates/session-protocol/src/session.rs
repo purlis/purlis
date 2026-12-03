@@ -684,10 +684,37 @@ use crate::view::{Limits, Views};
 /// #3070), and a host take nothing from a code stream that ends short of it: a send the window
 /// gave up on resets its stream, which Yamux reads as its end. A host before 1.103 ignores the
 /// field and relies on git's check of the pack, as before; a window before names none.
+///
+/// 1.104 has a host say who is open in a project it holds ([`Command::OpenChatsOf`], H1.1): each
+/// chat program no client has closed, its chat's own id where its start named it, its number and
+/// its folder, so the window's sweeper knows who is open without waiting for its own chats to come
+/// back. A host before 1.104 refuses it `unknown_command`, and the window reads who is open as not
+/// known, keeping every branch folder, as it did.
+///
+/// 1.105 has a host keep each chat's start policy, as its launch's `PURLIS_POLICY` spelled it,
+/// and hand it back with the program ([`HeldProgram::start_policy`], #7729, R11): what a window
+/// that takes the chat back after it restarted holds its forge route to. A host before 1.105
+/// hands none, which the window reads as no recorded start.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 103,
+    minor: 105,
 };
+
+/// **The variable a chat's launch carries its start policy in** (`purlis_core::enforcement::ENV`,
+/// #7729): the host keeps its last value in the launch as the chat's start policy
+/// ([`HeldProgram::start_policy`]).
+pub const START_POLICY_ENV: &str = "PURLIS_POLICY";
+
+/// **A launch's start policy**: the last `START_POLICY_ENV` it sets, as a later one of a name wins
+/// ([`Launch::set`]). None where it sets none.
+pub fn start_policy_of(launch: &Launch) -> Option<String> {
+    launch
+        .set
+        .iter()
+        .rev()
+        .find(|(name, _)| name == START_POLICY_ENV)
+        .map(|(_, value)| value.clone())
+}
 
 /// The version that first keeps the window's notes of the programs it relays to another host
 /// (#3380): no note of a runner's browser is sent to a host before.
@@ -1333,6 +1360,13 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
+    /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
+    /// that no client has closed, ended or not, with its chat's own id where its start named it,
+    /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
+    /// window's sweeper, which judges no branch folder an open chat stands in or holds; the
+    /// window's, as `programs_of` is ([`crate::grants::Power::ProgramsOf`]). A host before 1.104
+    /// refuses it `unknown_command`, which the window reads as who is open not known.
+    OpenChatsOf { project: String },
     /// The window is quitting (1.13, ADR 0068 §2): the host ends every program it runs as a quit
     /// would, answers once they are gone, and stops. A window's link that ends without it is a
     /// crash, after which the host keeps its programs for the grace period. The window's alone
@@ -2940,6 +2974,8 @@ pub enum Answer {
     Board(serde_json::Value),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
+    OpenChats(Vec<OpenChat>),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -3060,6 +3096,23 @@ pub struct SignInEnded {
     pub code: Option<i32>,
 }
 
+/// **One chat open in a held project**, as [`Command::OpenChatsOf`] answers it (1.104, H1.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenChat {
+    /// Its chat's own id (ADR 0066), where its start named it; none where the host minted one,
+    /// so no claim could be matched to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// Its number in its project.
+    pub number: u32,
+    /// The folder it stands in: where it started, where its start said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Whether its program has ended: its tab is still open, and it holds no claim any more.
+    #[serde(default)]
+    pub ended: bool,
+}
+
 /// One program a held project still has, as [`Command::ProgramsOf`] answers it (1.13): what a
 /// window that comes back takes it back by.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3126,6 +3179,13 @@ pub struct HeldProgram {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pools_held: Option<Vec<String>>,
+    /// **The policy the chat started under, as its launch's `PURLIS_POLICY` spelled it** (1.105,
+    /// #7729, R11): what a window that takes the chat back after it restarted holds the chat's
+    /// forge route to, and what its Notice says. Taken from what the window launched it with,
+    /// never from anything the chat sent. Absent from a host before 1.105, for a shell, and for a
+    /// start this host composed: no recorded start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_policy: Option<String>,
 }
 
 /// The kill switch as the host holds it (1.5, ADR 0071).
@@ -3581,6 +3641,7 @@ wire_words!(Command {
     Record => "record",
     Browse => "browse",
     ProgramsOf => "programs_of",
+    OpenChatsOf => "open_chats_of",
     Quit => "quit",
     TakeOver => "take_over",
     HandBack => "hand_back",
@@ -3667,7 +3728,7 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } => Power::ProgramsOf,
+            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } => Power::ProgramsOf,
             Command::NoteProgram { .. }
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
@@ -3760,6 +3821,7 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     Programs => "programs",
+    OpenChats => "open_chats",
     Confined => "confined",
     ReachChanged => "reach_changed",
     Reach => "reach",
@@ -4233,6 +4295,8 @@ impl Lane {
             | Command::Rearm
             | Command::KillSwitch
             | Command::MidTurn { .. }
+            // A read of what the host already holds, which waits for no move (H1.1).
+            | Command::OpenChatsOf { .. }
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -4959,6 +5023,19 @@ impl Client {
             .await?
         {
             Answer::Programs(programs) => Ok(programs),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Who is open in `project` (1.104, H1.1).
+    pub async fn open_chats_of(&self, project: &str) -> Result<Vec<OpenChat>, CallError> {
+        match self
+            .call(Command::OpenChatsOf {
+                project: project.into(),
+            })
+            .await?
+        {
+            Answer::OpenChats(chats) => Ok(chats),
             other => Err(unexpected(&other)),
         }
     }
@@ -5964,5 +6041,42 @@ mod base64_bytes {
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
         let text = String::deserialize(from)?;
         STANDARD.decode(text).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod start_policy_tests {
+    use super::*;
+
+    fn launch(set: &[(&str, &str)]) -> Launch {
+        serde_json::from_value(serde_json::json!({
+            "program": "claude",
+            "set": set,
+        }))
+        .expect("a launch")
+    }
+
+    #[test]
+    fn a_launchs_start_policy_is_the_last_it_sets_and_none_where_it_sets_none() {
+        assert_eq!(start_policy_of(&launch(&[("HOME", "/h")])), None);
+        assert_eq!(
+            start_policy_of(&launch(&[
+                (START_POLICY_ENV, "guards.git=log"),
+                ("HOME", "/h"),
+                (START_POLICY_ENV, "guards.git=enforce"),
+            ])),
+            Some("guards.git=enforce".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_held_program_from_a_host_before_1_105_has_no_start_policy() {
+        let older = serde_json::json!({
+            "program": "p", "kind": "harness", "number": 1, "cols": 80, "rows": 24,
+        });
+        let held: HeldProgram = serde_json::from_value(older).expect("an older answer reads");
+        assert_eq!(held.start_policy, None);
+        let wire = serde_json::to_value(&held).expect("written");
+        assert!(!wire.to_string().contains("start_policy"), "{wire}");
     }
 }

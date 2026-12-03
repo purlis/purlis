@@ -446,6 +446,11 @@ struct Lexer {
     /// across words, so that each character is read at most twice and a line of unclosed `${`
     /// costs its length, not its square (#7709, round 2).
     braces_read_to: usize,
+    /// Up to where (exclusive) a `${` that held a substitution, and so was read again the old
+    /// way, may still be open to the shell ([`crate::paramword::closing_brace`]), or
+    /// `usize::MAX` where its end cannot be found for certain. A comment the old reading drops
+    /// before there may be none to the shell, so the line cannot be read (#7849, #8598 round 2).
+    contested_to: usize,
     /// Whether the word held an unquoted blank inside its `${…}` ([`Tok::split_in_braces`]).
     split_in_braces: bool,
     /// Whether the word held an unquoted `;`, `&`, `|`, `<` or `>` inside its `${…}`, outside a
@@ -535,6 +540,7 @@ impl Lexer {
             brace_mark: None,
             braces_off: false,
             braces_read_to: 0,
+            contested_to: 0,
             split_in_braces: false,
             operator_in_braces: false,
             in_braces: Vec::new(),
@@ -644,6 +650,12 @@ impl Lexer {
                         }
                         continue;
                     } else if self.commenters().contains(c) {
+                        if self.instream.i <= self.contested_to {
+                            // Inside a `${` the shell may still be reading, a `#` is no comment:
+                            // what the old reading drops here the shell may run. Neither reading
+                            // is the shell's, so no guard can read the line (#8598 round 2).
+                            met_an_unreadable_line();
+                        }
                         self.instream.readline();
                     } else if c == ESCAPE {
                         escapedstate = St::Word;
@@ -736,20 +748,32 @@ impl Lexer {
                     // `{` on as it always was: split at its operators, so that the commands a
                     // `$(…)`, a `` `…` ``, a `<(…)` or a zsh `=(…)` in it runs stay segments
                     // of their own, and an unclosed one reads as the recorded answers read it.
-                    // A nested bash 5.3 funsub (`${ …; }`, `${| …; }`) runs commands too. And
-                    // one is never read past its line: a heredoc's body is its own input, so a
-                    // `${` in it that its line leaves open hides nothing after the delimiter
-                    // (`bash <<'EOF'`, #7709, round 4).
+                    // A nested bash 5.3 funsub (`${ …; }`, `${| …; }`) runs commands too. A
+                    // newline does not end one: bash, dash and zsh read a `${` across lines, a
+                    // `#` in it included, so a quote on a line that would be a comment outside
+                    // it still opens (#7849). The newline makes the line read the old way as
+                    // well ([`on_either_reading`]), so a `${` a heredoc's body leaves open still
+                    // hides nothing after the delimiter (`bash <<'EOF'`, #7709, round 4).
                     if self.state == St::Word
                         && self.braces > 0
                         && nextchar.is_none_or(|c| {
-                            matches!(c, '(' | '`' | '\n')
+                            matches!(c, '(' | '`')
                                 || (c == '{'
                                     && self.dollars % 2 == 1
                                     && !self.next_begins_a_parameter())
                         })
                         && let Some(mark) = self.brace_mark.take()
                     {
+                        // The shell reads a `${` across lines whatever it holds, and a `#` in it
+                        // begins no comment, where the old reading drops the rest of the line
+                        // (#8598 round 2). Where its end is not found, the old reading is not
+                        // trusted to the end of the input.
+                        let body = mark.at.saturating_sub(mark.pushed.len());
+                        if nextchar.is_some() && body >= self.contested_to {
+                            self.contested_to =
+                                crate::paramword::closing_brace(&self.instream.s, body)
+                                    .unwrap_or(usize::MAX);
+                        }
                         self.braces_read_to = self.braces_read_to.max(self.instream.i);
                         self.instream.i = mark.at;
                         self.pushback_chars = mark.pushed;
@@ -825,6 +849,12 @@ impl Lexer {
                                 self.rest_below = self.rest_below.min(self.in_braces.len());
                             }
                             c if WHITESPACE.contains(c) => self.split_in_braces = true,
+                            // The shell splits a value at a newline as at a blank, and `eval`
+                            // or `sh -c` ends a command there, as at a `;`.
+                            '\n' => {
+                                self.split_in_braces = true;
+                                self.operator_in_braces = true;
+                            }
                             ';' | '&' | '|' | '<' | '>' if here != Some(InBrace::Trim) => {
                                 self.operator_in_braces = true;
                             }
@@ -1389,10 +1419,23 @@ std::thread_local! {
     /// Whether a walk on this thread has met a string nested past [`MAX_NESTING`] since the
     /// innermost [`too_deep_within`] began: [`walk_segments`] sets it, and only that reads it.
     static TOO_DEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether what [`TOO_DEEP`] reports was a part of a line whose end could not be found for
+    /// certain ([`met_an_unreadable_line`]): set only with it.
+    static NO_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Why a reader inside [`unread_within`] could not read a line whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// A string nested past [`MAX_NESTING`] ([`met_a_string_too_deep`]).
+    TooDeep,
+    /// A part of the line whose end could not be found for certain
+    /// ([`met_an_unreadable_line`]).
+    NoEnd,
 }
 
 /// Runs `read`, and says whether any walk inside it met a string whose substitutions nest past
-/// [`MAX_NESTING`] (#1355).
+/// [`MAX_NESTING`] (#1355), or a part of the line it could not read ([`unread_within`]).
 ///
 /// Such a walk is not read whole ([`walk_segments`]), so whatever was decided on it is not a
 /// decision: the caller refuses the call as too big to check, whatever `read` answered. Every
@@ -1401,14 +1444,28 @@ std::thread_local! {
 /// is held to the cap as the command itself is, with no derivation to keep in step. Nests: an
 /// inner call reports its own walks and leaves the outer one's answer standing.
 pub fn too_deep_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
-    let before = TOO_DEEP.with(|flag| flag.replace(false));
+    let (answer, unread) = unread_within(read);
+    (answer, unread.is_some())
+}
+
+/// [`too_deep_within`], saying why the line was not read whole: a part of it whose end could
+/// not be found, where any walk met one, and otherwise a nesting too deep.
+pub fn unread_within<T>(read: impl FnOnce() -> T) -> (T, Option<Unread>) {
+    let before = (
+        TOO_DEEP.with(|flag| flag.replace(false)),
+        NO_END.with(|flag| flag.replace(false)),
+    );
     let answer = read();
-    let met = TOO_DEEP.with(|flag| {
-        let met = flag.get();
-        flag.set(before || met);
-        met
-    });
-    (answer, met)
+    let met = (
+        TOO_DEEP.with(|flag| flag.replace(before.0 || flag.get())),
+        NO_END.with(|flag| flag.replace(before.1 || flag.get())),
+    );
+    let unread = match met {
+        (_, true) => Some(Unread::NoEnd),
+        (true, false) => Some(Unread::TooDeep),
+        (false, false) => None,
+    };
+    (answer, unread)
 }
 
 /// Reports to the innermost [`too_deep_within`] that a reader met a string nested past what it
@@ -1416,6 +1473,25 @@ pub fn too_deep_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
 /// another, past [`MAX_NESTING`] (#1412).
 pub fn met_a_string_too_deep() {
     TOO_DEEP.with(|flag| flag.set(true));
+}
+
+/// Reports to the innermost [`too_deep_within`] that a reader met a part of the line whose end
+/// it could not find for certain, so that what comes after it may be read wrongly (#8598 round
+/// 2, #8657 round 3): a `#` the shell may read inside a `${…}`, or a part the line with each
+/// default taken cannot read ([`crate::paramword::with_defaults_taken`]).
+pub fn met_an_unreadable_line() {
+    met_a_string_too_deep();
+    NO_END.with(|flag| flag.set(true));
+}
+
+/// Reports `unread` to the innermost [`too_deep_within`] again, as a reading kept from before
+/// does.
+fn report(unread: Option<Unread>) {
+    match unread {
+        Some(Unread::NoEnd) => met_an_unreadable_line(),
+        Some(Unread::TooDeep) => met_a_string_too_deep(),
+        None => {}
+    }
 }
 
 /// One segment as [`walk_segments`] closes it: its [`JoinedSegment`], whose argv is its
@@ -1476,26 +1552,22 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     // function of the text, so the last few large ones are kept; the one effect it has, the
     // report of a reading nested too deep, is made again on a hit.
     let old_way = braces_off();
-    if let Some((too_deep, readings)) = LARGE_READINGS.with(|kept| {
+    if let Some((unread, readings)) = LARGE_READINGS.with(|kept| {
         kept.borrow()
             .iter()
             .find(|(text, braces, ..)| text == cmd && *braces == old_way)
-            .map(|(.., too_deep, readings)| (*too_deep, readings.clone()))
+            .map(|(.., unread, readings)| (*unread, readings.clone()))
     }) {
-        if too_deep {
-            TOO_DEEP.with(|flag| flag.set(true));
-        }
+        report(unread);
         return readings;
     }
-    let before = TOO_DEEP.with(|flag| flag.replace(false));
-    let readings = read_segments(cmd);
-    let too_deep = TOO_DEEP.with(|flag| flag.replace(before || flag.get()));
+    let (readings, unread) = unread_within(|| read_segments(cmd));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.len() >= LARGE_READINGS_KEPT {
             kept.remove(0);
         }
-        kept.push((cmd.to_owned(), old_way, too_deep, readings.clone()));
+        kept.push((cmd.to_owned(), old_way, unread, readings.clone()));
     });
     readings
 }
@@ -1508,7 +1580,7 @@ const LARGE_READINGS_KEPT: usize = 4;
 
 /// A large text [`segment_readings`] kept: the text, whether every `${` in it was read the old
 /// way ([`braces_off`]), whether its walk met a nesting past [`MAX_NESTING`], and its readings.
-type KeptReading = (String, bool, bool, Vec<Reading>);
+type KeptReading = (String, bool, Option<Unread>, Vec<Reading>);
 
 std::thread_local! {
     /// The large texts [`segment_readings`] has read on this thread, each with whether it was

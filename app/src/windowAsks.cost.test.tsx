@@ -258,6 +258,8 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
   focus: {
     alerts_everywhere: 1,
     asks_waiting: 1,
+    // The shown pane's, once: `purlis pool left-behind --remove` tells the app nothing (#8581).
+    chat_lost_with_the_host: 1,
     chats_level_why: 1,
     chats_on_older_sandbox: 1,
     clones_to_vouch: 1,
@@ -265,7 +267,8 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     harness_cards: 1,
     plane_fetch: 1,
     plane_saving: 1,
-    project_policy_state: 1,
+    // No `project_policy_state`: the policy is read on the prerequisites event, never on a focus
+    // (#7720, ADR 0130 §1).
     sandbox_state: 1,
     stale_clones: 1,
     workspace_saving: 1,

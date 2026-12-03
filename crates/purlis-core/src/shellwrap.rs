@@ -1476,7 +1476,10 @@ const YASH_DASH_C: &str = "--cmdline";
 /// (`-o pipefail`, `-euo pipefail`, `-co pipefail`), since that letter takes the next word. A
 /// long option in neither list consumes the next word when `unknown_takes_a_value` says so.
 /// yash's `--cmdline`, or a prefix of it, is a `-c`.
-fn shell_options(argv: &[String], unknown_takes_a_value: bool) -> (bool, Option<&String>) {
+pub(crate) fn shell_options(
+    argv: &[String],
+    unknown_takes_a_value: bool,
+) -> (bool, Option<&String>) {
     let mut dash_c = false;
     let mut i = 1;
     while let Some(a) = argv.get(i) {

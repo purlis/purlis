@@ -888,6 +888,21 @@ pub enum Unresumable {
     RunnerLeftBehindBeforeThisLaunch,
 }
 
+/// **What a re-attached chat's host recorded of its start** (#7729, R11), as its Notice reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#7719's Notice for a re-attached chat reads it")
+)]
+pub enum StartRecorded {
+    /// It started under this policy, as `PURLIS_POLICY` spelled it: its route and its hook are
+    /// held to it until it restarts.
+    Recorded(String),
+    /// Its host recorded none: it started before purlis recorded start rules, and its route reads
+    /// the policy in force (the person's ruling of 2026-11-27).
+    NotRecorded,
+}
+
 /// Every chat the app has open, and which of them is in front.
 pub struct Chats {
     /// The open project's root, as the app holds it (#1410): the project of every chat
@@ -931,6 +946,16 @@ pub struct Chats {
     /// The runs ended so that the same chat starts again at once (ADR 0067 as amended
     /// 2026-10-16): their program's end is no end of the chat, and is taken as none.
     replacing: Mutex<std::collections::HashSet<u32>>,
+    /// The chats, by id, whose start under way is a restart owed solely to hand a chat put back
+    /// a forge route (#7962): held to the route its earlier run still has, or not started
+    /// (#8673). Marked by [`Self::restart`] for that one start alone.
+    #[cfg(feature = "forge-wiring")]
+    held_to_its_route: Mutex<std::collections::HashSet<String>>,
+    /// The chats, by id, a grant was taken back from ([`Self::revoke`], Keep blocked) or whose
+    /// restart the person asked for ([`Self::ask_restart`]) since they last restarted: their
+    /// next restart may narrow them, so nothing holds it back (#8673, #8704).
+    #[cfg(feature = "forge-wiring")]
+    narrowed_since: Mutex<std::collections::HashSet<String>>,
     late_notes: Mutex<HashMap<u32, Vec<String>>>,
     /// The chats told what their settings left out on the way to a runner, by session, so a chat
     /// started again says it once (#3867).
@@ -1011,6 +1036,9 @@ pub struct Chats {
     /// The branch the window's sidebar is focused on — its cockpit (FM-5) — as it last said,
     /// or at a launch as the record had it. Held here for [`Self::views`]' reason.
     focus: Mutex<Option<Focus>>,
+    /// **Each workspace's narrowing** (R-377, N1), keyed by its workspace, as the window last
+    /// said, or at a launch as the record had it. Held here for [`Self::views`]' reason.
+    focuses: Mutex<BTreeMap<String, Focus>>,
     /// **Every tab as a tree of panes, as the window last reported it** (#4751), or at a
     /// launch as the record had it: what is on screen is derived from it
     /// ([`Self::looked_at`]). `None` until a record or the window holds one, which is a record
@@ -1185,6 +1213,15 @@ pub struct Chats {
     /// (#1472): no chat starts in a folder that is going, and none goes while one starts there.
     /// **In memory only.**
     going: crate::goingaway::Going,
+    /// **Which running chats the person's Accept reached** (#7729; ADR 0125 as amended
+    /// 2026-11-26): what the hook's answer ([`Self::pressed_since_started`]) and each chat's forge
+    /// route read. **In memory only**: an app restart puts every start's floor back.
+    presses: Arc<purlis_core::enforcement::Presses>,
+    /// **What the host recorded of each re-attached chat's start**, by its stable id (#7729,
+    /// R11): `PURLIS_POLICY` as its launch spelled it, or none where its host recorded none. What
+    /// its forge route is held to ([`Self::route_floors`]) and its Notice reads
+    /// ([`Self::start_recorded`]). **In memory only**, as the host's own answer is.
+    reattached_starts: Mutex<HashMap<String, Option<String>>>,
     /// The chats a start is giving a runner of their own to now, by id (#4569).
     fresh_starting: Arc<Mutex<std::collections::HashSet<String>>>,
     /// The chats whose fresh runner's work is on its way back now, by id (#4569).
@@ -1699,6 +1736,24 @@ pub const A_NEW_FORGE_ROUTE: &str = "⬢ purlis: started again on this conversat
     because purlis restarted, and the forge route this chat's git and gh used went with it. It \
     has a new route now, so git push and gh reach the forge again.";
 
+/// Whether a restart owed `told` is owed solely to hand a chat put back a forge route (#7962,
+/// [`A_NEW_FORGE_ROUTE`]): the one restart held to the route its earlier run still has (#8673).
+/// One the person asked for, with nothing to tell, or one owed anything besides, is not.
+#[cfg(feature = "forge-wiring")]
+fn owed_only_a_new_route(told: &[String]) -> bool {
+    !told.is_empty() && told.iter().all(|one| one == A_NEW_FORGE_ROUTE)
+}
+
+/// What [`Chats::take_route_hold`] took for one restart (#8673, #8704): the chat's id where the
+/// restart is held to its earlier run's route, and where it had been narrowed since it last
+/// restarted, which a restart that does not start puts back.
+#[cfg(feature = "forge-wiring")]
+#[derive(Debug, PartialEq, Eq)]
+struct RouteHold {
+    held: Option<String>,
+    narrowed: Option<String>,
+}
+
 /// **A grant reserved for one chat and not kept yet** ([`Chats::reserve_grant`], #2454): it
 /// is held by nothing but this, so no start, no Granted list, no live ask and no later Allow
 /// sees it until [`Chats::commit_grant`] keeps it, once its audit is written. Dropped, it was
@@ -1937,6 +1992,10 @@ impl Chats {
             project_settings: crate::projectsettings::Watch::new(),
             sizes: Mutex::new(HashMap::new()),
             replacing: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(feature = "forge-wiring")]
+            held_to_its_route: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(feature = "forge-wiring")]
+            narrowed_since: Mutex::new(std::collections::HashSet::new()),
             floorless: Mutex::new(HashMap::new()),
             untaken: Mutex::new(HashMap::new()),
             one_jobs: Mutex::new(std::collections::HashSet::new()),
@@ -1960,6 +2019,7 @@ impl Chats {
             recorded_order: Mutex::new(Vec::new()),
             views: Mutex::new(Vec::new()),
             focus: Mutex::new(None),
+            focuses: Mutex::new(BTreeMap::new()),
             layout: Mutex::new(None),
             away: Mutex::default(),
             used: Mutex::default(),
@@ -1999,6 +2059,8 @@ impl Chats {
             attendance: Mutex::new(HashMap::new()),
             own_work: Mutex::new(HashMap::new()),
             going: crate::goingaway::Going::default(),
+            presses: Arc::default(),
+            reattached_starts: Mutex::new(HashMap::new()),
             fresh_starting: Arc::default(),
             fresh_ending: Arc::default(),
             fresh_asked_again: Arc::default(),
@@ -2715,6 +2777,12 @@ impl Chats {
         self.sessions.as_ref()
     }
 
+    /// [`Self::sessions`], kept by whoever asks them from another thread (H1.1's sweeper): held
+    /// weakly there, so it never outlives the project.
+    pub fn sessions_kept(&self) -> std::sync::Weak<dyn SessionHost> {
+        Arc::downgrade(&self.sessions)
+    }
+
     /// What the app ships that a chat is armed with: the `charter` binary a hook runs and the
     /// plugin a Claude Code chat loads, when the app knows where each is.
     ///
@@ -3000,6 +3068,31 @@ impl Chats {
         })?;
         self.floorless_at(session, ready.floorless.clone());
         Ok(session)
+    }
+
+    /// **What the window says where `chat` may not start in its branch folder** (A2.3, R-127,
+    /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
+    /// chat outside a branch folder, or one free to start there.
+    fn held_by_a_removal(&self, chat: &Chat) -> Option<String> {
+        let cwd = chat.cwd.as_deref()?;
+        let Some(at) = purlis_core::worktree::locate(&self.project, cwd) else {
+            // A path that names a branch folder but cannot be read as one is held (fail
+            // closed), and one that is gone is said to be; any other is no branch folder's.
+            let (repo, piece) = names_a_branch_folder(&self.project, cwd)?;
+            return Some(if cwd.symlink_metadata().is_err() {
+                format!("{repo}'s branch folder '{piece}' is gone. Start the chat on a new branch.")
+            } else {
+                purlis_core::piececlaim::NotStarted::Unread(
+                    "its folder could not be read".to_owned(),
+                )
+                .in_window()
+            });
+        };
+        let who =
+            purlis_core::pieces::Who::here(None, None, None).for_chat(chat.identity.id.clone());
+        purlis_core::piececlaim::starting(&self.project, &at, &who, jiff::Timestamp::now())
+            .err()
+            .map(|not| not.in_window())
     }
 
     /// Says why chat `session` runs with no sandbox where the floor could not be applied
@@ -3460,6 +3553,9 @@ impl Chats {
             }
         };
         let size = self.last_size(session);
+        // **Never held to its earlier run's route** (#8673): that run ends below, before this
+        // one starts, so a start refused for want of a route would leave the chat with no
+        // program at all. Only [`Self::restart`] marks a start held.
         lock(&self.replacing).insert(session);
         // Said while its program still runs, so its end is written `superseded` (ADR 0076
         // §2) wherever the event log is written, before its close is heard there.
@@ -3679,6 +3775,14 @@ impl Chats {
             return Err(format!(
                 "purlis did not restart chat {session}: it is not open."
             ));
+        }
+        // **An asked restart is never held to its route** (#8704): it is how a tightening of
+        // the project's settings (a host or folder revoked for every chat, a pin or policy
+        // changed) reaches a running chat. Marked even while a restart is under way: should that
+        // one fail, its retry is not held either.
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = self.id_of(session) {
+            lock(&self.narrowed_since).insert(id);
         }
         // Read on its own: a lock is never taken while another of these is held.
         let restarting = lock(&self.restarting).contains(&session);
@@ -4021,6 +4125,12 @@ impl Chats {
         if ended {
             self.took_back(id);
         }
+        drop(grants);
+        // Narrowed, as a Revoke is: its next restart is never held to its route (#8704).
+        #[cfg(feature = "forge-wiring")]
+        if ended {
+            lock(&self.narrowed_since).insert(id.to_owned());
+        }
         ended
     }
 
@@ -4228,6 +4338,11 @@ impl Chats {
         if revoked {
             self.took_back(id);
         }
+        drop(grants);
+        #[cfg(feature = "forge-wiring")]
+        if revoked {
+            lock(&self.narrowed_since).insert(id.to_owned());
+        }
         revoked
     }
 
@@ -4254,6 +4369,18 @@ impl Chats {
                 "purlis did not restart chat {session}: it is owed no restart."
             ));
         };
+        // **Held to its route only where the restart hands one back and nothing else** (#8673):
+        // a restart owed for anything besides, a tightening above all (a grant revoked or taken
+        // back, a pin narrowed), always starts, with no route if none can be made, as it did
+        // before; the old program never keeps what was taken back from it.
+        // The mark is taken now, before this start compiles what the chat holds, so a revoke
+        // while it starts marks the next restart.
+        #[cfg(feature = "forge-wiring")]
+        let RouteHold { held, narrowed } = self.take_route_hold(session, &told);
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = &held {
+            lock(&self.held_to_its_route).insert(id.clone());
+        }
         let started = self.again_on_its_conversation(session).and_then(|again| {
             if again.resume.is_none() {
                 let reaches = if told.is_empty() {
@@ -4289,6 +4416,17 @@ impl Chats {
             }
             Ok((started, woke))
         });
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = &held {
+            lock(&self.held_to_its_route).remove(id);
+        }
+        // A restart that did not start narrowed nothing: its next one still does.
+        #[cfg(feature = "forge-wiring")]
+        if started.is_err()
+            && let Some(id) = narrowed
+        {
+            lock(&self.narrowed_since).insert(id);
+        }
         match started {
             Ok((started, woke)) => {
                 // Told once: the work it was told of is the old program's, gone with it.
@@ -4311,6 +4449,24 @@ impl Chats {
                 Err(why)
             }
         }
+    }
+
+    /// **Takes chat `session`'s narrowed mark, and whether its restart, owed `told`, is held to
+    /// its earlier run's route** (#8673): only one owed solely to hand it a route back
+    /// ([`A_NEW_FORGE_ROUTE`]), with no grant of it taken back and no restart asked for since it
+    /// last restarted. Never a restart for its project settings
+    /// ([`Self::restart_for_project_settings`]), which ends the old run first.
+    ///
+    /// The mark is taken in one hold and `held` read from what it took (#8704): a revoke landing
+    /// between a look and a take would otherwise be taken unread, and the restart held.
+    #[cfg(feature = "forge-wiring")]
+    fn take_route_hold(&self, session: u32, told: &[String]) -> RouteHold {
+        let id = self.id_of(session);
+        let narrowed = id
+            .clone()
+            .filter(|id| lock(&self.narrowed_since).remove(id));
+        let held = id.filter(|_| narrowed.is_none() && owed_only_a_new_route(told));
+        RouteHold { held, narrowed }
     }
 
     /// Wakes hibernated chat `session` (SC-4a, #7630): the same chat on its conversation, in
@@ -5348,6 +5504,67 @@ impl Chats {
         sign_in: Option<&purlis_core::profilesignin::AtStart>,
         first_message: Option<&str>,
     ) -> Result<u32, String> {
+        // A folder purlis is removing starts no chat (A2.3, R-127), on a profile or on none:
+        // refused before anything runs where its mark is already there. The person's own shell
+        // is not held (ADR 0027, amended 2026-11-29).
+        let held = !operator_shell;
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            return Err(refused);
+        }
+        let session = self.open_it_checked(
+            chat,
+            program,
+            command,
+            args,
+            env,
+            harness,
+            declared,
+            conversation,
+            how,
+            plugins,
+            sandbox,
+            unsandboxed,
+            size,
+            operator_shell,
+            why,
+            sign_in,
+            first_message,
+        )?;
+        // And read again now the chat is registered as open, under the lock a mark is taken
+        // under: a removal reads who is open after it marks (design §3.4, step 6), so of the
+        // two one always sees the other. Refused here, the session is closed.
+        if held && let Some(refused) = self.held_by_a_removal(chat) {
+            if let Err(why) = self.close(session) {
+                tracing::warn!("purlis: a start refused in a folder being removed: {why}");
+            }
+            return Err(refused);
+        }
+        Ok(session)
+    }
+
+    /// [`Self::open_it`] without the removal's check: the session, started again once where its
+    /// first run's project settings failed.
+    #[allow(clippy::too_many_arguments)]
+    fn open_it_checked(
+        &self,
+        chat: &Chat,
+        program: String,
+        command: Vec<String>,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        harness: Option<Harness>,
+        declared: Option<&purlis_core::harness_declaration::Declaration>,
+        conversation: Option<String>,
+        how: purlis_core::reopen::Reopened,
+        plugins: &purlis_core::harness_plugin::Chosen,
+        sandbox: Option<&purlis_core::sandbox::Applied>,
+        unsandboxed: Option<&purlis_core::sandbox::Lifted>,
+        size: Size,
+        operator_shell: bool,
+        why: Why,
+        sign_in: Option<&purlis_core::profilesignin::AtStart>,
+        first_message: Option<&str>,
+    ) -> Result<u32, String> {
         let again = (
             program.clone(),
             command.clone(),
@@ -5581,6 +5798,19 @@ impl Chats {
                     .as_deref()
                     .is_some_and(|id| self.own_runner_of(id).is_some())
         };
+        // **A chat started afresh starts under the policy as it is now** (#7729): no press has
+        // reached it yet. One reattached is the run it was, and keeps what reached it; what its
+        // host recorded of its start (R11) is what its route is held to and its Notice says.
+        if let Some(id) = identity.id.as_deref() {
+            if reattaching {
+                let recorded = chat
+                    .number
+                    .and_then(|number| self.sessions.start_policy_left(number));
+                lock(&self.reattached_starts).insert(id.to_owned(), recorded);
+            } else {
+                self.started_afresh(id);
+            }
+        }
         // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
         let route = purlis_core::opening::phase("route", || {
@@ -5593,25 +5823,35 @@ impl Chats {
                 .zip(identity.run.as_deref())
                 .and_then(|(chat_id, run)| {
                     // The merge stance is never looser than the chain that dispatched this chat.
-                    let chain = chat.from.as_ref().and_then(|from| from.policy.as_deref());
+                    let chain = purlis_core::reopen::chain_floor(chat.from.as_ref());
                     let project = &self.project;
                     match &chat.from {
                         _ if reattaching => {
                             crate::forgeroute::guard_reattached(chat_id, run, project, chain)
                                 .map(Ok)
                         }
-                        // A chat another chat started has a route wherever that chat has one, or
-                        // is not started (#7870).
-                        Some(from) => {
-                            let handed = crate::forgeroute::Handed {
+                        // A restart owed solely to hand a chat put back a route (#7962), which
+                        // keeps the old run open until this one starts, gets one where its
+                        // earlier run has one, or is not started again (#8673); no other start
+                        // is held to its earlier run. A chat another chat started has a route
+                        // wherever that chat has one, or is not started (#7870).
+                        from => {
+                            let put_back = lock(&self.held_to_its_route).contains(chat_id);
+                            let handed = from.as_ref().map(|from| crate::forgeroute::Handed {
                                 parent: from.id.clone(),
                                 lane: chat.cwd.as_deref().and_then(crate::forgeroute::lane_of),
                                 // No id until this start minted one: never started before.
                                 first_start: chat.identity.id.is_none(),
-                            };
-                            crate::forgeroute::guard_handed(chat_id, run, project, chain, &handed)
+                            });
+                            crate::forgeroute::guard_again(
+                                chat_id,
+                                run,
+                                project,
+                                chain,
+                                handed.as_ref(),
+                                put_back,
+                            )
                         }
-                        None => crate::forgeroute::guard(chat_id, run, project, chain).map(Ok),
                     }
                 })
                 .transpose()
@@ -6478,7 +6718,7 @@ impl Chats {
             // Never looser than the chain that dispatched it (Q308a, Q308b).
             Some(
                 &purlis_core::enforcement::at_start(&self.project)
-                    .for_chat(chat.from.as_ref().and_then(|from| from.policy.as_deref()))
+                    .for_chat(purlis_core::reopen::chain_floor(chat.from.as_ref()))
                     .spelled(),
             ),
         );
@@ -7597,6 +7837,108 @@ impl Chats {
         lock(&self.open).get(&session)?.chat.from.clone()
     }
 
+    /// **Chat `session`'s chain floor** (#7729): the strictest `[policy]` along the chain that
+    /// dispatched it, by this app's record ([`purlis_core::reopen::chain_floor`]); none for a chat
+    /// nobody dispatched, one whose chain the person's Accept lifted ([`Self::accepted`]), or one
+    /// not open. **Every judgement made for an open chat takes this**, so they lift together.
+    pub fn chain_floor(&self, session: u32) -> Option<String> {
+        let open = lock(&self.open);
+        purlis_core::reopen::chain_floor(open.get(&session)?.chat.from.as_ref()).map(str::to_owned)
+    }
+
+    /// **Whether the person pressed Accept for this project since chat `session` started**, by
+    /// this app's record of both ([`purlis_core::enforcement::Presses`]): what the hook's answer
+    /// says. False for a chat not open, or with no stable id.
+    pub fn pressed_since_started(&self, session: u32) -> bool {
+        self.presses.since_started(self.id_of(session).as_deref())
+    }
+
+    /// **What chat `id`'s forge route reads on each ask** (#7729), from the record the hook's
+    /// answer is made from: its chain floor, `chain` as [`Self::chain_floor`] gave it when the
+    /// route was made and none once the person's press lifted it, which alone clears that record
+    /// ([`Self::accepted`]); and whether a press reached it since it started.
+    pub(crate) fn route_floors(
+        &self,
+        id: &str,
+        chain: Option<&str>,
+    ) -> purlis_core::forge::mergestance::ChatFloors {
+        let (for_chain, for_press) = (self.presses.clone(), self.presses.clone());
+        let (chain_of, press_of, made_with) =
+            (id.to_owned(), id.to_owned(), chain.map(str::to_owned));
+        // A re-attached chat's route is held to the start its host recorded (R11).
+        let started = lock(&self.reattached_starts).get(id).cloned().flatten();
+        purlis_core::forge::mergestance::ChatFloors {
+            started,
+            chain: Box::new(move || {
+                if for_chain.chain_lifted(&chain_of) {
+                    None
+                } else {
+                    made_with.clone()
+                }
+            }),
+            pressed: Box::new(move || for_press.since_started(Some(&press_of))),
+        }
+    }
+
+    /// **The person pressed Accept for this project** (#7729, R6 and R10): every chat open here
+    /// now follows the accepted policy from its next step, and **the chain record of each whose
+    /// every chat above is found, by its stable id, among this project's open chats is cleared**
+    /// ([`purlis_core::reopen::chain_lifted_by_a_press`]), and written down, so its restart starts
+    /// under the accepted policy too. The only thing a press writes, and only a press calls this.
+    /// A chain through a chat that closed, or another project's, keeps its floor and its record.
+    pub fn accepted(&self) {
+        let lifted = {
+            let mut open = lock(&self.open);
+            let by_id: HashMap<String, Option<purlis_core::reopen::HandedFrom>> = open
+                .values()
+                .filter_map(|one| Some((one.chat.identity.id.clone()?, one.chat.from.clone())))
+                .collect();
+            let mut lifted = Vec::new();
+            for one in open.values_mut() {
+                if let Some(from) = one.chat.from.as_mut()
+                    && from.policy.is_some()
+                    && purlis_core::reopen::chain_lifted_by_a_press(from, &by_id)
+                    && let Some(id) = one.chat.identity.id.as_deref()
+                {
+                    from.policy = None;
+                    lifted.push(id.to_owned());
+                }
+            }
+            self.presses.pressed(
+                by_id.keys().map(String::as_str),
+                lifted.iter().map(String::as_str),
+            );
+            lifted
+        };
+        if !lifted.is_empty() {
+            self.write_it_down();
+        }
+    }
+
+    /// **Chat `id` starts afresh**, not reattached: no press reached what it starts under, and
+    /// it is held to what it starts under now.
+    pub(crate) fn started_afresh(&self, id: &str) {
+        self.presses.started(id);
+        lock(&self.reattached_starts).remove(id);
+    }
+
+    /// **What the host recorded of chat `session`'s start, where this app took it back after it
+    /// restarted** (#7729, R11): what the chat's Notice says. `None` for a chat started by this
+    /// app, or not open.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "#7719's Notice for a re-attached chat reads it")
+    )]
+    pub fn start_recorded(&self, session: u32) -> Option<StartRecorded> {
+        let id = self.id_of(session)?;
+        lock(&self.reattached_starts)
+            .get(&id)
+            .map(|recorded| match recorded {
+                Some(policy) => StartRecorded::Recorded(policy.clone()),
+                None => StartRecorded::NotRecorded,
+            })
+    }
+
     /// Records what `session` owes the chat that handed it off, and writes the record so it
     /// holds across a relaunch (charter-app#259). Nothing for a chat no handoff opened.
     pub fn owes(&self, session: u32, owed: purlis_core::reopen::Owed) {
@@ -7931,6 +8273,52 @@ impl Chats {
     #[cfg(test)]
     pub fn starting_as_for_test(&self, session: u32, persona: Option<&str>) {
         lock(&self.starting_as).insert(session, persona.map(str::to_owned));
+    }
+
+    /// **The tasks chat `asker` dispatched whose start is still under way** (#8371), lowest
+    /// number first, each with the name its slot was reserved under, its persona, and whether
+    /// the person asked for it: what a dispatch of the same name is refused for
+    /// ([`Self::deciding_over`]), so its list lists them and a cancel takes their numbers too.
+    pub fn starting_tasks_of(&self, asker: u32) -> Vec<StartingTask> {
+        let open = lock(&self.open);
+        let mut starting: Vec<StartingTask> = lock(&self.reserved)
+            .iter()
+            .filter(|(number, _)| !open.contains_key(number))
+            .filter_map(|(number, chat)| {
+                let from = task_of(asker, *number, chat)?;
+                Some(StartingTask {
+                    number: *number,
+                    name: purlis_core::reopen::shown_name(chat, None),
+                    persona: chat.persona.clone(),
+                    by_person: from.by_person,
+                })
+            })
+            .collect();
+        starting.sort_by_key(|task| task.number);
+        starting
+    }
+
+    /// **The chat numbers held now** (#8371): every one open or still starting, and of those
+    /// the ones still starting (reserved, and not open yet).
+    pub fn numbers_held(
+        &self,
+    ) -> (
+        std::collections::HashSet<u32>,
+        std::collections::HashSet<u32>,
+    ) {
+        let open = lock(&self.open);
+        let reserved = lock(&self.reserved);
+        let starting: std::collections::HashSet<u32> = reserved
+            .keys()
+            .filter(|number| !open.contains_key(number))
+            .copied()
+            .collect();
+        let held = open
+            .keys()
+            .copied()
+            .chain(starting.iter().copied())
+            .collect();
+        (held, starting)
     }
 
     /// Holds a slot for the persona chat that is about to start as `number`, recorded as
@@ -8408,18 +8796,19 @@ impl Chats {
     }
 
     /// What branch the window's sidebar is focused on now (FM-5), or `None` for the whole
-    /// workspace. Written down when it differs from what was held, for [`Self::hold_views`]'
-    /// reason.
-    pub fn hold_focus(&self, focus: Option<Focus>) {
-        let changed = std::mem::replace(&mut *lock(&self.focus), focus.clone()) != focus;
-        if changed {
+    /// workspace, and each workspace's narrowing (R-377). Written down when either differs from
+    /// what was held, for [`Self::hold_views`]' reason.
+    pub fn hold_focus(&self, focus: Option<Focus>, focuses: BTreeMap<String, Focus>) {
+        let front = std::mem::replace(&mut *lock(&self.focus), focus.clone()) != focus;
+        let each = std::mem::replace(&mut *lock(&self.focuses), focuses.clone()) != focuses;
+        if front || each {
             self.write_it_down();
         }
     }
 
-    /// The branch the window last said its sidebar was focused on — at a launch, the record's.
-    pub fn focus(&self) -> Option<Focus> {
-        lock(&self.focus).clone()
+    /// Each workspace's narrowing the window last said — at a launch, the record's.
+    pub fn focuses(&self) -> BTreeMap<String, Focus> {
+        lock(&self.focuses).clone()
     }
 
     /// Follows a workspace rename in everything held here that names it (charter#367): a
@@ -8442,6 +8831,7 @@ impl Chats {
         if let Some(focus) = lock(&self.focus).as_mut() {
             changed |= moved.focus(focus);
         }
+        changed |= moved.focuses(&mut lock(&self.focuses));
         if let Some(layout) = lock(&self.layout).as_mut() {
             changed |= moved.layout(layout);
         }
@@ -8714,11 +9104,8 @@ impl Chats {
                 ends_seen: None,
                 chat_id: running.chat.identity.id.clone(),
                 // Never looser than the chain that dispatched it (the review of #7113).
-                policy: running
-                    .chat
-                    .from
-                    .as_ref()
-                    .and_then(|from| from.policy.clone()),
+                policy: purlis_core::reopen::chain_floor(running.chat.from.as_ref())
+                    .map(str::to_owned),
             },
             unconfined,
         ))
@@ -9258,6 +9645,7 @@ impl Chats {
             // front and where its divider was. The switch (#4758) retires it.
             views: lock(&self.views).clone(),
             focus: lock(&self.focus).clone(),
+            focuses: lock(&self.focuses).clone(),
             layout,
             // What the next launch must not deal again — charter-app#90. It is the high
             // water mark and not the count of what is open, so the numbers of chats that
@@ -9329,6 +9717,7 @@ impl Chats {
         // (`reopened_views`) — and written back out with everything else at the next change.
         *lock(&self.views) = record.views.clone();
         *lock(&self.focus) = record.focus.clone();
+        *lock(&self.focuses) = record.focuses.clone();
         // The stored layout stands until the window reports one (#4751): what is on screen is
         // read from it meanwhile, so a task the person left in front is not ended under them
         // before the window is drawn. A record from before tabs were recorded is read into one
@@ -9575,24 +9964,50 @@ impl Chats {
 
     /// **Why chat `session` may never be started on its conversation again**, where it may
     /// not ([`Unresumable`]): none for every other chat, and for one not open.
+    ///
+    /// A home left behind is judged again as it is asked (#8581): one `purlis pool left-behind
+    /// --remove` removed since took the conversation, so the chat stands as one whose runner went.
     pub fn unresumable(&self, session: u32) -> Option<Unresumable> {
-        let (marked, left_behind) = lock(&self.open).get(&session).map(|one| {
+        let (marked, left_behind_in, container) = lock(&self.open).get(&session).map(|one| {
             (
                 one.chat.ended_with_its_runner,
-                one.chat.left_behind_in.is_some(),
+                one.chat.left_behind_in.clone(),
+                one.chat.left_behind_container.clone(),
             )
         })?;
+        let still = |home: &str, container: Option<&str>| {
+            crate::hostlost::still_left_behind(self.pools_in.as_deref(), home, container)
+        };
         if self.sessions.lost_with_its_runner(session) {
             Some(Unresumable::RunnerGone)
         } else if self.sessions.lost_with_its_pool_forgotten(session) {
             Some(Unresumable::PoolForgotten)
-        } else if self.sessions.lost_left_behind(session).is_some() {
-            Some(Unresumable::RunnerLeftBehind)
-        } else if marked && left_behind {
+        } else if let Some(home) = self.sessions.lost_left_behind(session) {
+            // Left behind in this window: judged by the container it was left in, as a mark is.
+            let container = self.sessions.lost_left_behind_container(session);
+            Some(if still(&home, container.as_deref()) {
+                Unresumable::RunnerLeftBehind
+            } else {
+                Unresumable::RunnerGone
+            })
+        } else if marked && left_behind_in.is_some_and(|home| still(&home, container.as_deref())) {
             Some(Unresumable::RunnerLeftBehindBeforeThisLaunch)
         } else {
             marked.then_some(Unresumable::RunnerGoneBeforeThisLaunch)
         }
+    }
+
+    /// **The container chat `session`'s runner was left behind in** (#8581): what its home is
+    /// judged by. Its host's word where it was left behind in this window, else its record's, where
+    /// a launch put it back so.
+    pub(crate) fn left_behind_container(&self, session: u32) -> Option<String> {
+        self.sessions
+            .lost_left_behind_container(session)
+            .or_else(|| {
+                lock(&self.open)
+                    .get(&session)
+                    .and_then(|one| one.chat.left_behind_container.clone())
+            })
     }
 
     /// **Marks open chat `session` hibernated, or takes its mark back** (SC-4e, #7634), in the
@@ -9633,6 +10048,19 @@ impl Chats {
     /// a link held only for what it ended is let go of.
     pub(crate) fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
         self.sessions.browsers_put_back(kept);
+    }
+
+    /// **Browser `program`'s engine ended, as the window heard it** (#8630): a link the put back
+    /// kept only for it is let go of.
+    pub(crate) fn a_browser_ended(&self, program: &str) {
+        self.sessions.a_browser_ended(program);
+    }
+
+    /// **The put back left `unfollowed` running for want of a driver** (#8680): their ends are
+    /// followed where they run, and a link the put back kept only for them is let go of as the
+    /// last ends.
+    pub(crate) fn follow_the_ends_of(&self, unfollowed: &[crate::host::LeftBrowser]) {
+        self.sessions.follow_the_ends_of(unfollowed);
     }
 
     /// The second half of putting a record back: **starts** what
@@ -10399,6 +10827,7 @@ impl Chats {
         lock(&self.coming).clear();
         lock(&self.views).clear();
         *lock(&self.focus) = None;
+        lock(&self.focuses).clear();
         *lock(&self.layout) = None;
         *lock(&self.front) = None;
     }
@@ -10483,6 +10912,22 @@ pub(crate) struct Own {
 }
 
 impl Own {
+    /// **Whether it waits on background commands alone** (#8623,
+    /// [`purlis_core::ownwork::OwnWork::on_commands_alone`]).
+    pub(crate) fn on_commands_alone(&self) -> bool {
+        self.work.is_some_and(|work| work.on_commands_alone())
+    }
+
+    /// **When one of its background commands last wrote output** (#8623), by its file's time of
+    /// change, where that file is conversation `conversation`'s own
+    /// ([`purlis_core::ownwork::last::shell_wrote_at`]).
+    pub(crate) fn commands_wrote_at(&self, conversation: &str) -> Option<std::time::SystemTime> {
+        self.pieces
+            .iter()
+            .filter_map(|piece| purlis_core::ownwork::last::shell_wrote_at(piece, conversation))
+            .max()
+    }
+
     /// Whether every piece of it is among `named`, by its id: what an ask that named them
     /// covers (SC-4d, #7633).
     pub(crate) fn all_named(&self, named: &[String]) -> bool {
@@ -11128,6 +11573,18 @@ fn ran_as_started(
     }
 }
 
+/// **A task whose start is under way** (#8371), as [`Chats::starting_tasks_of`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartingTask {
+    /// The number its start was dealt.
+    pub number: u32,
+    /// The name its slot was reserved under.
+    pub name: String,
+    pub persona: Option<String>,
+    /// The person asked for it from the asking chat's tab (#1438): the chat owns nothing of it.
+    pub by_person: bool,
+}
+
 /// **Whether chat `number`, recorded as `chat`, is a task of chat `asker`**, and its lineage
 /// record where it is: dispatched by `asker` as a task, never `asker` itself, and never a
 /// handoff's chat (#1492). One reading for [`Chats::tasks_of`] and for the duplicate-name
@@ -11139,6 +11596,38 @@ pub(crate) fn task_of(
 ) -> Option<&purlis_core::reopen::HandedFrom> {
     chat.from.as_ref().filter(|from| {
         from.chat == asker && number != asker && from.mode == purlis_core::reopen::Mode::Task
+    })
+}
+
+/// The `(repo, piece)` of the branch folder of the project at `project` that `cwd` lies in, or
+/// below: `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`. Read as written and with the
+/// links of both resolved as far as they are there, so a path spelled through a link names its
+/// folder even where the folder is gone.
+fn names_a_branch_folder(project: &Path, cwd: &Path) -> Option<(String, String)> {
+    let workspaces = project.join("workspaces");
+    let spellings = |path: &Path| [Some(path.to_path_buf()), real_as_far_as_there(path)];
+    spellings(cwd).into_iter().flatten().find_map(|cwd| {
+        spellings(&workspaces)
+            .into_iter()
+            .flatten()
+            .find_map(|workspaces| {
+                let mut parts = cwd.strip_prefix(&workspaces).ok()?.components();
+                let _ws = parts.next()?;
+                if parts.next()?.as_os_str() != purlis_core::worktree::DIR_NAME {
+                    return None;
+                }
+                let repo = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                let piece = parts.next()?.as_os_str().to_string_lossy().into_owned();
+                Some((repo, piece))
+            })
+    })
+}
+
+/// `path` with the links of its longest part that is there resolved, and the rest as written.
+fn real_as_far_as_there(path: &Path) -> Option<std::path::PathBuf> {
+    path.ancestors().find_map(|there| {
+        let real = there.canonicalize().ok()?;
+        Some(real.join(path.strip_prefix(there).ok()?))
     })
 }
 
@@ -11179,3 +11668,7 @@ mod windows_tests;
 #[cfg(test)]
 #[path = "chats/tests/switching.rs"]
 mod switching_tests;
+
+#[cfg(all(test, unix))]
+#[path = "chats/tests/a_start_in_a_folder_being_removed.rs"]
+mod a_start_in_a_folder_being_removed_tests;

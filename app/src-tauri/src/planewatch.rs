@@ -534,7 +534,10 @@ impl Windows {
             .map(|(_, missed)| *missed)
     }
 
-    fn any_shown(&self) -> bool {
+    /// **Whether any window is shown**: visible and not minimised, as the app's window events
+    /// last taught it (shown until they have). The merge watch reads it too, so it pauses with
+    /// every window hidden whatever the window last said (C2, I-6).
+    pub(crate) fn any_shown(&self) -> bool {
         self.shown.get().is_none_or(|shown| shown())
     }
 

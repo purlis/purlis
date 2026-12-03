@@ -1394,6 +1394,7 @@ fn the_browsers_left_on_this_machines_host_reach_the_put_back_through_the_routin
             armed_skills: None,
             skills_not_there: None,
             pools_held: None,
+            start_policy: None,
         });
 
     let left = world.sessions.browsers_left();
@@ -1460,6 +1461,7 @@ fn a_left_browser(program: &str) -> purlis_session_protocol::session::HeldProgra
         armed_skills: None,
         skills_not_there: None,
         pools_held: None,
+        start_policy: None,
     }
 }
 
@@ -1493,7 +1495,8 @@ fn the_routing_says_every_method_of_a_chats_host() {
     // for them by pool, as `runners_down` and `link_pool_now`.
     // `stayed_on` (#8506) is what the routing asks each host it left on a draining runner, as it
     // names that host's browsers, and `let_go_of_its_link` (#8507) what it asks of a host it
-    // made to ask a pool no workspace runs on now.
+    // made to ask a pool no workspace runs on now. `when_a_program_ends` (#8680) is what it asks
+    // of a host it holds for a browser left running for want of a driver.
     let its_own = [
         "link_down",
         "link_now",
@@ -1506,6 +1509,7 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "let_go_of_runner",
         "stayed_on",
         "let_go_of_its_link",
+        "when_a_program_ends",
     ];
     let unsaid: Vec<&String> = every
         .iter()
@@ -1778,6 +1782,30 @@ fn a_chat_lost_with_its_runner_leaves_its_record_at_once() {
     machine.builds.program_ends_with_its_runner(number);
     window.chats_kept.settled();
     assert!(machine.kept().is_empty());
+}
+
+/// **A host that cannot say who is open is told at once, with its cause** (review of #8545):
+/// this machine's host's link is lost while a pool's never answers. Waiting for the pool would
+/// read only that nobody answered in time.
+#[test]
+fn a_host_that_cannot_say_who_is_open_is_told_at_once_with_its_cause() {
+    let (told, heard) = std::sync::mpsc::channel();
+    let one = joined(2, Box::new(move |answer| told.send(answer).expect("heard")));
+    let _the_pool_never_says = one();
+    one()(Err(HostUnknown::LinkLost));
+    assert_eq!(heard.try_recv(), Ok(Err(HostUnknown::LinkLost)));
+}
+
+/// Every host's chats, once each has said.
+#[test]
+fn who_is_open_in_every_host_is_told_once_each_has_said() {
+    let (told, heard) = std::sync::mpsc::channel();
+    let one = joined(2, Box::new(move |answer| told.send(answer).expect("heard")));
+    let (here, pool) = (one(), one());
+    here(Ok(OpenChats::nobody()));
+    assert!(heard.try_recv().is_err(), "the pool has not said yet");
+    pool(Ok(OpenChats::nobody()));
+    assert_eq!(heard.try_recv(), Ok(Ok(OpenChats::nobody())));
 }
 
 /// The end of a put back that took no browser back (#8533), once its let-go has run.

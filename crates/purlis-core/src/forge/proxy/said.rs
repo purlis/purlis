@@ -25,7 +25,7 @@
 //! **Nothing here decides**: the refusal is the policy's, and this only says it.
 
 use super::Kind;
-use super::policy::Refusal;
+use super::policy::{DispatchRef, Refusal};
 use super::rest::ActRoute;
 use crate::enforcement;
 
@@ -106,6 +106,9 @@ impl Act {
             Refusal::NotOnList | Refusal::Merge | Refusal::ReleaseOrTag => {
                 place.act_route().map_or(Self::Unknown, Self::Known)
             }
+            // A GitLab pipeline trigger is a request purlis doesn't carry; its refusal only says
+            // why in its own words (#8381), and it is counted as before.
+            Refusal::WorkflowDispatch(DispatchRef::GitLab) => Self::Unknown,
             Refusal::Admin => Self::Floor(
                 "the repo's administration",
                 enforcement::RULE_FORGE_ADMINISTRATION,

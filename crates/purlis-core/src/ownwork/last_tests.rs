@@ -147,3 +147,115 @@ fn a_subagent_whose_transcript_holds_no_message_yet_is_never_quoted_as_lines() {
         other => panic!("nothing put out yet, not {other:?}"),
     }
 }
+
+#[test]
+fn a_shell_s_output_is_known_to_have_changed_only_where_it_is_the_chat_s_own() {
+    let (_root, at) = a_conversation();
+    let file = at.join("tasks").join("b1.output");
+    std::fs::write(&file, "Compiling purlis-core\n").expect("written");
+    let changed = std::fs::metadata(&file)
+        .and_then(|meta| meta.modified())
+        .expect("a time");
+
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Shell, "b1", &file), CONVERSATION),
+        Some(changed)
+    );
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Shell, "b2", &file), CONVERSATION),
+        None,
+        "another piece's file"
+    );
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Shell, "b1", &file), "another-conversation"),
+        None,
+        "another conversation's file"
+    );
+    assert_eq!(
+        shell_wrote_at(&piece(Kind::Monitor, "b1", &file), CONVERSATION),
+        None,
+        "a monitor is not waited on as a command"
+    );
+}
+
+/// A chat's own temporary folder as its confinement lays it out
+/// (`<base>/charter-chat-XXXXXX/claude-<uid>/<project>/<conversation>/`), with its scratchpad.
+fn a_confined_conversation() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let root = tempfile::tempdir().expect("a folder");
+    let tmp = root.path().join("charter-chat-AbC123").join("claude-501");
+    let at = tmp.join("-Users-me-proj").join(CONVERSATION);
+    std::fs::create_dir_all(at.join("tasks")).expect("made");
+    std::fs::create_dir_all(at.join("scratchpad")).expect("made");
+    (root, tmp, at)
+}
+
+fn written_at(path: &Path, at: std::time::SystemTime) {
+    std::fs::write(path, "").expect("written");
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(at))
+        .expect("its time set");
+}
+
+fn a_shell_running(command: &str, output: &Path) -> Piece {
+    Piece {
+        output: Some(output.to_str().expect("utf-8").to_owned()),
+        ..Piece::new(Kind::Shell, "b1", command).expect("a piece")
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_redirected_command_s_file_counts_as_its_output_where_it_is_the_chat_s_own() {
+    use std::time::{Duration, SystemTime};
+    let (root, tmp, at) = a_confined_conversation();
+    let long_ago = SystemTime::now() - Duration::from_secs(3600);
+    let just_now = SystemTime::now() - Duration::from_secs(5);
+    let own = at.join("tasks").join("b1.output");
+    written_at(&own, long_ago);
+
+    // The harness's file never moves: everything goes to the file the command names.
+    let scratch = at.join("scratchpad").join("out.txt");
+    written_at(&scratch, just_now);
+    let command = format!("cargo test -p purlis-core > {} 2>&1", scratch.display());
+    assert_eq!(
+        shell_wrote_at(&a_shell_running(&command, &own), CONVERSATION),
+        Some(just_now),
+        "{command}"
+    );
+    let appended = format!("cargo build >> '{}'", scratch.display());
+    assert_eq!(
+        shell_wrote_at(&a_shell_running(&appended, &own), CONVERSATION),
+        Some(just_now),
+        "{appended}"
+    );
+
+    // The chat's own temporary folder counts too.
+    let in_tmp = tmp.join("build.log");
+    written_at(&in_tmp, just_now);
+    let both = format!("npm test &>{}", in_tmp.display());
+    assert_eq!(
+        shell_wrote_at(&a_shell_running(&both, &own), CONVERSATION),
+        Some(just_now),
+        "{both}"
+    );
+
+    // Anywhere else is never looked at, nor a file reached through a link.
+    let elsewhere = root.path().join("elsewhere.txt");
+    written_at(&elsewhere, just_now);
+    let linked = at.join("scratchpad").join("linked.txt");
+    std::os::unix::fs::symlink(&elsewhere, &linked).expect("linked");
+    for command in [
+        format!("cargo test > {}", elsewhere.display()),
+        format!("cargo test > {}", linked.display()),
+        "cargo test > $SCRATCH/out.txt 2>&1".to_owned(),
+        format!("echo '> {}'", scratch.display()),
+    ] {
+        assert_eq!(
+            shell_wrote_at(&a_shell_running(&command, &own), CONVERSATION),
+            Some(long_ago),
+            "{command}"
+        );
+    }
+}

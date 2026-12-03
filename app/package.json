@@ -120,25 +120,25 @@
     "@puppeteer/browsers": "^3.2.3",
     "serialize-javascript": "^7.1.4",
     "@eslint/config-array": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     },
     "@joshwooding/vite-plugin-react-docgen-typescript": {
-      "glob": "^14.0.4"
+      "glob": "^14.0.6"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     },
     "@wdio/config": {
-      "glob": "^14.0.4"
+      "glob": "^14.0.6"
     },
     "archiver-utils": {
-      "glob": "^14.0.4"
+      "glob": "^14.0.6"
     },
     "eslint": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     },
     "readdir-glob@3": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     }
   }
 }
