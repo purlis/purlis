@@ -7,8 +7,7 @@
 //! - a write between M0 and the rename: M1 differs, and the folder goes back with it;
 //! - a write after the rename and before M1: the same;
 //! - a write inside `target/`, a build's output beside its `Cargo.toml`: no effect, removed;
-//! - a `git gc` in the clone between M0 and M1: the folder is back whole or removed whole, and
-//!   neither is a failure.
+//! - a `git gc` in the clone between M0 and M1: the folder is back whole, and it is no failure.
 //!
 //! The case after `removed` and before the delete is A4.1's (R-511's later part).
 
@@ -103,14 +102,7 @@ fn a_folder_that_changed_since_it_was_judged_is_set_aside() {
     let (swept, spoken) = removed_by_you(&f, "done", &records, &bench);
     let seen = format!("{spoken:?}\n{swept:?}");
     assert!(swept.failed.is_empty(), "a gc is no failure: {seen}");
-    if swept.removed.is_empty() {
-        assert!(kept_as_changed(&swept), "{seen}");
-        assert_eq!(every_path(&done), paths, "back whole: {seen}");
-    } else {
-        assert!(!done.exists(), "removed whole: {seen}");
-        assert!(
-            kinds_of(&records, "done").contains(&StepKind::Deleted),
-            "{seen}"
-        );
-    }
+    assert!(swept.removed.is_empty(), "back, not removed: {seen}");
+    assert!(kept_as_changed(&swept), "{seen}");
+    assert_eq!(every_path(&done), paths, "back whole: {seen}");
 }

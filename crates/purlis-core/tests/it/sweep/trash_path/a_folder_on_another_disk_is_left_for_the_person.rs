@@ -7,8 +7,9 @@
 //! it stands: `deleting` before its first unlink, `emptied` when it is gone, then steps 12 to 15
 //! and `deleted`. A run that dies after `in_place`, after `deleting` or after `emptied` is
 //! rolled forward by the next run to the same end. A folder that changed after `in_place` is set
-//! aside where it stands, its place under the plane, and nothing of it is deleted; one at
-//! neither place is set aside as `Unexpected`.
+//! aside where it stands, its place under the plane, and nothing of it is deleted. One at
+//! neither place rolls forward to `deleted` (design §3.4's recovery row), its bytes not known
+//! (0), and what it went to is not touched.
 
 use purlis_core::sweep::{Memory, PlaceRoot, SetAsideWhy, Step, StepKind, Trigger};
 
@@ -128,7 +129,7 @@ fn a_folder_on_another_disk_is_left_for_the_person() {
         "new work\n",
         "nothing of it was deleted"
     );
-    // An `in_place` mark whose folder is at neither place: set aside as `Unexpected`.
+    // An `in_place` mark whose folder is at neither place: rolled forward, nothing touched.
     let (f, done) = plane_and_folder("done");
     let bench = Bench::new(&f, Scripted::default().exdev(2));
     let records = Memory::failing_write_at(dies_after_in_place.expect("found above")).unwrap();
@@ -137,17 +138,14 @@ fn a_folder_on_another_disk_is_left_for_the_person() {
     std::fs::rename(&done, &elsewhere).unwrap();
     records.heal();
     run(&f, &records, &bench, Trigger::ProjectOpened);
-    let steps = steps_of(&records, "done");
+    let after = kinds_of(&records, "done");
+    assert_eq!(after.last(), Some(&StepKind::Deleted), "{after:?}");
+    assert!(!after.contains(&StepKind::SetAside), "{after:?}");
     assert!(
-        matches!(
-            steps.last(),
-            Some(Step::SetAside {
-                why: SetAsideWhy::Unexpected,
-                ..
-            })
-        ),
-        "{:?}",
-        kinds_of(&records, "done")
+        steps_of(&records, "done")
+            .iter()
+            .any(|step| matches!(step, Step::Emptied { bytes: 0, .. })),
+        "its bytes are not known: {after:?}"
     );
     assert!(
         elsewhere.join("README.md").is_file(),

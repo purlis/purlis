@@ -90,5 +90,30 @@ fn every_step_keeps_its_direction() {
             wrong.push(format!("moved, yet at its place: {seen}"));
         }
     }
+
+    // A `moved` line that reached the records and then answered an error: the folder is in the
+    // trash, so it is never put back and no `released` follows; the next run rolls it forward.
+    let (f, done) = plane_and_folder("done");
+    let bench = Bench::new(&f, Scripted::default());
+    let records = Memory::kept_then_failing_at(2).unwrap();
+    let (swept, said) = removed_by_you(&f, "done", &records, &bench);
+    let kinds = kinds_of(&records, "done");
+    let seen = format!("moved kept, then refused: {kinds:?}, {said:?}, {swept:?}");
+    if kinds.contains(&StepKind::Released) {
+        wrong.push(format!("released after moved: {seen}"));
+    }
+    if done.exists() || bench.rename.tried().1 > 0 {
+        wrong.push(format!("put back after moved: {seen}"));
+    }
+    super::three_failed_roll_forwards_set_the_entry_aside::run(
+        &f,
+        &records,
+        &bench,
+        purlis_core::sweep::Trigger::ProjectOpened,
+    );
+    let kinds = kinds_of(&records, "done");
+    if kinds.last() != Some(&StepKind::Deleted) || kinds.contains(&StepKind::Released) {
+        wrong.push(format!("not rolled forward to deleted: {kinds:?}"));
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

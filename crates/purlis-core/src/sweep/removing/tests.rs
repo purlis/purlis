@@ -1118,3 +1118,23 @@ fn a_release_after_git_refuses_the_remove_lets_the_manifest_go() {
     );
     assert!(records.manifests().is_empty(), "{:?}", records.manifests());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_full_disk_or_a_busy_git_never_counts_as_a_failed_roll_forward() {
+    use crate::sweep::FailWhy;
+    // R-119: a full disk, and git's lock held past the mark's clock (`GitBusy`), are not the
+    // folder's fault: retried, never counted toward `CouldNotFinish`.
+    for why in [FailWhy::DiskFull, FailWhy::GitBusy] {
+        assert!(!super::moving::counts(&why), "{why:?} counted");
+    }
+    for why in [
+        FailWhy::InUse,
+        FailWhy::NoPermission("denied".to_owned()),
+        FailWhy::NameTaken,
+        FailWhy::PlaceTaken("/a".to_owned()),
+        FailWhy::Git("refused".to_owned()),
+    ] {
+        assert!(super::moving::counts(&why), "{why:?} not counted");
+    }
+}

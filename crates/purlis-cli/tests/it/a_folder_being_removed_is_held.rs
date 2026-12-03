@@ -431,3 +431,122 @@ fn a_remove_that_names_a_chat_but_no_session_is_refused_a_marked_folder() {
         .ended(&p.root, false, jiff::Timestamp::now())
         .expect("ended");
 }
+
+/// R-519's later part (A3b.2): a removal through the trash, over the project's real records,
+/// with `purlis worktree prune` run in another process between step 10 and step 12. git's list,
+/// read straight before step 12, still holds the registration, locked by the removal's mark; the
+/// prune keeps it, and the removal ends `removed` with the registration cleared by its own
+/// step 12.
+#[cfg(unix)]
+#[test]
+fn a_prune_elsewhere_between_the_move_and_step_12_skips_a_marked_folder() {
+    use purlis_core::sweep;
+
+    purlis_core::unsteered!();
+    let p = Project::new();
+    /// What the prune in another process found, from between the move and step 12.
+    struct Seen {
+        code: Option<i32>,
+        registered: bool,
+        locked: bool,
+        said: String,
+    }
+    let seen: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let rename = sweep::trash::Midway::new(|| {
+        let ran = p.purlis(&["worktree", "prune", "--workspace", "alpha"]);
+        let listed = run_git(&p.clone, &["worktree", "list", "--porcelain"]);
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let locked = listed
+            .split("\n\n")
+            .find(|entry| entry.contains(&format!("worktree {}", p.p1.display())))
+            .and_then(|entry| entry.lines().find_map(|l| l.strip_prefix("locked ")))
+            .is_some_and(|reason| sweep::purlis_locked(reason).is_some());
+        *seen.lock().expect("held") = Some(Seen {
+            code: ran.status.code(),
+            registered: p.registered("p1"),
+            locked,
+            said: format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&ran.stdout),
+                String::from_utf8_lossy(&ran.stderr)
+            ),
+        });
+    });
+    let state = purlis_core::appstate::dir(&p.root).expect("the app state");
+    let project_state = purlis_core::names::STATE_DIR
+        .dir_in(&p.root)
+        .path()
+        .to_path_buf();
+    let clock = purlis_core::forge::budget::VirtualClock::new(1_764_000_000_000, 0);
+    let deleter = sweep::deleter::ByHand::new();
+    let trash = sweep::TrashPath {
+        places: sweep::trash::Places {
+            plane: &p.root,
+            state: &state,
+            project_state: &project_state,
+        },
+        rename: &rename,
+        deleter: &deleter,
+        time: &clock,
+    };
+    let now = jiff::Timestamp::now();
+    let records = purlis_core::prune::records_for(&p.root, false, false, now).expect("records");
+    let who = Who::here(None, None, None);
+    let limits = sweep::Limits::default();
+    let isolation = git::Isolated::default();
+    let swept = sweep::run(
+        &p.root,
+        &sweep::Asked {
+            scope: sweep::Scope::Folders(vec![sweep::Folder {
+                ws: "alpha".to_owned(),
+                repo: "widget".to_owned(),
+                piece: "p1".to_owned(),
+            }]),
+            mode: sweep::Mode::You {
+                judge: sweep::Judge::Finished,
+            },
+            branches: sweep::BranchPolicy::KeepAll,
+            open: &purlis_core::dispatchplace::OpenChats::nobody,
+            asker: sweep::Asker {
+                who: &who,
+                live: Some(&[]),
+                brokered: false,
+                stands_in: None,
+            },
+            who: &who,
+            isolation: &isolation,
+            forge: purlis_core::finished::Forges::none(),
+            records: &*records,
+            limits: &limits,
+            trigger: sweep::Trigger::You,
+            sizes: None,
+            mounts: None,
+            trash: Some(&trash),
+        },
+        now,
+        &mut |_| {},
+    );
+
+    let Seen {
+        code,
+        registered,
+        locked,
+        said,
+    } = seen
+        .lock()
+        .expect("held")
+        .take()
+        .expect("the prune ran between the move and step 12");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        registered,
+        "the prune cleared a marked folder's registration: {said}"
+    );
+    assert!(
+        locked,
+        "git's list holds it locked by the removal's mark: {said}"
+    );
+    assert_eq!(swept.removed.len(), 1, "{swept:?}");
+    assert!(!p.p1.exists(), "{swept:?}");
+    assert!(!p.registered("p1"), "the removal's own step 12 cleared it");
+}
