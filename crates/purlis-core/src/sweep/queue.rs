@@ -216,14 +216,22 @@ impl<'a> Queue<'a> {
         }
     }
 
-    /// This machine's queue: purlis's own binary, this platform, the real start.
+    /// **This machine's queue**: purlis's own binary (the CLI or the app, each of which answers
+    /// [`child::SUBCOMMAND`]), this platform, the real start. `None` where the run's data home
+    /// `data` is not the one the child finds itself ([`child::os_data_home`]), as where
+    /// `$PURLIS_DATA_HOME` or `$XDG_DATA_HOME` moved it: the child is given no path, so such a
+    /// run deletes in-process, under its own lock.
     pub fn here(
+        data: &Path,
         room: &'a dyn Room,
         time: &'a dyn Time,
         limits: &'a Limits,
-    ) -> io::Result<Queue<'a>> {
+    ) -> io::Result<Option<Queue<'a>>> {
+        if child::os_data_home().as_deref() != Some(data) {
+            return Ok(None);
+        }
         let exe = std::env::current_exe()?;
-        Ok(Self::new(
+        Ok(Some(Self::new(
             &exe,
             Platform::this(),
             &|name| std::env::var_os(name),
@@ -231,7 +239,7 @@ impl<'a> Queue<'a> {
             room,
             time,
             limits,
-        ))
+        )))
     }
 
     /// **The command that starts the child on `mark`**: in the background class where
@@ -427,7 +435,14 @@ impl<'a> Queue<'a> {
             }
         }
         passed.later = back.iter().map(|w| w.mark).collect();
-        self.held_waiting().extend(back);
+        // A mark handed on again while its child ran waits once.
+        let mut waiting = self.held_waiting();
+        for again in back {
+            if !waiting.iter().any(|w| w.mark == again.mark) {
+                waiting.push(again);
+            }
+        }
+        drop(waiting);
         passed
     }
 

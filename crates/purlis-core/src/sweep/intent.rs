@@ -175,10 +175,12 @@ pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String
 }
 
 /// **Whether a mark expires now** (R-121, design §3.4, §3.6): its id's time more than
-/// `keep_for` before `now`, and, where its last step (a `forward_failed` aside) is `set_aside`,
-/// only once its entry is gone. A set-aside mark, and with it its kept manifest, never expires
-/// while its entry exists, at any age. R1.2's expiry asks this of each mark; an entry with no
-/// mark is never one, and stays for the person ([`super::trash::leftovers`]).
+/// `keep_for` before `now`, and the mark ended: its last step (a `forward_failed` aside) is
+/// `deleted` or `released`, or `set_aside` with its entry gone. A set-aside mark, and with it its
+/// kept manifest, never expires while its entry exists, at any age; nor does a mark still under
+/// way (a delete waiting on a full disk or a held lock), whose record the child still needs.
+/// R1.2's expiry asks this of each mark; an entry with no mark is never one, and stays for the
+/// person ([`super::trash::leftovers`]).
 pub fn mark_expires(
     mark: ulid::Ulid,
     steps: &[Step],
@@ -198,15 +200,16 @@ pub fn mark_expires(
     if now.duration_since(born) <= keep_for {
         return false;
     }
-    let set_aside = matches!(
-        steps
-            .iter()
-            .rev()
-            .find(|step| step.kind() != StepKind::ForwardFailed)
-            .map(Step::kind),
-        Some(StepKind::SetAside)
-    );
-    !(set_aside && entry_there)
+    match steps
+        .iter()
+        .rev()
+        .find(|step| step.kind() != StepKind::ForwardFailed)
+        .map(Step::kind)
+    {
+        Some(StepKind::Deleted | StepKind::Released) => true,
+        Some(StepKind::SetAside) => !entry_there,
+        _ => false,
+    }
 }
 
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].

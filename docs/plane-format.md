@@ -10091,7 +10091,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `bytes_freed` are always written, as `null` where there is none. Three more lines join a
   removal, each appended to the current month's file whatever month the removal was in:
   `{"v":1,"freed_for":<id>,"bytes_freed":<n>}` (the size that was deleted, never a change in free
-  space: the deleting child's own count of the bytes it unlinked, A4.1), `{"v":1,"branch_for":<id>,"branch":<fate>}` (its branch, corrected) and
+  space: the deleting child's own count of the bytes it unlinked, A4.1; none is written for a
+  folder found already gone, whose size is not known), `{"v":1,"branch_for":<id>,"branch":<fate>}` (its branch, corrected) and
   `{"v":1,"restored":<id>,"ts":<time>}` (for the view only).
 - **Reading:** `sweep::removed::Removed::read` joins every month file of a workspace into one
   entry per `id`: a second line with the same `id` is dropped (recovery may write a line again),
@@ -10256,7 +10257,7 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `deleting`, `deleted` (and the Removed record's `freed_for`), `emptied` for an `in_place`
   folder, `set_aside` and `forward_failed`, each under the mark's lock. For a `clearing` mark it
   deletes only the entries of `trash/<mark>/` whose `dev` and `ino` a `clearing_entry` line
-  names, and writes `deleted`.
+  names, writes `deleted`, and removes each empty `trash/<mark>/`.
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
@@ -10318,7 +10319,10 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   purlis's own binary as `purlis _delete-removed <mark>`, which the queue (`sweep::queue`)
   starts from `current_exe()` through the `Background` seam, one at a time (two at the disk's
   floor, unthrottled), with its environment cleared to `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and
-  `LC_ALL=C`. It is given the mark's id and no path, and finds the entry itself by a held walk
+  `LC_ALL=C`. It finds its data home only as the OS's per-user data folder, so a run whose data
+  home `$PURLIS_DATA_HOME` or `$XDG_DATA_HOME` moved gets no queue (`Queue::here`) and deletes
+  in-process; the person's **Finish removing** deletes in-process too. It is given the mark's
+  id and no path, and finds the entry itself by a held walk
   from the record's place, `O_NOFOLLOW`; it deletes only an entry whose `dev` and `ino` are the
   `moved` line's and whose tree is still its kept manifest, on its own device, reading a link as
   itself, iteratively and no deeper than `Limits::manifest_depth`. Anything else (a changed

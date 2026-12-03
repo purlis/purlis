@@ -692,16 +692,22 @@ fn roll_forward(
     };
     match emptied {
         Some(bytes) => {
-            if !has(StepKind::Deleted)
-                && let Err(why) = records.step(
+            if !has(StepKind::Deleted) {
+                if let Err(why) = records.step(
                     mark,
                     Step::Deleted {
                         ts: now.to_string(),
                         bytes,
                     },
-                )
-            {
-                return Rolled::Stopped(read(StepKind::Deleted)(why));
+                ) {
+                    return Rolled::Stopped(read(StepKind::Deleted)(why));
+                }
+                // What it freed, where it is known: 0 is a folder found gone (R-162).
+                if bytes > 0
+                    && let Err(why) = records.freed(mark, bytes, now)
+                {
+                    tracing::warn!("purlis: what an in-place delete freed was not recorded: {why}");
+                }
             }
             if let Err(why) = records.settle_marker(mark) {
                 tracing::warn!("purlis: an in-place removal's marker was not settled: {why}");
@@ -709,9 +715,15 @@ fn roll_forward(
         }
         None => {
             // A delete that waits stops the roll-forward, so it is counted (R-119).
-            if let Some(queue) = trash.queue {
+            // The person's Finish removing deletes here, in-process, under the core's lock: the
+            // person waits on its answer, and the child never deletes what is set aside.
+            if let Some(queue) = trash.queue
+                && !finishing
+            {
                 // The core lets go of the mark's lock; the deleting child takes it (D28.34).
-                queue.later(mark.id);
+                if !has(StepKind::Deleted) && !set_aside_now(&steps) {
+                    queue.later(mark.id);
+                }
             } else if let Some(rolled) = delete_entry(asked, trash, mark, now, finishing) {
                 return rolled;
             }
@@ -746,19 +758,13 @@ fn delete(
     // An `in_place` folder is reached as its place below the project's root, by a held walk:
     // a link on the way, or a path that is not plain, sets it aside, never followed (the
     // `repos` ruling on instruction 269). A trash entry is below a place purlis made private.
-    let found = if there.in_place {
-        there
-            .place
-            .open_held(trash.places.plane)
-            .map(|_| ())
-            .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why))
-    } else {
-        there
-            .path
-            .symlink_metadata()
-            .map(|_| ())
-            .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why))
-    };
+    // Each is reached by a held walk from its own root, so a link on the way never makes an
+    // entry read as gone.
+    let found = there
+        .place
+        .open_held(there.place.root_in(&trash.places))
+        .map(|_| ())
+        .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why));
     match found {
         Ok(()) => {}
         // A folder at neither place is gone, whether a delete began or not: nothing is left to
@@ -888,7 +894,10 @@ fn delete_entry_in(
                 },
             ) {
                 tracing::warn!("purlis: a deleted entry's end was not recorded: {why}");
-            } else if let Err(why) = records.freed(mark, bytes, now) {
+            } else if bytes > 0
+                && let Err(why) = records.freed(mark, bytes, now)
+            {
+                // 0 is an entry found gone: what it freed is not known, so no line says 0.
                 tracing::warn!("purlis: what a deleted entry freed was not recorded: {why}");
             }
             // An empty `<trash>/<mark>/` goes with its entry, reached by a held walk.
@@ -1105,6 +1114,22 @@ fn cleared_by_the_child(
         },
     ) {
         return Ended::Later(format!("its end could not be recorded: {why}"));
+    }
+    // Each empty `trash/<mark>/` goes with them (R-169); one that still holds anything stays.
+    for at in [PlaceRoot::State, PlaceRoot::Project] {
+        let folder = Place {
+            at,
+            path: format!("{}/{}", trash::DIR, mark.id),
+        };
+        match folder
+            .open_held_parent(folder.root_in(&trash.places))
+            .and_then(|(trash, name)| trash.remove_dir(&name))
+        {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!("purlis: a cleared mark's folder stays: {why}");
+            }
+            _ => {}
+        }
     }
     Ended::Deleted(bytes)
 }
