@@ -895,7 +895,7 @@ pub fn fields_of(kind: Kind, names: &[&str]) -> Option<Vec<Target>> {
 /// **One act a request spans**, as the policy is asked it: the action and the resource, with the
 /// head's rewrite for `guards.git`'s `update`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Act {
+pub struct PolicyAct {
     /// The action, a name of the schema (`issue.create`, `update`).
     pub action: &'static str,
     /// The resource's entity type: `Repo` for a forge operation, `Branch` for an update.
@@ -906,7 +906,7 @@ pub struct Act {
     pub rewrites: Option<bool>,
 }
 
-impl Act {
+impl PolicyAct {
     /// A forge operation on `repo` (`owner/repo`).
     pub fn on_repo(action: &'static str, repo: &str) -> Self {
         Self {

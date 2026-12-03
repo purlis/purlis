@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::proxy::judge::{self, ForgeJudge, Judged, Pass};
-use purlis_core::forge::proxy::operations::Act;
+use purlis_core::forge::proxy::operations::PolicyAct;
 use purlis_core::forge::proxy::{ChatId, Outcome, Refusal};
 use purlis_core::policy::World;
 use purlis_core::policy::decide::{self, Decision, Outcome as Decided, Request};
@@ -81,11 +81,11 @@ fn loaded(rules: Option<&str>) -> Loaded {
 /// records each act it was asked (once, in the pass that foresees).
 struct ByPolicy {
     loaded: Loaded,
-    asked: Arc<Mutex<Vec<Act>>>,
+    asked: Arc<Mutex<Vec<PolicyAct>>>,
 }
 
 impl ByPolicy {
-    fn decision(&self, act: &Act) -> Decision {
+    fn decision(&self, act: &PolicyAct) -> Decision {
         let mut context = serde_json::json!({
             "sandbox": "floor",
             "attended": false,
@@ -123,7 +123,7 @@ impl ByPolicy {
 }
 
 impl ForgeJudge for ByPolicy {
-    fn judge(&self, _: &ChatId, act: &Act, pass: Pass) -> Judged {
+    fn judge(&self, _: &ChatId, act: &PolicyAct, pass: Pass) -> Judged {
         if pass == Pass::Foresee {
             self.asked.lock().unwrap().push(act.clone());
         }
@@ -131,7 +131,7 @@ impl ForgeJudge for ByPolicy {
     }
 }
 
-type Asked = Arc<Mutex<Vec<Act>>>;
+type Asked = Arc<Mutex<Vec<PolicyAct>>>;
 
 fn judge_of(rules: Option<&str>) -> (Arc<ByPolicy>, Asked) {
     let asked: Asked = Arc::default();
@@ -252,7 +252,7 @@ fn a_forge_act_the_policy_forbids_is_refused_and_named() {
 fn a_guards_forge_refusal_names_its_id_level_and_owner() {
     purlis_core::unsteered!();
     let (judge, _) = judge_of(Some(NO_ISSUES));
-    let act = Act::on_repo("issue.create", "acme/app");
+    let act = PolicyAct::on_repo("issue.create", "acme/app");
     let decision = judge.decision(&act);
     assert_eq!(decision.after_mode, Decided::Deny, "{decision:#?}");
     assert_eq!(decision.family, "guards.forge");
@@ -288,7 +288,7 @@ fn the_shipped_default_under_strict_lets_todays_operations_through() {
         "ci.rerun",
         "upload.create",
     ] {
-        let act = Act::on_repo(action, "acme/app");
+        let act = PolicyAct::on_repo(action, "acme/app");
         assert_eq!(judge.decision(&act).after_mode, Decided::Allow, "{action}");
         assert_eq!(
             decide::route_locally(None, action, ("Repo", "acme/app")).after_mode,
@@ -390,7 +390,7 @@ struct OnceGrants {
 }
 
 impl ForgeJudge for OnceGrants {
-    fn judge(&self, _: &ChatId, act: &Act, pass: Pass) -> Judged {
+    fn judge(&self, _: &ChatId, act: &PolicyAct, pass: Pass) -> Judged {
         let mut left = self.left.lock().unwrap();
         if act.action == self.refused || *left == 0 {
             return Judged::Refuse(format!("no grant serves `{}`", act.action));

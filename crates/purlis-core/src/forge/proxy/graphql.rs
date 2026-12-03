@@ -34,7 +34,7 @@ use graphql_parser::query::{
 use serde_json::Value as Json;
 
 use super::commands;
-use super::operations::{self, Act, Target};
+use super::operations::{self, PolicyAct, Target};
 use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
 use super::repo::{AllowedRepo, Kind, normalise_repo_path};
 use super::rest;
@@ -383,7 +383,7 @@ pub(crate) struct Decided<'a> {
     pub class: Class,
     /// The acts the policy is asked, field by field ([`super::operations`]): each forge operation
     /// on every repo the document touched, and each head an update-branch writes.
-    pub acts: Vec<Act>,
+    pub acts: Vec<PolicyAct>,
     /// Every repo of the chat the document names (a `repository(...)`, a `repositoryId`, a path, an
     /// object id tied to one), each once. Empty for a document that touches none (`viewer`). The
     /// credential is requested for each of these, never for a repo the document does not name.
@@ -496,7 +496,7 @@ pub(crate) fn decide<'a>(
     }
     for action in operations {
         for repo in &touched {
-            let act = Act::on_repo(action, &repo.path);
+            let act = PolicyAct::on_repo(action, &repo.path);
             if !acts.contains(&act) {
                 acts.push(act);
             }
@@ -690,7 +690,7 @@ struct Context<'a, 'd> {
     /// Indexes into `repos` of each repo the document named, once each, in the order met.
     touched: std::cell::RefCell<Vec<usize>>,
     /// The heads each update-branch writes, as `guards.git`'s `update` (M75-30a).
-    acts: std::cell::RefCell<Vec<Act>>,
+    acts: std::cell::RefCell<Vec<PolicyAct>>,
     /// Each forge operation a top-level field is, in order: decided on every repo touched.
     operations: std::cell::RefCell<Vec<&'static str>>,
 }
@@ -1101,7 +1101,7 @@ impl<'d> Context<'_, 'd> {
         &self,
         arguments: &[(String, Value<'d, String>)],
         vars: &Vars<'_>,
-    ) -> Result<Vec<Act>, Refusal> {
+    ) -> Result<Vec<PolicyAct>, Refusal> {
         let mut pulls = Vec::new();
         for (_, value) in arguments {
             let val = vars
@@ -1138,7 +1138,7 @@ impl<'d> Context<'_, 'd> {
                     .map(|head| (r, head))
             });
             match head {
-                Some((r, head)) if (self.owns)(r, &head, write) => acts.push(Act::update_of(
+                Some((r, head)) if (self.owns)(r, &head, write) => acts.push(PolicyAct::update_of(
                     &r.path,
                     &head.branch,
                     write == HeadWrite::Rebase,

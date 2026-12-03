@@ -228,7 +228,7 @@ pub struct Allowed {
     /// operation of the mapping table the request spans ([`super::operations`]), each on its
     /// resource. Empty for a read, a git request and a merge `guards.merge` lets through: none of
     /// them is a forge operation.
-    pub acts: Vec<super::operations::Act>,
+    pub acts: Vec<super::operations::PolicyAct>,
 }
 
 /// A repo a GraphQL document named: what a credential is asked for it by.

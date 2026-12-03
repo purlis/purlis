@@ -12,7 +12,7 @@
 //! the refusal says why; they are never what lets a request through.
 
 use super::commands::{self, Body};
-use super::operations::{self, Act, Target as Op};
+use super::operations::{self, PolicyAct, Target as Op};
 use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
 use super::repo::{AllowedRepo, Kind};
 use super::request::{Target, is_read};
@@ -998,7 +998,7 @@ fn is_empty_object(body: &Body) -> bool {
 }
 
 /// Decide one REST request under a chat's repo: its class for the audit, and **the acts the
-/// policy is asked** ([`Act`]), one for each operation the mapping table sends it to. A read, and
+/// policy is asked** ([`PolicyAct`]), one for each operation the mapping table sends it to. A read, and
 /// a merge `guards.merge` lets through, span none.
 #[allow(
     clippy::too_many_arguments,
@@ -1014,7 +1014,7 @@ pub(crate) fn decide(
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
     merging: bool,
-) -> Result<(Class, Vec<Act>), Refusal> {
+) -> Result<(Class, Vec<PolicyAct>), Refusal> {
     if let Some(refusal) = named_refusal(kind, method, rel, target, merging) {
         return Err(refusal);
     }
@@ -1080,7 +1080,7 @@ pub(crate) fn decide(
     }
     let acts = match (routed, head) {
         (Some(Op::GitUpdate), Some(head)) => {
-            vec![Act::update_of(
+            vec![PolicyAct::update_of(
                 &repo.path,
                 &head,
                 write == HeadWrite::Rebase,
@@ -1090,7 +1090,7 @@ pub(crate) fn decide(
         (Some(Op::GitUpdate), None) => return Err(Refusal::ProtectedPullHead),
         (Some(routed), _) => routed
             .action()
-            .map(|action| vec![Act::on_repo(action, &repo.path)])
+            .map(|action| vec![PolicyAct::on_repo(action, &repo.path)])
             .ok_or(Refusal::NotOnList)?,
         (None, _) => Vec::new(),
     };

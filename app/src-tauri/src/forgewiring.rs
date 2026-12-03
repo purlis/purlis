@@ -1200,7 +1200,7 @@ impl purlis_core::forge::proxy::ForgeJudge for HostJudge {
     fn judge(
         &self,
         chat: &ChatId,
-        act: &purlis_core::forge::proxy::operations::Act,
+        act: &purlis_core::forge::proxy::operations::PolicyAct,
         pass: purlis_core::forge::proxy::Pass,
     ) -> purlis_core::forge::proxy::Judged {
         use purlis_core::forge::proxy::judge;
