@@ -135,7 +135,35 @@ impl HeldDirectory {
             size: found.st_size as u64,
             ctime_ns: ns(found.st_ctime as i64, found.st_ctime_nsec as i64),
             mtime_ns: ns(found.st_mtime as i64, found.st_mtime_nsec as i64),
+            links: found.st_nlink as u64,
         })
+    }
+
+    /// **Unlinks `name` from this folder**, through the held descriptor: a link goes as itself,
+    /// never what it points at, and a folder of that name is refused with the system's own
+    /// error, never emptied.
+    pub fn remove_file(&self, name: &str) -> io::Result<()> {
+        plain_name(name)?;
+        nix::unistd::unlinkat(&self.opened, name, nix::unistd::UnlinkatFlags::NoRemoveDir)
+            .map_err(io::Error::from)
+    }
+
+    /// **Removes the empty folder `name` from this folder**, through the held descriptor: one
+    /// with anything in it is the system's `ENOTEMPTY`, and a link of that name is refused.
+    pub fn remove_dir(&self, name: &str) -> io::Result<()> {
+        plain_name(name)?;
+        nix::unistd::unlinkat(&self.opened, name, nix::unistd::UnlinkatFlags::RemoveDir)
+            .map_err(io::Error::from)
+    }
+
+    /// **Makes the folder held writable by its owner** (`fchmod` on the held descriptor, its
+    /// other bits kept): what a delete does once where an unlink in it answered `EACCES`.
+    pub fn make_writable(&self) -> io::Result<()> {
+        let mode = self.opened.metadata()?.mode();
+        let mode = Mode::from_bits_truncate(
+            (mode & 0o7777) as nix::sys::stat::mode_t | Mode::S_IRWXU.bits(),
+        );
+        nix::sys::stat::fchmod(&self.opened, mode).map_err(io::Error::from)
     }
 
     pub(crate) fn fd(&self) -> &File {
@@ -254,6 +282,9 @@ pub struct Stat {
     pub ctime_ns: i128,
     /// Its modification time, in nanoseconds since the epoch.
     pub mtime_ns: i128,
+    /// How many names it has (`st_nlink`): a file with more than one has its change time moved
+    /// by an unlink of another (A4.1's remainder rule).
+    pub links: u64,
 }
 
 /// The sort of thing an [`Entry`] is.

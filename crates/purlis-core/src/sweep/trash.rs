@@ -583,3 +583,76 @@ fn never_indexed(trash: &PrivateDirectory) -> io::Result<()> {
         other => other,
     }
 }
+
+/// **A folder in a trash place that no mark allows the deleter to touch** (R-141, design §3.5
+/// *Deletion* 1): no ULID, or one with no record in `<state>/removing/`. The automatic deleter
+/// leaves it whatever it holds; A4.2's doctor row lists it with its size and a command the
+/// person may run to delete it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leftover {
+    /// The folder, as its trash place names it.
+    pub path: std::path::PathBuf,
+    /// The bytes of the files below it, links not followed.
+    pub bytes: u64,
+    /// A command that deletes it, for the person to run.
+    pub command: String,
+}
+
+/// **The leftovers of the trash places `places`** ([`Leftover`]): each folder of their `trash/`
+/// whose name is not a mark with a record in `state`'s `removing/`. Read through held
+/// descriptors, `O_NOFOLLOW`; a trash place that is not there has none. Files beside the mark
+/// folders (the kept manifests, `.metadata_never_index`, the reserve) are not entries.
+pub fn leftovers(places: &[&Path], state: &Path) -> io::Result<Vec<Leftover>> {
+    let records = state.join(super::intent::DIR);
+    let mut found = Vec::new();
+    for place in places {
+        let trash = match HeldDirectory::open_below(place, Path::new(DIR)) {
+            Ok(trash) => trash,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            Err(why) => return Err(why),
+        };
+        for name in trash.names()? {
+            if trash.stat(&name)?.kind != EntryKind::Folder {
+                continue;
+            }
+            let marked = ulid::Ulid::from_string(&name).is_ok()
+                && std::fs::symlink_metadata(records.join(format!("{name}.jsonl")))
+                    .is_ok_and(|meta| meta.is_file());
+            if marked {
+                continue;
+            }
+            let path = trash.path().join(&name);
+            let bytes = bytes_of(&trash, &name)?;
+            let command = format!(
+                "rm -rf -- {}",
+                crate::shellseg::shell_quote(&path.to_string_lossy())
+            );
+            found.push(Leftover {
+                path,
+                bytes,
+                command,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// The bytes of the files below the folder `name` in `above`, walked through held descriptors,
+/// links not followed, never into another device.
+fn bytes_of(above: &HeldDirectory, name: &str) -> io::Result<u64> {
+    let top = above.open_dir(name)?;
+    let dev = top.identity()?.0;
+    let mut bytes: u64 = 0;
+    let mut waiting = vec![top];
+    while let Some(dir) = waiting.pop() {
+        for name in dir.names()? {
+            let read = dir.stat(&name)?;
+            match read.kind {
+                EntryKind::File => bytes = bytes.saturating_add(read.size),
+                EntryKind::Folder if read.dev == dev => waiting.push(dir.open_dir(&name)?),
+                _ => {}
+            }
+        }
+    }
+    Ok(bytes)
+}

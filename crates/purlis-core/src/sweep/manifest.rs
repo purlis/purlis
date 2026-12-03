@@ -127,6 +127,31 @@ pub fn again(folder: &Path, record: &Path, m0: &Manifest) -> io::Result<Manifest
 /// below the root. The `tree` digest of what is there: what the deleter compares an entry with,
 /// once step 12 has cleared git's record (A3b.2, A4.1).
 pub fn tree_again(folder: &Path, kept: &[u8], depth: usize) -> io::Result<String> {
+    let outputs = outputs_of(folder, kept)?;
+    let mut tree = Walk::new(&outputs, &[], depth);
+    tree.root(folder)?;
+    Ok(digest(&tree.lines))
+}
+
+/// **[`tree_again`], from a held folder** (A4.1, R-144): the folder `name` in `above`, walked
+/// through `above`'s descriptor, each part `O_NOFOLLOW`, never by a path. What the deleting child
+/// compares a trash entry with: the path it was handed is never followed. Whether a kept output
+/// is one still is read where the held walk names it, a read only: a wrong answer walks the
+/// output whole, which differs, and keeps the entry.
+pub fn tree_held(
+    above: HeldDirectory,
+    name: &str,
+    kept: &[u8],
+    depth: usize,
+) -> io::Result<String> {
+    let outputs = outputs_of(&above.path().join(name), kept)?;
+    let mut tree = Walk::new(&outputs, &[], depth);
+    tree.root_in(above, name)?;
+    Ok(digest(&tree.lines))
+}
+
+/// The build outputs a kept manifest's `out` lines name, each only while it is one now.
+fn outputs_of(folder: &Path, kept: &[u8]) -> io::Result<Vec<String>> {
     let mut outputs: Vec<String> = Vec::new();
     for line in kept.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
         let read: serde_json::Value = serde_json::from_slice(line)
@@ -138,9 +163,7 @@ pub fn tree_again(folder: &Path, kept: &[u8], depth: usize) -> io::Result<String
             outputs.push(path.to_owned());
         }
     }
-    let mut tree = Walk::new(&outputs, &[], depth);
-    tree.root(folder)?;
-    Ok(digest(&tree.lines))
+    Ok(outputs)
 }
 
 /// `sha256:<hex>` of `bytes`.
@@ -220,11 +243,17 @@ impl<'a> Walk<'a> {
             io::Error::new(io::ErrorKind::InvalidData, "the folder's name is not UTF-8")
         })?;
         let above = HeldDirectory::open_below(parent, Path::new(""))?;
+        self.root_in(above, name)
+    }
+
+    /// Walks the folder `name` in the held folder `above`: its own identity, then everything
+    /// below it, every part reached through `above`'s descriptor and never by a path.
+    fn root_in(&mut self, above: HeldDirectory, name: &str) -> io::Result<()> {
         let read = above.stat(name)?;
         if read.kind != EntryKind::Folder {
             return Err(io::Error::other(format!(
                 "{} is not a folder",
-                root.display()
+                above.path().join(name).display()
             )));
         }
         let top = opened(&above, name, &read)?;
@@ -233,7 +262,7 @@ impl<'a> Walk<'a> {
         // A disk mounted at the folder itself is on another device than the folder it is in:
         // named, and never walked into, as a mount below it is not.
         if read.dev != above.identity()?.0 {
-            self.mounted = Some(root.to_path_buf());
+            self.mounted = Some(above.path().join(name));
             return Ok(());
         }
         drop(above);
@@ -316,6 +345,179 @@ impl<'a> Walk<'a> {
         self.lines.extend_from_slice(value.to_string().as_bytes());
         self.lines.push(b'\n');
     }
+}
+
+/// **One kept line**, as the remainder rule reads it (A4.1, R-144).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeptLine {
+    /// A build output, by its device and inode only.
+    Output { dev: u64, ino: u64 },
+    /// Anything else: its kind, size, inode and two times.
+    Entry {
+        kind: String,
+        size: u64,
+        ino: u64,
+        ctime: String,
+        mtime: String,
+    },
+}
+
+/// The kept manifest's lines below the root, by their relative path.
+fn kept_lines(kept: &[u8]) -> io::Result<std::collections::HashMap<String, KeptLine>> {
+    let unread = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+    let mut lines = std::collections::HashMap::new();
+    for line in kept.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+        let read: serde_json::Value =
+            serde_json::from_slice(line).map_err(|why| unread(why.to_string()))?;
+        if read.get("root").is_some() {
+            continue;
+        }
+        let path = read
+            .get("p")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| unread("a kept line names no path".to_owned()))?;
+        let number = |value: Option<&serde_json::Value>| {
+            value
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| unread(format!("the kept line of {path} is not whole")))
+        };
+        let text = |key: &str| {
+            read.get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| unread(format!("the kept line of {path} is not whole")))
+        };
+        let kept = match read.get("out") {
+            Some(out) => KeptLine::Output {
+                dev: number(out.get("dev"))?,
+                ino: number(out.get("ino"))?,
+            },
+            None => KeptLine::Entry {
+                kind: text("k")?,
+                size: number(read.get("s"))?,
+                ino: number(read.get("i"))?,
+                ctime: text("c")?,
+                mtime: text("m")?,
+            },
+        };
+        lines.insert(path.to_owned(), kept);
+    }
+    Ok(lines)
+}
+
+/// **The remainder rule** (A4.1, R-144, design §3.5 *Deletion* 4): what is left of the folder
+/// `name` in `above` after an earlier deleter began, judged against the kept manifest `kept`:
+/// every entry still there is in it; every remaining file, link or other is unchanged, a file
+/// with more than one name, now or in the manifest, without its change time, which an unlink
+/// of another name moves; a
+/// remaining folder by its kind and inode only, since a delete moves its times; a build output
+/// by its identity, never walked into. A missing entry is not a difference. Walked through held
+/// descriptors, `O_NOFOLLOW`, no deeper than `depth`, never into another device. `Err` names the
+/// first difference, or a doubt, either of which keeps the entry.
+pub fn remainder_held(
+    above: HeldDirectory,
+    name: &str,
+    kept: &[u8],
+    depth: usize,
+) -> io::Result<()> {
+    let lines = kept_lines(kept)?;
+    // A file judged under more than one name: an unlink of another moves its change time, and
+    // it may have one name left by now.
+    let mut seen = std::collections::HashSet::new();
+    let linked: std::collections::HashSet<u64> = lines
+        .values()
+        .filter_map(|line| match line {
+            KeptLine::Entry { kind, ino, .. } if kind == "f" => Some(*ino),
+            _ => None,
+        })
+        .filter(|ino| !seen.insert(*ino))
+        .collect();
+    let read = above.stat(name)?;
+    if read.kind != EntryKind::Folder {
+        return Err(io::Error::other(format!(
+            "{} is not a folder",
+            above.path().join(name).display()
+        )));
+    }
+    let top = opened(&above, name, &read)?;
+    let root_dev = read.dev;
+    drop(above);
+    let names = top.names()?;
+    let mut open = vec![Open {
+        dir: top,
+        prefix: String::new(),
+        names,
+        next: 0,
+    }];
+    while let Some(at) = open.last_mut() {
+        let Some(name) = at.names.get(at.next).cloned() else {
+            open.pop();
+            continue;
+        };
+        at.next += 1;
+        let rel = if at.prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{name}", at.prefix)
+        };
+        let differs = |why: &str| io::Error::other(format!("{rel} {why} since it was judged"));
+        // A name the walk listed and that is gone now is a missing entry: no difference.
+        let read = match at.dir.stat(&name) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            read => read?,
+        };
+        let Some(line) = lines.get(&rel) else {
+            return Err(io::Error::other(format!(
+                "{rel} is not in its manifest: it was added since it was judged"
+            )));
+        };
+        match line {
+            KeptLine::Output { dev, ino } => {
+                if (read.dev, read.ino) != (*dev, *ino) {
+                    return Err(differs("is another folder"));
+                }
+            }
+            KeptLine::Entry {
+                kind: was,
+                size,
+                ino,
+                ctime,
+                mtime,
+            } => {
+                if kind(read.kind) != was || read.ino != *ino {
+                    return Err(differs("is another entry"));
+                }
+                if read.kind == EntryKind::Folder {
+                    if read.dev != root_dev {
+                        return Err(io::Error::other(format!(
+                            "another disk is mounted at {rel}, which purlis does not enter"
+                        )));
+                    }
+                    if open.len() >= depth {
+                        return Err(io::Error::other(format!(
+                            "it holds folders more than {depth} deep, which purlis does not read"
+                        )));
+                    }
+                    let at = open.last().expect("the folder just read");
+                    let inside = opened(&at.dir, &name, &read)?;
+                    let names = inside.names()?;
+                    open.push(Open {
+                        dir: inside,
+                        prefix: rel,
+                        names,
+                        next: 0,
+                    });
+                    continue;
+                }
+                let many = read.links > 1 || linked.contains(&read.ino);
+                let ctime_moved = read.ctime_ns.to_string() != *ctime && !many;
+                if read.size != *size || read.mtime_ns.to_string() != *mtime || ctime_moved {
+                    return Err(differs("changed"));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The folder `name` in `dir`, opened, and checked to be the one `read` found: a folder swapped

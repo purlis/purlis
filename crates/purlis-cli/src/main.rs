@@ -5561,6 +5561,14 @@ fn main() -> ExitCode {
             .map(|word| word.to_string_lossy().into_owned());
         internal::exit_on_a_panic(first.as_deref());
     }
+    // Started by the sweep's queue as a deleting child (A4.1, #8159): the hidden
+    // `purlis _delete-removed <mark>`, with its environment cleared. It takes the mark's lock,
+    // deletes what the mark's record allows, and exits, before anything else of the command
+    // runs.
+    #[cfg(unix)]
+    if let Some(code) = purlis_core::sweep::child::delete_if_asked() {
+        std::process::exit(code);
+    }
     // Started again by the session host as a browser engine's keeper (#2012): keep its process
     // group and never return, before anything else of the command runs.
     #[cfg(unix)]

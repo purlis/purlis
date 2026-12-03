@@ -423,6 +423,11 @@ fn limits_default_holds_every_number_the_design_fixes() {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            deleters: 1,
+            deleters_at_floor: 2,
+            deleter_lock_retry: Duration::from_secs(30),
+            deleter_lock_retry_most: 10 * minute,
+            deleter_poll: Duration::from_millis(500),
         }
     );
     assert_eq!(

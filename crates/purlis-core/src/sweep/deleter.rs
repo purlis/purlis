@@ -2,25 +2,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The `Deleter` seam** (A3b.2, design §3.5 *Deletion*): what deletes a removed folder, in its
-//! trash entry or, on another disk, where it stands. A4.1 supplies the real one, purlis's own
-//! binary run as a child under the mark's lock, with its identity walk and the remainder rule;
-//! until then the trash path runs only in tests, over [`ByHand`].
+//! trash entry or, on another disk, where it stands. The real one is [`HeldWalk`] (A4.1, ruling
+//! D28.34): the deleting child ([`super::child`]) is the process that runs it, under the mark's
+//! lock, which the child takes once the core has let go of it. Tests run it in-process through
+//! this seam, and [`ByHand`] stays the fake the older tests use.
 //!
-//! The core holds the mark's lock around a call and writes the mark's lines: the deleter is
-//! told what to delete (the folder by its device and inode, and the kept tree manifest it must
+//! Whoever holds the mark's lock around a call writes the mark's lines: the deleter is told what
+//! to delete (the folder by its place, its device and inode, and the kept tree manifest it must
 //! still match), calls `deleting` once its walk agrees and before its first unlink, so the
 //! mark's `deleting` line is there before anything goes, and answers the bytes it freed.
 
 use std::io;
 use std::path::Path;
 
-/// **What one delete is asked**: the folder at `path`, which must be the directory `(dev,
-/// ino)` and still match the tree manifest `kept` (step 8's lines), walked no deeper than
-/// `depth`. With `remainder`, an earlier deleter began (the mark holds `deleting`): what is left
-/// is judged by the remainder rule instead (A4.1).
+use purlis_same_user::{EntryKind, HeldDirectory};
+
+use super::trash::Places;
+use super::{Place, PlaceRoot};
+
+/// **What one delete is asked**: the folder at `place` below its root among `places`, which
+/// must be the directory `(dev, ino)` and still match the tree manifest `kept` (step 8's lines),
+/// walked no deeper than `depth`. `path` is the same folder spelled whole, for what is said of
+/// it and for [`ByHand`]: [`HeldWalk`] never follows it. With `remainder`, an earlier deleter
+/// began (the mark holds `deleting`): what is left is judged by the remainder rule instead.
 #[derive(Debug, Clone, Copy)]
 pub struct Entry<'a> {
     pub path: &'a Path,
+    pub place: &'a Place,
+    pub places: &'a Places<'a>,
     pub dev: u64,
     pub ino: u64,
     pub kept: &'a [u8],
@@ -127,6 +136,307 @@ impl Deleter for ByHand {
         let bytes = bytes_below(entry.path).map_err(NotDeleted::Failed)?;
         std::fs::remove_dir_all(entry.path).map_err(NotDeleted::Failed)?;
         Ok(bytes)
+    }
+}
+
+/// **The real deleter** (A4.1, R-143 to R-145, design §3.5 *Deletion* 3-5), which the deleting
+/// child runs. It never follows the path it is handed:
+///
+/// 1. **By identity.** It opens the place's root, then each part down to the folder the entry is
+///    in, `O_NOFOLLOW`, through the descriptor of the one above it ([`Place::open_held_parent`]),
+///    a trash place's `trash/` checked to be this user's alone, then reads the entry through that
+///    descriptor, `AT_SYMLINK_NOFOLLOW`: anything but the directory `(dev, ino)` is a change.
+/// 2. **Unchanged since judged.** It walks the entry from the held handle and compares it with
+///    the kept manifest ([`super::manifest::tree_held`]), or, with `remainder`, applies the
+///    remainder rule ([`super::manifest::remainder_held`]). Another disk mounted in it, as the
+///    `Mounts` seam reads it, is a change too.
+/// 3. **Delete.** `deleting`, then everything below the handle, deepest first, by a stack of
+///    held folders no deeper than the entry's `depth`, never on the stack of calls: every folder
+///    opened `O_NOFOLLOW` through its parent and checked to be the one just read, a link
+///    unlinked as itself, never a folder on another device than the entry's. An unlink refused
+///    with `EACCES` makes its folder writable once and is tried again. The entry itself goes
+///    last, read again first. The bytes are its own count of the files it unlinked (R-162).
+///
+/// Every doubt keeps the files: a change is [`NotDeleted::Changed`], a refusal
+/// [`NotDeleted::Failed`] with the system's own error, and nothing is deleted before `deleting`
+/// is recorded.
+pub struct HeldWalk<'a> {
+    mounts: Option<&'a (dyn super::mounts::Mounts + Sync)>,
+    #[cfg(any(test, feature = "test-support"))]
+    midway: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+impl std::fmt::Debug for HeldWalk<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldWalk").finish_non_exhaustive()
+    }
+}
+
+impl<'a> HeldWalk<'a> {
+    /// The deleter, with this machine's mounts read by the delete's own device comparison.
+    pub fn new() -> Self {
+        Self {
+            mounts: None,
+            #[cfg(any(test, feature = "test-support"))]
+            midway: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The deleter, asking `mounts` what is mounted in an entry before it walks it.
+    pub fn with_mounts(mut self, mounts: &'a (dyn super::mounts::Mounts + Sync)) -> Self {
+        self.mounts = Some(mounts);
+        self
+    }
+
+    /// **Runs `midway` once, after the walk agreed and before `deleting`** (test support): the
+    /// point where another process may swap a link into the entry.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn midway(self, midway: impl FnOnce() + Send + 'a) -> Self {
+        *self
+            .midway
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(midway));
+        self
+    }
+
+    /// The folder the entry is in, held, and the entry's name in it (see the type, 1).
+    fn above(entry: &Entry<'_>) -> io::Result<(HeldDirectory, String)> {
+        let root = entry.place.root_in(entry.places);
+        let (above, name) = entry.place.open_held_parent(root)?;
+        if entry.place.at != PlaceRoot::Plane {
+            // `<root>/trash/<mark>/<piece>`: the trash folder is purlis's own, this user's alone.
+            let trash = HeldDirectory::open_below(root, Path::new(""))?;
+            trash.private_dir(super::trash::DIR, false)?;
+        }
+        Ok((above, name))
+    }
+}
+
+impl Default for HeldWalk<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Deleter for HeldWalk<'_> {
+    fn delete(
+        &self,
+        entry: &Entry<'_>,
+        deleting: &mut dyn FnMut() -> io::Result<()>,
+    ) -> Result<u64, NotDeleted> {
+        let named = || entry.place.path.clone();
+        let changed = |why: String| NotDeleted::Changed(why);
+        let (above, name) = Self::above(entry).map_err(|why| {
+            changed(format!(
+                "{} could not be reached by a held walk: {why}",
+                named()
+            ))
+        })?;
+        let read = above.stat(&name).map_err(NotDeleted::Failed)?;
+        if read.kind != EntryKind::Folder || (read.dev, read.ino) != (entry.dev, entry.ino) {
+            return Err(changed(format!(
+                "{} is not the folder that was removed",
+                named()
+            )));
+        }
+        if let Some(mounts) = self.mounts {
+            match mounts.below(&above.path().join(&name)) {
+                Ok(None) => {}
+                Ok(Some(at)) => {
+                    return Err(changed(format!(
+                        "another disk is mounted at {}, which purlis does not enter",
+                        at.display()
+                    )));
+                }
+                Err(why) => {
+                    return Err(changed(format!(
+                        "what is mounted in {} could not be read: {why}",
+                        named()
+                    )));
+                }
+            }
+        }
+        let again = || {
+            Self::above(entry).map_err(|why| {
+                changed(format!(
+                    "{} could not be reached by a held walk: {why}",
+                    named()
+                ))
+            })
+        };
+        if entry.remainder {
+            let (above, name) = again()?;
+            super::manifest::remainder_held(above, &name, entry.kept, entry.depth)
+                .map_err(|why| changed(why.to_string()))?;
+        } else {
+            let (above, name) = again()?;
+            let tree = super::manifest::tree_held(above, &name, entry.kept, entry.depth)
+                .map_err(|why| changed(why.to_string()))?;
+            if tree != super::manifest::digest(entry.kept) {
+                return Err(changed(format!("{} changed since it was judged", named())));
+            }
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let midway = self
+                .midway
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(midway) = midway {
+                midway();
+            }
+        }
+        // Read once more, from the handle held all along: what goes is what was compared.
+        let read = above.stat(&name).map_err(NotDeleted::Failed)?;
+        if read.kind != EntryKind::Folder || (read.dev, read.ino) != (entry.dev, entry.ino) {
+            return Err(changed(format!(
+                "{} is not the folder that was removed",
+                named()
+            )));
+        }
+        let top = above.open_dir(&name).map_err(NotDeleted::Failed)?;
+        if top.identity().map_err(NotDeleted::Failed)? != (entry.dev, entry.ino) {
+            return Err(changed(format!(
+                "{} is not the folder that was removed",
+                named()
+            )));
+        }
+        deleting().map_err(NotDeleted::NotRecorded)?;
+        let bytes = empty(top, entry.dev, entry.depth).map_err(NotDeleted::Failed)?;
+        // The entry itself, now empty: still the folder, read through its parent's handle.
+        let read = above.stat(&name).map_err(NotDeleted::Failed)?;
+        if (read.dev, read.ino) != (entry.dev, entry.ino) {
+            return Err(changed(format!(
+                "{} is not the folder that was removed",
+                named()
+            )));
+        }
+        writable_once(&above, &mut false, || above.remove_dir(&name))
+            .map_err(NotDeleted::Failed)?;
+        Ok(bytes)
+    }
+}
+
+/// **A build output's entry deleted by its identity** (A4.1, R-141): the folder `name` in the
+/// held `above`, which must be the directory `(dev, ino)`, emptied as [`HeldWalk`] empties an
+/// entry, with no comparison, then removed. The bytes of the files it unlinked.
+pub(crate) fn output_away(
+    above: &HeldDirectory,
+    name: &str,
+    (dev, ino): (u64, u64),
+    depth: usize,
+) -> io::Result<u64> {
+    let read = above.stat(name)?;
+    if read.kind != EntryKind::Folder || (read.dev, read.ino) != (dev, ino) {
+        return Err(io::Error::other(format!(
+            "{name} is not the output that was cleared"
+        )));
+    }
+    let top = above.open_dir(name)?;
+    if top.identity()? != (dev, ino) {
+        return Err(io::Error::other(format!(
+            "{name} is not the output that was cleared"
+        )));
+    }
+    let bytes = empty(top, dev, depth)?;
+    writable_once(above, &mut false, || above.remove_dir(name))?;
+    Ok(bytes)
+}
+
+/// A folder being emptied: its handle, its name in the one above, its names, and the next.
+struct Emptying {
+    dir: HeldDirectory,
+    name: String,
+    names: Vec<String>,
+    next: usize,
+    /// Whether it was made writable already: once at most.
+    chmodded: bool,
+}
+
+/// **Everything below `top` deleted, deepest first** (see [`HeldWalk`], 3): by a stack of held
+/// folders, never deeper than `depth`, never into a device other than `dev`. The bytes of the
+/// files it unlinked.
+fn empty(top: HeldDirectory, dev: u64, depth: usize) -> io::Result<u64> {
+    let mut bytes: u64 = 0;
+    let names = top.names()?;
+    let mut open = vec![Emptying {
+        dir: top,
+        name: String::new(),
+        names,
+        next: 0,
+        chmodded: false,
+    }];
+    loop {
+        let deep = open.len();
+        let Some(at) = open.last_mut() else {
+            return Ok(bytes);
+        };
+        let Some(name) = at.names.get(at.next).cloned() else {
+            let done = open.pop().expect("the folder just emptied");
+            if let Some(parent) = open.last_mut() {
+                let Emptying { dir, chmodded, .. } = parent;
+                writable_once(dir, chmodded, || dir.remove_dir(&done.name))?;
+            }
+            continue;
+        };
+        at.next += 1;
+        let read = match at.dir.stat(&name) {
+            // Gone already: another deleter's, or the earlier one's, work.
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            read => read?,
+        };
+        if read.kind == EntryKind::Folder {
+            if read.dev != dev {
+                return Err(io::Error::other(format!(
+                    "another disk is mounted at {}, which purlis does not enter",
+                    at.dir.path().join(&name).display()
+                )));
+            }
+            if deep >= depth {
+                return Err(io::Error::other(format!(
+                    "it holds folders more than {depth} deep, which purlis does not delete"
+                )));
+            }
+            let inside = at.dir.open_dir(&name)?;
+            if inside.identity()? != (read.dev, read.ino) {
+                return Err(io::Error::other(format!(
+                    "{} changed while purlis deleted it",
+                    at.dir.path().join(&name).display()
+                )));
+            }
+            let names = inside.names()?;
+            open.push(Emptying {
+                dir: inside,
+                name,
+                names,
+                next: 0,
+                chmodded: false,
+            });
+            continue;
+        }
+        let Emptying { dir, chmodded, .. } = at;
+        writable_once(dir, chmodded, || dir.remove_file(&name))?;
+        if read.kind == EntryKind::File {
+            bytes = bytes.saturating_add(read.size);
+        }
+    }
+}
+
+/// `act` in the held folder `dir`; where it answers `EACCES` and `dir` was not made writable
+/// yet, `dir` is made writable and `act` tried once more.
+fn writable_once(
+    dir: &HeldDirectory,
+    chmodded: &mut bool,
+    act: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    match act() {
+        Err(why) if why.raw_os_error() == Some(nix::libc::EACCES) && !*chmodded => {
+            *chmodded = true;
+            dir.make_writable()?;
+            act()
+        }
+        done => done,
     }
 }
 

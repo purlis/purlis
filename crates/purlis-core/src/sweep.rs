@@ -77,6 +77,10 @@ pub struct TrashPath<'a> {
     pub rename: &'a dyn trash::Rename,
     pub deleter: &'a dyn deleter::Deleter,
     pub time: &'a dyn Time,
+    /// **Where a removed entry's deletion is handed on** (A4.1, D28.34): `None` deletes it in
+    /// this process through `deleter`, under the core's lock (tests); with a queue, the core lets
+    /// go of the lock once `removed` is written, and the deleting child takes it.
+    pub queue: Option<&'a dyn queue::Later>,
 }
 
 /// Off unix there is no trash path (R-622): nothing can name one.
@@ -1080,6 +1084,43 @@ impl Place {
         purlis_same_user::HeldDirectory::open_below(root, parent)?.open_dir(last)
     }
 
+    /// **The folder this place is in, opened below `root` by a held walk, and the place's own
+    /// name in it** (A4.1): as [`Place::open_held`] reaches it, stopping one part short, so the
+    /// deleter reads the place itself through its parent's descriptor, `AT_SYMLINK_NOFOLLOW`.
+    #[cfg(unix)]
+    pub fn open_held_parent(
+        &self,
+        root: &std::path::Path,
+    ) -> std::io::Result<(purlis_same_user::HeldDirectory, String)> {
+        let refused = || {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} is not a plain path below its root", self.path),
+            )
+        };
+        let below = self.below(root).ok_or_else(refused)?;
+        let below = below.strip_prefix(root).map_err(|_| refused())?;
+        let (Some(parent), Some(last)) =
+            (below.parent(), below.file_name().and_then(|n| n.to_str()))
+        else {
+            return Err(refused());
+        };
+        Ok((
+            purlis_same_user::HeldDirectory::open_below(root, parent)?,
+            last.to_owned(),
+        ))
+    }
+
+    /// **The root this place is relative to, among `places`** (A4.1).
+    #[cfg(unix)]
+    pub fn root_in<'p>(&self, places: &trash::Places<'p>) -> &'p std::path::Path {
+        match self.at {
+            PlaceRoot::State => places.state,
+            PlaceRoot::Project => places.project_state,
+            PlaceRoot::Plane => places.plane,
+        }
+    }
+
     /// **This place among `places`**, the roots a trash path moves between (A3b.2).
     #[cfg(unix)]
     pub fn in_places(&self, places: &trash::Places<'_>) -> Option<std::path::PathBuf> {
@@ -1370,6 +1411,16 @@ pub trait Records: Sync {
     /// **A removal's branch, corrected in Removed** (`branch_for`, design §3.6): a `pending`
     /// delete that ended later.
     fn branch_for(&self, mark: &Mark, fate: BranchFate, now: jiff::Timestamp) -> io::Result<()>;
+    /// **The `freed_for` line of `mark`** (R-145, R-162): `bytes`, the deleter's own count of
+    /// what it deleted, joined to the mark's Removed line. A store that keeps no Removed answers
+    /// `Unsupported`, never a quiet success.
+    fn freed(&self, mark: &Mark, bytes: u64, now: jiff::Timestamp) -> io::Result<()> {
+        let _ = (mark, bytes, now);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this store keeps no Removed line to join what was freed to",
+        ))
+    }
     /// **Whether a Restore of `mark` has begun** (R-583, design §3.7): its restore record holds
     /// `restoring` or `restored`, which ends a `pending` delete as `kept`. `Err` where it cannot
     /// be read, and the branch is not deleted.
@@ -2022,6 +2073,17 @@ pub struct Limits {
     /// How many failed roll-forwards set an entry aside as `CouldNotFinish` (design §3.4, *A
     /// roll-forward that keeps failing*, R-119).
     pub set_aside_after: usize,
+    /// How many deleting children run at once (A4.1, R-142, design §3.5 *Deletion* 2).
+    pub deleters: usize,
+    /// How many run at once where the entries' disk is under [`Limits::floor`] (R-142).
+    pub deleters_at_floor: usize,
+    /// How long a mark whose lock another held waits before its child is started again, on
+    /// T1's clock; doubled at each lock held again (A4.1, D28.34).
+    pub deleter_lock_retry: Duration,
+    /// The longest that wait grows to.
+    pub deleter_lock_retry_most: Duration,
+    /// How often the queue looks at its running children, on T1's clock (A4.1).
+    pub deleter_poll: Duration,
 }
 
 impl Limits {
@@ -2072,6 +2134,11 @@ impl Default for Limits {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            deleters: 1,
+            deleters_at_floor: 2,
+            deleter_lock_retry: Duration::from_secs(30),
+            deleter_lock_retry_most: MINUTE.saturating_mul(10),
+            deleter_poll: Duration::from_millis(500),
         }
     }
 }
@@ -2080,6 +2147,8 @@ impl Default for Limits {
 /// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
 pub const TRASH: &str = "trash";
 
+#[cfg(unix)]
+pub mod child;
 #[cfg(unix)]
 pub mod deleter;
 #[cfg(unix)]
@@ -2090,6 +2159,8 @@ pub mod manifest;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
 pub mod mounts;
+#[cfg(unix)]
+pub mod queue;
 mod reading;
 #[cfg(unix)]
 pub mod removed;
@@ -2106,7 +2177,7 @@ pub mod trash;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
 #[cfg(unix)]
-pub use removing::moving::{Unfinished, failures, finish_removing};
+pub use removing::moving::{Ended, Unfinished, failures, finish_removing};
 #[cfg(all(unix, any(test, feature = "test-support")))]
 mod volume;
 pub use schedule::{Freshness, Pending, Schedule, Timestamp};
