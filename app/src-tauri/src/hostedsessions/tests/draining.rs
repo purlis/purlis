@@ -76,6 +76,10 @@ struct Pool {
     relays: Arc<Mutex<Vec<String>>>,
     desktop_host: Hosting,
     handle: tokio::runtime::Handle,
+    /// The old runner's host, which can start again behind the relay (#8851).
+    old_runner: Restarting<SlowToStart<Hosting>>,
+    /// Where the old runner keeps its projects, which outlive its host starting again.
+    projects_in: PathBuf,
 }
 
 impl Pool {
@@ -90,22 +94,10 @@ impl Pool {
         let browsers_in = tempfile::tempdir().unwrap();
         let old_browsers = StandInBrowsers::in_folder(browsers_in.path().join("old"));
         let new_browsers = StandInBrowsers::in_folder(browsers_in.path().join("new"));
-        let host_of =
-            |stand_ins: &StandIns, browsers: &StandInBrowsers, after: Duration| SlowToStart {
-                inner: Hosting::confining(
-                    ComposesConfined,
-                    StandInConfines::default(),
-                    stand_ins.clone(),
-                )
-                .with_browsers(browsers.clone())
-                .keeping_projects_in(browsers_in.path().join("projects")),
-                after,
-                closed: Arc::default(),
-                close_takes: Arc::default(),
-                next_hold_takes: Arc::default(),
-                holds: Arc::default(),
-                code_taken: Arc::default(),
-            };
+        let projects_in = browsers_in.path().join("projects");
+        let host_of = |stand_ins: &StandIns, browsers: &StandInBrowsers, after: Duration| {
+            a_runner_host(stand_ins, browsers, &projects_in, after)
+        };
         let (old_host, new_host) = runtime.block_on(async {
             (
                 host_of(&old, &old_browsers, after),
@@ -119,13 +111,16 @@ impl Pool {
             Arc::new(KeptKey::new("01JB0RUNNER0000000000000000")),
         );
         let pinned = runner.pinned();
-        let to_old = ToTheRunner {
-            runner_host: old_host,
+        let to_old = Restarting {
+            host: Arc::new(Mutex::new(old_host)),
+            serving: Arc::default(),
             runner: Arc::clone(&runner),
             desktop: desktop.pinned(),
         };
-        let to_new = ToTheRunner {
-            runner_host: new_host,
+        let old_runner = to_old.clone();
+        let to_new = Restarting {
+            host: Arc::new(Mutex::new(new_host)),
+            serving: Arc::default(),
             runner,
             desktop: desktop.pinned(),
         };
@@ -182,7 +177,25 @@ impl Pool {
             relays,
             desktop_host,
             handle,
+            old_runner,
+            projects_in,
         }
+    }
+
+    /// **The old runner's host starts again** (#8851), as its container does: a host that holds
+    /// nothing yet takes its place, keeping its projects where they were, and every link the one
+    /// before served is cut. The relay keeps the window's link up and links to the new one.
+    fn old_runner_starts_again(&self) {
+        let fresh = StandInBrowsers::in_folder(self._browsers_in.path().join("old-again"));
+        let host = self.handle.block_on(async {
+            a_runner_host(
+                &StandIns::default(),
+                &fresh,
+                &self.projects_in,
+                Duration::ZERO,
+            )
+        });
+        self.old_runner.starts_again(host);
     }
 
     /// The window starts again: a connection of its own, on the host that kept running, by the
@@ -201,6 +214,85 @@ impl Pool {
     fn follows(&self) {
         keep_runners(self.config.path(), true);
         self.followed.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A runner's host, its programs run by `stand_ins` and its browsers by `browsers`, keeping its
+/// projects in `projects_in`, answering a start only after `after`.
+fn a_runner_host(
+    stand_ins: &StandIns,
+    browsers: &StandInBrowsers,
+    projects_in: &Path,
+    after: Duration,
+) -> SlowToStart<Hosting> {
+    SlowToStart {
+        inner: Hosting::confining(
+            ComposesConfined,
+            StandInConfines::default(),
+            stand_ins.clone(),
+        )
+        .with_browsers(browsers.clone())
+        .keeping_projects_in(projects_in.to_path_buf()),
+        after,
+        closed: Arc::default(),
+        close_takes: Arc::default(),
+        next_hold_takes: Arc::default(),
+        holds: Arc::default(),
+        code_taken: Arc::default(),
+    }
+}
+
+/// **The links to a runner's host, which can start again** (#8851): each is served by the host
+/// there now, and [`Restarting::starts_again`] puts another in its place and cuts every link the
+/// one before served, as a runner's container started again does.
+#[derive(Clone)]
+struct Restarting<H> {
+    host: Arc<Mutex<H>>,
+    serving: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
+    runner: Arc<KeptKey>,
+    desktop: purlis_session_protocol::hostlink::Pinned,
+}
+
+impl<H> Restarting<H> {
+    fn starts_again(&self, host: H) {
+        *self.host.lock().unwrap() = host;
+        for serving in self.serving.lock().unwrap().drain(..) {
+            serving.abort();
+        }
+    }
+}
+
+impl<H: session::Host + Clone + Send + Sync + 'static> purlis_session_protocol::hostlink::Connector
+    for Restarting<H>
+{
+    type Io = tokio::io::DuplexStream;
+
+    fn connect(
+        &self,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = std::io::Result<Self::Io>> + Send + 'static>,
+    > {
+        let this = self.clone();
+        Box::pin(async move {
+            let (a, b) = tokio::io::duplex(256 * 1024);
+            let host = this.host.lock().unwrap().clone();
+            let cut = Arc::clone(&this.serving);
+            let serving = tokio::spawn(async move {
+                if let Ok(answered) = purlis_session_protocol::hostlink::answer(
+                    b,
+                    purlis_session_protocol::hostlink::Handshake::THIS_BUILD,
+                    &this.runner.identity(),
+                    &this.desktop,
+                    purlis_session_protocol::hostlink::Liveness::default(),
+                )
+                .await
+                {
+                    let _ = session::serve(answered.link, host, None).await;
+                }
+            });
+            cut.lock().unwrap().push(serving.abort_handle());
+            Ok(a)
+        })
     }
 }
 
@@ -2085,6 +2177,44 @@ fn a_routed_pools_link_a_browser_ran_on_over_for_want_of_a_driver_is_let_go_of_o
         link_ids(&window, "builds", &root),
         [] as [u64; 0],
         "no link to the pool's runner is kept"
+    );
+}
+
+/// **A driverless browser's end is heard as its runner's host starts again behind the relay**
+/// (#8851): the relay keeps the window's link up across the runner's going and coming back, so
+/// no link's end tells it, and the host that came back no longer lists the browser. The routing
+/// asks it again as the link comes back, and holds the link no longer for that browser.
+#[test]
+fn a_driverless_browsers_end_is_heard_as_its_runner_starts_again_behind_the_relay() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = routed_until_moved_off(&pool, &window, &root, Arc::new(AtomicBool::new(false)));
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    assert_eq!(left.len(), 1, "the browser reaches the put back");
+    sessions.browsers_put_back(&left);
+    sessions.follow_the_ends_of(&left);
+    sessions.let_go_has_run();
+    let linked = link_ids(&window, "builds", &root);
+    assert_eq!(linked.len(), 1, "one link to the pool's runner");
+    // Time for the follower's first look at the host's list, which lists the browser running.
+    std::thread::sleep(Duration::from_millis(300));
+    sessions.let_go_has_run();
+    assert!(sessions.a_browser_goes_over("builds"), "it runs on");
+
+    pool.old_runner_starts_again();
+
+    until("the routing hears the browser end", || {
+        sessions.let_go_has_run();
+        !sessions.a_browser_goes_over("builds")
+    });
+    assert_eq!(
+        link_ids(&window, "builds", &root),
+        linked,
+        "the relay kept the window's link up"
     );
 }
 

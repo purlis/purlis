@@ -614,14 +614,64 @@ impl EndsForGood {
     }
 }
 
-/// What runs with a link once a project is held on it ([`HostLink::once_held`], #8805).
-type OnceHeld = Box<dyn FnOnce(&HostLink) + Send>;
+/// **A program's end the host is asked of over a link** ([`HostLink::told_if_it_ended`], #8805,
+/// #8851): asked as its project is held there, and again as the link comes back from the runner
+/// its host relays it to, which may have started again and forgotten it. Kept until it is told.
+#[derive(Clone)]
+struct AskedOfTheHost {
+    project: String,
+    program: String,
+    /// Whether the link's host lists every program it holds for the window
+    /// ([`lists_all_it_holds`]).
+    lists_all_it_holds: bool,
+    tell: Arc<TellOnce>,
+}
 
-/// The projects held on a link, and what waits for each to be (#8805).
+/// The projects held on a link, and the ends its host is asked of as each is held (#8805).
 #[derive(Default)]
 struct HeldOnTheLink {
     projects: std::collections::HashSet<String>,
-    waiting: HashMap<String, Vec<OnceHeld>>,
+    asked: Vec<AskedOfTheHost>,
+}
+
+impl HeldOnTheLink {
+    /// The ends of `project`, or of every project held where none is named, not told yet. Those
+    /// told are let go of.
+    fn asked_again(&mut self, project: Option<&str>) -> Vec<AskedOfTheHost> {
+        self.asked.retain(|asked| !asked.tell.told());
+        self.asked
+            .iter()
+            .filter(|asked| match project {
+                Some(project) => asked.project == project,
+                None => self.projects.contains(&asked.project),
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+/// **Whether `asked` ended, asked of its host over `client`** ([`listed_as_ended`]): told so,
+/// off the runtime, where the host lists it as ended. Whoever waits for its end on the link
+/// waits no more.
+async fn whether_it_ended(client: Arc<Client>, shared: Arc<Shared>, asked: AskedOfTheHost) {
+    let AskedOfTheHost {
+        project,
+        program,
+        lists_all_it_holds,
+        tell,
+    } = asked;
+    let listed = client.call(Command::ProgramsOf { project }).await;
+    let Ok(Answer::Programs(programs)) = listed else {
+        tracing::info!(
+            "purlis: the host did not say whether program {program} ended, so only its link's \
+             word of it is heard until it is asked again: {listed:?}"
+        );
+        return;
+    };
+    if listed_as_ended(&programs, &program, lists_all_it_holds) {
+        lock(&shared.ends).remove(&program);
+        told_off_the_runtime(move || tell.tell()).await;
+    }
 }
 
 /// What is told the link of a project open now, or else the next one opened (#8805): none, where
@@ -2671,29 +2721,22 @@ impl HostLink {
         self.ended.load(Ordering::SeqCst) || self.shared.gone.load(Ordering::SeqCst)
     }
 
-    /// **`then` is run with this link once `project` is held on it** (#8805): at once where it is
-    /// already. What the host answers of a project it does not hold yet is a refusal.
-    fn once_held(&self, project: &str, then: OnceHeld) {
-        let mut held = lock(&self.shared.held);
-        if held.projects.contains(project) {
-            drop(held);
-            return then(self);
-        }
-        held.waiting
-            .entry(project.to_owned())
-            .or_default()
-            .push(then);
-    }
-
-    /// `project` is held on this link now: whatever waited for that runs.
+    /// `project` is held on this link now: where it was not before, its host is asked of each
+    /// end followed in it ([`Self::told_if_it_ended`]).
     fn now_holds(&self, project: &str) {
-        let waiting = {
+        let to_ask = {
             let mut held = lock(&self.shared.held);
-            held.projects.insert(project.to_owned());
-            held.waiting.remove(project).unwrap_or_default()
+            if !held.projects.insert(project.to_owned()) {
+                return;
+            }
+            held.asked_again(Some(project))
         };
-        for then in waiting {
-            then(self);
+        for asked in to_ask {
+            self.runtime.spawn(whether_it_ended(
+                Arc::clone(&self.client),
+                Arc::clone(&self.shared),
+                asked,
+            ));
         }
     }
 
@@ -3941,32 +3984,31 @@ impl HostLink {
     /// **`ended` is told, off the runtime, where the host lists program `program` of `project` as
     /// ended** (#8805): an end this link let go of past [`MOST_UNCLAIMED_ENDS`] before anyone
     /// followed it, or one it never heard, as of a program that ended while no link was open, is
-    /// not waited for for ever. Whoever waits for its end on this link waits no more. Asked once
-    /// `project` is held on the link, as a host answers nothing of a project it does not hold.
+    /// not waited for for ever. Whoever waits for its end on this link waits no more. Asked as
+    /// `project` is held on the link, as a host answers nothing of a project it does not hold,
+    /// and again as the link comes back from the runner its host relays it to (#8851): that
+    /// runner may have started again, forgetting the program, while the relay kept this link up.
     /// Whether it lists it so is [`listed_as_ended`].
-    fn told_if_it_ended(&self, project: String, program: String, ended: Box<dyn FnOnce() + Send>) {
-        let held = project.clone();
-        self.once_held(
-            &held,
-            Box::new(move |link| {
-                let (client, shared) = (Arc::clone(&link.client), Arc::clone(&link.shared));
-                let lists_all_it_holds = link.lists_all_it_holds;
-                link.runtime.spawn(async move {
-                    let listed = client.call(Command::ProgramsOf { project }).await;
-                    let Ok(Answer::Programs(programs)) = listed else {
-                        tracing::info!(
-                            "purlis: the host did not say whether program {program} ended, so \
-                             only its link's word of it is heard: {listed:?}"
-                        );
-                        return;
-                    };
-                    if listed_as_ended(&programs, &program, lists_all_it_holds) {
-                        lock(&shared.ends).remove(&program);
-                        told_off_the_runtime(ended).await;
-                    }
-                });
-            }),
-        );
+    fn told_if_it_ended(&self, project: String, program: String, ended: Arc<TellOnce>) {
+        let asked = AskedOfTheHost {
+            project,
+            program,
+            lists_all_it_holds: self.lists_all_it_holds,
+            tell: ended,
+        };
+        let held = {
+            let mut held = lock(&self.shared.held);
+            held.asked.retain(|asked| !asked.tell.told());
+            held.asked.push(asked.clone());
+            held.projects.contains(&asked.project)
+        };
+        if held {
+            self.runtime.spawn(whether_it_ended(
+                Arc::clone(&self.client),
+                Arc::clone(&self.shared),
+                asked,
+            ));
+        }
     }
 
     /// Program `program` ended, `exit`, before this window was there to be told (#2006): whoever
@@ -4668,6 +4710,17 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             Told::Pushed(Pushed::LinkBack {}) => {
                 lock(&shared.runner_log).link(false);
                 reconnect(&shared, Reconnect::Over);
+                // The runner may have started again while the relay kept this link up, and
+                // forgotten what it ran: its host is asked again of every end followed here
+                // (#8851). The relay held each project there again before it said so.
+                let to_ask = lock(&shared.held).asked_again(None);
+                for asked in to_ask {
+                    tokio::spawn(whether_it_ended(
+                        Arc::clone(&client),
+                        Arc::clone(&shared),
+                        asked,
+                    ));
+                }
                 // A runner that said no end of its log as the link came up is asked again now,
                 // and read from there (#3393).
                 if !lock(&shared.runner_log).started() {
@@ -7670,6 +7723,11 @@ impl TellOnce {
         Arc::new(TellOnce(Mutex::new(Some(tell))))
     }
 
+    /// Whether it was told.
+    fn told(&self) -> bool {
+        lock(&self.0).is_none()
+    }
+
     /// Told, unless it was already.
     fn tell(&self) {
         let tell = lock(&self.0).take();
@@ -7724,7 +7782,7 @@ impl FollowedEnd {
             }),
         );
         if let Some(project) = project {
-            link.told_if_it_ended(project, program, Box::new(move || tell.tell()));
+            link.told_if_it_ended(project, program, tell);
         }
     }
 }

@@ -5291,10 +5291,10 @@ fn a_program_a_host_that_started_again_lists_no_more_is_told_ended() {
     link.told_if_it_ended(
         "project".to_owned(),
         "forgotten".to_owned(),
-        Box::new({
+        TellOnce::new(Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)
-        }),
+        })),
     );
 
     until("the follower is told the browser ended", || {
