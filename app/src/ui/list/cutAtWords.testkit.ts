@@ -38,13 +38,13 @@ export function expectCutAtWords(inside: HTMLElement, step: string): void {
         faults.push(`"${drawn}" takes ${width.toFixed(1)} px of ${name.clientWidth}`);
     }
     if (drawn === whole) continue;
-    // A first word alone: wider than its box and clipped, or with no room for its "…".
-    if (drawn === words[0]) {
-      if (name.dataset.cut === undefined) faults.push(`"${drawn}" is cut but not said to be`);
+    if (drawn === "" || drawn === ELLIPSIS) {
+      faults.push(`"${whole}" is drawn as nothing`);
       continue;
     }
-    if (clipped) {
-      faults.push(`"${drawn}" is clipped but is not "${words[0]}"`);
+    // A first word alone, with no room for its "…".
+    if (drawn === words[0]) {
+      if (name.dataset.cut === undefined) faults.push(`"${drawn}" is cut but not said to be`);
       continue;
     }
     if (!drawn.endsWith(ELLIPSIS)) {
@@ -52,6 +52,17 @@ export function expectCutAtWords(inside: HTMLElement, step: string): void {
       continue;
     }
     const kept = drawn.slice(0, -ELLIPSIS.length);
+    // A first word wider than its box, cut by characters (D28.30); clipped at the edge only when
+    // even its first character and "…" do not fit.
+    if (kept !== words[0] && words[0].startsWith(kept)) {
+      if (shown !== null && penFor(shown).measureText(words[0]).width <= name.clientWidth + 0.5)
+        faults.push(`"${drawn}" cuts "${words[0]}", which fits its box, by characters`);
+      continue;
+    }
+    if (clipped) {
+      faults.push(`"${drawn}" is clipped but is not a start of "${words[0]}"`);
+      continue;
+    }
     if (TRIMMED.test(kept)) faults.push(`"${drawn}" ends on punctuation`);
     const keptWords = kept.split(" ");
     const last = keptWords.length - 1;

@@ -23,6 +23,7 @@ import { aFolder, aModel, aRepo, aWorkspace, FINISHED } from "./ReposView.fixtur
 import { atTwiceTheText, tabInto, untilFocused } from "./stories.testkit";
 import { A_VERY_LONG_BRANCH_NAME } from "./ui/list/cutWords.testkit";
 import { expectCutAtWords, untilFitted } from "./ui/list/cutAtWords.testkit";
+import { ELLIPSIS } from "./ui/list/wordCut";
 
 const X = { workspace: "smart-ide", repo: "purlis", piece: "narrow-the-explorer-0000" };
 const Y = { workspace: "smart-ide", repo: "purlis", piece: "repos-view-rows-0000" };
@@ -146,14 +147,32 @@ async function hovering_each_head_button_shows_its_hover_step(head: HTMLElement)
   }
 }
 
-/** **Line three keeps the cap's room**: New chat here and Whole workspace on one line, and
- *  Whole workspace's cap drawn empty with its room kept (R-471's stand-in; N2.2 draws it). */
-async function line_three_keeps_the_caps_room_at_276_px_and_200_percent(head: HTMLElement) {
+/** **Line three keeps the cap's room**: Whole workspace's cap drawn empty with its room kept
+ *  (R-471's stand-in; N2.2 draws it), and neither button's label clipped (WCAG 1.4.4, 1.4.10,
+ *  D28.30): each lies whole inside the head. At the text's own size the two share one line; at
+ *  twice it, line three may wrap to a second. */
+async function line_three_keeps_the_caps_room_at_276_px_and_200_percent(
+  head: HTMLElement,
+  { oneLine }: { oneLine: boolean },
+) {
   const newChat = within(head).getByRole("button", { name: "New chat here" });
   const whole = within(head).getByRole("button", { name: "Whole workspace" });
   const a = newChat.getBoundingClientRect();
   const b = whole.getBoundingClientRect();
-  await expect(Math.abs(a.top - b.top)).toBeLessThanOrEqual(1);
+  if (oneLine) await expect(Math.abs(a.top - b.top)).toBeLessThanOrEqual(1);
+  const room = head.getBoundingClientRect();
+  for (const [name, button, box] of [
+    ["New chat here", newChat, a],
+    ["Whole workspace", whole, b],
+  ] as const) {
+    await expect(box.left, `${name} starts inside the head`).toBeGreaterThanOrEqual(
+      room.left - 0.5,
+    );
+    await expect(box.right, `${name} ends inside the head`).toBeLessThanOrEqual(room.right + 0.5);
+    await expect(button.scrollWidth, `${name}'s label is drawn whole`).toBeLessThanOrEqual(
+      button.clientWidth + 1,
+    );
+  }
   const cap = whole.querySelector<HTMLElement>('[data-part="shortcut"]');
   await expect(cap).not.toBeNull();
   await expect(cap).toHaveAttribute("data-off");
@@ -210,7 +229,7 @@ export const WaysBackOut: Story = {
     await expect(within(head).getByRole("button", { name: "1 chat in this branch" })).toBeVisible();
     for (const name of ["Merge into main", "Mark done", "Copy branch name", "New chat here"])
       await expect(within(head).getByRole("button", { name })).toBeVisible();
-    await line_three_keeps_the_caps_room_at_276_px_and_200_percent(head);
+    await line_three_keeps_the_caps_room_at_276_px_and_200_percent(head, { oneLine: true });
     await every_head_pressable_is_at_least_24_px_in_both_densities(head);
     await the_title_is_cut_the_same_with_one_and_two_chats(head);
 
@@ -355,7 +374,14 @@ export const HeadAtTwiceTheText: Story = {
       { name: /^narrow-the-explorer in / },
     );
     await expect(narrowed).toHaveAttribute("aria-current", "location");
-    await line_three_keeps_the_caps_room_at_276_px_and_200_percent(head);
+    // The name is never drawn empty (D28.30): its start and "…", however little room is left.
+    const name = head.querySelector<HTMLElement>('[data-scope="explorer-head"][data-part="name"]');
+    await untilFitted(name as HTMLElement);
+    const drawn =
+      name?.querySelector('[data-part="cut-words"] [aria-hidden="true"]')?.textContent ?? "";
+    await expect(drawn.replace(ELLIPSIS, "")).not.toBe("");
+    expectCutAtWords(name as HTMLElement, "the head's name at twice the text");
+    await line_three_keeps_the_caps_room_at_276_px_and_200_percent(head, { oneLine: false });
     await atRest();
   },
 };
