@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readdirSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import {
@@ -143,6 +143,49 @@ function scenarioSpecs(): string[] {
     .sort();
 }
 
+/**
+ * The spec files the scenario run leaves to runs of their own (`exclude`, below, says why for
+ * each). The parts are dealt only from the files this run runs, so none of these weighs on a
+ * part it never runs in (`parts.ts`).
+ */
+const EXCLUDE = [
+  "./specs/**/*.state.e2e.ts",
+  "./specs/**/*.finder.e2e.ts",
+  // Hibernate and Resume need a chat on a harness that names its conversation
+  // (`wdio.hibernate.conf.ts`, #7630).
+  "./specs/**/*.hibernate.e2e.ts",
+  // The Skill studio's outcome bars are one run per harness (`wdio.outcome.conf.ts`).
+  "./specs/**/*.outcome.e2e.ts",
+  // The layout-file spec needs its file on disk before the app starts (`wdio.layout.conf.ts`).
+  "./specs/**/*.layout.e2e.ts",
+  // A project's theme pick needs its file on disk before the app starts (`wdio.picked.conf.ts`).
+  "./specs/**/*.picked.e2e.ts",
+  // The upgrade spec needs an old install on disk before the app starts, and an app that
+  // migrates at launch (`wdio.upgrade.conf.ts`).
+  "./specs/**/*.upgrade.e2e.ts",
+  // The rail's show and keep hold over its own hide for the launch (`wdio.rail.conf.ts`).
+  "./specs/**/*.rail.e2e.ts",
+  // A browser view's real engine is downloaded on its run's first browser
+  // (`wdio.browser.conf.ts`, #2025).
+  "./specs/**/*.browser.e2e.ts",
+  // Pool setup's Docker path needs Docker and the runner image this build makes, which only
+  // Linux's pool leg has (`wdio.pool.conf.ts`, #4985).
+  "./specs/**/*.pool.e2e.ts",
+  // The nightly scale run opens a project of a thousand workspaces (`wdio.scale.conf.ts`, #5497).
+  "./specs/**/*.scale.e2e.ts",
+  ...(process.env.STRESS === "1" ? [] : ["./specs/stress.e2e.ts"]),
+  // A spec file that flaked three times in seven days waits in `ci/quarantine.toml` for its
+  // fix, and only the nightly run runs it (ADR 0127, `quarantined.ts`).
+  ...quarantinedSpecs(),
+];
+
+/** The spec files of `specs/` that this run runs, in name order. */
+function runSpecs(): string[] {
+  return scenarioSpecs().filter(
+    (name) => !EXCLUDE.some((glob) => matchesGlob(`./specs/${name}`, glob)),
+  );
+}
+
 export const config: WebdriverIO.Config = {
   runner: "local",
   // The state specs run separately, against a harness that reports through hooks
@@ -158,7 +201,7 @@ export const config: WebdriverIO.Config = {
   // failed there and nowhere else: theme-gallery on Ubuntu, and workspace-explorer's chat
   // start on macOS (#5586).
   specs: process.env.PURLIS_E2E_PART
-    ? specsOfPart(scenarioSpecs(), process.env.PURLIS_E2E_PART).map((name) => `./specs/${name}`)
+    ? specsOfPart(runSpecs(), process.env.PURLIS_E2E_PART).map((name) => `./specs/${name}`)
     : process.env.STRESS === "1"
       ? [...scenarioSpecs().filter((name) => name !== STRESS_SPEC), STRESS_SPEC].map(
           (name) => `./specs/${name}`,
@@ -175,36 +218,7 @@ export const config: WebdriverIO.Config = {
   // charter-app#134 hid for as long as it did: it is about the ENVIRONMENT the app is started
   // with, and one run is one environment. Running it here would give it CI's own `PATH` and it
   // would pass without asking anything.
-  exclude: [
-    "./specs/**/*.state.e2e.ts",
-    "./specs/**/*.finder.e2e.ts",
-    // Hibernate and Resume need a chat on a harness that names its conversation
-    // (`wdio.hibernate.conf.ts`, #7630).
-    "./specs/**/*.hibernate.e2e.ts",
-    // The Skill studio's outcome bars are one run per harness (`wdio.outcome.conf.ts`).
-    "./specs/**/*.outcome.e2e.ts",
-    // The layout-file spec needs its file on disk before the app starts (`wdio.layout.conf.ts`).
-    "./specs/**/*.layout.e2e.ts",
-    // A project's theme pick needs its file on disk before the app starts (`wdio.picked.conf.ts`).
-    "./specs/**/*.picked.e2e.ts",
-    // The upgrade spec needs an old install on disk before the app starts, and an app that
-    // migrates at launch (`wdio.upgrade.conf.ts`).
-    "./specs/**/*.upgrade.e2e.ts",
-    // The rail's show and keep hold over its own hide for the launch (`wdio.rail.conf.ts`).
-    "./specs/**/*.rail.e2e.ts",
-    // A browser view's real engine is downloaded on its run's first browser
-    // (`wdio.browser.conf.ts`, #2025).
-    "./specs/**/*.browser.e2e.ts",
-    // Pool setup's Docker path needs Docker and the runner image this build makes, which only
-    // Linux's pool leg has (`wdio.pool.conf.ts`, #4985).
-    "./specs/**/*.pool.e2e.ts",
-    // The nightly scale run opens a project of a thousand workspaces (`wdio.scale.conf.ts`, #5497).
-    "./specs/**/*.scale.e2e.ts",
-    ...(process.env.STRESS === "1" ? [] : ["./specs/stress.e2e.ts"]),
-    // A spec file that flaked three times in seven days waits in `ci/quarantine.toml` for its
-    // fix, and only the nightly run runs it (ADR 0127, `quarantined.ts`).
-    ...quarantinedSpecs(),
-  ],
+  exclude: EXCLUDE,
   maxInstances: 1,
   // A spec file that fails is started once more in CI, and a pass on that retry is a flake: named
   // as a warning, never silently green (ADR 0127, `flaky.ts`). Every config spreads this one.

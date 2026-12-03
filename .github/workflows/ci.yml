@@ -2550,8 +2550,10 @@ jobs:
   # The parts are cut by measured time (`e2e/parts.ts`), not by WebdriverIO's `--shard`, which
   # counts files: its four parts would have taken 4.6, 10.8, 6.3 and 8.2 minutes of specs, the
   # cut ones 7.7, 7.7, 6.9 and 7.6. Runners do not queue (Enterprise runners, 2026-10-13), so a
-  # part costs runner minutes, not wait. Every part is a run of neighbours in name order, as
-  # before.
+  # part costs runner minutes, not wait. By 2026-12-03 those cuts had drifted to 19.4, 14.0, 10.5
+  # and 10.2, so the four parts are now dealt by each spec's median time in
+  # `e2e/spec-times.json`, longest first into the lightest part (#8823): about 13 minutes each.
+  # `node tools/spec-times.mjs` writes that file again from main's green runs.
   #
   # macOS's own sandbox checks are a leg of their own too (`sandbox`): they compile the core's
   # tests and build no app, 4.2 minutes on average that made the single-app leg the next longest.
