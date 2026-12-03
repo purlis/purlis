@@ -66,6 +66,7 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
         mid_turn: held.mid_turn_folders(),
         disks: held.measure_disks(),
         limits: held.sweeper_limits().unwrap_or_default(),
+        plane: Some(held.root().to_path_buf()),
         now: held.app_clock().and_then(|time| {
             i64::try_from(time.wall())
                 .ok()
@@ -89,6 +90,9 @@ pub(crate) struct Measured {
     pub(crate) now: Option<jiff::Timestamp>,
     /// The limits the project's sweeper was built with, which the rows' words state (R-003).
     pub(crate) limits: Limits,
+    /// The project's root, which a row's change is read from (M2, R-611); with none, no row is
+    /// in a change.
+    pub(crate) plane: Option<PathBuf>,
 }
 
 /// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of

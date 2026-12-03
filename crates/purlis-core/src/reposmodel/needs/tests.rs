@@ -524,3 +524,48 @@ fn the_open_request_is_the_request_cache_s() {
     }
     assert_eq!(open_request(&cache, "ws", "web", "open"), None);
 }
+
+// ---------------------------------------------------------------------------------------------
+// R-611.
+
+/// **A change's branch offers Land the change, and no merge** (R-611, D21.1): a row whose merge
+/// act is Merge, on a branch that belongs to a `purlis change`, carries "Land the change…" in
+/// its place, by its own verb; a row in no change keeps Merge, and another act stays as it is,
+/// in a change or not.
+#[test]
+fn a_change_s_branch_offers_land_the_change_in_merge_s_place() {
+    use crate::reposmodel::{Act, NeedsAct, Now, words};
+    let now = Now {
+        at: at(),
+        zone: jiff::tz::TimeZone::UTC,
+    };
+    let said = |row: &FolderRow| words(row, &crate::sweep::Limits::default(), &now);
+    let waiting = needing(
+        "in-a-change",
+        FolderNeedsYou::MergeWaiting { request: 8005 },
+    );
+    let merge = Some(Act::Offer(NeedsAct::MergeWorktree.offer(&waiting.id)));
+    let land = Some(Act::Offer(NeedsAct::LandChange.offer(&waiting.id)));
+    assert_eq!(said(&waiting).act, merge);
+    assert_eq!(NeedsAct::LandChange.verb(), "landChange");
+
+    let mut in_a_change = said(&waiting);
+    in_change(&mut in_a_change, &waiting.id, Some("billing-v2"));
+    assert_eq!(in_a_change.act, land);
+
+    let mut in_none = said(&waiting);
+    in_change(&mut in_none, &waiting.id, None);
+    assert_eq!(
+        in_none.act, merge,
+        "a branch in no change still carries Merge"
+    );
+
+    let conflict = needing("conflict", FolderNeedsYou::Conflict { request: 8006 });
+    let mut resolving = said(&conflict);
+    in_change(&mut resolving, &conflict.id, Some("billing-v2"));
+    assert_eq!(
+        resolving.act,
+        Some(Act::Offer(NeedsAct::Resolve.offer(&conflict.id))),
+        "only a merge is landed instead"
+    );
+}

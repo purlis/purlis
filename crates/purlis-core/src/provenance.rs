@@ -499,16 +499,19 @@ pub fn change_of(plane: &Path, top: &Path) -> Option<String> {
     .line()
     .trim()
     .to_owned();
-    crate::change::store::read_all(plane, &workspace)
-        .records
-        .into_iter()
-        .find(|record| record.member(&repo).is_some_and(|m| m.branch == branch))
-        .map(|record| record.change)
+    change_of_branch(plane, &workspace, &repo, &branch)
 }
 
-/// The change whose record, in workspace `ws`, has a member for `repo` on `branch`.
-pub fn change_of_branch(_plane: &Path, _ws: &str, _repo: &str, _branch: &str) -> Option<String> {
-    None
+/// **The change `branch` of `repo` in workspace `ws` belongs to** (M2, R-611): the one whose
+/// record has a member for that repo on that branch. Read from the change records alone, never
+/// stored, and starting no process, so the Repos view's model and every merge carrier's refusal
+/// read the same answer (R-279). `None` where no change names it.
+pub fn change_of_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
+    crate::change::store::read_all(plane, ws)
+        .records
+        .into_iter()
+        .find(|record| record.member(repo).is_some_and(|m| m.branch == branch))
+        .map(|record| record.change)
 }
 
 /// What a commit's trailers claim for one of the provenance keys, read by the one rule every

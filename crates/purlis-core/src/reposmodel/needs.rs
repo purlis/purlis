@@ -173,6 +173,9 @@ fn urgency(need: &FolderNeedsYou) -> u8 {
     }
 }
 
+/// **A row's words, on a branch that belongs to `change`**.
+pub fn in_change(_words: &mut super::RowWords, _row_id: &str, _change: Option<&str>) {}
+
 /// **The Repos badge of one workspace** (R-293, D8.4, D11.4): its needs-you rows and its failed
 /// clones. The one place the count is made; a set-aside row is in no needs-you count, so it
 /// adds nothing (R-120).

@@ -956,3 +956,101 @@ fn the_sweepers_status_adds_the_open_request_the_cache_keeps() {
         assert_eq!(read[&quiet.folder].ci, Some(recorded.clone()));
     }
 }
+
+/// **A row whose branch belongs to a change carries Land the change, and one in none Merge**
+/// (M2, R-611, D21.1): the assembly reads the change records by the row's workspace, repo and
+/// branch (`provenance::change_of_branch`, the reading the merge refusal reads too), and a
+/// MergeWaiting row on a member's branch offers the change's landing in Merge's place.
+#[test]
+fn a_change_s_branch_carries_land_the_change_and_another_carries_merge() {
+    use purlis_core::reposmodel::{Act, NeedsAct, NeedsRead, OpenRequest};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let dir = tempfile::tempdir().unwrap();
+    let plane = dir.path().join("plane");
+    std::fs::create_dir_all(plane.join("workspaces/alpha")).unwrap();
+    std::fs::write(plane.join(purlis_core::plane::MANIFEST), "").unwrap();
+    let mut record = purlis_core::change::Record::new(
+        "billing-v2",
+        "one bill",
+        "steward",
+        "2026-10-02T00:00:00Z",
+    );
+    for repo in ["api", "web"] {
+        record.members.push(purlis_core::change::Member {
+            repo: repo.into(),
+            branch: "change/billing-v2".into(),
+            needs: Vec::new(),
+        });
+    }
+    purlis_core::change::store::write(&plane, "alpha", &record).unwrap();
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str, branch: &str| ListedFolder {
+        folder: folder(piece),
+        branch: Some(branch.to_owned()),
+        path: plane.join(format!(".worktrees/api/{piece}")),
+        gone: false,
+    };
+    let waiting = |number| NeedsRead {
+        request: Some(OpenRequest {
+            number,
+            mergeable: purlis_core::forge::pr::Mergeable::Clean,
+            checks: purlis_core::reposmodel::Checks::Passing,
+        }),
+        ..NeedsRead::default()
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![
+                    listed("member", "change/billing-v2"),
+                    listed("alone", "alone"),
+                ],
+            },
+        )]
+        .into(),
+        answers: [
+            (folder("member"), unfinished.clone()),
+            (folder("alone"), unfinished),
+        ]
+        .into(),
+        needs: [
+            (folder("member"), waiting(1)),
+            (folder("alone"), waiting(2)),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+    let measured = super::Measured {
+        plane: Some(plane.clone()),
+        ..super::Measured::default()
+    };
+
+    let model = super::assembled_with(Some(&seen), &measured);
+
+    let rows = &model.workspaces[0].repos[0].folders;
+    assert_eq!(
+        rows[0].words.act,
+        Some(Act::Offer(NeedsAct::LandChange.offer(&rows[0].id))),
+        "the change's member lands the change"
+    );
+    assert_eq!(
+        rows[1].words.act,
+        Some(Act::Offer(NeedsAct::MergeWorktree.offer(&rows[1].id))),
+        "a branch in no change still carries Merge"
+    );
+}
