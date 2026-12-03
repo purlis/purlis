@@ -349,10 +349,15 @@ function selectedTab(): string | undefined {
   );
 }
 
-/** The tab button a person would read as `name`. */
+/** What a tab's name is drawn in (`tabPart("label")`): its words, and nothing a split tab's
+ *  picture adds after them for a screen reader (`TabPicture`'s `, split, 2 panes`). */
+const TAB_LABEL = '[data-scope="tabs"][data-part="label"]';
+
+/** The tab button a person would read as `name`: by its label, so a tab found by its name is
+ *  found still once a pane is moved beside it (main's budget run, job 144264854885). */
 function tabButton(name: string): HTMLElement {
   const found = [...document.querySelectorAll(`${TABS} [role="tab"]`)].find(
-    (one) => one.textContent?.trim() === name,
+    (one) => (one.querySelector(TAB_LABEL) ?? one).textContent?.trim() === name,
   );
   if (!found) throw new Error(`no tab called ${name}`);
   return found as HTMLElement;
@@ -596,6 +601,14 @@ export type Plan =
    * unless said, is how long it waits. `switch` above stays as it is, for the series it records.
    */
   | { kind: "layout switch"; tabId: string; sentinels?: string[]; patienceMs?: number }
+  /**
+   * **Waits, pressing nothing, until the tab whose id is `tabId` is in front and shown whole**
+   * (`layoutShown`, as `layout switch` ends), for getting somewhere and not timing it: an
+   * artifact's tab just opened, whose page is opened a moment later. Another tab opened before
+   * that is opened while the page's first open is still in flight (main's budget run, #8795).
+   * `patienceMs`, 30 s unless said.
+   */
+  | { kind: "layout shown"; tabId: string; sentinels?: string[]; patienceMs?: number }
   /** Press a tab and wait only for its pane to open: for getting somewhere, not timing it.
    *  A session whose output has no sentinel in it has nothing a `switch` could wait for. */
   | { kind: "select tab"; tab: string }
@@ -671,7 +684,8 @@ async function work(plan: Plan): Promise<unknown> {
       if (plan.press) button(plan.press).click();
       if (plan.press === NEW_TAB) await pressInTheEmptyPane(NEW_SHELL);
       const session = await Promise.race([opened, sleep(30_000).then(() => undefined)]);
-      if (session === undefined) throw new Error("no pane opened");
+      if (session === undefined)
+        throw new Error(`no pane opened (in front: ${selectedTab() ?? "no tab"})`);
       return { session, tab: selectedTab() };
     }
 
@@ -900,6 +914,21 @@ async function work(plan: Plan): Promise<unknown> {
       ]);
       if (at === undefined) throw new Error(`the pane never painted ${plan.sentinel}`);
       return { session, tab, ms: at - from };
+    }
+
+    case "layout shown": {
+      let left = "nothing drawn yet";
+      const back = await until(
+        () => {
+          const now = layoutShown(plan.tabId, plan.sentinels ?? []);
+          if (typeof now !== "string") return now;
+          left = now;
+          return undefined;
+        },
+        plan.patienceMs ?? 30_000,
+        () => `tab ${plan.tabId} was never shown whole: ${left}`,
+      );
+      return { tabId: plan.tabId, panes: back.panes };
     }
 
     case "layout switch": {
