@@ -108,7 +108,7 @@ impl Status for Spy {
         &self,
         plane: &std::path::Path,
         ws: &str,
-    ) -> BTreeMap<String, purlis_core::reposmodel::RepoHead> {
+    ) -> Option<BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         crate::panels::heads_of(plane, ws, crate::panels::states_of(plane, ws, None))
     }
 }
@@ -631,16 +631,10 @@ fn the_repo_head_reads_as_changes_does() {
         assert_eq!(head.ahead, n("ahead"), "{name}");
         assert_eq!(head.behind, n("behind"), "{name}");
         assert_eq!(head.uncommitted, n("tracked") + n("untracked"), "{name}");
-        assert_eq!(
-            head.checks,
-            match state["ci"].as_str() {
-                Some("success") => purlis_core::reposmodel::Checks::Passing,
-                Some("failed") => purlis_core::reposmodel::Checks::Failing,
-                Some("running" | "pending") => purlis_core::reposmodel::Checks::Running,
-                _ => purlis_core::reposmodel::Checks::None,
-            },
-            "{name}"
-        );
+        // Each CI state's reading is core's own test's (`Checks::of_ci`); this fixture records
+        // none, so its checks say nothing.
+        assert_eq!(state["ci"], serde_json::Value::Null, "{name}");
+        assert_eq!(head.checks, purlis_core::reposmodel::Checks::None, "{name}");
         assert_eq!(
             Some(head.branch.as_str()),
             state["branch"].as_str(),

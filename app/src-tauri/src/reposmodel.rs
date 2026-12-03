@@ -65,11 +65,10 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
         sizes: held.measure_sizes(),
         mid_turn: held.mid_turn_folders(),
         disks: held.measure_disks(),
-        now: held.app_clock().map(|time| {
+        now: held.app_clock().and_then(|time| {
             i64::try_from(time.wall())
                 .ok()
                 .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
-                .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
         }),
     };
     assembled_with(held.sweeper_seen().as_ref(), &measured)
@@ -84,8 +83,8 @@ pub(crate) struct Measured {
     pub(crate) mid_turn: MidTurn,
     /// The disks holding the project's folders, and each workspace's disk notices (D3).
     pub(crate) disks: purlis_core::measure::disks::Seen,
-    /// The time on the app's clock, which the rows' words are said at; with none, the time the
-    /// sweeper last heard a listing at, never the real clock (R-606).
+    /// The time on the app's clock, which the rows' words are said at; with none, or one it
+    /// cannot say, the time the sweeper last heard a listing at, never the real clock (R-606).
     pub(crate) now: Option<jiff::Timestamp>,
 }
 
@@ -119,10 +118,13 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
             .now
             .or_else(|| seen.listings.values().map(|listing| listing.at).max())
             .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-        let now = Now::here(at);
+        let say = Saying {
+            now: Now::here(at),
+            limits: Limits::default(),
+        };
         seen.workspaces
             .iter()
-            .map(|ws| workspace(seen, ws, measured, &now))
+            .map(|ws| workspace(seen, ws, measured, &say))
             .collect()
     });
     ReposModel {
@@ -136,7 +138,13 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
 }
 
 /// One workspace, as its last listing and the answers heard since say.
-fn workspace(seen: &Seen, ws: &str, measured: &Measured, now: &Now) -> WorkspaceRepos {
+/// **What a row's words are said by**: the time, and the limits they state (M1, R-003).
+struct Saying {
+    now: Now,
+    limits: Limits,
+}
+
+fn workspace(seen: &Seen, ws: &str, measured: &Measured, say: &Saying) -> WorkspaceRepos {
     let (read, repos) = match seen.listings.get(ws) {
         None => (ReadState::Reading { done: 0, of: 0 }, Vec::new()),
         Some(listing) => {
@@ -153,7 +161,7 @@ fn workspace(seen: &Seen, ws: &str, measured: &Measured, now: &Now) -> Workspace
             let repos = listing
                 .repos
                 .iter()
-                .map(|repo| repo_folders(seen, ws, listing, repo, measured, now))
+                .map(|repo| repo_folders(seen, ws, listing, repo, measured, say))
                 .collect();
             (first.state(), repos)
         }
@@ -181,13 +189,13 @@ fn repo_folders(
     listing: &Listing,
     repo: &str,
     measured: &Measured,
-    now: &Now,
+    say: &Saying,
 ) -> RepoFolders {
     let folders: Vec<FolderRow> = listing
         .folders
         .iter()
         .filter(|listed| listed.folder.repo == repo)
-        .filter_map(|listed| row(seen, listed, measured, now))
+        .filter_map(|listed| row(seen, listed, measured, say))
         .collect();
     let (_, subtotal) = reposmodel::tally(&folders, &|row| measured.mid_turn_in(row));
     RepoFolders {
@@ -205,7 +213,7 @@ fn repo_folders(
 
 /// A listed folder's row: its state from what was heard of it, by `state()`. `None` only where
 /// it lacks what its kind is keyed by, which a listed folder never does.
-fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, now: &Now) -> Option<FolderRow> {
+fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) -> Option<FolderRow> {
     let folder = &listed.folder;
     let kind = match listed.branch {
         Some(_) => RowKind::Branch,
@@ -221,6 +229,7 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, now: &Now) -> Op
     let facts = Facts {
         reading: answer.map(|answer| Reading::from(answer.answer.clone())),
         gone: listed.gone,
+        // #8803 wires marks into Heard; until then no row is marked, so none is Removing here.
         mark: None,
         needs_you: Vec::new(),
         // The grace, the trash places and failed removals have their movers in phase 3.
@@ -260,9 +269,8 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, now: &Now) -> Op
         stale: answer.is_some_and(|answer| answer.stale),
     };
     // Its sub-group and its words, as the core makes them (M1, R-285).
-    let limits = Limits::default();
-    row.working = reposmodel::working_kind(&facts, row.untouched_since, &limits, now.at);
-    row.words = reposmodel::words(&row, &limits, now);
+    row.working = reposmodel::working_kind(&facts, row.untouched_since, &say.limits, say.now.at);
+    row.words = reposmodel::words(&row, &say.limits, &say.now);
     Some(row)
 }
 

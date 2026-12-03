@@ -1492,13 +1492,14 @@ pub(crate) fn repo_states(root: &Path, workspace: &str) -> Result<RepoStates, St
 /// **The repo heads of `workspace`, as Changes reads them** (M1, R-299; D15.1, C74): its clones
 /// through [`repo_states`], each as the Repos view's [`RepoHead`]. It runs git, so only the
 /// project's sweeper asks it, on its own thread and only while a window holds the Repos view
-/// open (M5's rule). A clone it could not read, or one on no branch, has no head.
+/// open (M5's rule). A clone it could not read, or one on no branch, has no head; `None` where
+/// the workspace's clones could not be listed at all.
 ///
 /// [`RepoHead`]: purlis_core::reposmodel::RepoHead
 pub(crate) fn repo_heads(
     root: &Path,
     workspace: &str,
-) -> std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead> {
+) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
     heads_of(root, workspace, repo_states(root, workspace))
 }
 
@@ -1507,12 +1508,16 @@ pub(crate) fn heads_of(
     root: &Path,
     workspace: &str,
     states: Result<RepoStates, String>,
-) -> std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead> {
+) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
     use purlis_core::reposmodel::{Checks, ForgeState, RepoHead};
-    let Ok(states) = states else {
-        return std::collections::BTreeMap::new();
+    let states = match states {
+        Ok(states) => states,
+        Err(why) => {
+            tracing::warn!("purlis: the repo heads of '{workspace}' could not be read ({why})");
+            return None;
+        }
     };
-    states
+    let heads = states
         .repos
         .into_iter()
         .filter(|state| state.unreadable.is_none())
@@ -1524,18 +1529,12 @@ pub(crate) fn heads_of(
             let on_default = clone
                 .and_then(|clone| purlis_core::reposave::default_branch(root, &state.name, &clone))
                 .is_none_or(|default| default == branch);
-            let checks = match state.ci.as_deref() {
-                Some("success") => Checks::Passing,
-                Some("failed") => Checks::Failing,
-                Some("running" | "pending") => Checks::Running,
-                _ => Checks::None,
-            };
             let head = RepoHead {
                 branch,
                 on_default,
                 ahead: state.ahead,
                 behind: state.behind,
-                checks,
+                checks: Checks::of_ci(state.ci.as_deref()),
                 uncommitted: state.tracked.saturating_add(state.untracked),
                 // The forge's own state is C3's (design §4.3): until then it reads as not asked.
                 forge: ForgeState::NotAskedYet,
@@ -1543,7 +1542,8 @@ pub(crate) fn heads_of(
             };
             Some((state.name, head))
         })
-        .collect()
+        .collect();
+    Some(heads)
 }
 
 fn runner_branches(

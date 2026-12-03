@@ -2486,3 +2486,24 @@ fn the_shared_model_types_serialize_as_their_snapshot() {
         }),
     );
 }
+
+#[test]
+fn a_repo_s_checks_read_every_ci_state_changes_records() {
+    let said: Vec<(&str, Checks)> = crate::cistate::CI_STATES
+        .iter()
+        .map(|state| (*state, Checks::of_ci(Some(state))))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("success", Checks::Passing),
+            ("failed", Checks::Failing),
+            ("running", Checks::Running),
+            ("pending", Checks::Running),
+            ("manual", Checks::None),
+            ("canceled", Checks::None),
+            ("skipped", Checks::None),
+        ]
+    );
+    assert_eq!(Checks::of_ci(None), Checks::None);
+}

@@ -75,9 +75,15 @@ pub trait Status: Send + Sync {
     /// **The repo heads of the workspace `ws` of the project at `plane`**, each by its repo's
     /// name, as Changes reads them (M1, R-299; D15.1, C74): the app's reads `panels::repo_states`,
     /// which runs git, so it is asked only here, in the same round as the uncommitted counts,
-    /// while a window holds the view open. A repo it could not read is left out. None by default.
-    fn heads(&self, _plane: &Path, _ws: &str) -> BTreeMap<String, crate::reposmodel::RepoHead> {
-        BTreeMap::new()
+    /// while a window holds the view open. A repo it could not read is left out; `None` where
+    /// the workspace could not be read at all, which keeps the heads its last round read. None
+    /// asked by default.
+    fn heads(
+        &self,
+        _plane: &Path,
+        _ws: &str,
+    ) -> Option<BTreeMap<String, crate::reposmodel::RepoHead>> {
+        Some(BTreeMap::new())
     }
     /// A round's answers are kept in [`Seen::changed`]: what follows the model is told here.
     fn asked(&self) {}
@@ -611,7 +617,7 @@ pub struct Seen {
     pub changed: BTreeMap<Folder, u32>,
     /// Each workspace's repo heads, by repo, from the last round while the view was open
     /// ([`Status::heads`], R-299); none while it is closed.
-    pub heads: BTreeMap<String, BTreeMap<String, crate::reposmodel::RepoHead>>,
+    pub heads: Heads,
 }
 
 /// **A workspace's listing, as the sweeper heard it** (V2.4).
@@ -966,6 +972,24 @@ impl ViewAsking {
     }
 }
 
+/// Each workspace's heads, by repo.
+pub type Heads = BTreeMap<String, BTreeMap<String, crate::reposmodel::RepoHead>>;
+
+/// **The heads a round keeps**: each listed workspace's, as `read` read them, and where a
+/// workspace could not be read (`None`), what `before` held for it. A workspace no longer
+/// listed is dropped.
+pub fn kept_heads(
+    before: &Heads,
+    read: BTreeMap<String, Option<BTreeMap<String, crate::reposmodel::RepoHead>>>,
+) -> Heads {
+    read.into_iter()
+        .filter_map(|(ws, read)| {
+            let kept = read.or_else(|| before.get(&ws).cloned())?;
+            Some((ws, kept))
+        })
+        .collect()
+}
+
 /// **One round of the StateCache**: each repo's whole listing, a repo at a time, its answers
 /// kept in [`Seen::changed`], then each listed workspace's repo heads, kept in [`Seen::heads`].
 /// Nothing of the sweeper's is locked while either reads. A round cut short by a stop or a
@@ -1009,7 +1033,8 @@ fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
     {
         let mut seen = lock(&shared.seen);
         seen.changed = changed;
-        seen.heads = heads;
+        let kept = kept_heads(&seen.heads, heads);
+        seen.heads = kept;
     }
     status.asked();
 }

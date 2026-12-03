@@ -171,6 +171,26 @@ pub fn branch_words(branch: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `title` without the ticket number that ends it, where one does; a year ("… for 2026") is a
+/// word of the title, not a ticket.
+fn without_trailing_ticket(title: &str) -> String {
+    let Some(found) = TRAILING_TICKET.find(title) else {
+        return title.to_owned();
+    };
+    let digits: String = found
+        .as_str()
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    if YEAR.is_match(&digits) && !found.as_str().contains('#') {
+        return title.to_owned();
+    }
+    title[..found.start()].to_owned()
+}
+
+/// A year a title may end on: 1900 to 2099.
+static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(19|20)\d\d$").expect("a pattern"));
+
 /// **A row's name** (D4.13): its title, as one plain line without a trailing ticket; else its
 /// branch as words; a folder on no branch, its own name as words.
 fn name_of(row: &FolderRow) -> String {
@@ -178,7 +198,7 @@ fn name_of(row: &FolderRow) -> String {
         .title
         .as_deref()
         .and_then(one_line)
-        .map(|title| TRAILING_TICKET.replace(&title, "").into_owned())
+        .map(|title| without_trailing_ticket(&title))
         .filter(|title| !title.is_empty());
     titled.unwrap_or_else(|| {
         let words = branch_words(row.branch.as_deref().or(row.piece.as_deref()).unwrap_or(""));
@@ -240,7 +260,10 @@ fn its_own(row: &FolderRow, holder: &str) -> bool {
         Some(RowOwner::Chat(title) | RowOwner::Task(title)) => Some(title.as_str()),
         _ => None,
     };
-    owner == Some(holder) || row.title.as_deref() == Some(holder)
+    // The holder was said as one plain line where the sweep named it, so each is said so too.
+    let said = |text: Option<&str>| text.and_then(one_line);
+    let holder = Some(holder.to_owned());
+    said(owner) == holder || said(row.title.as_deref()) == holder
 }
 
 /// Whether `said` adds something to a row named `name`: it has a word, and is not the name.
@@ -287,8 +310,7 @@ fn clamp(state: &FolderState) -> u8 {
 }
 
 /// **A Needs-you row's one act** (K7997 §4.10): the catalogue offer for its first fact, by the
-/// verb design §7.1's act table names and the row's id (M2 registers each). A busy row has
-/// none (R-284).
+/// verb design §7.1's act table names and the row's id. A busy row has none (R-284).
 fn act(row: &FolderRow) -> Option<Act> {
     if row.busy.is_some() {
         return None;
@@ -296,14 +318,56 @@ fn act(row: &FolderRow) -> Option<Act> {
     let FolderState::NeedsYou(needs) = &row.state else {
         return None;
     };
-    let verb = match needs.first()? {
-        FolderNeedsYou::Conflict { .. } => "resolve",
-        FolderNeedsYou::CheckFailed { .. } => "openCheck",
-        FolderNeedsYou::BehindDirty { .. } => "startChat",
-        FolderNeedsYou::Unwired { .. } => "wireAgain",
-        FolderNeedsYou::MergeWaiting { .. } => "mergeWorktree",
-    };
-    Some(Act::Offer(format!("{verb}:{}", row.id)))
+    Some(Act::Offer(NeedsAct::of(needs.first()?).offer(&row.id)))
+}
+
+/// **The act a Needs-you fact offers** (design §7.1's act table): the one list of their verbs,
+/// which M2 registers its catalogue entries from, never from copies of the strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedsAct {
+    Resolve,
+    OpenCheck,
+    StartChat,
+    WireAgain,
+    MergeWorktree,
+}
+
+impl NeedsAct {
+    /// Every act, in the order of [`FolderNeedsYou`]'s kinds.
+    pub const ALL: [NeedsAct; 5] = [
+        NeedsAct::Resolve,
+        NeedsAct::OpenCheck,
+        NeedsAct::StartChat,
+        NeedsAct::WireAgain,
+        NeedsAct::MergeWorktree,
+    ];
+
+    /// The act `need` offers.
+    pub fn of(need: &FolderNeedsYou) -> Self {
+        match need {
+            FolderNeedsYou::Conflict { .. } => NeedsAct::Resolve,
+            FolderNeedsYou::CheckFailed { .. } => NeedsAct::OpenCheck,
+            FolderNeedsYou::BehindDirty { .. } => NeedsAct::StartChat,
+            FolderNeedsYou::Unwired { .. } => NeedsAct::WireAgain,
+            FolderNeedsYou::MergeWaiting { .. } => NeedsAct::MergeWorktree,
+        }
+    }
+
+    /// Its verb, as the catalogue names the offer.
+    pub fn verb(self) -> &'static str {
+        match self {
+            NeedsAct::Resolve => "resolve",
+            NeedsAct::OpenCheck => "openCheck",
+            NeedsAct::StartChat => "startChat",
+            NeedsAct::WireAgain => "wireAgain",
+            NeedsAct::MergeWorktree => "mergeWorktree",
+        }
+    }
+
+    /// The offer's id for the row `row_id`: `<verb>:<row id>`.
+    pub fn offer(self, row_id: &str) -> String {
+        format!("{}:{row_id}", self.verb())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

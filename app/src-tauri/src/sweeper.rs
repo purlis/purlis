@@ -108,7 +108,7 @@ impl Status for Asks {
         &self,
         plane: &std::path::Path,
         ws: &str,
-    ) -> std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead> {
+    ) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         crate::panels::repo_heads(plane, ws)
     }
 }
@@ -430,7 +430,7 @@ impl Status for TellingStatus {
         &self,
         plane: &std::path::Path,
         ws: &str,
-    ) -> std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead> {
+    ) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         self.inner.heads(plane, ws)
     }
 

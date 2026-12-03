@@ -788,3 +788,56 @@ fn a_removing_row_is_sent() {
         "it is sent and counted as a folder drawn"
     );
 }
+
+#[test]
+fn a_needs_you_row_s_act_is_named_from_the_one_list_m2_registers() {
+    // One verb per kind of Needs-you fact, each once, so M2 registers from this list and never
+    // from a copy of the strings.
+    let verbs: Vec<&str> = NeedsAct::ALL.iter().map(|act| act.verb()).collect();
+    assert_eq!(
+        verbs,
+        [
+            "resolve",
+            "openCheck",
+            "startChat",
+            "wireAgain",
+            "mergeWorktree"
+        ]
+    );
+    let conflict = FolderNeedsYou::Conflict { request: 8005 };
+    assert_eq!(NeedsAct::of(&conflict), NeedsAct::Resolve);
+    let row = a_row("fix-conflict", FolderState::NeedsYou(vec![conflict]));
+    assert_eq!(
+        words(&row, &Limits::default(), &utc()).act,
+        Some(Act::Offer(NeedsAct::Resolve.offer(&row.id)))
+    );
+}
+
+#[test]
+fn a_title_ending_on_a_year_keeps_it_and_a_ticket_goes() {
+    let titled = |title: &str| {
+        let mut row = a_row("fix-name", FolderState::Unfinished);
+        row.title = Some(title.to_owned());
+        words(&row, &Limits::default(), &utc()).name
+    };
+    assert_eq!(titled("Release notes for 2026"), "Release notes for 2026");
+    assert_eq!(titled("Release notes for #2026"), "Release notes for");
+    assert_eq!(
+        titled("Prototype the narrowed file list (7998)"),
+        "Prototype the narrowed file list"
+    );
+}
+
+#[test]
+fn a_long_titled_row_s_own_chat_is_not_said_to_work_in_it() {
+    // The sweep names a holder as one plain line, cut at a word: the row's own chat still.
+    let long =
+        "Repos view F1.2: the full state table, each state moved only by its mover, and more words";
+    let holder = crate::finished::held::one_line(long).expect("words");
+    let mut row = a_row("fix-own", FolderState::Working);
+    row.owner = Some(RowOwner::Chat(long.to_owned()));
+    row.working = Some(WorkingKind::ChatWorking {
+        holder: Some(holder),
+    });
+    assert_eq!(second_line(&row, &Limits::default(), &utc()), None);
+}
