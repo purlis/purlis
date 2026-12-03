@@ -178,7 +178,7 @@ describe("the branch cockpit", () => {
     await within(header()).findByText("2 ahead, 1 behind main");
     await within(header()).findByText("2 changes");
 
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const rows = within(tree).getAllByRole("row");
     // Its files, open with nothing clicked. The chat working in it is the Chats view's.
     expect(rows.some((row) => row.textContent?.includes("steward"))).toBe(false);
@@ -268,7 +268,7 @@ describe("the branch cockpit", () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const onFocus = vi.fn();
     draw({ onFocus });
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const readme = await within(tree).findByRole("row", { name: /README\.md/ });
 
     within(tree)
@@ -286,7 +286,7 @@ describe("the branch cockpit", () => {
     core({ ahead: 0, behind: 0, base: "main" });
     // Drawn before the window knows its plane: nothing is read, and no row is dragged yet.
     const { rerender } = render(cockpit({ plane: undefined }));
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const filesRow = within(tree).getByRole("row", { name: /^Files/ });
     act(() => filesRow.focus());
     expect(filesRow).toHaveFocus();
@@ -295,7 +295,7 @@ describe("the branch cockpit", () => {
     // tree, so the row the keyboard is on is still on the page and still has it.
     rerender(cockpit({ plane: PLANE }));
     await screen.findByRole("row", { name: /README\.md/ });
-    expect(screen.getByRole("treegrid", { name: "Files of fix/one" })).toBe(tree);
+    expect(screen.getByRole("treegrid", { name: "Files of fix/one in svc" })).toBe(tree);
     expect(filesRow.isConnected).toBe(true);
     expect(filesRow).toHaveFocus();
     expect(
@@ -308,7 +308,7 @@ describe("the branch cockpit", () => {
   it("moves between its rows with the arrows", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     draw();
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const filesRow = within(tree).getByRole("row", { name: /^Files/ });
     const readme = await within(tree).findByRole("row", { name: /README\.md/ });
 
@@ -340,7 +340,7 @@ describe("the branch cockpit", () => {
       </ChatsHere.Provider>
     );
     const { rerender } = render(cockpit([WORKING, ELSEWHERE]));
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const filesRow = () => within(tree).getByRole("row", { name: /^Files/ });
     await within(tree).findByRole("row", { name: /README\.md/ });
 
@@ -395,7 +395,7 @@ describe("the branch cockpit", () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const onFocus = vi.fn();
     draw({ onFocus });
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
 
     fireEvent.contextMenu(await within(tree).findByRole("row", { name: /README\.md/ }));
     const menu = await screen.findByRole("menu");
@@ -404,7 +404,7 @@ describe("the branch cockpit", () => {
 
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     expect(onFocus).not.toHaveBeenCalled();
-    expect(screen.getByRole("treegrid", { name: "Files of fix/one" })).toBeTruthy();
+    expect(screen.getByRole("treegrid", { name: "Files of fix/one in svc" })).toBeTruthy();
   });
 
   it("is drawn while its repo is still listed, and not once the repo is gone, refused or lists no such branch", () => {

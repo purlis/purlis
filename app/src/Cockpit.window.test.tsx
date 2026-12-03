@@ -143,7 +143,7 @@ describe("the branch cockpit in the window (FM-5)", () => {
     // its focus with it, and the key would land on the page and step back nothing). So each try
     // reads the row again, gives it the keyboard and presses Esc on it, until the cockpit has
     // stepped back and told the core.
-    const files = () => screen.queryByRole("treegrid", { name: "Files of one" });
+    const files = () => screen.queryByRole("treegrid", { name: "Files of one in svc" });
     await within(files() as HTMLElement).findByRole("row", { name: /^README\.md/ });
     await waitFor(() => {
       const tree = files();
