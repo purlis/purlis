@@ -796,6 +796,11 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
         r#"{"permissions": {"deny": ["Bash(rm:*)"]}}"#,
     )
     .unwrap();
+    // Two mirrored agents: one layer, `.claude/agents`, never a fact per file.
+    std::fs::create_dir_all(project.root.join(".claude/agents")).unwrap();
+    for agent in ["one.md", "two.md"] {
+        std::fs::write(project.root.join(".claude/agents").join(agent), "# agent\n").unwrap();
+    }
     let red = project.folder("api", "red");
     let fine = project.folder("api", "fine");
     purlis_core::guest::wire(&project.root, &fine);
@@ -824,9 +829,17 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     };
     let folders = [listed("red", &red), listed("fine", &fine)];
 
-    let read = super::needs_read(&project.root, &folders, written + 60);
+    let (read, counts) = purlis_core::forklock::counting::counted(|| {
+        super::needs_read(&project.root, &folders, written + 60)
+    });
+    assert_eq!(counts.started, 0, "the reader starts no process");
+    let (_, control) = purlis_core::forklock::counting::counted(|| {
+        purlis_core::worktree::list(&project.root, "alpha", "api")
+    });
+    assert!(control.started >= 1, "a git read is counted: {control:?}");
 
     let settings = ".claude/settings.json".to_owned();
+    let agents = ".claude/agents".to_owned();
     let red_read = &read[&folders[0].folder];
     assert_eq!(
         red_read.ci,
@@ -837,13 +850,24 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
         })
     );
     assert!(red_read.plane_layers.contains(&settings), "{red_read:?}");
-    assert!(!red_read.folder_layers.contains(&settings), "{red_read:?}");
+    assert!(red_read.plane_layers.contains(&agents), "{red_read:?}");
+    assert!(
+        red_read
+            .plane_layers
+            .iter()
+            .all(|layer| !layer.ends_with(".md")),
+        "a mirrored folder is one layer: {red_read:?}"
+    );
+    assert!(red_read.folder_layers.is_empty(), "{red_read:?}");
     let fine_read = &read[&folders[1].folder];
     assert_eq!(
         fine_read.ci.as_ref().and_then(|ci| ci.state.as_deref()),
         Some("success")
     );
-    assert!(fine_read.folder_layers.contains(&settings), "{fine_read:?}");
+    assert_eq!(
+        fine_read.folder_layers, fine_read.plane_layers,
+        "{fine_read:?}"
+    );
     assert_eq!(
         purlis_core::reposmodel::needs_you(&purlis_core::reposmodel::Sources {
             request: None,
