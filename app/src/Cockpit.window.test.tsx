@@ -123,6 +123,23 @@ const said = (asked: Asked[]) =>
   asked.filter((one) => one.cmd === "window_focus").map((one) => one.args.focus);
 
 describe("the branch cockpit in the window (FM-5)", () => {
+  it("the_explorer_view_label_is_unchanged: narrowed, the view is still the Explorer (R-507)", async () => {
+    core();
+    render(<App />);
+    await showTheExplorer();
+    const tree = await screen.findByRole("treegrid", { name: "Repos and branches" });
+    fireEvent.contextMenu(await within(tree).findByRole("row", { name: /^one/ }));
+    await userEvent.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Focus" }),
+    );
+    await screen.findByRole("region", { name: "Only one, svc" });
+
+    // The view keeps its word, its tab and its navigation alike: the head says "Only one".
+    expect(screen.getByRole("tab", { name: "Explorer" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("navigation", { name: "Explorer" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /only/i })).toBeNull();
+  });
+
   it("focuses a branch from its row's menu, and tells the core, and steps back out on Esc", async () => {
     const asked = core();
     render(<App />);
