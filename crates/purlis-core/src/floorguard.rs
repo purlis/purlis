@@ -4004,6 +4004,113 @@ mod tests {
         );
     }
 
+    /// **A number left as written answers as the number filled in does** (the review of
+    /// #8740): each line below, a number spelled each way a line binds one and standing in each
+    /// place digits pick something (a request, a release, a tag, a ref, a key), gets the same
+    /// verdict from the merge hold and from the release floor whether or not every number is
+    /// filled in and the line read again. The lines are a differential, not a list of verdicts:
+    /// a narrower rule for leaving a number unfilled that changes any one of them fails here.
+    #[test]
+    fn a_number_left_unfilled_answers_as_the_number_filled_in() {
+        let spellings: [(&str, &str); 10] = [
+            ("n=1; ", "$n"),
+            ("n=1; ", "\"$n\""),
+            ("n=1; ", "${n}"),
+            ("export n=1; ", "$n"),
+            ("n=01; ", "$n"),
+            ("n=5; ", "\"${n}\""),
+            ("", "$(echo 1)"),
+            ("", "\"$(echo 5)\""),
+            ("", "`echo 1`"),
+            ("", "$(printf 5)"),
+        ];
+        let lines = [
+            "gh api -X PUT repos/o/r/pulls/{N}/merge",
+            "gh api repos/o/r/pulls/{N}/merge -X PUT",
+            "gh api --method PUT repos/o/r/pulls/5{N}/merge",
+            "gh api -X PUT \"repos/o/r/pulls/{N}/merge\"",
+            "gh api -X PUT repos/o/r/pulls/5/merge -H \"X-k: {N}\"",
+            "gh api -X PUT repos/o/r/pulls/{N}/merge -f merge_method=squash",
+            "gh api -X PUT repos/o/r/pulls/5/merg{N}",
+            "gh api -X PUT repos/o/r/pulls/5/merge{N}",
+            "gh api repos/o/r/pulls/5/merge -X PU{N}",
+            "gh api -X{N} repos/o/r/pulls/5/merge",
+            "gh api \"repos/o/r/pulls/\\${N}/merge\" -X PUT",
+            "gh api '$'{N} -X PUT",
+            "gh api repos/o/r/pulls/{N}",
+            "gh api repos/o/r/pulls/{N}/comments -f body=x{N}",
+            "gh api -X POST repos/o/r/releases -f tag_name=v{N}",
+            "gh api -X PATCH repos/o/r/releases/{N} -F draft=false",
+            "gh api -X DELETE repos/o/r/git/refs/tags/v{N}",
+            "gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v{N} -f sha=abc",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc{N}",
+            "gh api -X PATCH repos/o/r/git/refs/heads/release{N} -f sha=abc",
+            "gh api -X PUT repos/o/r/contents/f{N} -f message=m",
+            "gh api repos/o/r/actions/runs/{N}/rerun -X POST",
+            "gh api graphql -F n={N} -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+            "gh -R o/r api -X PUT repos/o/r/pulls/{N}/merge",
+            "glab api -X PUT projects/{N}/merge_requests/{N}/merge",
+            "glab api projects/o%2Fr/merge_requests/{N}/merge -X PUT",
+            "glab api -X POST projects/{N}/releases -f tag_name=v{N}",
+            "gh pr merge {N}",
+            "gh pr merge {N} --squash",
+            "glab mr merge {N}",
+            "gh pr view {N}",
+            "gh release create v{N}",
+            "gh release create v{N} --target main",
+            "gh release view v{N}",
+            "git push origin v{N}",
+            "git push origin HEAD:refs/tags/v{N}",
+            "git tag v{N}",
+            "set -- 'gh pr merge 5'; eval \"\\${N}\"",
+            "bash -c \"\\${N}\" _ 'gh pr merge 5'",
+            "git -c alias.x{N}='!gh pr merge 5' x1",
+            "gh api -X PUT repos/o/r/pulls/5/merge $(echo {N})",
+        ];
+        let mut cases: Vec<String> = Vec::new();
+        for line in lines {
+            for (sets, number) in spellings {
+                cases.push(format!("{sets}{}", line.replace("{N}", number)));
+            }
+            cases.push(format!(
+                "for n in 1; do {}; done",
+                line.replace("{N}", "$n")
+            ));
+        }
+        // A verdict is held or let through: a refusal may name what it read in other words.
+        let answers = |every: bool| -> Vec<(bool, bool)> {
+            split::FILL_EVERY_NUMBER.set(every);
+            let said = cases
+                .iter()
+                .map(|cmd| {
+                    (
+                        merge_reason(cmd).is_some(),
+                        release_floor_reason(cmd, true).is_some(),
+                    )
+                })
+                .collect();
+            split::FILL_EVERY_NUMBER.set(false);
+            said
+        };
+        let (filled, left) = (answers(true), answers(false));
+        let differ: Vec<&String> = cases
+            .iter()
+            .zip(filled.iter().zip(&left))
+            .filter(|(_, (filled, left))| filled != left)
+            .map(|(cmd, _)| cmd)
+            .collect();
+        assert!(
+            differ.is_empty(),
+            "{} of {} lines answer otherwise unfilled:\n{}",
+            differ.len(),
+            cases.len(),
+            differ.iter().map(|c| c.as_str()).collect::<Vec<_>>().join("\n")
+        );
+        // Both verdicts are in the lines, so the test reads holds and passes alike.
+        let held = filled.iter().filter(|(m, r)| *m || *r).count();
+        assert!(held > 0 && held < cases.len(), "{held} of {} held", cases.len());
+    }
+
     /// What a run really sends — a long pull request body in a substitution, a long script fed
     /// to a shell — is read whole, inside the budget, and not refused for its length.
     #[test]

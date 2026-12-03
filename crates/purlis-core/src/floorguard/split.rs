@@ -1160,9 +1160,9 @@ fn never_runs_its_words(base: &str) -> bool {
 /// expansion of the environment that may be empty (`$nosuch eval "$x"`) are filled in each way
 /// the shell may fill them in too. In a `git push`, a quoted value the floor can't read that
 /// the word starts with may be a whole push option, and is held; a branch's name is not.
-/// A number past the words that may be the program is not filled in, outside a push: it is one
-/// word of digits however the shell fills it in, so a line of references (`"…/pulls/$(echo
-/// 5)"`) is read once and not again with each written out.
+/// A number in a `gh api` or `glab api` call is not filled in where its digits cannot join
+/// text read again as code ([`a_number_stands_alone`]), so a line of references (`"…/pulls/
+/// $(echo 5)"`) is read once and not again with each written out.
 pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
     let bindings = bindings();
     let source: Vec<&str> = words
@@ -1246,13 +1246,13 @@ pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
     };
     // What each expansion is bound to, worked out once for the hold and the readings both: a
     // substitution's body is lexed once, however many readings it is read in.
-    let bounds: Vec<Vec<Option<Binding>>> = found
+    let bound_to: Vec<Vec<Option<Binding>>> = found
         .iter()
         .map(|expansions| expansions.iter().map(|e| binding(&e.kind)).collect())
         .collect();
     let mut blank: HashMap<*const Vec<String>, bool> = HashMap::new();
     for (k, expansions) in found.iter().enumerate().skip(program) {
-        for (e, bound) in expansions.iter().zip(&bounds[k]) {
+        for (e, bound) in expansions.iter().zip(&bound_to[k]) {
             let bound = bound.clone().or_else(|| {
                 (plants && k == program && matches!(e.kind, Kind::Name(_)))
                     .then_some(Binding::Unreadable)
@@ -1303,6 +1303,15 @@ pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
     let lead = (program..source.len())
         .find(|&k| found[k].is_empty())
         .unwrap_or(source.len());
+    // The words of a `gh api` or `glab api` call are an endpoint, fields and headers, none run
+    // as code, where nothing on the line may make the program something else or split a
+    // number's digits off.
+    let an_api_call = certain
+        && !fills_every_number()
+        && !plants
+        && !bindings.ifs
+        && matches!(base.as_str(), "gh" | "glab")
+        && source.get(program + 1) == Some(&"api");
     // Each word's readings, every expansion in it filled in each way it may be, built left to
     // right so each reading grows by what is appended to it and no more: the cost is the size of
     // the readings, which is bounded too.
@@ -1314,11 +1323,14 @@ pub(super) fn check_segment(words: &[String], spelled: &[String]) -> Checked {
         let word = source[k];
         let mut readings = vec![String::new()];
         let mut from = 0;
-        for (e, bound) in expansions.iter().zip(&bounds[k]) {
-            // A number past the words that may be the program, outside a push, is one word of
-            // digits however the shell fills it in: a reference (`"…/pulls/$(echo 5)"`) is not
-            // a reason to read the segment again.
-            if k > lead && !push.is_some_and(|at| k > at) && is_a_number(e, bound.as_ref()) {
+        for (e, bound) in expansions.iter().zip(&bound_to[k]) {
+            // A number in an API call's words, standing alone, reads as written does: a
+            // reference (`"…/pulls/$(echo 5)"`) is not a reason to read the segment again.
+            if an_api_call
+                && k > lead
+                && is_a_number(e, bound.as_ref())
+                && a_number_stands_alone(word, e)
+            {
                 continue;
             }
             let alone = expansions.len() == 1 && whole(word, e);
@@ -1481,6 +1493,33 @@ fn is_a_number(e: &Expansion, bound: Option<&Binding>) -> bool {
         && values
             .iter()
             .all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())))
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Set by the differential test, which reads each line with every number filled in too.
+    pub(super) static FILL_EVERY_NUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether every number is filled in, as it was before #8740: only ever in a test.
+fn fills_every_number() -> bool {
+    #[cfg(test)]
+    {
+        FILL_EVERY_NUMBER.get()
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
+/// Whether the digits `e` gives in `word` stay a number of their own: not after a `$`, a
+/// backslash or a `{` (quotes between are removed, so `'$'$n` is `$1`), where they would name a
+/// parameter that eval or a shell's script reads again, and not in a word with a `=`, where they
+/// may be part of a field's value or a config key (`-c alias.x$n=…`).
+fn a_number_stands_alone(word: &str, e: &Expansion) -> bool {
+    let before = word[..e.start].trim_end_matches(['\'', '"']);
+    !word.contains('=') && !before.ends_with(['$', '\\', '{'])
 }
 
 /// Whether `e` is the whole of `word`, unquoted.

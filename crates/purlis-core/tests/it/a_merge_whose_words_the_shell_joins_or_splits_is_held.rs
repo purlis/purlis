@@ -12,7 +12,7 @@
 //! environment the command started with) is read as before, so `$EDITOR notes.md` and
 //! `cargo test $ARGS` pass. A shell whose script the guard can't read is held too (#8595).
 
-use purlis_core::floorguard::merge_reason;
+use purlis_core::floorguard::{merge_reason, release_floor_reason};
 
 /// The merges each case is spelled with: a request merged by each forge CLI, and the REST call.
 const MERGES: [&str; 3] = [
@@ -445,6 +445,43 @@ fn a_value_filled_into_an_option_past_the_program_is_read_and_a_number_is_not_re
         "gh pr view \"$(echo 5)\" --json title",
         "gh api \"repos/o/r/pulls/$(echo 5)/comments\"",
     ]);
+}
+
+/// A number is digits, but digits joined to the text beside them may be code read again: a
+/// positional parameter's index after a `$` that eval or a shell's script reads, or a git
+/// alias's name in a `-c` key. A name bound to digits there is filled in and the line read
+/// again, by the merge hold and by the release floor (the review of #8740).
+#[test]
+fn a_number_whose_digits_join_text_read_again_as_code_is_filled_in_and_held() {
+    purlis_core::unsteered!();
+    let cases = [
+        r#"set -- '{m}'; n=1; eval "\$$n""#,
+        r#"set -- '{m}'; n=1; eval '$'$n"#,
+        r#"set -- '{m}'; n=1; eval \$$n"#,
+        r#"set -- '{m}'; n=1; eval "\${$n}""#,
+        r#"set -- '{m}'; for n in 1; do eval "\$$n"; done"#,
+        r#"set -- '{m}'; export n=1; eval "\$$n""#,
+        r#"n=1; bash -c "\$$n" _ '{m}'"#,
+        r#"n=1; sh -c "eval \\\$$n" sh '{m}'"#,
+        r#"n=1; git -c alias.x$n='!{m}' x1"#,
+    ];
+    let mut through = Vec::new();
+    for case in cases {
+        for m in MERGES {
+            let cmd = case.replace("{m}", m);
+            if merge_reason(&cmd).is_none() {
+                through.push(format!("not held: {cmd}"));
+            }
+            if release_floor_reason(&cmd, true).is_none() {
+                through.push(format!("not floored: {cmd}"));
+            }
+        }
+        let cmd = case.replace("{m}", "gh release create v1");
+        if release_floor_reason(&cmd, true).is_none() {
+            through.push(format!("not floored: {cmd}"));
+        }
+    }
+    assert!(through.is_empty(), "{}", through.join("\n"));
 }
 
 #[test]
