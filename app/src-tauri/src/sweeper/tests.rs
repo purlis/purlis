@@ -744,11 +744,18 @@ fn a_match_sends_one_trigger_for_the_due_folders() {
         Arc::new(|_: &crate::mergewatch::CloneAt| Ok(())),
     );
     seen.attach(&watches);
+    // Nobody is open, so each folder is read, and not kept as held.
+    struct Nobody;
+    impl WhoIsOpen for Nobody {
+        fn open_chats(&self) -> OpenChats {
+            OpenChats::nobody()
+        }
+    }
     let planes = a_registry().telling_sweeper(crate::sweeper::counted_handing(
         Arc::clone(&clock) as _,
         scope.clone(),
         project.state.clone(),
-        None,
+        Some(Arc::new(Nobody)),
         crate::sweeper::Hands {
             watches: Some(Arc::clone(&watches)),
             seen: Some(Arc::clone(&seen)),
@@ -796,19 +803,6 @@ fn a_match_sends_one_trigger_for_the_due_folders() {
     );
     let handed = seen.handed();
     assert_eq!(handed.len(), 1, "one trigger: {handed:?}");
-    let (to, trigger, scoped) = &handed[0];
-    assert_eq!(to, held.root());
-    assert!(
-        matches!(trigger, Trigger::PrMergeSeen(11 | 12)),
-        "{trigger:?}"
-    );
-    let Scope::Folders(scoped) = scoped else {
-        panic!("a merge was handed {scoped:?}");
-    };
-    let mut scoped = scoped.clone();
-    scoped.sort();
-    assert_eq!(scoped, due, "scoped to exactly the due folders");
-
     // Its run ends, and the sweeper waits for its timer again.
     let mut begun = runs_before + 1;
     loop {
@@ -828,6 +822,20 @@ fn a_match_sends_one_trigger_for_the_due_folders() {
         ],
         "one background by_head per due folder, and none for another"
     );
+    // The trigger and its scope, read once its run's by_head are counted.
+    let (to, trigger, scoped) = &handed[0];
+    assert_eq!(to, held.root());
+    assert!(
+        matches!(trigger, Trigger::PrMergeSeen(11 | 12)),
+        "{trigger:?}"
+    );
+    let Scope::Folders(scoped) = scoped else {
+        panic!("a merge was handed {scoped:?}");
+    };
+    let mut scoped = scoped.clone();
+    scoped.sort();
+    assert_eq!(scoped, due, "scoped to exactly the due folders");
+
     drop(held);
     planes.close(&plane).expect("it closes");
     drop(project.dir);

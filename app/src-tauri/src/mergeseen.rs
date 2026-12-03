@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use purlis_core::finished::Request;
 use purlis_core::forge::poll::WatchKey;
+use purlis_core::forge::pr::Polled;
 use purlis_core::forge::{Caller, ForgeError};
 use purlis_core::sweep::merges::Watermark;
 use purlis_core::sweep::{Folder, Scope, Trigger};
@@ -55,7 +56,7 @@ pub(crate) type Fetches = Arc<dyn Fn(&CloneAt) -> Result<(), String> + Send + Sy
 pub(crate) type Hand = Arc<dyn Fn(Trigger, Scope) + Send + Sync>;
 
 /// A fresh run's ask of the forge: [`purlis_core::sweep::sweeper::Real::ask`].
-pub(crate) type Asks = Arc<dyn Fn(&str, &str, &str) -> Request + Send + Sync>;
+pub(crate) use purlis_core::sweep::sweeper::Asks;
 
 /// **The merge watch's consumer**: what a changed list makes due, the fetch and the trigger.
 pub(crate) struct MergesSeen {
@@ -127,7 +128,15 @@ impl MergesSeen {
         state.due.retain(|at, _| at.plane != plane);
     }
 
-    /// How many fetches failed (R-217).
+    /// How many fetches failed (R-217): the merge watch's count, which `purlis doctor`'s
+    /// merge-watch row reads once it has one (design §10).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "purlis doctor's merge-watch row reads it (design §10)"
+        )
+    )]
     pub(crate) fn fetch_failures(&self) -> u64 {
         lock(&self.state).fetch_failures
     }
@@ -148,17 +157,134 @@ impl MergesSeen {
         lock(&self.state).handed.clone()
     }
 
-    /// **What `key`'s repo's read says** (design §4.2 steps 1-4).
+    /// **What `key`'s repo's read says** (design §4.2 steps 1-4). An error says nothing, and
+    /// makes nothing due. A changed list makes due each folder whose branch is a new own
+    /// entry's head ref; then, changed or not, each clone with a folder due is fetched once,
+    /// and each project's due folders whose clone fetched are handed on as one trigger.
     pub(crate) fn heard(&self, key: &WatchKey, read: &Read) {
-        let _ = (key, read);
+        let Ok(polled) = read else {
+            return;
+        };
+        let Some(watches) = self.watches.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let clones = watches.clones_of(key);
+        if let Polled::Changed(list) = polled {
+            let mut state = lock(&self.state);
+            let new = state.marks.entry(key.clone()).or_default().new_in(list);
+            for (at, folders) in &clones {
+                let matched = purlis_core::sweep::merges::matched(&new, folders);
+                if matched.is_empty() {
+                    continue;
+                }
+                let cache = watches.cache(&at.plane);
+                for (folder, number) in matched {
+                    let branch = folders
+                        .iter()
+                        .find(|one| one.folder == folder)
+                        .and_then(|one| one.branch.as_deref())
+                        .unwrap_or_default();
+                    tracing::info!(
+                        "purlis: request {number} of {} closed on {}; its folder is due",
+                        purlis_core::shown::one_line(&key.path, 120),
+                        purlis_core::shown::one_line(branch, 120),
+                    );
+                    // The list's word is no answer: the branch's is dropped, and the fresh
+                    // sweep asks `by_head` again (D6.4, C22).
+                    if let Some(cached) = cache.key_of(&at.ws, &at.repo, branch) {
+                        cache.forget(&cached);
+                    }
+                    state
+                        .due
+                        .entry(at.clone())
+                        .or_default()
+                        .entry(folder)
+                        .or_insert(number);
+                }
+            }
+        }
+        // Each clone with a folder due is fetched once, outside the lock: it reaches origin.
+        let due: Vec<CloneAt> = {
+            let state = lock(&self.state);
+            clones
+                .iter()
+                .map(|(at, _)| at)
+                .filter(|at| state.due.get(*at).is_some_and(|due| !due.is_empty()))
+                .cloned()
+                .collect()
+        };
+        let mut handing: BTreeMap<PathBuf, Vec<(Folder, u64)>> = BTreeMap::new();
+        for at in due {
+            let fetched = (self.fetches)(&at);
+            let mut state = lock(&self.state);
+            match fetched {
+                Ok(()) => {
+                    let folders = state.due.remove(&at).unwrap_or_default();
+                    handing.entry(at.plane.clone()).or_default().extend(folders);
+                }
+                Err(why) => {
+                    // Its folders stay due: the next read of the repo fetches for them again.
+                    state.fetch_failures = state.fetch_failures.saturating_add(1);
+                    tracing::warn!(
+                        "purlis: a merged request's base was not fetched, so its folders wait \
+                         for the next read: {}",
+                        purlis_core::shown::one_line(&why, 200)
+                    );
+                }
+            }
+        }
+        for (plane, folders) in handing {
+            let Some(number) = folders.iter().map(|(_, number)| *number).min() else {
+                continue;
+            };
+            let trigger = Trigger::PrMergeSeen(number);
+            let scope = Scope::Folders(folders.into_iter().map(|(folder, _)| folder).collect());
+            #[cfg(test)]
+            lock(&self.state)
+                .handed
+                .push((plane.clone(), trigger, scope.clone()));
+            let hand = lock(&self.state).hands.get(&plane).cloned();
+            // Handed outside the lock: the sweeper's own takes it at once.
+            if let Some(hand) = hand {
+                hand(trigger, scope);
+            }
+        }
     }
 
     /// **A fresh run's ask of the forge** for the project at `plane` (R-218): `by_head` of the
-    /// branch, as the account the clone's merge watch reads it as, background. A clone not
-    /// watched is not asked.
+    /// branch, as the account the clone's merge watch reads it as, background, as the watch's
+    /// own reads are, so the account's meter holds it once the hour is spent. A clone not
+    /// watched is not asked, and its folder is kept.
     pub(crate) fn asks(self: &Arc<Self>, plane: PathBuf) -> Asks {
-        let _ = plane;
-        Arc::new(|_, _, _| Request::Unasked("not asked".to_owned()))
+        let seen = Arc::downgrade(self);
+        Arc::new(move |ws: &str, repo: &str, branch: &str| {
+            let Some(seen) = seen.upgrade() else {
+                return Request::Unasked("purlis is closing".to_owned());
+            };
+            let at = CloneAt {
+                plane: plane.clone(),
+                ws: ws.to_owned(),
+                repo: repo.to_owned(),
+            };
+            let key = seen
+                .watches
+                .get()
+                .and_then(Weak::upgrade)
+                .and_then(|watches| watches.key_of(&at));
+            let Some(key) = key else {
+                return Request::Unasked(
+                    "the clone's pull requests are not watched: it has no forge or no sign-in"
+                        .to_owned(),
+                );
+            };
+            let caller = Caller::window()
+                .as_account(key.account.clone())
+                .background();
+            purlis_core::finished::answered(
+                key.account.kind,
+                seen.heads.newest(&key, &caller, branch),
+            )
+        })
     }
 }
 

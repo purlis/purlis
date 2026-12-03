@@ -547,6 +547,10 @@ pub trait Steps: Send + Sync {
     }
 }
 
+/// **How a fresh run asks the forge** of a workspace's repo's branch (C3.1): [`Run::ask`],
+/// shared.
+pub type Asks = Arc<dyn Fn(&str, &str, &str) -> crate::finished::Request + Send + Sync>;
+
 /// **The real steps**: [`run_once`] over the project's folders.
 pub struct Real {
     pub plane: PathBuf,
@@ -556,7 +560,7 @@ pub struct Real {
     /// The RequestCache its runs answer from (R-222, R-087): the app's merge watches fill it.
     pub cache: Arc<crate::finished::RequestCache>,
     /// How its fresh runs ask the forge on a cache miss (C3.1): [`Run::ask`].
-    pub ask: Arc<dyn Fn(&str, &str, &str) -> crate::finished::Request + Send + Sync>,
+    pub ask: Asks,
     /// The project's measure worker (D2); none where it did not start.
     pub measure: Option<Arc<crate::measure::worker::Worker>>,
 }

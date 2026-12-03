@@ -19,14 +19,14 @@ fn pull(number: u64, state: State) -> Pull {
 fn an_open_request_carries_its_number_and_no_request_reads_none() {
     // Dormancy needs to tell an open request from none (design §6.1, R-269).
     assert_eq!(
-        read(Kind::GitHub, Ok(Some(pull(8005, State::Open)))),
+        answered(Kind::GitHub, Ok(Some(pull(8005, State::Open)))),
         Request::Open { number: 8005 }
     );
-    assert_eq!(read(Kind::GitHub, Ok(None)), Request::None);
+    assert_eq!(answered(Kind::GitHub, Ok(None)), Request::None);
 
     // A merged and a closed request read as before, with the ref their forge keeps the head at.
     assert_eq!(
-        read(
+        answered(
             Kind::GitHub,
             Ok(Some(pull(7, State::Merged { commit: None })))
         ),
@@ -38,7 +38,7 @@ fn an_open_request_carries_its_number_and_no_request_reads_none() {
         }
     );
     assert_eq!(
-        read(Kind::GitLab, Ok(Some(pull(9, State::Closed)))),
+        answered(Kind::GitLab, Ok(Some(pull(9, State::Closed)))),
         Request::Closed {
             number: 9,
             head: "a".repeat(40),
@@ -46,7 +46,7 @@ fn an_open_request_carries_its_number_and_no_request_reads_none() {
         }
     );
     assert_eq!(
-        read(
+        answered(
             Kind::GitHub,
             Err(crate::forge::ForgeError::new("offline".to_owned()))
         ),
@@ -80,7 +80,7 @@ fn each_forge_reads_the_base_a_request_merged_into() {
         .by_head(&crate::forge::Caller::command(), "acme/api", "lane")
         .unwrap();
     assert_eq!(
-        read(Kind::GitHub, Ok(asked)),
+        answered(Kind::GitHub, Ok(asked)),
         Request::Merged {
             number: 7,
             head: head.clone(),
@@ -99,7 +99,7 @@ fn each_forge_reads_the_base_a_request_merged_into() {
         .by_head(&crate::forge::Caller::command(), "acme/api", "lane")
         .unwrap();
     assert_eq!(
-        read(Kind::GitLab, Ok(asked)),
+        answered(Kind::GitLab, Ok(asked)),
         Request::Merged {
             number: 9,
             head,
