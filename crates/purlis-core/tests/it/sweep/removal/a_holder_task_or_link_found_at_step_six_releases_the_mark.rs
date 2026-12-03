@@ -90,6 +90,9 @@ impl Records for Arriving<'_> {
     fn restoring(&self, mark: &Mark) -> std::io::Result<bool> {
         self.inner.restoring(mark)
     }
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> std::io::Result<()> {
+        self.inner.keep_manifest(mark, lines)
+    }
 }
 
 /// Runs a Remove of `done` beside a dirty `stays`, `what` arriving once `done`'s marker stands:

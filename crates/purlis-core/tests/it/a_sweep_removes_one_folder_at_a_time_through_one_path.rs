@@ -119,6 +119,9 @@ impl sweep::Records for Steps {
     fn restoring(&self, _: &Mark) -> std::io::Result<bool> {
         Ok(false)
     }
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// `sweep::run` over every folder of the fixture's workspace in `mode`, by the person, with no
@@ -174,6 +177,7 @@ fn swept_heard(
             limits: &limits,
             trigger,
             sizes: None,
+            mounts: None,
         },
         at(),
         &mut |line: Say| said.push(spoken(&line)),

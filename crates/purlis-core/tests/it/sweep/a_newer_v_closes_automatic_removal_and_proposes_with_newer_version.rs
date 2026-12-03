@@ -65,6 +65,9 @@ impl Records for Stores {
     fn restoring(&self, _: &Mark) -> std::io::Result<bool> {
         Ok(false)
     }
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn because_of_each(v_removed: u32, v_removing: u32) -> Vec<Removal> {

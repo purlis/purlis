@@ -201,6 +201,9 @@ impl Records for Hooked<'_> {
     fn restoring(&self, mark: &Mark) -> std::io::Result<bool> {
         self.inner.restoring(mark)
     }
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> std::io::Result<()> {
+        self.inner.keep_manifest(mark, lines)
+    }
 }
 
 /// The kinds of the steps `records` holds of mark `id`, in order.
