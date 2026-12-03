@@ -3379,6 +3379,12 @@ fn wait_raw_watched(
     let mut timed_out = false;
     let mut stalled = false;
     let (mut seen, mut moved_at) = (0, started);
+    // Each pipe's whole output, once its reader has it.
+    let (mut out, mut err): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
+    // Only the deadline can end a call that has no stall limit and cannot be called off, so it
+    // waits on its pipes, which close when git ends, rather than waking to look: a poll's sleep
+    // was most of a short call's time (the commit claim's judge).
+    let blocking = stall.is_none() && called_off.is_none();
     let code = loop {
         if let Some(status) = child.try_wait()? {
             break status.code();
@@ -3400,7 +3406,25 @@ fn wait_raw_watched(
             stop(&mut child);
             break None;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        if !blocking {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        let left = deadline.saturating_duration_since(now);
+        let (pipe, rx) = match (out.is_some(), err.is_some()) {
+            (false, _) => (&mut out, &out_rx),
+            (true, false) => (&mut err, &err_rx),
+            // Both pipes closed and git not yet reaped: it is ending.
+            (true, true) => {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+        };
+        match rx.recv_timeout(left) {
+            Ok(read) => *pipe = Some(read),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => *pipe = Some(Vec::new()),
+        }
     };
 
     // A child that exited is waited for in full. One that was STOPPED may have left its own
@@ -3409,12 +3433,14 @@ fn wait_raw_watched(
     // was stopped for. The stop ends its group with it, but not a child that left the group,
     // nor any under a `purlis` command ([`group`]). So a stopped call gets a short grace for
     // what was already written, and the readers are left behind rather than waited on.
-    let collect = |rx: std::sync::mpsc::Receiver<Vec<u8>>| match code {
-        Some(_) => rx.recv().unwrap_or_default(),
-        None => rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default(),
+    let collect = |read: Option<Vec<u8>>, rx: std::sync::mpsc::Receiver<Vec<u8>>| {
+        read.unwrap_or_else(|| match code {
+            Some(_) => rx.recv().unwrap_or_default(),
+            None => rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default(),
+        })
     };
-    let out = collect(out_rx);
-    let mut err = collect(err_rx);
+    let out = collect(out, out_rx);
+    let mut err = collect(err, err_rx);
     if timed_out || stalled {
         // A stopped git says nothing of why, so a caller reading the first line of its stderr
         // would otherwise report a failure with no cause. The cause leads, for the same reason.

@@ -1793,3 +1793,63 @@ fn an_unaccepted_shorter_cool_off_does_not_take_effect() {
     let root = plane(&m, &[("purlis.toml", longer)]);
     assert_eq!(cool_off(&root, &holding(vec![])).for_secs, 240 * 60);
 }
+
+#[test]
+fn the_folders_a_commit_holds_are_read_in_this_process_as_git_lists_them() {
+    let m = machine();
+    let root = plane(
+        &m,
+        &[
+            ("purlis.toml", STRICT),
+            ("workspaces/beta/a", "x"),
+            ("workspaces/alpha/b/c", "x"),
+            ("workspaces/.hidden/d", "x"),
+            ("workspaces/a-file", "x"),
+            ("personas/steward/persona.md", "x"),
+        ],
+    );
+    let Tip::Commit(sha) = head_commit(&root) else {
+        panic!("a commit");
+    };
+    for parent in ["workspaces", "personas", "nothing-here"] {
+        let by_git = folders_by_git(&root, &sha, parent).expect("git lists them");
+        assert_eq!(
+            folders_in_process(&root, &sha, parent),
+            Some(by_git),
+            "{parent}"
+        );
+    }
+    assert_eq!(
+        folders_in_process(&root, &sha, "workspaces"),
+        Some(vec!["alpha".to_owned(), "beta".to_owned()])
+    );
+    // A submodule (a gitlink, mode 160000) is a folder `ls-tree -d` lists, so it is one here too.
+    let Tip::Commit(sha) = head_commit(&root) else {
+        panic!("a commit");
+    };
+    // An empty folder, as a submodule not checked out is, so a later `add -A` keeps the link.
+    std::fs::create_dir_all(root.join("workspaces/sub")).expect("a folder");
+    let link = format!("160000,{sha},workspaces/sub");
+    git(&root, &["update-index", "--add", "--cacheinfo", &link]);
+    git(&root, &["commit", "-q", "-m", "a submodule"]);
+    let Tip::Commit(sha) = head_commit(&root) else {
+        panic!("a commit");
+    };
+    let by_git = folders_by_git(&root, &sha, "workspaces").expect("git lists them");
+    assert_eq!(by_git, ["alpha", "beta", "sub"], "git lists a gitlink");
+    assert_eq!(folders_in_process(&root, &sha, "workspaces"), Some(by_git));
+    // A name git quotes is git's to write: the listing is git's, which leaves it out.
+    commit(&root, &[("workspaces/caf\u{e9}/e", "x")]);
+    let Tip::Commit(sha) = head_commit(&root) else {
+        panic!("a commit");
+    };
+    assert_eq!(folders_in_process(&root, &sha, "workspaces"), None);
+    assert_eq!(
+        folders_at(&root, &sha, "workspaces"),
+        folders_by_git(&root, &sha, "workspaces")
+    );
+    // A `HEAD` that moved since `sha` is git's to read at `sha`.
+    let before = sha;
+    commit(&root, &[("workspaces/gamma/f", "x")]);
+    assert_eq!(folders_in_process(&root, &before, "workspaces"), None);
+}

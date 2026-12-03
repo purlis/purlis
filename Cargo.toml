@@ -101,6 +101,26 @@ undocumented_unsafe_blocks = "deny"
 [profile.dev]
 debug = "line-tables-only"
 
+# Cedar's parsers (a lalrpop grammar over a regex lexer) optimised in a dev and test build too, as
+# Cargo's book suggests for a hot dependency. Unoptimised, building the policy schema and reading
+# the shipped default took about 160 ms of a process's first policy decision on a Mac, and several
+# times that on CI, inside the guard's 0.9 s wait for a branch folder claim's answer; optimised,
+# about 20 ms. Only these crates are optimised: every crate of the workspace stays a debug build.
+[profile.dev.package.cedar-policy-core]
+opt-level = 2
+
+[profile.dev.package.cedar-policy]
+opt-level = 2
+
+[profile.dev.package.lalrpop-util]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.regex-syntax]
+opt-level = 2
+
 # persona-statistics is an extension's program, and charter hashes an extension's whole directory
 # and refuses one past 64 MiB (`extension::MOST_TREE_BYTES`). It links purlis-core, and on Linux a
 # debug build carries every crate's debug info inside the binary, which is past that. Its tests

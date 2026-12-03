@@ -361,6 +361,11 @@ pub(super) mod seam {
 /// which an uncommitted edit changes. `None` where git did not answer, so a version with empty
 /// lists is never judged or sealed.
 fn folders_at(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
+    folders_in_process(root, sha, parent).or_else(|| folders_by_git(root, sha, parent))
+}
+
+/// [`folders_at`], as `git ls-tree` lists them.
+fn folders_by_git(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
     let tree = format!("{parent}/");
     let run = crate::worktree::git::run_as_written(
         root,
@@ -378,6 +383,49 @@ fn folders_at(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
         .filter(|name| !name.starts_with('.') && !name.contains('/'))
         .map(str::to_owned)
         .collect();
+    names.sort();
+    Some(names)
+}
+
+/// **[`folders_at`], read in this process** where the plane's own repository opens as git would
+/// read it ([`crate::worktree::git::head::open`], #8068) and `HEAD` is still `sha`, as
+/// [`head_commit`] and the committed files are read: a decision read `HEAD` twice by running
+/// `git ls-tree`, most of a commit claim's time. The folders are `parent`'s tree entries that
+/// are trees or gitlinks (a submodule, mode 160000), as `ls-tree -d` lists both. None where git
+/// is to answer: a repository read elsewhere, a `HEAD` that moved, a `parent` that is no tree,
+/// one that does not read, and a name git would quote rather than write out (`core.quotePath`),
+/// which its listing then leaves out.
+fn folders_in_process(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
+    use gix::bstr::ByteSlice;
+    crate::worktree::link::of_own(root).ok()?;
+    let head = crate::worktree::git::head::open(root)?;
+    if head.commit().to_hex().to_string().as_str() != sha {
+        return None;
+    }
+    let at = head.path_of(&root.join(parent))?;
+    let tree = match head.entry(&at)? {
+        None => return Some(Vec::new()),
+        Some(entry) if entry.mode().is_tree() => head.repo().find_tree(entry.object_id()).ok()?,
+        Some(_) => return None,
+    };
+    let mut names = Vec::new();
+    for entry in tree.iter() {
+        let entry = entry.ok()?;
+        if !entry.mode().is_tree() && !entry.mode().is_commit() {
+            continue;
+        }
+        let name = entry.filename();
+        if name
+            .iter()
+            .any(|b| *b < 0x20 || *b >= 0x7f || *b == b'"' || *b == b'\\')
+        {
+            return None;
+        }
+        let name = name.to_str().ok()?;
+        if !name.starts_with('.') {
+            names.push(name.to_owned());
+        }
+    }
     names.sort();
     Some(names)
 }
