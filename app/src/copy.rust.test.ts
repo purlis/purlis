@@ -1930,6 +1930,16 @@ describe("the window's copy written in Rust", { timeout: 30_000 }, () => {
     );
   });
 
+  it("reads why a removal through the trash failed, in both forms, and the Explorer's line", () => {
+    const sweep = PLACES.find(({ file }) => file === "crates/purlis-core/src/sweep.rs");
+    if (sweep === undefined) throw new Error("the sweep's sentences left PLACES");
+    const texts = shown(sweep).map(({ text }) => text);
+    // R-197: the in-window form and the after-act form of a step's failure, and J-2.
+    expect(texts).toContain("Something has files open in this folder. Close it there, then try again.");
+    expect(texts).toContain("something has files open in it");
+    expect(texts.some((text) => text.startsWith("purlis could not remove it: "))).toBe(true);
+  });
+
   it("follows the copy guide's rules: every command's error, in every file of the app", () => {
     // Most commands pass an error on as it was said, so a file may read nothing; the whole
     // reading may not. A floor, not a sentence: rewording one command's error is no reason for

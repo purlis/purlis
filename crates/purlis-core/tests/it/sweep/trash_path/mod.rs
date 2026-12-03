@@ -26,6 +26,7 @@ use purlis_same_user::{HeldDirectory, PrivateDirectory};
 use super::super::support::Fixture;
 use super::{How, swept_as};
 
+mod a_delete_that_waits_after_removed_is_counted;
 mod a_failed_rename_back_sets_the_entry_aside_with_its_manifest;
 mod a_folder_on_another_disk_is_left_for_the_person;
 mod a_folder_on_another_disk_waits_for_the_person;

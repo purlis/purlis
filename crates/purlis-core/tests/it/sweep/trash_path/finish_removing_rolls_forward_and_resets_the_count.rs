@@ -15,7 +15,7 @@ use purlis_core::finished::Forges;
 use purlis_core::pieces::Who;
 use purlis_core::sweep::{
     Asked, Asker, BranchPolicy, FailWhy, Limits, Mark, Memory, Place, PlaceRoot, Records, Scope,
-    SetAsideWhy, Step, StepKind, Trigger, failures, finish_removing,
+    SetAsideWhy, Step, StepKind, Trigger, Unfinished, failures, finish_removing,
 };
 use purlis_core::worktree::git::Isolated;
 
@@ -24,12 +24,12 @@ use super::three_failed_roll_forwards_set_the_entry_aside::{run, stopped_after_m
 use super::{Bench, kinds_of, mark_of, steps_of};
 
 /// The person's Finish removing of `mark`, through the bench's trash path.
-fn finish(
+pub fn finish(
     f: &Fixture,
     records: &Memory,
     bench: &Bench,
     mark: &Mark,
-) -> Result<purlis_core::sweep::RemovedLine, FailWhy> {
+) -> Result<purlis_core::sweep::RemovedLine, Unfinished> {
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
     let limits = Limits::default();
@@ -82,7 +82,7 @@ fn finish_removing_rolls_forward_and_resets_the_count() {
     // While the cause stands, it is refused, and nothing it writes counts.
     let refused = finish(&f, &records, &bench, &mark);
     assert!(
-        matches!(refused, Err(FailWhy::NoPermission(_))),
+        matches!(refused, Err(Unfinished::Failed(FailWhy::NoPermission(_)))),
         "{refused:?}"
     );
     assert_eq!(failures(&steps_of(&records, "done")), 0);

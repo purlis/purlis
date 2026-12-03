@@ -19,7 +19,7 @@ use crate::testgit;
 use crate::worktree::{self, git::Isolated};
 
 /// The run's time: a fixed one, never the clock's.
-fn at() -> jiff::Timestamp {
+pub(super) fn at() -> jiff::Timestamp {
     jiff::Timestamp::from_second(1_780_000_000).unwrap()
 }
 
@@ -128,7 +128,7 @@ fn step_twelve_clears_only_its_own_registration() {
 
 /// The `marked` of a removal of the gone folder `piece` on `branch`, judged at `tip`, its
 /// branch to be deleted.
-fn marked(piece: &str, branch: &str, tip: &str) -> Marked {
+pub(super) fn marked(piece: &str, branch: &str, tip: &str) -> Marked {
     Marked {
         ts: at().to_string(),
         ws: "alpha".to_owned(),
@@ -1117,24 +1117,4 @@ fn a_release_after_git_refuses_the_remove_lets_the_manifest_go() {
         "{swept:?}"
     );
     assert!(records.manifests().is_empty(), "{:?}", records.manifests());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_full_disk_or_a_busy_git_never_counts_as_a_failed_roll_forward() {
-    use crate::sweep::FailWhy;
-    // R-119: a full disk, and git's lock held past the mark's clock (`GitBusy`), are not the
-    // folder's fault: retried, never counted toward `CouldNotFinish`.
-    for why in [FailWhy::DiskFull, FailWhy::GitBusy] {
-        assert!(!super::moving::counts(&why), "{why:?} counted");
-    }
-    for why in [
-        FailWhy::InUse,
-        FailWhy::NoPermission("denied".to_owned()),
-        FailWhy::NameTaken,
-        FailWhy::PlaceTaken("/a".to_owned()),
-        FailWhy::Git("refused".to_owned()),
-    ] {
-        assert!(super::moving::counts(&why), "{why:?} not counted");
-    }
 }

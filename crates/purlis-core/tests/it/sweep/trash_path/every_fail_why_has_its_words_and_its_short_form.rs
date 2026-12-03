@@ -50,6 +50,12 @@ fn every_fail_why_has_its_words_and_its_short_form() {
             "Git refused: fatal: not a git repository.",
             "git refused: fatal: not a git repository",
         ),
+        // A reason that ends a sentence of its own ends it once.
+        (
+            FailWhy::Git("the lock was taken.".to_owned()),
+            "Git refused: the lock was taken.",
+            "git refused: the lock was taken",
+        ),
     ];
     for (why, in_window, short) in table {
         assert_eq!(why.in_window(), in_window, "{why:?}'s words");
