@@ -12,12 +12,16 @@ import {
   SHIPPING_WORKFLOWS,
   TAURI_PROJECT,
   TEST_ONLY,
+  TEST_ONLY_CRATES,
   annotations,
   builds,
   canarySees,
+  crateAnnotations,
+  dependents,
   enablers,
   listErrors,
   notInTheGraph,
+  testOnlyCrateErrors,
   tauriConfigFeatures,
   NOT_SHIPPING,
   workflowErrors,
@@ -514,4 +518,53 @@ test("a canary sees a feature its tests turn on through another feature of the s
     "3purlis-cli v0.5.2 (/w/crates/purlis-cli)",
   ].join("\n");
   assert.equal(canarySees(enablers(viaAnother, { crate: "purlis-core", feature: "e2e-clock" }), "purlis-cli", "purlis-core"), false);
+});
+
+// `cargo tree --prefix depth -i fake-forge -e normal,build,dev -p purlis-core`, as it printed on
+// 2026-12-03 (paths shortened to `/w`): purlis-core's tests ask for the fake forge, and the fake
+// forge builds on purlis-core.
+const fakeForgeForCoresTests = [
+  "0fake-forge v0.5.2 (/w/crates/fake-forge)",
+  "1purlis-core v0.5.2 (/w/crates/purlis-core)",
+  "2fake-forge v0.5.2 (/w/crates/fake-forge) (*)",
+  "2purlis-core v0.5.2 (/w/crates/purlis-core) (*)",
+].join("\n");
+
+test("the fake forge is a test-only crate, its canary the core's tests, and publish = false", () => {
+  assert.deepEqual(TEST_ONLY_CRATES, [{ crate: "fake-forge", canary: "purlis-core" }]);
+  assert.deepEqual(dependents(fakeForgeForCoresTests, "fake-forge"), ["purlis-core"]);
+  const packages = [{ name: "purlis-core", publish: [] }, { name: "fake-forge", publish: [] }];
+  assert.deepEqual(testOnlyCrateErrors(packages), []);
+  assert.deepEqual(testOnlyCrateErrors(packages.map((p) => ({ ...p, publish: null }))), [
+    "fake-forge is a test-only crate and could be published: give it publish = false",
+  ]);
+  assert.deepEqual(testOnlyCrateErrors(packages.filter((p) => p.name !== "fake-forge")), [
+    "TEST_ONLY_CRATES lists fake-forge, and no package of the workspace is it",
+  ]);
+});
+
+test("a release build that depends on the fake forge is an error on the manifest that asks for it", () => {
+  // Seeded: `purlis-cli`'s `[dependencies]` names the fake forge, and the CLI's release build is read.
+  const seeded = ["0fake-forge v0.5.2 (/w/crates/fake-forge)", "1purlis-cli v0.5.2 (/w/crates/purlis-cli)"].join("\n");
+  const found = dependents(seeded, "fake-forge");
+  assert.deepEqual(found, ["purlis-cli"]);
+  assert.deepEqual(
+    crateAnnotations({
+      found,
+      crate: "fake-forge",
+      build: "the build at .github/workflows/release.yml:9 (purlis-cli)",
+      manifests: new Map([["purlis-cli", "/w/crates/purlis-cli/Cargo.toml"]]),
+      root: "/w",
+    }),
+    [
+      "::error file=crates/purlis-cli/Cargo.toml,title=a test-only crate in a release build::purlis-cli depends on fake-forge, " +
+        "a crate only tests may build, so the build at .github/workflows/release.yml:9 (purlis-cli) carries it. " +
+        "Ask for it from [dev-dependencies] only.",
+    ],
+  );
+});
+
+test("a build that holds the fake forge only on a dev edge prints nothing and depends on none; a tree of another root throws", () => {
+  assert.deepEqual(dependents("", "fake-forge"), []);
+  assert.throws(() => dependents("0purlis-core v0.5.2 (/w/crates/purlis-core)", "fake-forge"), /not rooted at fake-forge/);
 });
