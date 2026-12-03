@@ -755,13 +755,23 @@ fn a_github_forge_that_does_not_list_its_protected_branches_vouches_for_nothing(
 /// pushing; `frozen` by its own name, no one pushing; `release/x` by a `release/*` wildcard that
 /// lets developers push; `open` by its own name, developers pushing; `main` by its own name,
 /// maintainers alone pushing, and by a `ma*` wildcard that lets developers push; `named` by its
-/// own name, one user allowed to push.
+/// own name, one user allowed to push. Each lets maintainers alone merge, `frozen` no one, but
+/// `merging`, whose own rule lets developers merge, `merger`, which lets one user merge, and
+/// `unprotecting`, which lets developers unprotect it; `mixed` lets maintainers push and no one
+/// or maintainers merge and unprotect.
 fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Value)> {
     let branch = |name: &str, protected: bool, c: char| -> Value {
         json!({"name": name, "protected": protected, "commit": {"id": sha(c).as_str()}})
     };
-    let rule = |name: &str, levels: Value| json!({"name": name, "push_access_levels": levels});
     let level = |n: u8| json!({"access_level": n, "user_id": null, "group_id": null});
+    let rule = |name: &str, levels: Value| {
+        let merge = if name == "frozen" {
+            level(0)
+        } else {
+            level(40)
+        };
+        json!({"name": name, "push_access_levels": levels, "merge_access_levels": [merge]})
+    };
     match (method, path) {
         ("GET", "projects/acme%2Fapp/repository/branches?per_page=100") => Some((
             200,
@@ -773,6 +783,10 @@ fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
                 branch("release/x", true, 'a'),
                 branch("open", true, 'b'),
                 branch("named", true, 'c'),
+                branch("merging", true, 'd'),
+                branch("merger", true, 'e'),
+                branch("unprotecting", true, 'f'),
+                branch("mixed", true, '7'),
             ]),
         )),
         ("GET", "projects/acme%2Fapp/protected_branches?per_page=100") => Some((
@@ -789,6 +803,17 @@ fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
                     json!([level(40),
                                      {"access_level": 40, "user_id": 12, "group_id": null}])
                 ),
+                json!({"name": "merging", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(40), level(30)]}),
+                json!({"name": "merger", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(40),
+                           {"access_level": 40, "user_id": 12, "group_id": null}]}),
+                json!({"name": "unprotecting", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(40)],
+                       "unprotect_access_levels": [level(30)]}),
+                json!({"name": "mixed", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(0), level(40)],
+                       "unprotect_access_levels": [level(40)]}),
             ]),
         )),
         _ => gitlab_reads(method, path, call),
@@ -818,8 +843,39 @@ fn a_gitlab_branch_developers_or_a_named_user_may_push_to_does_not_vouch() {
 }
 
 #[test]
+fn a_gitlab_branch_developers_may_merge_into_does_not_vouch() {
+    // A developer allowed to merge may make a protected branch through the API.
+    let vouchers = gitlab_vouchers();
+    assert!(!vouchers.contains(&sha('d')), "{vouchers:?}");
+}
+
+#[test]
+fn a_gitlab_branch_a_named_user_may_merge_into_does_not_vouch() {
+    let vouchers = gitlab_vouchers();
+    assert!(!vouchers.contains(&sha('e')), "{vouchers:?}");
+}
+
+#[test]
+fn a_gitlab_branch_developers_may_unprotect_does_not_vouch() {
+    let vouchers = gitlab_vouchers();
+    assert!(!vouchers.contains(&sha('f')), "{vouchers:?}");
+}
+
+#[test]
 fn gitlab_vouches_for_exactly_the_branches_its_own_rule_keeps_to_maintainers_or_no_one() {
-    assert_eq!(gitlab_vouchers(), vec![sha('5'), sha('6')]);
+    // Push, merge and unprotect levels all at no one (0) or maintainers (40), by role alone.
+    assert_eq!(gitlab_vouchers(), vec![sha('5'), sha('6'), sha('7')]);
+}
+
+#[test]
+fn a_gitlab_rule_that_shows_no_merge_levels_does_not_vouch() {
+    let rules = [json!({"name": "keep", "push_access_levels": [{"access_level": 40}]})];
+    assert!(!gitlab_stops_a_push(&rules, "keep"));
+    let rules = [
+        json!({"name": "keep", "push_access_levels": [{"access_level": 40}],
+                        "merge_access_levels": []}),
+    ];
+    assert!(!gitlab_stops_a_push(&rules, "keep"));
 }
 
 #[test]
