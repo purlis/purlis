@@ -428,6 +428,25 @@ fn a_literal_value_with_a_blank_is_filled_in_and_read_exactly() {
     ]);
 }
 
+/// A value filled in past the program is still read where the program takes it: `-c` makes
+/// the next word a shell's script, quoted or not. Only a number is not read again, since it
+/// is digits wherever it stands (#8686's padded line, which a second reading made slow).
+#[test]
+fn a_value_filled_into_an_option_past_the_program_is_read_and_a_number_is_not_read_again() {
+    purlis_core::unsteered!();
+    each_held(&[
+        "x='-c'; bash \"$x\" '{m}'",
+        "x=-c; bash \"${x}\" '{m}'",
+        "x=c; bash -\"$x\" '{m}'",
+        "bash \"-$(echo c)\" '{m}'",
+    ]);
+    all_pass(&[
+        "n=5; gh pr view \"$n\"",
+        "gh pr view \"$(echo 5)\" --json title",
+        "gh api \"repos/o/r/pulls/$(echo 5)/comments\"",
+    ]);
+}
+
 #[test]
 fn a_script_written_from_a_quoted_heredoc_or_run_by_xargs_as_a_literal_is_read() {
     purlis_core::unsteered!();

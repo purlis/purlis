@@ -385,6 +385,43 @@ fn a_line_padded_with_thousands_of_words_and_references_is_read_in_time() {
     assert!(merge_reason(&cmd).is_some());
 }
 
+/// The padded line above, four times as long, takes about four times as long, not sixteen: a
+/// reading that compares each word with every other, or each reference with every name the
+/// line sets, grows with the square of the line and fails here before the hook's budget is
+/// near. The bound above is a budget; this one is the shape. Measured in a debug build, the
+/// line grows 4.1 times; with each word compared to every other it grew 7.8 times.
+#[test]
+fn a_padded_line_four_times_as_long_takes_about_four_times_as_long() {
+    purlis_core::unsteered!();
+    let padded = |n: usize| {
+        let mut cmd = String::from("gh api repos/o/r/pulls/5");
+        for i in 0..n {
+            cmd.push_str(&format!(
+                " -H \"X-k{i}: a$N$M\" \"repos/o/r/pulls/${{N}}/$(echo {i})\" w{i}"
+            ));
+        }
+        cmd
+    };
+    // The faster of two runs each, so a moment of load on the machine is not the measure.
+    let time = |cmd: &str| {
+        (0..2)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                assert_eq!(merge_reason(cmd), None);
+                assert_eq!(release_floor_reason(cmd, true), None);
+                began.elapsed()
+            })
+            .min()
+            .unwrap_or_default()
+    };
+    let (small, large) = (padded(500), padded(2000));
+    let (t_small, t_large) = (time(&small), time(&large));
+    assert!(
+        t_large < t_small * 6 + std::time::Duration::from_millis(50),
+        "500 references took {t_small:?}, 2,000 took {t_large:?}"
+    );
+}
+
 #[test]
 fn a_literal_start_the_shell_deletes_is_no_literal_start() {
     purlis_core::unsteered!();
