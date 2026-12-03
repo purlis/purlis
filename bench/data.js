@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796257620138,
+  "lastUpdate": 1796258317133,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66570,6 +66570,48 @@ window.BENCHMARK_DATA = {
             "value": 101.825491,
             "unit": "ms",
             "extra": "median of 5 runs: 100.389, 101.456, 101.825, 102.044, 103.118 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b746a32c1b371346b07ae203b44414f7b47e9f0d",
+          "message": "A run's uv finds its cache marker laid by purlis, and can neither remove nor replace it (#8670) (#8718)\n\n* A run's uv writes its cache's .git marker in its own temp folder (#8670)\n\nA persona's MCP server runs brokered, with its home in its own temp\nfolder, so uv caches in <tmp>/.cache/uv and writes an empty .git file at\nthe top of each bucket. The PLANTED rule denying a .git at any depth\nunder the temp folder refused it, so the server never started.\n\nGive back exactly <tmp>/.cache/uv/<bucket>/.git, a regular file only,\nafter that rule, in the full profile and at the floor, and pin the\nbucket, uv and .cache against removal or a move, so a .git made there\nis never carried with its folder into one where purlis runs git. Every\nother .git, a clone's .git/config among them, stays denied.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VGDXFS6RYVAWAKJFFFNANK\nPurlis-Persona: steward\n\n* uv's cache marker is laid by purlis as a link to /dev/null; the run writes no .git (#8670)\n\nRound 2 of #8689. The allow for <tmp>/.cache/uv/<bucket>/.git is reverted: a .git\nfile is a gitfile pointer that sends git to a repository anywhere, its config with\nit, and at the floor the temp folder itself was not pinned. uv 0.7.12 opens\nsdists-v9/.git for writing at every start (no O_EXCL), so a read-only marker is\nfatal; purlis now lays it before the run, outside the sandbox, as a symlink to\n/dev/null. uv's write lands in /dev/null, the link cannot be changed or replaced\nby the run, and git reads no pointer in it. No allow under the temp folder remains.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VSVDZH5K1JZ16YEHEMGRKW\nPurlis-Persona: steward\n\n* Pin that a brokered run can neither remove nor replace uv's cache marker (#8670, round 2 of #8689)\n\nThe .git deny under the run's temp folder is now checked for unlink and\nmode as well as create and write, for the link purlis lays as well as a\nfile. A Seatbelt run at both levels writes through the marker and finds\nrm, mv and ln leave it pointing at /dev/null. lay_uv_cache_marker is\npub(crate) and says its tmp must be a folder purlis just made.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VZ8JY6YV062AKM1D9VSBET\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:58:34Z",
+          "tree_id": "1386d7fffebc9d54f614b23cdb0ca7e234e8dd6b",
+          "url": "https://github.com/purlis/purlis/commit/b746a32c1b371346b07ae203b44414f7b47e9f0d"
+        },
+        "date": 1796258308188,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5676235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.567, 0.568, 0.572, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.277877500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.200, 16.256, 16.278, 16.287, 16.308 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.56091649999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.801, 100.138, 100.561, 101.411, 102.732 ms"
           }
         ]
       }
