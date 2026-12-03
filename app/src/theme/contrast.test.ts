@@ -109,6 +109,9 @@ const READ_BY_HAND: readonly string[] = [
     linear-gradient(to right, transparent, var(--tabs-closer-ground))`,
   '[data-scope="panel-section"][data-part="top"] | background-color: var(--panel-fill)',
   '[data-scope="panel-section"][data-frame] [data-scope="list"][data-part="header"] | background-color: var(--panel-fill)',
+  // A list's sticky group line (#8117), held under its view's pinned block on the panel's fill,
+  // as a view's groups' names are.
+  '[data-scope="list"][data-part="scroller"] [data-scope="list"][data-part="header"][data-sticky] | background-color: var(--panel-fill)',
   // A view frame's page header (#3666), held over the item's body on the panel's fill.
   '[data-scope="view-frame"][data-part="header"] | background-color: var(--panel-fill)',
   // A review page's bar (#3672), held at the foot of the page on the panel's fill.

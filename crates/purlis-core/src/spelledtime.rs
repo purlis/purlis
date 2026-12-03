@@ -4,7 +4,8 @@
 //! **A duration as the files spell it** (#3471): a whole number above zero followed by one
 //! unit, `s`, `m` or `h` (`"30s"`, `"2m"`, `"24h"`), as `[plane].autosave_after` first spelled
 //! it (ADR 0051). Each key says which units it takes: `autosave_after` seconds and minutes, a
-//! pool's `suspendAfter` hours too. No sign, no fraction, no space and no second unit.
+//! pool's `suspendAfter` hours too, `hibernate_after` minutes and hours. No sign, no fraction,
+//! no space and no second unit.
 
 use std::time::Duration;
 
@@ -39,6 +40,9 @@ pub const SECONDS_OR_MINUTES: &[Unit] = &[Unit::Seconds, Unit::Minutes];
 
 /// Seconds, minutes and hours: a pool's `suspendAfter`'s units.
 pub const UP_TO_HOURS: &[Unit] = &[Unit::Seconds, Unit::Minutes, Unit::Hours];
+
+/// Minutes and hours: `[chats] hibernate_after`'s units.
+pub const MINUTES_OR_HOURS: &[Unit] = &[Unit::Minutes, Unit::Hours];
 
 /// `text` read as a duration in one of `units`; `None` for anything else.
 pub fn read(text: &str, units: &[Unit]) -> Option<Duration> {

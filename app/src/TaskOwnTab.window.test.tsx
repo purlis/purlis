@@ -16,7 +16,7 @@ import { userEvent } from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
-import { describedAs, findTasksButton, theTasksButton } from "./paneTasks.testkit";
+import { describedAs, lineOf, openTasksMenu, theTasksButton } from "./paneTasks.testkit";
 import { TASKS_START_FRESH } from "./actions";
 import type { LaidOut, OpenChat } from "./bindings";
 import { chatsOf } from "./laidOut";
@@ -493,8 +493,7 @@ describe("moving a task to a tab of its own", () => {
     // Its three tasks are counted, the one in its own tab among them. What is below that
     // one (deep) is its own tab's.
     expect(describedAs(chip)).toBe("Tasks of steward 1: 3 working");
-    press(chip);
-    const menu = await screen.findByRole("menu", { name: /^Tasks of steward 1/ });
+    const menu = await openTasksMenu("steward 1", "talk");
     const line = within(menu)
       .getAllByRole("menuitem")
       .find((item) => item.querySelector(".name")?.textContent === "talk");
@@ -514,15 +513,7 @@ describe("moving a task to a tab of its own", () => {
     const open = async () => {
       // By the state word on steward 1's pane head (#5341), on its tab, the strip's first.
       await userEvent.click(within(strip()).getAllByRole("tab")[0]);
-      press(await findTasksButton("steward 1"));
-      return screen.findByRole("menu", { name: /^Tasks of steward 1/ });
-    };
-    const lineOf = (menu: HTMLElement, name: string) => {
-      const found = within(menu)
-        .getAllByRole("menuitem")
-        .find((item) => item.querySelector(".name")?.textContent === name);
-      if (found === undefined) throw new Error(`the menu has no line for ${name}`);
-      return found;
+      return openTasksMenu("steward 1", "talk");
     };
 
     // The keyboard: Ctrl+Enter on its line is a tab of its own, as a link opens in a new tab.
@@ -691,8 +682,7 @@ describe("opening a task beside the chat that asked for it", () => {
     await userEvent.keyboard(" ");
     await waitFor(() => expect(onScreen()).toEqual([1, 4]));
 
-    press(theTasksButton("steward 1"));
-    const menu = await screen.findByRole("menu", { name: /^Tasks of steward 1/ });
+    const menu = await openTasksMenu("steward 1", "talk");
     const names = within(menu)
       .getAllByRole("menuitem")
       // Less the line that opens the ways to end a task (#1488) and the session's Activity
@@ -1109,8 +1099,7 @@ describe("what the core is told is on screen (M1, M4)", () => {
 
   it("says the key in the tooltip of a line's own buttons", async () => {
     await drawn(withTasks());
-    press(theTasksButton("steward 1"));
-    const menu = await screen.findByRole("menu", { name: /^Tasks of steward 1/ });
+    const menu = await openTasksMenu("steward 1", "talk");
     // The pointer's buttons at a line's end: their tooltips, read as the pointer reads them.
     const titles: (string | null)[] = [];
     for (const one of [...menu.querySelectorAll<HTMLElement>(".tasks-menu-place")].slice(0, 2))

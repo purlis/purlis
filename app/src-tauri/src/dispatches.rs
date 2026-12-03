@@ -623,14 +623,82 @@ pub(crate) fn worktree_to_look_at(held: &Held, session: u32) -> Option<String> {
     (!in_use).then_some(record.id)
 }
 
+/// **The chats open now, as a tidy reads them** (decision #7992: never a folder a live chat
+/// holds): each a branch folder's claim is judged against ([`crate::gitbroker::live_chats`]),
+/// the folder each open chat stands in, and whether a live one has no id its claim could be
+/// matched by, which keeps every folder.
+pub(crate) fn tidy_open_chats(held: &Held) -> purlis_core::dispatchplace::OpenChats {
+    let open = held.chats().open_now();
+    purlis_core::dispatchplace::OpenChats {
+        live: Some(crate::gitbroker::live_chats(held)),
+        unnamed: open.iter().any(|chat| {
+            crate::handoff::still_working(held, chat.session)
+                && held.chats().id_of(chat.session).is_none()
+        }),
+        stand_at: open.into_iter().filter_map(|chat| chat.cwd).collect(),
+        // The window's own chats: it knows them.
+        unknown: false,
+    }
+}
+
+/// How a tidy asks the forges of a branch: given a workspace, a repo of it and a branch of that,
+/// what the forge says of the newest request whose head is that branch
+/// (`purlis_core::finished::Forges`). Shared with the thread a tidy runs on.
+pub(crate) type ForgeAsk = std::sync::Arc<
+    dyn Fn(&str, &str, &str) -> purlis_core::finished::merged::Request + Send + Sync,
+>;
+
+/// How a merge's tidy is given a thread of its own: [`a_thread_for_the_tidy`], or a test's own
+/// (`Planes::starting_tidies_with`). An `Err` runs nothing.
+pub(crate) type StartsTidies =
+    std::sync::Arc<dyn Fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()> + Send + Sync>;
+
+/// **A thread of its own for a merge's tidy** (#8021), named so a sample or a crash report
+/// says what it was.
+pub(crate) fn a_thread_for_the_tidy(tidy: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("merge-tidy".into())
+        .spawn(tidy)
+        .map(drop)
+}
+
+/// How the forges a tidy asks are set up, given the project's folder: [`forges_of`], or a
+/// test's own (`Planes::setting_up_forges_with`).
+pub(crate) type SetsUpForges = std::sync::Arc<dyn Fn(&Path) -> ForgeAsk + Send + Sync>;
+
+/// **The forges every tidy of the project at `root` asks** (#8006): the forge of each clone of
+/// every workspace, as its `origin` names it and the plane declares it, asked as the window
+/// asks it. The one setup a close's tidy, an open's and a merge's share.
+pub(crate) fn forges_of(root: &Path) -> ForgeAsk {
+    let root = root.to_owned();
+    let caller = purlis_core::forge::Caller::window();
+    std::sync::Arc::new(move |ws, repo, branch| {
+        purlis_core::finished::merged::of_every_workspace(&root, &caller)(ws, repo, branch)
+    })
+}
+
 /// Chat `session` is closed, and dispatch `id` was what it worked on: where its worktree's
 /// branch is merged, the worktree is taken away and its record says so
 /// (`purlis_core::dispatchplace::tidy_recorded`). Anything else leaves it listed, with
-/// Discard. Runs git, so the app calls it off the thread that closed the chat.
-pub(crate) fn tidy_closed(root: &Path, id: &str) -> purlis_core::dispatchplace::Tidied {
+/// Discard, as is one a chat still `open` stands in or holds. Runs git, so the app calls it off
+/// the thread that closed the chat.
+pub(crate) fn tidy_closed(
+    root: &Path,
+    id: &str,
+    open: &purlis_core::dispatchplace::OpenChats,
+) -> purlis_core::dispatchplace::Tidied {
     match dispatchrecord::read(root, id) {
         Some(record) => {
-            purlis_core::dispatchplace::tidy_recorded(root, &record, &crate::gitbroker::isolation())
+            // A folder inside a merged request's head is finished too (ADR 0110, amended
+            // 2026-11-28), so the forge is asked, as the window asks it.
+            let ask = forges_of(root);
+            purlis_core::dispatchplace::tidy_recorded(
+                root,
+                &record,
+                open,
+                &crate::gitbroker::isolation(),
+                purlis_core::finished::Forges::asking(&*ask),
+            )
         }
         None => purlis_core::dispatchplace::Tidied::Kept,
     }
@@ -650,7 +718,13 @@ pub(crate) fn tidy_opened(root: &Path, at_open: &purlis_core::dispatchplace::AtO
             .is_some_and(|tree| tree.removed.is_none())
     });
     if any {
-        purlis_core::dispatchplace::tidy_at_open(root, at_open, &crate::gitbroker::isolation());
+        let ask = forges_of(root);
+        purlis_core::dispatchplace::tidy_at_open(
+            root,
+            at_open,
+            &crate::gitbroker::isolation(),
+            purlis_core::finished::Forges::asking(&*ask),
+        );
     }
 }
 
@@ -799,6 +873,46 @@ pub(crate) struct RowWorktree {
     /// Whether Discard is offered: its folder is there. Discard itself is refused while a chat
     /// still stands in it.
     pub discard: bool,
+    /// Why purlis's last look kept its folder, as its record says (#8021, D26.7). Empty once
+    /// it is taken away, and where no look kept it.
+    pub kept: Vec<KeptBecause>,
+}
+
+/// Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
+/// mirrored for the bindings). The window says each in its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KeptBecause {
+    ChatOpen,
+    Uncommitted,
+    Ahead,
+    Unasked,
+    ClosedNotOnOrigin,
+    Ignored,
+    LinkedInto,
+    OwnGitState,
+    OtherBranch,
+    Unread,
+}
+
+impl KeptBecause {
+    /// `kept` as the window is told it: a word a newer build wrote is not said.
+    fn of(kept: purlis_core::dispatchrecord::Kept) -> Option<Self> {
+        use purlis_core::dispatchrecord::Kept;
+        Some(match kept {
+            Kept::ChatOpen => Self::ChatOpen,
+            Kept::Uncommitted => Self::Uncommitted,
+            Kept::Ahead => Self::Ahead,
+            Kept::Unasked => Self::Unasked,
+            Kept::ClosedNotOnOrigin => Self::ClosedNotOnOrigin,
+            Kept::Ignored => Self::Ignored,
+            Kept::LinkedInto => Self::LinkedInto,
+            Kept::OwnGitState => Self::OwnGitState,
+            Kept::OtherBranch => Self::OtherBranch,
+            Kept::Unread => Self::Unread,
+            Kept::Unknown => return None,
+        })
+    }
 }
 
 /// `record`'s worktree as its row lists it, in the project at `root`.
@@ -811,6 +925,15 @@ pub(crate) fn worktree_row(root: &Path, record: &Record) -> Option<RowWorktree> 
         branch: tree.branch.clone(),
         standing: standing.word().to_owned(),
         discard: standing == Standing::Kept,
+        kept: if standing == Standing::Kept {
+            tree.kept
+                .iter()
+                .copied()
+                .filter_map(KeptBecause::of)
+                .collect()
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -1089,7 +1212,12 @@ pub(crate) async fn dispatches(
     plane: crate::planes::PlaneId,
 ) -> Result<Dispatches, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the project's dispatches", move || Ok(rows(&held))).await
+    crate::answer(
+        "dispatches",
+        "reading the project's dispatches",
+        move || Ok(rows(&held)),
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1443,9 +1571,11 @@ pub(crate) async fn dispatch_worktree_loss(
     id: String,
 ) -> Result<WorktreeLoss, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what the branch's folder holds", move || {
-        loss_of(&held, &id)
-    })
+    crate::answer(
+        "dispatch_worktree_loss",
+        "reading what the branch's folder holds",
+        move || loss_of(&held, &id),
+    )
     .await
 }
 
@@ -1463,9 +1593,11 @@ pub(crate) async fn dispatch_worktree_discard(
     seen: WorktreeLoss,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("discarding the branch's folder", move || {
-        discard(&held, &id, &seen)
-    })
+    crate::answer(
+        "dispatch_worktree_discard",
+        "discarding the branch's folder",
+        move || discard(&held, &id, &seen),
+    )
     .await
 }
 

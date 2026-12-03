@@ -38,9 +38,10 @@
 //! | `board_moved`, `board` (1.10) | yes | | | | | |
 //! | `browse`, an act of a chat's browser, and a browser's `reach` (1.11) | yes | | | | | relayed (1.38) |
 //! | `programs_of` (1.13), a project's browsers among them | yes | | | | | relayed (1.67), its own window's alone; refused `programs_not_known` for a runner before 1.67 (1.68) |
-//! | `note_program` and a start's `note` (1.39) | yes | | | | | |
+//! | `note_program` and a start's `note` (1.39); of a program it relays, kept by the relaying host for its own window and never sent on (1.102) | yes | | | | | |
 //! | `note_strays` (1.80) | yes | | | | | |
 //! | `hold` (1.85) | yes | | | | | |
+//! | `hibernate` (1.96) | yes | | | | | |
 //! | `quit` (1.13) | yes | | | | | |
 //! | `take_back`, a relaying host naming the window a link is for, named again the confinements of the chats that window started (1.22) | | | | | | yes |
 //! | `take_over`, `hand_back`, `browser_input`, `size_browser`: the person driving a browser (1.14) | yes | | | | | relayed (1.38) |
@@ -56,6 +57,7 @@
 //! | `take_conversation`, `give_conversation`, a moving chat's conversation carried over the link (1.44) | yes | | | | | relayed |
 //! | `clones_of`, the clones a host holds in a workspace of a project it keeps (1.51) | yes | | | | | relayed |
 //! | `repos_held`, every repository in the projects a host keeps, with its refs (1.69) | yes | | | | | relayed |
+//! | `heads_held`, the branches and snapshots a host holds of one repository of a project it keeps (1.100) | yes | | | | | relayed |
 //! | `read_file`, a file a chat on the host printed, read for the window's light editor (1.93) | yes | | | | | relayed |
 //! | `cancel_engine_download`, and the pushed `engine_download`: a browser engine's first download (1.37) | yes | | | | | |
 //! | `log_end`, and the host's own event log pushed from a cursor for its device (1.41) | yes | | | | | relayed |
@@ -137,7 +139,11 @@
 //!   them back. The relay sends `programs_of` on for a `local-ui` client alone, and the runner
 //!   answers a link between hosts only what was opened for the window that link named: never
 //!   its own window's, another window's, or anything for a link that named none. A program's
-//!   note stays the window's on its own host.
+//!   note stays the window's on its own host: **the desktop's relay keeps the window's note of
+//!   each program it relays, and never sends it on** (1.102, #3380), so a link between hosts
+//!   still keeps none. The relaying host keeps it as that window's, by the runner, the name it
+//!   gives the window's link and the program, and puts it only into what that runner answers a
+//!   link of that same window: notes come only from the relay the window wrote them to.
 //! - **A window takes back its own runner chats' sandboxes after a re-link, and only its own**
 //!   (1.22, #2511, ruled 2026-10-17). `take_back` is the desktop's relay's own word over the
 //!   link between hosts, never a client's: on each link it makes for one window it names that
@@ -249,7 +255,8 @@
 //!   and out of the harness folder of a profile the host holds it on. `clones_of` (1.51,
 //!   #3811) too: it names the clones a chat the window moves back may bring with it. And
 //!   `repos_held` (1.69, #4569): what a chat's fresh runner holds, which the window proves it has
-//!   before it lets that runner go.
+//!   before it lets that runner go. And `heads_held` (1.100, #7866): what a runner holds of one
+//!   repository, which the window leaves out of its next send there.
 //! - **DevTools are the window's alone, on its own host** (1.45, #2028). What DevTools reach is
 //!   the whole of the inspected page: its scripts, its storage, what it typed and was filled
 //!   with. Only the person, driving the browser in their own window, opens them, so `inspect`,
@@ -345,7 +352,8 @@ pub enum Power {
     ProgramsOf,
     /// The window's note of each program, kept in the host by `note_program` and a start's
     /// `note` (1.39, #2025); and that a link's chats come back to it, so its ports stay (#2625);
-    /// and a program held still and let go on (`hold`, 1.85, #6015).
+    /// a program held still and let go on (`hold`, 1.85, #6015), and a program ended as a
+    /// hibernation (`hibernate`, 1.96, #7630).
     Reattach,
     /// `quit` (1.13): the host ends every program and stops.
     Quit,
@@ -375,8 +383,9 @@ pub enum Power {
     /// `take_code` and `give_code` (1.34, #2046): a repository's history moved between the
     /// desktop and a runner as a git bundle; and `take_conversation` and `give_conversation`
     /// (1.44, #2048): a moving chat's conversation carried with it; and `clones_of` (1.51,
-    /// #3811): the clones a host holds in a workspace; and `repos_held` (1.69, #4569): every
-    /// repository in the projects a host keeps.
+    /// #3811): the clones a host holds in a workspace; `repos_held` (1.69, #4569): every
+    /// repository in the projects a host keeps; and `heads_held` (1.100, #7866): what it holds
+    /// of one.
     Code,
     /// `inspect`, `inspector_input` and `attach_view` of the kind `inspector` (1.45, #2028): the
     /// real DevTools of a page the person drives. The window's alone, on its own host: never

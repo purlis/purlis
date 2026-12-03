@@ -104,11 +104,13 @@ fn plain_git_s_claim_is_taken_by_the_first_live_chat_and_refused_to_a_second() {
             id: "01A".to_owned(),
             chat: Some(4),
             back: true,
+            title: None,
         },
         crate::piececlaim::Live {
             id: "01B".to_owned(),
             chat: Some(9),
             back: true,
+            title: None,
         },
     ];
     let chat = |number: u32, id: &str, harnessed: bool| Asker {
@@ -212,11 +214,13 @@ fn a_holder_not_back_since_a_restart_is_answered_no_and_not_held() {
                 id: "01A".to_owned(),
                 chat: Some(4),
                 back: holder_back,
+                title: None,
             },
             crate::piececlaim::Live {
                 id: "01B".to_owned(),
                 chat: Some(9),
                 back: true,
+                title: None,
             },
         ]),
         unsandboxed: true,
@@ -1057,6 +1061,64 @@ fn a_chats_save_with_pull_is_refused_and_names_the_update() {
         "{lines:?}"
     );
     assert_eq!(last_subject(&root), "one");
+}
+
+fn save_with_pull_for(root: &Path) -> Answered {
+    answer_telling(
+        root,
+        &held_chat(root),
+        &GitAsk {
+            chat: 4,
+            workspace: String::new(),
+            alive: false,
+            work: GitWork::RootSave {
+                message: Some("from a chat".to_owned()),
+                sign: false,
+                no_push: true,
+                pull: true,
+            },
+        },
+        &git::Isolated::default(),
+        jiff::Timestamp::now(),
+    )
+}
+
+fn said_by(answered: &Answered) -> String {
+    let Answer::Said { lines, .. } = &answered.answer else {
+        panic!("not run: {answered:?}");
+    };
+    lines
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_chats_save_with_pull_in_pull_request_mode_names_update_in_the_window_and_tells_the_person() {
+    let (_dir, root) = saved_project();
+    std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"pr\"\n").unwrap();
+
+    let answered = save_with_pull_for(&root);
+
+    let said = said_by(&answered);
+    assert!(said.contains("Update in the window"), "{said}");
+    assert!(
+        !said.contains("purlis worktree update"),
+        "that update is refused in this mode: {said}"
+    );
+    assert_eq!(answered.needs, Some(crate::state::Need::RootUpdateRefused));
+}
+
+#[test]
+fn a_chats_save_with_pull_in_a_mode_that_does_not_open_a_request_keeps_its_advice_and_tells_nobody()
+{
+    let (_dir, root) = saved_project();
+
+    let answered = save_with_pull_for(&root);
+
+    assert!(said_by(&answered).contains("purlis worktree update"));
+    assert_eq!(answered.needs, None);
 }
 
 #[test]

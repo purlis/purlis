@@ -57,12 +57,34 @@ pub fn add(
     pool: &Pool,
     desktop: &Pinned,
 ) -> Result<Kept, Refused> {
+    add_with(
+        config_root,
+        docker,
+        pool,
+        desktop,
+        &crate::dockerpool::remade_name,
+    )
+}
+
+/// [`add`], a name for its runner drawn by `draw` where the pool's is taken
+/// ([`runners::name_for_a_new_runner`]).
+fn add_with(
+    config_root: &Path,
+    docker: &Docker,
+    pool: &Pool,
+    desktop: &Pinned,
+    draw: &runners::Draw<'_>,
+) -> Result<Kept, Refused> {
     // Held across the whole add, so a removal of this pool, or another add of it, waits.
     let locked = runners::lock(config_root);
+    // Named after the pool, unless a runner left behind on another engine has that name
+    // (#8473): read under the lock, which a removal that leaves one behind writes under.
+    let name = runners::name_for_a_new_runner(config_root, pool.name(), pool.name(), draw)?;
+    let name = name.as_str();
     runners::record_pool_locked(config_root, pool, &locked)?;
     let made = docker
         .declared(pool.image())
-        .and_then(|(user, home)| Runner::new(pool.name(), pool.image().clone(), user, &home))
+        .and_then(|(user, home)| Runner::new(name, pool.image().clone(), user, &home))
         .map(|runner| runner.of_desktop(&desktop.device))
         .map(|runner| {
             runner
@@ -81,7 +103,7 @@ pub fn add(
         .pair(&made, desktop)
         .map_err(|why| Refused::Other(why.0))
         .and_then(|answered| {
-            runners::keep_for_its_pool(config_root, &made, &answered, desktop, &locked)
+            runners::keep_for_its_pool(config_root, pool.name(), &made, &answered, desktop, &locked)
         })
         .map(|kept| noted_where_made(config_root, docker, kept, &locked));
     match kept {
@@ -227,7 +249,7 @@ pub fn forget_where_untrusted(
     name: &str,
     elsewhere: bool,
     found: &[crate::poolsetup::pinchange::PinChange],
-) -> Option<Result<String, Refused>> {
+) -> Option<Result<Vec<LeftThere>, Refused>> {
     if !found.iter().any(|change| change.pool == name) {
         return None;
     }
@@ -245,7 +267,7 @@ pub fn forget_where_untrusted(
 /// containers and homes stay there, and this machine stays listed as their peer in those homes.
 /// What stays, and the commands that remove it on that machine, are answered. Refused for a pool
 /// on this machine.
-pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<String, Refused> {
+pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<Vec<LeftThere>, Refused> {
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -268,16 +290,12 @@ pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<String, Refuse
     let mut left = Vec::new();
     for kept in &of_it {
         runners::forget_locked(config_root, kept.name(), &locked)?;
-        let (id, volume) = (kept.made.container.as_str(), kept.made.runner.volume());
-        // The runner keeps its peers in its home, so this machine is listed there until the
-        // volume goes.
-        left.push(format!(
-            "Runner {}'s container {id} and its home volume {volume} stay on {host}, with \
-             everything chats left in them, and {host} still lists this machine as the runner's \
-             peer. To remove them, run this on {host}: docker container rm --force {id} && \
-             docker volume rm --force {volume}",
-            kept.name()
-        ));
+        left.push(LeftThere {
+            runner: kept.name().to_owned(),
+            container: kept.made.container.as_str().to_owned(),
+            volume: kept.made.runner.volume(),
+            host: host.clone(),
+        });
     }
     runners::forget_pool_locked(config_root, name, &locked)?;
     crate::machine::update(config_root, |store| {
@@ -291,7 +309,51 @@ pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<String, Refuse
              be set back to this machine: {why}"
         ))
     })?;
-    Ok(left.join(" "))
+    Ok(left)
+}
+
+/// **What a pool forgotten here leaves on its machine, of one of its runners** (#6270, #7873):
+/// the runner's container and home volume, and the machine that holds them. Kept apart, not as
+/// one sentence, so whoever shows it makes each part safe on its own and never cuts the machine's
+/// name, or the commands, out of the whole ([`LeftThere::said`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftThere {
+    /// The runner's name.
+    pub runner: String,
+    /// Its container's id.
+    pub container: String,
+    /// Its home volume.
+    pub volume: String,
+    /// The machine that holds them, as its pool reaches it.
+    pub host: String,
+}
+
+impl LeftThere {
+    /// What stays, and the commands that remove it on its machine, as the window says it.
+    pub fn said(&self) -> String {
+        let LeftThere {
+            runner,
+            container,
+            volume,
+            host,
+        } = self;
+        // The runner keeps its peers in its home, so this machine is listed there until the
+        // volume goes.
+        format!(
+            "Runner {runner}'s container {container} and its home volume {volume} stay on \
+             {host}, with everything chats left in them, and {host} still lists this machine as \
+             the runner's peer. To remove them, run this on {host}: docker container rm --force \
+             {container} && docker volume rm --force {volume}"
+        )
+    }
+
+    /// What every runner of `left` leaves on its machine, said one after the other.
+    pub fn all_said(left: &[LeftThere]) -> String {
+        left.iter()
+            .map(LeftThere::said)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 /// `runner a`, or `runners a, b and c`, for a sentence the window shows.
@@ -468,7 +530,8 @@ pub fn keep_chat_on_pool(
 }
 
 /// **Keeps where chat `number` runs, as a restart found it** (#4683, #5393): on one of the pool's
-/// runners, and the record can't say which, so it counts for each of them.
+/// runners, and the record can't say which, so a draining one is held by it only while it says it
+/// runs a chat ([`work_owed_from`]).
 pub fn keep_chat_found_on_pool(
     config_root: &Path,
     plane: &Path,
@@ -494,8 +557,12 @@ pub fn keep_chat_found_on_pool(
 }
 
 /// **The projects whose work on the draining runner `runner` of `pool` may not have come back**
-/// (#5393), by their folders: each that still owes a fetch from the pool, or keeps a chat that may
-/// be on that runner. A chat kept on the pool's next runner holds nothing back. Why, where the
+/// (#5393), by their folders: each that still owes a fetch from the pool, or keeps a chat recorded
+/// on that runner. A chat kept on the pool's next runner holds nothing back, and nor does one
+/// whose record can't say which runner it is on (one a restart found, or kept before records named
+/// one): whether it runs on this runner is the runner's own to say, and the drain asks it
+/// (`chats_on`). Counted here, such a record held every older runner of the pool for as long as
+/// its chat lived, and each look linked to all of them (2026-11-26). Why, where the
 /// records can't be read, which says nothing of what is owed. Each comes with when it was last
 /// opened, which the Pools group says beside it (#5461).
 pub fn work_owed_from(config_root: &Path, pool: &str, runner: &str) -> Result<Vec<Owing>, String> {
@@ -509,9 +576,37 @@ pub fn work_owed_from(config_root: &Path, pool: &str, runner: &str) -> Result<Ve
         .iter()
         .filter(|recent| {
             recent.branches_to_fetch.contains_key(pool)
-                || recent.chats_on_pools.values().any(|chat| {
-                    chat.pool == pool && chat.runner.as_deref().is_none_or(|on| on == runner)
-                })
+                || recent
+                    .chats_on_pools
+                    .values()
+                    .any(|chat| chat.pool == pool && chat.runner.as_deref() == Some(runner))
+        })
+        .map(|recent| Owing {
+            plane: recent.plane.clone(),
+            opened: recent.opened,
+        })
+        .collect())
+}
+
+/// **The projects that keep a chat on `pool` whose record can't say which runner it is on**, by
+/// their folders: what a draining runner of the pool may hold that [`work_owed_from`] does not
+/// count. A runner that lists what it holds says whether that chat's work is on it; one too old to
+/// list (before 1.69) can't, so its drain counts these against it (2026-11-26). Why, where the
+/// records can't be read.
+pub fn chats_of_no_recorded_runner(config_root: &Path, pool: &str) -> Result<Vec<Owing>, String> {
+    let loaded = crate::machine::read(config_root);
+    if let Some(why) = loaded.unreadable {
+        return Err(why);
+    }
+    Ok(loaded
+        .store
+        .recents
+        .iter()
+        .filter(|recent| {
+            recent
+                .chats_on_pools
+                .values()
+                .any(|chat| chat.pool == pool && chat.runner.is_none())
         })
         .map(|recent| Owing {
             plane: recent.plane.clone(),
@@ -731,6 +826,30 @@ pub fn chat_on_pool(
     chats_on_pools(config_root, plane).remove(&number)
 }
 
+/// **Where chat `number`'s runner is now** (#4528, #8473): its record names the Docker runner it
+/// started on, and its pool is kept here; then the runners kept here say whether that one is
+/// kept, left behind on another engine, or gone ([`runners::Roster`]). The rule the window ends
+/// links to gone runners by (`links_to_gone_runners_end`), read where nothing was listening as
+/// the runner went. A record that names no runner, a pool not kept, and a roster that says
+/// nothing ([`runners::Roster::read`]) say nothing.
+pub fn where_chat_s_runner_is(
+    config_root: &Path,
+    plane: &Path,
+    number: u32,
+) -> Option<runners::Whereabouts> {
+    let chat = chat_on_pool(config_root, plane, number)?;
+    let runner = chat.runner?;
+    let roster = runners::Roster::read(config_root)?;
+    runners::runner_for(config_root, &chat.pool).ok()?;
+    Some(roster.of(&runner))
+}
+
+/// **Whether chat `number`'s runner is gone for good** (#4528): [`where_chat_s_runner_is`] says
+/// [`runners::Whereabouts::Gone`]. One left behind on another engine is not (#8473).
+pub fn chat_s_runner_gone(config_root: &Path, plane: &Path, number: u32) -> bool {
+    where_chat_s_runner_is(config_root, plane, number) == Some(runners::Whereabouts::Gone)
+}
+
 /// Every chat of the plane kept on a pool, by its number (#4590).
 pub fn chats_on_pools(
     config_root: &Path,
@@ -776,6 +895,22 @@ pub fn workspaces_to_fetch(
     plane: &Path,
 ) -> std::collections::BTreeMap<String, Vec<String>> {
     on_pools(config_root, plane, true)
+}
+
+/// **The pools to warm as the project at `plane` opens** (#7866, #7186 Q5): each pool a workspace
+/// of it runs its chats on ([`workspaces_on_pools`]) that this machine keeps and that warms on
+/// open ([`runners::Pool::warms_on_open`]): reached over SSH, with warming left on. A pool turned
+/// off is reached first by a chat that needs it, and nothing reaches its machine before.
+pub fn to_warm_on_open(config_root: &Path, plane: &Path) -> Vec<runners::Pool> {
+    let named = workspaces_on_pools(config_root, plane);
+    if named.is_empty() {
+        return Vec::new();
+    }
+    runners::pools(config_root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|pool| named.contains_key(pool.name()) && pool.warms_on_open())
+        .collect()
 }
 
 fn on_pools(
@@ -877,6 +1012,26 @@ pub fn follow(
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    follow_with(
+        config_root,
+        docker,
+        name,
+        image,
+        desktop,
+        &crate::dockerpool::remade_name,
+    )
+}
+
+/// [`follow`], a name for the new runner drawn by `draw` where its own is taken
+/// ([`runners::name_for_a_new_runner`]).
+fn follow_with(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+    draw: &runners::Draw<'_>,
+) -> Result<Option<Kept>, Refused> {
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -896,7 +1051,12 @@ pub fn follow(
     if let Ok(kept) = runners::runner_for(config_root, name) {
         on_its_engine(docker, &kept)?;
     }
-    let successor = crate::dockerpool::successor_name(name, image);
+    let successor = runners::name_for_a_new_runner(
+        config_root,
+        name,
+        &crate::dockerpool::successor_name(name, image),
+        draw,
+    )?;
     // What a follow that stopped short of keeping its runner left goes first (#2869).
     clear_leftovers_locked(
         config_root,

@@ -151,19 +151,23 @@ pub(crate) async fn skill_source_installed(
     workspace: Option<String>,
 ) -> Result<Vec<InstalledCopy>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what is installed from the source", move || {
-        flag_on()?;
-        Ok(
-            set::installed_from(held.root(), &source.core(), workspace.as_deref())
-                .iter()
-                .map(|one| InstalledCopy {
-                    member: (&one.member).into(),
-                    changed: one.changed,
-                    on_here: one.on_here,
-                })
-                .collect(),
-        )
-    })
+    crate::answer(
+        "skill_source_installed",
+        "reading what is installed from the source",
+        move || {
+            flag_on()?;
+            Ok(
+                set::installed_from(held.root(), &source.core(), workspace.as_deref())
+                    .iter()
+                    .map(|one| InstalledCopy {
+                        member: (&one.member).into(),
+                        changed: one.changed,
+                        on_here: one.on_here,
+                    })
+                    .collect(),
+            )
+        },
+    )
     .await
 }
 
@@ -180,53 +184,57 @@ pub(crate) async fn skill_set_review(
     to: Option<SkillLevel>,
 ) -> Result<SkillSetReview, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the review of these skills", move || {
-        flag_on()?;
-        let members: Vec<set::Member> = members.iter().map(SkillSetMember::core).collect();
-        let to: Option<verbs::Level> = to.as_ref().map(Into::into);
-        let review = set::review_set(
-            held.root(),
-            act.into(),
-            &members,
-            workspace.as_deref(),
-            to.as_ref(),
-        );
-        // Those the review keeps: one taken out of it changes in no chat.
-        let files: Vec<std::path::PathBuf> = review
-            .skills
-            .iter()
-            .filter(|one| one.cannot.is_none())
-            .filter_map(|one| set::copy_file(held.root(), &one.member))
-            .collect();
-        let turning = matches!(act, SkillSetAct::TurnOff | SkillSetAct::TurnOn)
-            .then_some(workspace.as_deref())
-            .flatten();
-        Ok(SkillSetReview {
-            skills: review
+    crate::answer(
+        "skill_set_review",
+        "reading the review of these skills",
+        move || {
+            flag_on()?;
+            let members: Vec<set::Member> = members.iter().map(SkillSetMember::core).collect();
+            let to: Option<verbs::Level> = to.as_ref().map(Into::into);
+            let review = set::review_set(
+                held.root(),
+                act.into(),
+                &members,
+                workspace.as_deref(),
+                to.as_ref(),
+            );
+            // Those the review keeps: one taken out of it changes in no chat.
+            let files: Vec<std::path::PathBuf> = review
                 .skills
                 .iter()
-                .map(|one| SkillSetReviewed {
-                    member: (&one.member).into(),
-                    changed: one.changed,
-                    cannot: one.cannot.clone(),
-                })
-                .collect(),
-            names: review
-                .names
-                .iter()
-                .map(|one| SkillSetNaming {
-                    namer: one.namer.clone(),
-                    named: one.named.clone(),
-                    member: (&one.member).into(),
-                })
-                .collect(),
-            open_chats: if act.leaves_open_chats() {
-                held.chats().open_using(&files, turning)
-            } else {
-                0
-            },
-        })
-    })
+                .filter(|one| one.cannot.is_none())
+                .filter_map(|one| set::copy_file(held.root(), &one.member))
+                .collect();
+            let turning = matches!(act, SkillSetAct::TurnOff | SkillSetAct::TurnOn)
+                .then_some(workspace.as_deref())
+                .flatten();
+            Ok(SkillSetReview {
+                skills: review
+                    .skills
+                    .iter()
+                    .map(|one| SkillSetReviewed {
+                        member: (&one.member).into(),
+                        changed: one.changed,
+                        cannot: one.cannot.clone(),
+                    })
+                    .collect(),
+                names: review
+                    .names
+                    .iter()
+                    .map(|one| SkillSetNaming {
+                        namer: one.namer.clone(),
+                        named: one.named.clone(),
+                        member: (&one.member).into(),
+                    })
+                    .collect(),
+                open_chats: if act.leaves_open_chats() {
+                    held.chats().open_using(&files, turning)
+                } else {
+                    0
+                },
+            })
+        },
+    )
     .await
 }
 
@@ -242,7 +250,7 @@ pub(crate) async fn skill_set_delete(
     remove_source: Option<SourceRemote>,
 ) -> Result<SkillSetDeleted, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("deleting the skills", move || {
+    crate::answer("skill_set_delete", "deleting the skills", move || {
         flag_on()?;
         let members: Vec<set::Member> = members.iter().map(SkillSetMember::core).collect();
         let remote = remove_source.as_ref().map(SourceRemote::core);
@@ -278,7 +286,7 @@ pub(crate) async fn skill_set_restore(
     under: Vec<DeletedRename>,
 ) -> Result<crate::skillchange::SkillChanged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("bringing the skills back", move || {
+    crate::answer("skill_set_restore", "bringing the skills back", move || {
         flag_on()?;
         let set_of: Vec<(verbs::Deleted, Option<String>)> = ids
             .iter()
@@ -319,18 +327,22 @@ pub(crate) async fn skill_set_turn(
     on: bool,
 ) -> Result<SkillSetTurned, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("turning the skills on or off", move || {
-        flag_on()?;
-        let mut changed = Vec::new();
-        let said = heard(held.root(), |cx| {
-            changed = set::turn_set(cx, &workspace, &names, on)?;
-            Ok(())
-        })?;
-        Ok(SkillSetTurned {
-            notes: said.notes,
-            changed,
-        })
-    })
+    crate::answer(
+        "skill_set_turn",
+        "turning the skills on or off",
+        move || {
+            flag_on()?;
+            let mut changed = Vec::new();
+            let said = heard(held.root(), |cx| {
+                changed = set::turn_set(cx, &workspace, &names, on)?;
+                Ok(())
+            })?;
+            Ok(SkillSetTurned {
+                notes: said.notes,
+                changed,
+            })
+        },
+    )
     .await
 }
 
@@ -345,7 +357,7 @@ pub(crate) async fn skill_set_pin(
     on: bool,
 ) -> Result<SkillSetTurned, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("pinning the skills", move || {
+    crate::answer("skill_set_pin", "pinning the skills", move || {
         flag_on()?;
         let by = (&by).into();
         let mut changed = Vec::new();
@@ -385,28 +397,32 @@ pub(crate) async fn skill_set_lifecycle(
     changes: Vec<SkillSetLifecycle>,
 ) -> Result<SkillSetLifecycled, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("changing the skills' state", move || {
-        flag_on()?;
-        let changes: Vec<(set::Member, purlis_core::skills::Lifecycle)> = changes
-            .into_iter()
-            .map(|one| (one.member.core(), one.lifecycle.into()))
-            .collect();
-        let mut was = Vec::new();
-        let said = heard(held.root(), |cx| {
-            was = set::lifecycle_set(cx, &changes)?;
-            Ok(())
-        })?;
-        Ok(SkillSetLifecycled {
-            notes: said.notes,
-            was: was
-                .iter()
-                .map(|(member, lifecycle)| SkillSetLifecycle {
-                    member: member.into(),
-                    lifecycle: lifecycle.clone().into(),
-                })
-                .collect(),
-        })
-    })
+    crate::answer(
+        "skill_set_lifecycle",
+        "changing the skills' state",
+        move || {
+            flag_on()?;
+            let changes: Vec<(set::Member, purlis_core::skills::Lifecycle)> = changes
+                .into_iter()
+                .map(|one| (one.member.core(), one.lifecycle.into()))
+                .collect();
+            let mut was = Vec::new();
+            let said = heard(held.root(), |cx| {
+                was = set::lifecycle_set(cx, &changes)?;
+                Ok(())
+            })?;
+            Ok(SkillSetLifecycled {
+                notes: said.notes,
+                was: was
+                    .iter()
+                    .map(|(member, lifecycle)| SkillSetLifecycle {
+                        member: member.into(),
+                        lifecycle: lifecycle.clone().into(),
+                    })
+                    .collect(),
+            })
+        },
+    )
     .await
 }
 
@@ -434,7 +450,7 @@ pub(crate) async fn skill_set_move(
     moves: Vec<SkillSetMove>,
 ) -> Result<SkillSetMoved, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("moving the skills", move || {
+    crate::answer("skill_set_move", "moving the skills", move || {
         flag_on()?;
         let moves: Vec<set::Moving> = moves
             .into_iter()
@@ -485,22 +501,26 @@ pub(crate) async fn skill_set_delete_now(
     ids: Vec<String>,
 ) -> Result<SkillSetGone, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("deleting the skills now", move || {
-        flag_on()?;
-        let set_of: Vec<verbs::Deleted> = ids
-            .iter()
-            .map(|id| {
-                serde_json::from_str(id)
-                    .map_err(|_| "That deleted skill is not one this project lists.".to_owned())
+    crate::answer(
+        "skill_set_delete_now",
+        "deleting the skills now",
+        move || {
+            flag_on()?;
+            let set_of: Vec<verbs::Deleted> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::from_str(id)
+                        .map_err(|_| "That deleted skill is not one this project lists.".to_owned())
+                })
+                .collect::<Result<_, String>>()?;
+            let gone = set::delete_now(held.root(), &set_of)?;
+            Ok(SkillSetGone {
+                off_the_list: u32::try_from(gone.off_the_list).unwrap_or(u32::MAX),
+                removed: u32::try_from(gone.removed).unwrap_or(u32::MAX),
+                failed: gone.failed,
             })
-            .collect::<Result<_, String>>()?;
-        let gone = set::delete_now(held.root(), &set_of)?;
-        Ok(SkillSetGone {
-            off_the_list: u32::try_from(gone.off_the_list).unwrap_or(u32::MAX),
-            removed: u32::try_from(gone.removed).unwrap_or(u32::MAX),
-            failed: gone.failed,
-        })
-    })
+        },
+    )
     .await
 }
 
@@ -574,7 +594,7 @@ pub(crate) async fn skill_set_update(
         })
         .collect::<Result<_, String>>()?;
     let executor = views.executor();
-    let (said, undo) = crate::off_the_window("updating the skills", move || {
+    let (said, undo) = crate::answer("skill_set_update", "updating the skills", move || {
         flag_on()?;
         let root = held.root();
         // A skill from an extension's source copies what its own review read, and only while the
@@ -647,7 +667,7 @@ pub(crate) async fn skill_set_update_undo(
             .ok_or_else(gone)?;
         kept.held.remove(at)
     };
-    let done = crate::off_the_window("undoing the update", move || {
+    let done = crate::answer("skill_set_update_undo", "undoing the update", move || {
         flag_on()?;
         let mut refused = false;
         let said = heard_audited(&held, |cx| {

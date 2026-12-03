@@ -20,7 +20,11 @@ const ANSWERED_WITHIN: Duration = Duration::from_millis(500);
 /// The app's answer about this chat's policy, or none: then every family is enforced.
 fn asked() -> Option<Resolved> {
     match crate::brokered::asked(|chat| Ask::Policy(PolicyAsk { chat }), ANSWERED_WITHIN) {
-        Ok(Ok(Answer::Policy { spelled })) => Some(Resolved::parse(&spelled)),
+        // The cause of an enforced family (ADR 0130 §7) changes only the words of its refusal.
+        Ok(Ok(Answer::Policy {
+            spelled,
+            unaccepted,
+        })) => Some(Resolved::parse(&spelled).with_unaccepted(&unaccepted)),
         _ => None,
     }
 }
@@ -47,7 +51,7 @@ pub fn from_the_app() {
     enforcement::log_to(Box::new(logged));
 }
 
-/// `purlis policy`: the project policy (M75, ADR 0127).
+/// `purlis policy`: the project policy (M75, ADR 0133).
 #[derive(clap::Subcommand, Debug)]
 pub enum PolicyCommand {
     /// Print a policy. With `--default`, the shipped default compiled into this build, which a

@@ -38,8 +38,9 @@ pub const DIR_NAME: &str = "pieces";
 /// is *what happened*, this is *the latest observation*.
 pub const SEEN_DIR: &str = "seen";
 
-/// The whole vocabulary, in `charter/pieces.py`'s order, and `removed` after it (#3879).
-pub const EVENTS: [&str; 4] = ["claimed", "done", "abandoned", "removed"];
+/// The whole vocabulary, in `charter/pieces.py`'s order, then `removed` (#3879) and `released`
+/// (#8024).
+pub const EVENTS: [&str; 5] = ["claimed", "done", "abandoned", "removed", "released"];
 
 /// The subset a worker declares about itself, as opposed to what charter observed.
 pub const DECLARATIONS: [&str; 2] = ["done", "abandoned"];
@@ -49,8 +50,8 @@ pub fn dir_for(plane: &Path, ws: &str) -> PathBuf {
     plane.join("workspaces").join(ws).join(DIR_NAME)
 }
 
-/// One of the four things the log can say — the closed vocabulary [`EVENTS`] spells, as a
-/// type, so a caller cannot invent a fifth. There is no `failed`: see the module's heading.
+/// One of the five things the log can say — the closed vocabulary [`EVENTS`] spells, as a
+/// type, so a caller cannot invent a sixth. There is no `failed`: see the module's heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     /// charter cut the worktree. An observation, not a declaration.
@@ -62,6 +63,9 @@ pub enum Event {
     /// The piece's folder was removed (#3879): an observation, as a claim is. It ends any claim
     /// on the folder, whoever held it: the folder is gone.
     Removed,
+    /// A chat let go of the claim it took for a removal that did not happen (#8024): an
+    /// observation, as a claim is, not a declaration. It ends only that chat's own claim.
+    Released,
 }
 
 impl Event {
@@ -72,6 +76,7 @@ impl Event {
             Event::Done => "done",
             Event::Abandoned => "abandoned",
             Event::Removed => "removed",
+            Event::Released => "released",
         }
     }
 }
@@ -149,6 +154,45 @@ pub fn record(
     who: &Who,
     when: Timestamp,
 ) -> Option<PathBuf> {
+    record_line(plane, ws, event, repo, piece, reason, who, when, false)
+}
+
+/// A `claimed` line for a chat's cut that the app fetched first, so its branch name was on no
+/// remote: it carries `originated: true`, which says the chat originated the name (#8356). Only
+/// [`crate::piececmd::add_for_a_chat`] writes one.
+pub fn record_originated(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    who: &Who,
+    when: Timestamp,
+) -> Option<PathBuf> {
+    record_line(
+        plane,
+        ws,
+        Event::Claimed,
+        repo,
+        piece,
+        None,
+        who,
+        when,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_line(
+    plane: &Path,
+    ws: &str,
+    event: Event,
+    repo: &str,
+    piece: &str,
+    reason: Option<&str>,
+    who: &Who,
+    when: Timestamp,
+    originated: bool,
+) -> Option<PathBuf> {
     let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::String);
     let mut line = serde_json::Map::new();
     line.insert("ts".into(), Value::String(iso_seconds(when)));
@@ -164,6 +208,9 @@ pub fn record(
     // Only where a chat speaks (#3901): a line of the person's or the window's is as it was.
     if let Some(chat) = &who.chat {
         line.insert("chat".into(), Value::String(chat.clone()));
+        if originated {
+            line.insert("originated".into(), Value::Bool(true));
+        }
     }
     let path = log_path(plane, ws, who.file());
     #[cfg(unix)]
@@ -589,8 +636,18 @@ pub fn seen_path(plane: &Path, ws: &str, repo: &str, piece: Option<&str>) -> Pat
 /// workspace that is a link holds nothing, so a link a chat plants never shows another
 /// workspace's pieces as this one's.
 pub fn events(plane: &Path, ws: &str) -> Vec<Value> {
+    events_read(plane, ws).0
+}
+
+/// [`events`], and what of workspace `ws`'s piece logs could not be read to give them, each by
+/// its path in the workspace (`pieces/<log>`, or `pieces/` where the folder could not be
+/// listed). A claim in a log that is not read is still a claim, so what decides that nothing
+/// holds a folder reads this (fail closed); a log that is a link, or gone since it was listed,
+/// is not unread.
+pub(crate) fn events_read(plane: &Path, ws: &str) -> (Vec<Value>, Vec<String>) {
+    let (texts, unread) = logs(plane, ws);
     let mut out: Vec<Value> = Vec::new();
-    for text in logs(plane, ws) {
+    for text in texts {
         for raw in text.lines() {
             let Ok(obj) = serde_json::from_str::<Value>(raw) else {
                 continue;
@@ -605,41 +662,68 @@ pub fn events(plane: &Path, ws: &str) -> Vec<Value> {
     // `sorted(out, key=lambda e: e.get("ts") or "")` — a STABLE sort by the timestamp string,
     // so lines with no `ts` keep the order they were read in rather than being dropped.
     out.sort_by_key(ts_key);
-    out
+    (out, unread)
 }
 
 /// The text of every `*.jsonl` log in workspace `ws`'s `pieces/`, by file name, so one device's
-/// log is read whole before the next (`sorted(d.glob("*.jsonl"))`). One that cannot be read is
-/// left out.
-fn logs(plane: &Path, ws: &str) -> Vec<String> {
+/// log is read whole before the next (`sorted(d.glob("*.jsonl"))`), and the path of each that
+/// could not be read, as [`events_read`] names it. No `pieces/` is no log.
+fn logs(plane: &Path, ws: &str) -> (Vec<String>, Vec<String>) {
+    let folder = || format!("{DIR_NAME}/");
+    let mut texts = Vec::new();
+    let mut unread = Vec::new();
     #[cfg(unix)]
     {
-        let Ok(Some(held)) = crate::held::files::folder(plane, ws, &[DIR_NAME], false) else {
-            return Vec::new();
+        let held = match crate::held::files::folder(plane, ws, &[DIR_NAME], false) {
+            Ok(Some(held)) => held,
+            Ok(None) => return (texts, unread),
+            Err(_) => return (texts, vec![folder()]),
         };
-        held.files()
-            .unwrap_or_default()
+        let Ok(names) = held.files() else {
+            return (texts, vec![folder()]);
+        };
+        for name in names
             .into_iter()
             .filter(|name| name.ends_with(".jsonl") && name.len() > ".jsonl".len())
-            .filter_map(|name| crate::held::files::read(&held, &name).ok().flatten())
-            .collect()
+        {
+            match crate::held::files::read(&held, &name) {
+                Ok(Some(text)) => texts.push(text),
+                Ok(None) => {}
+                Err(_) => unread.push(format!("{DIR_NAME}/{name}")),
+            }
+        }
     }
     #[cfg(not(unix))]
     {
-        let Ok(reader) = std::fs::read_dir(dir_for(plane, ws)) else {
-            return Vec::new();
+        let reader = match std::fs::read_dir(dir_for(plane, ws)) {
+            Ok(reader) => reader,
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => return (texts, unread),
+            Err(_) => return (texts, vec![folder()]),
         };
-        let mut files: Vec<PathBuf> = reader
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-            .collect();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for entry in reader {
+            match entry {
+                Ok(entry) => files.push(entry.path()),
+                Err(_) => return (texts, vec![folder()]),
+            }
+        }
+        files.retain(|p| p.extension().is_some_and(|e| e == "jsonl"));
         files.sort();
-        files
-            .into_iter()
-            .filter_map(|file| std::fs::read_to_string(file).ok())
-            .collect()
+        // A log that is a link holds nothing, as on unix (#1082).
+        files.retain(|p| p.symlink_metadata().is_ok_and(|meta| !meta.is_symlink()));
+        for file in files {
+            match std::fs::read_to_string(&file) {
+                Ok(text) => texts.push(text),
+                Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => unread.push(format!(
+                    "{DIR_NAME}/{}",
+                    file.file_name()
+                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+                )),
+            }
+        }
     }
+    (texts, unread)
 }
 
 /// Python's truthiness for the two shapes that reach these fields: a non-empty string, a

@@ -99,6 +99,48 @@ pub fn add(
     now: Timestamp,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
+    add_cut(
+        plane, ws, repo, piece, branch, base, vet, hosts, who, now, false, say,
+    )
+}
+
+/// [`add`], as the app cuts for a chat once it has fetched the clone's remote (#8356): a cut
+/// that succeeds took a branch name no remote had, so its claim says the chat originated it
+/// ([`pieces::record_originated`]).
+#[allow(clippy::too_many_arguments)]
+pub fn add_for_a_chat(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+    vet: Option<worktree::Vet<'_>>,
+    hosts: Option<&[String]>,
+    who: &Who,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    add_cut(
+        plane, ws, repo, piece, branch, base, vet, hosts, who, now, true, say,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_cut(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+    vet: Option<worktree::Vet<'_>>,
+    hosts: Option<&[String]>,
+    who: &Who,
+    now: Timestamp,
+    originated: bool,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     say(Say::Info(format!("workspace: {ws}").into()));
     // A cut is vetted only for a sandboxed chat (qw387), whose sandbox does not reach the new
     // folder: it is told so, and not told to enter it (#5770).
@@ -124,7 +166,12 @@ pub fn add(
             // The check above is not the mutex — git is. A worker that won between that check
             // and git's own lock leaves a failure that reads like a broken repo unless charter
             // looks again, so it looks: the cause is read off reality, not off git's English.
-            if let Some(held) = holder(plane, ws, repo, piece, branch_name) {
+            // A cut that made the folder and then could not note its branch left the folder
+            // behind: that is not a race, and `holder` would call it one.
+            let cut_but_not_noted = matches!(refusal, Refusal::BranchNotNoted { .. });
+            if let Some(held) =
+                holder(plane, ws, repo, piece, branch_name).filter(|_| !cut_but_not_noted)
+            {
                 return taken(piece, &held, say);
             }
             say(Say::Fail(refusal.to_string().into()));
@@ -133,7 +180,12 @@ pub fn add(
     };
     // The worktree is the claim; this records who took it. Best-effort: a claim git granted
     // is not undone by a log that could not be written — but it is said.
-    if pieces::record(plane, ws, Event::Claimed, repo, piece, None, who, now).is_none() {
+    let claimed = if originated {
+        pieces::record_originated(plane, ws, repo, piece, who, now)
+    } else {
+        pieces::record(plane, ws, Event::Claimed, repo, piece, None, who, now)
+    };
+    if claimed.is_none() {
         say(Say::Warn(
             format!(
                 "the piece log could not be written, so this claim is not recorded: {}",
@@ -241,6 +293,19 @@ pub fn declare(
         ));
         return 1;
     };
+    declare_at(plane, &here, what, who, now, say)
+}
+
+/// [`declare`], for the branch folder `here` names: what the app runs for a chat that may not
+/// write the piece log itself (#8357), once the folder's claim lets it.
+pub fn declare_at(
+    plane: &Path,
+    here: &worktree::Located,
+    what: Declaration<'_>,
+    who: &Who,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     let (ws, repo, piece) = (&here.workspace, &here.repo, &here.piece);
     match pieces::declare(plane, ws, repo, piece, what, who, now) {
         Ok(declared) => {
@@ -478,6 +543,37 @@ pub fn remove_for_a_chat(
     )
 }
 
+/// `purlis worktree adopt <repo> <piece>` (#7594): records the branch the piece is on as the one
+/// it was cut for, once, for a piece cut before purlis kept that note and whose folder is not
+/// named as its branch. The person's own: the caller refuses it in a chat.
+pub fn adopt(plane: &Path, ws: &str, repo: &str, piece: &str, say: &mut dyn FnMut(Say)) -> u8 {
+    let found = worktree::path_for(plane, ws, repo, piece)
+        .map_err(|e| e.to_string())
+        .and_then(|folder| {
+            worktree::confine::within_workspace(plane, ws, &folder).map_err(|e| e.to_string())
+        })
+        .and_then(|folder| {
+            if folder.symlink_metadata().is_err() {
+                return Err(format!(
+                    "workspace '{ws}' has no branch folder {repo} \u{b7} {piece}: `purlis worktree \
+                     list` shows those it has"
+                ));
+            }
+            let clone = worktree::clone_dir(plane, ws, repo).map_err(|e| e.to_string())?;
+            worktree::record::adopt(plane, &clone, &folder)
+        });
+    match found {
+        Ok(said) => {
+            say(Say::Info(format!("{repo} \u{b7} {piece}: {said}").into()));
+            0
+        }
+        Err(why) => {
+            say(Say::Fail(why.into()));
+            1
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn remove_as(
     plane: &Path,
@@ -525,6 +621,8 @@ fn remove_as(
     // folder holds is lost with it, so it goes without `--force`, and the branch stays unless
     // `--delete-branch` asks it to go (ADR 0110). Uncommitted work still refuses it.
     // Where the forge could not be asked, a refusal says so (#5439).
+    // Read before the judge, so a commit made after it keeps the branch (#8048).
+    let tip = worktree::standing::tip_of_piece(plane, ws, repo, piece);
     let read = if force {
         Read::Neither
     } else {
@@ -619,7 +717,9 @@ fn remove_as(
                     )
                 )
                 && removed.branch.as_deref().is_some_and(|branch| {
-                    worktree::standing::drop_carried(plane, ws, repo, branch)
+                    tip.as_deref().is_some_and(|tip| {
+                        worktree::standing::drop_at(plane, ws, repo, branch, tip)
+                    })
                 });
             if delete_branch && dropped {
                 if let Some(b) = &removed.branch {
@@ -708,6 +808,8 @@ fn branch_of_a_gone_folder(
         ));
         Some(1)
     };
+    // Read before the judge, so a commit made after it keeps the branch (#8048).
+    let tip = worktree::standing::tip(plane, ws, repo, &branch);
     if let Some(crate::dispatchplace::InFolder::Task(record)) =
         crate::dispatchplace::held_in_folder(plane, ws, repo, piece)
         && record.running()
@@ -715,7 +817,13 @@ fn branch_of_a_gone_folder(
         return kept("its task has not ended", say);
     }
     let why = match crate::finished::branch_only(plane, ws, repo, &branch, forge)? {
-        Ok(commits) => commits.why_its_branch_goes(),
+        Ok(commits) => {
+            match crate::sweep::its_branch(commits, crate::sweep::BranchPolicy::DeleteReached) {
+                crate::sweep::ItsBranch::Deleted(why) => why,
+                crate::sweep::ItsBranch::Kept(kept_by) => return kept(&kept_by.why(), say),
+                crate::sweep::ItsBranch::None => return kept("it is on no branch", say),
+            }
+        }
         Err(why) => return kept(&why.why(), say),
     };
     if registered.is_some() {
@@ -728,7 +836,10 @@ fn branch_of_a_gone_folder(
                 .into(),
         ));
     }
-    if worktree::standing::drop_carried(plane, ws, repo, &branch) {
+    if tip
+        .as_deref()
+        .is_some_and(|tip| worktree::standing::drop_at(plane, ws, repo, &branch, tip))
+    {
         say(Say::Done(
             format!("Deleted branch {branch}, whose folder was already gone ({why})").into(),
         ));
@@ -822,8 +933,10 @@ const REGENERATED_AT: [&str; 3] = [
 /// those with a closing slash): a `.env`, or a `results/`, is the task's. `target/`, `dist/` and
 /// `.astro/` are names a person could use too, as is `node_modules/`, so each counts only beside
 /// the manifest of the build that writes it, or, for `node_modules/`, holding nothing but
-/// Vite's cache. None counts with a repository inside it.
-fn regenerated(folder: &Path, path: &str) -> bool {
+/// Vite's cache. A `logs/` counts beside a `package.json` holding only logs (#7406). Nothing
+/// else counts, a build's copy of a tracked folder included (ADR 0110, amended 2026-11-28;
+/// a repo will declare such folders, #8013). None counts with a repository inside it.
+pub(crate) fn regenerated(folder: &Path, path: &str) -> bool {
     let Some(dir) = path.strip_suffix('/') else {
         return false;
     };
@@ -843,12 +956,26 @@ fn regenerated(folder: &Path, path: &str) -> bool {
         // its own, beside no manifest, which holds nothing else (#4500).
         "node_modules" => beside("package.json") || holds_only(&folder.join(dir), ".vite"),
         "target" => beside("Cargo.toml"),
+        // What a package's runs log, its e2e runner's above all (#7406): logs and nothing else.
+        "logs" => beside("package.json") && holds_only_logs(&folder.join(dir)),
         _ => REGENERATED_AT.iter().any(|end| {
             dir.strip_suffix(end)
                 .is_some_and(|before| before.is_empty() || before.ends_with('/'))
         }),
     };
     named && !may_hold_a_repository(&folder.join(dir))
+}
+
+/// Whether every entry of `dir` is a file named `*.log`: an empty one is too.
+fn holds_only_logs(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.into_iter().all(|entry| {
+            entry.is_ok_and(|entry| {
+                entry.file_type().is_ok_and(|kind| kind.is_file())
+                    && entry.file_name().to_string_lossy().ends_with(".log")
+            })
+        })
+    })
 }
 
 /// Whether every entry of `dir` is a folder named `name`: an empty one is too.

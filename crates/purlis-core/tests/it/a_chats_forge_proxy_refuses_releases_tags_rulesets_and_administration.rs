@@ -48,7 +48,20 @@ fn rulesets_and_branch_protection_are_refused_to_read_and_to_write() {
     let s = Scene::single();
     for (method, host, target) in [
         ("POST", "api.github.com", "/repos/acme/app/rulesets"),
-        ("GET", "api.github.com", "/repos/acme/app/rulesets"),
+        (
+            "GET",
+            "api.github.com",
+            "/repos/acme/app/rulesets/9/history",
+        ),
+        ("GET", "api.github.com", "/repos/acme/app/rules"),
+        ("GET", "api.github.com", "/repos/acme/app/rules/branches"),
+        ("PUT", "api.github.com", "/repos/acme/app/rulesets/9"),
+        ("DELETE", "api.github.com", "/repos/acme/app/rulesets/9"),
+        (
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/rules/branches/main",
+        ),
         (
             "PUT",
             "api.github.com",
@@ -154,14 +167,10 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
         (
             "POST",
             "api.github.com",
-            "/repos/acme/app/actions/runs/9/rerun",
+            "/repos/acme/app/actions/runs/9/cancel",
         ),
         ("POST", "gitlab.com", "/api/v4/projects/42/pipeline"),
-        (
-            "POST",
-            "gitlab.com",
-            "/api/v4/projects/42/pipelines/9/retry",
-        ),
+        ("POST", "gitlab.com", "/api/v4/projects/42/trigger/pipeline"),
         (
             "POST",
             "gitlab.com",
@@ -282,7 +291,8 @@ fn a_push_whose_commands_cannot_be_read_is_refused() {
     let gzip = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0];
     for (name, body) in [
         ("no body", Vec::new()),
-        ("a flush alone", b"0000".to_vec()),
+        // A flush alone is git's probe ahead of a large push, which is let through (#7878).
+        ("two flushes", b"00000000".to_vec()),
         ("gzip", gzip.to_vec()),
         ("not a command", b"0008abcd0000".to_vec()),
         ("a length past the body", b"00ffxx".to_vec()),

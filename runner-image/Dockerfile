@@ -11,10 +11,23 @@
 # it. Nothing else of the repository is in the context, so nothing else can reach the image.
 #
 # The base is Ubuntu 26.04 LTS. The binary is compiled on Ubuntu 24.04 and needs glibc 2.39 or
-# later; a newer glibc runs what an older one linked. The base is pinned by the digest of its
-# multi-architecture index; Dependabot proposes the next one. The packages are the archive's
-# current ones at build time, so every build of `main` carries the security fixes of that day.
-# `gh` and `glab` alone are pinned, below, so a fix in either waits for a new pin.
+# later; a newer glibc runs what an older one linked. Ubuntu is pinned by the digest of its
+# multi-architecture index; Dependabot proposes the next one.
+#
+# **Two parts, and only the first asks Ubuntu's archive** (#8248). The `base` stage is the OS,
+# its packages, gh and glab, and the image's user. It is built on main by
+# `.github/workflows/runner-image-base.yml`, every week and whenever this file's stages up to and
+# including `base` change, pushed to `ghcr.io/purlis/purlis-runner-base` for both architectures,
+# attested, and pinned by digest in `runner-image/base.json` beside that text's digest. Every CI
+# build of this file is handed the pin as `BASE` (`tools/fixture-images.mjs --manifest
+# runner-image/base.json from runner-base`) and adds only purlis's own layers, the last stage, so
+# no test build fetches a package from the archive. The pin moves only when its pull request
+# merges. A release is handed no `BASE`: the default below builds the base from the archive, so a
+# released image takes the packages current on the day it is built. So does a CI build whose pin
+# that text has moved past, or that has none, and it says so. `gh` and `glab` are pinned, below,
+# so a fix in either waits for a new version here.
+ARG BASE=base
+
 
 # `gh` and `glab` (#4354): each vendor's own release package, pinned by version and checked by
 # SHA-256 as the file is fetched, for the architecture being built. The sums were read from each
@@ -37,7 +50,7 @@ ADD --checksum=sha256:2b9989364afacf34a9a75328a241b596df4318cfc8c11f437b8d65ca24
 
 FROM forge-programs-${TARGETARCH} AS forge-programs
 
-FROM ubuntu:26.04@sha256:065aa8626841f16057b78b027b464cd59c4fac36c204c72dcbf48d66f5fa8a96
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
 
 # git: a chat's clone and branches. ca-certificates: every TLS connection a chat makes.
 # tini: PID 1, which reaps what a chat's programs leave behind when the host is not there to.
@@ -63,6 +76,9 @@ RUN --mount=type=bind,from=forge-programs,target=/forge-programs \
  && groupadd --gid 10001 purlis \
  && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/purlis --shell /bin/bash purlis \
  && chmod 0700 /home/purlis
+
+# purlis's own layers, on the pinned base or the one built above. Nothing below fetches anything.
+FROM ${BASE}
 
 COPY --chmod=0755 purlis /usr/local/bin/purlis
 # purlis's plugin, beside the binary, where `purlis serve` finds it: a sandboxed Claude Code

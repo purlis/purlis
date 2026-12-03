@@ -585,7 +585,12 @@ impl Relayed {
         }
         if Heeding::waits(&heard) {
             let heeding = Arc::clone(&self.heeding);
-            let exec = matches!(heard, purlis_core::hookwire::relay::Heard::SecretExec(_));
+            // Each is known from its admission: one that will not be heard is let go of.
+            let known = matches!(
+                heard,
+                purlis_core::hookwire::relay::Heard::SecretExec(_)
+                    | purlis_core::hookwire::relay::Heard::Permission(_)
+            );
             let replies = Arc::clone(&reply);
             let pool = self.pool.clone();
             let spawned = std::thread::Builder::new()
@@ -595,9 +600,9 @@ impl Relayed {
                 });
             if let Err(why) = spawned {
                 tracing::warn!("purlis: a chat's ask could not be heard ({why})");
-                // A secret exec that will not run keeps no input, and its host is told so
-                // (#2271).
-                if exec {
+                // A secret exec that will not run keeps no input, a permission ask that will
+                // not be held is not, and its host is told so (#2271, #3800).
+                if known {
                     self.heeding.not_begun(link, id, &replies);
                 }
             }

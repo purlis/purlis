@@ -1,15 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! A project's chats run in the session host, the default since #2004 (#1998).
+//! A project's chats run in the session host, and nowhere else (#1998, #2004, #2005).
 //!
-//! **One build holds both ways of running a chat, for the migration only** (spec #1974, ruled
-//! 2026-10-14): in the session host the window started ([`HostedSessions`], the default), or in
-//! the window's own process ([`crate::sessions::Sessions`]) where the start-time switch says so
-//! ([`SWITCH`] set to `0`), chosen once as the app starts ([`chats_run_in_the_host`]) and never
-//! switched while it runs. #2005 deletes the window's own path. With no host of the window's
-//! own, the window runs no chats and says why: there is no fallback to the window's own process
-//! (ADR 0068, Ruled 3).
+//! **There is one way of running a chat**: in the session host the window started
+//! ([`HostedSessions`]). The start-time switch that ran them in the window's own process was
+//! deleted with that path (#2005, spec #1974). With no host of the window's own, the window runs
+//! no chats and says why: there is no fallback to the window's own process (ADR 0068, Ruled 3).
 //!
 //! **Above the seam nothing changes.** The window composes a chat's start as it always has (its
 //! sandbox, its hooks, its `PATH`), and hands the host that start as its [`Launch`];
@@ -62,6 +59,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_core::engine::Size;
+use purlis_core::runners::{Roster, Whereabouts};
 use purlis_session_protocol::link::{Acceptor, Link};
 use purlis_session_protocol::session::{
     self, Answer, Client, Command, Events, Exit, HeldProgram, Launch, ProgramKind, Pushed,
@@ -72,26 +70,18 @@ use purlis_session_protocol::view::{Chunk, Opened, Reader, Viewer};
 use purlis_core::hookwire::relay::{Heard, Replied, Reply};
 
 use crate::hooks::Relayed;
-use crate::host::{Ends, Named, Opening, Readiness, Reconnecting, SessionHost, Sink, Watching};
+use crate::host::{
+    Ends, Named, Opening, Readiness, Reconnecting, SessionHost, Sink, Watching, Whole,
+};
 use crate::reconnecting::Reconnection;
 use crate::sessions::{ENDED, STOPPED};
 
-/// The start-time switch: set to `0`, it runs this launch's chats in the window's own process,
-/// the way back while the window's own path is still built (#2004). Read once, as the app
-/// starts; internal to the migration, and gone with it (#2005, spec #1974).
-pub const SWITCH: &str = "PURLIS_CHATS_IN_THE_HOST";
+/// The start-time switch of the migration (#1998, #2004), deleted with the window's own path
+/// (#2005). It is never read to choose anything: a launch that still has it set logs once that
+/// it is ignored (`where_chats_run`), for a person who set it as the way back.
+pub const RETIRED_SWITCH: &str = "PURLIS_CHATS_IN_THE_HOST";
 
-/// Whether this launch runs its chats in the session host: the default, and anything but
-/// [`SWITCH`] set to `0`, which is the window's own process.
-pub fn chats_run_in_the_host() -> bool {
-    switched_on(purlis_core::envvar::var(SWITCH).as_deref())
-}
-
-fn switched_on(value: Option<&str>) -> bool {
-    value != Some("0")
-}
-
-/// **What a launch whose chats run in the session host makes of its planes** (#1998 to #2003):
+/// **What a launch makes of its planes** (#1998 to #2003):
 /// every project's chats run in the host `connection` reaches, over a link of each root's own;
 /// their hooks are heard through the host, which owns each project's hook channel, so nothing
 /// in the window reports anywhere (#2000); and the host writes the event log, the window
@@ -128,9 +118,8 @@ pub fn chats_in_the_host(
 
 /// Why a chat whose profile hands it credentials is not started in the session host (#2036).
 pub const NOT_HANDED_IN_THE_HOST: &str = "this chat's profile signs it in with credentials from \
-     your vault, and purlis hands those only to a chat the window starts, never over the link to \
-     the session host, so nothing was started. Start purlis with PURLIS_CHATS_IN_THE_HOST=0 to \
-     run it in the window.";
+     your vault, and purlis does not yet hand those over the link to the session host, so \
+     nothing was started. Start it on a profile that signs in through its harness.";
 
 /// Why the window's own launch of a harness is not sent to a runner (#2446): a runner composes
 /// its harness chats, with the sandbox it compiles for itself (ADR 0068, amended for #2217).
@@ -149,11 +138,18 @@ const LINK_WITHIN: Duration = Duration::from_secs(30);
 /// Every repository a runner holds, and what it could not look through (1.69, #4569).
 pub(crate) type ReposHeld = (Vec<purlis_session_protocol::session::RepoHeld>, Vec<String>);
 
-/// How long a command waits for the host's answer.
-pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+/// How long a command waits for the host's answer where no pool's limit is to hand: this
+/// machine's own host. The default of a pool's "Longest wait for a runner's answer", never a
+/// number of its own (#4470).
+pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 
 /// What a command no host answered in time says.
 const NOT_IN_TIME: &str = "the session host did not answer in time";
+
+/// The names the host's two deadlines go by in the diagnostic log where they expire
+/// ([`purlis_core::applog::expired`], FS-M1a #7893): its link's readiness, and its answer.
+const HOST_LINK: &str = "the session host's link";
+const HOST_ANSWER: &str = "the session host's answer";
 
 /// What a call the host did not carry out comes to: the host's own refusal where it gave one,
 /// else what went wrong on the link, in this window's words.
@@ -178,12 +174,23 @@ fn refusal_of(
 pub(crate) const A_CLOSE_WAITS_AT_MOST: Duration = Duration::from_secs(1);
 
 /// **What one send of code is held to** (spec #4275): the most bytes, the longest time, what the
-/// host is told of them, and the limit a send that ran out of time hit.
+/// host is told of them, and the limit a send that ran out of time hit. **A send that keeps moving
+/// runs to its longest time; one where nothing moves for `stalls_after` ends there** (#3070), and
+/// what has moved is counted in `moved` as it goes, for its start's step line.
 struct SendHeld {
     most: u64,
     within: Duration,
     given: Option<session::CodeHeld>,
     late: Option<purlis_core::poollimits::LimitHit>,
+    /// How long nothing may move before the send is given up as stalled.
+    stalls_after: Duration,
+    /// How long the host may take to open the code stream, where that is bounded: a start's
+    /// send alone (#3070), whose host opens it as it is asked. A move waits its whole time.
+    opens_within: Option<Duration>,
+    /// The bytes of the bundle written on the code stream so far.
+    moved: purlis_session_protocol::code::Moved,
+    /// The bundle's bytes in all, as measured here before it goes.
+    bytes: u64,
 }
 
 impl SendHeld {
@@ -194,6 +201,10 @@ impl SendHeld {
             within: purlis_host::TRANSFER_WITHIN,
             given: None,
             late: None,
+            stalls_after: purlis_session_protocol::code::STALLS_AFTER,
+            opens_within: None,
+            moved: purlis_session_protocol::code::Moved::default(),
+            bytes: 0,
         }
     }
 }
@@ -209,6 +220,15 @@ const UNTIL_THE_HOST_SAYS: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What a start the person cancelled says: never shown, since its dialog has closed.
 pub(crate) const START_CANCELLED: &str = "the person cancelled this start";
+
+/// **The person's Cancel ended a transfer of a start** (#8496): said as [`START_CANCELLED`].
+pub(crate) struct Cancelled;
+
+impl From<Cancelled> for String {
+    fn from(Cancelled: Cancelled) -> Self {
+        START_CANCELLED.to_owned()
+    }
+}
 
 /// The code of a start that was cancelled, which is the window's own, never a host's.
 const CANCELLED: &str = "cancelled";
@@ -328,7 +348,7 @@ pub const ENDED_WITH_THE_HOST: &str = "Hangup";
 /// The signal a host said a program ended by. It is free text from the host, and
 /// [`ITS_RUNNER_WENT`] is the window's word alone, so a host saying it says something else.
 fn a_hosts_signal(signal: String) -> String {
-    if signal == ITS_RUNNER_WENT {
+    if signal == ITS_RUNNER_WENT || signal == ITS_RUNNER_LEFT_BEHIND {
         format!("{signal} (as its host said)")
     } else {
         signal
@@ -338,6 +358,10 @@ fn a_hosts_signal(signal: String) -> String {
 /// What is told of a chat that already ended with its host when its runner then goes for good
 /// (#4421): its program did not end again, and whoever hears this only learns the second part.
 pub const ITS_RUNNER_WENT: &str = "RunnerGone";
+
+/// [`ITS_RUNNER_WENT`], for a runner purlis **left behind on another Docker engine** (#8473): its
+/// home, with the chat's conversation, is still there, though purlis never links to it again.
+pub const ITS_RUNNER_LEFT_BEHIND: &str = "RunnerLeftBehind";
 
 /// What a view is written before the screen of its next epoch: a full reset, so a pane drawn
 /// from a fresh snapshot after its view fell behind starts from blank, as the snapshot assumes.
@@ -415,6 +439,11 @@ pub struct Connection {
     dial: Mutex<Option<Dial>>,
     /// The link each project root is held on, by the root (#2178).
     projects: Mutex<HashMap<PathBuf, Arc<HostLink>>>,
+    /// The Start each program started over a link of this connection was started for, until a
+    /// view of it is first drawn (#7864): the connection's, not the link's, and one for every link
+    /// it opens, so a project held on a link made again, the one it started over gone or not,
+    /// draws its chats' first views as part of the Starts that made them (#7927).
+    starts: Starts,
     /// The links each project root was held on until their runner began to drain (#4248): each
     /// still carries what was started over it, until its runner is kept no more.
     left_on_draining: Mutex<HashMap<PathBuf, Vec<Arc<HostLink>>>>,
@@ -489,6 +518,13 @@ pub type Dial = Arc<
 struct LostChat {
     /// That host was a runner gone for good, then or since (#4350, #4421).
     with_the_runner: bool,
+    /// The pool it ran on was forgotten here (#7187, Pool forgotten): the runner and its home
+    /// may be there still, but this machine no longer reaches them.
+    pool_forgotten: bool,
+    /// That host was a runner purlis left behind on another Docker engine, then or since
+    /// (#8473): its home volume, named here, still holds the chat's conversation, though purlis
+    /// never links to that runner again.
+    left_behind_in: Option<String>,
     /// The runner it ended on, as [`HostLink::reached_runner`] names it, where its host said.
     on: Option<String>,
 }
@@ -496,11 +532,84 @@ struct LostChat {
 /// The chats of one project whose program ended with their host, by number.
 type LostChats = Arc<Mutex<HashMap<u32, LostChat>>>;
 
+/// **Marks each chat of `lost` that `went` says was on a runner gone for good or left behind on
+/// another engine, and tells it through `ended`** (#4421, #8473): once, off the caller's thread,
+/// in the words for where its runner is. Nothing resumes it now.
+///
+/// A chat whose host was too old to name its runner (`on` is None) is judged where `recorded`, the
+/// config home this machine keeps its runners in and the project's plane, has its record of where
+/// it started (`chatsOnPools`) name a runner ([`purlis_core::pools::where_chat_s_runner_is`],
+/// #8470). A record that names no runner says nothing, and such a chat is marked only with its pool.
+fn tell_lost_on_a_gone_runner(
+    lost: &LostChats,
+    ended: &Mutex<Option<Ends>>,
+    went: &dyn Fn(Option<&str>) -> Whereabouts,
+    recorded: Option<(&Path, &Path)>,
+) {
+    // Read off the lock: each reads this machine's store and its runners.
+    let unnamed: Vec<u32> = lock(lost)
+        .iter()
+        .filter(|(_, chat)| {
+            !chat.with_the_runner && chat.left_behind_in.is_none() && chat.on.is_none()
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    let by_record: HashMap<u32, Whereabouts> =
+        recorded.map_or_else(HashMap::new, |(config, plane)| {
+            unnamed
+                .into_iter()
+                .filter_map(|id| {
+                    purlis_core::pools::where_chat_s_runner_is(config, plane, id)
+                        .map(|now| (id, now))
+                })
+                .collect()
+        });
+    let marked: Vec<(u32, &'static str)> = lock(lost)
+        .iter_mut()
+        .filter(|(_, chat)| !chat.with_the_runner && chat.left_behind_in.is_none())
+        .filter_map(|(id, chat)| {
+            let now = match went(chat.on.as_deref()) {
+                Whereabouts::Kept if chat.on.is_none() => {
+                    by_record.get(id).cloned().unwrap_or(Whereabouts::Kept)
+                }
+                now => now,
+            };
+            match now {
+                Whereabouts::Kept => None,
+                Whereabouts::Gone => {
+                    chat.with_the_runner = true;
+                    Some((*id, ITS_RUNNER_WENT))
+                }
+                Whereabouts::LeftBehind { home } => {
+                    chat.left_behind_in = Some(home);
+                    Some((*id, ITS_RUNNER_LEFT_BEHIND))
+                }
+            }
+        })
+        .collect();
+    let tell = lock(ended).clone();
+    if let Some(tell) = tell.filter(|_| !marked.is_empty()) {
+        // Off the caller's thread: each tell writes files and types into the asking chat.
+        let told = std::thread::Builder::new()
+            .name("purlis-runner-went".into())
+            .spawn(move || {
+                for (id, said) in marked {
+                    tell(id, purlis_core::session::Exit::Signal(said.to_owned()));
+                }
+            });
+        if let Err(why) = told {
+            tracing::warn!("purlis: chats on a gone runner were not told: {why}");
+        }
+    }
+}
+
 /// What a connection tells a project's chats through when a runner goes (#4421). Weak: a project
 /// let go of hears no more, and its next launch reads its tasks from their records.
 struct HearsOfGoneRunners {
     lost: std::sync::Weak<Mutex<HashMap<u32, LostChat>>>,
     ended: std::sync::Weak<Mutex<Option<Ends>>>,
+    /// The project's plane, where this machine keeps where each of its chats started (#8470).
+    plane: PathBuf,
 }
 
 #[derive(Default)]
@@ -558,81 +667,85 @@ impl Connection {
     }
 
     /// **The pool `pool` was removed from this machine**: every link the window holds to its
-    /// runner ends, each chat on it told it ended with that runner (#4350), and whatever comes
+    /// runner ends, each chat on it told it ended with that runner (#4350), or that it was left
+    /// behind where the removal left that runner on another engine (#8473), and whatever comes
     /// next is dialled anew, by the name, to the runner kept under it now. What the window held
     /// against that name goes too: a pool added under it is a new runner.
-    pub fn pool_removed(&self, pool: &str) {
+    ///
+    /// `forgotten` is a pool the person only forgot here (#7187): its runner and its home may be
+    /// there still, so its chats end as **Pool forgotten**, and not with the runner.
+    pub fn pool_removed(&self, pool: &str, forgotten: bool) {
         lock(&self.untrusted).remove(pool);
+        purlis_core::sshroute::pool::pool_gone(pool);
+        // A runner the removal left behind on another engine is said so, not gone (#8473).
+        let roster = self
+            .runners_config()
+            .map(|config| Roster::after_a_removal(&config))
+            .unwrap_or_default();
+        let at =
+            |runner: Option<&str>| runner.map_or(Whereabouts::Gone, |runner| roster.of(runner));
         for link in self.links_of_pool(pool) {
-            link.end_with_its_runner();
+            if forgotten {
+                link.end_with_its_pool_forgotten();
+            } else {
+                link.end_off_its_runner(at(link.reached_runner()));
+            }
+        }
+        // Forgetting a pool is not its runner going: none of its chats is said to have ended
+        // with it, though a link's end, heard on another thread, was recorded first (#8488).
+        if forgotten {
+            return;
         }
         let of_it = lock(&self.pools).get(pool).cloned();
         if let Some(of_it) = of_it {
-            of_it.runner_went(&|_| true);
+            of_it.runner_went(&at, None);
         }
     }
 
-    /// `lost` and `ended`, one project's, hear when a runner of this connection goes.
-    fn hears_of_gone_runners(&self, lost: &LostChats, ended: &Arc<Mutex<Option<Ends>>>) {
+    /// `lost` and `ended`, the project at `plane`'s, hear when a runner of this connection goes.
+    fn hears_of_gone_runners(
+        &self,
+        lost: &LostChats,
+        ended: &Arc<Mutex<Option<Ends>>>,
+        plane: &Path,
+    ) {
         let mut hearing = lock(&self.hear_of_gone_runners);
         hearing.retain(|one| one.lost.strong_count() > 0);
         hearing.push(HearsOfGoneRunners {
             lost: Arc::downgrade(lost),
             ended: Arc::downgrade(ended),
+            plane: plane.to_path_buf(),
         });
     }
 
-    /// **A runner went for good, and chats that ended earlier were on it** (#4421): `went` says
-    /// which, by the runner each ended on. Each is marked and told once. Nothing resumes it now.
-    fn runner_went(&self, went: &dyn Fn(Option<&str>) -> bool) {
-        let hearing: Vec<(LostChats, Arc<Mutex<Option<Ends>>>)> = lock(&self.hear_of_gone_runners)
+    /// **A runner went for good, or was left behind on another engine, and chats that ended
+    /// earlier were on it** (#4421, #8473): `went` says which, by the runner each ended on, and,
+    /// for one whose host named none, its record of where it started, in the runners kept under
+    /// `config` (#8470). Each is marked and told once. Nothing resumes it now.
+    fn runner_went(&self, went: &dyn Fn(Option<&str>) -> Whereabouts, config: Option<&Path>) {
+        let hearing: Vec<_> = lock(&self.hear_of_gone_runners)
             .iter()
-            .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?)))
+            .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?, one.plane.clone())))
             .collect();
-        for (lost, ended) in hearing {
-            let marked: Vec<u32> = lock(&lost)
-                .iter_mut()
-                .filter(|(_, chat)| !chat.with_the_runner && went(chat.on.as_deref()))
-                .map(|(id, chat)| {
-                    chat.with_the_runner = true;
-                    *id
-                })
-                .collect();
-            let tell = lock(&ended).clone();
-            if let Some(tell) = tell.filter(|_| !marked.is_empty()) {
-                // Off the caller's thread: each tell writes files and types into the asking chat.
-                let told = std::thread::Builder::new()
-                    .name("purlis-runner-went".into())
-                    .spawn(move || {
-                        for id in marked {
-                            tell(
-                                id,
-                                purlis_core::session::Exit::Signal(ITS_RUNNER_WENT.to_owned()),
-                            );
-                        }
-                    });
-                if let Err(why) = told {
-                    tracing::warn!("purlis: chats on a gone runner were not told: {why}");
-                }
-            }
+        for (lost, ended, plane) in hearing {
+            let recorded = config.map(|config| (config, plane.as_path()));
+            tell_lost_on_a_gone_runner(&lost, &ended, went, recorded);
         }
     }
 
     /// **Each link to a runner kept no more ends** (#4168): made again in its place, or removed
     /// outside purlis as it drained, its chats do not exist on any runner now, so each is told it
-    /// ended with that runner (#4350) rather than staying dimmed as if it would come back. Only for a Docker pool whose
-    /// runners this machine reads; a list that cannot be read, or is empty, says nothing.
+    /// ended with that runner (#4350) rather than staying dimmed as if it would come back. One
+    /// left behind on another engine ends too, and each of its chats is told that instead
+    /// (#8473): its conversation is still in that runner's home. Only for a Docker pool whose
+    /// runners this machine reads; a roster that says nothing ([`Roster::read`]) says nothing.
     pub fn links_to_gone_runners_end(&self, config: &Path) {
-        let Some(kept) = purlis_core::runners::read(config)
-            .ok()
-            .filter(|kept| !kept.is_empty())
-        else {
+        let Some(roster) = Roster::read(config) else {
             return;
         };
-        let gone = |link: &Arc<HostLink>| {
-            link.reached_runner()
-                .is_some_and(|runner| !kept.iter().any(|one| one.name() == runner))
-        };
+        let at =
+            |runner: Option<&str>| runner.map_or(Whereabouts::Kept, |runner| roster.of(runner));
+        let gone = |link: &Arc<HostLink>| at(link.reached_runner()) != Whereabouts::Kept;
         let pools: Vec<(String, Arc<Connection>)> = lock(&self.pools)
             .iter()
             .map(|(pool, of_it)| (pool.clone(), Arc::clone(of_it)))
@@ -659,11 +772,9 @@ impl Connection {
                 });
             }
             for link in ended {
-                link.end_with_its_runner();
+                link.end_off_its_runner(at(link.reached_runner()));
             }
-            of_it.runner_went(&|on| {
-                on.is_some_and(|runner| !kept.iter().any(|one| one.name() == runner))
-            });
+            of_it.runner_went(&at, Some(config));
         }
     }
 
@@ -725,6 +836,12 @@ impl Connection {
     /// The pool whose runner this connection's links reach, where they reach one.
     pub(crate) fn pool(&self) -> Option<&str> {
         self.to_a_pool.as_ref().map(|(_, named)| pool_named(named))
+    }
+
+    /// **The runner this connection's links reach, by the name the window keeps for it**:
+    /// `<pool>`, or `<pool>/<runner>` for a draining runner and a chat's fresh runner.
+    pub(crate) fn link_name(&self) -> Option<&str> {
+        self.to_a_pool.as_ref().map(|(_, named)| named.as_str())
     }
 
     /// The draining runner this connection's links name, where they name one (#4271): a chat's
@@ -836,14 +953,7 @@ impl Connection {
         within: Duration,
     ) -> Result<Arc<HostLink>, String> {
         let window = self.wait(within)?;
-        if self.to_a_pool.is_some() {
-            let mut was = lock(&self.window_was);
-            if *was != Some(window.id) {
-                lock(&self.projects).clear();
-                lock(&self.left_on_draining).clear();
-                *was = Some(window.id);
-            }
-        }
+        self.forgets_links_over_an_earlier(&window);
         if let Some(link) = lock(&self.projects).get(root) {
             return Ok(Arc::clone(link));
         }
@@ -883,6 +993,7 @@ impl Connection {
                 dial(within, naming).map_err(|why| no_host(&why))?
             }
         });
+        link.keeps_starts_in(&self.starts);
         if let Some(why) = &link.unnamed {
             tracing::warn!(
                 "purlis: the session host did not take the window's name for the link of {}: \
@@ -953,6 +1064,54 @@ impl Connection {
             .or_default()
             .push(Arc::clone(&link));
         Some(link)
+    }
+
+    /// **`root`'s link ends, and the next ask dials anew** (#8507): one held only for a restart's
+    /// question, so its runner is left to suspend.
+    fn lets_go_of(&self, root: &Path) {
+        let link = lock(&self.projects).remove(root);
+        if let Some(link) = link {
+            link.end();
+        }
+    }
+
+    /// **Whether the window keeps a name for `root`'s link to the runners of `pool`** (#8507),
+    /// read without minting one: a link of the project was opened there from this machine, and
+    /// only a link under that name takes back what was started there. No, where the window names
+    /// no links, or the names could not be read.
+    pub(crate) fn names_a_link_to(&self, root: &Path, pool: &str) -> bool {
+        let Some(config) = lock(&self.window().names_in).clone() else {
+            return false;
+        };
+        purlis_core::windownames::kept(&config, &root.join(RELAYED_NAMES).join(pool))
+            .unwrap_or_else(|why| {
+                tracing::warn!("purlis: the window's names of its links could not be read: {why}");
+                false
+            })
+    }
+
+    /// **A connection to a pool forgets every link opened over an earlier window link** (#2007):
+    /// the host that relayed them was started again, and they lead nowhere now.
+    fn forgets_links_over_an_earlier(&self, window: &HostLink) {
+        if self.to_a_pool.is_some() {
+            let mut was = lock(&self.window_was);
+            if *was != Some(window.id) {
+                lock(&self.projects).clear();
+                lock(&self.left_on_draining).clear();
+                *was = Some(window.id);
+            }
+        }
+    }
+
+    /// [`Self::links_of`], none opened over an earlier window link (#8506): opens none.
+    pub(crate) fn links_open(&self, root: &Path) -> Vec<Arc<HostLink>> {
+        match self.wait(Duration::ZERO) {
+            Ok(window) => {
+                self.forgets_links_over_an_earlier(&window);
+                self.links_of(root)
+            }
+            Err(_) => Vec::new(),
+        }
     }
 
     /// Link `id` left on a draining runner is let go of.
@@ -1035,6 +1194,7 @@ impl Connection {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
+                purlis_core::applog::expired(HOST_LINK, within);
                 return Err(no_host("the session host did not answer in time"));
             }
             state = self
@@ -1137,6 +1297,125 @@ fn code_refused(why: session::CallError) -> String {
         Some(refusal) if refusal.code == session::UNKNOWN_COMMAND => moves_no_code(),
         _ => why.to_string(),
     }
+}
+
+/// **Why a send of code to the host did not land** (#7866): in this window's words, and whether
+/// it was the host's refusal, the runner's or its relay's. Only a refusal is worth a send made
+/// again whole: one that never left this machine, or ran out of time, would fail the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotSent {
+    pub(crate) why: String,
+    pub(crate) refused: bool,
+    /// Why it did not land, where this window knows it, for its step's line: `stalled` where
+    /// nothing of it moved for its stall bound (#3070), `ended` where the link it went over
+    /// ended under it (#8495).
+    pub(crate) cause: Option<purlis_session_protocol::steps::Cause>,
+    /// The person cancelled the start it was for (#8496): its step's line says `cancelled`.
+    pub(crate) cancelled: bool,
+}
+
+impl From<String> for NotSent {
+    fn from(why: String) -> Self {
+        NotSent {
+            why,
+            refused: false,
+            cause: None,
+            cancelled: false,
+        }
+    }
+}
+
+impl From<NotSent> for String {
+    fn from(not_sent: NotSent) -> Self {
+        not_sent.why
+    }
+}
+
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl From<Cancelled> for NotSent {
+    fn from(cancelled: Cancelled) -> Self {
+        NotSent {
+            cancelled: true,
+            ..NotSent::from(String::from(cancelled))
+        }
+    }
+}
+
+/// [`code_refused`], kept as a refusal where the host refused it: a host before [`MOVES_CODE`]
+/// does not know the command, which no send made again mends.
+fn code_not_sent(why: session::CallError) -> NotSent {
+    let refused = why
+        .refusal()
+        .is_some_and(|refusal| refusal.code != session::UNKNOWN_COMMAND);
+    // The link ended before the host answered (#8495).
+    let ended = matches!(why, session::CallError::Closed(_));
+    NotSent {
+        why: code_refused(why),
+        refused,
+        cause: ended.then_some(purlis_session_protocol::steps::Cause::Ended),
+        cancelled: false,
+    }
+}
+
+/// A send whose code stream or link ended under it (#8495), said as `why`.
+fn ended_said(why: String) -> NotSent {
+    NotSent {
+        cause: Some(purlis_session_protocol::steps::Cause::Ended),
+        ..NotSent::from(why)
+    }
+}
+
+/// A send given up because nothing of it moved (#3070), said as `why`.
+fn stalled_said(why: String) -> NotSent {
+    NotSent {
+        cause: Some(purlis_session_protocol::steps::Cause::Stalled),
+        ..NotSent::from(why)
+    }
+}
+
+/// **The bundle at `file`, where there is one, written on `stream`, and the stream shut** (#3070):
+/// given up as stalled once nothing of it has moved for `stalls_after`, but never once every byte
+/// of it has gone: the shut is bounded by the send's time alone (#8501).
+async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
+    stream: &mut S,
+    file: Option<PathBuf>,
+    most: u64,
+    stalls_after: Duration,
+    moved: &purlis_session_protocol::code::Moved,
+) -> Result<(), NotSent> {
+    if let Some(file) = file {
+        let mut file = tokio::fs::File::open(&file)
+            .await
+            .map_err(|why| format!("the bundle could not be read: {why}"))?;
+        // Runs as long as it keeps moving, up to its time; ends once nothing has
+        // moved for its stall bound (#3070).
+        purlis_session_protocol::code::copy_moving(&mut file, stream, most, stalls_after, moved)
+            .await
+            .map_err(|why| {
+                use purlis_session_protocol::code::Unread;
+                use purlis_session_protocol::steps::Cause;
+                NotSent {
+                    cause: match why {
+                        Unread::Stalled { .. } => Some(Cause::Stalled),
+                        // The stream broke under it: its link ended (#8495).
+                        Unread::Io(_) => Some(Cause::Ended),
+                        Unread::TooLarge { .. } => None,
+                    },
+                    ..NotSent::from(why.to_string())
+                }
+            })?;
+    }
+    // The host reads a send to its end, so the shut is what has it take the send: never given up
+    // on while the send's time runs (#8501). Every byte has gone, so a slow shut is no stall, and
+    // the send's own bound, its time and the grace after it, holds it.
+    tokio::io::AsyncWriteExt::shutdown(stream)
+        .await
+        .map_err(|why| ended_said(format!("the code stream broke: {why}")))
 }
 
 /// What a transfer says to a host before [`MOVES_CODE`].
@@ -1264,6 +1543,8 @@ enum Draws {
 struct TextSink {
     sink: Sink,
     paced: Option<Paced>,
+    /// Told once the first stream's snapshot has all been handed to `sink` (SC-4b, #7631).
+    whole: Option<Whole>,
 }
 
 /// **A view paced by what its pane has drawn** (#4733): each piece handed to the pane is
@@ -1320,6 +1601,21 @@ struct Drawing {
     drained: bool,
     /// [`ENDED`] has been written.
     finished: bool,
+    /// Its `view_first_frame` step (#7864), until its first chunk or frame is drawn: let go of
+    /// as cancelled where the person closes the view first, and refused where the host ends it
+    /// first.
+    first: Option<purlis_session_protocol::steps::Step>,
+}
+
+/// The view `view`'s first chunk or frame is drawn: its `view_first_frame` step is done.
+fn first_drawn(shared: &Shared, view: u32) {
+    let step = lock(&shared.views)
+        .drawing
+        .get_mut(&view)
+        .and_then(|drawing| drawing.first.take());
+    if let Some(step) = step {
+        step.done();
+    }
 }
 
 /// The window's link to its session host: the client its commands go through, the views the
@@ -1342,6 +1638,12 @@ pub struct HostLink {
     /// Whether it ended because its runner is gone for good ([`HostLink::end_with_its_runner`]):
     /// its chats' conversations went with that runner's home (#4350).
     runner_gone: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether it ended because its pool was forgotten here ([`HostLink::end_with_its_pool_forgotten`],
+    /// #7187).
+    pool_forgotten: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether it ended because purlis left its runner behind on another Docker engine
+    /// ([`HostLink::end_off_its_runner`], #8473).
+    left_behind_in: Arc<Mutex<Option<String>>>,
     /// Why the host did not take the window's name on it, where it was named and did not
     /// (#2623): said by whoever opened it, never with the name.
     unnamed: Option<String>,
@@ -1418,6 +1720,64 @@ struct Shared {
     skill_lines: Mutex<SkillLines>,
     /// Logs each skill line, and keeps how far, one at a time in the order they were read.
     skill_logger: Mutex<Option<std::sync::mpsc::Sender<SkillLogged>>>,
+    /// **The Start each program was started for** (#7864), by its id, until a view of it is
+    /// first drawn: a pane attaches after the start that made it has returned, so its
+    /// `view_first_frame` is told its Start here, and only the first view drawn of it is.
+    /// Its [`Connection`]'s once the connection has opened it (#7927), so a pane that attaches
+    /// over a link made again since its start still names it, and the link the chat started over
+    /// ending lets none of them go.
+    starts: Mutex<Starts>,
+}
+
+/// **The Start each program was started for, by its id, until a view of it is first drawn**
+/// ([`Shared::starts`], [`Connection::starts`]), held by every link that shares it.
+///
+/// Locks, in this order and never the other: a link's [`Shared::starts`], then the Starts it
+/// holds, then that link's `ends` or `unclaimed_ends`. A program's end is kept under the Starts'
+/// hold, so a start answered meanwhile sees it and keeps no Start for it.
+#[derive(Clone, Default)]
+struct Starts(Arc<Mutex<StartsKept>>);
+
+impl Starts {
+    fn is(&self, other: &Starts) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What [`Starts`] holds.
+#[derive(Default)]
+struct StartsKept(HashMap<String, purlis_session_protocol::steps::StartId>);
+
+/// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
+/// program is first drawn or its end is told; one whose end nobody tells, as a program that went
+/// with its host, stays, so past this many every Start kept is let go of at once, as unclaimed
+/// ends are ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses
+/// only the `start` of its `view_first_frame` line.
+const MOST_STARTS_KEPT: usize = 1024;
+
+impl StartsKept {
+    /// `program` was started for `start`, kept within [`MOST_STARTS_KEPT`].
+    fn keep(&mut self, program: String, start: purlis_session_protocol::steps::StartId) {
+        if self.0.len() >= MOST_STARTS_KEPT {
+            self.0.clear();
+        }
+        self.0.insert(program, start);
+    }
+
+    /// The Start `program` was started for, kept no more.
+    fn take(&mut self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
+        self.0.remove(program)
+    }
+}
+
+impl Shared {
+    /// `then`, with the Starts of the programs on this link ([`Shared::starts`]): under the hold
+    /// that a link moving them to its connection's takes too, so none is put where it is no more.
+    fn with_starts<T>(&self, then: impl FnOnce(&mut StartsKept) -> T) -> T {
+        let starts = lock(&self.starts);
+        let mut kept = lock(&starts.0);
+        then(&mut kept)
+    }
 }
 
 /// **The skill lines a link to a pool's runner read** (#4219): the newest
@@ -1615,6 +1975,12 @@ pub(crate) enum Reconnect {
     Over,
     /// The view the host numbers so drew a snapshot: a first one or a new one, which the host
     /// opens only while the link to the runner is up.
+    ///
+    /// Raised when the snapshot comes, not when its first frame is handed over (#7979 item 4,
+    /// decided in #8011): a frame that is held, over 4 MB, unreadable or not a JPEG still leaves
+    /// a view that is linked, and waiting for one would keep it reading Reconnecting, a link
+    /// fault it does not have and that never clears for a page that does not change (ADR 0076's
+    /// named causes). A frame that is not handed over is a fault of its own, if it is ever told.
     Drawn(u32),
     /// The host says the runner answered with another key than the one pinned for it
     /// (`key_changed`, #2752): it does not link to it again until it is removed and added anew.
@@ -1622,6 +1988,16 @@ pub(crate) enum Reconnect {
     /// The host says the runner was removed outside purlis (`gone`, #4149): it does not link to
     /// it again until it is made again.
     Gone,
+    /// The host says the runner's machine answers and refuses (`refused`, #7187): its sign-in,
+    /// Docker or forwarding fails, and it does not link to it again on its own.
+    Refused,
+    /// The host says the runner's machine presents another host key, CA or engine than the
+    /// pinned one (`host_key_changed`, #7187): never linked again on its own; the person says it
+    /// is all right in the pool's settings.
+    HostKeyChanged,
+    /// The pool was forgotten on this machine (#7187): every link to its runner ends, and each
+    /// chat on it with them.
+    PoolForgotten,
 }
 
 /// Told what a link hears of the runner its host relays it to.
@@ -1813,12 +2189,27 @@ impl HostLink {
             hearing,
             ended: std::sync::atomic::AtomicBool::new(false),
             runner_gone: Arc::default(),
+            pool_forgotten: Arc::default(),
+            left_behind_in: Arc::default(),
             unnamed,
             most_bundle_bytes: purlis_session_protocol::code::MOST_BUNDLE_BYTES,
             pool: relaying.map(str::to_owned),
             pools_in: None,
             reached,
         })
+    }
+
+    /// **This link keeps the Start of each program started over it in `starts`** (#7927), with
+    /// those it kept so far: what every link of one [`Connection`] shares, so a view first drawn
+    /// over another link of it than the one its program was started over names its Start.
+    fn keeps_starts_in(&self, starts: &Starts) {
+        let mut own = lock(&self.shared.starts);
+        if own.is(starts) {
+            return;
+        }
+        let kept = std::mem::take(&mut lock(&own.0).0);
+        lock(&starts.0).0.extend(kept);
+        *own = starts.clone();
     }
 
     /// This link, moving no bundle past `most` bytes: what a test makes a large one with.
@@ -1840,6 +2231,29 @@ impl HostLink {
     /// runner, not that nothing was lost (#4350).
     pub(crate) fn end_with_its_runner(&self) {
         self.runner_gone.store(true, Ordering::SeqCst);
+        self.end();
+    }
+
+    /// [`Self::end`], its runner kept no more, **as the roster says where that runner is** (#8473):
+    /// gone for good ([`Self::end_with_its_runner`]), or left behind on another Docker engine,
+    /// when each chat on it says its conversation is still in that runner's home.
+    pub(crate) fn end_off_its_runner(&self, now: Whereabouts) {
+        match now {
+            Whereabouts::Gone => self.end_with_its_runner(),
+            Whereabouts::LeftBehind { home } => {
+                *lock(&self.left_behind_in) = Some(home);
+                self.end();
+            }
+            Whereabouts::Kept => self.end(),
+        }
+    }
+
+    /// [`Self::end`], **its pool being forgotten on this machine** (#7187): each chat on it says
+    /// the pool was forgotten, and the link's chats are told so before it ends. The runner may
+    /// be there still: its home is not lost, only no longer reached from here.
+    pub(crate) fn end_with_its_pool_forgotten(&self) {
+        self.pool_forgotten.store(true, Ordering::SeqCst);
+        reconnect(&self.shared, Reconnect::PoolForgotten);
         self.end();
     }
 
@@ -1912,7 +2326,10 @@ impl HostLink {
             let why = match tokio::time::timeout(at_most, client.call(command)).await {
                 Ok(Ok(_)) => None,
                 Ok(Err(why)) => Some(refusal_of(&why).why),
-                Err(_) => Some(NOT_IN_TIME.to_owned()),
+                Err(_) => {
+                    purlis_core::applog::expired(HOST_ANSWER, at_most);
+                    Some(NOT_IN_TIME.to_owned())
+                }
             };
             if let Some(why) = why {
                 unanswered(why);
@@ -1956,7 +2373,10 @@ impl HostLink {
         });
         match answer.recv_timeout(within) {
             Ok(answered) => Some(answered.map_err(|why| refusal_of(&why))),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                purlis_core::applog::expired(HOST_ANSWER, within);
+                None
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 Some(Err(purlis_session_protocol::session::Refusal {
                     code: String::new(),
@@ -2013,6 +2433,7 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout)
                     if until.is_some_and(|until| Instant::now() >= until) =>
                 {
+                    purlis_core::applog::expired(HOST_ANSWER, within.unwrap_or_default());
                     return Err(Unanswered::Here(NOT_IN_TIME.to_owned()));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -2065,6 +2486,15 @@ impl HostLink {
         late: impl FnOnce(Result<Answer, session::CallError>, Arc<Client>) + Send + 'static,
     ) -> Result<Answer, session::Refusal> {
         use purlis_core::poollimits::LimitId::AnswerWait;
+        // The window's wait for a program to start, over the link and the relay if any (#7182).
+        let step = purlis_session_protocol::steps::begin(
+            purlis_session_protocol::steps::Name::StartProgramCall,
+        );
+        let start = with_this_threads_start(start);
+        let named = start
+            .start
+            .as_deref()
+            .and_then(purlis_session_protocol::steps::StartId::parse);
         let waits = (self.pool.is_some() && !can_be_cancelled()).then(|| {
             let secs = self.limits().in_force(AnswerWait);
             (Instant::now() + Duration::from_secs(secs), secs)
@@ -2099,6 +2529,8 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
                     // Taken before this gave up: its answer is on its way.
                     if lock(&waited_for).take().is_some() {
+                        // The person's Cancel, not a refusal of the start.
+                        step.cancelled();
                         return Err(session::Refusal {
                             code: CANCELLED.to_owned(),
                             why: START_CANCELLED.to_owned(),
@@ -2112,6 +2544,9 @@ impl HostLink {
                     if lock(&waited_for).take().is_some() {
                         let secs = waits.map_or(0, |(_, secs)| secs);
                         let hit = self.limits().waited(AnswerWait, secs, None);
+                        // The runner may still start the program after this (its answer goes to
+                        // `late`): the window gave up, the start was not refused.
+                        step.gave_up();
                         return Err(session::Refusal {
                             code: WAITED_OUT.to_owned(),
                             why: format!(
@@ -2124,12 +2559,32 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
         };
-        said.map_err(|why| {
+        let answer = said.map_err(|why| {
             why.refusal().cloned().unwrap_or_else(|| session::Refusal {
                 code: String::new(),
                 why: why.to_string(),
             })
-        })
+        });
+        // A Cancel the host answers with its own refusal is a cancel, not a refused start.
+        if matches!(&answer, Err(refusal) if refusal.code == CANCELLED) {
+            step.cancelled();
+            return answer;
+        }
+        if let (Ok(Answer::ProgramStarted { program, .. }), Some(named)) = (&answer, named) {
+            // One that ended before its answer came is drawn by nothing: kept, it would stay.
+            self.shared.with_starts(|starts| {
+                if !lock(&self.shared.unclaimed_ends).contains_key(program) {
+                    starts.keep(program.clone(), named);
+                }
+            });
+        }
+        start_step_ends(step, answer)
+    }
+
+    /// The Start `program` was started for, taken (#7864): the first view drawn of it names it,
+    /// and none after does.
+    fn start_of(&self, program: &str) -> Option<purlis_session_protocol::steps::StartId> {
+        self.shared.with_starts(|starts| starts.take(program))
     }
 
     /// Send `command` and do not wait for its answer: what it refuses is logged.
@@ -2155,20 +2610,49 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: Option<String>,
         bundle: Option<&Path>,
-    ) -> Result<Vec<session::CodeRef>, String> {
+    ) -> Result<Vec<session::CodeRef>, NotSent> {
         if self.version() < MOVES_CODE {
-            return Err(moves_no_code());
+            return Err(moves_no_code().into());
         }
+        // Timed as the start's `code_send` (#7864): the bundle's stream and the host's take.
+        let step =
+            purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::CodeSend);
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        let held = self.held_for_a_send(bundle)?;
+        let held = self.held_for_a_start(bundle)?;
         let given = held.given;
-        self.write_on_a_stream(bundle, held, move |client, transfer| {
+        self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
                     .take_code_held(&project, &repo, transfer, refs, checkout, given)
                     .await
             })
         })
+    }
+
+    /// **One send, timed as `step`** (#3070): how much of it has gone on the start's step line as
+    /// it goes, and its line's cause where this window knows it: `stalled` where nothing of it
+    /// moved for its stall bound, `ended` where its link ended under it (#8495).
+    fn send_in_its_step<T: Send + 'static>(
+        &self,
+        mut step: purlis_session_protocol::steps::Step,
+        file: Option<&Path>,
+        held: SendHeld,
+        ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
+    ) -> Result<T, NotSent> {
+        step.moving(&held.moved, held.bytes);
+        let sent = self.write_on_a_stream(file, held, ask);
+        // The person's Cancel, not a refusal of the send (#8496).
+        if sent.as_ref().is_err_and(|not_sent| not_sent.cancelled) {
+            step.cancelled();
+            return sent;
+        }
+        if let Err(NotSent {
+            cause: Some(cause), ..
+        }) = &sent
+        {
+            step.found(*cause);
+        }
+        step.ended(sent)
     }
 
     /// **Has the host take a moving chat's work tree over** (1.44, #2048): `refs`, the branch
@@ -2181,7 +2665,7 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: String,
         bundle: Option<&Path>,
-    ) -> Result<Vec<session::CodeRef>, String> {
+    ) -> Result<Vec<session::CodeRef>, NotSent> {
         self.moves_chats()?;
         let (project, repo) = (project.to_owned(), repo.to_owned());
         let held = self.held_for_a_send(bundle)?;
@@ -2219,6 +2703,7 @@ impl HostLink {
                     .await
             })
         })
+        .map_err(String::from)
     }
 
     /// **Has the host write a bundle of `repo`'s branches in `project` into `into`** (1.34,
@@ -2235,9 +2720,13 @@ impl HostLink {
             return Err(moves_no_code());
         }
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move { client.give_code(&project, &repo, transfer, have).await })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move { client.give_code(&project, &repo, transfer, have).await })
+            },
+        )
         .map(|(heads, read)| (heads, read > 0))
     }
 
@@ -2261,13 +2750,17 @@ impl HostLink {
             return Err("the runner is too old to record its chats' turns".to_owned());
         }
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move {
-                client
-                    .give_code_with_turns(&project, &repo, transfer, have)
-                    .await
-            })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move {
+                    client
+                        .give_code_with_turns(&project, &repo, transfer, have)
+                        .await
+                })
+            },
+        )
         .map(|(heads, read)| (heads, read > 0))
     }
 
@@ -2304,9 +2797,13 @@ impl HostLink {
     ) -> Result<(Vec<session::CodeRef>, bool), String> {
         self.moves_chats()?;
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move { client.give_work(&project, &repo, transfer, have).await })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move { client.give_work(&project, &repo, transfer, have).await })
+            },
+        )
         .map(|(heads, read)| (heads, read > 0))
     }
 
@@ -2320,19 +2817,23 @@ impl HostLink {
     ) -> Result<String, String> {
         self.moves_chats()?;
         let (project, carried) = (project.to_owned(), carried.clone());
-        self.read_from_a_stream(into, move |client, transfer| {
-            Box::pin(async move {
-                client
-                    .give_conversation(
-                        &project,
-                        transfer,
-                        &carried.workspace,
-                        &carried.profile,
-                        &carried.conversation,
-                    )
-                    .await
-            })
-        })
+        self.read_from_a_stream(
+            into,
+            purlis_session_protocol::code::STALLS_AFTER,
+            move |client, transfer| {
+                Box::pin(async move {
+                    client
+                        .give_conversation(
+                            &project,
+                            transfer,
+                            &carried.workspace,
+                            &carried.profile,
+                            &carried.conversation,
+                        )
+                        .await
+                })
+            },
+        )
         .map(|(file, _)| file)
     }
 
@@ -2353,6 +2854,26 @@ impl HostLink {
         })? {
             Answer::Clones { repos, origins } => Ok(Some((repos, origins))),
             _ => Err("the runner did not say which clones it holds".to_owned()),
+        }
+    }
+
+    /// **The commits the host holds of `repo` in `project`** (1.100, #7866), by the branches and
+    /// snapshots a take there answers: none where it holds no such repository yet, and `None`
+    /// from a host before 1.100, which cannot say.
+    pub(crate) fn heads_held(
+        &self,
+        project: &str,
+        repo: &str,
+    ) -> Result<Option<Vec<session::CodeRef>>, String> {
+        if self.version() < session::KNOWS_HEADS_HELD {
+            return Ok(None);
+        }
+        match self.call(Command::HeadsHeld {
+            project: project.to_owned(),
+            repo: repo.to_owned(),
+        })? {
+            Answer::Code { heads } => Ok(Some(heads)),
+            _ => Err("the runner did not say which commits it holds".to_owned()),
         }
     }
 
@@ -2462,8 +2983,24 @@ impl HostLink {
             given: (!older).then_some(session::CodeHeld {
                 most_bytes: most,
                 within_secs: within.as_secs(),
+                // So a send given up on is never taken short (1.103, #3070).
+                bytes: bundle.is_some().then_some(size),
             }),
             late: Some(limits.waited(CodeSendTime, minutes, time_highest)),
+            stalls_after: purlis_session_protocol::code::STALLS_AFTER,
+            opens_within: None,
+            moved: purlis_session_protocol::code::Moved::default(),
+            bytes: size,
+        })
+    }
+
+    /// [`Self::held_for_a_send`], for a start's own send (#3070): its host opens the code stream
+    /// as it is asked, so a stream not open within the stall bound is a stall. A move waits its
+    /// whole time for it.
+    fn held_for_a_start(&self, bundle: Option<&Path>) -> Result<SendHeld, String> {
+        Ok(SendHeld {
+            opens_within: Some(purlis_session_protocol::code::STALLS_AFTER),
+            ..self.held_for_a_send(bundle)?
         })
     }
 
@@ -2475,30 +3012,39 @@ impl HostLink {
         file: Option<&Path>,
         held: SendHeld,
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
-    ) -> Result<T, String> {
+    ) -> Result<T, NotSent> {
         let transfer = self.next_transfer();
         let stream = self.stream_for(transfer);
         let SendHeld {
-            most, within, late, ..
+            most,
+            within,
+            late,
+            stalls_after,
+            opens_within,
+            moved,
+            ..
         } = held;
         let asked = ask(Arc::clone(&self.client), transfer);
         let file = file.map(Path::to_path_buf);
         let graced = tokio::time::Instant::now() + within + ANSWER_WITHIN;
         // Past `graced`, so this send's own clock says it ran out, not this bound.
-        let sent = self.transfer(transfer, within + ANSWER_WITHIN, async move {
+        let sent = self.transfer::<_, NotSent>(transfer, within + ANSWER_WITHIN, async move {
             let writing = async move {
-                let mut stream = stream.await.map_err(|_| no_code_stream())?;
-                if let Some(file) = file {
-                    let mut file = tokio::fs::File::open(&file)
-                        .await
-                        .map_err(|why| format!("the bundle could not be read: {why}"))?;
-                    purlis_session_protocol::code::copy_held_to(&mut file, &mut stream, most)
-                        .await
-                        .map_err(|why| why.to_string())?;
-                }
-                tokio::io::AsyncWriteExt::shutdown(&mut stream)
+                // Nothing moves while the runner has yet to open the stream either (#3070).
+                let opens_within = opens_within.unwrap_or(within + ANSWER_WITHIN);
+                let mut stream = tokio::time::timeout(opens_within, stream)
                     .await
-                    .map_err(|why| format!("the code stream broke: {why}"))
+                    .map_err(|_| {
+                        stalled_said(format!(
+                            "the code send stalled: the runner did not open its code stream \
+                         within {} seconds, so it was given up",
+                            opens_within.as_secs()
+                        ))
+                    })?
+                    .map_err(|_| ended_said(no_code_stream()))?;
+                write_the_bundle(&mut stream, file, most, stalls_after, &moved).await?;
+                // Held until the host answers: let go of, the host could read its end early.
+                Ok::<_, NotSent>(stream)
             };
             // The host's answer comes as soon as it refuses, stream or none: a refusal is
             // said at once, never after the bound on a transfer.
@@ -2512,14 +3058,14 @@ impl HostLink {
             tokio::select! {
                 biased;
                 answered = &mut asked => {
-                    let answer = answered.map_err(code_refused)?;
+                    let answer = answered.map_err(code_not_sent)?;
                     writing.await?;
                     Ok(Ok(answer))
                 }
                 written = &mut writing => {
-                    written?;
+                    let _held = written?;
                     match tokio::time::timeout_at(graced, &mut asked).await {
-                        Ok(answered) => answered.map(Ok).map_err(code_refused),
+                        Ok(answered) => answered.map(Ok).map_err(code_not_sent),
                         Err(_) => Ok(Err(None)),
                     }
                 }
@@ -2551,18 +3097,21 @@ impl HostLink {
             || "the host did not finish moving the code in time".to_owned(),
             |hit| self.limit_said(hit),
         );
-        Err(match also {
+        // Its time ran out, whatever was refused within it: a send made again would too.
+        Err(NotSent::from(match also {
             Some(also) => format!("{said}. The host also said: {also}"),
             None => said,
-        })
+        }))
     }
 
     /// One transfer the host writes: `ask` names it, and the bytes the host writes on the code
     /// stream it opens for it go into `into`, at most the link's bound. Answers the host's
-    /// answer and how many bytes came.
+    /// answer and how many bytes came. Given up as stalled where its stream is not open within
+    /// `stalls_after`, or nothing comes for as long after its first byte (#8497).
     fn read_from_a_stream<T: Send + 'static>(
         &self,
         into: &Path,
+        stalls_after: Duration,
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
     ) -> Result<(T, u64), String> {
         let transfer = self.next_transfer();
@@ -2572,14 +3121,31 @@ impl HostLink {
         let into = into.to_path_buf();
         self.transfer(transfer, purlis_host::TRANSFER_WITHIN, async move {
             let reading = async move {
-                let mut stream = stream.await.map_err(|_| no_code_stream())?;
+                // Every host opens a fetch's stream before it bundles (#8497), so one not open
+                // within the stall bound is a link gone quiet, never a large repository.
+                let mut stream = tokio::time::timeout(stalls_after, stream)
+                    .await
+                    .map_err(|_| {
+                        format!(
+                            "the fetch from the runner stalled: the runner did not open its \
+                             stream within {} seconds, so it was given up",
+                            stalls_after.as_secs()
+                        )
+                    })?
+                    .map_err(|_| no_code_stream())?;
                 let mut file = tokio::fs::File::create(&into)
                     .await
                     .map_err(|why| format!("the bundle could not be kept: {why}"))?;
-                let read =
-                    purlis_session_protocol::code::copy_held_to(&mut stream, &mut file, most)
-                        .await
-                        .map_err(|why| why.to_string())?;
+                // Its stall clock starts at the first byte (#8497): the host bundles before it,
+                // so a large repository's first byte may come long after the stream opened.
+                let read = purlis_session_protocol::code::copy_fetched(
+                    &mut stream,
+                    &mut file,
+                    most,
+                    stalls_after,
+                )
+                .await
+                .map_err(|why| why.to_string())?;
                 tokio::io::AsyncWriteExt::flush(&mut file)
                     .await
                     .map_err(|why| format!("the bundle could not be kept: {why}"))?;
@@ -2620,31 +3186,71 @@ impl HostLink {
     /// Run one transfer on the link's runtime and wait for it, at most `within`, the host's
     /// bound on it, and the time to hear its answer; the stream it waited for is let go of
     /// whatever the outcome.
-    fn transfer<T: Send + 'static>(
+    ///
+    /// **The person's Cancel of the start it is for ends it at once** (#8496): the transfer is
+    /// stopped and its stream let go of, which the host reads as the stream's end, so a send cut
+    /// short of the length it named is never taken (1.103's `CodeHeld.bytes`). One whose outcome
+    /// lands as the Cancel is seen keeps it (#8512). A fetch obeys it too.
+    fn transfer<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
         &self,
         transfer: u64,
         within: Duration,
-        moving: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
-    ) -> Result<T, String> {
+        moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
+    ) -> Result<T, E> {
+        self.transfer_until(transfer, Instant::now() + within + ANSWER_WITHIN, moving)
+    }
+
+    /// [`Self::transfer`], waited for until `until`.
+    fn transfer_until<T: Send + 'static, E: From<String> + From<Cancelled> + Send + 'static>(
+        &self,
+        transfer: u64,
+        until: Instant,
+        moving: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
+    ) -> Result<T, E> {
         let (moved, outcome) = std::sync::mpsc::channel();
-        self.runtime.spawn(async move {
+        let moving = self.runtime.spawn(async move {
             let _ = moved.send(moving.await);
         });
-        let outcome = outcome
-            .recv_timeout(within + ANSWER_WITHIN)
-            .unwrap_or_else(|_| Err("the host did not finish moving the code in time".into()));
+        let out_of_time = || E::from("the host did not finish moving the code in time".to_owned());
+        let outcome = loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match outcome.recv_timeout(left.min(LOOKS_FOR_A_CANCEL_EVERY)) {
+                Ok(outcome) => break outcome,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err(out_of_time()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
+                    moving.abort();
+                    // An outcome that lands as Cancel comes is kept (#8512): the runner may have
+                    // taken the send whole. The abort drops the transfer, and its sender with it,
+                    // at its next wait, so this waits for no more than the step it is in, and
+                    // never longer than any answer is waited for.
+                    break outcome
+                        .recv_timeout(ANSWER_WITHIN)
+                        .unwrap_or_else(|_| Err(E::from(Cancelled)));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
+                    break Err(out_of_time());
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        };
+        // However it ended, nothing of it is left running: one out of its time would otherwise
+        // wait on, holding its stream (a fetch at its first read, say).
+        moving.abort();
         lock(&self.shared.transfers).remove(&transfer);
         outcome
     }
 
     /// Draw view `view` with `sink`: its stream may already be here.
     /// `paced`: acknowledged only as the pane reports it drew it (#4733), not as it is handed.
-    fn draw(&self, view: u32, sink: Sink, paced: bool) {
+    /// `whole` is told once a snapshot has all been handed to `sink` (SC-4b, #7631).
+    /// `program` is what it is a view of, so its first frame names the Start that made it.
+    fn draw(&self, view: u32, program: &str, sink: Sink, paced: bool, whole: Option<Whole>) {
         let sink = TextSink {
             sink,
             paced: paced.then(Paced::default),
+            whole,
         };
-        self.draw_into(view, Draws::Text(Arc::new(Mutex::new(sink))));
+        self.draw_into(view, Draws::Text(Arc::new(Mutex::new(sink))), Some(program));
     }
 
     /// The pane drawing view `view` drew `pieces` more of what it was handed (#4733).
@@ -2659,14 +3265,15 @@ impl HostLink {
         self.id
     }
 
-    /// Draw browser view `view`'s frames into `sink`, each whole (#2012), its page's origin
-    /// into `origins` (#2300) and what its page is into `pages` (#6938): its stream may already
-    /// be here.
+    /// Draw browser view `view` of `program`'s frames into `sink`, each whole (#2012), its page's
+    /// origin into `origins` (#2300) and what its page is into `pages` (#6938): its stream may
+    /// already be here.
     /// The window holds the view to the link's frames itself where `held` names them (#2050,
     /// #3297): a view of a browser on a runner.
     pub(crate) fn draw_frames(
         &self,
         view: u32,
+        program: &str,
         sink: FrameSink,
         origins: OriginSink,
         pages: Option<PageSink>,
@@ -2679,7 +3286,11 @@ impl HostLink {
             held: held.map(HeldFrames::to),
             closed: None,
         };
-        self.draw_into(view, Draws::Frames(Arc::new(Mutex::new(sinks))));
+        self.draw_into(
+            view,
+            Draws::Frames(Arc::new(Mutex::new(sinks))),
+            Some(program),
+        );
     }
 
     /// Draw view `view` of a browser's DevTools (#2028): its frames to `sink`, and why they
@@ -2692,12 +3303,26 @@ impl HostLink {
             held: None,
             closed: Some(closed),
         };
-        self.draw_into(view, Draws::Frames(Arc::new(Mutex::new(sinks))));
+        // DevTools are opened by the person, never by a Start.
+        self.draw_into(view, Draws::Frames(Arc::new(Mutex::new(sinks))), None);
     }
 
-    fn draw_into(&self, view: u32, sink: Draws) {
+    /// `program`: what it is a view of, whose Start its first frame names (taken only where a
+    /// first frame's step begins here, so a view drawn again keeps it for the next).
+    fn draw_into(&self, view: u32, sink: Draws, program: Option<&str>) {
         let waiting = {
             let mut views = lock(&self.shared.views);
+            // A view drawn again before its first frame keeps the step it began with (#7864).
+            let first = views
+                .drawing
+                .get_mut(&view)
+                .and_then(|drawing| drawing.first.take())
+                .unwrap_or_else(|| {
+                    purlis_session_protocol::steps::begin(
+                        purlis_session_protocol::steps::Name::ViewFirstFrame,
+                    )
+                    .of_start(program.and_then(|program| self.start_of(program)).as_ref())
+                });
             views.drawing.insert(
                 view,
                 Drawing {
@@ -2705,6 +3330,7 @@ impl HostLink {
                     ended: false,
                     drained: false,
                     finished: false,
+                    first: Some(first),
                 },
             );
             views.waiting.remove(&view)
@@ -2718,7 +3344,14 @@ impl HostLink {
     /// Stop drawing view `view`.
     pub(crate) fn undraw(&self, view: u32) {
         let mut views = lock(&self.shared.views);
-        views.drawing.remove(&view);
+        // Closed before its first frame: the person's doing, not a refusal.
+        if let Some(step) = views
+            .drawing
+            .remove(&view)
+            .and_then(|mut drawing| drawing.first.take())
+        {
+            step.cancelled();
+        }
         views.waiting.remove(&view);
     }
 
@@ -2851,6 +3484,7 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
     for relayed in projects {
         relayed.unlinked(link);
     }
+    // Their Starts stay: a link made again to a host that still runs them draws them (#7927).
     let ends: Vec<TellEnd> = lock(&shared.ends).drain().map(|(_, tell)| tell).collect();
     for tell in ends {
         tell(Ending::WithTheHost);
@@ -3013,7 +3647,14 @@ async fn draw_from(mut reader: Reader, shared: Arc<Shared>) {
     if epoch > 1 {
         give(&shared, view, epoch, 0, RESET.as_bytes().to_vec());
     }
+    // An empty snapshot is whole before anything is read.
+    if reader.snapshot_complete() {
+        told_whole(&shared, view);
+    }
     let mut first = true;
+    // Its `view_first_frame` step ends at the first chunk with bytes: one look at the views, not
+    // one for every chunk drawn after it.
+    let mut drew_nothing_yet = true;
     loop {
         let chunk = tokio::select! {
             chunk = reader.next() => chunk,
@@ -3039,6 +3680,12 @@ async fn draw_from(mut reader: Reader, shared: Arc<Shared>) {
         // Each chunk is one piece, and carries exactly its own bytes: a character cut between
         // two chunks is the pane's terminal's to put together, so nothing is held back here.
         give(&shared, view, epoch, bytes.len(), bytes.to_vec());
+        if !bytes.is_empty() && std::mem::take(&mut drew_nothing_yet) {
+            first_drawn(&shared, view);
+        }
+        if reader.snapshot_complete() {
+            told_whole(&shared, view);
+        }
         // It draws a snapshot, which comes only over a link that is up: whatever was said of its
         // runner's link, it is reconnected (#2496).
         if std::mem::take(&mut first) {
@@ -3079,6 +3726,7 @@ async fn draw_frames_from(mut reader: Reader, shared: &Arc<Shared>, sink: &Arc<M
         // up: whatever was said of its runner's link, the view is reconnected (#2542).
         if !whole.is_empty() && std::mem::take(&mut first) {
             reconnect(shared, Reconnect::Drawn(view));
+            first_drawn(shared, view);
         }
         for frame in whole {
             use purlis_session_protocol::view::frames::{AIMED_JPEG, CLOSED, JPEG, ORIGIN, PAGE};
@@ -3189,6 +3837,16 @@ fn give(shared: &Shared, view: u32, epoch: u32, bytes: usize, piece: Vec<u8>) {
     }
 }
 
+/// The snapshot of view `view` has all been handed to its sink: whoever waits on it whole is
+/// told, once (SC-4b, #7631). After a reset, the stream's own snapshot: what came before it is
+/// drawn over.
+fn told_whole(shared: &Shared, view: u32) {
+    let whole = text_sink(shared, view).and_then(|sink| lock(&sink).whole.take());
+    if let Some(whole) = whole {
+        whole();
+    }
+}
+
 /// The view ended for good, and its last bytes are drawn: its pane is told, once.
 fn finish_view(shared: &Shared, view: u32) {
     let sink = {
@@ -3219,18 +3877,27 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 pathless,
             }) => lines.hear(&shared, project, heard, line, pathless),
             Told::Pushed(Pushed::Ended { program, exit, .. }) => {
-                let tell = lock(&shared.ends).remove(&program);
-                match tell {
-                    Some(tell) => tell(Ending::Exited(exit)),
-                    // Nobody waits for it yet: a program a window that comes back is about to
-                    // reattach is told it once it does (#2006). Kept within bounds.
-                    None => {
-                        let mut unclaimed = lock(&shared.unclaimed_ends);
-                        if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
-                            unclaimed.clear();
+                // Never viewed, its Start is drawn by nothing now. Under the Starts' hold
+                // ([`Starts`]), so a start answered as it ends keeps no Start for it.
+                let told = shared.with_starts(|starts| {
+                    starts.take(&program);
+                    let tell = lock(&shared.ends).remove(&program);
+                    match tell {
+                        Some(tell) => Some((tell, exit)),
+                        // Nobody waits for it yet: a program a window that comes back is about
+                        // to reattach is told it once it does (#2006). Kept within bounds.
+                        None => {
+                            let mut unclaimed = lock(&shared.unclaimed_ends);
+                            if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
+                                unclaimed.clear();
+                            }
+                            unclaimed.insert(program, exit);
+                            None
                         }
-                        unclaimed.insert(program, exit);
                     }
+                });
+                if let Some((tell, exit)) = told {
+                    tell(Ending::Exited(exit));
                 }
             }
             Told::Pushed(Pushed::Saving {
@@ -3341,6 +4008,8 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 why,
                 key_changed,
                 gone,
+                refused,
+                host_key_changed,
             }) => {
                 // The runner let go of every line it handed on over the link that went: each
                 // command of its that waits here has gone, its Ask with it (#3408).
@@ -3355,6 +4024,12 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 }
                 if gone {
                     reconnect(&shared, Reconnect::Gone);
+                }
+                if refused {
+                    reconnect(&shared, Reconnect::Refused);
+                }
+                if host_key_changed {
+                    reconnect(&shared, Reconnect::HostKeyChanged);
                 }
             }
             Told::Pushed(Pushed::LinkBack {}) => {
@@ -3388,13 +4063,18 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 }
             }
             Told::Pushed(Pushed::ViewEnded { view, .. }) => {
+                // A view the host ended before its first frame: its `view_first_frame` step is
+                // let go of as refused, outside the lock (#7864).
+                let mut never_drawn = None;
                 let drained = lock(&shared.views)
                     .drawing
                     .get_mut(&view)
                     .is_some_and(|drawing| {
                         drawing.ended = true;
+                        never_drawn = drawing.first.take();
                         drawing.drained
                     });
+                drop(never_drawn);
                 if drained {
                     finish_view(&shared, view);
                 }
@@ -3436,6 +4116,9 @@ pub struct HostedSessions {
     /// What hears the lines the host hands on from the project's hook channel (#2000).
     relayed: Arc<Mutex<Option<Arc<Relayed>>>>,
     running: Arc<Mutex<HashMap<u32, Program>>>,
+    /// The chats the host let go of as hibernated (#7630): not running, and still the window's
+    /// until they are woken or ended, which closes nothing in the host.
+    hibernated: Arc<Mutex<std::collections::HashSet<u32>>>,
     /// The highest number the window knows went out: the host deals them (#2000), and this is
     /// what the window's record keeps and what it tells the host went out before it held the
     /// project. It only rises.
@@ -3510,7 +4193,7 @@ impl HostedSessions {
     pub fn new(connection: Arc<Connection>, root: &Path) -> Self {
         let (running, reconnecting) = (Arc::default(), Arc::default());
         let (lost, ended) = (LostChats::default(), Arc::default());
-        connection.hears_of_gone_runners(&lost, &ended);
+        connection.hears_of_gone_runners(&lost, &ended, root);
         HostedSessions {
             connection,
             root: root.to_path_buf(),
@@ -3519,6 +4202,7 @@ impl HostedSessions {
             relayed: Arc::default(),
             reconnects: reconnects_of(&running, &reconnecting),
             running,
+            hibernated: Arc::default(),
             opened: Arc::default(),
             ended,
             kill_switch: crate::killswitch::KillSwitch::unthrown(),
@@ -3641,6 +4325,33 @@ impl HostedSessions {
         self.link_of_a_start()
     }
 
+    /// **What a start in `workspace` sends before its chat is composed** (#7866), for the tests of
+    /// it: the link a start holds the project on, with its own code sent, and the workspace's
+    /// clones, as [`Self::open_named`] sends them, by what this window knows the runner holds.
+    #[cfg(test)]
+    pub(crate) fn sends_of_a_start_in_a_test(&self, workspace: &str) -> Result<(), String> {
+        let (link, project) = self.link_of_a_start()?;
+        self.sends_the_workspace(&link, &project, false, Some(workspace))
+    }
+
+    /// **The workspace's clones as they are here, uncommitted work and all, before the chat starts
+    /// on them there** (#2046): sent where the runner keeps the project and the chat's code is
+    /// not there already.
+    fn sends_the_workspace(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        its_code_is_there: bool,
+        workspace: Option<&str>,
+    ) -> Result<(), String> {
+        match (self.kept_on_the_runner, its_code_is_there, workspace) {
+            (true, false, Some(workspace)) => {
+                crate::runnercode::send_workspace(link, project, &self.root, workspace, &self.sent)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// [`Self::moving_link`], for the tests of what moves over it.
     #[cfg(test)]
     pub(crate) fn moving_link_in_a_test(&self) -> Result<(Arc<HostLink>, String), String> {
@@ -3742,7 +4453,7 @@ impl HostedSessions {
     }
 
     /// The number a chat opens under: `wanted` where it can still be had, else the next the
-    /// host deals (`crate::sessions::Sessions`'s rule, the host dealing).
+    /// host deals.
     fn number_for(&self, wanted: Option<u32>) -> Result<u32, String> {
         let free = wanted.filter(|wanted| *wanted > 0 && !lock(&self.running).contains_key(wanted));
         match free {
@@ -3808,9 +4519,11 @@ fn reconnects_of(
                     .down
                     .as_ref()
                     .map_or_else(crate::reconnecting::now_secs, |was| was.since);
+                // Unreachable until the host says it refused (#7187): it says so next.
                 dimmed.down = Some(crate::reconnecting::LinkDown {
                     why: why.to_string(),
                     since,
+                    state: crate::reconnecting::LinkState::Unreachable,
                 });
                 (chats, Reconnection::Reconnecting)
             }
@@ -3819,19 +4532,43 @@ fn reconnects_of(
                 let chats = std::mem::take(&mut lock(&dimmed).chats);
                 (chats.into_iter().collect(), Reconnection::Reconnected)
             }
-            // Said whatever chats there are: the window says it once for the project.
-            Reconnect::KeyChanged | Reconnect::Gone => {
+            // A changed key is said whatever chats there are: the window says it once for the
+            // project, and its chats stay dimmed.
+            Reconnect::KeyChanged => {
                 lock(&dimmed).down = None;
                 let chats: Vec<u32> = lock(&dimmed).chats.iter().copied().collect();
-                let said = if heard == Reconnect::Gone {
-                    Reconnection::RunnerGone
-                } else {
-                    Reconnection::KeyChanged
-                };
                 if let Some(tell) = lock(&dimmed).tell.clone() {
-                    tell(chats, said);
+                    tell(chats, Reconnection::KeyChanged);
                 }
                 return;
+            }
+            // **A runner gone ends its chats** (#7187, CONTEXT.md: Start again on this pool),
+            // as a forgotten pool does: nothing is left to reconnect, so they are not dimmed.
+            Reconnect::Gone => {
+                lock(&dimmed).down = None;
+                let chats = std::mem::take(&mut lock(&dimmed).chats);
+                (chats.into_iter().collect(), Reconnection::RunnerGone)
+            }
+            // The chats stay dimmed, and the reason stays in the link's down: the window shows
+            // it as refused, with Check pool (#7187).
+            Reconnect::Refused => {
+                let chats: Vec<u32> = lock(&dimmed).chats.iter().copied().collect();
+                if let Some(down) = lock(&dimmed).down.as_mut() {
+                    down.state = crate::reconnecting::LinkState::Refused;
+                }
+                (chats, Reconnection::Refused)
+            }
+            Reconnect::HostKeyChanged => {
+                let chats: Vec<u32> = lock(&dimmed).chats.iter().copied().collect();
+                if let Some(down) = lock(&dimmed).down.as_mut() {
+                    down.state = crate::reconnecting::LinkState::HostKeyChanged;
+                }
+                (chats, Reconnection::HostKeyChanged)
+            }
+            Reconnect::PoolForgotten => {
+                lock(&dimmed).down = None;
+                let chats = std::mem::take(&mut lock(&dimmed).chats);
+                (chats.into_iter().collect(), Reconnection::PoolForgotten)
             }
             Reconnect::Drawn(view) => {
                 let chat = lock(&running)
@@ -3948,9 +4685,14 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
     // Decided once: a link that came back during the wait still needs what a hold does after it,
     // its programs read and its board taken above all.
     let waited = waits && !lock(held).as_ref().is_some_and(stays_held);
-    if waited {
-        waits_off_the_lock(holding, &link)?;
-    }
+    // **One `hold_project` row for a start's hold** (#7864): begun before its wait for the
+    // runner and ended by the hold after it, so a sum counts the wait once. The redials the kept
+    // link makes meanwhile are for no Start, and in none of its sums.
+    let waited_hold = if waited {
+        Some(waits_off_the_lock(holding, &link)?)
+    } else {
+        None
+    };
     let mut held = lock(held);
     if !waited
         && let Some(on) = &*held
@@ -3985,15 +4727,28 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
     link.when_reconnecting(Arc::clone(reconnects));
     // A runner holds it where it keeps its projects, `<data>/projects/<project id>`, and is sent
     // the project's own code to check out there as a chat starts or moves there (#2046, #4590).
-    link.call_of_a_start(Command::HoldProject {
+    // Timed as the start's `hold_project` (#7864), and only a start's: a hold again after a
+    // re-link, or the auto-save's, is no step of a start and writes no row of one.
+    let step = waited_hold.or_else(|| {
+        for_a_start.then(|| {
+            purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::HoldProject)
+        })
+    });
+    let hold = link.call_of_a_start(Command::HoldProject {
         project: project.clone(),
         project_path: if *kept_on_the_runner {
             String::new()
         } else {
             root.display().to_string()
         },
-    })
-    .map_err(|why| format!("{NOT_HELD} {why}"))?;
+    });
+    if let Some(step) = step {
+        match &hold {
+            Err(why) if why == START_CANCELLED => step.cancelled(),
+            _ => drop(step.ended(hold.as_ref().map(|_| ()))),
+        }
+    }
+    hold.map_err(|why| format!("{NOT_HELD} {why}"))?;
     link.when_not_held(&project, holds_again(holding, link.id, &project));
     // The numbers that went out before the host held the project are never dealt again.
     let dealt = opened.load(Ordering::Relaxed);
@@ -4279,8 +5034,12 @@ fn a_dispatchs_hold_within(connection: &Connection) -> Duration {
 /// **A start's first hold, off the hold's lock** (#4415): the host's answer waits while the runner
 /// comes back, and nothing else waits on it. The person's Cancel ends a person's wait, and
 /// [`a_dispatchs_hold_within`] a dispatch's. Holding again is harmless, so [`held_on`] goes on as
-/// it does for any hold, and is answered at once.
-fn waits_off_the_lock(holding: &Holding, link: &HostLink) -> Result<(), String> {
+/// it does for any hold, and is answered at once. Answers the start's `hold_project` step, still
+/// running, for that hold to end (#7864); a wait that fails ends it here.
+fn waits_off_the_lock(
+    holding: &Holding,
+    link: &HostLink,
+) -> Result<purlis_session_protocol::steps::Step, String> {
     struct Waited<'a>(&'a AtomicUsize);
     impl Drop for Waited<'_> {
         fn drop(&mut self) {
@@ -4304,21 +5063,40 @@ fn waits_off_the_lock(holding: &Holding, link: &HostLink) -> Result<(), String> 
     // so a refusal while it already was is the host's, not the runner's (#4536).
     let was_down = lock(&link.shared.runner_log).link_is_down();
     let within = (!can_be_cancelled()).then(|| a_dispatchs_hold_within(&holding.connection));
-    link.call_held_for_a_start(hold, within)
-        .map(|_| ())
-        .map_err(|unanswered| {
-            // **The runner not coming back is this machine's own finding** (#4536): no answer in
-            // time, the link ended, or a refusal while the link was already down. What a runner
-            // says over a link that is up is never marked, whatever its code.
-            let (here, said) = match unanswered {
-                Unanswered::Here(why) => (why != START_CANCELLED, why),
-                Unanswered::Host(refused) => (was_down, refused.why),
-            };
-            match holding.connection.pool() {
-                Some(pool) if here => crate::poolprofiles::not_reached(pool, &said),
-                _ => format!("{NOT_HELD} {said}"),
-            }
-        })
+    // The start's `hold_project` on the runner (#7864), until the hold after the wait ends it.
+    let step =
+        purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::HoldProject);
+    let waited = link.call_held_for_a_start(hold, within);
+    if let Err(Unanswered::Here(why)) = &waited
+        && why == START_CANCELLED
+    {
+        step.cancelled();
+        return Err(format!("{NOT_HELD} {START_CANCELLED}"));
+    }
+    // Refused by any other way out.
+    waited.map(|_| step).map_err(|unanswered| {
+        // **The runner not coming back is this machine's own finding** (#4536): no answer in
+        // time, the link ended, or a refusal while the link was already down. What a runner
+        // says over a link that is up is never marked, whatever its code.
+        let (here, said) = match unanswered {
+            Unanswered::Here(why) => (why != START_CANCELLED, why),
+            Unanswered::Host(refused) => (was_down, refused.why),
+        };
+        match holding.connection.pool() {
+            Some(pool) if here => crate::poolprofiles::not_reached(pool, &said),
+            _ => format!("{NOT_HELD} {said}"),
+        }
+    })
+}
+
+/// `start`, stamped with the Start this thread works for (1.98, #7864), where it names none: so
+/// the host's `harness_spawn` line names it too, and a runner's log joins this one. A host before
+/// 1.98 ignores it.
+fn with_this_threads_start(mut start: StartProgram) -> StartProgram {
+    if start.start.is_none() {
+        start.start = purlis_session_protocol::steps::start_id().map(|id| id.to_string());
+    }
+    start
 }
 
 /// **A start's hold that was not answered with yes** (#4536): what this window found itself, or
@@ -4646,7 +5424,7 @@ impl HostedSessions {
         operator_shell: bool,
         announce: &dyn Fn(u32),
         asked_to_run: &crate::host::AskedToRun,
-    ) -> Result<Begun, String> {
+    ) -> Result<Begun, NotBegun> {
         // Before the program exists, so its very first hook lands somewhere.
         announce(id);
         let kind = start.kind;
@@ -4662,7 +5440,7 @@ impl HostedSessions {
             why
         };
         if was_cancelled() {
-            return Err(START_CANCELLED.to_owned());
+            return Err(START_CANCELLED.to_owned().into());
         }
         // What a chat that comes up after the person cancelled comes to: closed, and on a pool's
         // runner counted as it ran. One whose start is lost counts as one that may have run.
@@ -4679,7 +5457,7 @@ impl HostedSessions {
                     Err(why)
                         if why
                             .refusal()
-                            .is_some_and(|said| NOTHING_STARTED.contains(&said.code.as_str())) =>
+                            .is_some_and(|said| says_nothing_started(&said.code)) =>
                     {
                         (false, None)
                     }
@@ -4715,11 +5493,11 @@ impl HostedSessions {
                 {
                     tracing::warn!("purlis: {kept}");
                 }
-                return Err(format!(
+                return Err(NotBegun::from(format!(
                     "the session host started this chat as number {}, not {id}, so it was \
                      closed; start it again",
                     number.map_or_else(|| "none".to_owned(), |number| number.to_string())
-                ));
+                )));
             }
             Ok(Answer::ProgramStarted {
                 program,
@@ -4740,23 +5518,32 @@ impl HostedSessions {
                 skills_not_there.and_then(|not| not.bounded()),
             ),
             Ok(other) => {
-                return Err(unclear(format!(
+                return Err(NotBegun::from(unclear(format!(
                     "the session host answered a start with {other:?}"
-                )));
+                ))));
+            }
+            // A runner that no longer holds the profile as it was kept started nothing (#7863).
+            Err(refused) if refused.code == session::PROFILE_CHANGED => {
+                asked_to_run.unmark();
+                return Err(NotBegun {
+                    why: refused.why,
+                    profile_changed: true,
+                });
             }
             // Only a refusal whose code says nothing started is taken at its word (#3702).
             Err(refused)
                 if refused.code == CANCELLED
                     || refused.code == WAITED_OUT
-                    || NOTHING_STARTED.contains(&refused.code.as_str()) =>
+                    || says_nothing_started(&refused.code) =>
             {
-                // A cancel is this window giving up on the answer: the host may start it yet.
-                if refused.code != CANCELLED {
+                // A cancel, or the pool's answer wait run out, is this window giving up on the
+                // answer, not a refusal: the host may start it yet (#8446).
+                if refused.code != CANCELLED && refused.code != WAITED_OUT {
                     asked_to_run.unmark();
                 }
-                return Err(refused.why);
+                return Err(refused.why.into());
             }
-            Err(refused) => return Err(unclear(refused.why)),
+            Err(refused) => return Err(unclear(refused.why).into()),
         };
         let (program, pid, confined, ran, prompt_key, armed_skills, skills_not_there) = started;
         // A chat that runs on a pool's runner with nothing holding its files leaves that runner
@@ -4768,10 +5555,10 @@ impl HostedSessions {
             && let Err(why) = self.connection.ran_unsandboxed()
         {
             link.send(Command::Close { program });
-            return Err(format!(
+            return Err(NotBegun::from(format!(
                 "this chat runs without the sandbox on pool {pool}'s runner, and {why}, so it \
                  was closed"
-            ));
+            )));
         }
         self.runs(link, id, &program, pid);
         lock(&self.lost).remove(&id);
@@ -4792,16 +5579,20 @@ impl HostedSessions {
         })
     }
 
-    /// **Whether this project's chats run on a Docker pool's runner** (#6387): a pool this
-    /// machine keeps among its Docker pools, on this machine's engine or another's. A cluster
-    /// pool's runner has no adapter to read its files yet.
-    fn on_a_docker_pool(&self) -> bool {
-        let (Some(pool), Some(config)) = (self.connection.pool(), self.connection.runners_config())
-        else {
+    /// **Whether this project's chats' files are read over a link of `version` to the runner
+    /// its connection's links reach** (#6387, #6949): [`crate::runnerfiles::reads_files_over`]
+    /// of that runner, false where the window reads none there.
+    fn reads_its_runners_files_over(
+        &self,
+        version: purlis_session_protocol::version::Version,
+    ) -> bool {
+        let (Some(named), Some(config)) = (
+            self.connection.link_name(),
+            self.connection.runners_config(),
+        ) else {
             return false;
         };
-        purlis_core::runners::pools(&config)
-            .is_ok_and(|pools| pools.iter().any(|one| one.name() == pool))
+        crate::runnerfiles::reads_files_over(&config, named, version)
     }
 
     /// **The runner `link` reached, as a chat's tab names it** (#2977): [`runner_shown`], none
@@ -4825,9 +5616,24 @@ pub(crate) fn runner_shown(pool: &str, reached: Option<&str>) -> String {
     }
 }
 
+/// **How a start's wait ends, as its step says it** (#7236, #3833): `done` where it started,
+/// `refused` where its host refused it, and `gave_up` where its host's relay had no answer
+/// ([`session::NOT_ANSWERED`]): the runner may have started it, and a start that worked is never
+/// logged as refused.
+fn start_step_ends(
+    step: purlis_session_protocol::steps::Step,
+    answer: Result<Answer, session::Refusal>,
+) -> Result<Answer, session::Refusal> {
+    if matches!(&answer, Err(refusal) if refusal.code == session::NOT_ANSWERED) {
+        step.gave_up();
+        return answer;
+    }
+    step.ended(answer)
+}
+
 /// **The refusals of a start that say nothing started** (#3702): any other, or none, may have
-/// started it, and on a pool's runner a chat that may have run without the sandbox counts as one
-/// that did (D-2050-27).
+/// started it (a relay's [`session::NOT_ANSWERED`] is one, #3833), and on a pool's runner a chat
+/// that may have run without the sandbox counts as one that did (D-2050-27).
 const NOTHING_STARTED: &[&str] = &[
     session::UNKNOWN_COMMAND,
     session::MALFORMED,
@@ -4836,7 +5642,70 @@ const NOTHING_STARTED: &[&str] = &[
     session::NOT_STARTED,
     session::STOPPED,
     session::KEY_CHANGED,
+    session::PROFILE_CHANGED,
 ];
+
+/// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]).
+fn says_nothing_started(code: &str) -> bool {
+    NOTHING_STARTED.contains(&code)
+}
+
+/// **Why a start did not begin** ([`HostedSessions::started`]), in words, and whether its runner
+/// refused it as no longer holding its profile as it was kept (1.99, #7863), which a keep made
+/// again answers.
+#[derive(Debug)]
+struct NotBegun {
+    why: String,
+    profile_changed: bool,
+}
+
+impl From<String> for NotBegun {
+    fn from(why: String) -> Self {
+        NotBegun {
+            why,
+            profile_changed: false,
+        }
+    }
+}
+
+impl From<NotBegun> for String {
+    fn from(not: NotBegun) -> Self {
+        not.why
+    }
+}
+
+/// **A start that names what its runner must still hold of its profile, begun** (#7863, ADR 0078
+/// as amended 2026-11-27): where the runner refuses it as not holding that, the profile is kept
+/// again, its settings put back, and the chat started once more, naming nothing then. A keep that
+/// fails is why the chat did not start. No start ever goes on over settings the runner was not
+/// shown to hold, or was not just made to.
+fn begun_as_kept<T>(
+    start: StartProgram,
+    held: Option<&crate::host::ProfileHeld>,
+    mut begin: impl FnMut(StartProgram, bool) -> Result<T, NotBegun>,
+) -> Result<T, NotBegun> {
+    let start = StartProgram {
+        profile_held: held.map(|held| held.digest.clone()),
+        ..start
+    };
+    match begin(start.clone(), true) {
+        Err(not) if not.profile_changed => {
+            let Some(held) = held else {
+                return Err(not);
+            };
+            tracing::info!("purlis: a runner no longer held a profile as kept: kept again");
+            held.keep_again()?;
+            begin(
+                StartProgram {
+                    profile_held: None,
+                    ..start
+                },
+                false,
+            )
+        }
+        begun => begun,
+    }
+}
 
 /// What [`HostedSessions::started`] heard of a start: its number, the confinement the host named
 /// to this link where it named one, and how the host applied the sandbox to its run (1.29).
@@ -4859,16 +5728,17 @@ struct Begun {
 impl HostedSessions {
     /// Opens a terminal view of session `id` into `sink`, with at most `history` lines of
     /// history (#4742), `paced` by what the pane reports it drew (#4733) or acknowledged as it
-    /// is handed over.
+    /// is handed over; `whole` told once its snapshot has all been handed to `sink`.
     fn watch_paced(
         &self,
         id: u32,
         sink: Sink,
         history: u32,
         paced: bool,
+        whole: Option<Whole>,
     ) -> Result<Watching, String> {
         let (link, program) = self.program(id)?;
-        attach_terminal(&link, program, history, sink, paced, |view| {
+        attach_terminal(&link, program, history, sink, paced, whole, |view| {
             // Listed before it draws, so its first snapshot finds whose view it is (#2496).
             if let Some(program) = lock(&self.running).get_mut(&id) {
                 program.views.push(view);
@@ -4878,18 +5748,19 @@ impl HostedSessions {
 }
 
 /// **Opens a terminal view of `program` on `link`**, with at most `history` lines of history,
-/// drawn into `sink` (`paced` by what the pane reports it drew): `listed` is told the view before
-/// anything is drawn.
+/// drawn into `sink` (`paced` by what the pane reports it drew), `whole` told once its snapshot
+/// has all been handed to it: `listed` is told the view before anything is drawn.
 fn attach_terminal(
     link: &HostLink,
     program: String,
     history: u32,
     sink: Sink,
     paced: bool,
+    whole: Option<Whole>,
     listed: impl FnOnce(u32),
 ) -> Result<Watching, String> {
     let attached = match link.call(Command::AttachView {
-        program,
+        program: program.clone(),
         kind: ViewKind::Terminal,
         role: None,
         rate: None,
@@ -4899,7 +5770,7 @@ fn attach_terminal(
         other => return Err(format!("the session host answered a view with {other:?}")),
     };
     listed(attached.view);
-    link.draw(attached.view, sink, paced);
+    link.draw(attached.view, &program, sink, paced, whole);
     Ok(Watching {
         view: attached.view,
         size: Size {
@@ -4982,6 +5853,7 @@ impl SessionHost for HostedSessions {
             lock(&self.keys_started).insert(begun.id, begun.prompt_key);
             begun.id
         })
+        .map_err(String::from)
     }
 
     fn open_named(
@@ -4999,15 +5871,12 @@ impl SessionHost for HostedSessions {
             return Err(SANDBOXED_ON_A_RUNNER.to_owned());
         }
         let (link, project) = self.link_of_a_start()?;
-        // The workspace's clones as they are here, uncommitted work and all, before the chat
-        // starts on them there (#2046).
-        if let (true, false, Some(workspace)) = (
-            self.kept_on_the_runner,
+        self.sends_the_workspace(
+            &link,
+            &project,
             named.its_code_is_there,
-            &named.workspace,
-        ) {
-            crate::runnercode::send_workspace(&link, &project, &self.root, workspace, &self.sent)?;
-        }
+            named.workspace.as_deref(),
+        )?;
         let id = self.number_for(wanted)?;
         // The confinement the host composes for it, named to this window where its proxy is to
         // ask here (#2407), and heard before the start, so nothing its proxy does is missed.
@@ -5054,9 +5923,12 @@ impl SessionHost for HostedSessions {
             armed_skills,
             skills_not_there,
             runner,
-        } = self
-            .started(&link, id, start, false, announce, &named.asked_to_run)
-            .inspect_err(|_| unheard(&confinement))?;
+        } = begun_as_kept(start, named.profile_held.as_ref(), |start, first| {
+            // Announced once, before the first: a start made again is the same chat.
+            let announce: &dyn Fn(u32) = if first { announce } else { &|_| {} };
+            self.started(&link, id, start, false, announce, &named.asked_to_run)
+        })
+        .inspect_err(|_| unheard(&confinement))?;
         // Held from here, where the host named it to this window: dropping it, on any path, lets
         // the host end it. A host that named none tells this window nothing of it.
         let named_here =
@@ -5123,11 +5995,21 @@ impl SessionHost for HostedSessions {
 
     /// A host before 1.71 draws all of its history, and says nothing is older (#4742).
     fn watch_within(&self, id: u32, sink: Sink, history: u32) -> Result<Watching, String> {
-        self.watch_paced(id, sink, history, false)
+        self.watch_paced(id, sink, history, false, None)
+    }
+
+    fn watch_whole(
+        &self,
+        id: u32,
+        sink: Sink,
+        history: u32,
+        whole: Whole,
+    ) -> Result<Watching, String> {
+        self.watch_paced(id, sink, history, false, Some(whole))
     }
 
     fn watch_drawn(&self, id: u32, sink: Sink, history: u32) -> Result<Watching, String> {
-        self.watch_paced(id, sink, history, true)
+        self.watch_paced(id, sink, history, true, None)
     }
 
     fn drawn(&self, id: u32, view: u32, pieces: u32) -> Result<(), String> {
@@ -5162,7 +6044,15 @@ impl SessionHost for HostedSessions {
         if let Some(relayed) = self.relayed() {
             relayed.ended(id, None);
         }
-        let program = lock(&self.running).remove(&id).ok_or_else(|| gone(id))?;
+        let Some(program) = lock(&self.running).remove(&id) else {
+            // **A hibernated chat is closed here alone** (#7630): the host let go of it as it
+            // hibernated, so its wake or End has nothing to ask the host to close.
+            if lock(&self.hibernated).remove(&id) {
+                return Ok(());
+            }
+            return Err(gone(id));
+        };
+        lock(&self.hibernated).remove(&id);
         lock(&self.lost).remove(&id);
         // A chat put back under its number starts reconnected (#2496).
         let dimmed = {
@@ -5239,6 +6129,43 @@ impl SessionHost for HostedSessions {
         }
     }
 
+    /// Only of a link already open, as a tab is drawn: a host before 1.96 refuses `hibernate`,
+    /// and so does a runner, from the `remote-link` link a chat on it is reached by, which lacks
+    /// `Power::Reattach` (#7877).
+    fn can_hibernate(&self, id: u32) -> bool {
+        !self.on_a_runner
+            && lock(&self.running).contains_key(&id)
+            && self
+                .own_link(Duration::ZERO)
+                .is_ok_and(|link| link.version() >= session::KNOWS_HIBERNATE)
+    }
+
+    /// Asked of a host of 1.96 or later only: one before refuses `hibernate`, and the chat is
+    /// not hibernated, with that said.
+    fn hibernate(&self, id: u32) -> Result<(), String> {
+        let (link, program) = self.program(id)?;
+        if link.version() < session::KNOWS_HIBERNATE {
+            return Err(format!(
+                "purlis did not hibernate chat {id}: its session host is older than this window \
+                 and cannot hibernate a chat. Restart purlis to update it."
+            ));
+        }
+        link.call(Command::Hibernate { program })?;
+        // The host let go of it: its views ended with its engine. It is kept as hibernated, so
+        // its wake or its End closes it here and asks nothing of the host.
+        if let Some(program) = lock(&self.running).remove(&id) {
+            lock(&self.hibernated).insert(id);
+            for view in &program.views {
+                link.undraw(*view);
+            }
+        }
+        Ok(())
+    }
+
+    fn asleep(&self, id: u32) {
+        lock(&self.hibernated).insert(id);
+    }
+
     fn when_one_ends(&self, tell: Ends) {
         *lock(&self.ended) = Some(tell);
     }
@@ -5285,6 +6212,22 @@ impl SessionHost for HostedSessions {
         lock(&self.lost)
             .get(&id)
             .is_some_and(|lost| lost.with_the_runner)
+    }
+
+    fn lost_with_its_pool_forgotten(&self, id: u32) -> bool {
+        lock(&self.lost)
+            .get(&id)
+            .is_some_and(|lost| lost.pool_forgotten)
+    }
+
+    fn lost_left_behind(&self, id: u32) -> Option<String> {
+        lock(&self.lost)
+            .get(&id)
+            .and_then(|lost| lost.left_behind_in.clone())
+    }
+
+    fn started_elsewhere(&self, id: u32) {
+        lock(&self.lost).remove(&id);
     }
 
     fn running(&self) -> Vec<u32> {
@@ -5391,14 +6334,36 @@ impl SessionHost for HostedSessions {
                 None => return false,
             },
         };
-        let gone = self.connection.runners_config().is_some_and(|config| {
-            !runner.is_empty()
-                && matches!(purlis_core::runners::named(&config, &runner), Ok(None))
-                && purlis_core::runners::read(&config).is_ok_and(|kept| !kept.is_empty())
-        });
+        // Gone for good, or left behind on another engine (#8473): either way purlis links to it
+        // no more, so this host is let go of; only what its chats are told differs.
+        let config = self.connection.runners_config();
+        let now = config
+            .as_deref()
+            .filter(|_| !runner.is_empty())
+            .and_then(Roster::read)
+            .map_or(Whereabouts::Kept, |roster| roster.of(&runner));
+        let gone = now != Whereabouts::Kept;
+        // **Whoever asked lets go of this host now** (a branch fetch, #4528), before the window
+        // ends the links to gone runners: what was lost on that runner is told here, or never.
+        if gone {
+            tell_lost_on_a_gone_runner(
+                &self.lost,
+                &self.ended,
+                &|on| {
+                    if on == Some(runner.as_str()) {
+                        now.clone()
+                    } else {
+                        Whereabouts::Kept
+                    }
+                },
+                config
+                    .as_deref()
+                    .map(|config| (config, self.root.as_path())),
+            );
+        }
         if let (true, Some(link)) = (gone, link) {
             self.connection.lets_go_of_left(&self.root, link.id());
-            link.end();
+            link.end_off_its_runner(now);
         }
         gone
     }
@@ -5415,6 +6380,22 @@ impl SessionHost for HostedSessions {
                 true
             }
             None => false,
+        }
+    }
+
+    fn stayed_on(&self) -> Option<String> {
+        let link = lock(&self.stays_on).clone()?;
+        Some(format!(
+            "{}/{}",
+            self.connection.pool()?,
+            link.reached_runner()?
+        ))
+    }
+
+    /// Only the project's own link, never one it stays on: those hold its chats.
+    fn let_go_of_its_link(&self) {
+        if lock(&self.stays_on).is_none() {
+            self.connection.lets_go_of(&self.root);
         }
     }
 
@@ -5467,18 +6448,15 @@ impl SessionHost for HostedSessions {
         self.connection.fresh_runner_went();
     }
 
-    /// Only of a link already open, to a Docker pool's runner of 1.93 or later (#6387): a hover
-    /// never opens one to the runner.
-    fn reads_files_on_runner(&self, id: u32) -> bool {
-        self.runner_files_of(id).is_some()
-    }
-
+    /// Only of a link already open, to a runner of a kind the window reads files on, of a
+    /// version that reads them there ([`session::KNOWS_KEPT_FILES`], 1.97, on every kind;
+    /// #6387, #6949, #7064): a hover never opens one to the runner.
     fn runner_files_of(&self, id: u32) -> Option<crate::runnerfiles::ReadsOnRunner> {
-        if !self.kept_on_the_runner || !self.on_a_docker_pool() {
+        if !self.kept_on_the_runner {
             return None;
         }
         let link = self.own_link(Duration::ZERO).ok()?;
-        if link.version() < session::KNOWS_READ_FILE {
+        if !self.reads_its_runners_files_over(link.version()) {
             return None;
         }
         let program = lock(&self.running).get(&id)?.id.clone();
@@ -5751,13 +6729,21 @@ impl SessionHost for HostedSessions {
         lock(&self.left).get(&number)?.sandbox.clone()
     }
 
-    fn browsers_left(&self) -> Vec<HeldProgram> {
+    fn browsers_left(&self) -> Vec<crate::host::LeftBrowser> {
         if self.link().is_err() {
             return Vec::new();
         }
+        let pool = self.connection.pool().map(str::to_owned);
         lock(&self.browsers_left)
             .replace(Vec::new())
             .unwrap_or_default()
+            .into_iter()
+            .map(|browser| crate::host::LeftBrowser {
+                pool: pool.clone(),
+                runner: None,
+                browser,
+            })
+            .collect()
     }
 
     fn runs_left(&self) -> Vec<(u32, String)> {
@@ -5794,14 +6780,14 @@ impl SessionHost for HostedSessions {
 
     /// By the program the host said it left (#6504): never drawn into a pane, so nothing paces
     /// it, and no running chat lists it.
-    fn watch_left(&self, number: u32, sink: Sink) -> Result<Watching, String> {
+    fn watch_left(&self, number: u32, sink: Sink, whole: Whole) -> Result<Watching, String> {
         let (link, _) = self.link()?;
         let program = lock(&self.left)
             .get(&number)
             .map(|left| left.program.clone())
             .ok_or_else(|| format!("chat {number} was not left in the session host"))?;
         // All of its history, as [`SessionHost::watch`] asks.
-        attach_terminal(&link, program, u32::MAX, sink, false, |_| {})
+        attach_terminal(&link, program, u32::MAX, sink, false, Some(whole), |_| {})
     }
 
     fn unwatch_left(&self, number: u32, view: u32) {
@@ -5885,6 +6871,8 @@ impl HostedSessions {
         let running = Arc::clone(&self.running);
         let lost = Arc::clone(&self.lost);
         let runner_gone = Arc::clone(&link.runner_gone);
+        let pool_forgotten = Arc::clone(&link.pool_forgotten);
+        let left_behind_in = Arc::clone(&link.left_behind_in);
         let on = link.reached_runner().map(str::to_owned);
         let ended = program.to_owned();
         link.when_it_ends(
@@ -5910,6 +6898,8 @@ impl HostedSessions {
                             id,
                             LostChat {
                                 with_the_runner: runner_gone.load(Ordering::SeqCst),
+                                pool_forgotten: pool_forgotten.load(Ordering::SeqCst),
+                                left_behind_in: lock(&left_behind_in).clone(),
                                 on: on.clone(),
                             },
                         );

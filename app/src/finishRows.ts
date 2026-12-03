@@ -26,7 +26,9 @@ import {
   commands,
   type FinishedBlock,
   type FinishedTurn,
+  type FinishedTurns,
   type InboxUpdate,
+  type LocksStamp,
   type PlaneId,
   type Shown,
   type UpdateNoted,
@@ -302,20 +304,112 @@ const endsOf = (states: ChatStates): Map<number, number | undefined> =>
     ]),
   );
 
+/**
+ * **Whether a chat's move from `was` to the end `now` logs a finish** (C3 review 2, B1): a turn
+ * that ends does, and so does a run that fails, but a chat that leaves an end for `done` (a
+ * clean exit, `RunEnded(None)` in `eventlog::finishes`) began no turn, and neither did one the
+ * window first learns the state of (a move from `unknown`, as a chat starts; #8092), unless it
+ * moves straight to `failed`: a harness with no state hook stays `unknown`, and a non-zero exit
+ * or a signal takes it to `failed`, which logs a failed finish (`RunEnded(Some)`). A move from
+ * `unknown` to `waiting` can still be a real turn's end, for a harness with a stop hook alone:
+ * it is read once at the move, and only the read again is lost. A move from `done` to `done`,
+ * or from `waiting` to `waiting`, at a new time is a turn whose run the window was told of in
+ * the same frame as its end (`heldStore.ts`), and logs one.
+ */
+const logsAFinish = (was: string | undefined, now: string) =>
+  !(was === "unknown" && now !== "failed") &&
+  !(now === "done" && was !== undefined && was !== now && ENDED.has(was));
+
 const NONE: readonly FinishedTurn[] = [];
+
+/** **`data` as the core's finishes**, or `undefined` where it is no such answer (a test's loose
+ *  mock): then it counts as none. */
+const finishesIn = (
+  data: FinishedTurns,
+): { turns: readonly FinishedTurn[]; locks: LocksStamp } | undefined => {
+  const said = data as Partial<FinishedTurns> | null;
+  return said !== null && Array.isArray(said.turns) && typeof said.locks === "string"
+    ? { turns: said.turns, locks: said.locks }
+    : undefined;
+};
+
+/** **What was last asked of a chat's finishes**: at which of its ends, by which read. */
+type AskedOf = { end: number | undefined; read: number };
+
+/**
+ * **How far a chat waiting on a finish of its end has been asked again** (C3 review 2, B1):
+ * `"soon"` once a read came back short and the timed read again is armed, `"next"` once a
+ * second read, timed or not, came back short too and the chat is named at the next read. Past
+ * that its end counts as read through (#8092). A chat whose second short read came before the
+ * timed read again is `"held"`: not named until that timed read, which makes it `"next"`, so
+ * its last naming never comes earlier than {@link READ_AGAIN_MS} after the first.
+ */
+type Owed = { step: "none" | "soon" | "held" | "next" };
+
+/** How long after a read that did not reach a chat's end it is asked again (B1): the host
+ *  writes the line that ended the turn as soon as the window is told of it. */
+export const READ_AGAIN_MS = 1_000;
 
 /**
  * **The finishes of every chat of `plane` the window knows of** (R-178), as the core counts
  * them (`finished_turns`): asked again only when a chat's turn ends (it moves to an end it was
  * not at), never on a poll and never on a move within a turn. **It listens to the chats outside
- * React**, so a move redraws nothing here (`MovedRenders`): only an answer that differs from the
- * last one does. **The read waits for the next task**, so a project that comes forward paints
+ * React**, so a move redraws nothing here (`MovedRenders`): only an answer that changes what is
+ * shown does. **The read waits for the next task**, so a project that comes forward paints
  * before it is asked, and the ends of one burst are one read. An answer for another project, or
- * one that is no list (an older build), is none.
+ * one that is no answer of finishes (a test's loose mock), is none.
  *
- * **Only the newest answer is kept** (Q263): each read is numbered, and one that answers after
- * a later read has answered is dropped. **A read that failed is asked again when a turn next
- * ends**, whichever chat's.
+ * **A read names only the chats whose finishes may have changed** (C3, #7903): each chat whose
+ * turn ended since it was last asked, by the end it is at, and each chat not asked yet. What is
+ * held of each other chat stands, since a chat's finishes change only as its turn ends; what is
+ * shown is every chat's, in the order the window knows them, as one read of them all answers.
+ *
+ * **Only the newest answer is kept, chat by chat** (Q263): each read is numbered, and its answer
+ * for a chat is dropped once a later read has answered for that chat. **A read that failed is
+ * asked again when a turn next ends**, whichever chat's, for every chat it named.
+ *
+ * **A chat whose move logs a finish is read through its end only once an answer shows a finish
+ * of it not held before** (C3 review, B1). Where the session host writes the event log (#2003),
+ * the window is told a chat moved before the host writes the line that ended its turn
+ * (`hooks.rs`, `record`), so a read can come first and miss it. The core's own word settles it:
+ * each finish is keyed by the id of the event that ended it, and a list holding none of a
+ * chat's not held already did not read past its end. Nothing the window is told proves the line
+ * written, since the move is told before it: only an answer does.
+ *
+ * **What a short read costs is bounded, end by end** (C3 review 2, B1; strict since #8092): a
+ * short answer arms a read again {@link READ_AGAIN_MS} later, and the chat is named at the next
+ * two reads, whichever comes first, that timed read or one sent for another chat's end; after
+ * that its end counts as read through. So a move to an end that logs no finish costs at most two
+ * more namings of that chat, however close together other chats end: a chat that asks mid-turn
+ * (running to waiting logs no turn's end), or one whose end the window could not tell from a
+ * turn's. **The last of the two is never sent before the timed read**: a chat whose second short
+ * answer came for another chat's end is held until the timer fires, so however fast other chats
+ * end, a line written within {@link READ_AGAIN_MS} of the first short answer is read. A clean
+ * exit (waiting to done), or a chat whose state the window first learns, is expected to log none
+ * ({@link logsAFinish}) and costs none. A chat's first answer is held to this too when it holds
+ * no finish at all: a chat seen working before any read is asked first at its end, and may lose
+ * the race as well. A chat seen working before any read that has older finishes from the last
+ * day is not asked again: its first answer holds finishes not held before, so it counts as
+ * reading through its end.
+ *
+ * **What the bound leaves out**: a line written after the timed read is sent is not shown
+ * until the chat next ends. If it ends again at E2, E1's finish arriving then counts as reading
+ * through E2, so E2's own finish, if that read was short too, waits for the end after.
+ *
+ * **A chat's levels follow the Locks** (#8066): what a block's Allow next time offers
+ * (`allow_levels`) is read from the project's policy Locks, and each answer says the stamp of
+ * the Locks it was read under. Each chat's answer is held with its stamp, and once the newest
+ * answer says another, each chat holding a block read under an older one is asked again at
+ * once; a chat with no block offers no level and is not, and a chat held for its timed read
+ * again is left to it, since that read names it anyway. The stamp is the core's answer,
+ * compared on read, never anything an event says. So the levels of a chat idle at a blocked
+ * finish follow a Locks change at the next read, whichever chat's turn ends, and while the
+ * Locks stay as they were a read names no more chats. A press is checked against the Locks
+ * again in the core whatever the row offered.
+ *
+ * Only the last day's finishes are answered (`finishedturns.rs`): rows the window keeps age on
+ * their own in its kept Inbox list, and only where this machine keeps no such list are they
+ * drawn from what is answered here.
  */
 export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly FinishedTurn[] {
   const { store } = chats;
@@ -324,42 +418,166 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
     let live = true;
     /** Each chat's end as last seen; a chat first seen at an end is a turn that ended. */
     let seen = new Map<number, number | undefined>();
+    /** Each chat's state as last seen. */
+    let states: Readonly<Record<number, string>> = {};
+    /** What was last asked of each chat; a chat not here is asked at the next read. */
+    const asked = new Map<number, AskedOf>();
+    /** Each chat's finishes as last answered, the number of the read that answered them, and
+     *  the stamp of the Locks their levels were read under, where the answer said one. */
+    const answered = new Map<
+      number,
+      { read: number; turns: readonly FinishedTurn[]; locks: LocksStamp | undefined }
+    >();
+    /** The stamp the newest read answered under, and that read's number. */
+    let newest: { read: number; locks: LocksStamp } | undefined;
+    /** The chats whose move to an end logs a finish no answer has shown yet. */
+    const owed = new Map<number, Owed>();
     let said = "";
     /** The read waiting for the next task, if one is. */
     let pending: ReturnType<typeof setTimeout> | undefined;
-    /** The number of the last read sent, and of the newest one that has answered. */
+    /** The timed read again of chats a read did not reach the end of, if one waits. */
+    let again: ReturnType<typeof setTimeout> | undefined;
+    /** The number of the last read sent. */
     let sent = 0;
-    let answered = 0;
+    /** Whether `session`, at its end `end`, is to be asked again. */
+    const due = (session: number, end: number | undefined) => {
+      const last = asked.get(session);
+      return last === undefined || (end !== undefined && last.end !== end);
+    };
+    /** Reads the chats due at the next task, unless that read is already waiting. */
+    const soon = () => {
+      if (pending === undefined) pending = setTimeout(() => read(), 0);
+    };
+    /**
+     * Asks again each chat holding a block whose levels were read under Locks the newest answer
+     * no longer says (#8066), unless a read sent since already asks it. A chat not asked is
+     * left due for the next read as it is.
+     */
+    const restamp = () => {
+      if (newest === undefined) return;
+      let stale = false;
+      for (const [session, held] of answered) {
+        if (held.locks === undefined || held.locks === newest.locks) continue;
+        if (!held.turns.some((turn) => turn.blocks.length > 0)) continue;
+        // A held chat waits for the timed read, which names it: named sooner, its last naming
+        // would come before READ_AGAIN_MS (#8092).
+        if (owed.get(session)?.step === "held") continue;
+        const last = asked.get(session);
+        if (last === undefined || last.read > newest.read) continue;
+        asked.delete(session);
+        stale = true;
+      }
+      if (stale) soon();
+    };
+    /** Every chat's finishes as held, in the order the window knows the chats. */
+    const show = () => {
+      const turns = [...seen.keys()].flatMap((session) => answered.get(session)?.turns ?? []);
+      const now = JSON.stringify(turns);
+      if (now === said) return;
+      said = now;
+      setHeld({ plane, turns });
+    };
+    /** Reads the chats due. The timed read again, if armed, stays armed. */
     const read = () => {
+      if (pending !== undefined) clearTimeout(pending);
       pending = undefined;
       if (!live) return;
-      const sessions = [...seen.keys()];
+      const sessions = [...seen].filter(([session, end]) => due(session, end));
       if (sessions.length === 0) return;
       const which = ++sent;
+      for (const [session, end] of sessions) asked.set(session, { end, read: which });
+      /** The chats of this read not asked again since, asked again when a turn next ends. */
+      const failed = () => {
+        for (const [session] of sessions)
+          if (asked.get(session)?.read === which) asked.delete(session);
+      };
       void commands
-        .finishedTurns(plane, sessions)
+        .finishedTurns(
+          plane,
+          sessions.map(([session]) => session),
+        )
         .then((answer) => {
-          if (!live || which < answered) return;
-          if (answer.status !== "ok" || !Array.isArray(answer.data)) return;
-          answered = which;
-          const now = JSON.stringify(answer.data);
-          if (now === said) return;
-          said = now;
-          setHeld({ plane, turns: answer.data });
+          if (!live) return;
+          if (answer.status !== "ok") return failed();
+          const finished = finishesIn(answer.data);
+          const list = finished !== undefined;
+          const data = finished?.turns ?? NONE;
+          if (finished !== undefined && which > (newest?.read ?? 0))
+            newest = { read: which, locks: finished.locks };
+          let againSoon = false;
+          for (const [session] of sessions) {
+            if (!seen.has(session)) continue;
+            const was = answered.get(session);
+            if ((was?.read ?? 0) > which) continue;
+            const turns = data.filter((turn) => turn.session === session);
+            answered.set(session, { read: which, turns, locks: finished?.locks });
+            const owes = owed.get(session);
+            if (owes === undefined || asked.get(session)?.read !== which) continue;
+            // A list with no finish of this chat's not held before did not read past its end.
+            const held = new Set(was?.turns.map((turn) => turn.key));
+            const short = list && !turns.some((one) => !held.has(one.key));
+            // A held chat named again moved to a new end that logs none: its bound is spent too.
+            if (!short || owes.step === "next" || owes.step === "held") {
+              owed.delete(session);
+              continue;
+            }
+            if (owes.step === "soon") {
+              // Its last naming never comes before the timed read again, if one is armed.
+              owes.step = again === undefined ? "next" : "held";
+              if (owes.step === "held") continue;
+            } else {
+              owes.step = "soon";
+              againSoon = true;
+            }
+            asked.delete(session);
+          }
+          if (againSoon) {
+            if (again !== undefined) clearTimeout(again);
+            again = setTimeout(() => {
+              again = undefined;
+              for (const [session, owes] of owed)
+                if (owes.step === "held") {
+                  owes.step = "next";
+                  asked.delete(session);
+                }
+              read();
+            }, READ_AGAIN_MS);
+          }
+          restamp();
+          show();
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (live) failed();
+        });
     };
     const look = () => {
-      const now = endsOf(store.statesFor(chats.plane));
-      const ended = [...now].some(([session, at]) => at !== undefined && seen.get(session) !== at);
+      const known = store.statesFor(chats.plane);
+      const now = endsOf(known);
+      let ended = false;
+      for (const [session, at] of now) {
+        if (at === undefined || seen.get(session) === at) continue;
+        ended = true;
+        // A chat first seen at an end is read as it is: there is nothing older to miss.
+        if (!seen.has(session)) continue;
+        // A move that logs none leaves what an earlier end still owes as it was.
+        if (logsAFinish(states[session], known.bySession[session]))
+          owed.set(session, { step: "none" });
+      }
       seen = now;
-      if (ended && pending === undefined) pending = setTimeout(read, 0);
+      states = known.bySession;
+      // A chat the window no longer knows of is let go of: known again, it is asked again. Its
+      // rows stand until the next answer is shown, as they did before reads named chats.
+      for (const session of [...asked.keys()]) if (!now.has(session)) asked.delete(session);
+      for (const session of [...answered.keys()]) if (!now.has(session)) answered.delete(session);
+      for (const session of [...owed.keys()]) if (!now.has(session)) owed.delete(session);
+      if (ended) soon();
     };
     look();
     const stop = store.subscribe(look);
     return () => {
       live = false;
       if (pending !== undefined) clearTimeout(pending);
+      if (again !== undefined) clearTimeout(again);
       stop();
     };
   }, [plane, store, chats.plane]);

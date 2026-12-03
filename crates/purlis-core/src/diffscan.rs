@@ -661,7 +661,7 @@ fn only_tips(told: Vec<String>) -> Vec<String> {
 /// `None` where it did not answer. Distinct before the cap: an annotated tag is listed twice
 /// (itself and its `^{}`), and a branch and a tag may sit at one commit, so counting repeats
 /// would push real tips past the cap.
-fn tips(asked: git::Run) -> Option<Vec<String>> {
+pub(crate) fn tips(asked: git::Run) -> Option<Vec<String>> {
     if !asked.ok() {
         return None;
     }
@@ -823,6 +823,16 @@ pub type TooMuch = fn(usize, usize) -> String;
 /// The scan of [`pushed_knowing`], refused where `at_most` is given and the push sends more
 /// commits than its bound, in the words its sentence gives.
 fn pushed_within(
+    repo: &Path,
+    updates: &str,
+    known: &[String],
+    at_most: Option<(usize, TooMuch)>,
+) -> Result<Scan, String> {
+    git::with_scratch_objects(repo, || pushed_reading(repo, updates, known, at_most))
+}
+
+/// [`pushed_within`], reading through git as it is set up.
+fn pushed_reading(
     repo: &Path,
     updates: &str,
     known: &[String],

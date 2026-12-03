@@ -166,6 +166,19 @@ pub(super) fn start(
 ) -> Result<u8, String> {
     unstopped_and_clean(here)?;
     let brought = brought_up(piece, here, base, reach, say)?;
+    merged(piece, here, &brought, take_base_baselines, reach, say)
+}
+
+/// [`start`], once the folder is clean and its base `brought` up: what a plain update of a
+/// branch already on its remote runs in place of a rebase too (#8369).
+pub(super) fn merged(
+    piece: &Piece,
+    here: &Here,
+    brought: &Brought,
+    take_base_baselines: bool,
+    reach: &Reach,
+    say: &mut dyn FnMut(Say),
+) -> Result<u8, String> {
     let label = &here.label;
     let onto_id = commit_of(&here.folder, &brought.onto).ok_or_else(|| {
         format!(
@@ -224,7 +237,7 @@ pub(super) fn start(
     // Untimed: a merge checks trees out, and one killed halfway is left half done.
     let went = git::run_untimed(&here.folder, &args).map_err(|e| e.to_string())?;
     if went.ok() {
-        return Ok(finished(here, &note, &brought, say));
+        return Ok(finished(here, &note, brought, say));
     }
     if !is_stopped(here) {
         Note::remove(&here.notes);
@@ -247,7 +260,7 @@ pub(super) fn start(
     let left = gitstate::unmerged(&here.folder);
     if left.is_empty() {
         committed(here, &note)?;
-        return Ok(finished(here, &note, &brought, say));
+        return Ok(finished(here, &note, brought, say));
     }
     let mut stopped = format!(
         "the merge of {} into {label} stopped on a conflict in {}. Resolve them in the folder, \

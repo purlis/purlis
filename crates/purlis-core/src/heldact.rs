@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | **Tag** | repo, name, **the commit**, and **whether it is on the default branch** | creates the tag at that commit. An existing tag is never moved: refused, not held |
 //! | **Release** | the same, plus the title, the notes and whether it makes the tag | makes the tag at the commit shown, then the release **against the tag**, with no `target_commitish` |
-//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in |
+//! | **CI-file push** | the branch, the new tip, what it was compared with and **the changed lines of the CI files** | pushes the held tip: on GitHub with **the second credential** ([`WorkflowCredential`]), on GitLab with the everyday sign-in; then the app brings the chat's branch to the commit it published, where that holds exactly the tip's files ([`published_as_approved`], #8273) |
 //! | **Fork** | the source (a recorded repo) and the person's own account as the only place it goes | forks into that account, and says what it made |
 //!
 //! # The ask is what happens
@@ -47,8 +47,11 @@
 //!
 //! On GitHub a push that changes a workflow needs the `workflow` scope, which lives on **a second
 //! credential, made by its own sign-in, used only for a held push and for no route of a chat**.
-//! Slice C makes it; [`WorkflowCredential`] is the seam, and until it lands [`NoWorkflowCredential`]
-//! says it is not there. Where it is not, the CI-file act is not offered and the chat and the
+//! Slice C makes it; [`WorkflowCredential`] is the seam, and [`NoWorkflowCredential`] says it is
+//! not there. **Where it is not made yet, the push is still asked** (#8265): the ask waits in Asks,
+//! the window offers the second sign-in on it, and the press pushes nothing until it is made
+//! ([`NotDone::WorkflowCredential`], the ask waiting again). Only a push no sign-in could make
+//! (GitHub folded `workflow` into the everyday sign-in) is not offered, and the chat and the
 //! window are told why ([`Refused::NoWorkflowCredential`]).
 //!
 //! # How the proxy hands a request over
@@ -67,9 +70,11 @@ use crate::harness::asks::{Answerer, HumanScope};
 use crate::mergehold::{Base, HeadSha, Repo};
 use crate::secrets::keyring::Secret;
 
+mod adopt;
 mod ci;
 mod handoff;
 mod holds;
+mod objectcache;
 mod prepare;
 mod quarantine;
 mod recognise;
@@ -77,18 +82,25 @@ pub mod said;
 mod tag;
 mod tip;
 
+pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
-    CiDiff, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck, check_push, check_push_since,
+    ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
+    cannot_check_said, check_push, check_push_since, too_large_to_show,
 };
-pub use handoff::{Handoff, HeldContext, OwnedWorld};
+pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
-    Asked, HeldActs, NotDone, Performed, Pressed, Waiting, holds_global_limit, holds_limits,
+    Asked, HeldActs, MOST_KEPT, MOST_WAIT, NotDone, Performed, Pressed, Told, Waiting,
+    holds_global_limit, holds_limits,
+};
+pub use objectcache::{
+    FILL, FIRST_FILL, FIRST_FILL_TARGET, Fetch, LOG_EVERY, MOST, ObjectCache, PUSH, Progress,
+    ProgressReader, PushCache, STALL, Stage, fill_in_stages,
 };
 pub use prepare::{pinned, prepare};
-pub use quarantine::{BaseObjects, FromForge, Quarantine, sweep as sweep_quarantines};
+pub use quarantine::{BaseObjects, FetchLimits, FromForge, Quarantine, sweep as sweep_quarantines};
 pub use recognise::{Call, Recognised, Recorded, Requested, Why, recognise, valid_rev};
 pub use tag::{InvalidTag, TagName};
-pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles};
+pub use tip::{MOST_BYTES, MOST_FILES, TipChange, TipFiles, behind, behind_why};
 
 /// The source a held act is listed under, and the one a rule made from an answer may never name.
 pub const SOURCE: &str = "held-act";
@@ -223,17 +235,73 @@ impl Prepared {
     }
 }
 
+/// **One changed file's lines**, as git counts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counted {
+    /// The path, as the tip has it (or the base, for a file the push removes).
+    pub path: String,
+    /// The lines it adds and removes, or `None` where git counts none (a binary file).
+    pub lines: Option<(u64, u64)>,
+    /// Whether the new tip has no such file: the push removes it.
+    pub gone: bool,
+}
+
 /// **The trees of a clone**: the pushed commit's tree against the base's, as [`ci`] reads them.
 pub trait Trees: Send + Sync {
+    /// **Makes sure commit `compared` is here to compare with**: a commit the forge reported (the
+    /// default branch's tip, or the branch's tip on the forge), never a chat's. A store that can
+    /// fetch it from the forge does so where it lacks it (#8243). `Err` says, in purlis's words,
+    /// why it could not be looked at: the push is then refused as one that could not be checked.
+    /// A store that cannot say leaves it to [`Trees::changed`], which errs on a missing commit.
+    fn compared(&self, _compared: &HeadSha) -> Result<(), String> {
+        Ok(())
+    }
     /// Every path whose content differs between the trees of `against` and `tip`, added, changed
     /// or removed, with a rename read as the removal and the addition it is. An object the clone
     /// lacks is an error: there is no tree to compare.
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String>;
     /// The patch of `paths` between the trees.
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String>;
+    /// **The patch of `paths`, or `None` where it is more than `most` bytes**: what the ask can
+    /// show of them, told apart from a patch that could not be read (#8275). A store that cannot
+    /// cap the read reads it whole and measures it.
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        let patch = self.patch(against, tip, paths)?;
+        Ok((patch.len() <= most).then_some(patch))
+    }
+    /// **How many lines each changed file adds and removes**, read from the trees alone and never
+    /// cut by what the ask can show (#8275): `None` for a file git counts no lines of (binary).
+    /// A store that cannot say counts nothing, and a CI file too large to show is then refused.
+    fn counted(&self, _against: &HeadSha, _tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        Ok(Vec::new())
+    }
+    /// **How large each of `paths` is, the file at `against` and the file at `tip` together**, in
+    /// bytes: a file one side lacks counts nothing there. The ask shows CI files smallest first by
+    /// it, so a large file never takes the room a small one is shown in (#8275). A store that
+    /// cannot say has no order to show them in, and the push is refused.
+    fn sizes(
+        &self,
+        _against: &HeadSha,
+        _tip: &HeadSha,
+        _paths: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        Err("no clone".to_owned())
+    }
     /// The message of the commit `tip`, as a push of it sends it. A store that cannot say has no
     /// push to show.
     fn message(&self, _tip: &HeadSha) -> Result<String, String> {
+        Err("no clone".to_owned())
+    }
+    /// **How many commits `base` reaches that `tip` does not**: none where `tip` contains `base`.
+    /// A held push is one commit parented on its base, so a tip that lacks any of the base's
+    /// commits is never pushed (#7690). A store that cannot say has no push to make.
+    fn missing(&self, _base: &HeadSha, _tip: &HeadSha) -> Result<usize, String> {
         Err("no clone".to_owned())
     }
 }
@@ -299,7 +367,8 @@ pub trait HeldForge: Send + Sync {
     /// the commit objects of `tip`; this sends exactly them as one commit **whose parent is
     /// `base`**, the commit the ask showed (never a default branch's tip read again), and updates
     /// only `branch`: with `new_branch` false it must still be at `base` (a lease), and with it
-    /// true it must still not exist.
+    /// true it must still not exist. **Answers the commit it published**, as the forge named it:
+    /// what the app brings the chat's branch to (#8273).
     fn push_tip(
         &self,
         repo: &Repo,
@@ -308,7 +377,49 @@ pub trait HeldForge: Send + Sync {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), String>;
+    ) -> Result<HeadSha, PushError>;
+}
+
+/// Why a push to the forge did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushError {
+    /// The forge answered 401 to the second credential: that token is dead, so sending the push
+    /// again can never succeed. Carries the forge's words.
+    SecondSignInRefused(String),
+    /// Any other refusal or failure, in the forge's or the app's words: a definite answer
+    /// (too large, a push rule, a protected branch, a lease the branch no longer holds) that
+    /// sending the same push again cannot change.
+    Failed(String),
+    /// **purlis refused to send it**, in its words: the tip's files could not be read within
+    /// what purlis sends through the forge's API, the branch is no longer where the ask showed
+    /// it, or its name is not one git allows. The forge was asked nothing (#8275), and the ask
+    /// ends ([`NotDone::NotSent`]).
+    NotSent(String),
+    /// **Nothing was pushed, and sending it again may work** (#7691): the forge answered a call
+    /// before the branch moved with a server error or a rate limit, or did not answer it in time.
+    /// Told by the status alone, never by the forge's words.
+    Again(String),
+    /// **Whether it was pushed is not known** (#7691): the call that moves the branch got no
+    /// answer in time, or a server error, so the forge may have taken it.
+    Unknown(String),
+}
+
+impl From<String> for PushError {
+    fn from(said: String) -> PushError {
+        PushError::Failed(said)
+    }
+}
+
+impl std::fmt::Display for PushError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PushError::SecondSignInRefused(said)
+            | PushError::Failed(said)
+            | PushError::NotSent(said)
+            | PushError::Again(said)
+            | PushError::Unknown(said) => f.write_str(said),
+        }
+    }
 }
 
 /// Why the second credential is not there.
@@ -319,11 +430,22 @@ pub struct Unavailable(pub String);
 /// used only for a held CI-file push. Slice C provides it, in the keyring; **it is never injected
 /// on a chat's route**. Reading it hands back a [`Secret`], whose `Debug` never prints it.
 pub trait WorkflowCredential: Send + Sync {
-    /// Whether the credential for `host` can be had, without reading it: what decides whether the
-    /// act is offered.
+    /// Whether the credential for `host` can be had now, without reading it. **It does not decide
+    /// whether the act is asked** (#8265): a push asked while the person has not made the second
+    /// sign-in yet waits in Asks, which offers it, and its press pushes nothing until it is made
+    /// ([`Self::secret`]). The window reads this to say so.
     fn available(&self, host: &str) -> Result<(), Unavailable>;
+    /// Whether a CI-file push is offered for `host` at all: `Err` where no sign-in the person can
+    /// make would let purlis push it (GitHub folded the permission into the everyday sign-in),
+    /// and the push is refused with this reason, nobody asked. Offered by default.
+    fn offered(&self, _host: &str) -> Result<(), Unavailable> {
+        Ok(())
+    }
     /// The credential, for one push.
     fn secret(&self, host: &str) -> Result<Secret, Unavailable>;
+    /// The forge refused the credential `secret` handed out (401): it is dead. Mark it no longer
+    /// valid, so no ask offers it again until the person signs in again. Nothing by default.
+    fn refused(&self, _host: &str) {}
 }
 
 /// The stub until slice C lands: no second sign-in has been made.
@@ -363,18 +485,30 @@ pub enum Refused {
     NoSuchCommit { rev: String, why: String },
     /// The CI-file push touches no CI file, so it is not a held act.
     NoCiFiles,
-    /// The second credential is not there (GitHub only).
+    /// **No sign-in could let purlis push CI files for this host** (GitHub only, #8265): GitHub
+    /// folded the workflow permission into the everyday sign-in, so the two cannot be kept apart.
+    /// In these words, which say what the person does instead. A second sign-in not made yet is
+    /// not this: its ask waits ([`NotDone::WorkflowCredential`]).
     NoWorkflowCredential(String),
     /// A title or notes too long, or text purlis will not show, in these words.
     Text(&'static str),
     /// The push's diff could not be computed or shown.
     CiDiff(String),
+    /// A commit the push is compared with could not be read, so purlis could not look at what it
+    /// changes, for this reason in purlis's words (#8243): trying again reads it again.
+    CannotCheck(String),
+    /// The tip does not contain the commit the push would be made on, named here as the person
+    /// knows it (`main`, or the branch on the forge): one commit on it with the tip's files would
+    /// undo what it has that the tip lacks (#7690).
+    Behind(String),
     /// The host or the organization forbids the person forking the repo.
     ForkNotAllowed(Repo),
     /// The forge did not say, in its words.
     Forge(String),
     /// Nobody is here to approve it.
     Unattended { queued: bool },
+    /// The person's window could not show the ask, in these words (#7685).
+    NotShown(String),
 }
 
 impl std::fmt::Display for Refused {

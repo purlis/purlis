@@ -58,7 +58,8 @@ tempfile = "3"
 portable-pty = "0.9"
 
 [workspace.lints.rust]
-# `deny`, not `forbid`, for exactly five audited blocks, each by the operator's ruling:
+# `deny`, not `forbid`, for exactly five audited blocks and one audited module, each by the
+# operator's ruling:
 # 1. `purlis_core::executor::inherit_nothing_else`, the `pre_exec` that closes every inherited
 #    descriptor in an extension's program (2026-09-23: "Allow one audited block");
 # 2. `purlis_same_user`'s `ancestry::pidinfo::read`, the `proc_pidinfo` call that reads a
@@ -71,8 +72,11 @@ portable-pty = "0.9"
 # 5. `purlis-crash-handler`'s `attach::on_crash`, the one call of crash-handler's `unsafe fn`
 #    `make_crash_event` that attaches the native crash handler (2026-11-10, #5691: the operator's
 #    "go" to own minidumper-child's glue, at the cost of one commented `unsafe` call).
+# 6. `purlis_same_user`'s `win_ffi`, the Windows-only module of Win32 security and process calls
+#    behind "this user's alone" there (D27.4, 2026-11-30, #8278: a sixth audited module), and
+#    the NTFS change time G1's ruling allowed (D27.1, #8346), kept in it.
 # `forbid` cannot be allowed anywhere, even there.
-# `crates/purlis-core/tests/it/five_unsafe_blocks.rs` fails the build if `unsafe` or an allow of
+# `crates/purlis-core/tests/it/six_unsafe_blocks.rs` fails the build if `unsafe` or an allow of
 # this lint appears anywhere else.
 unsafe_code = "deny"
 
@@ -139,15 +143,24 @@ strip = true
 [profile.release.package.purlis-app]
 opt-level = 1
 
-# What a dev channel build is compiled with (ADR 0092, #1429). It inherits `release`, whose link
-# is now the same thin LTO across sixteen codegen units (ADR 0092 amended 2026-11-06), so the two
-# differ only in the name a build reports. `opt-level`, `panic`, `strip` and the app crate's
-# `opt-level` above are `release`'s, by inheritance, and nothing else may be set here. A stable
-# build, a build started by hand and the nightly profile guard all use `release` itself.
+# What a dev channel build is compiled with (ADR 0092, #1429). It inherits `release` and differs in
+# two things only: link-time optimisation is off (ADR 0092 amended 2026-11-24, #7418; off, a dev
+# build compiles about ten minutes faster on Linux and ten to twenty on macOS, mostly dsymutil, and
+# the app is about 8% larger) and third-party crates carry no debug info (the table below, ADR 0092
+# amended 2026-11-24, #7324). `codegen-units`, `opt-level`, `panic`, `strip`, the workspace's debug
+# info and the app crate's `opt-level` above are `release`'s, by inheritance, and nothing else may
+# be set here. A stable build, a build started by hand and the nightly profile guard all use
+# `release` itself, so thin LTO and dependency line tables are still built every night.
 [profile.dev-release]
 inherits = "release"
-lto = "thin"
-codegen-units = 16
+lto = "off"
+
+# No debug info for third-party crates in a dev build: the macOS build is memory-bound on a 7.5 GB
+# runner and `"*"` never reaches a workspace member, so the workspace keeps `release`'s
+# `line-tables-only` and its packed dSYM, which the `symbols` job reads. `release` has no such
+# table: a stable build's dependencies keep their line tables.
+[profile.dev-release.package."*"]
+debug = 0
 
 # The scenario tests' embedded WebDriver server (the app's `e2e` feature only, in no build anyone
 # is given), patched so a window holding an artifact's child webview stays reachable: upstream

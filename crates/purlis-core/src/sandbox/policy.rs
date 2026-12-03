@@ -52,6 +52,7 @@
 //!     "proposed-changes": "off",
 //!     "undeclared-secret-asks": false,
 //!     "run-grants": false,
+//!     "lineage": false,
 //!     "allow-scopes": ["you", "machine"],
 //!     "never-hosts": ["*.paste.example"],
 //!     "relayed-internal": ["10.96.0.1:443", "*.svc.cluster.local"]
@@ -109,6 +110,10 @@
 //!   program its persona does not declare raises no Allow and uses no grant given before, and the
 //!   chat hears why. A key that command misses can still be filled. `persona-tools` `false` has the
 //!   same effect. Absent is allowed.
+//! - `lineage`: `false` holds lineage off (ADR 0128, amended 2026-11-24): a parent chat may not
+//!   take up its ended child's cut branch through the forge route, whatever a project's
+//!   `[policy] lineage` says. An allowance whose strict value is the denial; absent is allowed.
+//!   A file refused closed holds it off too.
 //! - `allow-scopes`: the scopes an Allow may keep anything at, of `once` (this chat's next run
 //!   alone: a local socket or a system service only), `chat` (only this chat), `you` (this
 //!   project on this machine), `machine` (this machine, for every project: a local socket or a
@@ -176,7 +181,7 @@ const MOST_REFUSAL_CHARS: usize = 240;
 const NOBODY_NAMED: &str = "this machine's administrator";
 
 /// Where a policy came from, and who set it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Source {
     file: PathBuf,
     /// The policy's `owner`, one line.
@@ -188,7 +193,7 @@ struct Source {
 /// **An administrator's locks** (ADR 0067 §1 and §4): asked of every preset, host, grant and
 /// opt-out before it is allowed, and the strictest answer wins. [`Locks::none`] where there is
 /// no policy.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Locks {
     source: Option<Source>,
     /// The presets a project may turn on, where the policy fixes them.
@@ -214,6 +219,9 @@ pub struct Locks {
     no_undeclared_secret_asks: bool,
     /// Whether Run grants are turned off (ADR 0112, #5243).
     no_run_grants: bool,
+    /// Whether lineage (a parent taking up its ended child's cut branch through the forge route)
+    /// is held off.
+    no_lineage: bool,
     /// The scopes an Allow may keep anything at, where the policy fixes them (#1666): `machine`
     /// among them only where the policy names it (ruling C3).
     allow_scopes: Option<Vec<grant::Level>>,
@@ -263,6 +271,18 @@ impl Locks {
         Self::default()
     }
 
+    /// **A stamp of these locks** (#8066): equal locks stamp alike, and locks that differ almost
+    /// surely stamp apart, so a reader can tell that what it derived from them may have moved
+    /// without being told. A collision only leaves what was derived stale until it is next read
+    /// for another reason. It holds within one process: it is a hash, never stored or compared
+    /// across builds.
+    pub fn stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// **The locks in force for the project at `root` on this machine**: this machine's policy
     /// file's ([`MACHINE_FILE`]). No project setting moves where it is read from, and nothing
     /// in the environment does either: one a chat could set would be one a chat could point at
@@ -271,8 +291,16 @@ impl Locks {
     /// With the project's own `[sandbox] policy = "never"` beside them (#2071 PR C), which
     /// requires the full sandbox as [`Self::forbids_opt_out`] does, said as the project's.
     pub fn of(root: &Path) -> Self {
+        Self::of_plane(&super::Plane::read(root))
+    }
+
+    /// [`Self::of`] beside `plane`, the project's manifest as a caller already read it, which
+    /// is read for nothing but its `[sandbox] policy` (#7900): an answer that reads the manifest
+    /// once passes it down here rather than have it read again.
+    pub fn of_plane(plane: &super::Plane) -> Self {
+        crate::forklock::counting::note_a_locks_read();
         let held = Self {
-            team_never: super::team::Team::of(root).policy == super::team::Policy::Never,
+            team_never: plane.team().policy == super::team::Policy::Never,
             ..Self::of_this_machine()
         };
         // An outcome eval's shell reaches no host and writes no cache (#4476,
@@ -367,6 +395,7 @@ impl Locks {
             no_proposed_changes: true,
             no_undeclared_secret_asks: true,
             no_run_grants: true,
+            no_lineage: true,
             allow_scopes: Some(Vec::new()),
             never_hosts: Vec::new(),
             relayed_internal: Vec::new(),
@@ -813,6 +842,12 @@ impl Locks {
         })
     }
 
+    /// Whether policy holds lineage off: a parent chat may not take up its ended child's cut
+    /// branch through the forge route.
+    pub fn forbids_lineage(&self) -> bool {
+        self.no_lineage
+    }
+
     /// Whether policy forbids every dispatch from one chat to another (#1437).
     pub fn forbids_dispatch(&self) -> bool {
         self.no_dispatch
@@ -913,7 +948,7 @@ impl Locks {
 }
 
 /// The keys `sandbox` may hold, each a lock.
-const KEYS: [&str; 16] = [
+const KEYS: [&str; 17] = [
     "presets",
     "hosts",
     "personal-hosts",
@@ -927,6 +962,7 @@ const KEYS: [&str; 16] = [
     "proposed-changes",
     "undeclared-secret-asks",
     "run-grants",
+    "lineage",
     "allow-scopes",
     "never-hosts",
     "relayed-internal",
@@ -1139,6 +1175,7 @@ fn parsed(text: &str, file: &Path) -> Result<Locks, String> {
         no_proposed_changes,
         no_undeclared_secret_asks: forbids("undeclared-secret-asks")?,
         no_run_grants: forbids("run-grants")?,
+        no_lineage: forbids("lineage")?,
         allow_scopes,
         never_hosts,
         relayed_internal,

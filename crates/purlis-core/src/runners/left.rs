@@ -214,7 +214,7 @@ fn write(config_root: &Path, left: &[Left]) -> Result<(), Refused> {
 
 fn to_row(left: &Left) -> serde_json::Value {
     let runner = &left.made.runner;
-    serde_json::json!({
+    let mut row = serde_json::json!({
         "name": runner.name(),
         "pool": left.pool,
         "container": left.made.container.as_str(),
@@ -223,7 +223,15 @@ fn to_row(left: &Left) -> serde_json::Value {
         "home": runner.home(),
         "engine": left.engine,
         "since": left.since,
-    })
+    });
+    // The names it was made under, as `runners.json` keeps them (#7192, #8473).
+    if let Some(tag) = runner.tag() {
+        row["desktop"] = tag.into();
+    }
+    if let Some(volume) = runner.home_volume_kept() {
+        row["home_volume"] = volume.into();
+    }
+    row
 }
 
 fn from_row(row: &serde_json::Value) -> Option<Left> {
@@ -238,7 +246,13 @@ fn from_row(row: &serde_json::Value) -> Option<Left> {
         "engine",
         "since",
     ];
-    if fields.len() != known.len() || fields.keys().any(|key| !known.contains(&key.as_str())) {
+    // Written since #8473, and left out where `runners.json` had none: a row of before is read.
+    let noted = ["desktop", "home_volume"];
+    if known.iter().any(|key| !fields.contains_key(*key))
+        || fields
+            .keys()
+            .any(|key| !known.contains(&key.as_str()) && !noted.contains(&key.as_str()))
+    {
         return None;
     }
     let text = |key: &str| fields.get(key).and_then(serde_json::Value::as_str);
@@ -247,13 +261,15 @@ fn from_row(row: &serde_json::Value) -> Option<Left> {
     let engine = text("engine").filter(|engine| usable_noted(engine))?;
     let (uid, gid) = text("user")?.split_once(':')?;
     let user = User::new(uid.parse().ok()?, gid.parse().ok()?).ok()?;
+    let (tag, home_volume) = super::names_as_kept(fields)?;
     let runner = Runner::new(
         text("name")?,
         Image::pinned(text("image")?).ok()?,
         user,
         text("home")?,
     )
-    .ok()?;
+    .ok()?
+    .named_as_kept(tag, home_volume);
     Some(Left {
         made: Made {
             container: ContainerId::new(text("container")?).ok()?,

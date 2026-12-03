@@ -1,14 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
-import { commands, type PlaneId, type TeamOffState } from "./bindings";
+import { useState } from "react";
+import { commands, type PlaneId } from "./bindings";
 import { Notice } from "./Notice";
 import { inTheWindow } from "./personaHostsAllow";
-import { SETTINGS, usePlaneChanged } from "./planeChanged";
+import { READS, useRead, wroteThrough } from "./reads";
 import { sandboxCommandReturned } from "./sandboxAsked";
 import { inertly } from "./sandboxBlocks";
-import { useWindowFocused } from "./windowFocused";
 
 /** Whether this page may answer the project's sandbox off: the window may, a link may not. */
 export const mayAnswerTeamOff = (): boolean => inTheWindow(commands, "answerTeamSandboxOff");
@@ -34,27 +33,13 @@ export function TeamSandboxOffNotice({
   /** Whether this page may answer: the window may, a link may not. */
   canAnswer?: boolean;
 }) {
-  const [off, setOff] = useState<TeamOffState>();
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const onDisk = usePlaneChanged([plane], SETTINGS);
-  const focused = useWindowFocused();
   const [again, setAgain] = useState(0);
   const [hidden, setHidden] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void commands
-      .sandboxState(plane)
-      .then((answer) => {
-        if (live && answer.status === "ok") setOff(answer.data?.team_off ?? undefined);
-      })
-      // A state that cannot be read asks nothing: until an Accept, nothing is turned off.
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [plane, onDisk, focused, again]);
+  // Read with the project's sandbox state (`reads.ts`), and again after an answer refused. A
+  // state that cannot be read asks nothing: until an Accept, nothing is turned off.
+  const off = useRead(READS.sandboxState(plane), again)?.team_off ?? undefined;
 
   if (off === undefined || off.answer !== null) return null;
 
@@ -70,7 +55,7 @@ export function TeamSandboxOffNotice({
           setAgain((n) => n + 1);
           return;
         }
-        setOff(done.data.team_off ?? undefined);
+        wroteThrough(READS.sandboxState(plane), done.data);
         sandboxCommandReturned();
       })
       .catch((err: unknown) => setSaid(`purlis could not keep your answer: ${String(err)}`))

@@ -172,25 +172,29 @@ pub(crate) async fn skill_extension_sources(
 ) -> Result<Vec<ExtensionSkillSource>, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reading the extensions' skill sources", move || {
-        flag_on()?;
-        let (locked, _) = purlis_core::skills::source::lock::every(held.root());
-        Ok(with_studio(&executor, held.root(), |studio| {
-            studio
-                .map(|studio| studio.declaring(Capability::SkillSource))
-                .unwrap_or_default()
-        })
-        .into_iter()
-        .map(|one| ExtensionSkillSource {
-            installed: purlis_core::skills::source::checked::installed_from(
-                &locked,
-                &Origin::Extension(one.id.clone()),
-            ),
-            label: esc(&one.name),
-            id: esc(&one.id),
-        })
-        .collect())
-    })
+    crate::answer(
+        "skill_extension_sources",
+        "reading the extensions' skill sources",
+        move || {
+            flag_on()?;
+            let (locked, _) = purlis_core::skills::source::lock::every(held.root());
+            Ok(with_studio(&executor, held.root(), |studio| {
+                studio
+                    .map(|studio| studio.declaring(Capability::SkillSource))
+                    .unwrap_or_default()
+            })
+            .into_iter()
+            .map(|one| ExtensionSkillSource {
+                installed: purlis_core::skills::source::checked::installed_from(
+                    &locked,
+                    &Origin::Extension(one.id.clone()),
+                ),
+                label: esc(&one.name),
+                id: esc(&one.id),
+            })
+            .collect())
+        },
+    )
     .await
 }
 
@@ -206,34 +210,38 @@ pub(crate) async fn skill_extension_source_browse(
 ) -> Result<SourceBrowse, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("browsing the skill source", move || {
-        flag_on()?;
-        let browse = studied(&executor, held.root(), |studio| {
-            ext::browse(studio, held.root(), &id)
-        })?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |at| at.as_secs());
-        Ok(SourceBrowse {
-            commit: SourceCommit::from(&Pin::Revision(browse.revision.clone())),
-            skills: browse
-                .skills
-                .into_iter()
-                .map(|one| OfferedSkill {
-                    name: esc(&one.skill.name),
-                    description: esc(&one.skill.description),
-                    folder: esc(&one.skill.folder),
-                    installed: one.installed.iter().map(ToString::to_string).collect(),
-                    // purlis's own words, read to browse as a git source's are and let go of
-                    // (#5760): the install copies what its own review reads.
-                    marks: one.marks,
-                    refused: one.refused.as_ref().map(Into::into),
-                })
-                .collect(),
-            not_skills: Vec::new(),
-            checked: super::seconds(now),
-        })
-    })
+    crate::answer(
+        "skill_extension_source_browse",
+        "browsing the skill source",
+        move || {
+            flag_on()?;
+            let browse = studied(&executor, held.root(), |studio| {
+                ext::browse(studio, held.root(), &id)
+            })?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |at| at.as_secs());
+            Ok(SourceBrowse {
+                commit: SourceCommit::from(&Pin::Revision(browse.revision.clone())),
+                skills: browse
+                    .skills
+                    .into_iter()
+                    .map(|one| OfferedSkill {
+                        name: esc(&one.skill.name),
+                        description: esc(&one.skill.description),
+                        folder: esc(&one.skill.folder),
+                        installed: one.installed.iter().map(ToString::to_string).collect(),
+                        // purlis's own words, read to browse as a git source's are and let go of
+                        // (#5760): the install copies what its own review reads.
+                        marks: one.marks,
+                        refused: one.refused.as_ref().map(Into::into),
+                    })
+                    .collect(),
+                not_skills: Vec::new(),
+                checked: super::seconds(now),
+            })
+        },
+    )
     .await
 }
 
@@ -252,24 +260,28 @@ pub(crate) async fn skill_extension_install_review(
 ) -> Result<InstallReview, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reviewing the install", move || {
-        flag_on()?;
-        let root = held.root();
-        let at = (&level).into();
-        let (review, read) = studied(&executor, root, |studio| {
-            let (mut review, read) = ext::review(studio, root, &id, &names, &at, &without)?;
-            studio.lint_reviewed(&mut review.skills, &at);
-            Ok((review, read))
-        })?;
-        hold(
-            For::Install {
-                plane: root.to_path_buf(),
-                id,
-            },
-            read,
-        );
-        Ok(InstallReview::from(&review))
-    })
+    crate::answer(
+        "skill_extension_install_review",
+        "reviewing the install",
+        move || {
+            flag_on()?;
+            let root = held.root();
+            let at = (&level).into();
+            let (review, read) = studied(&executor, root, |studio| {
+                let (mut review, read) = ext::review(studio, root, &id, &names, &at, &without)?;
+                studio.lint_reviewed(&mut review.skills, &at);
+                Ok((review, read))
+            })?;
+            hold(
+                For::Install {
+                    plane: root.to_path_buf(),
+                    id,
+                },
+                read,
+            );
+            Ok(InstallReview::from(&review))
+        },
+    )
     .await
 }
 
@@ -289,27 +301,31 @@ pub(crate) async fn skill_extension_install_set_review(
 ) -> Result<InstallSetReview, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reviewing the install", move || {
-        flag_on()?;
-        let root = held.root();
-        let at = (&level).into();
-        let (set, read) = studied(&executor, root, |studio| {
-            let (mut set, read) = ext::review_set(studio, root, &id, &names, &at, &without)?;
-            studio.lint_reviewed(&mut set.review.skills, &at);
-            Ok((set, read))
-        })?;
-        hold(
-            For::Install {
-                plane: root.to_path_buf(),
-                id,
-            },
-            read,
-        );
-        Ok(InstallSetReview::Review {
-            review: (&set.review).into(),
-            there: set.there.iter().map(|one| esc(one)).collect(),
-        })
-    })
+    crate::answer(
+        "skill_extension_install_set_review",
+        "reviewing the install",
+        move || {
+            flag_on()?;
+            let root = held.root();
+            let at = (&level).into();
+            let (set, read) = studied(&executor, root, |studio| {
+                let (mut set, read) = ext::review_set(studio, root, &id, &names, &at, &without)?;
+                studio.lint_reviewed(&mut set.review.skills, &at);
+                Ok((set, read))
+            })?;
+            hold(
+                For::Install {
+                    plane: root.to_path_buf(),
+                    id,
+                },
+                read,
+            );
+            Ok(InstallSetReview::Review {
+                review: (&set.review).into(),
+                there: set.there.iter().map(|one| esc(one)).collect(),
+            })
+        },
+    )
     .await
 }
 
@@ -330,33 +346,37 @@ pub(crate) async fn skill_extension_install(
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("installing the skill", move || {
-        flag_on()?;
-        let root = held.root();
-        still_a_source(&executor, root, &id)?;
-        let what = For::Install {
-            plane: root.to_path_buf(),
-            id,
-        };
-        let read = self::held(&what)?;
-        let accepted = accepted_at_revision(&reviewed)?;
-        let grant: Option<purlis_core::skills::Grant> = grant.map(Into::into);
-        let changed = heard_audited(&held, |cx| {
-            ext::install(
-                cx,
-                &read,
-                &(&level).into(),
-                &accepted,
-                grant.as_ref(),
-                &renames
-                    .iter()
-                    .map(|one| (one.from.clone(), one.to.clone()))
-                    .collect(),
-            )
-        })?;
-        release(&what);
-        Ok(changed)
-    })
+    crate::answer(
+        "skill_extension_install",
+        "installing the skill",
+        move || {
+            flag_on()?;
+            let root = held.root();
+            still_a_source(&executor, root, &id)?;
+            let what = For::Install {
+                plane: root.to_path_buf(),
+                id,
+            };
+            let read = self::held(&what)?;
+            let accepted = accepted_at_revision(&reviewed)?;
+            let grant: Option<purlis_core::skills::Grant> = grant.map(Into::into);
+            let changed = heard_audited(&held, |cx| {
+                ext::install(
+                    cx,
+                    &read,
+                    &(&level).into(),
+                    &accepted,
+                    grant.as_ref(),
+                    &renames
+                        .iter()
+                        .map(|one| (one.from.clone(), one.to.clone()))
+                        .collect(),
+                )
+            })?;
+            release(&what);
+            Ok(changed)
+        },
+    )
     .await
 }
 
@@ -411,25 +431,29 @@ pub(crate) async fn skill_extension_update_review(
 ) -> Result<UpdateReview, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("reviewing the update", move || {
-        flag_on()?;
-        let root = held.root();
-        let at = (&level).into();
-        let (update, read) = studied(&executor, root, |studio| {
-            let (mut update, read) = ext::update_review(studio, root, &at, &name)?;
-            studio.lint_reviewed(update.skills_mut(), &at);
-            Ok((update, read))
-        })?;
-        hold(
-            For::Update {
-                plane: root.to_path_buf(),
-                level: at.to_string(),
-                name,
-            },
-            read,
-        );
-        Ok(update_shown(&update))
-    })
+    crate::answer(
+        "skill_extension_update_review",
+        "reviewing the update",
+        move || {
+            flag_on()?;
+            let root = held.root();
+            let at = (&level).into();
+            let (update, read) = studied(&executor, root, |studio| {
+                let (mut update, read) = ext::update_review(studio, root, &at, &name)?;
+                studio.lint_reviewed(update.skills_mut(), &at);
+                Ok((update, read))
+            })?;
+            hold(
+                For::Update {
+                    plane: root.to_path_buf(),
+                    level: at.to_string(),
+                    name,
+                },
+                read,
+            );
+            Ok(update_shown(&update))
+        },
+    )
     .await
 }
 
@@ -448,7 +472,7 @@ pub(crate) async fn skill_extension_update(
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
     let executor = views.executor();
-    crate::off_the_window("updating the skill", move || {
+    crate::answer("skill_extension_update", "updating the skill", move || {
         flag_on()?;
         let root = held.root();
         let at: purlis_core::skills::verbs::Level = (&level).into();

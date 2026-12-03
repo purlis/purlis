@@ -641,7 +641,7 @@ pub async fn sandbox_network(
         .iter()
         .filter_map(|(id, _)| Some((id.clone(), held.chats().session_of_id(id)?)))
         .collect();
-    crate::off_the_window(READING_NETWORK, move || {
+    crate::answer("sandbox_network", READING_NETWORK, move || {
         let plane = sandbox::Plane::read(&root);
         let (listed, known) = blocked_log_of(&root, &plane, &chats)?;
         Ok(network_of(
@@ -936,7 +936,7 @@ pub async fn chat_network(
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     // Off the window's thread (#1949): the chat's part of the network record is read whole.
-    crate::off_the_window(READING_NETWORK, move || {
+    crate::answer("chat_network", READING_NETWORK, move || {
         Ok(chat_network_of(
             held.root(),
             held.chats(),
@@ -989,7 +989,7 @@ pub async fn sandbox_kept_blocked(
     let root = planes.held(&plane)?.root().to_path_buf();
     let network = planes.network().cloned();
     // Off the window's thread (#1949): the record is read whole.
-    crate::off_the_window(READING_NETWORK, move || {
+    crate::answer("sandbox_kept_blocked", READING_NETWORK, move || {
         let entries = network
             .map(|record| record.read(&root, now_secs()))
             .unwrap_or_default();
@@ -1089,7 +1089,7 @@ pub async fn allow_blocked_host(
     let network = planes.network().cloned();
     // Off the window's thread (#1949): the record and the Blocked log are read, the grant
     // judged, audited and kept.
-    crate::off_the_window("keeping your Allow", move || {
+    crate::answer("allow_blocked_host", "keeping your Allow", move || {
         let root = held.root();
         let at = now_secs();
         let lately = network
@@ -1132,7 +1132,7 @@ pub async fn allow_next_time(
     let network = planes.network().cloned();
     // Off the window's thread (#1949): the Blocked log is read, the grant judged, audited and
     // kept.
-    crate::off_the_window("keeping your Allow", move || {
+    crate::answer("allow_next_time", "keeping your Allow", move || {
         let root = held.root();
         let (blocked_log, _) = blocked_log_of(
             root,

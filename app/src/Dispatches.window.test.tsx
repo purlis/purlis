@@ -13,12 +13,14 @@ import {
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import App from "./App";
 import type {
   BranchMerge,
   DispatchRow,
   NotStartedRow,
   OpenChat,
+  RowWorktree,
   SessionRecordRow,
   WorktreeLoss,
 } from "./bindings";
@@ -204,94 +206,95 @@ function core(
   } = {},
 ) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
-  mockIPC((cmd, args) => {
-    const given = (args ?? {}) as Record<string, unknown>;
-    asked.push({ cmd, args: given });
-    if (cmd === "plugin:event|listen") return 1;
-    if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
-    if (cmd === "plane_sidebar") return SIDEBAR;
-    if (cmd === "opened_chats") return [DEVOPS_CHAT];
-    if (cmd === "reopened_views") return [];
-    if (cmd === "chat_states") return [];
-    if (cmd === "chats_that_would_not_start") return [];
-    if (cmd === "running_sessions") return [];
-    if (cmd === "extension_views") return [];
-    if (cmd === "extension_commands") return [];
-    if (cmd === "extension_panels") return [];
-    if (cmd === "extensions_on") return [];
-    if (cmd === "project_theme_drawn") return null;
-    if (cmd === "workspace_panels")
-      return {
-        workspace: "alpha",
-        repos: [],
-        paths: {},
-        absent: [],
-        refused: [],
-        todos: [],
-        todos_refused: null,
-        personas: ["steward", "devops", "qa"],
-        persona: "steward",
-        sessions: [ASKERS],
-        contributed: [sessionsPanel([ASKERS])],
-      };
-    if (cmd === "workspace_repos") return { workspace: "alpha", repos: [], cache_refused: null };
-    if (cmd === "dispatches") {
-      const rows = on.rows ?? ROWS;
-      if (rows instanceof Error) throw rows.message;
-      return { rows, undrawn: on.undrawn ?? 0, not_started: on.notStarted ?? [] };
-    }
-    if (cmd === "dispatch_worktree_loss") {
-      if (on.loss === undefined) throw "no worktree was asked about";
-      if (on.loss instanceof Error) throw on.loss.message;
-      return on.loss;
-    }
-    if (cmd === "task_changes")
-      return {
-        id: given.id,
-        task: "fix the queue",
-        running: false,
-        own: {
-          repo: "api",
-          branch: "fix-the-queue-b5rc0def",
-          standing: "kept",
-          acts: true,
-          left: null,
-        },
-        places: [],
-        elsewhere: [],
-        more: false,
-        said: null,
-        unknown: null,
-      };
-    if (cmd === "task_branch_merge_question") return on.merge;
-    if (cmd === "task_branch_merge")
-      return { branch: on.merge?.branch ?? "", folder_removed: true };
-    if (cmd === "dispatch_worktree_discard") {
-      if (on.discardRefused !== undefined) throw on.discardRefused;
+  mockIPC(
+    (cmd, args) => {
+      const given = (args ?? {}) as Record<string, unknown>;
+      asked.push({ cmd, args: given });
+      if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
+      if (cmd === "plane_sidebar") return SIDEBAR;
+      if (cmd === "opened_chats") return [DEVOPS_CHAT];
+      if (cmd === "reopened_views") return [];
+      if (cmd === "chat_states") return [];
+      if (cmd === "chats_that_would_not_start") return [];
+      if (cmd === "running_sessions") return [];
+      if (cmd === "extension_views") return [];
+      if (cmd === "extension_commands") return [];
+      if (cmd === "extension_panels") return [];
+      if (cmd === "extensions_on") return [];
+      if (cmd === "project_theme_drawn") return null;
+      if (cmd === "workspace_panels")
+        return {
+          workspace: "alpha",
+          repos: [],
+          paths: {},
+          absent: [],
+          refused: [],
+          todos: [],
+          todos_refused: null,
+          personas: ["steward", "devops", "qa"],
+          persona: "steward",
+          sessions: [ASKERS],
+          contributed: [sessionsPanel([ASKERS])],
+        };
+      if (cmd === "workspace_repos") return { workspace: "alpha", repos: [], cache_refused: null };
+      if (cmd === "dispatches") {
+        const rows = on.rows ?? ROWS;
+        if (rows instanceof Error) throw rows.message;
+        return { rows, undrawn: on.undrawn ?? 0, not_started: on.notStarted ?? [] };
+      }
+      if (cmd === "dispatch_worktree_loss") {
+        if (on.loss === undefined) throw "no worktree was asked about";
+        if (on.loss instanceof Error) throw on.loss.message;
+        return on.loss;
+      }
+      if (cmd === "task_changes")
+        return {
+          id: given.id,
+          task: "fix the queue",
+          running: false,
+          own: {
+            repo: "api",
+            branch: "fix-the-queue-b5rc0def",
+            standing: "kept",
+            acts: true,
+            left: null,
+          },
+          places: [],
+          elsewhere: [],
+          more: false,
+          said: null,
+          unknown: null,
+        };
+      if (cmd === "task_branch_merge_question") return on.merge;
+      if (cmd === "task_branch_merge") return { branch: on.merge?.branch ?? "" };
+      if (cmd === "dispatch_worktree_discard") {
+        if (on.discardRefused !== undefined) throw on.discardRefused;
+        return null;
+      }
+      if (cmd === "session_record")
+        return {
+          row:
+            given.path === ASKERS_RECORD
+              ? ASKERS
+              : { ...ASKERS, path: QA_RECORD, title: "Test the rollout", persona: "qa" },
+          place: "alpha",
+          body: "# The record\n\n## Goal\n\nShip it.\n",
+          persona_hosts: [],
+          resume_holds: false,
+          persona_hosts_locked: null,
+          persona_hosts_wait: false,
+          dispatches:
+            given.path === ASKERS_RECORD
+              ? [
+                  { persona: "qa", task: "test the rollout", outcome: "done" },
+                  { persona: "devops", task: "check prod", outcome: "running" },
+                ]
+              : [],
+        };
       return null;
-    }
-    if (cmd === "session_record")
-      return {
-        row:
-          given.path === ASKERS_RECORD
-            ? ASKERS
-            : { ...ASKERS, path: QA_RECORD, title: "Test the rollout", persona: "qa" },
-        place: "alpha",
-        body: "# The record\n\n## Goal\n\nShip it.\n",
-        persona_hosts: [],
-        resume_holds: false,
-        persona_hosts_locked: null,
-        persona_hosts_wait: false,
-        dispatches:
-          given.path === ASKERS_RECORD
-            ? [
-                { persona: "qa", task: "test the rollout", outcome: "done" },
-                { persona: "devops", task: "check prod", outcome: "running" },
-              ]
-            : [],
-      };
-    return null;
-  });
+    },
+    { shouldMockEvents: true },
+  );
   return { asked };
 }
 
@@ -842,7 +845,7 @@ describe("a dispatch's own branch", () => {
       task: "fix the queue",
       mode: "task",
       place: `alpha · ${BRANCH}`,
-      worktree: { repo: "api", branch: BRANCH, standing: "kept", discard: true },
+      worktree: { repo: "api", branch: BRANCH, standing: "kept", discard: true, kept: [] },
     }),
     dispatch({
       id: "01K6M",
@@ -854,6 +857,7 @@ describe("a dispatch's own branch", () => {
         branch: "tidy-the-docs-00000000",
         standing: "merged",
         discard: false,
+        kept: [],
       },
     }),
     dispatch({ id: "01K6P", task: "plain task" }),
@@ -869,6 +873,7 @@ describe("a dispatch's own branch", () => {
       branch: "left-behind-00000000",
       standing: "discarded",
       discard: false,
+      kept: [],
     },
   });
   const LOSS: WorktreeLoss = {
@@ -900,6 +905,26 @@ describe("a dispatch's own branch", () => {
     // A dispatch that had no branch of its own says nothing of one.
     expect(where("01K6P")).toHaveTextContent(/^alpha$/);
     expect(within(row("01K6P")).queryByRole("button", { name: /Discard/ })).toBeNull();
+  });
+
+  it("says why its last tidy kept a branch's folder, in the reasons' own words (D26.7)", async () => {
+    core({
+      rows: [
+        {
+          ...WITH_BRANCHES[0],
+          worktree: {
+            ...(WITH_BRANCHES[0].worktree as RowWorktree),
+            kept: ["uncommitted", "chat_open"],
+          },
+        },
+      ],
+    });
+    render(<App />);
+    await opened();
+
+    expect(cellsOf(row("01K6W"))[3]).toHaveTextContent(
+      `alpha · ${BRANCH}own branch, folder kept: it holds uncommitted changes, and a chat is still open in its branch's folder`,
+    );
   });
 
   it("opens a kept branch's Changes tab, where it is merged, from its row (#1534)", async () => {
@@ -994,9 +1019,45 @@ describe("a dispatch's own branch", () => {
     );
     expect(
       await screen.findByText(
-        `${BRANCH} is merged, and its folder is removed: it held nothing else.`,
+        `“${BRANCH}” is merged. purlis removes its folder if nothing is left in it.`,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("reads its rows again once when the merge's tidy ends, and the row says what the record says", async () => {
+    const rows = [...WITH_BRANCHES];
+    const { asked } = core({ rows, merge: MERGE });
+    render(<App />);
+    await opened();
+    await userEvent.click(within(row("01K6W")).getByRole("button", { name: MERGES }));
+    const question = await screen.findByRole("alertdialog", { name: "Merge this task's branch?" });
+    await userEvent.click(within(question).getByRole("button", { name: "Merge branch" }));
+    await screen.findByText(
+      `“${BRANCH}” is merged. purlis removes its folder if nothing is left in it.`,
+    );
+    // Read again at the merge's answer, before its tidy has run: the folder is still kept.
+    const reads = () => asked.filter((one) => one.cmd === "dispatches").length;
+    await waitFor(() => expect(reads()).toBeGreaterThan(1));
+    expect(cellsOf(row("01K6W"))[3]).toHaveTextContent("own branch, folder kept");
+    const before = reads();
+
+    // The tidy took the folder away, and the record says so; the core tells the rows changed.
+    rows[0] = {
+      ...rows[0],
+      worktree: { repo: "api", branch: BRANCH, standing: "merged", discard: false, kept: [] },
+    };
+    await act(() =>
+      emit("plane-changed", {
+        plane: PLANE,
+        changes: [{ kind: "chats", workspace: null, persona: null, path: "" }],
+        answers: [{ answer: "sidebar" }],
+      }),
+    );
+
+    await waitFor(() =>
+      expect(cellsOf(row("01K6W"))[3]).toHaveTextContent("own branch, merged and removed"),
+    );
+    expect(reads()).toBe(before + 1);
   });
 
   it("says why a merge would be refused, and asks nothing", async () => {

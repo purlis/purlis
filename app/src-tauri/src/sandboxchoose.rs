@@ -225,14 +225,18 @@ pub async fn sandbox_block_choices(
     let held = planes.held(&plane)?;
     unnamed(held.chats().blocks(), session, &shown)?;
     // Off the window's thread (#1949): finding the sockets on this machine walks its folders.
-    crate::off_the_window("finding what the block may be on", move || {
-        Ok(choices_of(
-            held.root(),
-            &sandbox::Machine::this(),
-            &|key| std::env::var_os(key),
-            shown.what,
-        ))
-    })
+    crate::answer(
+        "sandbox_block_choices",
+        "finding what the block may be on",
+        move || {
+            Ok(choices_of(
+                held.root(),
+                &sandbox::Machine::this(),
+                &|key| std::env::var_os(key),
+                shown.what,
+            ))
+        },
+    )
     .await
 }
 

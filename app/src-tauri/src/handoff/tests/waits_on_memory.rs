@@ -374,3 +374,60 @@ fn the_asking_chat_s_row_counts_what_waits_on_memory_and_the_window_is_told_as_i
     assert_eq!(row_of(&held, asking).waiting_on_memory, None, "and off it");
     assert!(rows_changed() > waited, "the row's count going is told");
 }
+
+/// #8339 round 2: a dispatch waiting on memory and asked again with its start token, as a try
+/// the app answered late is, hears the same wait and waits once: two waiting would start two
+/// tasks once memory frees.
+#[test]
+fn a_dispatch_waiting_on_memory_asked_again_with_its_token_waits_once() {
+    let (_plane, _host, _planes, id, held, asking) = short_with_a_steward();
+    let tickets = Tickets::default();
+    let token = "0123456789abcdef0123456789abcdef";
+
+    for _try in 0..2 {
+        let said = dispatch_with_its_token(&held, &id, &tickets, asking, None, "tidy up", token);
+        assert!(matches!(said, Answer::WaitingOnMemory { .. }), "{said:?}");
+    }
+    assert_eq!(not_started(&held), listed("waiting-on-memory", "tidy up"));
+}
+
+/// The backstop beside the token's own answer: a dispatch whose (chat, start token) already
+/// waits on memory is not put in a second time, whenever it is asked. One with no token, or
+/// another chat's, is its own.
+#[test]
+fn a_wait_on_memory_of_a_start_token_already_waiting_is_not_added_twice() {
+    let waiting = HeldDispatches::default();
+    let token = Some("0123456789abcdef0123456789abcdef".to_owned());
+    let task = |chat: u32, start: Option<String>| Wanted {
+        runs_on: None,
+        start,
+        chat,
+        to: None,
+        name: "tidy up".to_owned(),
+        brief: "# Tidy up\nnow".to_owned(),
+        profile: None,
+        place: None,
+        by: purlis_core::dispatchdecision::By::Chat,
+        moved: None,
+        long: false,
+    };
+
+    for _try in 0..2 {
+        waiting
+            .wait_on_memory(&task(3, token.clone()))
+            .expect("waits");
+    }
+    assert_eq!(waiting.on_memory_listed().len(), 1, "one per start token");
+
+    waiting
+        .wait_on_memory(&task(4, token.clone()))
+        .expect("waits");
+    for _ask in 0..2 {
+        waiting.wait_on_memory(&task(3, None)).expect("waits");
+    }
+    assert_eq!(
+        waiting.on_memory_listed().len(),
+        4,
+        "another chat's token and no token are their own"
+    );
+}

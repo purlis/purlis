@@ -62,8 +62,8 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     (
         "app/src-tauri/src/hostedsessions.rs",
         "ANSWER_WITHIN",
-        Internal,
-        "the wait on this machine's own host: a pool's follows answerWait",
+        PoolLimit,
+        "the wait on this machine's own host: answerWait's default (poollimits::ANSWER_WAIT, #4470)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -109,6 +109,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "MOST_STARTS_KEPT",
+        Internal,
+        "purlis's own tuning: a backstop, as MOST_UNCLAIMED_ENDS is",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "MIB",
         Internal,
         "purlis's own tuning",
@@ -145,12 +151,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
-        "ANSWER_WITHIN",
-        Internal,
-        "what a link waits with no pool's limit to hand (#4275's leftovers)",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
         "CHECK_WITHIN",
         Internal,
         "how long the check before a link to a Docker runner is waited for",
@@ -163,12 +163,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
-        "SIGN_IN_STARTS_WITHIN",
-        Internal,
-        "derived: the first link's wait and one answer",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
         "KEPT_WITHIN",
         Internal,
         "purlis's own tuning",
@@ -178,6 +172,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "A_SIGN_IN_ENDS_WITHIN",
         Internal,
         "how long ending a sign-in over the link waits for the runner to say it ended",
+    ),
+    (
+        "app/src-tauri/src/runnerlinks.rs",
+        "HEARD_AFTER",
+        Internal,
+        "purlis's own tuning: a margin past a sign-in's own deadlines, so the thread that asked \
+         hears its verdict (the pool's answer wait among them) and not a LATE of its own (#8494)",
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
@@ -217,9 +218,22 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "crates/host/src/relay.rs",
+        "LATE_START_TRIES",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/relay.rs",
         "PARKED_FOR",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/relay.rs",
+        "MOST_NOTES_KEPT",
+        Internal,
+        "purlis's own tuning: a backstop on the notes this machine's own window sends (#3380); \
+         nothing a runner or a peer says reaches it, so it guards no boundary",
     ),
     (
         "crates/purlis-core/src/boundedrun.rs",
@@ -319,6 +333,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "crates/purlis-core/src/dockerpool.rs",
+        "PIN_SAID_FOR",
+        Security,
+        "how long the pin check's docker info stands for the daemon in the container check (#7862)",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool.rs",
         "CONVERSATIONS_WITHIN",
         Internal,
         "how purlis waits or looks",
@@ -336,10 +356,10 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds",
     ),
     (
-        "crates/purlis-core/src/dockerpool/asked.rs",
+        "crates/purlis-core/src/dockerpool.rs",
         "PULL_WITHIN",
-        Internal,
-        "how purlis waits or looks",
+        Candidate,
+        "depends on the setup: the person's link and the image's size (#8489)",
     ),
     (
         "crates/purlis-core/src/dockerpool/contract.rs",
@@ -780,6 +800,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds",
     ),
     (
+        "crates/session-protocol/src/code.rs",
+        "STALLS_AFTER",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
         "crates/session-protocol/src/link.rs",
         "MOST_CONTROL_FRAME_BYTES",
         Security,
@@ -1062,6 +1088,7 @@ fn the_candidates_are_the_ones_brought_to_the_person() {
         candidates,
         [
             "CARRIED_WITHIN",
+            "PULL_WITHIN",
             "STANDING_WITHIN",
             "SIGN_OUT_WITHIN",
             "REPOS_WAITED_FOR",

@@ -72,10 +72,6 @@ const READING =
  * progress) is not a standing line.
  */
 const NOT_NOTICES: Record<string, { count: number; why: string }> = {
-  "AgentIdentityFlow.tsx": {
-    count: 1,
-    why: READING,
-  },
   "AgentIdentityTab.tsx": {
     count: 1,
     why: READING,
@@ -435,10 +431,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ". An Undo in Rules I made that could not take its rule's grant away: said in the list's own dialog, beside the rule, which stays (#6010)",
   },
   "HeldActAsks.tsx": {
-    count: 3,
+    count: 4,
     why:
       ACTION +
-      ". A held act's own row (one login F2): the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
+      ". A held act's own row (one login F2): the sign-in a CI-file push waits on, with Allow CI files beside it (#8265), the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
   },
   "KillSwitch.tsx": {
     count: 1,
@@ -587,6 +583,8 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "Pool setup's progress, said politely as it goes (#4480): reading what this machine has " +
       "and rechecking by itself. Nothing to do about either, so no way out.",
   },
+  // The prerequisite modal's refusal of Accept (#7719): the Keychain's, or a digest that moved.
+  "PrerequisiteDialog.tsx": { count: 1, why: ACTION },
   "poolsetup/GetHelp.tsx": {
     count: 1,
     why:
@@ -679,13 +677,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "It stays mounted, so its word is heard as it comes.",
   },
   "StartChat.tsx": {
-    count: 6,
+    count: 7,
     why:
       "a dialog's refusal: an inline error, not a Notice (V91n). NO-8: the local file git " +
       "would carry offers the doctor's local-ignore fix, refused profiles link to Settings › " +
       "Harness, a sandbox it cannot apply offers its install, a start's refusal is ACTION's, a slow " +
       "start's status says what it waits for, or where its runner has got to, in the dialog's " +
-      "footer, and a Start pressed early that the details turned into a grant says, there, why " +
+      "footer, a start's step in plain words with its seconds there too (#7865), and a Start pressed early that the details turned into a grant says, there, why " +
       "nothing started (#4736, ADR 0097 §6); the turned button above it is the way on",
   },
   "ThemeDraftStrip.tsx": {
@@ -729,6 +727,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   "Vaults.tsx": {
     count: 2,
     why: READING + ": Reading the vaults…; and Open vault's filter that matches no vault (#2910)",
+  },
+  "ui/dialog/RaisedAlert.tsx": {
+    count: 1,
+    why:
+      "an alert the app raises, saying that what it asks changed while it was open, or that a " +
+      "press came before it settled (#7728): its own answers are the way out",
   },
   "ui/dialog/Dialog.tsx": {
     count: 3,
@@ -819,21 +823,22 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       " what a profile's Sign out said (#4043), beside its line",
   },
   "settings/PoolSignIn.tsx": {
-    count: 3,
+    count: 4,
     why:
       ACTION +
       ". A profile's sign-in on a pool's runner (#4042), inside its strip: the step it is on, said " +
       "as it changes, and the one line of what went wrong, in the core's or the runner's words; " +
       "its Try again, Cancel and Open in terminal are the way out; and whether Copy code put the " +
-      "device code on the clipboard (#4045), beside the button",
+      "device code on the clipboard (#4045), beside the button; and that the runner has said " +
+      "nothing for 30 s at a step purlis waits on (#7939), above Try again and Cancel",
   },
   "settings/oneLogin.tsx": {
-    count: 3,
+    count: 4,
     why:
       ACTION +
       ". The Accounts group's one-login rows (ADR 0128): what Use this application, Copy a request " +
-      "and Remove just did, and a refusal said in the dialog that asked, beside the press that " +
-      "retries it",
+      "and Remove just did, what Confirm is asking the forge, then its answer, and a refusal said " +
+      "in the dialog that asked, beside the press that retries it",
   },
   "settings/accounts.tsx": {
     count: 2,
@@ -900,6 +905,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "cards, what Duplicate as my theme just made, and the values an option's pick dropped " +
       "(#2527); the cards, the group's buttons and the options' choices are " +
       "the way on",
+  },
+  "settings/diagnostics.tsx": {
+    count: 1,
+    why:
+      "Diagnostics' detailed remote log line under its switch, when the hour it is on for ends " +
+      "(#7864): a live value said as the switch turns, the switch itself being the way on",
   },
   "settings/thisMachine.tsx": {
     count: 1,
@@ -1100,6 +1111,16 @@ describe("the window's standing lines", () => {
     const drawn = sources()
       .flatMap(({ text }) => tags(text, (tag) => tag === "Notice"))
       .filter(({ attrs }) => /cause=\{`mode-differs:/.test(attrs));
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0].attrs).toMatch(/\b(?:fixes|link|onDismiss)=/);
+  });
+
+  it("include the forge-sign-in-needed Notice, with its way out", () => {
+    // ADR 0128 (#7290): a forge sign-in a chat's route found missing or ended is a standing
+    // fault, drawn as a Notice with its cause key and a way out, never as a line by hand.
+    const drawn = sources()
+      .flatMap(({ text }) => tags(text, (tag) => tag === "Notice"))
+      .filter(({ attrs }) => /cause=\{`forge-sign-in-needed:/.test(attrs));
     expect(drawn).toHaveLength(1);
     expect(drawn[0].attrs).toMatch(/\b(?:fixes|link|onDismiss)=/);
   });

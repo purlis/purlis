@@ -123,7 +123,10 @@ pub(crate) async fn answers_shown(
 ) -> Result<AnswersShown, String> {
     planes.held(&plane)?;
     let root = plane.root().to_path_buf();
-    crate::off_the_window("reading the sealed answers", move || Ok(read(&root))).await
+    crate::answer("answers_shown", "reading the sealed answers", move || {
+        Ok(read(&root))
+    })
+    .await
 }
 
 /// **The person confirms the device id the window showed.** Made here and nowhere else: the
@@ -141,7 +144,7 @@ pub(crate) async fn confirm_device_id(
     id: String,
 ) -> Result<DeviceShown, String> {
     planes.held(&plane)?;
-    crate::off_the_window("confirming the device id", move || {
+    crate::answer("confirm_device_id", "confirming the device id", move || {
         answers::confirm_device(&answers::Press::of_the_persons_press(), &id)?;
         Ok(device_shown())
     })
@@ -165,16 +168,17 @@ pub(crate) async fn forget_lost_owner_records(
 ) -> Result<AnswersShown, String> {
     planes.held(&plane)?;
     let root = plane.root().to_path_buf();
-    crate::off_the_window("forgetting the lost owner records", move || {
-        purlis_core::policy::owner::forget_lost_records(
-            &answers::Press::of_the_persons_press(),
-            &root,
-        )
-        .map_err(|why| {
-            format!("purlis could not forget the lost owner records, so nothing changed: {why}")
-        })?;
-        Ok(read(&root))
-    })
+    let press = answers::Press::of_the_persons_press();
+    crate::answer(
+        "forget_lost_owner_records",
+        "forgetting the lost owner records",
+        move || {
+            purlis_core::policy::owner::forget_lost_records(&press, &root).map_err(|why| {
+                format!("purlis could not forget the lost owner records, so nothing changed: {why}")
+            })?;
+            Ok(read(&root))
+        },
+    )
     .await
 }
 

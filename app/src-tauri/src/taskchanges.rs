@@ -30,9 +30,9 @@
 //! the clone itself; a sandboxed one cannot.)
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use purlis_core::dispatchplace::{self, Standing, Tidied, Tree};
+use purlis_core::dispatchplace::{self, Standing, Tree};
 use purlis_core::dispatchrecord::{self, Record};
 use purlis_core::files::Branch;
 use purlis_core::reopen::Mode;
@@ -437,7 +437,7 @@ pub(crate) async fn task_changes(
     id: String,
 ) -> Result<TaskChanges, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what the task changed", move || {
+    crate::answer("task_changes", "reading what the task changed", move || {
         changes_of(&held, &id)
     })
     .await
@@ -472,13 +472,11 @@ pub(crate) struct BranchMerge {
     pub uncommitted: Vec<String>,
 }
 
-/// What a merge did.
+/// What a merge did: the branch it merged. What becomes of the task's folder is not known yet:
+/// its tidy runs after the merge has answered (#8021), and its record says.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub(crate) struct TaskMerged {
     pub branch: String,
-    /// Whether the task's folder was taken away now that its branch is merged: it held
-    /// nothing else. One holding an ignored file of the task's stays, with Discard.
-    pub folder_removed: bool,
 }
 
 /// Why a task's branch is not merged while the task runs or a chat stands in its folder.
@@ -535,9 +533,9 @@ pub(crate) fn merge_asked(held: &Held, id: &str) -> Result<BranchMerge, String> 
 ///
 /// Read again at this moment and compared: a commit made, or the branch it was cut from moved,
 /// since the question was asked is something the person did not agree to, so nothing is merged
-/// and they are asked again. Once merged, its folder is looked at as a closed chat's is, and
-/// goes where it holds nothing else.
-pub(crate) fn merge(held: &Held, id: &str, seen: &BranchMerge) -> Result<TaskMerged, String> {
+/// and they are asked again. Once merged, it answers; its folder is then looked at as a closed
+/// chat's is, and goes where it holds nothing else ([`tidy_merged`]).
+pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<TaskMerged, String> {
     let now = merge_asked(held, id)?;
     if now != *seen {
         return Err(
@@ -556,11 +554,44 @@ pub(crate) fn merge(held: &Held, id: &str, seen: &BranchMerge) -> Result<TaskMer
         purlis_core::shown::short(&seen.task),
         tree.repo
     );
-    let tidied = dispatchplace::tidy_recorded(held.root(), &record, &isolation);
+    // Off the person's press (#8021): the tidy runs git, and may ask the forge.
+    // A tidy that gets no thread is not run, and the folder stays as it is (fail closed).
+    let tidying = Arc::clone(held);
+    let tidy = Box::new(move || tidy_merged(&tidying, &record, &isolation));
+    if let Err(why) = held.start_tidy(tidy) {
+        tracing::warn!(
+            "purlis: the folder of merged task '{}' is kept: no thread to look at it on ({why})",
+            purlis_core::shown::short(&seen.task)
+        );
+    }
     Ok(TaskMerged {
         branch: merged.branch,
-        folder_removed: tidied != Tidied::Kept,
     })
+}
+
+/// **The tidy of a task's folder its merge has answered for** (#8021), on a thread of its own:
+/// the folder goes where it holds nothing else, and its record says so. The chats open are
+/// read now, as it runs, so a chat that came to stand in the folder or hold it after the press
+/// keeps it (decision #7992). Its end tells the window the task's row changed.
+fn tidy_merged(held: &Held, record: &Record, isolation: &purlis_core::worktree::git::Isolated) {
+    // Told however the tidy ends, a panic too: the rows the window holds are read again.
+    struct TellsTheRows<'a>(&'a Held);
+    impl Drop for TellsTheRows<'_> {
+        fn drop(&mut self) {
+            self.0.rows_changed();
+        }
+    }
+    let _told = TellsTheRows(held);
+    let ask = held.forges();
+    // Read after the forges are set up, last before the folder is judged.
+    let open = crate::dispatches::tidy_open_chats(held);
+    dispatchplace::tidy_recorded(
+        held.root(),
+        record,
+        &open,
+        isolation,
+        purlis_core::finished::Forges::asking(&*ask),
+    );
 }
 
 /// What merging the own branch of the task of dispatch `id` would land (#1511): the branch,
@@ -575,9 +606,11 @@ pub(crate) async fn task_branch_merge_question(
     id: String,
 ) -> Result<BranchMerge, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what the branch would land", move || {
-        merge_asked(&held, &id)
-    })
+    crate::answer(
+        "task_branch_merge_question",
+        "reading what the branch would land",
+        move || merge_asked(&held, &id),
+    )
     .await
 }
 
@@ -595,9 +628,11 @@ pub(crate) async fn task_branch_merge(
     seen: BranchMerge,
 ) -> Result<TaskMerged, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("merging the task's branch", move || {
-        merge(&held, &id, &seen)
-    })
+    crate::answer(
+        "task_branch_merge",
+        "merging the task's branch",
+        move || merge(&held, &id, &seen),
+    )
     .await
 }
 
@@ -641,9 +676,11 @@ pub(crate) async fn task_branch_delete(
     tip: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("deleting the task's branch", move || {
-        delete_branch(&held, &id, &tip)
-    })
+    crate::answer(
+        "task_branch_delete",
+        "deleting the task's branch",
+        move || delete_branch(&held, &id, &tip),
+    )
     .await
 }
 
@@ -818,9 +855,11 @@ pub(crate) async fn tasks_sharing_a_folder(
     session: u32,
 ) -> Result<Vec<SharedFolder>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading which tasks share a folder", move || {
-        Ok(shared_by(&held, session))
-    })
+    crate::answer(
+        "tasks_sharing_a_folder",
+        "reading which tasks share a folder",
+        move || Ok(shared_by(&held, session)),
+    )
     .await
 }
 
@@ -864,9 +903,11 @@ pub(crate) async fn task_folder_shared(
     place: Option<String>,
 ) -> Result<Option<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading whether a task's folder is shared", move || {
-        Ok(sharing_before_asking(&held, session, place.as_deref()))
-    })
+    crate::answer(
+        "task_folder_shared",
+        "reading whether a task's folder is shared",
+        move || Ok(sharing_before_asking(&held, session, place.as_deref())),
+    )
     .await
 }
 

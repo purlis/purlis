@@ -9,15 +9,20 @@
 //!
 //! A merge is the merge hold's ([`crate::mergehold`]): the context raises it and says what the
 //! chat is told.
+//!
+//! **The chat is told the person was asked only once the window was** (#7685): a held act is
+//! handed to the [`AsksWindow`], which lists it in the person's Asks and tells the window to read
+//! them again. Where it cannot be shown there, the ask is withdrawn and the chat is told nobody
+//! was asked, never that the person was.
 
 use std::sync::Arc;
 
 use super::{
-    Asked, HeldActs, HeldForge, Recorded, Refused, Requested, Trees, WorkflowCredential, World,
-    said,
+    Act, Asked, HeldActs, HeldForge, Recorded, Refused, Requested, Trees, WorkflowCredential,
+    World, said,
 };
 use crate::forge::proxy::{ChatId, HeldSink};
-use crate::mergehold::{Repo, Request};
+use crate::mergehold::{HeadSha, Repo, Request};
 
 /// The forge and the clone a held act of one repo reads, owned for one ask.
 pub struct OwnedWorld {
@@ -53,17 +58,41 @@ pub trait HeldContext: Send + Sync {
     fn world(&self, session: u32, repo: &Repo) -> Result<OwnedWorld, String>;
     /// A merge of `request`: raised on the merge hold, and the sentence the chat is told.
     fn merge(&self, chat: &ChatId, request: &Request) -> String;
+    /// **The person's press of chat `session`'s CI-file push `act` published `published`**
+    /// (#8273): the app brings the chat's branch to it where it is the push approved
+    /// ([`super::published_as_approved`]), and says what it did. `None` where nothing is to be
+    /// said; the default does nothing.
+    fn pushed(&self, _session: u32, _act: &Act, _published: &HeadSha) -> Option<String> {
+        None
+    }
+}
+
+/// **Where the person is asked** (#7685): the window's Asks, told of each held act as it waits.
+pub trait AsksWindow: Send + Sync {
+    /// Ask `id` of chat `session` waits on the person now: Asks lists it, and the window and the
+    /// notifier are told to read the asks again. `Err` says why it cannot be shown to the
+    /// person, and the ask is then withdrawn.
+    fn raised(&self, session: u32, id: u64) -> Result<(), String>;
 }
 
 /// The proxy's [`HeldSink`], over the app's [`HeldActs`].
 pub struct Handoff {
     held: Arc<HeldActs>,
     context: Arc<dyn HeldContext>,
+    window: Arc<dyn AsksWindow>,
 }
 
 impl Handoff {
-    pub fn new(held: Arc<HeldActs>, context: Arc<dyn HeldContext>) -> Handoff {
-        Handoff { held, context }
+    pub fn new(
+        held: Arc<HeldActs>,
+        context: Arc<dyn HeldContext>,
+        window: Arc<dyn AsksWindow>,
+    ) -> Handoff {
+        Handoff {
+            held,
+            context,
+            window,
+        }
     }
 }
 
@@ -94,6 +123,22 @@ impl HeldSink for Handoff {
             Ok(world) => world,
             Err(why) => return not_asked(Refused::Forge(why)),
         };
+        let now = self.context.now();
+        self.held.expire(now);
+        // How the chat's last ask of this act ended comes first (#7691): it is never told only
+        // that the person is asked, or why nobody was, as if the last ask had never been.
+        let before = self
+            .held
+            .take_ended(session, requested, now)
+            .map_or(String::new(), |ended| format!("{} ", ended.line()));
+        format!("{before}{}", self.asked(&world, session, requested))
+    }
+}
+
+impl Handoff {
+    /// What the chat is told of asking `requested` now.
+    fn asked(&self, world: &OwnedWorld, session: u32, requested: &Requested) -> String {
+        let not_asked = |why: Refused| said::not_asked(requested, &why);
         let asked = self.held.ask(
             &world.as_world(),
             session,
@@ -103,6 +148,11 @@ impl HeldSink for Handoff {
         );
         match asked {
             Asked::Held { id, .. } => {
+                // Nobody is said to be asked of an ask the person cannot see (#7685).
+                if let Err(why) = self.window.raised(session, id) {
+                    self.held.withdraw(id);
+                    return not_asked(Refused::NotShown(why));
+                }
                 let naming = self
                     .held
                     .shown(id)

@@ -136,6 +136,8 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
                 id: held.chats().id_of(open.session)?,
                 chat: Some(open.session),
                 back: true,
+                // Chat-chosen text: core cleans it before it says it (D28.14).
+                title: Some(open.name),
             })
         })
         .collect();
@@ -144,6 +146,7 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
             id,
             chat,
             back: false,
+            title: None,
         }
     }));
     live
@@ -267,6 +270,8 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
         GitWork::WorktreeUpdate { repo, piece, .. } => format!("worktree update {repo} {piece}"),
         GitWork::WorktreePush { repo, piece, .. } => format!("worktree push {repo} {piece}"),
         GitWork::WorktreeRemove { repo, piece, .. } => format!("worktree remove {repo} {piece}"),
+        GitWork::WorktreeDone { repo, piece } => format!("worktree done {repo} {piece}"),
+        GitWork::WorktreeAbandon { repo, piece, .. } => format!("worktree abandon {repo} {piece}"),
         GitWork::CloneUpdate { repo, .. } => format!("worktree update {repo}"),
         GitWork::WorktreePrune { repo, .. } => match repo {
             Some(repo) => format!("worktree prune {repo}"),
@@ -280,8 +285,6 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
         } => {
             format!("hold {repo} {piece} for its own git's {act:?}")
         }
-        // Its own `purlis worktree done` (Q339.9): its record of the folder ends.
-        GitWork::WorktreeDone { repo, piece } => format!("worktree done {repo} {piece}"),
     };
     let isolation = signing_isolation(held);
     // One login (ADR 0128): the git the app runs for a chat goes through that chat's own route, so
