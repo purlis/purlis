@@ -1593,7 +1593,7 @@ fn folder(repo: &str, piece: &str) -> Folder {
 
 fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
     let branch = format!("fix-{n}");
-    FolderRow {
+    let mut row = FolderRow {
         id: row_id(RowKind::Branch, repo, Some(&branch), None).unwrap_or_default(),
         kind: RowKind::Branch,
         repo: repo.to_owned(),
@@ -1613,14 +1613,20 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
         changed: None,
         settling: None,
         busy: None,
-        words: RowWords {
-            name: branch,
-            clamp: 1,
-            ..RowWords::default()
-        },
+        words: RowWords::default(),
         working: None,
         stale: false,
-    }
+    };
+    // Its words, as M1 makes them (R-285).
+    row.words = words(
+        &row,
+        &crate::sweep::Limits::default(),
+        &Now {
+            at: at(0),
+            zone: jiff::tz::TimeZone::UTC,
+        },
+    );
+    row
 }
 
 /// **A stale row leaves every size total unknown, as a row not read yet does** (D28.23, M5):

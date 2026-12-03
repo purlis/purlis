@@ -326,7 +326,10 @@ fn working_kind_places_each_row_in_its_sub_group() {
     let kind = |facts: &Facts| working_kind(facts, three_days, &limits, now());
 
     assert_eq!(
-        kind(&facts(None, vec![Kept::Task("its task has not ended".to_owned())])),
+        kind(&facts(
+            None,
+            vec![Kept::Task("its task has not ended".to_owned())]
+        )),
         Some(WorkingKind::ChatWorking { holder: None })
     );
     assert_eq!(
@@ -450,7 +453,10 @@ fn a_row_s_times_take_three_forms() {
     let reset: Timestamp = "2026-12-03T05:20:00Z".parse().expect("a time");
     assert_eq!(time_said(reset, &tokyo), "14:20");
     assert_eq!(
-        time_said("2026-12-03T00:05:00Z".parse().expect("a time"), &TimeZone::UTC),
+        time_said(
+            "2026-12-03T00:05:00Z".parse().expect("a time"),
+            &TimeZone::UTC
+        ),
         "00:05"
     );
 }
@@ -480,7 +486,10 @@ fn the_row_logic_runs_in_rust() {
     // secondLine: none for a waiting, an idle with nothing to add or a dormant row.
     let mut waiting = a_row("fix-pr", FolderState::Unfinished);
     waiting.working = Some(WorkingKind::WaitingOnRequest);
-    waiting.reasons = vec![reason(ReasonKind::OpenRequest, "Pull request #9001 is open.")];
+    waiting.reasons = vec![reason(
+        ReasonKind::OpenRequest,
+        "Pull request #9001 is open.",
+    )];
     assert_eq!(second_line(&waiting, &limits, &at), None);
     let mut quiet = a_row("fix-quiet", FolderState::Unfinished);
     quiet.working = idle(4);
@@ -564,10 +573,19 @@ fn the_row_logic_runs_in_rust() {
     );
     let mut dirty = a_row("fix-dirty", FolderState::Unfinished);
     dirty.changed = Some(3);
-    assert_eq!(put_away_stays(&dirty).as_deref(), Some("3 uncommitted files"));
+    assert_eq!(
+        put_away_stays(&dirty).as_deref(),
+        Some("3 uncommitted files")
+    );
     dirty.changed = Some(1);
-    assert_eq!(put_away_stays(&dirty).as_deref(), Some("1 uncommitted file"));
-    let mut open = a_row("fix-open", needs(FolderNeedsYou::Conflict { request: 9001 }));
+    assert_eq!(
+        put_away_stays(&dirty).as_deref(),
+        Some("1 uncommitted file")
+    );
+    let mut open = a_row(
+        "fix-open",
+        needs(FolderNeedsYou::Conflict { request: 9001 }),
+    );
     open.request = Some(RequestRef {
         number: 9001,
         open: true,
@@ -583,10 +601,7 @@ fn the_row_logic_runs_in_rust() {
     );
 
     // removeStays: only a finished folder nobody holds goes; a restored one only when chosen.
-    assert_eq!(
-        remove_stays(&live, false).as_deref(),
-        Some("Not finished")
-    );
+    assert_eq!(remove_stays(&live, false).as_deref(), Some("Not finished"));
     assert_eq!(
         remove_stays(&a_row("fix", held("Review")), false).as_deref(),
         Some("Held by “Review”")
@@ -610,7 +625,10 @@ fn the_row_logic_runs_in_rust() {
     );
 
     // branchGoes: a finished branch row's branch is deleted; any other is kept.
-    assert!(branch_goes(&a_row("fix", FolderState::Finished(Removal::Due))));
+    assert!(branch_goes(&a_row(
+        "fix",
+        FolderState::Finished(Removal::Due)
+    )));
     assert!(!branch_goes(&live));
     let mut detached = a_row("x", FolderState::Finished(Removal::Due));
     detached.kind = RowKind::Detached;
@@ -632,13 +650,12 @@ fn changing_a_limit_changes_every_string_that_states_it() {
     };
     let mut quiet = a_row("fix-quiet", FolderState::Unfinished);
     quiet.untouched_since = Some(ago(24 * 60));
-    quiet.working = Some(working_kind(
+    quiet.working = working_kind(
         &facts(None, vec![Kept::Not(NotFinished::Ahead)]),
         quiet.untouched_since,
         &limits,
         now(),
-    ))
-    .flatten();
+    );
     assert_eq!(quiet.working, idle(4));
     assert_eq!(
         words(&quiet, &limits, &utc()).trail.as_deref(),
@@ -730,7 +747,10 @@ fn a_row_s_second_line_is_its_reason_s_window_words_where_it_adds() {
             path: "/t/x".to_owned(),
         }),
     );
-    aside.reasons = vec![reason(ReasonKind::SetAside, "purlis kept this folder aside.")];
+    aside.reasons = vec![reason(
+        ReasonKind::SetAside,
+        "purlis kept this folder aside.",
+    )];
     assert_eq!(
         said(&aside).second.as_deref(),
         Some("purlis kept this folder aside.")
@@ -751,7 +771,10 @@ fn a_removing_row_is_sent() {
     );
     row.behind = Some(3);
     row.untouched_since = Some(ago(3 * 24 * 60));
-    row.reasons = vec![reason(ReasonKind::Ahead, "Has commits that are not merged.")];
+    row.reasons = vec![reason(
+        ReasonKind::Ahead,
+        "Has commits that are not merged.",
+    )];
     let words = said(&row);
     assert_eq!(words.name, "Finish strip follow ups again");
     assert_eq!(
@@ -760,5 +783,8 @@ fn a_removing_row_is_sent() {
     );
     row.words = words;
     let (_, totals) = crate::reposmodel::tally([&row], &|_| false);
-    assert_eq!(totals.folders, 1, "it is sent and counted as a folder drawn");
+    assert_eq!(
+        totals.folders, 1,
+        "it is sent and counted as a folder drawn"
+    );
 }

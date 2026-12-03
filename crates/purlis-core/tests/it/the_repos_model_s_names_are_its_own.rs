@@ -26,10 +26,7 @@ fn files(at: &Path, ends: &[&str], into: &mut Vec<PathBuf>) {
                 continue;
             }
             files(&path, ends, into);
-        } else if ends
-            .iter()
-            .any(|end| path.to_string_lossy().ends_with(end))
-        {
+        } else if ends.iter().any(|end| path.to_string_lossy().ends_with(end)) {
             into.push(path);
         }
     }
@@ -51,7 +48,10 @@ fn expand(prefix: &str, tree: &str, out: &mut Vec<(String, String)>) {
     let tree = tree.trim();
     if let Some(open) = tree.find('{') {
         let head = tree[..open].trim().trim_end_matches("::");
-        let close = tree.rfind('}').filter(|close| *close > open).unwrap_or(tree.len());
+        let close = tree
+            .rfind('}')
+            .filter(|close| *close > open)
+            .unwrap_or(tree.len());
         let inner = &tree[open + 1..close];
         let prefix = join(prefix, head);
         let mut depth = 0;
@@ -187,7 +187,11 @@ fn no_file_imports_both_finisheds_under_one_name() {
 
     let mut sources = Vec::new();
     files(&root().join("app/src-tauri/src"), &[".rs"], &mut sources);
-    files(&root().join("crates/purlis-core/src"), &[".rs"], &mut sources);
+    files(
+        &root().join("crates/purlis-core/src"),
+        &[".rs"],
+        &mut sources,
+    );
     assert!(sources.len() > 100, "the Rust sources are found");
     let found: Vec<String> = sources
         .iter()
@@ -251,7 +255,10 @@ const MODEL_TYPES: &[&str] = &[
 ];
 
 /// Where they are defined: core's model and its sweep.
-const DEFINED_IN: &[&str] = &["crates/purlis-core/src/reposmodel.rs", "crates/purlis-core/src/sweep.rs"];
+const DEFINED_IN: &[&str] = &[
+    "crates/purlis-core/src/reposmodel.rs",
+    "crates/purlis-core/src/sweep.rs",
+];
 
 /// The Repos view's modules: what reads the model, in core, the app and the window.
 const THE_VIEW_S: &[&str] = &[
@@ -266,7 +273,9 @@ const THE_VIEW_S: &[&str] = &[
 /// The window's Repos view files, by name.
 fn the_window_s(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    (name.starts_with("ReposView") || name.starts_with("reposView") || name.starts_with("reposModel"))
+    (name.starts_with("ReposView")
+        || name.starts_with("reposView")
+        || name.starts_with("reposModel"))
         && !name.contains(".stories.")
         || path.ends_with("ui/dialog/confirmWords.ts")
 }
@@ -292,7 +301,9 @@ fn defines(source: &str, name: &str, words: &[&str]) -> bool {
                     match *word {
                         // `import { type X }` names one; `type X =` defines it.
                         "type" => rest.starts_with('=') || rest.starts_with('<'),
-                        _ => !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == ','),
+                        _ => {
+                            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == ',')
+                        }
                     }
                 })
         })
@@ -360,9 +371,21 @@ fn every_model_type_is_defined_once() {
         again.join("\n")
     );
     // A planted copy is found.
-    assert!(defines("export interface RowWords {", "RowWords", &["type", "interface"]));
+    assert!(defines(
+        "export interface RowWords {",
+        "RowWords",
+        &["type", "interface"]
+    ));
     assert!(defines("pub(crate) struct FolderRow {", "FolderRow", &rust));
     assert!(!defines("pub struct FolderRows {", "FolderRow", &rust));
-    assert!(!defines("  type FolderRow,", "FolderRow", &["type", "interface"]));
-    assert!(defines("export type FolderRow = {", "FolderRow", &["type", "interface"]));
+    assert!(!defines(
+        "  type FolderRow,",
+        "FolderRow",
+        &["type", "interface"]
+    ));
+    assert!(defines(
+        "export type FolderRow = {",
+        "FolderRow",
+        &["type", "interface"]
+    ));
 }

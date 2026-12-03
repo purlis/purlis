@@ -10,6 +10,7 @@ import type {
   ReposModel,
   ReposModelChanged,
   Totals,
+  WorkingKind,
   WorkspaceRepos,
 } from "./bindings";
 
@@ -38,8 +39,9 @@ export const NOT_READ: FolderState = { kind: "not_read" };
 export const idOf = (repo: string, branch: string): string =>
   `branch ${repo.length}:${repo}/${branch}`;
 
-/** **One branch folder's row**: `title` is its task's or chat's, else none. M1 has not filled
- *  `RowWords` yet, so its `name` is empty, as V2.4's assembly sends it. */
+/** **One branch folder's row**: `title` is its task's or chat's, else none. Its `name` is left
+ *  empty, so the view falls back to the title or branch the stories assert on; core's own words
+ *  are held to `reposModel.rows.json` and `ReposView.tracer.json`. */
 export function aFolder(
   repo: string,
   branch: string,
@@ -75,11 +77,21 @@ export function aFolder(
     changed: null,
     settling: null,
     busy: null,
-    words: { name: "", short: null, second: null, clamp: 1, trail: null, act: null, tip: [] },
-    working: null,
+    // The shape core sends (M1): a tip naming the branch, and Working's sub-group. The name stays
+    // empty, so what the stories draw is the branch, as before M1.
+    words: { name: "", short: null, second: null, clamp: 1, trail: null, act: null, tip: [branch] },
+    working: WORKING[state.kind] ?? null,
     stale: false,
   };
 }
+
+/** The sub-group core places a row of each state in, as a gone or unfinished row with no time
+ *  it was last touched is placed (M1's `working_kind`). */
+const WORKING: Partial<Record<FolderState["kind"], WorkingKind>> = {
+  working: { kind: "chat_working", holder: null },
+  unfinished: { kind: "idle", dormant_in_days: 7 },
+  gone: { kind: "idle", dormant_in_days: 7 },
+};
 
 const NO_COUNTS: Counts = {
   needs_you: 0,

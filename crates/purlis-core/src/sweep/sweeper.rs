@@ -72,6 +72,13 @@ pub trait Status: Send + Sync {
     /// reads every folder again, so the model asks at most one per
     /// [`Limits::working_tree_reread`] (R-090's floor).
     fn watched(&self) -> bool;
+    /// **The repo heads of the workspace `ws` of the project at `plane`**, each by its repo's
+    /// name, as Changes reads them (M1, R-299; D15.1, C74): the app's reads `panels::repo_states`,
+    /// which runs git, so it is asked only here, in the same round as the uncommitted counts,
+    /// while a window holds the view open. A repo it could not read is left out. None by default.
+    fn heads(&self, _plane: &Path, _ws: &str) -> BTreeMap<String, crate::reposmodel::RepoHead> {
+        BTreeMap::new()
+    }
     /// A round's answers are kept in [`Seen::changed`]: what follows the model is told here.
     fn asked(&self) {}
 }
@@ -602,6 +609,9 @@ pub struct Seen {
     /// Each folder's uncommitted count, from the StateCache's last round while the view was
     /// open ([`Status`]); none of a folder it could not read or has not been asked.
     pub changed: BTreeMap<Folder, u32>,
+    /// Each workspace's repo heads, by repo, from the last round while the view was open
+    /// ([`Status::heads`], R-299); none while it is closed.
+    pub heads: BTreeMap<String, BTreeMap<String, crate::reposmodel::RepoHead>>,
 }
 
 /// **A workspace's listing, as the sweeper heard it** (V2.4).
@@ -923,7 +933,9 @@ impl ViewAsking {
         if !open {
             self.owed = false;
             if self.open {
-                lock(&shared.seen).changed.clear();
+                let mut seen = lock(&shared.seen);
+                seen.changed.clear();
+                seen.heads.clear();
             }
         }
         self.open = open;
@@ -955,10 +967,20 @@ impl ViewAsking {
 }
 
 /// **One round of the StateCache**: each repo's whole listing, a repo at a time, its answers
-/// kept in [`Seen::changed`]. Nothing of the sweeper's is locked while the cache reads.
-/// A round cut short by a stop or a closed view keeps nothing.
-fn ask(status: &dyn Status, shared: &Shared) {
-    let repos = lock(&shared.seen).repos_to_ask();
+/// kept in [`Seen::changed`], then each listed workspace's repo heads, kept in [`Seen::heads`].
+/// Nothing of the sweeper's is locked while either reads. A round cut short by a stop or a
+/// closed view keeps nothing.
+fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
+    let (repos, listed) = {
+        let seen = lock(&shared.seen);
+        let listed: Vec<String> = seen
+            .workspaces
+            .iter()
+            .filter(|ws| seen.listings.contains_key(*ws))
+            .cloned()
+            .collect();
+        (seen.repos_to_ask(), listed)
+    };
     let go_on =
         || !shared.stopped.load(Ordering::SeqCst) && shared.view_open.load(Ordering::SeqCst);
     let mut changed = BTreeMap::new();
@@ -974,10 +996,21 @@ fn ask(status: &dyn Status, shared: &Shared) {
             }
         }
     }
+    let mut heads = BTreeMap::new();
+    for ws in listed {
+        if !go_on() {
+            return;
+        }
+        heads.insert(ws.clone(), status.heads(plane, &ws));
+    }
     if !go_on() {
         return;
     }
-    lock(&shared.seen).changed = changed;
+    {
+        let mut seen = lock(&shared.seen);
+        seen.changed = changed;
+        seen.heads = heads;
+    }
     status.asked();
 }
 
@@ -1056,7 +1089,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 .is_some_and(|due| due <= now)
         {
             let began = Timestamp::read(time);
-            counts.enter(|| ask(&**status, shared));
+            counts.enter(|| ask(&**status, shared, &built.plane));
             asking.asked(began);
             continue;
         }

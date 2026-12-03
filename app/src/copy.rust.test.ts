@@ -304,6 +304,12 @@ const PLACES: readonly Place[] = [
     opener: /\bpub mod said \{/g,
   },
   {
+    file: "crates/purlis-core/src/reposmodel/words.rs",
+    what: "a Repos view row's words, made in Rust (M1, R-285, R-633)",
+    opener:
+      /\b(?:pub )?fn (?:second_line|needs_said|trail_words|tip|held_short|still_here|put_away_stays|remove_stays|gb_said)\([^)]*\)[^{;]*\{/g,
+  },
+  {
     file: "app/src-tauri/src/panels.rs",
     what: "purlis's own panels' empty states",
     opener: EMPTY,

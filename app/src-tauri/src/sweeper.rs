@@ -102,6 +102,15 @@ impl Status for Asks {
     fn watched(&self) -> bool {
         self.0.watched()
     }
+
+    /// Changes' reader (R-299): the repo heads as the Changes tab reads them.
+    fn heads(
+        &self,
+        plane: &std::path::Path,
+        ws: &str,
+    ) -> std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead> {
+        crate::panels::repo_heads(plane, ws)
+    }
 }
 
 /// Where a sweeper keeps its readings.
@@ -415,6 +424,14 @@ impl Status for TellingStatus {
 
     fn watched(&self) -> bool {
         self.inner.watched()
+    }
+
+    fn heads(
+        &self,
+        plane: &std::path::Path,
+        ws: &str,
+    ) -> std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead> {
+        self.inner.heads(plane, ws)
     }
 
     fn asked(&self) {
