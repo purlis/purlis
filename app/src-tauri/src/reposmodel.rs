@@ -137,6 +137,7 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: purlis_core::sweep::view_is_mounted(),
+        badge: 0,
     }
 }
 

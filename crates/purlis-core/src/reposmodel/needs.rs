@@ -52,6 +52,19 @@ pub struct RecordedCi {
     pub at: Timestamp,
 }
 
+/// **What the sweeper read of a folder's wiring and pipeline** (R-287, R-288): asked on its
+/// thread in the StateCache's round, only while a window holds the Repos view open (M5's
+/// rule), so the badge every window draws adds no read of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NeedsRead {
+    /// The forge cache's last recorded state for the folder.
+    pub ci: Option<RecordedCi>,
+    /// The layers the plane carries.
+    pub plane_layers: Vec<String>,
+    /// The layers wired into the folder.
+    pub folder_layers: Vec<String>,
+}
+
 /// **What each source says of one folder** (R-287).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sources {

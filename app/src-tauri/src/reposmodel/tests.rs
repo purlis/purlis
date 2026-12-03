@@ -691,3 +691,89 @@ fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
         Some(WorkingKind::Idle { dormant_in_days: 7 })
     );
 }
+
+/// **A row's needs come from what its sweeper read, and the badge counts them** (M2, R-287,
+/// R-288, R-293): a folder whose forge-cache entry recorded a failed pipeline, and that lacks a
+/// layer the plane carries, reads `NeedsYou` with both facts in urgency order; a folder wired as
+/// the plane is, whose pipeline passed, needs nothing. The model's badge and the glance sent to
+/// a window without the view are `reposmodel::badge_of`'s count.
+#[test]
+fn a_row_s_needs_come_from_what_its_sweeper_read_and_the_badge_counts_them() {
+    use purlis_core::reposmodel::{FolderNeedsYou, FolderState, NeedsRead, RecordedCi};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str| ListedFolder {
+        folder: folder(piece),
+        branch: Some(piece.to_owned()),
+        path: PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
+        gone: false,
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
+    let layers = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let read = |ci: &str, folder_layers: &[&str]| NeedsRead {
+        ci: Some(RecordedCi {
+            state: Some(ci.to_owned()),
+            request: Some(8005),
+            at,
+        }),
+        plane_layers: layers(&[".claude/settings.json"]),
+        folder_layers: layers(folder_layers),
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![listed("red"), listed("fine")],
+            },
+        )]
+        .into(),
+        answers: [
+            (folder("red"), unfinished.clone()),
+            (folder("fine"), unfinished),
+        ]
+        .into(),
+        needs: [
+            (folder("red"), read("failed", &[])),
+            (folder("fine"), read("success", &[".claude/settings.json"])),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+
+    let model = super::assembled(Some(&seen));
+
+    let rows = &model.workspaces[0].repos[0].folders;
+    assert_eq!(
+        rows[0].state,
+        FolderState::NeedsYou(vec![
+            FolderNeedsYou::CheckFailed {
+                request: 8005,
+                check: String::new(),
+                at,
+            },
+            FolderNeedsYou::Unwired {
+                layer: ".claude/settings.json".to_owned(),
+            },
+        ])
+    );
+    assert_eq!(rows[1].state, FolderState::Unfinished);
+    assert_eq!(model.workspaces[0].counts.needs_you, 1);
+    assert_eq!(model.badge, 1);
+    assert_eq!(
+        purlis_core::reposmodel::changed::glance("p".to_owned(), &model).badge,
+        1
+    );
+}

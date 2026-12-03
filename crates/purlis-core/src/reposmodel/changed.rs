@@ -161,7 +161,7 @@ pub fn changes(last: Option<&ReposModel>, now: &ReposModel) -> Option<Changes> {
 /// **What a window without the Repos view is sent** (R-258, R-305, design §7.2): no rows and
 /// no head, only the disks under pressure, for the Repos icon's dot, and each workspace's disk
 /// notices, for the title bar's workspace chip. Sent only when it changes; one with both lists
-/// empty withdraws them. The badge count joins it with U1.
+/// empty withdraws them. The badge count is the model's own (`ReposModel::badge`, R-293).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReposGlance {
@@ -170,6 +170,8 @@ pub struct ReposGlance {
     pub pressure: Vec<DiskPressure>,
     /// Each workspace with a disk notice, and its notices.
     pub notices: Vec<WorkspaceNotices>,
+    /// The Repos badge, as [`super::badge_of`] counts it (R-293).
+    pub badge: u32,
 }
 
 /// A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone.
@@ -211,6 +213,7 @@ pub fn glance(plane: String, model: &ReposModel) -> ReposGlance {
                 notices: ws.notices.clone(),
             })
             .collect(),
+        badge: 0,
     }
 }
 

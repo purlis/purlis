@@ -85,6 +85,17 @@ pub trait Status: Send + Sync {
     ) -> Option<BTreeMap<String, crate::reposmodel::RepoHead>> {
         Some(BTreeMap::new())
     }
+    /// **What needs the person in each of `folders`**, beyond the sweep's own reading (M2,
+    /// R-287, R-288): each folder's forge-cache CI state and its layers against the plane's,
+    /// asked in the same round as the uncommitted counts, while a window holds the view open.
+    /// A folder it could not read is left out. None asked by default.
+    fn needs(
+        &self,
+        _plane: &Path,
+        _folders: &[(Folder, PathBuf)],
+    ) -> BTreeMap<Folder, crate::reposmodel::NeedsRead> {
+        BTreeMap::new()
+    }
     /// A round's answers are kept in [`Seen::changed`]: what follows the model is told here.
     fn asked(&self) {}
 }
@@ -627,6 +638,9 @@ pub struct Seen {
     /// Each workspace's repo heads, by repo, from the last round while the view was open
     /// ([`Status::heads`], R-299); none while it is closed.
     pub heads: Heads,
+    /// What needs the person in each folder beyond the sweep's reading, from the last round
+    /// while the view was open ([`Status::needs`], R-287).
+    pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
 }
 
 /// **A workspace's listing, as the sweeper heard it** (V2.4).

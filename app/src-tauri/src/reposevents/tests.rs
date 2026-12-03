@@ -118,6 +118,7 @@ fn a_model(folders: usize, odd: Option<usize>) -> ReposModel {
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: false,
+        badge: 0,
     }
 }
 

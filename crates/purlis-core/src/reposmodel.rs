@@ -35,7 +35,8 @@ pub mod words;
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
 pub use crate::finished::held::one_line;
 pub use needs::{
-    Mergeable, OpenRequest, RecordedCi, Sources, badge, badge_of, in_urgency_order, needs_you,
+    Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, in_urgency_order,
+    needs_you,
 };
 pub use words::words;
 pub use words::{
@@ -58,6 +59,9 @@ pub struct ReposModel {
     /// [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
     /// keeps no constant of its own (R-625, D24.4).
     pub view_is_mounted: bool,
+    /// The Repos badge: every workspace's needs-you rows and failed clones, as
+    /// [`badge_of`] counts them (R-293).
+    pub badge: u32,
 }
 
 /// **One filesystem that holds folders** (design §5.4).
