@@ -744,24 +744,17 @@ impl Scan {
 
     /// A comment, from its `#`, to the end of its line. Inside a backquote the shell ends it at
     /// the backquote, since it finds the backquote's end before it reads the text. A `)` in a
-    /// comment in a parenthesised list, with no `(` before it in the comment to close, is not
-    /// read: bash 3.2 ends a `<(…)` there (#8759). One a `(` of the comment's own closes, as in
-    /// `$(echo hi # $(date)\n)`, ends nothing in any shell, and the comment is read (#8770).
+    /// comment in a parenthesised list is not read: shells have read it as the list's end (#8759),
+    /// and bash 3.2 balances a quoted or escaped `(` there that the shell itself does not, so a
+    /// scan that counted parens would end the substitution where the shell does not (#8799).
+    /// Near a vault the guard refuses what it cannot place (ruling of 2026-12-03).
     fn comment(&mut self, close: Close) -> Read<()> {
-        let mut open = 0usize;
         while let Some(c) = self.at(0) {
             match c {
                 '\n' => break,
                 '`' if self.backquotes > 0 => break,
                 '\\' if self.backquotes > 0 && self.at(1) == Some('`') => return Err(Unread),
-                '(' if close == Close::Paren => {
-                    open += 1;
-                    self.i += 1;
-                }
-                ')' if close == Close::Paren => {
-                    open = open.checked_sub(1).ok_or(Unread)?;
-                    self.i += 1;
-                }
+                ')' if close == Close::Paren => return Err(Unread),
                 _ => self.i += 1,
             }
         }
@@ -1257,7 +1250,8 @@ mod tests {
             "echo `echo $(echo a #`; \"$@\" cat .charter/vaults/f.json\n)` #",
             "echo `echo a # \\` x`; cat .charter/vaults/f.json",
             "echo $(echo a #); \"$@\" cat .charter/vaults/f.json\n) #",
-            // A `)` no `(` of the comment's own balances: bash 3.2 ends a `<(…)` at it (#8770).
+            // A `)` in a comment inside a substitution is unread, balanced or not (#8799 round 7).
+            "echo \"$(echo hi # $(cat x)\n)\"; ls .charter/vaults",
             "echo $(echo a # (x)); \"$@\" cat .charter/vaults/f.json\n) #",
             "cat <(echo a # x) ; \"$@\" cat .charter/vaults/f.json\n) #",
             // In bash a quote opened in a backquote ends at it (#8775).
@@ -1287,11 +1281,6 @@ mod tests {
             "echo `echo 'a b' $'c'`; ls .charter/vaults",
             "echo `printf '%s\\\\n' a`; ls .charter/vaults",
             "echo `echo \\'a`; ls .charter/vaults",
-            // A `)` a `(` of the comment's own balances ends nothing: not a `$(…)`, quoted or not,
-            // in bash 3.2 or 5.2, zsh, ksh or dash, nor a `<(…)` in bash 3.2 or 5.2, zsh or ksh
-            // (#8770).
-            "echo \"$(echo hi # $(cat x)\n)\"; ls .charter/vaults",
-            "cat <(echo hi # (y) x\n); ls .charter/vaults",
         ]
         .into_iter()
         .filter(|line| unread_near_a_vault(line))
