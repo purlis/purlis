@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796288602741,
+  "lastUpdate": 1796288753321,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67074,6 +67074,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1001425,
             "unit": "ms",
             "extra": "median of 5 runs: 100.754, 101.049, 101.100, 102.164, 102.395 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "154102ed12deb46f82d15ba34296517e4641b912",
+          "message": "A merge or enqueue is pinned by a whole commit id, in the bytes sent (#8716) (#8769)\n\n* A merge or enqueue is pinned by a whole commit id, in the bytes sent (#8716)\n\nUnder guards.merge = log or off the forge route carries a merge only\npinned to its head. Tighten what counts as a pin:\n\n- is_commit_id takes 40 or 64 hex digits, not any prefix of 7+.\n- A REST merge's sha is a JSON string; on GitHub the body is JSON (a\n  form-encoded pin held only while GitHub refuses non-JSON bodies).\n- decide_merging reads the pin from the canonical body the forge is\n  sent, not the chat's raw bytes.\n- enqueuePullRequest needs expectedHeadOid, as mergePullRequest does.\n\nenablePullRequestAutoMerge keeps today's behaviour: refused under\nenforce (proxy and hook), carried as sent under log/off. docs/policy.md\nnow says so.\n\nCloses #8716\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WZ766X07Z59TC2S075J8EQ\nPurlis-Persona: steward\n\n* Pin the forge route test's enqueue by a whole commit id, and refuse one that does not (#8716)\n\nThe app's forgeroute test sent enqueuePullRequest without expectedHeadOid, which #8716's\nrule now refuses by design. The enqueue fixture now pins HEAD as a variable, the way\nwork-handoff/land-direct.sh sends it, and a sibling test holds that an unpinned or short-pinned\nenqueue under log is Refused(Merge).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X3W59FQ6MM5GSQNKZBQ02K\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T08:17:17Z",
+          "tree_id": "6d95efdb45a6484117963b720625813e1ae3be80",
+          "url": "https://github.com/purlis/purlis/commit/154102ed12deb46f82d15ba34296517e4641b912"
+        },
+        "date": 1796288746317,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4655325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.461, 0.465, 0.466, 0.468, 0.469 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7280005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.409, 16.684, 16.728, 16.751, 16.948 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.171716,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.977, 102.022, 102.172, 102.573, 103.160 ms"
           }
         ]
       }
