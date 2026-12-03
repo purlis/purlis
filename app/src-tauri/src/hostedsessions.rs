@@ -2525,7 +2525,7 @@ impl HostLink {
             .map_err(|why| format!("the session host refused to tell of its programs: {why}"))?;
         static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = LINKS.fetch_add(1, Ordering::Relaxed);
-        runtime.spawn(take_views(views, Arc::clone(&shared)));
+        runtime.spawn(take_views(views, Arc::clone(&shared), reached.clone()));
         let hearing = hear(
             events,
             Arc::clone(&client),
@@ -4112,7 +4112,11 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 
 /// Take each view's stream the host opens, and hand it to its pane, or keep it until the pane
 /// is registered: the host opens the stream before it answers the attach.
-async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
+///
+/// A forge stream (1.106, #8734) is a runner chat's forge call: it is served through the route
+/// this window made for its run, for the runner `reached` names (the runner the link was relayed
+/// to), or refused.
+async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
     while let Ok(stream) = views.accept().await {
         let reader = match viewer.accept_any(stream).await {
@@ -4123,6 +4127,10 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
                 if let Some(taker) = lock(&shared.transfers).remove(&header.transfer) {
                     let _ = taker.send(stream);
                 }
+                continue;
+            }
+            Ok(Opened::Forge(header, stream)) => {
+                serve_forge_stream(reached.clone(), header, stream);
                 continue;
             }
             Err(_) => continue,
@@ -4140,6 +4148,28 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
             }
         }
     }
+}
+
+/// **A runner chat's forge call** (#8734): served on a task of its own through this window's
+/// routes, as sent by the runner `reached` names, or answered refused.
+fn serve_forge_stream(
+    reached: Option<String>,
+    header: purlis_session_protocol::forge::Header,
+    stream: purlis_session_protocol::link::Stream,
+) {
+    #[cfg(feature = "forge-wiring")]
+    tokio::spawn(crate::forgeroute::forwarded::serve(
+        crate::forgeroute::routes(),
+        move || {
+            let config = purlis_core::machine::config_root()?;
+            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+        },
+        header,
+        stream,
+    ));
+    // Without the forge route in this build, the stream is dropped, which ends it for the runner.
+    #[cfg(not(feature = "forge-wiring"))]
+    let _ = (reached, header, stream);
 }
 
 /// Draw one stream of a view into its pane, each chunk handed over as the bytes it is (#4745),
