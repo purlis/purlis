@@ -14,15 +14,18 @@
 //! - **A row is keyed by its workspace and [`FolderRow::id`]**. A row's id is its repo and
 //!   branch (R-290), and two workspaces may each hold a clone of one repo, so the workspace
 //!   goes with it.
-//! - **Phase 1 fills no Removed list and no act** (R-302's later part, F3 and F2):
-//!   `removed_upserted`, `removed_gone` and `acts` are empty, and a gone row's `removed` is
-//!   `None`. There is no `private` field (D21.3, D22.3).
+//! - **Phase 1 fills no Removed list** (R-302's later part, F3): `removed_upserted` and
+//!   `removed_gone` are empty, and a gone row's `removed` is `None`. There is no `private`
+//!   field (D21.3, D22.3).
+//! - **An act's result goes only to the window that asked** (F2.1, R-303): [`changes`] leaves
+//!   `acts` empty, and the app's emit site fills it in that window's copy alone.
 
 use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::{DiskNotice, FolderRow, Pressure, RemovedEntry, ReposModel};
+use super::{DiskNotice, FolderRow, Pressure, Reason, RemovedEntry, ReposModel};
+use crate::sweep::FailWhy;
 
 /// **One `repos-model-changed`** (design §7.2): what moved in `plane`'s model since its last
 /// event, numbered `generation`.
@@ -42,7 +45,8 @@ pub struct ReposModelChanged {
     pub removed_gone: Vec<String>,
     /// Everything that is not a row, sent whole ([`head`]).
     pub head: ReposModel,
-    /// What an act the asking window made came to: phase 2's F2 fills it.
+    /// What the acts this window asked came to (R-303): only the asking window's copy of an
+    /// event carries them, and every other window's is empty.
     pub acts: Vec<ActResult>,
 }
 
@@ -64,11 +68,35 @@ pub struct RowGone {
     pub removed: Option<String>,
 }
 
-/// **What an act came to** (design §7.2, review3 G1): none until phase 2's F2 makes the acts,
-/// so no value of it exists yet and `acts` is always empty.
+/// **What an act came to** (F2.1, R-303; design §7.2, C95): the act's id, as `Accepted`
+/// answered it, and its outcome. Sent only to the window that asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum ActResult {}
+pub struct ActResult {
+    pub id: String,
+    pub outcome: ActOutcome,
+}
+
+/// **How an act ended**: carried out, with what it did, or refused, with why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum ActOutcome {
+    Applied(Applied),
+    Refused(Reason),
+}
+
+/// **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
+/// the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
+/// The after-act line, its refusal and the partial-act sentence are U5's drawing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Applied {
+    pub removed: Vec<String>,
+    pub kept: Vec<(String, Reason)>,
+    pub lines: Vec<String>,
+    pub failed: Vec<(String, FailWhy)>,
+}
 
 /// **What moved between two models**: the rows and the head of one event, before it is
 /// numbered ([`Changes::numbered`]).

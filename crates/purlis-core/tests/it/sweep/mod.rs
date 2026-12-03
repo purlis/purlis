@@ -38,6 +38,7 @@ mod intent;
 #[cfg(unix)]
 mod manifest;
 mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;
+mod prune_dry_run_prints_every_kept_folder;
 mod prune_dry_run_prints_from_swept;
 #[cfg(unix)]
 mod removal;
