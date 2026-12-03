@@ -5014,6 +5014,7 @@ pub fn run() {
                 std::sync::Arc::new(|_, _| {}),
             );
             mergewatch::hold_for_the_app(&merge_watches);
+            app.manage(sweeper::AppClock(std::sync::Arc::clone(&app_clock)));
             app.manage(std::sync::Arc::clone(&merge_watches));
             // The registry is managed BEFORE a plane is opened, because opening one starts
             // programs, and a program that dies at once tells the board, which tells the

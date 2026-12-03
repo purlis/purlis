@@ -557,7 +557,8 @@ The worktree is listed on its dispatch's row in the Dispatches tab, as the task'
   it yourself.
 - A repo whose own git settings name a program (a filter, a diff or merge driver, an
   include) gets no worktree task and no Discard: purlis runs no git there for a chat or for
-  its own account. Remove such a folder from its branch's row in the explorer.
+  its own account, the explorer's Remove included. Remove such a folder from your own
+  terminal, or take that setting out of the repo.
 
 **What a task changed** (#1511) is a tab of its own: **Changes** on a finished task's row
 under the chat that asked (**Review changes** for a task on its own branch), and the line of
