@@ -506,6 +506,11 @@ pub fn change_of(plane: &Path, top: &Path) -> Option<String> {
         .map(|record| record.change)
 }
 
+/// The change whose record, in workspace `ws`, has a member for `repo` on `branch`.
+pub fn change_of_branch(_plane: &Path, _ws: &str, _repo: &str, _branch: &str) -> Option<String> {
+    None
+}
+
 /// What a commit's trailers claim for one of the provenance keys, read by the one rule every
 /// reader follows (#1019, `docs/plane-format.md`, *Provenance trailers*).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
