@@ -6,7 +6,7 @@
 //! the certificate authority its doors present, the hosts they serve and the repos recorded for
 //! the run. A start without one reads as before, and the sentinel is in no `Debug` line.
 
-use purlis_session_protocol::forge::{Forwarded, Repo};
+use purlis_session_protocol::forge::{Forwarded, Repo, RepoKind};
 use purlis_session_protocol::session::{ProgramKind, StartProgram};
 
 fn forwarded() -> Forwarded {
@@ -16,7 +16,9 @@ fn forwarded() -> Forwarded {
         hosts: vec!["github.com".to_owned(), "api.github.com".to_owned()],
         repos: vec![Repo {
             host: "github.com".to_owned(),
-            path: "purlis/purlis".to_owned(),
+            owner: "purlis".to_owned(),
+            name: "purlis".to_owned(),
+            kind: RepoKind::GitHub,
         }],
     }
 }

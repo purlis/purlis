@@ -255,3 +255,31 @@ fn the_doors_hold_at_most_their_cap_of_connections_and_a_connection_that_ends_gi
     drop(held);
     assert!(slots.take().is_some(), "places come back");
 }
+
+#[test]
+fn the_repos_a_start_carries_are_the_wirings_and_one_it_cannot_name_refuses_the_route() {
+    use purlis_session_protocol::forge::{Repo, RepoKind};
+    let repo = |host: &str, owner: &str, name: &str, kind| Repo {
+        host: host.into(),
+        owner: owner.into(),
+        name: name.into(),
+        kind,
+    };
+    let named = repos_of(&[
+        repo("GitHub.com", "purlis", "purlis", RepoKind::GitHub),
+        repo("gitlab.example", "group/sub", "tool", RepoKind::GitLab),
+    ])
+    .expect("both are named");
+    assert_eq!(named.len(), 2);
+    assert!(named[0].is_url("https://github.com/purlis/purlis"));
+    assert_eq!(named[0].kind(), crate::forgewire::ForgeKind::GitHub);
+    assert!(named[1].is_url("https://gitlab.example/group/sub/tool"));
+    assert_eq!(named[1].kind(), crate::forgewire::ForgeKind::GitLab);
+    for bad in [
+        repo("github.com", "group/sub", "tool", RepoKind::GitHub),
+        repo("github.com", "..", "tool", RepoKind::GitHub),
+        repo("github.com", "purlis", "", RepoKind::GitHub),
+    ] {
+        assert!(repos_of(std::slice::from_ref(&bad)).is_err(), "{bad:?}");
+    }
+}

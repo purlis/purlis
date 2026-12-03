@@ -156,11 +156,22 @@ impl std::fmt::Debug for Forwarded {
     }
 }
 
-/// A repo recorded for a run: its forge's host, and its path there (`owner/name`).
+/// A repo recorded for a run: its forge's host, its owner there (a GitLab group may hold `/`),
+/// its name, and which forge it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repo {
     pub host: String,
-    pub path: String,
+    pub owner: String,
+    pub name: String,
+    pub kind: RepoKind,
+}
+
+/// Which forge a recorded repo is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepoKind {
+    GitHub,
+    GitLab,
 }
 
 fn is_a_run(run: &[u8]) -> bool {

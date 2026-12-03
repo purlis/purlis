@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use purlis_session_protocol::forge::{Door, Opens};
+use purlis_session_protocol::forge::{Door, Forwarded, Opens, Repo, RepoKind};
 
 use crate::sandbox::egress::handoff::{self, Secret};
 
@@ -43,6 +43,8 @@ const MOST_HEAD: usize = 8 * 1024;
 const HEAD_WITHIN: Duration = Duration::from_secs(10);
 /// The name of `gh`'s socket in the doors' folder.
 const SOCKET_NAME: &str = "gh.sock";
+/// The name of the route's certificate authority in the doors' folder.
+const CA_NAME: &str = "ca.pem";
 
 /// What the `CONNECT` door serves: the run's hand-off secret and the hosts of its route.
 #[derive(Clone)]
@@ -183,6 +185,50 @@ impl Drop for RunnerDoors {
         }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// **A chat's doors, and what its sandbox is wired to them from** (#8734): its doors opened in
+/// `root`, the forge route's root, for what its start carried, with its certificate authority
+/// written beside them; `helper_exe` is the binary its git starts as the credential helper (this
+/// one, which answers the sentinel). Refused, with nothing left open, where a door cannot open or
+/// a repo is not one the wiring can name.
+pub fn route_for(
+    forwarded: &Forwarded,
+    opens: Opens,
+    root: &Path,
+    helper_exe: PathBuf,
+) -> io::Result<(RunnerDoors, crate::forgewire::Inputs)> {
+    let repos = repos_of(&forwarded.repos)
+        .map_err(|bad| io::Error::new(io::ErrorKind::InvalidInput, bad.to_string()))?;
+    let doors = RunnerDoors::open(root, forwarded.hosts.clone(), opens)?;
+    let ca_cert = doors.dir().join(CA_NAME);
+    std::fs::write(&ca_cert, &forwarded.ca)?;
+    let inputs = crate::forgewire::Inputs {
+        gh_socket: doors.socket().to_path_buf(),
+        ca_cert,
+        sentinel: crate::forgewire::SecretString::from(forwarded.sentinel.clone()),
+        helper_exe,
+        repos,
+        door: doors.door(),
+        hosts: forwarded.hosts.clone(),
+        handoff: doors.handoff().clone(),
+        root: root.to_path_buf(),
+    };
+    Ok((doors, inputs))
+}
+
+/// The repos a start carried, as the wiring names them: refused whole where one is not one.
+fn repos_of(repos: &[Repo]) -> Result<Vec<crate::forgewire::Repo>, crate::forgewire::BadRepo> {
+    repos
+        .iter()
+        .map(|repo| {
+            let kind = match repo.kind {
+                RepoKind::GitHub => crate::forgewire::ForgeKind::GitHub,
+                RepoKind::GitLab => crate::forgewire::ForgeKind::GitLab,
+            };
+            crate::forgewire::Repo::new(&repo.host, &repo.owner, &repo.name, kind)
+        })
+        .collect()
 }
 
 /// A new private folder for a chat's doors in `root`, named as the desktop names a run's,
