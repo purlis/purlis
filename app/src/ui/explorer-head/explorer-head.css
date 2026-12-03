@@ -33,9 +33,16 @@
   min-block-size: var(--size-chrome);
 }
 
+/* The title row wraps (D28.30): the title asks six chromes' room before the count and Collapse
+   all, which at the text's own size leaves one line, and at twice it puts them on a second, at its
+   end, rather than leave the name no room. The chrome is in rem, so it grows with the text. */
+[data-scope="explorer-head"][data-part="title-row"] {
+  flex-wrap: wrap;
+}
+
 [data-scope="explorer-head"][data-part="title-row"] > h2 {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 calc(var(--size-chrome) * 6);
   gap: var(--space-2);
   align-items: center;
   min-inline-size: 0;
@@ -70,6 +77,7 @@
   flex: none;
   justify-content: flex-end;
   inline-size: calc(var(--size-chrome) * 2.25);
+  margin-inline-start: auto;
 }
 
 /* Line two's facts take the room the buttons leave; the buttons never give way. */
