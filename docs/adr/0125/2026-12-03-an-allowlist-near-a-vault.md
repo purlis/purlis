@@ -25,21 +25,27 @@ round added a reader. A denylist of forms has no end.
 unless the whole of it is in one grammar: plain ASCII words, single quotes holding no `$` or
 backquote, double quotes holding no `$`, backquote or backslash, `;` `&&` `||`, redirections
 `>` `>>` `<` to a word and `>&N` `<&N`, assignments of plain values in front of the program,
-and the quoted commit-message heredoc `"$(cat <<'ID'` … `ID` alone on its line … `)"`. Its
-program word is no reserved word, no builtin that runs text or changes parsing, and no attribute
-setter; no word, or the part of one after its first `=`, is a shell, `eval` or `source` by its
+and the quoted commit-message heredoc `"$(cat <<'ID'` … `ID` alone on its line … `)"` as the
+word right after `git commit … -m` and nowhere else (anywhere else it is a substitution). Its
+program word is no reserved word, no builtin that runs text or changes parsing, no attribute
+setter and no zsh precommand modifier (`-`, `noglob`, `nocorrect`, `builtin`, `command`,
+`exec`); no word, or the part of one after its first `=`, is a shell, `eval` or `source` by its
 folded basename; no assignment in front names `PATH`, `IFS`, `ENV`, `BASH_ENV` or the other
 variables that change how the shell reads; a redirection's target, folded and with `..` taken
 off lexically, names no vault path; on a `git … commit` line no word or target names a hooks
 directory. A line that passes is still judged by the leak and commit arms.
 
 **The triggers** are text predicates on the line folded (default-ignorables dropped, NFKC,
-lower case, NFKC) with its quotes ignored, blind to separators:
+lower case, NFKC) with its quotes ignored, blind to separators. Each is also read on the line
+with every commit-message heredoc's body in its place, so a body hides none, and git's words are
+read twice, split blind and split as the shell splits, so a quoted value of a global option that
+holds a blank, `;` or `,` hides no subcommand. Each run of git's words is walked once, so the
+triggers take time in proportion to the line:
 
 | Trigger | Fires on |
 | --- | --- |
 | `vault-path` | a vault path written out or hidden (`naming()` is Literal or Hidden), or a state folder's name and a guarded name anywhere after it |
-| `commit-hook-skip` | a git word anywhere (basename `git` or `git.exe`, after a `/`, a backslash or quotes), git's global options, the subcommand `commit`, and after it an `-n` cluster or `--no-v…` |
+| `commit-hook-skip` | a git word anywhere (basename `git` or `git.exe`, after a `/`, a backslash or quotes), git's global options, the subcommand `commit`, and after it an `-n` cluster or `--no-v…`; or git's own binary `git-commit` (`libexec/git-core/git-commit`), which the commit arm also reads as `git commit` |
 | `no-verify` | `-no-v` anywhere |
 | `hooks-directory` | a `git … commit` line naming `.git/…/hooks`, `.husky` or `hooksPath` |
 | `git-config` | `git -c` (or `--config-env`) of `alias.*`, `core.hooksPath` or an include, or a key hidden behind what the shell decides; `git config` with such a key; an assignment of `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_*` |

@@ -603,7 +603,7 @@ fn shapes(deep: usize) -> Vec<Shape> {
             // Every value of git's `-c` is a git word too, and each walked the whole run of
             // options after it (#8812 round 2).
             "git words as the values of git's global options",
-            Box::new(|b| format!("{} commit -n -m x", fill("git -c ", b - 18))),
+            Box::new(|b| format!("{}git commit -n -m x", fill("git -c ", b - 18))),
         ),
         (
             // Commit-message heredocs, each read in place for what its body would hide.

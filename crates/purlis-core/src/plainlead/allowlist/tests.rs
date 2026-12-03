@@ -696,3 +696,28 @@ fn git_s_dashed_binaries_and_git_exe_are_git() {
         assert!(!refused_by_the_guards(line), "{line:?}");
     }
 }
+
+/// #8812 round 2, hole 5: a git word among another's global options is not walked again, so
+/// `git -c git -c …` is read in time proportional to its length. (The whole guards' suite in
+/// `tests/it` holds the shape too, but its allowance for a guard's own work hides this square
+/// at 64 KB.)
+#[test]
+fn a_run_of_git_words_as_option_values_is_read_in_linear_time() {
+    let line = |bytes: usize| format!("{}git commit -n -m x", "git -c ".repeat(bytes / 7));
+    let time = |cmd: &str| {
+        (0..3)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                assert!(triggers(cmd).has(Trigger::CommitHookSkip));
+                began.elapsed()
+            })
+            .min()
+            .unwrap_or_default()
+    };
+    let (small, large) = (line(16 * 1024), line(64 * 1024));
+    let (t_small, t_large) = (time(&small), time(&large));
+    assert!(
+        t_large < t_small * 8 + std::time::Duration::from_millis(50),
+        "16 KB took {t_small:?}, 64 KB took {t_large:?}"
+    );
+}
