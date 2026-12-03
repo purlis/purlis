@@ -6,7 +6,8 @@
  * end by measured width, with L2's word cut and an injected measurer. jsdom lays nothing out, so
  * the head's room is a `ResizeObserver` this file fires, as `ui/list/CutWords.test.tsx` does.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExplorerHead, type ExplorerHeadProps } from "./ExplorerHead";
 import { SEVEN_A_CHARACTER } from "./ui/list/cutWords.testkit";
@@ -78,7 +79,7 @@ describe("the narrowed head's name", () => {
     render(head());
     // 100 px at seven a character: "fix the login p" would break "page"; the cut ends on "login".
     roomIs(100);
-    await vi.waitFor(() => expect(drawn()).not.toBe(NAME));
+    await waitFor(() => expect(drawn()).not.toBe(NAME));
 
     expect(drawn()).toBe(`fix the login${ELLIPSIS}`);
     const words = drawn().slice(0, -ELLIPSIS.length);
@@ -91,10 +92,34 @@ describe("the narrowed head's name", () => {
     expect(screen.getByRole("heading", { name: `Explorer: only ${NAME}, svc` })).toBeTruthy();
   });
 
+  it("draws no count with no chats, and keeps its room (R-439)", () => {
+    render(head());
+    const count = document.querySelector('[data-scope="explorer-head"][data-part="count"]');
+    expect(count).toHaveAttribute("data-empty");
+    expect(count?.childElementCount).toBe(0);
+    expect(screen.queryByRole("button", { name: /chats? in this/ })).toBeNull();
+  });
+
+  it("brings a chat forward chosen from the count (R-380)", async () => {
+    const onOpenChat = vi.fn();
+    render(
+      head({
+        chats: [
+          { session: 3, name: "steward 3" },
+          { session: 4, name: "steward 4" },
+        ],
+        onOpenChat,
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "2 chats in this branch" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "steward 4" }));
+    expect(onOpenChat).toHaveBeenCalledWith(4);
+  });
+
   it("is drawn whole while it fits", async () => {
     render(head({ name: "fix/one" }));
     roomIs(100);
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(document.querySelector('[data-part="cut-words"]')).toHaveAttribute("data-fitted"),
     );
     expect(drawn()).toBe("fix/one");

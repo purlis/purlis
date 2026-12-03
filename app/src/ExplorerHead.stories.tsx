@@ -154,6 +154,18 @@ async function line_three_keeps_the_caps_room_at_276_px_and_200_percent(head: HT
   await expect(b.right).toBeLessThanOrEqual(head.getBoundingClientRect().right);
 }
 
+/** **The count keeps one room**, whatever it holds and with none: so the title is cut the same
+ *  with none, one and two chats (`the_title_is_cut_the_same_with_one_and_two_chats`, R-439,
+ *  R-471). Each story's count is held to the same width, one chat, two, or none. */
+async function the_title_is_cut_the_same_with_one_and_two_chats(head: HTMLElement) {
+  const count = head.querySelector<HTMLElement>('[data-scope="explorer-head"][data-part="count"]');
+  await expect(count).not.toBeNull();
+  const room = parseFloat(getComputedStyle(count as HTMLElement).inlineSize);
+  await expect(count?.getBoundingClientRect().width).toBeCloseTo(room, 0);
+  const button = count?.querySelector("button");
+  if (button) await expect(button.getBoundingClientRect().width).toBeLessThanOrEqual(room + 0.5);
+}
+
 /** **Tab out of the head** and let go of the keyboard before the picture, so no ring is in it. */
 async function atRest() {
   (document.activeElement as HTMLElement | null)?.blur();
@@ -186,6 +198,7 @@ export const WaysBackOut: Story = {
       await expect(within(head).getByRole("button", { name })).toBeVisible();
     await line_three_keeps_the_caps_room_at_276_px_and_200_percent(head);
     await every_head_pressable_is_at_least_24_px_in_both_densities(head);
+    await the_title_is_cut_the_same_with_one_and_two_chats(head);
 
     // the_first_file_row_sits_about_135_px_down: X, then Y, then no lower than wide Files'.
     const atX = await the_first_file_row_sits_about_135_px_down(
@@ -202,11 +215,15 @@ export const WaysBackOut: Story = {
   },
 };
 
-/** **`NP:WaysBackOut` at Y**: the first file row sits in the same band (R-382). */
+/** **`NP:WaysBackOut` at Y, with no chat there**: no count, its room kept, and the first file
+ *  row in the same band (R-382, R-439). */
 export const NarrowedToY: Story = {
   parameters: { narrowedTo: Y },
   play: async ({ canvasElement }) => {
-    await headOf(canvasElement, "Only repos-view-rows, purlis");
+    const head = await headOf(canvasElement, "Only repos-view-rows, purlis");
+    // No chat works in Y: no count is drawn, and its room is kept (R-439).
+    await expect(within(head).queryByRole("button", { name: /chats? in this/ })).toBeNull();
+    await the_title_is_cut_the_same_with_one_and_two_chats(head);
     await the_first_file_row_sits_about_135_px_down(canvasElement, fileOf(Y.repo, Y.piece));
     await atRest();
   },
@@ -259,6 +276,8 @@ export const OwnFolderHead: Story = {
     for (const name of ["Merge into main", "Mark done", "Copy branch name"])
       await expect(within(head).queryByRole("button", { name })).toBeNull();
     await every_head_pressable_is_at_least_24_px_in_both_densities(head);
+    await the_title_is_cut_the_same_with_one_and_two_chats(head);
+    await hovering_each_head_button_shows_its_hover_step(head);
     await atRest();
   },
 };
@@ -284,11 +303,7 @@ export const TheLongNameInTheHead: Story = {
     expectCutAtWords(name as HTMLElement, "the head's long name");
     await expect(name?.querySelector('[data-part="cut-words"]')).toHaveAttribute("data-cut");
 
-    // the_title_is_cut_the_same_with_one_and_two_chats: the count keeps one room, whatever it
-    // holds, so the title's room does not move with it.
-    const count = head.querySelector<HTMLElement>('[data-part="count"]');
-    const room = parseFloat(getComputedStyle(count as HTMLElement).minInlineSize);
-    await expect(count?.getBoundingClientRect().width).toBeCloseTo(room, 0);
+    await the_title_is_cut_the_same_with_one_and_two_chats(head);
     await expect(
       within(head).getByRole("button", { name: "2 chats in this branch" }),
     ).toBeVisible();
