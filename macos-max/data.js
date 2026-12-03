@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796268535511,
+  "lastUpdate": 1796269769924,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -7026,6 +7026,78 @@ window.BENCHMARK_DATA = {
             "value": 39.5,
             "unit": "ms",
             "extra": "median of 10 switches: 36, 34, 38, 40, 40, 45, 39, 44, 38, 43 ms; worst 45 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9339b294412e7e523312eb2506bea12216a5322e",
+          "message": "D3: each disk's free space and pressure in the repos model (#8163) (#8645)\n\n* D3 (#8163): red tests for per-disk pressure, its reads, the floor and the two-disk snapshot\n\nTests first (R-255, R-256, R-257, R-542, R-283's later part), with the seams they name\nstubbed: Pressure::next and threshold answer nothing yet, Worker::disks knows no disk.\nThe Volume seam gains mount(), and the Volumes fake puts folders on several disks.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TR8TPWSG5JH41XW78F8Y90\nPurlis-Persona: steward\n\n* D3 (#8163): the measure worker reads each disk's free space and keeps its pressure\n\nFree space is read per filesystem, never per folder (R-255): each folder the sweep names is\nplaced on its mount once, and each mount's statfs is read after each sweep, each trash\ndeletion and each measure pass, and every 60 s while a window is shown, paused while every\nwindow is hidden (R-257). Pressure::next (R-256) turns each reading into Off, On or Floor; a\ndisk under pressure sets the measure queue's 2 min pace (design §5.2), replacing D2's unused\nset_pressure. An unreadable disk keeps its last reading (fails closed). Disk gains\nhysteresis (R-283, H-12), and the threshold's percent moves to Limits so reposmodel holds\nno literal. A reading that moves only its time tells no one.\n\nD2's measure tests take a Volumes fake with no disk: their clock scripts are the measure's,\nand a 60 s free-space wake would race their then_idle. The app's red tests for R-255's model\nhalf and R-258 are in, on stubs; ReposGlance is defined in core for the next commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TR8TPWSG5JH41XW78F8Y90\nPurlis-Persona: steward\n\n* D3 (#8163): the model shows each disk, and windows without the view get its pressure\n\nrepos_model's disks are the measure worker's, one per filesystem, and each workspace carries\nthe DiskNotice of each disk under pressure that holds its folders (R-255's model half). The\nplane's windows that do not hold the view get repos-glance (R-258, R-305): the disks under\npressure and the notices, only when they change, so the Repos icon's dot and the workspace\nchip can be drawn (U9). Pressure off sends an empty glance, which withdraws both.\n\nThe bindings are regenerated. Two app measure tests take the no-disk Volumes fake: one byte\nfree of two now reads as the floor.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TR8TPWSG5JH41XW78F8Y90\nPurlis-Persona: steward\n\n* D3 (#8163): the pressure share is a divisor, a tenth, so no percent unit is a literal\n\nThe limit-literal check reads every number outside Limits::default, and a percent's 100 is\none. Limits.pressure_part = 10 is the design's 10% as a tenth; its default is unchanged.\nmeasure/disks.rs joins the files the check reads.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TR8TPWSG5JH41XW78F8Y90\nPurlis-Persona: steward\n\n* D3 (#8163): disk names are read outside the lock, and a pass that ends hidden is read at once\n\nFrom review: naming a folder's filesystem walks the disk, so the sweep's new folders are\nplaced outside the sizes lock. A trash deletion's reading is kept only for a disk that holds\nfolders, and no longer moves the 60 s read. The read after a measure pass is an event's: one\nthat ends as every window hides is read then, not when one is shown (R-257, red 1 vs 2 before).\nThe tests that used FixedVolume's one byte of two, which now reads as the floor and sets the\npace, take the no-disk fake, and reposmodel.rs joins the limit-literal check.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TR8TPWSG5JH41XW78F8Y90\nPurlis-Persona: steward\n\n* D3 (#8163): a disk is its device, T6 counts naming it, and R-282 holds for repos-glance\n\nFrom review (instruction 212):\n- A filesystem is keyed by st_dev, never by the folder a walk up stops at, and shown by one\n  name: statfs's f_mntonname on macOS (/System/Volumes/Data), else the topmost folder on the\n  device. Two folders reached through a firmlink or a bind mount are one Disk, read once.\n  Red before: two Disks for one device (fake), and \"/\" for the Data volume (real, macOS).\n- The T6 test counts Volume::mount with Volume::free, beside a control that starts one counted\n  program. Red before: mount starting df counted 1.\n- R-282's guard covers REPOS_GLANCE: written once, sent only from the one emit site with\n  emit_to, named nowhere in the host. Red before: a doc line named it; a broadcast mutation.\n- A statfs of size 0 is no reading, not the floor. Red before: Floor.\n- The read_at-only comment says a window's \"read 1m ago\" can lag.\n- The limiter test reads a disk with room again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8TR8TPWSG5JH41XW78F8Y90\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T02:37:29Z",
+          "tree_id": "dfbb008fc4fe6d719d535418ce4544aeed566687",
+          "url": "https://github.com/purlis/purlis/commit/9339b294412e7e523312eb2506bea12216a5322e"
+        },
+        "date": 1796269760093,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 40, 40, 39, 40, 42, 42, 39, 38 ms; worst 46 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 43, 44, 44, 44, 42, 42, 43, 43 ms; worst 54 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 74, 49, 52, 52, 51, 50, 47, 52, 47, 51 ms; worst 74 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 54, 69, 51, 49, 50, 49, 50, 51, 48 ms; worst 69 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 40, 39, 40, 39, 41, 40, 41 ms; worst 46 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 41, 39, 41, 38, 40, 37, 37, 39 ms; worst 41 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 39, 43, 40, 44, 40, 43, 40, 45 ms; worst 45 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 35, 43, 41, 44, 41, 40, 42, 45, 42 ms; worst 45 ms; commit 9339b294412e7e523312eb2506bea12216a5322e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
