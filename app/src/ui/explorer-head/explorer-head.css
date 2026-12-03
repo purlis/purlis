@@ -63,12 +63,13 @@
   overflow: hidden;
 }
 
-/* The chat count's room, kept with no chats: the title is cut the same with and without it. */
+/* The chat count's room, one width whatever it holds and kept with no chats: the title is cut the
+   same with none, one or twelve (R-439, R-471). As wide as a two-figure count's small button. */
 [data-scope="explorer-head"][data-part="count"] {
   display: flex;
   flex: none;
   justify-content: flex-end;
-  min-inline-size: calc(var(--size-chrome) * 1.5);
+  inline-size: calc(var(--size-chrome) * 2.25);
 }
 
 /* Line two's facts take the room the buttons leave; the buttons never give way. */

@@ -25,18 +25,19 @@ export function HeadSurface({
 /** The head's parts: the title row and its name and count, each line and its end. */
 export type HeadPartName = "title-row" | "name" | "count" | "line" | "line-end";
 
-/** **One part of the head**, laid out by the family's stylesheet. */
+/** **One part of the head**, laid out by the family's stylesheet; `empty` marks the chat count's
+ *  room kept with no count in it. */
 export function HeadPart({
   part,
+  empty = false,
   children,
-  ...data
 }: {
   part: HeadPartName;
+  empty?: boolean;
   children?: ReactNode;
-  [data: `data-${string}`]: string | boolean | undefined;
 }) {
   return (
-    <div {...data} data-scope="explorer-head" data-part={part}>
+    <div data-scope="explorer-head" data-part={part} data-empty={empty || undefined}>
       {children}
     </div>
   );

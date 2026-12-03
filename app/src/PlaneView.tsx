@@ -12500,6 +12500,9 @@ export const PlaneView = memo(function PlaneView({
                           onDropFiles={workspaceWrites.drop}
                           // A chat chosen from the narrowed head's count comes forward (N2.1).
                           onOpenChat={showChat}
+                          // New chat here: the window's New chat, which starts at the narrowed
+                          // spot already; N3 gives it the slot and the tab chip (R-385).
+                          onNewChatHere={newChat}
                         />
                       )}
                     />

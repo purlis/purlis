@@ -78,7 +78,7 @@ async function untilListed(expected: string[]): Promise<void> {
  * serves the whole run, so what this spec finds depends on what ran before it.
  */
 /** The narrowed head of the fixture branch (N2.1), and nothing else that names the branch. */
-const COCKPIT_HEAD = '[data-testid="explorer"] section[aria-label="Only fix-login, svc"]';
+const COCKPIT_HEAD = "aria/Only fix-login, svc";
 
 async function onAlpha(): Promise<void> {
   await untilListed(["alpha", "beta"]);

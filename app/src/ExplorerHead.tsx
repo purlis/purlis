@@ -32,7 +32,8 @@ import type { Catalogued, Offer } from "./actions";
 import {
   chatCountSaid,
   factsSaid,
-  onlySaid,
+  headNamed,
+  ONLY,
   titleNamed,
   type Facts,
   type HeadKind,
@@ -100,19 +101,19 @@ export function ExplorerHead({
   const counted = chatCountSaid(chats.length, kind);
   const Mark = kind === "folder" ? FolderGit2 : GitBranch;
   return (
-    <HeadSurface aria-label={kind === "folder" ? onlySaid(name) : `${onlySaid(name)}, ${repo}`}>
+    <HeadSurface aria-label={headNamed(name, repo, kind)}>
       <HeadPart part="title-row">
         <PanelTitle aria-label={titleNamed(name, repo)} className="side-title">
           <Mark className="node-icon" aria-hidden="true" data-mark={kind} />
           <HeadPart part="name">
-            <span aria-hidden="true">{onlySaid("")}</span>
+            <span aria-hidden="true">{`${ONLY} `}</span>
             <CutRoom measure={measure}>
               <CutWords text={name} less={0} />
             </CutRoom>
           </HeadPart>
         </PanelTitle>
         {/* The count's room is kept with no chats, so the title is cut the same (R-439). */}
-        <HeadPart part="count" data-empty={counted === undefined || undefined}>
+        <HeadPart part="count" empty={counted === undefined}>
           {counted !== undefined && (
             <MenuTrigger>
               <Button
@@ -124,10 +125,7 @@ export function ExplorerHead({
               >
                 {String(chats.length)}
               </Button>
-              <Menu
-                aria-label={`Chats in ${name}`}
-                onAction={(key) => onOpenChat?.(Number(key))}
-              >
+              <Menu aria-label={`Chats in ${name}`} onAction={(key) => onOpenChat?.(Number(key))}>
                 {chats.map((chat) => (
                   <MenuItem key={chat.session} id={String(chat.session)}>
                     {chat.name}
@@ -153,7 +151,13 @@ export function ExplorerHead({
         </p>
         {piece !== null && (
           <HeadPart part="line-end">
-            {offered(offers, `worktree.merge:${repo}/${piece}`, "Merge into main", GitMerge, onPress)}
+            {offered(
+              offers,
+              `worktree.merge:${repo}/${piece}`,
+              "Merge into main",
+              GitMerge,
+              onPress,
+            )}
             {offered(offers, `worktree.done:${repo}/${piece}`, "Mark done", CircleCheck, onPress)}
             <IconButton
               size="sm"
