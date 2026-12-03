@@ -115,6 +115,8 @@ fn as_the_app(root: &std::path::Path, ask: &Ask) -> Answer {
         return Answer::Policy {
             spelled: resolved.spelled(),
             unaccepted: resolved.unaccepted_keys(),
+            // No one pressed Accept in this scenario, so the chat's start floor holds.
+            pressed: false,
         };
     }
     let Ask::WindowOnly(asked) = ask else {
