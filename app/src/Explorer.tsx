@@ -1120,7 +1120,14 @@ export const Explorer = memo(function Explorer({
           </ReadRefused>
         )}
         {filterBox}
-        <Tree aria-label={`Files of ${name}`} size="sm" fit="content" {...fileTree}>
+        {/* Named by the folder and its repo (#8179): a branch folder "Files of one in svc", a
+            repo's own folder by the repo alone. */}
+        <Tree
+          aria-label={`Files of ${ref.piece === null ? name : `${name} in ${ref.repo}`}`}
+          size="sm"
+          fit="content"
+          {...fileTree}
+        >
           {filesOf(ref.repo, ref.piece, `files-${ref.repo}-${ref.piece}`)}
         </Tree>
         {pickedBar}
