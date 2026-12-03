@@ -778,6 +778,10 @@ impl Records for StateRecords {
     fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> io::Result<()> {
         super::trash::keep_manifest(&self.state, mark.id, lines)
     }
+
+    fn forget_manifest(&self, mark: &Mark) -> io::Result<()> {
+        super::trash::forget_manifest(&self.state, mark.id)
+    }
 }
 
 /// The folder a mark's lines name: its `marked`'s or its `clearing`'s.

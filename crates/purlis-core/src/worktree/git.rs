@@ -3481,8 +3481,24 @@ pub(crate) mod mark {
         }
     }
 
+    /// The mark this thread is inside, where it is in one: for a thread it starts to carry
+    /// ([`carry`]), as [`crate::finished::each_at_most`]'s readers do.
+    pub(crate) fn carried() -> Option<Within> {
+        SCOPE.with(|held| held.borrow().as_ref().map(|s| s.within.clone()))
+    }
+
+    /// Runs `then` inside `carried`, the mark of the thread that started this one, where there
+    /// is one; what it answered, and whether a call was stopped for its time, which the
+    /// starting thread then records as its own ([`timed_out`]).
+    pub(crate) fn carry<T>(carried: Option<Within>, then: impl FnOnce() -> T) -> (T, bool) {
+        match carried {
+            Some(within_) => within(within_, then),
+            None => (then(), false),
+        }
+    }
+
     /// A call inside the mark was stopped for its time.
-    pub(super) fn timed_out() {
+    pub(crate) fn timed_out() {
         SCOPE.with(|held| {
             if let Some(scope) = held.borrow_mut().as_mut() {
                 scope.timed_out = true;

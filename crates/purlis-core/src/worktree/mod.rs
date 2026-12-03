@@ -1609,32 +1609,40 @@ pub(crate) fn lock_registration(
     Ok(())
 }
 
+/// **What [`unlock_registration`] found.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unlocked {
+    /// The mark's lock, taken off.
+    TakenOff,
+    /// Git lists it no more, or it is not locked.
+    NotLocked,
+    /// Locked for another reason, git's as it holds it: left as it is (C45).
+    ByAnother(String),
+}
+
 /// **Takes git's lock off the registration of `piece`** where purlis's `mark` wrote it
-/// (A2.3, R-131): `Ok(true)` where it took it off; `Ok(false)` where git lists it no more,
-/// it is not locked, or its lock is not this mark's, which is left as it is (A3b.1: every way out
-/// of a removal unlocks, and only its own lock). A refusal where git would not unlock it.
+/// (A2.3, R-131), and only then: a lock for any other reason is left, and said
+/// ([`Unlocked::ByAnother`]). A refusal where git would not unlock it.
 pub(crate) fn unlock_registration(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
     mark: ulid::Ulid,
-) -> Result<bool, Refusal> {
+) -> Result<Unlocked, Refusal> {
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
     let Some(found) = list(plane, ws, repo)?
         .into_iter()
         .find(|p| p.piece == piece)
     else {
-        return Ok(false);
+        return Ok(Unlocked::NotLocked);
     };
     let Some(reason) = &found.locked else {
-        return Ok(false);
+        return Ok(Unlocked::NotLocked);
     };
-    // A lock that is not this mark's is not this removal's to take off: it is left, as git's
-    // own, and there is nothing to do.
     if crate::sweep::purlis_locked(reason) != Some(mark) {
-        return Ok(false);
+        return Ok(Unlocked::ByAnother(reason.clone()));
     }
     let at = within_workspace(plane, ws, &found.path)?;
     let unlocked = git::run(
@@ -1649,7 +1657,7 @@ pub(crate) fn unlock_registration(
             window: format!("git would not unlock its record of '{piece}'."),
         });
     }
-    Ok(true)
+    Ok(Unlocked::TakenOff)
 }
 
 /// [`remove`] of a piece whose folder is gone: git's record of it cleared, where git lists it

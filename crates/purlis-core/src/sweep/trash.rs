@@ -280,6 +280,21 @@ pub fn keep_manifest(state: &Path, mark: ulid::Ulid, lines: &[u8]) -> io::Result
     trash.sync()
 }
 
+/// **Lets mark `mark`'s kept tree manifest go** ([`super::Records::forget_manifest`]): none
+/// there, or no trash folder, is nothing to do.
+pub fn forget_manifest(state: &Path, mark: ulid::Ulid) -> io::Result<()> {
+    let trash = match state_trash(state, false) {
+        Ok(trash) => trash,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(why) => return Err(why),
+    };
+    match trash.remove_file(&manifest_name(mark)) {
+        Ok(()) => trash.sync(),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(why) => Err(why),
+    }
+}
+
 /// **Mark `mark`'s kept tree manifest**, read back and checked against the digest `tree` it is
 /// bound by ([`super::manifest::bound`]): one changed since step 8 is an error, as one that
 /// cannot be read is.

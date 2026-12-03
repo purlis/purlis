@@ -1251,6 +1251,10 @@ pub trait Records: Sync {
     /// `<state>/trash/<mark>.manifest`, under the trash's read denial, before anything moves.
     /// `Err` where it cannot be: the mark then ends `released` with its folder in place.
     fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> io::Result<()>;
+    /// **Lets `mark`'s kept tree manifest go**, where its mark is released before its folder
+    /// moved: nothing is left to compare it with. One never kept is nothing to do. Otherwise it
+    /// goes with its mark.
+    fn forget_manifest(&self, mark: &Mark) -> io::Result<()>;
 }
 
 /// A mark whose intent record cannot be read (R-102), with the folder it names where its first
@@ -1361,6 +1365,10 @@ impl Records for NotRecorded {
             io::ErrorKind::Unsupported,
             "a run that records nothing keeps no manifest",
         ))
+    }
+
+    fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -1678,6 +1686,10 @@ impl Records for Counting {
     fn keep_manifest(&self, _: &Mark, _: &[u8]) -> io::Result<()> {
         self.answer(())
     }
+
+    fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
+        self.answer(())
+    }
 }
 
 impl Counting {
@@ -1761,6 +1773,9 @@ pub struct Limits {
     /// How old an `index.lock` in a folder's git record is before step 9 reads it as left
     /// behind rather than a git at work (design §3.4, R-115).
     pub index_lock_left_after: Duration,
+    /// The deepest a folder's manifest walk reads (step 8): a folder held deeper keeps the
+    /// folder as not read. It bounds the walk's open handles too, one per level.
+    pub manifest_depth: usize,
 }
 
 impl Limits {
@@ -1806,6 +1821,7 @@ impl Default for Limits {
             host_answer_within: Duration::from_secs(2),
             reserve: 1 << 20,
             index_lock_left_after: MINUTE.saturating_mul(10),
+            manifest_depth: 64,
         }
     }
 }

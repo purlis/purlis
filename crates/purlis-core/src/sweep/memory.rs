@@ -335,4 +335,9 @@ impl Records for Memory {
         kept.manifests.push((mark.id, lines.to_vec()));
         Ok(())
     }
+
+    fn forget_manifest(&self, mark: &Mark) -> io::Result<()> {
+        self.kept().manifests.retain(|(id, _)| *id != mark.id);
+        Ok(())
+    }
 }

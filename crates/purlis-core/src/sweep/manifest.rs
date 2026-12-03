@@ -52,6 +52,8 @@ pub struct Manifest {
     pub mounted: Option<PathBuf>,
     /// The build outputs, relative to the folder: a later walk reads them from here, with no git.
     outputs: Vec<String>,
+    /// The deepest the walk read: a later walk reads no deeper.
+    depth: usize,
 }
 
 impl Manifest {
@@ -67,32 +69,30 @@ impl Manifest {
 }
 
 /// **Takes the manifest of `folder`**, whose git record is `record`, reading each of `outputs`
-/// (paths relative to the folder) by its device and inode only. `Err` on any doubt.
-pub fn take(folder: &Path, record: &Path, outputs: Vec<String>) -> io::Result<Manifest> {
+/// (paths relative to the folder) by its device and inode only, and no folder more than `depth`
+/// below the root. `Err` on any doubt, a folder held deeper among them.
+///
+/// An output counts only while it is one now ([`crate::piececmd::regenerated`]: by what it
+/// holds and what is beside it, and no repository inside it), read here from the disk with no
+/// git: one that is not is walked whole, as any folder is. So a later walk ([`again`]) of a
+/// folder where a notes file was written in `logs/`, or a `.git` under `target/`, differs.
+pub fn take(
+    folder: &Path,
+    record: &Path,
+    outputs: Vec<String>,
+    depth: usize,
+) -> io::Result<Manifest> {
     let mut outputs: Vec<String> = outputs
         .into_iter()
         .map(|path| path.trim_end_matches('/').to_owned())
         .filter(|path| !path.is_empty())
+        .filter(|path| crate::piececmd::regenerated(folder, &format!("{path}/")))
         .collect();
     outputs.sort();
     outputs.dedup();
-    let mut tree = Walk {
-        outputs: &outputs,
-        skip_at_top: &[],
-        lines: Vec::new(),
-        entries: 0,
-        root_dev: 0,
-        mounted: None,
-    };
+    let mut tree = Walk::new(&outputs, &[], depth);
     tree.root(folder)?;
-    let mut git = Walk {
-        outputs: &[],
-        skip_at_top: &NOT_IN_THE_RECORD,
-        lines: Vec::new(),
-        entries: 0,
-        root_dev: 0,
-        mounted: None,
-    };
+    let mut git = Walk::new(&[], &NOT_IN_THE_RECORD, depth);
     git.root(record)?;
     if let Some(at) = git.mounted {
         return Err(io::Error::other(format!(
@@ -107,13 +107,16 @@ pub fn take(folder: &Path, record: &Path, outputs: Vec<String>) -> io::Result<Ma
         mounted: tree.mounted,
         tree_lines: tree.lines,
         outputs,
+        depth,
     })
 }
 
-/// **The same folder walked again** with `m0`'s build outputs: no git is asked which they are,
-/// so a comparison with `m0` starts no process (R-100).
+/// **The same folder walked again** with `m0`'s build outputs, each counted again only while it
+/// is one now (see [`take`]): no git is asked which they are, so a comparison with `m0` starts
+/// no process (R-100). Every comparison with a manifest goes through here, the one before the
+/// move and those after it (steps 11 and A4.1's), so each sees an output that stopped being one.
 pub fn again(folder: &Path, record: &Path, m0: &Manifest) -> io::Result<Manifest> {
-    take(folder, record, m0.outputs.clone())
+    take(folder, record, m0.outputs.clone(), m0.depth)
 }
 
 /// `sha256:<hex>` of `bytes`.
@@ -152,13 +155,35 @@ struct Walk<'a> {
     outputs: &'a [String],
     /// Names directly below the root left out.
     skip_at_top: &'a [&'a str],
+    /// The most folders below the root it opens, one inside another: its open handles.
+    depth: usize,
     lines: Vec<u8>,
     entries: u64,
     root_dev: u64,
     mounted: Option<PathBuf>,
 }
 
-impl Walk<'_> {
+/// A folder being read: its handle, its path below the root, its names, and the next to read.
+struct Open {
+    dir: HeldDirectory,
+    prefix: String,
+    names: Vec<String>,
+    next: usize,
+}
+
+impl<'a> Walk<'a> {
+    fn new(outputs: &'a [String], skip_at_top: &'a [&'a str], depth: usize) -> Self {
+        Walk {
+            outputs,
+            skip_at_top,
+            depth,
+            lines: Vec::new(),
+            entries: 0,
+            root_dev: 0,
+            mounted: None,
+        }
+    }
+
     /// Walks `root`: its own identity, then everything below it.
     fn root(&mut self, root: &Path) -> io::Result<()> {
         let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
@@ -187,21 +212,36 @@ impl Walk<'_> {
             self.mounted = Some(root.to_path_buf());
             return Ok(());
         }
-        self.below(&top, "")
+        drop(above);
+        self.below(top)
     }
 
-    /// Everything in `dir`, which is `prefix` below the root, in name order.
-    fn below(&mut self, dir: &HeldDirectory, prefix: &str) -> io::Result<()> {
-        for name in dir.names()? {
-            if prefix.is_empty() && self.skip_at_top.contains(&name.as_str()) {
+    /// Everything below `top`, in name order, each folder before what is in it: by a stack of
+    /// open folders, never deeper than [`Walk::depth`], so a deep tree neither overflows the
+    /// stack nor holds more handles than that.
+    fn below(&mut self, top: HeldDirectory) -> io::Result<()> {
+        let names = top.names()?;
+        let mut open = vec![Open {
+            dir: top,
+            prefix: String::new(),
+            names,
+            next: 0,
+        }];
+        while let Some(at) = open.last_mut() {
+            let Some(name) = at.names.get(at.next).cloned() else {
+                open.pop();
+                continue;
+            };
+            at.next += 1;
+            if at.prefix.is_empty() && self.skip_at_top.contains(&name.as_str()) {
                 continue;
             }
-            let rel = if prefix.is_empty() {
+            let rel = if at.prefix.is_empty() {
                 name.clone()
             } else {
-                format!("{prefix}/{name}")
+                format!("{}/{name}", at.prefix)
             };
-            let read = dir.stat(&name)?;
+            let read = at.dir.stat(&name)?;
             self.entries += 1;
             if self.outputs.contains(&rel) {
                 self.line(&json!({"p": rel, "out": {"dev": read.dev, "ino": read.ino}}));
@@ -224,13 +264,26 @@ impl Walk<'_> {
                 line["dev"] = json!(read.dev);
                 self.line(&line);
                 if self.mounted.is_none() {
-                    self.mounted = Some(dir.path().join(&name));
+                    self.mounted = Some(at.dir.path().join(&name));
                 }
                 continue;
             }
             self.line(&line);
-            let inside = opened(dir, &name, &read)?;
-            self.below(&inside, &rel)?;
+            if open.len() >= self.depth {
+                return Err(io::Error::other(format!(
+                    "it holds folders more than {} deep, which purlis does not read",
+                    self.depth
+                )));
+            }
+            let at = open.last().expect("the folder just read");
+            let inside = opened(&at.dir, &name, &read)?;
+            let names = inside.names()?;
+            open.push(Open {
+                dir: inside,
+                prefix: rel,
+                names,
+                next: 0,
+            });
         }
         Ok(())
     }

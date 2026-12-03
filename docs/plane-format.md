@@ -10254,7 +10254,10 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `{"p":"<relative path>","k":"d|f|l|o","s":<size>,"i":<inode>,"c":"<change time, ns>","m":"<modification time, ns>"}`,
   with `"dev"` added for a folder on another device (a mount point, recorded and never walked
   into). A build output (R-008) is `{"p":"<relative path>","out":{"dev":…,"ino":…}}`, read by
-  identity only. The walk goes by held descriptor, `O_NOFOLLOW`, and reads a link as itself.
+  identity only, and only while it is one: a later walk asks again, with no git, so a folder
+  that stopped being one is read whole. The walk goes by held descriptor, `O_NOFOLLOW`, one
+  open folder per level and no deeper than `Limits::manifest_depth` (64), and reads a link as
+  itself; a folder held deeper is not read, and keeps its folder.
   The file's `sha256:<hex>` is the `tree` digest a later `moved` line carries
   (`sweep::manifest::digest`), and reading it back checks it against that digest, so a changed
   file is refused (`sweep::trash::kept_manifest`, `sweep::manifest::bound`). The git record's
@@ -10266,10 +10269,12 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Status:** **internal**. Written at step 8 of every removal that reaches it
   (`sweep::removing`); nothing reads it back yet but the tests and the recovery that A3b.2
   brings.
-- **Tier:** Machine, device-bound, transient — a removal's own record of what it saw, kept until
-  the deleter of trash entries (A4.1) takes the mark; nothing rebuilds it.
+- **Tier:** Machine, device-bound, transient — a removal's own record of what it saw, kept as
+  long as its mark; nothing rebuilds it.
 - **Written by:** `sweep::trash::keep_manifest`, only the person's processes.
-- **Removed by:** the deleter of trash entries (A4.1); nothing yet.
+- **Removed by:** `sweep::trash::forget_manifest` when its mark is released before its folder
+  moved; otherwise it expires with its mark, by the deleter of trash entries (A4.1), nothing
+  yet.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate

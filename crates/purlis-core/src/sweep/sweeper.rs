@@ -323,6 +323,10 @@ impl Records for StateRecords {
     fn keep_manifest(&self, _: &Mark, _: &[u8]) -> io::Result<()> {
         Err(Self::not_yet())
     }
+
+    fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(not(unix))]
