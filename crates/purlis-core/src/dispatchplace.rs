@@ -1425,6 +1425,7 @@ fn removed_by_the_steps(
             limits: &limits,
             trigger: sweep::Trigger::You,
             sizes: None,
+            mounts: None,
         },
         asked.now,
         &mut |line| {

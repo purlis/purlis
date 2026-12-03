@@ -1368,6 +1368,117 @@ pub fn add_vetted(
     })
 }
 
+/// **What [`readd`] checks a folder out on** (design §3.7 steps 4 and 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readd<'a> {
+    /// A branch the clone has now, by its name.
+    Branch(&'a str),
+    /// No branch: detached at this whole commit id.
+    Detached(&'a str),
+}
+
+/// **A removed folder, checked out again on what is there** (R-175, design §3.7 step 4): `git
+/// worktree add -- <path> <branch>` on a branch the clone has, or `--detach` at a whole commit,
+/// where [`add`] and [`add_from`] would cut a new branch. Nothing is made but the folder: the
+/// branch must already be there, its base and layer are Restore's to write. The same checks as
+/// a cut before git runs: every name checked, the place under no open mark (A2.3), and the path
+/// inside its workspace with no link on the way.
+pub fn readd(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    on: Readd<'_>,
+) -> Result<PathBuf, Refusal> {
+    relocation_refusal(plane)?;
+    let path = path_for(plane, ws, repo, piece)?;
+    crate::contain::mintable(piece).map_err(|why| Refusal::PieceGoesElsewhere {
+        piece: piece.to_string(),
+        why,
+    })?;
+    not_marked(plane, ws, repo, piece)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let named = match on {
+        Readd::Branch(branch) => {
+            name::branch_name_ok(branch)?;
+            if !name::plain_branch(branch) {
+                return Err(Refusal::BadBranchName(branch.to_owned()));
+            }
+            let there = git::run(
+                &clone,
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    "--",
+                    &name::as_ref(branch),
+                ],
+                git::READ,
+            )?;
+            if !there.ok() {
+                return Err(Refusal::Unreadable {
+                    what: format!("the branch '{branch}'"),
+                    why: format!("{repo} does not have it, so no folder was checked out on it"),
+                });
+            }
+            branch
+        }
+        Readd::Detached(commit) => {
+            if !crate::finished::merged::whole_commit(commit) {
+                return Err(Refusal::Unreadable {
+                    what: format!("'{commit}'"),
+                    why: "it is not a whole commit id, so no folder was checked out at it"
+                        .to_owned(),
+                });
+            }
+            commit
+        }
+    };
+    // Checked immediately before the write, as a cut checks it ([`add_vetted`]).
+    let path = within_workspace(plane, ws, &path)?;
+    let parent = path
+        .parent()
+        .expect("a piece path has a parent")
+        .to_path_buf();
+    std::fs::create_dir_all(&parent).map_err(|why| Refusal::Io {
+        what: "create",
+        path: parent.display().to_string(),
+        why: why.to_string(),
+    })?;
+    let shown = path.display().to_string();
+    let args: Vec<&str> = match on {
+        // Never a branch guessed from a remote's: only the branch checked above is checked out.
+        Readd::Branch(_) => vec!["worktree", "add", "--no-guess-remote", "--", &shown, named],
+        Readd::Detached(_) => vec![
+            "worktree",
+            "add",
+            "--detach",
+            "--no-guess-remote",
+            "--",
+            &shown,
+            named,
+        ],
+    };
+    // Untimed, as a cut's: this checks out a tree.
+    let added = git::run_untimed(&clone, &args)?;
+    if !added.ok() {
+        return Err(Refusal::GitRefused {
+            what: GitStep::Add,
+            name: named.to_owned(),
+            err: added.err,
+        });
+    }
+    if let Readd::Branch(branch) = on
+        && let Err(why) = record::note_branch(plane, &path, branch)
+    {
+        return Err(Refusal::BranchNotNoted {
+            branch: branch.to_owned(),
+            why,
+        });
+    }
+    Ok(path)
+}
+
 /// A piece, removed.
 #[derive(Debug, Clone)]
 pub struct Removed {
@@ -1559,39 +1670,90 @@ pub(crate) fn clear_registration(
     Ok(true)
 }
 
+/// **Step 7 of a removal** (A3b.1, R-114, design §3.4): git's registration of `piece` locked
+/// with purlis's reason for `mark` (`git worktree lock --reason "purlis is removing this folder
+/// (<mark>)"`), so a plain `git worktree prune`, from any process, leaves it while purlis acts.
+/// A registration git no longer lists, one already locked (for any reason, this mark's
+/// included), and a lock git refuses are each a refusal, and nothing is changed.
+pub(crate) fn lock_registration(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    mark: ulid::Ulid,
+) -> Result<(), Refusal> {
+    relocation_refusal(plane)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let stuck = |terminal: String| Refusal::Stuck {
+        what: "worktree lock".into(),
+        window: format!("git would not lock its record of '{piece}'."),
+        terminal,
+    };
+    let Some(found) = list(plane, ws, repo)?
+        .into_iter()
+        .find(|p| p.piece == piece)
+    else {
+        return Err(stuck(format!("git no longer lists '{piece}'")));
+    };
+    if found.locked.is_some() {
+        return Err(stuck(format!(
+            "git's record of '{piece}' is already locked"
+        )));
+    }
+    let at = within_workspace(plane, ws, &found.path)?;
+    let reason = crate::sweep::lock_reason(mark);
+    let locked = git::run(
+        &clone,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            &reason,
+            "--",
+            &at.display().to_string(),
+        ],
+        git::WRITES_RECORD,
+    )?;
+    if !locked.ok() {
+        return Err(stuck(locked.err.trim().to_owned()));
+    }
+    Ok(())
+}
+
+/// **What [`unlock_registration`] found.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unlocked {
+    /// The mark's lock, taken off.
+    TakenOff,
+    /// Git lists it no more, or it is not locked.
+    NotLocked,
+    /// Locked for another reason, git's as it holds it: left as it is (C45).
+    ByAnother(String),
+}
+
 /// **Takes git's lock off the registration of `piece`** where purlis's `mark` wrote it
-/// (A2.3, R-131): `Ok(false)` where git lists it no more or it is not locked; a lock for any
-/// other reason is a refusal, and is left.
+/// (A2.3, R-131), and only then: a lock for any other reason is left, and said
+/// ([`Unlocked::ByAnother`]). A refusal where git would not unlock it.
 pub(crate) fn unlock_registration(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
     mark: ulid::Ulid,
-) -> Result<bool, Refusal> {
+) -> Result<Unlocked, Refusal> {
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
     let Some(found) = list(plane, ws, repo)?
         .into_iter()
         .find(|p| p.piece == piece)
     else {
-        return Ok(false);
+        return Ok(Unlocked::NotLocked);
     };
     let Some(reason) = &found.locked else {
-        return Ok(false);
+        return Ok(Unlocked::NotLocked);
     };
     if crate::sweep::purlis_locked(reason) != Some(mark) {
-        return Err(Refusal::Stuck {
-            what: "worktree unlock".into(),
-            terminal: format!(
-                "git's record of '{piece}' is locked by something other than this removal, so \
-                 purlis left it as it is"
-            ),
-            window: format!(
-                "Something other than this removal locked git's record of '{piece}', so purlis \
-                 left it as it is."
-            ),
-        });
+        return Ok(Unlocked::ByAnother(reason.clone()));
     }
     let at = within_workspace(plane, ws, &found.path)?;
     let unlocked = git::run(
@@ -1606,7 +1768,7 @@ pub(crate) fn unlock_registration(
             window: format!("git would not unlock its record of '{piece}'."),
         });
     }
-    Ok(true)
+    Ok(Unlocked::TakenOff)
 }
 
 /// [`remove`] of a piece whose folder is gone: git's record of it cleared, where git lists it

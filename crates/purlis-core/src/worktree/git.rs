@@ -3312,6 +3312,9 @@ fn wait_raw_watched(
         ));
     });
 
+    // Inside a mark every call is held to the mark's limit too (R-115).
+    let timeout = mark::capped(timeout);
+    let pid = child.id();
     let started = Instant::now();
     let deadline = started + timeout;
     let mut timed_out = false;
@@ -3327,8 +3330,12 @@ fn wait_raw_watched(
             (seen, moved_at) = (total, now);
         }
         let silent = stall.is_some_and(|limit| now.duration_since(moved_at) >= limit);
-        if now >= deadline || silent || called_off.is_some_and(|off| off.load(Ordering::Relaxed)) {
-            timed_out = now >= deadline;
+        let up = now >= deadline || mark::up(pid);
+        if up || silent || called_off.is_some_and(|off| off.load(Ordering::Relaxed)) {
+            timed_out = up;
+            if timed_out {
+                mark::timed_out();
+            }
             stalled = silent;
             if timed_out {
                 crate::applog::expired(named, timeout);
@@ -3398,6 +3405,106 @@ fn read_counting_watching(
         }
     }
     all
+}
+
+/// **Git inside a removal's mark** (A3b.1, R-115, design §3.4 step 9): every call this thread
+/// makes inside [`mark::within`] is held to the mark's limit (`Limits::git_timeout`), whatever
+/// its own deadline, and a call stopped there is remembered, so the removal fails it as
+/// `GitBusy` rather than reading a stopped git as an answer.
+pub(crate) mod mark {
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    /// When a call inside a mark is up.
+    #[derive(Clone)]
+    pub(crate) enum Within {
+        /// Once this much time has passed since the call started.
+        After(Duration),
+        /// In a test: once `up` answers true of the call's process id, as a fake clock says.
+        #[cfg(test)]
+        When(std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync>),
+    }
+
+    struct Scope {
+        within: Within,
+        timed_out: bool,
+    }
+
+    thread_local! {
+        static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `then` with every git call this thread makes held to `within`; what `then` answered,
+    /// and whether any call was stopped for its time.
+    pub(crate) fn within<T>(within: Within, then: impl FnOnce() -> T) -> (T, bool) {
+        struct Restore(Option<Scope>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let before = self.0.take();
+                SCOPE.with(|held| *held.borrow_mut() = before);
+            }
+        }
+        let before = SCOPE.with(|held| {
+            held.borrow_mut().replace(Scope {
+                within,
+                timed_out: false,
+            })
+        });
+        let restore = Restore(before);
+        let answer = then();
+        let timed_out = SCOPE.with(|held| held.borrow().as_ref().is_some_and(|s| s.timed_out));
+        drop(restore);
+        (answer, timed_out)
+    }
+
+    /// `timeout`, no longer than the mark's limit where this thread is inside one.
+    pub(super) fn capped(timeout: Duration) -> Duration {
+        SCOPE.with(|held| match held.borrow().as_ref().map(|s| &s.within) {
+            Some(Within::After(limit)) => timeout.min(*limit),
+            _ => timeout,
+        })
+    }
+
+    /// Whether a test's clock says the call with process id `pid` is up.
+    pub(super) fn up(pid: u32) -> bool {
+        #[cfg(test)]
+        {
+            SCOPE.with(|held| match held.borrow().as_ref().map(|s| &s.within) {
+                Some(Within::When(up)) => up(pid),
+                _ => false,
+            })
+        }
+        #[cfg(not(test))]
+        {
+            let _ = pid;
+            false
+        }
+    }
+
+    /// The mark this thread is inside, where it is in one: for a thread it starts to carry
+    /// ([`carry`]), as [`crate::finished::each_at_most`]'s readers do.
+    pub(crate) fn carried() -> Option<Within> {
+        SCOPE.with(|held| held.borrow().as_ref().map(|s| s.within.clone()))
+    }
+
+    /// Runs `then` inside `carried`, the mark of the thread that started this one, where there
+    /// is one; what it answered, and whether a call was stopped for its time, which the
+    /// starting thread then records as its own ([`timed_out`]).
+    pub(crate) fn carry<T>(carried: Option<Within>, then: impl FnOnce() -> T) -> (T, bool) {
+        match carried {
+            Some(within_) => within(within_, then),
+            None => (then(), false),
+        }
+    }
+
+    /// A call inside the mark was stopped for its time.
+    pub(crate) fn timed_out() {
+        SCOPE.with(|held| {
+            if let Some(scope) = held.borrow_mut().as_mut() {
+                scope.timed_out = true;
+            }
+        });
+    }
 }
 
 #[cfg(test)]

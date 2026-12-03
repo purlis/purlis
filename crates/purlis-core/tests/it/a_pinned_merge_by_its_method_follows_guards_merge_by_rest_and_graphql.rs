@@ -388,3 +388,98 @@ fn under_log_an_enqueue_is_carried_only_pinned_to_its_head() {
         assert!(forwarded(&out), "{mode:?}: {out:?}");
     }
 }
+
+/// A GraphQL document sent as it is, with no variables.
+fn document(s: &Scene, query: &str) -> Outcome {
+    s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(query, serde_json::json!({})),
+    )
+}
+
+/// **A pin is read from one `input` alone** (#8766): a mutation is pinned only with exactly one
+/// argument, `input`, naming `expectedHeadOid` once at its top level. A repeated `input`, or
+/// another argument beside it, leaves which pin the forge reads to the forge.
+#[test]
+fn under_log_a_merge_whose_input_is_repeated_or_has_company_is_not_carried() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines, _) = scene(mode, true);
+        for field in ["mergePullRequest", "enqueuePullRequest"] {
+            for args in [
+                format!(
+                    "input:{{pullRequestId:\"PR_kwDO_7\", expectedHeadOid:\"{HEAD}\"}}, input:{{pullRequestId:\"PR_kwDO_7\"}}"
+                ),
+                format!(
+                    "input:{{pullRequestId:\"PR_kwDO_7\"}}, input:{{pullRequestId:\"PR_kwDO_7\", expectedHeadOid:\"{HEAD}\"}}"
+                ),
+                format!(
+                    "input:{{pullRequestId:\"PR_kwDO_7\"}}, pin:{{expectedHeadOid:\"{HEAD}\"}}"
+                ),
+                format!(
+                    "input:{{pullRequestId:\"PR_kwDO_7\", expectedHeadOid:\"{HEAD}\", expectedHeadOid:\"{HEAD}\"}}"
+                ),
+            ] {
+                let out = document(
+                    &s,
+                    &format!("mutation{{ {field}({args}){{ clientMutationId }} }}"),
+                );
+                assert!(!forwarded(&out), "{mode:?}, {field}({args}): {out:?}");
+            }
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+/// **A pin a level deeper than `input`'s top is no pin** (#8766): the forge reads
+/// `expectedHeadOid` only where its input type puts it.
+#[test]
+fn under_log_a_pin_nested_below_the_input_is_not_carried() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines, _) = scene(mode, true);
+        for field in ["mergePullRequest", "enqueuePullRequest"] {
+            for input in [
+                format!("{{pullRequestId:\"PR_kwDO_7\", head:{{expectedHeadOid:\"{HEAD}\"}}}}"),
+                format!("{{pullRequestId:\"PR_kwDO_7\", heads:[{{expectedHeadOid:\"{HEAD}\"}}]}}"),
+            ] {
+                let out = document(
+                    &s,
+                    &format!("mutation{{ {field}(input:{input}){{ clientMutationId }} }}"),
+                );
+                assert!(!forwarded(&out), "{mode:?}, {field}{input}: {out:?}");
+            }
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+/// **What the steward's own landing sends still lands** (#8766): `land-direct.sh`'s enqueue,
+/// its values as variables, and `gh api -X PUT …/pulls/N/merge -f sha=<head>`, which sends a JSON
+/// body with nothing but the `sha`.
+#[test]
+fn under_log_land_directs_enqueue_and_a_rest_merge_by_its_sha_alone_are_carried() {
+    purlis_core::unsteered!();
+    let (s, lines, asked) = scene(Mode::Log, true);
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { state position } } }",
+            serde_json::json!({ "id": "PR_kwDO_7", "head": HEAD }),
+        ),
+    );
+    assert!(forwarded(&out), "enqueue: {out:?}");
+    let out = s.send(
+        "PUT",
+        "api.github.com",
+        "/repos/acme/app/pulls/7/merge",
+        &serde_json::to_vec(&serde_json::json!({ "sha": HEAD })).unwrap(),
+    );
+    assert!(forwarded(&out), "rest merge: {out:?}");
+    assert_eq!(lines.lock().unwrap().len(), 2, "one line for each");
+    assert!(asked.0.lock().unwrap().is_empty(), "nobody is asked");
+}

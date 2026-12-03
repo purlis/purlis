@@ -577,6 +577,19 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("echo x > f.sh; bash f.sh; cat f.sh | sh; ./f.sh; ", b)),
         ),
         (
+            // A heredoc whose body is read after an array opened on its line: the `=(` makes
+            // the substitution guards walk the line, and each body was read by copying the
+            // whole rest of the line (#8758). The forge and charter names bring both guards
+            // past their name filters.
+            "heredocs opened before an array that spans their bodies",
+            Box::new(|b| {
+                format!(
+                    "gh issue create; purlis persona remember x\n{}",
+                    fill("cat <<E; x=( a\nb\nE\nc ); ", b - 48)
+                )
+            }),
+        ),
+        (
             // Names handed to programs, and names used by programs that set none (#8643).
             "names handed to programs and used as arguments",
             Box::new(|b| fill("make CC=$CC; t=x; cargo test $t; env P=$P:/x ls; ", b)),

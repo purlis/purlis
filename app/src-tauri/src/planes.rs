@@ -3176,6 +3176,21 @@ impl Held {
             .map(purlis_core::sweep::sweeper::Sweeper::seen)
     }
 
+    /// **Whether any window holds the Repos view open** (M5, R-281, D28.21), as
+    /// [`crate::reposevents::Viewers`] records it: while one does, the sweeper asks the
+    /// StateCache for `changed`; while none does, the model starts no status. Nothing where the
+    /// project has no sweeper.
+    pub fn repos_view(&self, open: bool) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.repos_view(open);
+        }
+    }
+
     /// **`folder` moved: a cut made it, or a chat claimed it** (D28.15): its sweeper reads it
     /// again, at once. This is a refresh, not a project open: it is handed as
     /// `Trigger::ProjectOpened` only because that is the trigger that runs at once and cache

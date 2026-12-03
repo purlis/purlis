@@ -1548,6 +1548,11 @@ pub(crate) fn read_by_the_arms(cmd: &str, cwd: &str, state_dir: &Path) -> Option
         };
         at.reason_from(cmd, &[String::new()], 0)
     })
+    // Behind every reader of a form: a line that names a vault and runs a command whose
+    // program, or a word in front of it, is not plain text (#8738 round 3).
+    .or_else(|| {
+        crate::plainlead::unread_near_a_vault(cmd).then(|| UNREAD_NEAR_A_VAULT_REASON.to_owned())
+    })
 }
 
 /// The refusal of a line that names a vault path and runs a command purlis cannot read

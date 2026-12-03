@@ -33,10 +33,19 @@ const paneSwitch = (light, heavy) => ({
   "pane switch to a pane with 5000 lines of history": recorded(heavy, { historyLinesWritten: 6000 }),
 });
 
+/** One arm's tab switches to whole layouts (#8795): an empty tab, three panes, a view, a page. */
+const layoutSwitch = (light, heavy) => ({
+  "tab switch to an empty tab": recorded(light),
+  "tab switch to a tab of three panes, one with 5000 lines of history": recorded(heavy, { historyLinesWritten: 6000 }),
+  "tab switch to a view tab": recorded(light),
+  "tab switch to an artifact's tab": recorded(heavy),
+});
+
 /** One arm's `burst` spec, both halves of L2. */
 const burst = (light, heavy) => ({
   ...tabSwitch(light, heavy),
   ...paneSwitch(light.map((ms) => ms + 1), heavy.map((ms) => ms + 1)),
+  ...layoutSwitch(light.map((ms) => ms + 2), heavy.map((ms) => ms + 2)),
 });
 
 const results = {
@@ -77,10 +86,18 @@ test("each row and arm is a series of its own, named by the row, the case and th
       "L2 tab switch to a tab with 5000 lines of history (dom)",
       "L2 pane switch to a light pane (dom)",
       "L2 pane switch to a pane with 5000 lines of history (dom)",
+      "L2 tab switch to an empty tab (dom)",
+      "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+      "L2 tab switch to a view tab (dom)",
+      "L2 tab switch to an artifact's tab (dom)",
       "L2 tab switch to a light tab (webgl)",
       "L2 tab switch to a tab with 5000 lines of history (webgl)",
       "L2 pane switch to a light pane (webgl)",
       "L2 pane switch to a pane with 5000 lines of history (webgl)",
+      "L2 tab switch to an empty tab (webgl)",
+      "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+      "L2 tab switch to a view tab (webgl)",
+      "L2 tab switch to an artifact's tab (webgl)",
     ],
   );
 });
@@ -106,7 +123,7 @@ test("a run in any screen mode but the pinned one is evidence only, never a seri
   const other = { ...machine, screen: "1728x1117 HiDPI @ 120 Hz" };
   const { series, evidence, warnings } = seriesPoints(results, other);
   assert.deepEqual(series, []);
-  assert.equal(evidence.length, 8);
+  assert.equal(evidence.length, 16);
   assert.match(evidence[0].extra, /screen 1728x1117 HiDPI @ 120 Hz/);
   assert.match(warnings.join("\n"), /not the pinned 1920x1080 HiDPI @ 60 Hz.*evidence only/);
 });
@@ -122,7 +139,7 @@ test("a screen that only nearly matches the pinned one is evidence only too", ()
   ]) {
     const { series, evidence } = seriesPoints(results, { ...machine, screen });
     assert.deepEqual(series, [], String(screen));
-    assert.equal(evidence.length, 8, String(screen));
+    assert.equal(evidence.length, 16, String(screen));
   }
 });
 
@@ -137,7 +154,7 @@ test("a row asked for that recorded nothing, or one switch, is an error naming w
   const { series, evidence, errors } = seriesPoints(thin, machine);
   assert.deepEqual(series, []);
   assert.deepEqual(evidence, []);
-  assert.equal(errors.length, 8);
+  assert.equal(errors.length, 16);
   assert.match(errors.join("\n"), /L2 tab switch to a light tab \(webgl\): 1 switch\(es\)/);
   assert.match(errors.join("\n"), /L2 tab switch to a light tab \(dom\): not recorded \(burst\.bench\.ts: Error: wdio failed: 1\)/);
 });
@@ -145,12 +162,16 @@ test("a row asked for that recorded nothing, or one switch, is an error naming w
 test("an arm asked for that the bench never ran is an error for each of its rows", () => {
   const one = { machine: results.machine, window: { dom: results.window.dom } };
   const { series, errors } = seriesPoints(one, machine);
-  assert.equal(series.length, 4);
+  assert.equal(series.length, 8);
   assert.deepEqual(errors, [
     "L2 tab switch to a light tab (webgl): not recorded (the bench ran no webgl arm)",
     "L2 tab switch to a tab with 5000 lines of history (webgl): not recorded (the bench ran no webgl arm)",
     "L2 pane switch to a light pane (webgl): not recorded (the bench ran no webgl arm)",
     "L2 pane switch to a pane with 5000 lines of history (webgl): not recorded (the bench ran no webgl arm)",
+    "L2 tab switch to an empty tab (webgl): not recorded (the bench ran no webgl arm)",
+    "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl): not recorded (the bench ran no webgl arm)",
+    "L2 tab switch to a view tab (webgl): not recorded (the bench ran no webgl arm)",
+    "L2 tab switch to an artifact's tab (webgl): not recorded (the bench ran no webgl arm)",
   ]);
 });
 
@@ -158,10 +179,13 @@ test("a run that measured the tab switch and not the pane switch fails on the pa
   // What a budget run whose --grep still picked only "tab switch" would hand over.
   const tabsOnly = {
     machine: results.machine,
-    window: { dom: { burst: tabSwitch([12, 14, 13], [40, 42, 41]) }, webgl: { burst: tabSwitch([9, 10, 8], [20, 21, 22]) } },
+    window: {
+      dom: { burst: { ...tabSwitch([12, 14, 13], [40, 42, 41]), ...layoutSwitch([12, 14, 13], [40, 42, 41]) } },
+      webgl: { burst: { ...tabSwitch([9, 10, 8], [20, 21, 22]), ...layoutSwitch([9, 10, 8], [20, 21, 22]) } },
+    },
   };
   const { series, errors } = seriesPoints(tabsOnly, machine);
-  assert.equal(series.length, 4);
+  assert.equal(series.length, 12);
   assert.deepEqual(errors, [
     "L2 pane switch to a light pane (dom): not recorded (burst.bench.ts recorded no such case)",
     "L2 pane switch to a pane with 5000 lines of history (dom): not recorded (burst.bench.ts recorded no such case)",
@@ -203,10 +227,10 @@ test("the command writes the series and the evidence apart, and no file for an e
     { encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, "summary.md") } },
   );
   assert.equal(done.status, 0, done.stderr);
-  assert.match(readFileSync(join(dir, "summary.md"), "utf8"), /8 series point\(s\), 0 evidence point\(s\); screen 1920x1080 HiDPI @ 60 Hz/);
-  assert.equal(JSON.parse(readFileSync(out, "utf8")).length, 8);
+  assert.match(readFileSync(join(dir, "summary.md"), "utf8"), /16 series point\(s\), 0 evidence point\(s\); screen 1920x1080 HiDPI @ 60 Hz/);
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).length, 16);
   assert.equal(existsSync(evidence), false);
-  assert.match(done.stdout, /8 series point\(s\), 0 evidence point\(s\)/);
+  assert.match(done.stdout, /16 series point\(s\), 0 evidence point\(s\)/);
   const point = JSON.parse(readFileSync(out, "utf8"))[0];
   // The OS comes from the bench's own record of the machine.
   assert.match(point.extra, /macOS 15\.6\.1/);
@@ -223,9 +247,9 @@ test("the command writes the series and the evidence apart, and no file for an e
   assert.equal(other.status, 0, other.stderr);
   assert.equal(existsSync(otherOut), false);
   const kept = JSON.parse(readFileSync(otherEvidence, "utf8"));
-  assert.equal(kept.length, 8);
+  assert.equal(kept.length, 16);
   assert.match(kept[0].extra, /screen 1920x1080 @ 60 Hz/);
-  assert.match(other.stdout, /0 series point\(s\), 8 evidence point\(s\); screen 1920x1080 @ 60 Hz/);
+  assert.match(other.stdout, /0 series point\(s\), 16 evidence point\(s\); screen 1920x1080 @ 60 Hz/);
   assert.match(readFileSync(join(dir, "other-summary.md"), "utf8"), /recorded as evidence only/);
 
 });
@@ -255,7 +279,7 @@ test("the command fails, naming the cause, when the bench measured nothing or a 
   const empty = run(failed, "failed.md");
   assert.equal(empty.status, 1, empty.stdout);
   assert.match(empty.stdout, /::error title=Budget row not measured::L2 tab switch to a light tab \(dom\): not recorded \(burst\.bench\.ts: Error: npx wdio/);
-  assert.equal(empty.stdout.match(/::error title=Budget row not measured::/g).length, 8);
+  assert.equal(empty.stdout.match(/::error title=Budget row not measured::/g).length, 16);
   assert.match(empty.stdout, /0 series point\(s\), 0 evidence point\(s\)/);
   assert.match(readFileSync(join(dir, "failed.md"), "utf8"), /\*\*Not measured:\*\* L2 tab switch/);
   assert.equal(existsSync(join(dir, "y.json")), false);
@@ -265,6 +289,6 @@ test("the command fails, naming the cause, when the bench measured nothing or a 
   writeFileSync(half, JSON.stringify({ machine: results.machine, window: { dom: results.window.dom, webgl: { "burst.bench.ts failed": why } } }));
   const partial = run(half, "half.md");
   assert.equal(partial.status, 1, partial.stdout);
-  assert.equal(JSON.parse(readFileSync(join(dir, "y.json"), "utf8")).length, 4);
-  assert.equal(partial.stdout.match(/::error title=Budget row not measured::/g).length, 4);
+  assert.equal(JSON.parse(readFileSync(join(dir, "y.json"), "utf8")).length, 8);
+  assert.equal(partial.stdout.match(/::error title=Budget row not measured::/g).length, 8);
 });
