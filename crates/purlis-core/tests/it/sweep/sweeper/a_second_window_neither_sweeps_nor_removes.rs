@@ -5,11 +5,15 @@
 //! `sweeper.lock` held by a child process, this app runs nothing and its proposals carry
 //! `AnotherWindowSweeps`; it reads the other's records again when the child appends to Removed,
 //! and only then; and at the first timer tick after the child exits it takes the lock and runs
-//! its own open sweep. The refused presses are R2's and M4's.
+//! its own open sweep. Its Restore is refused and says why (R-545's later part, R2.1); the
+//! other refused presses are M4's.
 
 use std::sync::Arc;
 
 use purlis_core::forge::budget::VirtualClock;
+use purlis_core::measure::FixedVolume;
+use purlis_core::sweep::Limits;
+use purlis_core::sweep::restore::{RestoreStop, Restoring, folder_restore};
 use purlis_core::sweep::sweeper::Standing;
 use purlis_core::sweep::{Because, said};
 
@@ -38,6 +42,31 @@ fn a_second_window_neither_sweeps_nor_removes() {
         "Another purlis window removes finished folders for this project."
     );
     assert_eq!((seen.runs, seen.records_read), (0, 1), "{seen:?}");
+
+    // Its Restore is refused, says why, and cuts nothing.
+    let volume = FixedVolume::new(u64::MAX / 2, u64::MAX / 2);
+    let limits = Limits::default();
+    let refused = folder_restore(
+        &Restoring {
+            plane: plane.path(),
+            standing: &standing,
+            volume: &volume,
+            now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            limits: &limits,
+        },
+        "alpha",
+        "01JDQ8Z2X5M3N4P6Q7R8S9T0VW",
+    );
+    assert_eq!(refused, Err(RestoreStop::AnotherWindow));
+    assert_eq!(
+        RestoreStop::AnotherWindow.in_window(),
+        "Cannot restore here: another purlis window removes finished folders for this \
+         project. Restore it from that window."
+    );
+    assert!(
+        !plane.path().join("workspaces").exists(),
+        "no folder was cut"
+    );
 
     // A tick with nothing changed reads nothing again.
     clock.advance(timer());

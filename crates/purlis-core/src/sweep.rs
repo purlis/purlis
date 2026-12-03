@@ -1727,6 +1727,8 @@ mod reading;
 #[cfg(unix)]
 pub mod removed;
 mod removing;
+#[cfg(unix)]
+pub mod restore;
 mod schedule;
 #[cfg(unix)]
 pub mod small;

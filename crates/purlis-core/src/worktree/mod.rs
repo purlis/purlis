@@ -1368,6 +1368,105 @@ pub fn add_vetted(
     })
 }
 
+/// **What [`readd`] checks a folder out on** (design §3.7 steps 4 and 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readd<'a> {
+    /// A branch the clone has now, by its name.
+    Branch(&'a str),
+    /// No branch: detached at this whole commit id.
+    Detached(&'a str),
+}
+
+/// **A removed folder, checked out again on what is there** (R-175, design §3.7 step 4): `git
+/// worktree add -- <path> <branch>` on a branch the clone has, or `--detach` at a whole commit,
+/// where [`add`] and [`add_from`] would cut a new branch. Nothing is made but the folder: the
+/// branch must already be there, its base and layer are Restore's to write. The same checks as
+/// a cut before git runs: every name checked, the place under no open mark (A2.3), and the path
+/// inside its workspace with no link on the way.
+pub fn readd(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    on: Readd<'_>,
+) -> Result<PathBuf, Refusal> {
+    relocation_refusal(plane)?;
+    let path = path_for(plane, ws, repo, piece)?;
+    crate::contain::mintable(piece).map_err(|why| Refusal::PieceGoesElsewhere {
+        piece: piece.to_string(),
+        why,
+    })?;
+    not_marked(plane, ws, repo, piece)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let named = match on {
+        Readd::Branch(branch) => {
+            name::branch_name_ok(branch)?;
+            let there = git::run(
+                &clone,
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    "--",
+                    &name::as_ref(branch),
+                ],
+                git::READ,
+            )?;
+            if !there.ok() {
+                return Err(Refusal::Unreadable {
+                    what: format!("the branch '{branch}'"),
+                    why: format!("{repo} does not have it, so no folder was checked out on it"),
+                });
+            }
+            branch
+        }
+        Readd::Detached(commit) => {
+            if !crate::finished::merged::whole_commit(commit) {
+                return Err(Refusal::Unreadable {
+                    what: format!("'{commit}'"),
+                    why: "it is not a whole commit id, so no folder was checked out at it"
+                        .to_owned(),
+                });
+            }
+            commit
+        }
+    };
+    // Checked immediately before the write, as a cut checks it ([`add_vetted`]).
+    let path = within_workspace(plane, ws, &path)?;
+    let parent = path
+        .parent()
+        .expect("a piece path has a parent")
+        .to_path_buf();
+    std::fs::create_dir_all(&parent).map_err(|why| Refusal::Io {
+        what: "create",
+        path: parent.display().to_string(),
+        why: why.to_string(),
+    })?;
+    let shown = path.display().to_string();
+    let args: Vec<&str> = match on {
+        Readd::Branch(_) => vec!["worktree", "add", "--", &shown, named],
+        Readd::Detached(_) => vec!["worktree", "add", "--detach", "--", &shown, named],
+    };
+    // Untimed, as a cut's: this checks out a tree.
+    let added = git::run_untimed(&clone, &args)?;
+    if !added.ok() {
+        return Err(Refusal::GitRefused {
+            what: GitStep::Add,
+            name: named.to_owned(),
+            err: added.err,
+        });
+    }
+    if let Readd::Branch(branch) = on
+        && let Err(why) = record::note_branch(plane, &path, branch)
+    {
+        return Err(Refusal::BranchNotNoted {
+            branch: branch.to_owned(),
+            why,
+        });
+    }
+    Ok(path)
+}
+
 /// A piece, removed.
 #[derive(Debug, Clone)]
 pub struct Removed {
