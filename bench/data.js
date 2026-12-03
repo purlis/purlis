@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796300726346,
+  "lastUpdate": 1796301194546,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67368,6 +67368,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6377765,
             "unit": "ms",
             "extra": "median of 5 runs: 101.429, 101.510, 101.638, 102.418, 102.520 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "842bd2d2da33138fb96cc936c0c1d0358034e892",
+          "message": "Window bench: L2 tab switch measures layouts, not sessions (#8795) (#8797)\n\nA tab holds a layout since #4758, so the bench now times a tab switch to an\nempty tab, a tab of three panes (one with 5000 lines of history), a view tab\n(Dispatches) and an artifact's tab, each to the frame after its whole layout\nis back (the new layout switch job). The two existing tab-switch rows are\nunchanged. The four new cases are macos-max rows in budget-series.mjs, picked\nby the budget run's grep. ArtifactFrame tells the bench when its page is open\n(e2e build only).\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XQDC7R6YNMQZVWEM9KE9YJ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T11:45:43Z",
+          "tree_id": "de2e95ce2f35fde02d1f33f5528feb68acc4471e",
+          "url": "https://github.com/purlis/purlis/commit/842bd2d2da33138fb96cc936c0c1d0358034e892"
+        },
+        "date": 1796301187509,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5604024999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.547, 0.552, 0.560, 0.568, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.259347499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.090, 16.228, 16.259, 16.303, 16.330 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.103183,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.378, 100.881, 101.103, 102.739, 103.777 ms"
           }
         ]
       }
