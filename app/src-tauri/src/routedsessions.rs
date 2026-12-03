@@ -256,11 +256,6 @@ impl RunnerLink {
 }
 
 impl MovedOffHost {
-    /// The link it reaches its runner over: the draining runner's own, else the pool's.
-    fn link(&self) -> &RunnerLink {
-        &self.link
-    }
-
     /// **Whether `other` is this same host**, the one key every list of held hosts is kept
     /// without doubles by: one host is of one pool and reached by one name.
     fn is(&self, other: &MovedOffHost) -> bool {
@@ -1490,7 +1485,7 @@ fn let_go_of_what_the_fetch_made(
             continue;
         };
         if let Some(made) = unless_a_browser_goes_over_it(shared, made) {
-            let_go_unless_used_fetching(shared, chats_kept, made.link(), || {
+            let_go_unless_used_fetching(shared, chats_kept, &made.link, || {
                 made.let_go(shared);
             });
         }
@@ -1503,7 +1498,7 @@ fn let_go_of_what_the_fetch_made(
 /// lock of the browsers over a link, so no end comes between.
 fn unless_a_browser_goes_over_it(shared: &Shared, made: MovedOffHost) -> Option<MovedOffHost> {
     let over = lock(&shared.browsers_over);
-    if !over.iter().any(|over| over.goes_over(made.link())) {
+    if !over.iter().any(|over| over.goes_over(&made.link)) {
         return Some(made);
     }
     let mut held = lock(&shared.held_for_browsers);
@@ -2551,7 +2546,7 @@ impl SessionHost for RoutedSessions {
         self.chats_kept.mark_all_recorded();
         self.settle_what_was_kept();
         let routed = self.routed_pools();
-        lock(&self.shared.put_back_made).retain(|one| !routed.contains(&one.link().pool));
+        lock(&self.shared.put_back_made).retain(|one| !routed.contains(&one.link.pool));
         self.shared.putting_back.store(true, Ordering::SeqCst);
         self.ask_every_runner_of(&routed);
         for (pool, host) in self.named_pools() {
@@ -2690,7 +2685,7 @@ impl SessionHost for RoutedSessions {
             let (for_browsers, let_go): (Vec<_>, Vec<_>) = held
                 .into_iter()
                 .chain(put_back_made)
-                .partition(|one| over.iter().any(|over| over.goes_over(one.link())));
+                .partition(|one| over.iter().any(|over| over.goes_over(&one.link)));
             lock(&self.shared.held_for_browsers).extend(for_browsers);
             let_go
         };
@@ -2748,7 +2743,7 @@ impl SessionHost for RoutedSessions {
 fn host_over(shared: &Shared, link: &RunnerLink) -> Option<Arc<dyn SessionHost>> {
     if let Some(held) = lock(&shared.held_for_browsers)
         .iter()
-        .find(|held| held.link() == link)
+        .find(|held| held.link == *link)
     {
         return Some(Arc::clone(&held.host));
     }
@@ -2776,8 +2771,8 @@ fn hear_a_browser_end(shared: &Arc<Shared>, chats_kept: &ChatsKept, program: &st
             .partition(|over| over.program == program);
         *over = still;
         let freed = |one: &MovedOffHost| {
-            ended.iter().any(|ended| ended.goes_over(one.link()))
-                && !over.iter().any(|over| over.goes_over(one.link()))
+            ended.iter().any(|ended| ended.goes_over(&one.link))
+                && !over.iter().any(|over| over.goes_over(&one.link))
         };
         let mut held = lock(&shared.held_for_browsers);
         let (let_go, kept): (Vec<_>, Vec<_>) =
@@ -2801,7 +2796,7 @@ fn let_go_of(shared: &Arc<Shared>, chats_kept: &ChatsKept, hosts: Vec<MovedOffHo
             .name(thread.into())
             .spawn(move || {
                 for one in hosts {
-                    let_go_unless_used(&shared, &chats_kept, one.link(), || {
+                    let_go_unless_used(&shared, &chats_kept, &one.link, || {
                         one.let_go(&shared);
                     });
                 }
