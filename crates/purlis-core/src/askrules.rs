@@ -11,8 +11,9 @@
 //! - **The measures** (ADR 0121 decision 18, #6021): each project's asks this week, the median
 //!   time to answer them, and the asks its rules saved ([`measures`]).
 //! - **A cool-off.** A second Don't allow to the same request from the same chat within
-//!   [`COOL_WITHIN_SECS`] holds that chat's same ask quietly, neither counted nor notified, for
-//!   [`COOL_FOR_SECS`] after the last ([`cooling`]), until the person ends it ([`Store::ended`]).
+//!   the `asks.cool-off-*` limits ([`CoolOff`]) holds that chat's same ask quietly, neither
+//!   counted nor notified, for a while after the last ([`cooling`]), until the person ends it
+//!   ([`Store::ended`]).
 //!
 //! A request is named by its source (`Asked::request`): two asks with the same name are the
 //! same request, as identical requests are one row of Asks (#6009).
@@ -36,14 +37,46 @@ pub const FILE: &str = "rules.json";
 /// of a rule too until M75 slice 19 (Q314.15); no rule is offered now.
 pub const ANSWERS_KEPT_SECS: u64 = 7 * 24 * 60 * 60;
 
-/// **How many Don't allows from one chat to one request start a cool-off.**
-pub const COOL_AFTER: usize = 2;
+/// **The cool-off's numbers** (Q314.15): the `asks.cool-off-*` limits in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoolOff {
+    /// `asks.cool-off-after`: how many Don't allows from one chat to one request start it.
+    pub after: usize,
+    /// `asks.cool-off-within-minutes`, in seconds: how close together they must be.
+    pub within_secs: u64,
+    /// `asks.cool-off-for-minutes`, in seconds: how long it holds the chat's ask, from the last.
+    pub for_secs: u64,
+}
 
-/// **How close together they must be**: within an hour.
-pub const COOL_WITHIN_SECS: u64 = 60 * 60;
+impl CoolOff {
+    /// The shipped limits.
+    pub fn shipped() -> Self {
+        Self::from_limits(&|_| None)
+    }
 
-/// **How long a cool-off holds the chat's ask**, from the last Don't allow: an hour.
-pub const COOL_FOR_SECS: u64 = 60 * 60;
+    /// The numbers as `limit` reads them (the value in force for a key, `None` for no word of
+    /// it: the shipped one then).
+    pub fn from_limits(limit: &dyn Fn(&str) -> Option<i64>) -> Self {
+        let number = |key: &str| -> u64 {
+            let shipped = crate::policy::limits::spec(key).and_then(|spec| match spec.shipped {
+                crate::policy::limits::Shipped::Number(n) => Some(n),
+                _ => None,
+            });
+            let said = limit(key)
+                .or(shipped)
+                .expect("a cool-off limit ships a number");
+            u64::try_from(said).unwrap_or(0)
+        };
+        // A count of 0 would cool the first ask: one Don't allow is the fewest that starts it.
+        Self {
+            after: usize::try_from(number("asks.cool-off-after"))
+                .unwrap_or(usize::MAX)
+                .max(1),
+            within_secs: number("asks.cool-off-within-minutes").saturating_mul(60),
+            for_secs: number("asks.cool-off-for-minutes").saturating_mul(60),
+        }
+    }
+}
 
 /// How long an ending of a cool-off is kept: past every cool-off it could end.
 const ENDED_KEPT_SECS: u64 = 24 * 60 * 60;
@@ -166,10 +199,10 @@ pub struct Record {
 }
 
 /// **Until when `asked`'s ask is held in a cool-off** under `record` at `now`, if it is: its
-/// chat heard Don't allow to its request at least [`COOL_AFTER`] times in a row within
-/// [`COOL_WITHIN_SECS`], the last less than [`COOL_FOR_SECS`] ago, and the person has not ended
-/// it since.
-pub fn cooling(record: &Record, asked: &Asked, now: u64) -> Option<u64> {
+/// chat heard Don't allow to its request at least `cool.after` times in a row within
+/// `cool.within_secs`, the last less than `cool.for_secs` ago, and the person has not ended it
+/// since.
+pub fn cooling(record: &Record, asked: &Asked, now: u64, cool: CoolOff) -> Option<u64> {
     let mut answers: Vec<&Answered> = record
         .answered
         .iter()
@@ -184,8 +217,8 @@ pub fn cooling(record: &Record, asked: &Asked, now: u64) -> Option<u64> {
     // Only the refusals since its last Allow, in a row.
     let refused: Vec<&&Answered> = answers.iter().rev().take_while(|one| !one.allows).collect();
     let last = refused.first()?.at;
-    let first = refused.get(COOL_AFTER - 1)?.at;
-    if last.saturating_sub(first) > COOL_WITHIN_SECS {
+    let first = refused.get(cool.after.saturating_sub(1))?.at;
+    if last.saturating_sub(first) > cool.within_secs {
         return None;
     }
     let ended = record.ended.iter().any(|one| {
@@ -194,7 +227,7 @@ pub fn cooling(record: &Record, asked: &Asked, now: u64) -> Option<u64> {
             && one.request == asked.request
             && one.at >= last
     });
-    let until = last.saturating_add(COOL_FOR_SECS);
+    let until = last.saturating_add(cool.for_secs);
     (!ended && now < until).then_some(until)
 }
 

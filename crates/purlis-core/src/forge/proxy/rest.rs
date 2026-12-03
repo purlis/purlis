@@ -12,18 +12,14 @@
 //! the refusal says why; they are never what lets a request through.
 
 use super::commands::{self, Body};
+use super::operations::{self, PolicyAct, Target as Op};
 use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
 use super::repo::{AllowedRepo, Kind};
 use super::request::{Target, is_read};
 
 /// Whether `rel` matches `pattern`: `*` is any one segment, `#` one made of digits.
 fn matches(rel: &[String], pattern: &[&str]) -> bool {
-    rel.len() == pattern.len()
-        && rel.iter().zip(pattern).all(|(seg, pat)| match *pat {
-            "*" => true,
-            "#" => !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()),
-            fixed => seg.eq_ignore_ascii_case(fixed),
-        })
+    operations::matches(rel, pattern)
 }
 
 /// Segments after which what follows is a file path or a ref name, not the forge's own words.
@@ -90,28 +86,16 @@ fn rule_reads(kind: Kind) -> &'static [&'static [&'static str]] {
     }
 }
 
-/// What a chat may do to a workflow run of its own repo besides read it (#7358): rerun it, rerun
-/// its failed jobs. **Never `approve`**: that runs an outsider's fork code on the repo's runners,
-/// so it stays under [`APPROVAL`] and is refused: see ADR 0128's amendment of 2026-11-22.
-const CI_WRITES: &[&[&str]] = &[
-    &["actions", "runs", "#", "rerun"],
-    &["actions", "runs", "#", "rerun-failed-jobs"],
-];
-
-/// GitLab's one write: retry a pipeline, with an empty body, as GitHub's rerun. **Never `play`**:
-/// it starts a manual job, which can carry variables, and a manual job is gated code (a deploy, a
-/// job on a protected ref) that is the person's to start, as GitHub's `approve` is. Never a job's
-/// retry (it can enqueue a manual or delayed job at once) nor any cancel (GitHub has none, and it
-/// could stop a deploy mid-apply). Never the trigger routes, which start a pipeline with
-/// variables of the caller's choosing.
-const GITLAB_CI_WRITES: &[&[&str]] = &[&["pipelines", "#", "retry"]];
-
+/// What a chat may do to a CI run of its own repo besides read it (#7358): the rows of the mapping
+/// table whose operation is `ci.rerun` ([`operations::REST`]): GitHub's rerun and rerun of failed
+/// jobs, GitLab's retry of a pipeline. **Never `approve`** (it runs an outsider's fork code on the
+/// repo's runners, so it stays under [`APPROVAL`]: ADR 0128's amendment of 2026-11-22), never
+/// GitLab's `play` (a manual job is gated code, the person's to start), a job's retry (it can
+/// enqueue a manual or delayed job at once), any cancel (it could stop a deploy mid-apply) or a
+/// trigger route (a pipeline with variables of the caller's choosing).
 fn is_ci_write(kind: Kind, method: &str, rel: &[String]) -> bool {
-    let list = match kind {
-        Kind::GitHub => CI_WRITES,
-        Kind::GitLab => GITLAB_CI_WRITES,
-    };
-    method == "POST" && list.iter().any(|p| matches(rel, p))
+    operations::rest_row(kind, method, rel, &|_| None)
+        .is_some_and(|row| row.target == Op::Forge("ci.rerun"))
 }
 
 /// The repo's administration: refused for every method, reads included, because what a hook, a
@@ -237,15 +221,17 @@ pub(super) fn is_route_word(segment: &str) -> bool {
     let patterned = [
         RULE_READS,
         GITLAB_RULE_READS,
-        CI_WRITES,
-        GITLAB_CI_WRITES,
         GITHUB_READS,
         GITLAB_READS,
         DEPENDABOT_READS,
     ]
     .iter()
     .flat_map(|rows| rows.iter())
-    .any(|pattern| pattern.contains(&word));
+    .any(|pattern| pattern.contains(&word))
+        || operations::REST
+            .iter()
+            .filter(|row| row.target == Op::Forge("ci.rerun"))
+            .any(|row| row.route.contains(&word));
     !matches!(word, "*" | "#") && (listed || patterned)
 }
 
@@ -399,84 +385,15 @@ fn named_refusal(
     None
 }
 
-/// The writes a chat may make on its repo.
-fn write_class(kind: Kind, method: &str, rel: &[String]) -> Option<Class> {
-    let allow = |rows: &[(&str, &[&str], Class)]| {
-        rows.iter()
-            .find(|(m, pattern, _)| *m == method && matches(rel, pattern))
-            .map(|(_, _, class)| class.clone())
-    };
-    if is_ci_write(kind, method, rel) {
-        return Some(Class::CiWrite);
-    }
-    match kind {
-        Kind::GitHub => allow(&[
-            ("POST", &["pulls"], Class::PullRequestWrite),
-            ("PATCH", &["pulls", "#"], Class::PullRequestWrite),
-            (
-                "PUT",
-                &["pulls", "#", "update-branch"],
-                Class::PullRequestWrite,
-            ),
-            (
-                "POST",
-                &["pulls", "#", "requested_reviewers"],
-                Class::PullRequestWrite,
-            ),
-            ("POST", &["pulls", "#", "comments"], Class::CommentWrite),
-            (
-                "POST",
-                &["pulls", "#", "comments", "#", "replies"],
-                Class::CommentWrite,
-            ),
-            ("PATCH", &["pulls", "comments", "#"], Class::CommentWrite),
-            ("POST", &["issues"], Class::IssueWrite),
-            ("PATCH", &["issues", "#"], Class::IssueWrite),
-            ("POST", &["issues", "#", "comments"], Class::CommentWrite),
-            ("PATCH", &["issues", "comments", "#"], Class::CommentWrite),
-            ("POST", &["issues", "#", "labels"], Class::LabelWrite),
-            ("DELETE", &["issues", "#", "labels", "*"], Class::LabelWrite),
-        ])
-        .or_else(|| relation_write(kind, method, rel).map(|_| Class::IssueWrite)),
-        Kind::GitLab => allow(&[
-            ("POST", &["merge_requests"], Class::PullRequestWrite),
-            ("PUT", &["merge_requests", "#"], Class::PullRequestWrite),
-            (
-                "PUT",
-                &["merge_requests", "#", "rebase"],
-                Class::PullRequestWrite,
-            ),
-            (
-                "POST",
-                &["merge_requests", "#", "notes"],
-                Class::CommentWrite,
-            ),
-            (
-                "PUT",
-                &["merge_requests", "#", "notes", "#"],
-                Class::CommentWrite,
-            ),
-            (
-                "POST",
-                &["merge_requests", "#", "discussions"],
-                Class::CommentWrite,
-            ),
-            (
-                "POST",
-                &["merge_requests", "#", "discussions", "*", "notes"],
-                Class::CommentWrite,
-            ),
-            (
-                "PUT",
-                &["merge_requests", "#", "discussions", "*"],
-                Class::CommentWrite,
-            ),
-            ("POST", &["issues"], Class::IssueWrite),
-            ("PUT", &["issues", "#"], Class::IssueWrite),
-            ("POST", &["issues", "#", "notes"], Class::CommentWrite),
-            ("PUT", &["issues", "#", "notes", "#"], Class::CommentWrite),
-            ("POST", &["uploads"], Class::UploadWrite),
-        ]),
+/// **The audit's class of a write the mapping table sends to `target`.**
+fn class_of(target: Op) -> Class {
+    match target {
+        Op::Forge("issue.label") => Class::LabelWrite,
+        Op::Forge("ci.rerun") => Class::CiWrite,
+        Op::Forge("upload.create") => Class::UploadWrite,
+        Op::Forge(action) if action.starts_with("comment.") => Class::CommentWrite,
+        Op::Forge(action) if action.starts_with("issue.") => Class::IssueWrite,
+        Op::Forge(_) | Op::GitUpdate | Op::Held | Op::NotYet(_) => Class::PullRequestWrite,
     }
 }
 
@@ -678,9 +595,9 @@ fn head_is_owned(
     write: HeadWrite,
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
-) -> bool {
+) -> Option<String> {
     let Ok(number) = number.parse::<u64>() else {
-        return false;
+        return None;
     };
     let path = repo.path.to_ascii_lowercase();
     objects
@@ -692,7 +609,8 @@ fn head_is_owned(
                 number,
             },
         )
-        .is_some_and(|head| owns(repo, &head, write))
+        .filter(|head| owns(repo, head, write))
+        .map(|head| head.branch)
 }
 
 /// A compare head or base written `owner:branch` or `owner/repo:branch` reaches that fork's
@@ -1079,7 +997,9 @@ fn is_empty_object(body: &Body) -> bool {
             .is_none_or(|j| j.as_object().is_some_and(|m| m.is_empty()))
 }
 
-/// Decide one REST request under a chat's repo.
+/// Decide one REST request under a chat's repo: its class for the audit, and **the acts the
+/// policy is asked** ([`PolicyAct`]), one for each operation the mapping table sends it to. A read, and
+/// a merge `guards.merge` lets through, span none.
 #[allow(
     clippy::too_many_arguments,
     reason = "one request's parts, read together; a struct for them would only be built to be taken apart"
@@ -1094,20 +1014,34 @@ pub(crate) fn decide(
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
     merging: bool,
-) -> Result<Class, Refusal> {
+) -> Result<(Class, Vec<PolicyAct>), Refusal> {
     if let Some(refusal) = named_refusal(kind, method, rel, target, merging) {
         return Err(refusal);
     }
     if is_read(method) {
         return if read_allowed(kind, rel, target, repo) {
-            Ok(Class::ApiRead)
+            Ok((Class::ApiRead, Vec::new()))
         } else {
             Err(Refusal::NotOnList)
         };
     }
-    let class = write_class(kind, method, rel)
-        .or_else(|| merging.then(|| merge_class(kind, method, rel)).flatten())
-        .ok_or(Refusal::NotOnList)?;
+    // The mapping table: no row is no action, and nothing is asked of the policy. A held row (a
+    // fork) is the person's press, and one whose action this release does not declare is refused,
+    // each before the policy too.
+    let value_of = |key: &str| body.and_then(|b| body_values(b, key).into_iter().next());
+    let (class, routed) = match operations::rest_row(kind, method, rel, &value_of) {
+        Some(row) => match row.target {
+            Op::Held | Op::NotYet(_) => return Err(Refusal::NotOnList),
+            routed => (class_of(routed), Some(routed)),
+        },
+        None => (
+            merging
+                .then(|| merge_class(kind, method, rel))
+                .flatten()
+                .ok_or(Refusal::NotOnList)?,
+            None,
+        ),
+    };
     check_body(kind, method, rel, target, body, repo, merging)?;
     if let Some(row) = relation_write(kind, method, rel) {
         check_relation(row, rel, body, repo, objects)?;
@@ -1131,13 +1065,34 @@ pub(crate) fn decide(
         }
         Kind::GitHub => HeadWrite::Merge,
     };
-    if writes_head && !head_is_owned(kind, repo, &rel[1], write, objects, owns) {
-        return Err(Refusal::ProtectedPullHead);
-    }
+    let head = if writes_head {
+        Some(
+            head_is_owned(kind, repo, &rel[1], write, objects, owns)
+                .ok_or(Refusal::ProtectedPullHead)?,
+        )
+    } else {
+        None
+    };
     if class == Class::CiWrite && body.is_some_and(|b| !is_empty_object(b)) {
         // A rerun's body is `enable_debug_logging` and nothing else the chat may choose; GitLab's
         // retry and cancel take none.
         return Err(Refusal::MalformedRequest);
     }
-    Ok(class)
+    let acts = match (routed, head) {
+        (Some(Op::GitUpdate), Some(head)) => {
+            vec![PolicyAct::update_of(
+                &repo.path,
+                &head,
+                write == HeadWrite::Rebase,
+            )]
+        }
+        // An update whose head was not read is never let through above.
+        (Some(Op::GitUpdate), None) => return Err(Refusal::ProtectedPullHead),
+        (Some(routed), _) => routed
+            .action()
+            .map(|action| vec![PolicyAct::on_repo(action, &repo.path)])
+            .ok_or(Refusal::NotOnList)?,
+        (None, _) => Vec::new(),
+    };
+    Ok((class, acts))
 }

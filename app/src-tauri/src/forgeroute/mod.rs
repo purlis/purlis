@@ -383,6 +383,16 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<Arc<dyn PushGate>>;
     /// A chat's session closed: the quarantines of its waiting pushes go.
     fn forget(&self, _session: u32) {}
+    /// **What decides each act a run's write spans** (M75-30a, #7039): the session host's decision
+    /// for the run's chat, under the project's policy in force. None where the project is not
+    /// open: the route then decides by the shipped default under `strict`.
+    fn forge_judge(
+        &self,
+        _project: &Path,
+        _sessions: Arc<dyn SessionOfRun>,
+    ) -> Option<Arc<dyn purlis_core::forge::proxy::ForgeJudge>> {
+        None
+    }
 }
 
 /// **The gate that sends no push**, for a project that holds no acts: a push cannot be read for CI
@@ -927,6 +937,16 @@ impl ForgeRoutes {
                     owners.branch_owner(host, repo_id, branch)
                 }),
             }));
+        }
+        // Each forge operation a write spans is decided by the project's policy in force, for this
+        // chat, by the session host (M75-30a, #7039).
+        if let Some(judge) = self.seams.held.forge_judge(
+            project,
+            Arc::new(RunSessions {
+                sessions: self.sessions.clone(),
+            }),
+        ) {
+            proxy = proxy.with_judge(judge);
         }
         // Held acts (ADR 0128 D8) are asked by the proxy itself, through the project's own
         // registry of them, so no request reaches the forge by a way that skips the hold.
@@ -1741,6 +1761,7 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::NoCredential => "purlis had no sign-in to use for it",
         Refusal::CredentialRenewing => "purlis's sign-in was renewing",
         Refusal::Pinned => "an administrator's policy does not allow this forge for chats",
+        Refusal::Policy => "a rule of the project's policy does not allow it",
     }
 }
 

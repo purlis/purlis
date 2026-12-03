@@ -66,8 +66,10 @@ mod endpoint;
 mod git;
 mod graphql;
 mod held;
+pub mod judge;
 #[cfg(feature = "forge-wiring")]
 pub mod listener;
+pub mod operations;
 mod policy;
 mod repo;
 mod request;
@@ -83,6 +85,7 @@ pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
+pub use judge::{ForgeJudge, Judged, Pass};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, GITLAB_COM, GithubAlias,
     HeldHeads, NoObjects, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal,
@@ -258,7 +261,8 @@ pub enum Outcome {
     /// Answer the chat with a refusal, and send nothing.
     Refused(Refusal),
     /// A held act: answer the chat with this sentence, and send nothing. An ask was raised (or
-    /// the sentence says why not), and the person's press in Asks is what performs it.
+    /// the sentence says why not), and the person's press in Asks is what performs it. Also an
+    /// act the policy refused ([`Refusal::Policy`]), the sentence naming the rule that decided.
     Held(Held),
 }
 
@@ -417,6 +421,9 @@ pub struct ForgeProxy {
     pin: Arc<dyn pin::Pin>,
     /// How `guards.merge` runs, asked on every merge a chat sends (ADR 0128 D8, 2026-11-22).
     merges: Arc<dyn mergestance::MergeStance>,
+    /// What decides each act a write spans (M75-30a, #7039): the shipped default under `strict`
+    /// until the app sets its session host's ([`Self::with_judge`]).
+    judge: Arc<dyn ForgeJudge>,
     /// Told the branches the forge confirmed a push made: the app's own record of them.
     created: Option<CreatedSink>,
     gone: Option<GoneSink>,
@@ -465,6 +472,7 @@ impl ForgeProxy {
             branch_ask: None,
             pin: Arc::new(pin::NoPin),
             merges: Arc::new(mergestance::HoldMerges),
+            judge: Arc::new(judge::ShippedDefault),
             created: None,
             gone: None,
             tips: None,
@@ -599,6 +607,14 @@ impl ForgeProxy {
     #[must_use]
     pub fn with_merge_stance(mut self, merges: Arc<dyn mergestance::MergeStance>) -> Self {
         self.merges = merges;
+        self
+    }
+
+    /// Decide each act a chat's write spans by `judge` (M75-30a, #7039): the session host's
+    /// decision under the policy in force. Without it, the shipped default under `strict`.
+    #[must_use]
+    pub fn with_judge(mut self, judge: Arc<dyn ForgeJudge>) -> Self {
+        self.judge = judge;
         self
     }
 
@@ -1036,6 +1052,9 @@ impl ForgeProxy {
             return self.refuse(chat, inbound, None, Refusal::MalformedRequest);
         }
         if !allowed.credentialed() {
+            if let Some(refused) = self.judged_acts(chat, inbound, &allowed) {
+                return refused;
+            }
             // A public read: the chat's own headers without any credential, and none added.
             self.audit
                 .record(chat, inbound.head, Some(&allowed), Verdict::Allowed);
@@ -1103,6 +1122,9 @@ impl ForgeProxy {
                 return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
             }
         };
+        if let Some(refused) = self.judged_acts(chat, inbound, &allowed) {
+            return refused;
+        }
         // A `401` is reported against what was asked: the request's repo, or a document's first.
         let asked = match allowed.touched.first() {
             Some(repo) => request(repo.repo_id, &repo.repo),
@@ -1152,6 +1174,37 @@ impl ForgeProxy {
             Recognised::Refuse(why) => Some(said::refused_request(&why)),
             Recognised::Other => None,
         }
+    }
+
+    /// **The policy, for each act the request spans** (M75-30a, #7039): after the mapping table
+    /// and every structural, encoding and credential check, so a request refused for any of those
+    /// never reaches it. Every act is foreseen first, and only when every one is allowed is each
+    /// decided again, spending the Once grants that serve: a request refused for one act never uses
+    /// up a grant another would have spent. One refusal refuses the request, naming the rule that
+    /// decided it, and nothing of it is sent. `None` when every act is allowed.
+    fn judged_acts(
+        &self,
+        chat: &ChatId,
+        inbound: &Inbound<'_>,
+        allowed: &Allowed,
+    ) -> Option<Outcome> {
+        for pass in [Pass::Foresee, Pass::Spend] {
+            for act in &allowed.acts {
+                if let Judged::Refuse(said) = self.judge.judge(chat, act, pass) {
+                    self.audit.record(
+                        chat,
+                        inbound.head,
+                        Some(allowed),
+                        Verdict::Refused(Refusal::Policy),
+                    );
+                    return Some(Outcome::Held(Held {
+                        refusal: Refusal::Policy,
+                        said,
+                    }));
+                }
+            }
+        }
+        None
     }
 
     fn refuse(

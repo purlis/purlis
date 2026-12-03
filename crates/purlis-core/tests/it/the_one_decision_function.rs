@@ -1103,6 +1103,96 @@ fn a_floor_that_enforces_asks_puts_an_ask_back_on_a_connect_the_family_does_not_
     );
 }
 
+/// An `@ask` forbid on each action besides `connect` whose asks take the `asks` family's mode.
+const ASK_ON_EVERY_OTHER_ACTION: &str = "// purlis-policy 1\n\
+     @id(\"sandbox-ask-read\") @ask(\"you\")\n\
+     forbid (principal, action == Action::\"read\", resource == Path::\"/srv/r\");\n\
+     @id(\"sandbox-ask-write\") @ask(\"you\")\n\
+     forbid (principal, action == Action::\"write\", resource == Path::\"/srv/x\");\n\
+     @id(\"network-ask-socket\") @ask(\"you\")\n\
+     forbid (principal, action == Action::\"dial\", resource == Socket::\"/run/x.sock\");\n";
+
+/// A plain forbid on what each of [`ASK_ON_EVERY_OTHER_ACTION`]'s asks names.
+const PLAIN_BESIDE_EACH_ASK: &str = "\
+     @id(\"sandbox-no-read\")\n\
+     forbid (principal, action == Action::\"read\", resource == Path::\"/srv/r\");\n\
+     @id(\"sandbox-no-write\")\n\
+     forbid (principal, action == Action::\"write\", resource == Path::\"/srv/x\");\n\
+     @id(\"network-no-socket\")\n\
+     forbid (principal, action == Action::\"dial\", resource == Socket::\"/run/x.sock\");\n";
+
+/// `asks` lifted by an unaccepted commit, `network` enforced.
+const ASKS_OFF: &str = "[policy]\ntemplate = \"strict\"\nnetwork = \"enforce\"\nasks = \"off\"\n";
+
+/// #7222, for every other action an `@ask` can mark: where the floor enforces `asks` and not the
+/// action's family, an ask the project's `asks = "off"` lifted is put back as an ask, never left a
+/// silent allow, alone (Ask, Allow) or beside a plain forbid its own rule lifted (Deny, Allow);
+/// and a floor with `asks` off holds none.
+#[test]
+fn a_floor_that_enforces_asks_puts_an_ask_back_on_a_read_a_write_and_a_dial() {
+    purlis_core::unsteered!();
+    use purlis_core::enforcement::Resolved;
+    let beside = format!("{ASK_ON_EVERY_OTHER_ACTION}{PLAIN_BESIDE_EACH_ASK}");
+    let plain_logs = format!(
+        "{ASKS_OFF}\n[policy.rules]\n\"sandbox-no-read\" = \"log\"\n\
+         \"sandbox-no-write\" = \"log\"\n\"network-no-socket\" = \"log\"\n"
+    );
+    let cases = [
+        (
+            loaded(ASKS_OFF, Some(ASK_ON_EVERY_OTHER_ACTION)),
+            Outcome::Ask,
+        ),
+        (loaded(&plain_logs, Some(&beside)), Outcome::Deny),
+    ];
+    for (loaded, cedar) in &cases {
+        for (request, family, id) in [
+            (
+                request("read", ("Path", "/srv/r"), owned(context(false))),
+                "sandbox",
+                "sandbox-ask-read",
+            ),
+            (
+                request("write", ("Path", "/srv/x"), owned(context(false))),
+                "sandbox",
+                "sandbox-ask-write",
+            ),
+            (
+                request("dial", ("Socket", "/run/x.sock"), network_context()),
+                "network",
+                "network-ask-socket",
+            ),
+        ] {
+            let action = request.action;
+            let decided = decide::decide(loaded, &request, &empty_world());
+            assert_eq!(
+                (decided.outcome, decided.after_mode, decided.family.as_str()),
+                (*cedar, Outcome::Allow, family),
+                "{action}: {decided:?}"
+            );
+            let held = decided
+                .clone()
+                .held_to(&Resolved::parse(&format!("{family}=off,asks=enforce")));
+            assert_eq!(
+                (held.after_mode, held.mode, held.mode_family.as_str()),
+                (Outcome::Ask, Mode::Enforce, "asks"),
+                "{action}, Cedar {cedar:?}: {held:?}"
+            );
+            assert_eq!(ids(&held), [id], "{action}, Cedar {cedar:?}: {held:?}");
+
+            let exact = decided.held_to(&Resolved::parse(&format!("{family}=enforce,asks=off")));
+            assert_eq!(
+                exact.after_mode,
+                if *cedar == Outcome::Deny {
+                    Outcome::Deny
+                } else {
+                    Outcome::Allow
+                },
+                "{action}, Cedar {cedar:?}: the floor holds what it enforces, no ask it lifts: {exact:?}"
+            );
+        }
+    }
+}
+
 /// M75-20 review round 2, F3: the scope a deciding ask writes (`@keep`) follows the rules that
 /// decide after the floor puts the ask back, not the ones that decided before it.
 #[test]

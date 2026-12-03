@@ -34,6 +34,7 @@ use graphql_parser::query::{
 use serde_json::Value as Json;
 
 use super::commands;
+use super::operations::{self, PolicyAct, Target};
 use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
 use super::repo::{AllowedRepo, Kind, normalise_repo_path};
 use super::rest;
@@ -136,50 +137,6 @@ impl Vars<'_> {
             Value::Null => Val::Null,
             _ => Val::Other,
         })
-    }
-}
-
-/// The mutations a chat may make, per forge. Everything else is refused.
-fn mutation_allowed(kind: Kind, name: &str) -> bool {
-    // The mutations that take only label ids (`addLabelsToLabelable`, `mergeRequestSetLabels`,
-    // `issueSetLabels`…) are not on the list: the proxy cannot read a label's name from its id.
-    const GITHUB: &[&str] = &[
-        "createPullRequest",
-        "updatePullRequest",
-        "closePullRequest",
-        "reopenPullRequest",
-        "markPullRequestReadyForReview",
-        "convertPullRequestToDraft",
-        "updatePullRequestBranch",
-        "requestReviews",
-        "addComment",
-        "updateIssueComment",
-        "addPullRequestReviewComment",
-        "addPullRequestReviewThread",
-        "addPullRequestReviewThreadReply",
-        "resolveReviewThread",
-        "unresolveReviewThread",
-        "createIssue",
-        "updateIssue",
-        "closeIssue",
-        "reopenIssue",
-    ];
-    const GITLAB: &[&str] = &[
-        "mergeRequestCreate",
-        "mergeRequestUpdate",
-        "mergeRequestSetDraft",
-        "mergeRequestSetAssignees",
-        "createNote",
-        "updateNote",
-        "createDiffNote",
-        "createDiscussion",
-        "discussionToggleResolve",
-        "createIssue",
-        "updateIssue",
-    ];
-    match kind {
-        Kind::GitHub => GITHUB.contains(&name),
-        Kind::GitLab => GITLAB.contains(&name),
     }
 }
 
@@ -424,6 +381,9 @@ fn root_allowed(kind: Kind, name: &str) -> bool {
 /// What a GraphQL document was decided to be, and the chat's repos it touched.
 pub(crate) struct Decided<'a> {
     pub class: Class,
+    /// The acts the policy is asked, field by field ([`super::operations`]): each forge operation
+    /// on every repo the document touched, and each head an update-branch writes.
+    pub acts: Vec<PolicyAct>,
     /// Every repo of the chat the document names (a `repository(...)`, a `repositoryId`, a path, an
     /// object id tied to one), each once. Empty for a document that touches none (`viewer`). The
     /// credential is requested for each of these, never for a repo the document does not name.
@@ -475,6 +435,8 @@ pub(crate) fn decide<'a>(
         merging,
         fragments,
         touched: std::cell::RefCell::new(Vec::new()),
+        acts: std::cell::RefCell::new(Vec::new()),
+        operations: std::cell::RefCell::new(Vec::new()),
     };
     let mut class = Class::GraphqlQuery;
     for definition in &document.definitions {
@@ -519,13 +481,32 @@ pub(crate) fn decide<'a>(
             }
         }
     }
-    let touched = ctx
+    let touched: Vec<&AllowedRepo> = ctx
         .touched
         .into_inner()
         .into_iter()
         .map(|at| repos[at])
         .collect();
-    Ok(Decided { class, touched })
+    let mut acts = ctx.acts.into_inner();
+    let operations = ctx.operations.into_inner();
+    // A forge operation is decided on every repo the document touched; one that touches none has
+    // no resource to be decided on, so it is refused, never let through undecided.
+    if !operations.is_empty() && touched.is_empty() {
+        return Err(Refusal::GraphqlOtherRepo);
+    }
+    for action in operations {
+        for repo in &touched {
+            let act = PolicyAct::on_repo(action, &repo.path);
+            if !acts.contains(&act) {
+                acts.push(act);
+            }
+        }
+    }
+    Ok(Decided {
+        class,
+        acts,
+        touched,
+    })
 }
 
 /// The index in `repos` of the one repo a search query names, or `None` when it is not a search
@@ -708,6 +689,10 @@ struct Context<'a, 'd> {
     fragments: HashMap<&'d str, &'d FragmentDefinition<'d, String>>,
     /// Indexes into `repos` of each repo the document named, once each, in the order met.
     touched: std::cell::RefCell<Vec<usize>>,
+    /// The heads each update-branch writes, as `guards.git`'s `update` (M75-30a).
+    acts: std::cell::RefCell<Vec<PolicyAct>>,
+    /// Each forge operation a top-level field is, in order: decided on every repo touched.
+    operations: std::cell::RefCell<Vec<&'static str>>,
 }
 
 impl<'d> Context<'_, 'd> {
@@ -985,17 +970,41 @@ impl<'d> Context<'_, 'd> {
         vars: &Vars<'_>,
     ) -> Result<Class, Refusal> {
         let mut class = None;
+        // **Field by field** (M75-30a, #7039): each top-level field is mapped on its own, by its
+        // name (an alias is not its name), and one that is held, or whose action this release
+        // does not declare, must be the document's only field.
+        let mut fields: Vec<&str> = Vec::new();
+        for selection in &set.items {
+            let Selection::Field(field) = selection else {
+                return Err(Refusal::GraphqlUnknownMutation);
+            };
+            if field.name != "__typename"
+                && !(self.merging && merge_mutation(self.kind, &field.name))
+            {
+                fields.push(field.name.as_str());
+            }
+        }
+        let Some(targets) = operations::fields_of(self.kind, &fields) else {
+            let unmapped = fields
+                .iter()
+                .find(|name| operations::mutation_row(self.kind, name).is_none());
+            return Err(unmapped.map_or(Refusal::GraphqlUnknownMutation, |name| {
+                named_mutation_refusal(name)
+            }));
+        };
+        for target in &targets {
+            match target {
+                Target::Forge(action) => self.operations.borrow_mut().push(action),
+                Target::GitUpdate => {}
+                Target::Held | Target::NotYet(_) => return Err(Refusal::GraphqlUnknownMutation),
+            }
+        }
         for selection in &set.items {
             let Selection::Field(field) = selection else {
                 return Err(Refusal::GraphqlUnknownMutation);
             };
             if field.name == "__typename" {
                 continue;
-            }
-            if !mutation_allowed(self.kind, &field.name)
-                && !(self.merging && merge_mutation(self.kind, &field.name))
-            {
-                return Err(named_mutation_refusal(&field.name));
             }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
@@ -1073,7 +1082,8 @@ impl<'d> Context<'_, 'd> {
             self.check_scoped(&ids)?;
             self.check_milestones(&milestones, &ids)?;
             if field.name == "updatePullRequestBranch" {
-                self.check_update_branch_head(&field.arguments, vars)?;
+                let heads = self.check_update_branch_head(&field.arguments, vars)?;
+                self.acts.borrow_mut().extend(heads);
             }
             // What a mutation asks back is read like any query: it may not walk out of the repo.
             self.walk(&Ty::Obj("Payload"), &field.selection_set, vars, 0)?;
@@ -1091,7 +1101,7 @@ impl<'d> Context<'_, 'd> {
         &self,
         arguments: &[(String, Value<'d, String>)],
         vars: &Vars<'_>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Vec<PolicyAct>, Refusal> {
         let mut pulls = Vec::new();
         for (_, value) in arguments {
             let val = vars
@@ -1115,6 +1125,7 @@ impl<'d> Context<'_, 'd> {
         } else {
             HeadWrite::Rebase
         };
+        let mut acts = Vec::new();
         for id in &pulls {
             let ours = self.repos.iter().find(|r| {
                 self.objects
@@ -1127,11 +1138,15 @@ impl<'d> Context<'_, 'd> {
                     .map(|head| (r, head))
             });
             match head {
-                Some((r, head)) if (self.owns)(r, &head, write) => {}
+                Some((r, head)) if (self.owns)(r, &head, write) => acts.push(PolicyAct::update_of(
+                    &r.path,
+                    &head.branch,
+                    write == HeadWrite::Rebase,
+                )),
                 _ => return Err(Refusal::ProtectedPullHead),
             }
         }
-        Ok(())
+        Ok(acts)
     }
 
     /// **A milestone is carried only in the repo the mutation writes** (#8360): every `milestoneId`
