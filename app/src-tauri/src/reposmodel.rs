@@ -130,7 +130,7 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
             .map(|ws| workspace(seen, ws, measured, &say))
             .collect()
     });
-    ReposModel {
+    let model = ReposModel {
         workspaces,
         disks: measured.disks.disks.clone(),
         proposal: None,
@@ -138,6 +138,11 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
         generation: 0,
         view_is_mounted: purlis_core::sweep::view_is_mounted(),
         badge: 0,
+    };
+    // The one count (R-293): every reader takes it from here.
+    ReposModel {
+        badge: reposmodel::badge_of(&model),
+        ..model
     }
 }
 
@@ -230,12 +235,13 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         Some(&folder.piece),
     )?;
     let answer = seen.answers.get(folder);
+    let reading = answer.map(|answer| Reading::from(answer.answer.clone()));
     let facts = Facts {
-        reading: answer.map(|answer| Reading::from(answer.answer.clone())),
+        needs_you: needs_of(seen, listed, reading.as_ref()),
+        reading,
         gone: listed.gone,
         // #8803 wires marks into Heard; until then no row is marked, so none is Removing here.
         mark: None,
-        needs_you: Vec::new(),
         // The grace, the trash places and failed removals have their movers in phase 3.
         ..Facts::default()
     };
@@ -276,6 +282,99 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
     row.working = reposmodel::working_kind(&facts, row.untouched_since, &say.limits, say.now.at);
     row.words = reposmodel::words(&row, &say.limits, &say.now);
     Some(row)
+}
+
+/// **What needs the person in a listed folder** (M2, R-287): its sources, as the sweeper last
+/// read them while the view was open ([`Seen::needs`]), passed through core's one rule. With the
+/// view closed nothing was read, so nothing reads as needing the person.
+///
+/// `behind` is not in the sweep's reading yet, so `BehindDirty` is not made here (D28.33).
+/// A chat is in the folder where the reading says its task runs or a chat holds it.
+fn needs_of(
+    seen: &Seen,
+    listed: &ListedFolder,
+    reading: Option<&Reading>,
+) -> Vec<purlis_core::reposmodel::FolderNeedsYou> {
+    use purlis_core::sweep::{Kept, Removal};
+    let Some(read) = seen.needs.get(&listed.folder) else {
+        return Vec::new();
+    };
+    let chat_in_it = reading.is_some_and(|reading| {
+        matches!(reading.finished, Some(Removal::Held { .. }))
+            || reading
+                .kept
+                .iter()
+                .any(|kept| matches!(kept, Kept::Task(_) | Kept::Held(_)))
+    });
+    reposmodel::needs_you(&reposmodel::Sources {
+        request: read.request,
+        ci: read.ci.clone(),
+        behind: None,
+        changed: seen.changed.get(&listed.folder).copied(),
+        chat_in_it,
+        plane_layers: read.plane_layers.clone(),
+        folder_layers: read.folder_layers.clone(),
+    })
+}
+
+/// **What needs the person in a workspace's `folders`, beyond the sweep's reading** (M2,
+/// R-287, R-288), as [`crate::sweeper::Asks`] answers [`Status::needs`]: each folder's
+/// pipeline as the forge cache last recorded it for its branch, as Changes reads it
+/// (`cistate`), and its layers against the plane's (`guest::want`, `guest::status`). The open
+/// request is the RequestCache's, added by the sweeper's own status. Asked on the sweeper's
+/// thread only while a window holds the view open; it reads files, and git only where a
+/// folder's layer is not current.
+///
+/// The forge cache's entries are aged against `now`, in seconds on the sweeper's clock, never
+/// the real one (R-606), and served as Changes serves them: two hours at most.
+///
+/// A folder "lacks" a layer the plane carries only where its status says `missing`: one held
+/// back on purpose (`withheld`) is not something Wire again would write.
+///
+/// [`Status::needs`]: purlis_core::sweep::sweeper::Status::needs
+pub(crate) fn needs_read(
+    plane: &Path,
+    folders: &[ListedFolder],
+    now: u64,
+) -> BTreeMap<Folder, purlis_core::reposmodel::NeedsRead> {
+    use purlis_core::cistate::{self, Reading as Ci};
+    use purlis_core::reposmodel::{NeedsRead, RecordedCi};
+    let cache = cistate::read_at(plane, now).ok();
+    let plane_layers: Vec<String> = purlis_core::guest::want(plane).into_keys().collect();
+    folders
+        .iter()
+        .filter(|listed| !listed.gone)
+        .map(|listed| {
+            let ci = cache
+                .as_ref()
+                .zip(listed.branch.as_deref())
+                .and_then(|(cache, branch)| match cache.about(&listed.path, branch) {
+                    Ci::Fetched { state, change, .. } => Some(RecordedCi {
+                        state,
+                        request: change,
+                        at: cache.written_at(&listed.path)?,
+                    }),
+                    Ci::NotFetched(_) => None,
+                });
+            let folder_layers = if plane_layers.is_empty() {
+                Vec::new()
+            } else {
+                purlis_core::guest::status(plane, &listed.path)
+                    .rows
+                    .into_iter()
+                    .filter(|(path, word)| *word != "missing" && plane_layers.contains(path))
+                    .map(|(path, _)| path)
+                    .collect()
+            };
+            let read = NeedsRead {
+                request: None,
+                ci,
+                plane_layers: plane_layers.clone(),
+                folder_layers,
+            };
+            (listed.folder.clone(), read)
+        })
+        .collect()
 }
 
 /// **The Repos view's model of the project, as known** (R-308, class `Model`). The asking

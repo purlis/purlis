@@ -79,6 +79,8 @@ struct Spy {
     whole: Option<PathBuf>,
     rounds: Mutex<Vec<(String, Vec<PathBuf>)>>,
     whole_listings: Mutex<Vec<bool>>,
+    /// Whether it reads the app's own needs reader (M2): only the test of needs turns it on.
+    reads_needs: bool,
 }
 
 impl Status for Spy {
@@ -110,15 +112,29 @@ impl Status for Spy {
     ) -> Option<BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         crate::panels::repo_heads(plane, ws)
     }
+
+    /// The app's own reader (`Asks` asks the same), where this spy reads needs at all.
+    fn needs(
+        &self,
+        plane: &std::path::Path,
+        folders: &[ListedFolder],
+    ) -> BTreeMap<Folder, purlis_core::reposmodel::NeedsRead> {
+        if !self.reads_needs {
+            return BTreeMap::new();
+        }
+        let now = self.asks.1.wall() / 1000;
+        crate::reposmodel::needs_read(plane, folders, now)
+    }
 }
 
 impl Spy {
     fn of(cache: StateCache, whole: Option<PathBuf>) -> Arc<Spy> {
         Arc::new(Spy {
-            asks: Asks(cache),
+            asks: Asks(cache, Arc::new(VirtualClock::new(0, 0))),
             whole,
             rounds: Mutex::default(),
             whole_listings: Mutex::default(),
+            reads_needs: false,
         })
     }
 
@@ -767,4 +783,55 @@ fn a_repo_head_s_readers_call_no_refresh_and_no_pool_or_runner_read() {
 
     let panels = include_str!("../../panels.rs");
     assert_eq!(reached_from_a_head(panels), []);
+}
+
+/// **A folder's needs are read only while the view is open** (M2, R-287, M5's rule): with the
+/// view closed the sweeper reads none and keeps none, so the badge every window draws adds no
+/// read of its own; open, each listed folder's needs are read in the StateCache's round, the
+/// plane's layer a folder lacks among them; closed again, none is kept.
+#[test]
+fn a_folder_s_needs_are_read_only_while_the_view_is_open() {
+    let project = two_repos(1, 1);
+    std::fs::create_dir_all(project.root.join(".claude")).unwrap();
+    std::fs::write(
+        project.root.join(".claude/settings.json"),
+        r#"{"permissions": {"deny": ["Bash(rm:*)"]}}"#,
+    )
+    .unwrap();
+    let (cache, _) = a_cache(none);
+    let spy = Arc::new(Spy {
+        asks: Asks(cache, a_clock()),
+        whole: None,
+        rounds: Mutex::default(),
+        whole_listings: Mutex::default(),
+        reads_needs: true,
+    });
+    let run = running(&project, &spy, "state");
+    let needs = || {
+        run.held
+            .sweeper_seen()
+            .map(|seen| seen.needs)
+            .unwrap_or_default()
+    };
+    run.an_event();
+    assert!(needs().is_empty(), "closed: none read: {:?}", needs());
+
+    run.open_view();
+    let read = needs();
+    assert_eq!(read.len(), 2, "each listed folder: {read:?}");
+    for (folder, read) in &read {
+        assert!(
+            read.plane_layers
+                .iter()
+                .any(|layer| layer == ".claude/settings.json")
+                && read.folder_layers.is_empty(),
+            "{folder:?} lacks the plane's ask rules: {read:?}"
+        );
+    }
+
+    run.close_view(Closed::ByTheView);
+    run.an_event();
+    assert!(needs().is_empty(), "closed again: none kept: {:?}", needs());
+    drop(run.app);
+    drop(project.dir);
 }

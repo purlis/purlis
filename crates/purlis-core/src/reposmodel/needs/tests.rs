@@ -485,3 +485,42 @@ fn the_needs_smoke_cases_run_in_rust() {
     // `needsCount`: "4 things need you" on the failed-clone fixture.
     assert_eq!(badge(&three_and_a_failed_clone()), 4);
 }
+
+/// **An open request is read from the RequestCache** (R-287, design §4.3): an `Open` answer
+/// kept for the branch, with how it merges and its checks; a merged, closed or no request, or a
+/// clone the cache does not know, has none.
+#[test]
+fn the_open_request_is_the_request_cache_s() {
+    use crate::finished::{CacheKey, Request, RequestCache};
+    use crate::forge::Kind;
+    let cache = RequestCache::default();
+    cache.bind("ws", "api", Kind::GitLab, "gitlab.com", "acme/api");
+    let key = |branch: &str| CacheKey::new(Kind::GitLab, "gitlab.com", "acme/api", branch);
+    cache.keep(
+        key("open"),
+        Request::Open {
+            number: 12,
+            mergeable: Mergeable::Conflicts,
+            checks: Checks::None,
+        },
+    );
+    cache.keep(
+        key("merged"),
+        Request::Merged {
+            number: 13,
+            head: "a".repeat(40),
+            head_ref: "refs/merge-requests/13/head".to_owned(),
+            base: None,
+        },
+    );
+    cache.keep(key("none"), Request::None);
+
+    assert_eq!(
+        open_request(&cache, "ws", "api", "open"),
+        Some(open(12, Mergeable::Conflicts, Checks::None))
+    );
+    for branch in ["merged", "none", "never-asked"] {
+        assert_eq!(open_request(&cache, "ws", "api", branch), None, "{branch}");
+    }
+    assert_eq!(open_request(&cache, "ws", "web", "open"), None);
+}

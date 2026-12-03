@@ -36,7 +36,7 @@ pub mod words;
 pub use crate::finished::held::one_line;
 pub use needs::{
     Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, in_urgency_order,
-    needs_you,
+    needs_you, open_request,
 };
 pub use words::words;
 pub use words::{
@@ -60,7 +60,7 @@ pub struct ReposModel {
     /// keeps no constant of its own (R-625, D24.4).
     pub view_is_mounted: bool,
     /// The Repos badge: every workspace's needs-you rows and failed clones, as
-    /// [`badge_of`] counts them (R-293).
+    /// `reposmodel::badge_of` counts them (R-293).
     pub badge: u32,
 }
 

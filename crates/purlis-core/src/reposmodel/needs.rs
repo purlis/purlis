@@ -23,16 +23,8 @@ use jiff::Timestamp;
 
 use super::{Checks, CloneState, FolderNeedsYou, ReposModel, WorkspaceRepos};
 
-/// **Whether an open request can merge as it stands**, as the forge last said.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mergeable {
-    /// It merges with no conflict.
-    Clean,
-    /// Its branch conflicts with its base.
-    Conflicts,
-    /// The forge has not worked it out, or did not say.
-    Unknown,
-}
+/// **Whether an open request can merge as it stands**, as the forge's answer said.
+pub use crate::forge::pr::Mergeable;
 
 /// **An open request of a folder's branch**, as the RequestCache keeps it (design §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +49,8 @@ pub struct RecordedCi {
 /// rule), so the badge every window draws adds no read of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NeedsRead {
+    /// The RequestCache's open request of its branch ([`open_request`]).
+    pub request: Option<OpenRequest>,
     /// The forge cache's last recorded state for the folder.
     pub ci: Option<RecordedCi>,
     /// The layers the plane carries.
@@ -82,6 +76,29 @@ pub struct Sources {
     pub plane_layers: Vec<String>,
     /// The layers wired into the folder.
     pub folder_layers: Vec<String>,
+}
+
+/// **The open request of `branch` of clone `repo` of `ws`, as the RequestCache keeps it**
+/// (R-287, design §4.3): its number, how it merges and its checks. `None` where the cache holds
+/// no answer for it, or one that is not an open request. An in-memory read: no forge is asked.
+pub fn open_request(
+    cache: &crate::finished::RequestCache,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+) -> Option<OpenRequest> {
+    match cache.answer(&cache.key_of(ws, repo, branch)?)? {
+        crate::finished::Request::Open {
+            number,
+            mergeable,
+            checks,
+        } => Some(OpenRequest {
+            number,
+            mergeable,
+            checks,
+        }),
+        _ => None,
+    }
 }
 
 /// **What needs the person in one folder**, in urgency order (R-287, R-288):

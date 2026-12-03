@@ -170,7 +170,7 @@ pub struct ReposGlance {
     pub pressure: Vec<DiskPressure>,
     /// Each workspace with a disk notice, and its notices.
     pub notices: Vec<WorkspaceNotices>,
-    /// The Repos badge, as [`super::badge_of`] counts it (R-293).
+    /// The Repos badge, as `reposmodel::badge_of` counts it (R-293).
     pub badge: u32,
 }
 
@@ -213,7 +213,7 @@ pub fn glance(plane: String, model: &ReposModel) -> ReposGlance {
                 notices: ws.notices.clone(),
             })
             .collect(),
-        badge: 0,
+        badge: model.badge,
     }
 }
 

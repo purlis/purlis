@@ -376,7 +376,8 @@
       "kind": "not_yet"
     },
     "generation": 1,
-    "view_is_mounted": false
+    "view_is_mounted": false,
+    "badge": 0
   },
   "events": [
     {
@@ -783,7 +784,8 @@
           "kind": "not_yet"
         },
         "generation": 1,
-        "view_is_mounted": false
+        "view_is_mounted": false,
+        "badge": 0
       },
       "acts": []
     }

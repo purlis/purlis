@@ -66,13 +66,14 @@ pub(crate) fn every_held_project(
     sends: crate::reposevents::Sends,
     watches: Arc<crate::mergewatch::MergeWatches>,
 ) -> Starts {
+    let clock = Arc::clone(&time);
     starting(
         time,
         None,
         None,
         None,
         Hands {
-            status: Some(Arc::new(Asks(crate::worktrees::states().clone()))),
+            status: Some(Arc::new(Asks(crate::worktrees::states().clone(), clock))),
             data: Data::Home,
             sends: Some(sends),
             measuring: Some(Measuring::real()),
@@ -83,8 +84,12 @@ pub(crate) fn every_held_project(
 }
 
 /// **The StateCache, as the model asks it** (M5, R-281): the app's one process-wide cache, or a
-/// test's built with `watched_by`, asked a repo's whole listing at a time.
-pub(crate) struct Asks(pub(crate) crate::statecache::StateCache);
+/// test's built with `watched_by`, asked a repo's whole listing at a time, and the sweeper's
+/// clock, which a recorded pipeline is aged on (M2, R-606).
+pub(crate) struct Asks(
+    pub(crate) crate::statecache::StateCache,
+    pub(crate) Arc<dyn Time>,
+);
 
 impl Status for Asks {
     fn round(&self, folders: &[std::path::PathBuf], go_on: &dyn Fn() -> bool) -> Vec<Option<u32>> {
@@ -110,6 +115,16 @@ impl Status for Asks {
         ws: &str,
     ) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         crate::panels::repo_heads(plane, ws)
+    }
+
+    /// Each folder's recorded pipeline and its layers (M2, R-287, R-288).
+    fn needs(
+        &self,
+        plane: &std::path::Path,
+        folders: &[purlis_core::sweep::ListedFolder],
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::NeedsRead>
+    {
+        crate::reposmodel::needs_read(plane, folders, self.1.wall() / 1000)
     }
 }
 
@@ -335,18 +350,19 @@ fn starting(
             Data::At(data) => Some(data.clone()),
         };
         // A round of the StateCache moves the model too (R-281): its event follows (V2.5).
-        let status = hands.status.clone().map(|inner| {
-            Arc::new(TellingStatus {
-                inner,
-                held: told.clone(),
-            }) as Arc<dyn Status>
-        });
         // Its project's RequestCache (R-087, R-222), and the listings its merge watch learns
         // the clones with folders from; a project with no merge watch answers from an empty one.
         let cache = hands.watches.as_ref().map_or_else(
             || Arc::new(purlis_core::finished::RequestCache::new(Arc::clone(&time))),
             |watches| watches.cache(&root),
         );
+        let status = hands.status.clone().map(|inner| {
+            Arc::new(TellingStatus {
+                inner,
+                held: told.clone(),
+                cache: Arc::clone(&cache),
+            }) as Arc<dyn Status>
+        });
         let listed = hands.watches.as_ref().map(|watches| {
             let told = TellsTheWatches {
                 watches: Arc::clone(watches),
@@ -411,10 +427,12 @@ fn starting(
 }
 
 /// **The StateCache's asks, telling the project's Repos view's model** once a round's answers
-/// are kept (R-281, R-301).
-struct TellingStatus {
-    inner: Arc<dyn Status>,
-    held: Weak<Held>,
+/// are kept (R-281, R-301), with each folder's open request from the project's RequestCache
+/// (M2, R-287): an in-memory read, which asks no forge.
+pub(crate) struct TellingStatus {
+    pub(crate) inner: Arc<dyn Status>,
+    pub(crate) held: Weak<Held>,
+    pub(crate) cache: Arc<purlis_core::finished::RequestCache>,
 }
 
 impl Status for TellingStatus {
@@ -432,6 +450,27 @@ impl Status for TellingStatus {
         ws: &str,
     ) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         self.inner.heads(plane, ws)
+    }
+
+    fn needs(
+        &self,
+        plane: &std::path::Path,
+        folders: &[purlis_core::sweep::ListedFolder],
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::NeedsRead>
+    {
+        let mut needs = self.inner.needs(plane, folders);
+        for listed in folders {
+            let Some(branch) = &listed.branch else {
+                continue;
+            };
+            let folder = &listed.folder;
+            if let Some(request) =
+                purlis_core::reposmodel::open_request(&self.cache, &folder.ws, &folder.repo, branch)
+            {
+                needs.entry(folder.clone()).or_default().request = Some(request);
+            }
+        }
+        needs
     }
 
     fn asked(&self) {
