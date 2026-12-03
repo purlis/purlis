@@ -378,7 +378,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
         limits,
         Limits {
             pressure_free: 50 * GB,
-            pressure_share: 10,
+            pressure_part: 10,
             floor: 15 * GB,
             hysteresis: 5 * GB,
             dormant_after: 7 * day,
@@ -528,7 +528,12 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 2] = ["src/sweep.rs", "src/measure/queue.rs"];
+const LIMITED: [&str; 4] = [
+    "src/sweep.rs",
+    "src/measure/queue.rs",
+    "src/measure/disks.rs",
+    "src/reposmodel.rs",
+];
 
 /// The files that read or declare a settings key.
 const SETTINGS: [&str; 4] = [
@@ -582,7 +587,7 @@ fn no_limit_literal_outside_limits() {
 
     let fields = [
         "pressure_free",
-        "pressure_share",
+        "pressure_part",
         "floor",
         "hysteresis",
         "dormant_after",

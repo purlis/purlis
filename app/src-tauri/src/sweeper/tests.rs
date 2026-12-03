@@ -537,7 +537,8 @@ fn one_measure_worker_runs_per_held_project() {
             None,
             crate::sweeper::Measuring {
                 measure: Arc::clone(&walked) as _,
-                volume: Arc::new(purlis_core::measure::FixedVolume::new(1, 2)),
+                // No disk: one byte free of two would read as the floor and set the pace (D3).
+                volume: Arc::new(purlis_core::measure::Volumes::new()),
                 shown: purlis_core::measure::worker::Shown::new(),
                 data: Some(data.path().to_owned()),
             },
