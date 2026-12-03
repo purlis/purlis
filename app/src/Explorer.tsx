@@ -996,16 +996,6 @@ export const Explorer = memo(function Explorer({
     onRowKey: onAddToChat === undefined ? undefined : picks.key,
   };
   /** A branch's *Files* row, and its folders under it as they are opened. */
-  const filesOf = (repo: string, piece: string | null, testid: string, name?: string) => (
-    <FilesRow
-      key={testid}
-      branch={{ repo, piece, folder: "" }}
-      name={name}
-      repo={name !== undefined}
-      at={{ ...at, place: { workspace, repo, piece } }}
-      data-testid={testid}
-    />
-  );
   /** **A repo of several, as a folder** (#3343): its own folder's row, closed until opened, with
    *  how many files it changed and its branch; a press opens it in place. It never becomes the
    *  filter's *Selected* scope, which is the workspace's own files (ADR 0038, amended
@@ -1098,6 +1088,8 @@ export const Explorer = memo(function Explorer({
 
   if (cockpit !== undefined) {
     const { ref, name, on } = cockpit;
+    const cockpitTop: BranchFolderRef = { ...ref, folder: "" };
+    const cockpitLevel = levelOf(files, cockpitTop);
     return (
       <nav
         ref={navRef}
@@ -1154,7 +1146,16 @@ export const Explorer = memo(function Explorer({
           fit="content"
           {...fileTree}
         >
-          {filesOf(ref.repo, ref.piece, `files-${ref.repo}-${ref.piece}`)}
+          {/* The folder's own rows, with no lone Files row above them (R-382). */}
+          {[
+            <TopItems
+              key={`${workspace}\u0000${folderKey(cockpitTop)}`}
+              top={cockpitTop}
+              level={cockpitLevel}
+              reading={`Reading the files of ${name}…`}
+              at={{ ...at, place: { workspace, repo: ref.repo, piece: ref.piece } }}
+            />,
+          ]}
         </Tree>
         {pickedBar}
         {toggles}
@@ -3162,14 +3163,10 @@ function BranchLabel({ repo, piece }: { repo: string; piece: Piece }) {
   );
 }
 
-/** The cockpit's rows (FM-5): the chats with a tab working in the branch, the line for the
- *  tasks there no row here counts, then its *Files* row and what it holds, each a top-level
- *  row of the cockpit's own tree. */
+/** The cockpit's rows (FM-5): its folder's own rows, each a top-level row of the cockpit's own
+ *  tree, with no lone *Files* row above them (N2.1, R-382). */
 function cockpitTreeOf(workspace: string, cockpit: Cockpit, files: FilesOf): Row[] {
-  const kids: TreeNode[] = [folderNode(workspace, { ...cockpit.ref, folder: "" }, "Files", files)];
-  const rows: Row[] = [];
-  kids.forEach((kid, i) => walkRows(kid, undefined, true, i, kids.length, rows));
-  return rows;
+  return fileTreeRows(workspace, { ...cockpit.ref, folder: "" }, files);
 }
 
 /** One row of the tree, as the keyboard and a screen reader know it (#238). */
