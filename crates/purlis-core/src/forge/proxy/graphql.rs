@@ -22,8 +22,11 @@
 //!   refused.
 //!
 //! Where the tables stop is where the list is kept (ADR 0128 Open item 6): a field GitHub adds
-//! tomorrow is refused until it is read and added. Writes cannot walk out of the repo at all:
-//! every mutation is tied to an allowed repo, and what it asks back is read like any query.
+//! tomorrow is refused until it is read and added, as [`Refusal::GraphqlFieldNotCarried`];
+//! [`Refusal::GraphqlOtherRepo`] is said only where another repo is involved ([`REACHES_OUT`]),
+//! and a document whose shape is not one, or that gives a key twice, is [`Refusal::GraphqlParse`].
+//! Writes cannot walk out of the repo at all: every mutation is tied to an allowed repo, and what
+//! it asks back is read like any query.
 
 use std::collections::HashMap;
 
@@ -91,6 +94,10 @@ enum Val {
     Obj(Vec<(String, Val)>),
     /// `null`, given or written.
     Null,
+    /// `true` or `false`, given or written.
+    Bool,
+    /// An enum value written in the document (`CLOSED`); given in variables, an enum is a string.
+    Enum(String),
     Other,
 }
 
@@ -100,6 +107,7 @@ fn from_json(json: &Json) -> Val {
         Json::Array(items) => Val::List(items.iter().map(from_json).collect()),
         Json::Object(map) => Val::Obj(map.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()),
         Json::Null => Val::Null,
+        Json::Bool(_) => Val::Bool,
         _ => Val::Other,
     }
 }
@@ -134,6 +142,8 @@ impl Vars<'_> {
                     .collect::<Result<_, ()>>()?,
             ),
             Value::Null => Val::Null,
+            Value::Boolean(_) => Val::Bool,
+            Value::Enum(name) => Val::Enum(name.clone()),
             _ => Val::Other,
         })
     }
@@ -216,6 +226,67 @@ pub(super) fn merge_act(kind: Kind, name: &str) -> Option<crate::mergehold::Land
     }
 }
 
+/// **Whether a commit id reads as one**: hex digits, at least seven and at most a SHA-256's 64.
+/// `HEAD` or a branch name is no pin: the forge would read it as whatever it names then.
+pub(super) fn is_commit_id(text: &str) -> bool {
+    (7..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// **Whether a document merges a pull request without naming the head it merges** (#8712): any
+/// of its merge-now mutations ([`merge_act`] is [`LandAs::Merge`](crate::mergehold::LandAs)) with
+/// no `expectedHeadOid` (GitHub) or `sha` (GitLab) that [`is_commit_id`], or with more than one.
+/// A document that does not read counts as one. The merge routes carry only a pinned merge: the
+/// forge merges it only while the head is the commit named, so what is merged is what was asked.
+pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
+    use crate::mergehold::LandAs;
+    let pin = match kind {
+        Kind::GitHub => "expectedHeadOid",
+        Kind::GitLab => "sha",
+    };
+    let Ok(json) = serde_json::from_slice::<Json>(body) else {
+        return true;
+    };
+    let Some(Json::String(query)) = json.get("query") else {
+        return true;
+    };
+    let empty = serde_json::Map::new();
+    let given = match json.get("variables") {
+        None | Some(Json::Null) => &empty,
+        Some(Json::Object(map)) => map,
+        Some(_) => return true,
+    };
+    let Some(parsed) = parse(query) else {
+        return true;
+    };
+    parsed.definitions.iter().any(|definition| {
+        let Definition::Operation(OperationDefinition::Mutation(mutation)) = definition else {
+            return false;
+        };
+        let vars = Vars {
+            given,
+            defaults: defaults(&mutation.variable_definitions),
+        };
+        mutation.selection_set.items.iter().any(|selection| {
+            // A mutation reads only fields ([`Context::check_mutation`]): anything else is not
+            // known to pin.
+            let Selection::Field(field) = selection else {
+                return true;
+            };
+            if merge_act(kind, &field.name) != Some(LandAs::Merge) {
+                return false;
+            }
+            let mut pins = Vec::new();
+            for (_, value) in &field.arguments {
+                let Ok(val) = vars.resolve(value) else {
+                    return true;
+                };
+                collect_named(pin, &val, &mut pins);
+            }
+            !matches!(pins.as_slice(), [one] if is_commit_id(one))
+        })
+    })
+}
+
 /// What a chat is told when it asks for auto-merge, which is refused and never held: it pins the
 /// head only when it is turned on, so the forge would merge any head pushed later, unseen.
 pub(super) fn unheld_merge_said(kind: Kind, name: &str) -> Option<&'static str> {
@@ -245,6 +316,54 @@ pub(super) fn strategy_said(kind: Kind, body: &[u8]) -> Option<&'static str> {
     let (name, arguments) = mutation_arguments(body)?;
     (name == "mergeRequestAccept" && has_key(&arguments, &["strategy", "autoMergeStrategy"]))
         .then_some(STRATEGY_SAID)
+}
+
+/// **What `updatePullRequest` may say** (#8677): what REST's `PATCH pulls/{n}` takes (`title`,
+/// `body`, `base`, `state` open or closed, `maintainer_can_modify`), the milestone #8360 carries
+/// (placed in the same repo by [`Context::check_milestones`]), and one `pullRequestId`, which
+/// [`Context::check_scoped`] ties to an allowed repo. `labelIds` is read with every mutation's
+/// (`LabelById` unless it names nothing); `assigneeIds` and `projectIds`, which gh sends empty
+/// beside other metadata, only where they name nothing. Its one argument is `input`, an object.
+/// Anything else is [`Refusal::GraphqlEditNotCarried`]: a key the proxy was not told of (a merge
+/// or auto-merge one included) is refused, never forwarded unread.
+fn check_pull_request_edit(
+    arguments: &[(String, Value<'_, String>)],
+    vars: &Vars<'_>,
+) -> Result<(), Refusal> {
+    let [(name, value)] = arguments else {
+        return Err(Refusal::GraphqlEditNotCarried);
+    };
+    let input = match vars.resolve(value) {
+        Ok(Val::Obj(fields)) if name == "input" => fields,
+        _ => return Err(Refusal::GraphqlEditNotCarried),
+    };
+    let text = |v: &Val| matches!(v, Val::Str(_) | Val::Null);
+    let mut names_a_pull = false;
+    for (key, val) in &input {
+        let carried = match key.as_str() {
+            "pullRequestId" => {
+                names_a_pull = matches!(val, Val::Str(_));
+                names_a_pull
+            }
+            "title" | "body" | "baseRefName" | "clientMutationId" | MILESTONE_KEY => text(val),
+            "state" => match val {
+                Val::Str(s) | Val::Enum(s) => s == "OPEN" || s == "CLOSED",
+                v => matches!(v, Val::Null),
+            },
+            "maintainerCanModify" => matches!(val, Val::Bool | Val::Null),
+            "labelIds" => true,
+            "assigneeIds" | "projectIds" => names_nothing(val),
+            _ => false,
+        };
+        if !carried {
+            return Err(Refusal::GraphqlEditNotCarried);
+        }
+    }
+    if names_a_pull {
+        Ok(())
+    } else {
+        Err(Refusal::GraphqlEditNotCarried)
+    }
 }
 
 /// Whether `val` holds any of `keys` as a field, at any depth.
@@ -357,6 +476,17 @@ pub(super) fn merge_target(
 fn named_mutation_refusal(name: &str) -> Refusal {
     let n = name.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    // `gh pr edit --add-label` and `--add-assignee` (#8677): labels go by id, which REST names
+    // by name; assignees go by id, and no route of a chat's sets them.
+    if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
+        return Refusal::LabelById;
+    }
+    if n == "addassigneestoassignable"
+        || n == "removeassigneesfromassignable"
+        || n == "replaceactorsforassignable"
+    {
+        return Refusal::GraphqlEditNotCarried;
+    }
     if has(&["automerge", "auto_merge"])
         || n == "mergepullrequest"
         || n == "enqueuepullrequest"
@@ -456,6 +586,9 @@ pub(crate) fn decide<'a>(
         Some(_) => return Err(Refusal::GraphqlParse),
     };
     let document = parse(query).ok_or(Refusal::GraphqlParse)?;
+    if gives_a_key_twice(query) {
+        return Err(Refusal::GraphqlParse);
+    }
 
     let mut fragments = HashMap::new();
     for definition in &document.definitions {
@@ -697,6 +830,183 @@ fn defaults<'a>(defs: &[VariableDefinition<'a, String>]) -> Vec<(String, Value<'
         .collect()
 }
 
+/// The fields, roots and types that are known to reach beyond the repo they are read from: an
+/// organisation, a user, their repositories, a search, and the timeline items that carry another
+/// repo's issue or pull request (a cross-reference, a connection, a duplicate mark, a transfer).
+/// One of them that is not on the tables is refused as another repo's; any other name not on them
+/// is [`Refusal::GraphqlFieldNotCarried`], so "other repo" is said only where one is involved.
+const REACHES_OUT: &[&str] = &[
+    // GitHub.
+    "organization",
+    "organizations",
+    "user",
+    "users",
+    "repositoryOwner",
+    "enterprise",
+    "repositories",
+    "repositoriesContributedTo",
+    "topRepositories",
+    "starredRepositories",
+    "watching",
+    "forks",
+    "pinnedItems",
+    "pinnableItems",
+    "contributionsCollection",
+    "gists",
+    "projectsV2",
+    "search",
+    "source",
+    "subject",
+    "canonical",
+    "duplicate",
+    "CrossReferencedEvent",
+    "ConnectedEvent",
+    "DisconnectedEvent",
+    "MarkedAsDuplicateEvent",
+    "UnmarkedAsDuplicateEvent",
+    "TransferredEvent",
+    "ReferencedEvent",
+    // GitLab.
+    "group",
+    "groups",
+    "namespace",
+    "projects",
+];
+
+/// The refusal for a field, root or type `name` that is not on the tables, met under `parent`
+/// (`None` at the root): another repo's where the name reaches out, or where `parent` is an object
+/// that may be another repo's ([`schema::is_reference`]).
+fn not_carried(parent: Option<&Ty>, name: &str) -> Refusal {
+    let under_a_reference = matches!(parent, Some(Ty::Obj(t)) if schema::is_reference(t));
+    if under_a_reference || REACHES_OUT.contains(&name) {
+        Refusal::GraphqlOtherRepo
+    } else {
+        Refusal::GraphqlFieldNotCarried
+    }
+}
+
+/// **Whether `query`, a document [`parse`] has read, gives the same name twice in one argument
+/// list, variable list or input object** (#8418). `graphql-parser` keeps one of two same-named
+/// input keys (its objects are maps), and the forge may read the other, so such a document is
+/// refused rather than decided by a reading the forge may not share. The parser does not expose
+/// its tokens, so this reads the document's lexical shape: strings, block strings and comments
+/// are skipped, a `{` opened inside `(` or `[`, or inside another input object, is an input
+/// object, and a name followed by `:` in an argument list or an input object is a key. Aliases
+/// in a selection set are not keys. Each list's keys are a set, so the reading is linear.
+fn gives_a_key_twice(query: &str) -> bool {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Scope {
+        Arguments,
+        Object,
+        List,
+        Selection,
+    }
+    let bytes = query.as_bytes();
+    let mut stack: Vec<(Scope, std::collections::HashSet<&str>)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'#' => {
+                i = end_of_comment(bytes, i);
+                continue;
+            }
+            b'"' => {
+                i = end_of_string(bytes, i);
+                continue;
+            }
+            b'(' => stack.push((Scope::Arguments, Default::default())),
+            b'[' => stack.push((Scope::List, Default::default())),
+            b'{' => {
+                let input = matches!(
+                    stack.last(),
+                    Some((Scope::Arguments | Scope::Object | Scope::List, _))
+                );
+                let scope = if input {
+                    Scope::Object
+                } else {
+                    Scope::Selection
+                };
+                stack.push((scope, Default::default()));
+            }
+            b')' | b']' | b'}' => {
+                stack.pop();
+            }
+            b if b == b'_' || b.is_ascii_alphanumeric() => {
+                let start = i;
+                while i < bytes.len() && (bytes[i] == b'_' || bytes[i].is_ascii_alphanumeric()) {
+                    i += 1;
+                }
+                // A number's digits are no name.
+                let is_name = !bytes[start].is_ascii_digit();
+                if let Some((Scope::Arguments | Scope::Object, keys)) = stack.last_mut()
+                    && is_name
+                    && next_significant(bytes, i) == Some(b':')
+                    && !keys.insert(&query[start..i])
+                {
+                    return true;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Where the comment that starts at `at` ends: at its line's end.
+fn end_of_comment(bytes: &[u8], at: usize) -> usize {
+    bytes[at..]
+        .iter()
+        .position(|b| matches!(b, b'\n' | b'\r'))
+        .map_or(bytes.len(), |n| at + n)
+}
+
+/// Where the string or block string that starts at `at` ends: just past its closing quote. A
+/// block string ends at the first `"""` not escaped as `\"""`; a string at the first `"` not
+/// escaped by a backslash.
+fn end_of_string(bytes: &[u8], at: usize) -> usize {
+    const BLOCK: &[u8] = b"\"\"\"";
+    const ESCAPED_BLOCK: &[u8] = b"\\\"\"\"";
+    if bytes[at..].starts_with(BLOCK) {
+        let mut i = at + BLOCK.len();
+        while i < bytes.len() {
+            if bytes[i..].starts_with(ESCAPED_BLOCK) {
+                i += ESCAPED_BLOCK.len();
+            } else if bytes[i..].starts_with(BLOCK) {
+                return i + BLOCK.len();
+            } else {
+                i += 1;
+            }
+        }
+        return bytes.len();
+    }
+    let mut i = at + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// The next byte at or after `at` that is not ignored: white space, a comma, a comment, or a
+/// byte-order mark, which the parser skips as white space anywhere, so a key written
+/// `owner<U+FEFF>:` is still counted as a key.
+fn next_significant(bytes: &[u8], mut at: usize) -> Option<u8> {
+    while at < bytes.len() {
+        match bytes[at] {
+            b' ' | b'\t' | b'\n' | b'\r' | b',' => at += 1,
+            0xEF if bytes.get(at + 1..at + 3) == Some(&[0xBB, 0xBF][..]) => at += 3,
+            b'#' => at = end_of_comment(bytes, at),
+            other => return Some(other),
+        }
+    }
+    None
+}
+
 struct Context<'a, 'd> {
     kind: Kind,
     repos: &'a [&'a AllowedRepo],
@@ -721,27 +1031,29 @@ impl<'d> Context<'_, 'd> {
         depth: usize,
     ) -> Result<(), Refusal> {
         if depth > MAX_DEPTH {
-            return Err(Refusal::GraphqlOtherRepo);
+            return Err(Refusal::GraphqlParse);
         }
         for selection in &set.items {
             match selection {
                 Selection::Field(field) => {
                     let ty = schema::field(self.kind, parent, &field.name)
-                        .ok_or(Refusal::GraphqlOtherRepo)?;
+                        .ok_or_else(|| not_carried(Some(parent), &field.name))?;
                     if *parent == Ty::Obj("Ref") && field.name == "compare" {
                         self.check_compare(field, vars)?;
                     }
                     let selects = !field.selection_set.items.is_empty();
                     match (ty, selects) {
                         (Ty::Leaf, false) => {}
-                        (Ty::Leaf, true) | (_, false) => return Err(Refusal::GraphqlOtherRepo),
+                        // A leaf with a selection, or an object without one: no document the
+                        // forge answers.
+                        (Ty::Leaf, true) | (_, false) => return Err(Refusal::GraphqlParse),
                         (ty, true) => self.walk(&ty, &field.selection_set, vars, depth + 1)?,
                     }
                 }
                 Selection::InlineFragment(fragment) => {
                     let ty = match &fragment.type_condition {
                         Some(TypeCondition::On(name)) => schema::narrow(self.kind, parent, name)
-                            .ok_or(Refusal::GraphqlOtherRepo)?,
+                            .ok_or_else(|| not_carried(Some(parent), name))?,
                         None => *parent,
                     };
                     self.walk(&ty, &fragment.selection_set, vars, depth + 1)?;
@@ -750,10 +1062,10 @@ impl<'d> Context<'_, 'd> {
                     let fragment = self
                         .fragments
                         .get(spread.fragment_name.as_str())
-                        .ok_or(Refusal::GraphqlOtherRepo)?;
+                        .ok_or(Refusal::GraphqlParse)?;
                     let TypeCondition::On(name) = &fragment.type_condition;
-                    let ty =
-                        schema::narrow(self.kind, parent, name).ok_or(Refusal::GraphqlOtherRepo)?;
+                    let ty = schema::narrow(self.kind, parent, name)
+                        .ok_or_else(|| not_carried(Some(parent), name))?;
                     self.walk(&ty, &fragment.selection_set, vars, depth + 1)?;
                 }
             }
@@ -792,10 +1104,10 @@ impl<'d> Context<'_, 'd> {
         for selection in &set.items {
             // A root made of fragments is not read through: refuse it.
             let Selection::Field(field) = selection else {
-                return Err(Refusal::GraphqlOtherRepo);
+                return Err(Refusal::GraphqlFieldNotCarried);
             };
             if !root_allowed(self.kind, &field.name) {
-                return Err(Refusal::GraphqlOtherRepo);
+                return Err(not_carried(None, &field.name));
             }
             let ty = match field.name.as_str() {
                 "viewer" => Ty::Obj("User"),
@@ -829,11 +1141,11 @@ impl<'d> Context<'_, 'd> {
                     if field.selection_set.items.is_empty() {
                         continue;
                     }
-                    return Err(Refusal::GraphqlOtherRepo);
+                    return Err(Refusal::GraphqlParse);
                 }
             };
             if field.selection_set.items.is_empty() {
-                return Err(Refusal::GraphqlOtherRepo);
+                return Err(Refusal::GraphqlParse);
             }
             self.walk(&ty, &field.selection_set, vars, 0)?;
         }
@@ -997,6 +1309,9 @@ impl<'d> Context<'_, 'd> {
             {
                 return Err(named_mutation_refusal(&field.name));
             }
+            if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
+                check_pull_request_edit(&field.arguments, vars)?;
+            }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
                 let val = vars
@@ -1020,10 +1335,16 @@ impl<'d> Context<'_, 'd> {
                 // `updatePullRequestBranch`'s `updateMethod` is an enum (`MERGE` or `REBASE`) that
                 // says how the base is brought into the branch, not a command a bot reads: gh
                 // sends it for `gh pr update-branch`, and `MERGE` would read as a merge label.
-                let texts = if field.name == "updatePullRequestBranch" {
-                    strings(&without_update_method(&val))
-                } else {
-                    strings(&val)
+                // A merge's `mergeMethod` is an enum too (`MERGE`, `SQUASH` or `REBASE`), which
+                // gh's pull request merge sends, and `MERGE` would read as a merge label (#8712).
+                let texts = match field.name.as_str() {
+                    "updatePullRequestBranch" => {
+                        strings(&without_enum(&val, "updateMethod", &["MERGE", "REBASE"]))
+                    }
+                    name if self.merging && merge_mutation(self.kind, name) => strings(
+                        &without_enum(&val, "mergeMethod", &["MERGE", "SQUASH", "REBASE"]),
+                    ),
+                    _ => strings(&val),
                 };
                 if texts.iter().any(|text| commands::has_merge_command(text)) {
                     return Err(Refusal::MergeCommand);
@@ -1366,18 +1687,17 @@ fn names_nothing(val: &Val) -> bool {
 /// The key a milestone is named by in a mutation's input, on both forges.
 const MILESTONE_KEY: &str = "milestoneId";
 
-/// `val` without an `updateMethod` that is one of the two enum values the forge takes. Any other
-/// value under that key stays, and is read as text like the rest.
-fn without_update_method(val: &Val) -> Val {
+/// `val` without a `key` whose value is one of the enum values `words` the forge takes for it.
+/// Any other value under that key stays, and is read as text like the rest.
+fn without_enum(val: &Val, key: &str, words: &[&str]) -> Val {
     match val {
         Val::Obj(fields) => Val::Obj(
             fields
                 .iter()
                 .filter(|(k, v)| {
-                    !(k == "updateMethod"
-                        && matches!(v, Val::Str(s) if s == "MERGE" || s == "REBASE"))
+                    !(k == key && matches!(v, Val::Str(s) if words.contains(&s.as_str())))
                 })
-                .map(|(k, v)| (k.clone(), without_update_method(v)))
+                .map(|(k, v)| (k.clone(), without_enum(v, key, words)))
                 .collect(),
         ),
         other => other.clone(),
@@ -1405,7 +1725,7 @@ fn strings(val: &Val) -> Vec<String> {
         Val::Str(s) => vec![s.clone()],
         Val::List(items) => items.iter().flat_map(strings).collect(),
         Val::Obj(fields) => fields.iter().flat_map(|(_, v)| strings(v)).collect(),
-        Val::Null | Val::Other => Vec::new(),
+        Val::Null | Val::Bool | Val::Enum(_) | Val::Other => Vec::new(),
     }
 }
 

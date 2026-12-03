@@ -515,16 +515,132 @@ pub(crate) fn forget_removed_clone(key: Option<&str>) {
 // ---------------------------------------------------------------------------------------
 // The second token.
 
-/// A second sign-in in progress: held in memory for its length and nowhere else.
+/// A second sign-in's code: held in memory for its life and nowhere else.
 struct CiFlow {
-    number: u32,
     registration: &'static Registration,
-    started: Arc<device::Started>,
-    cancelled: Arc<AtomicBool>,
+    started: device::Started,
     account: ForgeAccount,
 }
 
-static CI_FLOW: Mutex<Option<CiFlow>> = Mutex::new(None);
+/// **The one CI-permission code this app holds, and who waits on it.** A code stays approvable
+/// on GitHub for its whole life whatever the window does, and while one is live the grant of
+/// another leaves the account's scopes unknown, so the everyday token is served to no chat
+/// (`workflow::Outcome::KeptAccountHeld`). So **a press while the account's code is still live
+/// shows that code again** and never asks GitHub for another: a dialog mounted twice, closed and
+/// opened again, pressed from Asks and from Settings, or tried again. A cancel only stops its
+/// waiter; the code is kept for the next press until GitHub ends it or it lapses.
+struct CiCodes<F> {
+    held: Mutex<Option<HeldCode<F>>>,
+}
+
+struct HeldCode<F> {
+    /// The latest waiter's number: an earlier waiter of the same code is no longer asked of.
+    number: u32,
+    account_id: String,
+    /// When the code lapses on the forge.
+    until: std::time::Instant,
+    cancelled: Arc<AtomicBool>,
+    flow: Arc<F>,
+}
+
+/// What a press is given: the waiter's number, and the code it waits on.
+struct Waiter<F> {
+    number: u32,
+    flow: Arc<F>,
+    /// Whether the code was asked of the forge for this press, rather than shown again.
+    fresh: bool,
+    /// How long the code has left.
+    left: std::time::Duration,
+}
+
+impl<F> CiCodes<F> {
+    const fn new() -> Self {
+        CiCodes {
+            held: Mutex::new(None),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<HeldCode<F>>> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A waiter for `account_id`'s code: the one held, while it has at least `margin` left,
+    /// else one `issue` asks the forge for (answering it and how long it lasts). The lock is held
+    /// while it is asked for, so two presses at once never make two codes. Any earlier waiter
+    /// stops.
+    fn press(
+        &self,
+        account_id: &str,
+        number: u32,
+        margin: std::time::Duration,
+        issue: impl FnOnce() -> Result<(F, std::time::Duration), String>,
+    ) -> Result<Waiter<F>, String> {
+        let mut held = self.lock();
+        let now = std::time::Instant::now();
+        if let Some(code) = held.as_mut() {
+            code.cancelled.store(true, Ordering::SeqCst);
+            if code.account_id == account_id && code.until > now + margin {
+                code.number = number;
+                code.cancelled = Arc::new(AtomicBool::new(false));
+                return Ok(Waiter {
+                    number,
+                    flow: code.flow.clone(),
+                    fresh: false,
+                    left: code.until - now,
+                });
+            }
+        }
+        let (flow, lasts) = issue()?;
+        let flow = Arc::new(flow);
+        *held = Some(HeldCode {
+            number,
+            account_id: account_id.to_string(),
+            until: now + lasts,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            flow: flow.clone(),
+        });
+        Ok(Waiter {
+            number,
+            flow,
+            fresh: true,
+            left: lasts,
+        })
+    }
+
+    /// The code waiter `number` waits on, and its cancel, or `None` if a later press took it over
+    /// or it was ended.
+    fn waiting(&self, number: u32) -> Option<(Arc<F>, Arc<AtomicBool>)> {
+        self.lock()
+            .as_ref()
+            .filter(|code| code.number == number)
+            .map(|code| (code.flow.clone(), code.cancelled.clone()))
+    }
+
+    /// Stops waiter `number`. Its code is kept: it is still live on the forge.
+    fn cancel(&self, number: u32) {
+        if let Some(code) = self.lock().as_ref().filter(|code| code.number == number) {
+            code.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// `flow`'s waiting ended: when `over` (granted, refused or lapsed on the forge) its code is
+    /// let go, since nobody can use it again; otherwise it is kept for the next press.
+    fn ended(&self, flow: &Arc<F>, over: bool) {
+        let mut held = self.lock();
+        if over
+            && held
+                .as_ref()
+                .is_some_and(|code| Arc::ptr_eq(&code.flow, flow))
+        {
+            *held = None;
+        }
+    }
+}
+
+static CI_CODES: CiCodes<CiFlow> = CiCodes::new();
+
+/// A held code with less left than this is not shown again: the person needs time to type it.
+const CODE_MARGIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How a second sign-in ended.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -583,46 +699,60 @@ pub async fn forge_ci_permission_start(account_id: String) -> Result<ForgeDevice
                     .to_string(),
             );
         }
-        // The account is recorded as not known to be free of `workflow` before the flow starts:
-        // the flow can end (cancelled, expired, quit) without reaching `keep`, and GitHub may
-        // have widened the everyday grant by then. If this cannot be written, nothing starts.
-        workflow::begin(&scope, &root, &account)?;
         let scopes = workflow::scopes_to_ask(&account);
-        let started = device::start_asking(
-            &oauth::Https::new(),
-            &oauth::Endpoints::of(registration),
-            registration,
-            &scopes,
-        )?;
-        // The code stays approvable on GitHub whatever happens to this window, until it lapses.
-        workflow::pending(
-            &scope,
-            &root,
-            &account,
-            &started.user_code,
-            started.expires_in,
-        )?;
-        let number = next_flow_number();
-        let code = ForgeDeviceCode {
-            flow: number,
-            host: registration.host.to_string(),
-            title: account.kind.display().to_string(),
-            user_code: started.user_code.clone(),
-            verification_uri: started.verification_uri.clone(),
-            expires_in: u32::try_from(started.expires_in.as_secs()).unwrap_or(u32::MAX),
+        let account_id = account.id.clone();
+        let waiter = CI_CODES
+            .press(&account_id, next_flow_number(), CODE_MARGIN, || {
+                // The account is recorded as not known to be free of `workflow` before the forge
+                // is asked: the flow can end (cancelled, expired, quit) without reaching `keep`,
+                // and GitHub may have widened the everyday grant by then. If this cannot be
+                // written, nothing starts. A code shown again was begun when it was asked for.
+                workflow::begin(&scope, &root, &account)?;
+                let started = device::start_asking(
+                    &oauth::Https::new(),
+                    &oauth::Endpoints::of(registration),
+                    registration,
+                    &scopes,
+                )?;
+                // The code stays approvable on GitHub whatever happens to this window, until it
+                // lapses.
+                workflow::pending(
+                    &scope,
+                    &root,
+                    &account,
+                    &started.user_code,
+                    started.expires_in,
+                )?;
+                let lasts = started.expires_in;
+                Ok((
+                    CiFlow {
+                        registration,
+                        started,
+                        account,
+                    },
+                    lasts,
+                ))
+            })
+            .inspect_err(|why| {
+                tracing::warn!(account = %account_id, "purlis: CI-file permission: no code was had: {why}");
+            })?;
+        let flow = &waiter.flow;
+        // The code a person types is no secret: it names the flow in the record too.
+        tracing::info!(
+            account = %account_id,
+            code = %flow.started.user_code,
+            "purlis: CI-file permission: {} a code",
+            if waiter.fresh { "GitHub gave" } else { "showing again the live" }
+        );
+        Ok(ForgeDeviceCode {
+            flow: waiter.number,
+            host: flow.registration.host.to_string(),
+            title: flow.account.kind.display().to_string(),
+            user_code: flow.started.user_code.clone(),
+            verification_uri: flow.started.verification_uri.clone(),
+            expires_in: u32::try_from(waiter.left.as_secs()).unwrap_or(u32::MAX),
             scopes,
-        };
-        let mut held = CI_FLOW.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(before) = held.replace(CiFlow {
-            number,
-            registration,
-            started: Arc::new(started),
-            cancelled: Arc::new(AtomicBool::new(false)),
-            account,
-        }) {
-            before.cancelled.store(true, Ordering::SeqCst);
-        }
-        Ok(code)
+        })
     })
     .await
 }
@@ -635,32 +765,51 @@ pub async fn forge_ci_permission_start(account_id: String) -> Result<ForgeDevice
 pub async fn forge_ci_permission_wait(flow: u32) -> Result<CiPermissionAnswer, String> {
     blocking(move || {
         let scope = host_scope()?;
-        let (registration, started, cancelled, account) = {
-            let held = CI_FLOW.lock().unwrap_or_else(|e| e.into_inner());
-            match held.as_ref().filter(|held| held.number == flow) {
-                Some(held) => (
-                    held.registration,
-                    held.started.clone(),
-                    held.cancelled.clone(),
-                    held.account.clone(),
-                ),
-                None => return Err(device::Ended::Cancelled.said("the forge")),
-            }
+        let Some((held, cancelled)) = CI_CODES.waiting(flow) else {
+            return Err(device::Ended::Cancelled.said("the forge"));
         };
+        let CiFlow {
+            registration,
+            started,
+            account,
+        } = held.as_ref();
+        let (registration, account) = (*registration, account.clone());
         let root = config_root()?;
         let keyring = accounts::keyring_at(&root);
         let granted = device::wait(
             &oauth::Https::new(),
             &oauth::Endpoints::of(registration),
             registration,
-            &started,
+            started,
             &UntilCancelled(cancelled),
         );
-        let mut held = CI_FLOW.lock().unwrap_or_else(|e| e.into_inner());
-        if held.as_ref().is_some_and(|held| held.number == flow) {
-            *held = None;
+        // A code GitHub granted, refused or let lapse is over; one cancelled or whose poll failed
+        // is kept, still live, for the next press to show again.
+        let over = matches!(
+            granted,
+            Ok(_) | Err(device::Ended::Denied | device::Ended::Expired)
+        );
+        CI_CODES.ended(&held, over);
+        let said = |what: &str| {
+            tracing::info!(
+                account = %account.id,
+                code = %started.user_code,
+                "purlis: CI-file permission: {what}"
+            );
+        };
+        match &granted {
+            Ok(_) => said("GitHub granted the code"),
+            Err(device::Ended::Denied) => said("the person refused it on GitHub"),
+            Err(device::Ended::Expired) => said("the code lapsed before it was allowed"),
+            Err(device::Ended::Cancelled) => said("the waiting stopped; the code stays live"),
+            Err(device::Ended::Failed(why)) => {
+                tracing::warn!(
+                    account = %account.id,
+                    code = %started.user_code,
+                    "purlis: CI-file permission: polling GitHub failed; the code stays live: {why}"
+                );
+            }
         }
-        drop(held);
         // GitHub's own word that the code is over (it lapsed, or the person refused it) ends
         // the pending record. A cancel or a failed poll does not: the code may still be approved.
         if matches!(granted, Err(device::Ended::Denied | device::Ended::Expired)) {
@@ -682,7 +831,7 @@ pub async fn forge_ci_permission_wait(flow: u32) -> Result<CiPermissionAnswer, S
             device::Ended::Cancelled => format!("You cancelled. {next}"),
             device::Ended::Failed(why) => format!("{why} {next}"),
         })?;
-        match workflow::keep(
+        let kept = workflow::keep(
             &scope,
             &root,
             keyring.as_ref(),
@@ -690,7 +839,26 @@ pub async fn forge_ci_permission_wait(flow: u32) -> Result<CiPermissionAnswer, S
             &account,
             &started.user_code,
             granted,
-        )? {
+        );
+        // Every outcome of the second sign-in is in the log, and no token: what keep says
+        // never echoes one.
+        match &kept {
+            Ok(workflow::Outcome::Kept) => said("the second token was kept"),
+            Ok(workflow::Outcome::KeptAccountHeld) => said(
+                "the second token was kept, but another code is still live, so the everyday \
+                 sign-in is served to no chat until it lapses and its scopes are read back",
+            ),
+            Ok(workflow::Outcome::Folded(_)) => said(
+                "GitHub folded workflow into the everyday sign-in: nothing was kept, and that \
+                 sign-in is served to no chat",
+            ),
+            Err(why) => tracing::warn!(
+                account = %account.id,
+                code = %started.user_code,
+                "purlis: CI-file permission: the grant was not kept: {why}"
+            ),
+        }
+        match kept? {
             workflow::Outcome::Kept => Ok(CiPermissionAnswer {
                 state: "ready".to_string(),
                 says: format!(
@@ -718,8 +886,8 @@ pub async fn forge_ci_permission_wait(flow: u32) -> Result<CiPermissionAnswer, S
     .await
 }
 
-/// Stop waiting on a CI-permission `flow`: the polling ends within a moment, and nothing of it
-/// is kept.
+/// Stop waiting on a CI-permission `flow`: the polling ends within a moment, and no token is
+/// kept. The code stays live on GitHub until it lapses, so the next press shows it again.
 #[tauri::command]
 #[specta::specta]
 pub async fn forge_ci_permission_cancel(flow: u32) {
@@ -728,15 +896,145 @@ pub async fn forge_ci_permission_cancel(flow: u32) {
     if host_scope().is_err() {
         return;
     }
-    let mut held = CI_FLOW.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(flow) = held.take_if(|held| held.number == flow) {
-        flow.cancelled.store(true, Ordering::SeqCst);
-    }
+    CI_CODES.cancel(flow);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::clone_in_project;
+    use super::{CiCodes, clone_in_project};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    const QUARTER_HOUR: Duration = Duration::from_secs(900);
+    const MARGIN: Duration = Duration::from_secs(120);
+
+    /// Presses `codes` for `account`, counting in `asked` each code asked of the forge, and
+    /// answers the code shown.
+    fn press(
+        codes: &CiCodes<String>,
+        account: &str,
+        number: u32,
+        asked: &AtomicU32,
+        lasts: Duration,
+    ) -> String {
+        let waiter = codes
+            .press(account, number, MARGIN, || {
+                let n = asked.fetch_add(1, Ordering::SeqCst);
+                Ok((format!("CODE-{n}"), lasts))
+            })
+            .unwrap();
+        assert_eq!(waiter.number, number);
+        waiter.flow.to_string()
+    }
+
+    #[test]
+    fn a_second_press_while_the_accounts_code_is_live_shows_it_again_and_asks_github_for_none() {
+        // The person's report of 2026-12-02: the dialog was opened twice, two codes were made,
+        // the later one was allowed, and the earlier one, still live, left the account's scopes
+        // unknown, so no chat got the everyday sign-in.
+        let codes = CiCodes::new();
+        let asked = AtomicU32::new(0);
+        let first = press(&codes, "acct", 1, &asked, QUARTER_HOUR);
+        let second = press(&codes, "acct", 2, &asked, QUARTER_HOUR);
+        assert_eq!(first, second);
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "GitHub was asked for one code"
+        );
+        assert!(
+            codes.waiting(1).is_none(),
+            "the earlier waiter is not asked of any more"
+        );
+        assert!(codes.waiting(2).is_some());
+    }
+
+    #[test]
+    fn a_cancel_stops_the_waiter_but_keeps_the_code_for_the_next_press() {
+        let codes = CiCodes::new();
+        let asked = AtomicU32::new(0);
+        let first = press(&codes, "acct", 1, &asked, QUARTER_HOUR);
+        let (_, cancelled) = codes.waiting(1).unwrap();
+        codes.cancel(1);
+        assert!(cancelled.load(Ordering::SeqCst));
+        let (flow, _) = codes.waiting(1).unwrap();
+        codes.ended(&flow, false);
+        let again = press(&codes, "acct", 2, &asked, QUARTER_HOUR);
+        assert_eq!(first, again);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        let (_, waits) = codes.waiting(2).unwrap();
+        assert!(
+            !waits.load(Ordering::SeqCst),
+            "the new waiter is not born cancelled"
+        );
+    }
+
+    #[test]
+    fn a_waiter_that_was_taken_over_ending_does_not_let_the_live_code_go() {
+        let codes = CiCodes::new();
+        let asked = AtomicU32::new(0);
+        press(&codes, "acct", 1, &asked, QUARTER_HOUR);
+        let (flow, cancelled) = codes.waiting(1).unwrap();
+        press(&codes, "acct", 2, &asked, QUARTER_HOUR);
+        assert!(cancelled.load(Ordering::SeqCst), "the earlier waiter stops");
+        codes.ended(&flow, false);
+        assert!(codes.waiting(2).is_some());
+    }
+
+    #[test]
+    fn a_code_github_ended_is_let_go_and_the_next_press_asks_for_a_new_one() {
+        let codes = CiCodes::new();
+        let asked = AtomicU32::new(0);
+        let first = press(&codes, "acct", 1, &asked, QUARTER_HOUR);
+        let (flow, _) = codes.waiting(1).unwrap();
+        codes.ended(&flow, true);
+        assert!(codes.waiting(1).is_none());
+        assert_ne!(first, press(&codes, "acct", 2, &asked, QUARTER_HOUR));
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_code_too_near_its_end_to_type_is_not_shown_again() {
+        let codes = CiCodes::new();
+        let asked = AtomicU32::new(0);
+        let first = press(&codes, "acct", 1, &asked, MARGIN / 2);
+        assert_ne!(first, press(&codes, "acct", 2, &asked, QUARTER_HOUR));
+    }
+
+    #[test]
+    fn another_accounts_press_asks_for_its_own_code_and_stops_the_earlier_waiter() {
+        let codes = CiCodes::new();
+        let asked = AtomicU32::new(0);
+        let first = press(&codes, "one", 1, &asked, QUARTER_HOUR);
+        let (_, cancelled) = codes.waiting(1).unwrap();
+        assert_ne!(first, press(&codes, "two", 2, &asked, QUARTER_HOUR));
+        assert!(cancelled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn two_presses_at_once_ask_github_for_one_code() {
+        let codes = CiCodes::new();
+        let asked = AtomicU32::new(0);
+        let shown: Vec<String> = std::thread::scope(|s| {
+            let both = [1, 2].map(|n| {
+                let (codes, asked) = (&codes, &asked);
+                s.spawn(move || {
+                    codes
+                        .press("acct", n, MARGIN, || {
+                            std::thread::sleep(Duration::from_millis(50));
+                            let n = asked.fetch_add(1, Ordering::SeqCst);
+                            Ok((format!("CODE-{n}"), QUARTER_HOUR))
+                        })
+                        .unwrap()
+                        .flow
+                        .to_string()
+                })
+            });
+            both.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(shown[0], shown[1]);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn a_folder_is_a_child_of_the_project_and_nothing_else() {

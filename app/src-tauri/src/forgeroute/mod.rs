@@ -185,6 +185,14 @@ impl Credentials for AccountCredentials {
 /// **Slice G's** store: a project's recorded repos and the account it is bound to on a host.
 pub trait Recorded: Send + Sync {
     fn repos(&self, project: &Path) -> Vec<AllowedRepo>;
+    /// `(host, path)` of each repo [`Self::repos`] would give a chat of `project` were its forge
+    /// to answer now: confirmed for a clone of it, under its chosen account, signed in and
+    /// serving. Read from the record alone, with no forge asked, so a forge that does not answer
+    /// leaves a repo in. None by default: nothing is served, so nothing holds a restart
+    /// ([`ForgeRoutes::guard_again`]).
+    fn serving(&self, _project: &Path) -> Vec<(String, String)> {
+        Vec::new()
+    }
     /// `host` is [`forge_host`]'s.
     fn account(&self, project: &Path, host: &str) -> Option<String>;
     /// The tip the chat `chat` itself last put on `branch` of the repo with forge id `repo_id`
@@ -383,6 +391,18 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<Arc<dyn PushGate>>;
     /// A chat's session closed: the quarantines of its waiting pushes go.
     fn forget(&self, _session: u32) {}
+    /// **What chat `chat`'s merge stance reads of it on each ask** (#7729): its chain floor and
+    /// whether the person's Accept reached it, from the records its hook's answer is made from,
+    /// with `chain` its chain floor as the route is made. Where the app holds no such record,
+    /// `chain` for the route's life and no press: the start's floor holds.
+    fn floors(
+        &self,
+        _project: &Path,
+        _chat: &str,
+        chain: Option<&str>,
+    ) -> purlis_core::forge::mergestance::ChatFloors {
+        purlis_core::forge::mergestance::ChatFloors::fixed(chain)
+    }
 }
 
 /// **The gate that sends no push**, for a project that holds no acts: a push cannot be read for CI
@@ -474,10 +494,13 @@ pub struct Seams {
 /// What makes the pin a run is held to, from its project.
 pub type PinOf = Arc<dyn Fn(&Path) -> Arc<dyn purlis_core::forge::pin::Pin> + Send + Sync>;
 
-/// What makes the merge stance a run is held to, from its project and the strictest policy along
-/// the chain that dispatched its chat (`None` for a chat nobody dispatched).
+/// What makes the merge stance a run is held to, from its project and what it reads of its chat
+/// on each ask ([`HeldSinks::floors`]: its chain floor and whether a press reached it).
 pub type MergesOf = Arc<
-    dyn Fn(&Path, Option<&str>) -> Arc<dyn purlis_core::forge::mergestance::MergeStance>
+    dyn Fn(
+            &Path,
+            purlis_core::forge::mergestance::ChatFloors,
+        ) -> Arc<dyn purlis_core::forge::mergestance::MergeStance>
         + Send
         + Sync,
 >;
@@ -823,6 +846,13 @@ impl ForgeRoutes {
         chain: Option<&str>,
     ) -> io::Result<Started> {
         let pin = (self.seams.pin)(project);
+        // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
+        // here, so it keeps the chain it is given for the route's life and no press reaches it.
+        let floors = if peer.is_some() {
+            purlis_core::forge::mergestance::ChatFloors::fixed(chain)
+        } else {
+            self.seams.held.floors(project, chat, chain)
+        };
         // **No repo on a pinned forge is enrolled** (D3g): a chat has no route to a forge an
         // administrator pinned, and its authority is made for no name of it. Read before the
         // start lock: it asks the forge about every repo (seconds each), and chats put back after
@@ -875,7 +905,7 @@ impl ForgeRoutes {
         );
         let mut proxy = ForgeProxy::new(Box::new(objects::Shared(credentials)), Box::new(objects))
             .with_pin(pin.clone())
-            .with_merge_stance((self.seams.merges)(project, chain))
+            .with_merge_stance((self.seams.merges)(project, floors))
             .with_refusals(refusals_counted_in(project.to_owned()));
         // Each branch the forge confirms this chat's push made is recorded by the app, under this
         // chat's id: the brokered `purlis worktree push` goes through this same route.
@@ -890,6 +920,7 @@ impl ForgeRoutes {
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
+            let listed_project = project.clone();
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
             // a branch someone made again is refused, whatever this run read or was told at start.
@@ -904,6 +935,17 @@ impl ForgeRoutes {
                 // own at the forge's very tip, is the chat's to update-branch (#8356).
                 .with_held_heads(Arc::new(move |host, repo_id, branch, oid| {
                     holds.holds_head(&held_project, &held_chat, host, repo_id, branch, oid)
+                }))
+                // The workflows a chat may dispatch (`[workflow_dispatch]`, #8381), read as
+                // `[policy]` is (from `HEAD`, never more than the person accepted) at each
+                // dispatch, so one the project drops is refused at once in a running chat too.
+                .with_dispatchable_workflows(Arc::new(move |_host, path| {
+                    let listed =
+                        purlis_core::enforcement::dispatchable_workflows_in_force(&listed_project);
+                    purlis_core::enforcement::dispatchable_for(&listed, path)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
                 }))
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);
@@ -1107,17 +1149,92 @@ impl ForgeRoutes {
         Ok(again)
     }
 
+    /// **A restart owed solely to hand a chat put back a route of its own** (`put_back`, #7962,
+    /// #8673): such restarts came at once for every chat put back after a relaunch, and a route
+    /// read that failed among them started the chat with none, its `gh` saying it "was started
+    /// with no forge access", owed nothing more. Where a run of the chat other than `run` still
+    /// has a route, the restart, which keeps the old run open until the new one has started, is
+    /// held to it (one that covers its lane's repo, where the old one did), as a lane is held to
+    /// its parent's ([`Self::guard_handed`]): started once more after [`ROUTE_RETRY_AFTER`]
+    /// where it falls short, and refused if it still does, so the chat runs on as it was and its
+    /// restart stays owed.
+    ///
+    /// **Only a repo the new run could still be given holds it**: one the pin still allows (D3g)
+    /// and the record still serves ([`Recorded::serving`]: confirmed, its account signed in and
+    /// serving). A repo signed out, unconfirmed or pinned since holds nothing, so the chat
+    /// restarts without it rather than keep it on the old run. **Any other start** is never held
+    /// to its earlier run: a chat another chat started is held to that chat
+    /// ([`Self::guard_handed`]), and any other starts as [`Self::guard`] starts it, with no route
+    /// where none can be made, so a restart owed for a tightening always happens.
+    pub fn guard_again(
+        &self,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        chain: Option<&str>,
+        handed: Option<&Handed>,
+        put_back: bool,
+    ) -> Result<RouteGuard<'_>, String> {
+        let as_any_start = || match handed {
+            Some(handed) => self.guard_handed(chat, run, project, chain, handed),
+            None => Ok(self.guard(chat, run, project, chain)),
+        };
+        if !put_back {
+            return as_any_start();
+        }
+        let lane = handed.and_then(|handed| handed.lane.as_ref());
+        // A route's repos are named without a port: a forge's own (443) is the one asked.
+        let pin = (self.seams.pin)(project);
+        let serving = self.seams.recorded.serving(project);
+        let given = |repo: &(String, String)| {
+            purlis_core::forge::pin::pinned_forge(pin.as_ref(), &repo.0, 443).is_none()
+                && serving.iter().any(|served| same_repo(served, repo))
+        };
+        let Some(wanted) = self.wanted_of_chat(chat, lane, Some(run), &given) else {
+            return as_any_start();
+        };
+        let first = self.guard(chat, run, project, chain);
+        if wanted.met_by(first.params.as_ref()) {
+            return Ok(first);
+        }
+        drop(first);
+        std::thread::sleep(ROUTE_RETRY_AFTER);
+        let again = self.guard(chat, run, project, chain);
+        if wanted.met_by(again.params.as_ref()) {
+            return Ok(again);
+        }
+        Err(NO_ROUTE_LIKE_ITS_EARLIER_RUN.to_owned())
+    }
+
     /// What a chat `handed` names as its parent holds it to: `None` where the parent has no
     /// live route, or none that covers the lane's repo.
     fn wanted_of(&self, handed: &Handed) -> Option<Wanted> {
         let parent = handed.parent.as_deref()?;
+        self.wanted_of_chat(parent, handed.lane.as_ref(), None, &|_| true)
+    }
+
+    /// What the live routes of chat `chat` (by its stable id), other than run `except`'s, hold a
+    /// route to, counting only the repos `counts` keeps: `None` where it has none, or none that
+    /// covers `lane`.
+    fn wanted_of_chat(
+        &self,
+        chat: &str,
+        lane: Option<&(String, String)>,
+        except: Option<&str>,
+        counts: &dyn Fn(&(String, String)) -> bool,
+    ) -> Option<Wanted> {
         let live = self.live();
-        let mut routes = live.values().filter(|live| live.chat == parent).peekable();
-        routes.peek()?;
-        match &handed.lane {
+        let mut repos = live
+            .iter()
+            .filter(|(run, live)| live.chat == chat && Some(run.as_str()) != except)
+            .flat_map(|(_, live)| live.repos.iter())
+            .filter(|repo| counts(repo))
+            .peekable();
+        repos.peek()?;
+        match lane {
             None => Some(Wanted::AnyRoute),
-            Some(lane) => routes
-                .any(|live| live.repos.iter().any(|repo| same_repo(repo, lane)))
+            Some(lane) => repos
+                .any(|repo| same_repo(repo, lane))
                 .then(|| Wanted::Repo(lane.clone())),
         }
     }
@@ -1685,6 +1802,7 @@ fn class_words(class: &Class) -> &'static str {
         Class::IssueWrite => "issue change",
         Class::LabelWrite => "label change",
         Class::CiWrite => "CI rerun or cancel",
+        Class::WorkflowDispatch => "workflow run on the chat's own branch",
         Class::GraphqlQuery => "GraphQL query",
         Class::LfsBatch => "Git LFS download request",
         Class::UploadWrite => "file upload",
@@ -1711,6 +1829,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::QuickAction => "the text holds a quick action",
         Refusal::LabelById => "labels were named by id",
         Refusal::MilestoneNotCarried => "the milestone is not one of the same repo's",
+        Refusal::GraphqlEditNotCarried => {
+            "the edit asks for more than a chat's pull request edit carries"
+        }
         Refusal::Approval => "approving or reviewing is not allowed from a chat",
         Refusal::ReleaseOrTag => "releases and tags are not allowed from a chat",
         Refusal::Ruleset => "rules over the repo are not allowed from a chat",
@@ -1731,6 +1852,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::GraphqlOtherRepo | Refusal::GraphqlPullRequestOtherRepo => {
             "the GraphQL document reaches a repo that is not the chat's"
         }
+        Refusal::GraphqlFieldNotCarried => {
+            "the GraphQL document asks for a field that is not on the list of what a chat may read"
+        }
         Refusal::CredentialInQuery => "a credential was in the query string",
         Refusal::Multipart => "a multipart body is not allowed here",
         Refusal::CredentialInBody => "a credential was in the request body",
@@ -1741,6 +1865,19 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::NoCredential => "purlis had no sign-in to use for it",
         Refusal::CredentialRenewing => "purlis's sign-in was renewing",
         Refusal::Pinned => "an administrator's policy does not allow this forge for chats",
+        Refusal::WorkflowDispatch(
+            purlis_core::forge::proxy::DispatchRef::NotListed
+            | purlis_core::forge::proxy::DispatchRef::ById,
+        ) => "a chat starts only the workflows the project lists for it, named by file",
+        Refusal::WorkflowDispatch(purlis_core::forge::proxy::DispatchRef::Missing) => {
+            "a workflow run from a chat names the branch it runs on, and this one named none"
+        }
+        Refusal::WorkflowDispatch(purlis_core::forge::proxy::DispatchRef::GitLab) => {
+            "a GitLab pipeline trigger is not carried from a chat"
+        }
+        Refusal::WorkflowDispatch(_) => {
+            "a workflow runs from a chat only on a branch the chat owns, never the default, a protected one, a fork's, a tag or a commit"
+        }
     }
 }
 
@@ -1973,10 +2110,10 @@ pub fn install(held: Arc<dyn HeldSinks>, notices: Arc<dyn Notices>) {
             seams.pin =
                 Arc::new(|project| Arc::new(purlis_core::forge::pin::PolicyPin::of(project)));
             // Likewise `guards.merge`: `log` and `off` let a merge through, `enforce` holds it.
-            seams.merges = Arc::new(|project, chain| {
-                Arc::new(purlis_core::forge::mergestance::PolicyMergeStance::of(
-                    project, chain,
-                ))
+            seams.merges = Arc::new(|project, floors| {
+                Arc::new(
+                    purlis_core::forge::mergestance::PolicyMergeStance::for_chat(project, floors),
+                )
             });
         }
         ForgeRoutes::new(root, std::env::current_exe().unwrap_or_default(), seams)
@@ -2003,17 +2140,6 @@ pub fn object_cache_dir() -> Option<PathBuf> {
 /// The app's routes, once [`install`] has run.
 pub fn routes() -> Option<&'static ForgeRoutes> {
     ROUTES.get()
-}
-
-/// A run starts (`chats.rs`): its route, held by a guard that stops it unless the chat opens.
-/// **Slice B puts the params in the run's environment**; until it merges nothing is handed over.
-pub fn guard(
-    chat: &str,
-    run: &str,
-    project: &Path,
-    chain: Option<&str>,
-) -> Option<RouteGuard<'static>> {
-    Some(routes()?.guard(chat, run, project, chain))
 }
 
 /// **Who started a chat, as its route is held to** ([`ForgeRoutes::guard_handed`], #7870).
@@ -2075,16 +2201,18 @@ pub fn lane_of(folder: &Path) -> Option<(String, String)> {
 /// sign-in read or a listener that several starts asked of at once to settle.
 pub const ROUTE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// A chat another chat started (`chats.rs`): a route of its own wherever its parent has one
-/// ([`ForgeRoutes::guard_handed`]), or the reason it is not started.
-pub fn guard_handed(
+/// A chat started, not put back (`chats.rs`): a route held, for a restart owed solely to hand it
+/// one (`put_back`), to the one its earlier run still has, or to its parent's
+/// ([`ForgeRoutes::guard_again`]), or the reason it is not started.
+pub fn guard_again(
     chat: &str,
     run: &str,
     project: &Path,
     chain: Option<&str>,
-    handed: &Handed,
+    handed: Option<&Handed>,
+    put_back: bool,
 ) -> Option<Result<RouteGuard<'static>, String>> {
-    Some(routes()?.guard_handed(chat, run, project, chain, handed))
+    Some(routes()?.guard_again(chat, run, project, chain, handed, put_back))
 }
 
 /// What a chat is told when the chat that started it has a forge route and its own could not be
@@ -2093,6 +2221,16 @@ pub const NO_ROUTE_LIKE_ITS_PARENT: &str = "purlis could not make this chat a fo
     though the chat that started it has one, so it was not started: without one it could not \
     fetch, update or push. Start it again; if it is refused again, check your sign-in under \
     Settings › You › Accounts.";
+
+/// What a chat restarted to be handed a forge route is told when its earlier run has one and the
+/// new run's could not be made (#8673), though the record still serves those repos (confirmed,
+/// signed in, allowed): so neither its sign-in nor its clone is the cause, but the route itself,
+/// its forge or the listener not answering in time. It was not restarted, so its program runs on
+/// as it was.
+pub const NO_ROUTE_LIKE_ITS_EARLIER_RUN: &str = "purlis could not make a forge route for this \
+    chat's restart in time: the forge or purlis's own route did not answer, though the account \
+    and the repos it reaches are still signed in and confirmed. The chat was not restarted and \
+    runs on as it was, with the route it has. Restart it to try again.";
 
 /// A chat put back from the session host (`chats.rs`): the route the app's own git takes for it
 /// ([`ForgeRoutes::guard_reattached`]), with nothing handed to its program.

@@ -202,8 +202,20 @@ export const commands = {
 	 */
 	windowHoldsPlanes: (held: WindowTabs) => __TAURI_INVOKE<void>("window_holds_planes", { held }),
 	projectReadOnly: __WINDOW_ONLY_RESULT,
-	/**  **The Repos view's model of the project, as known** (R-308, class `Model`). */
+	/**
+	 *  **The Repos view's model of the project, as known** (R-308, class `Model`). The asking
+	 *  window holds the view open from here on (R-305): it is sent the Repos view's event until it
+	 *  is gone.
+	 */
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
+	mergeWatchFocus: __WINDOW_ONLY_RESULT,
+	/**
+	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
+	 *  no longer, until it asks [`repos_model`] again. In memory, under `Viewers`' lock. It does
+	 *  not wait for an ask still out: [`repos_model`] answers off the window's thread and this on
+	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
+	 */
+	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**
@@ -2684,24 +2696,23 @@ export const commands = {
 	/**  What view tabs the window has open now, so the record brings them back at the next launch. */
 	windowViews: (plane: PlaneId, views: ViewTab[]) => typedError<null, string>(__TAURI_INVOKE("window_views", { plane, views })),
 	/**
-	 *  Which branch the window's sidebar is focused on now, or `null` for the whole workspace, so
-	 *  the record brings it back with the view tabs at the next launch. A name charter would not
-	 *  mint is refused rather than written down.
+	 *  What the window is narrowed to now (R-377, N1): `focus`, the workspace in front's narrowing
+	 *  or `null` for its whole, and `focuses`, every workspace's, one entry each, so the record
+	 *  brings each back at the next launch. **Only `focus` feeds the branch watch** (UI.6, review3
+	 *  H4): the workspace in front is the one on screen. A name purlis would not mint is refused
+	 *  rather than written down.
 	 */
 	windowFocus: (plane: PlaneId, focus: {
 	workspace: string,
 	repo: string,
 	piece: string | null,
-} | null) => typedError<null, string>(__TAURI_INVOKE("window_focus", { plane, focus })),
+} | null, focuses: Focused[]) => typedError<null, string>(__TAURI_INVOKE("window_focus", { plane, focus, focuses })),
 	/**
-	 *  The branch this plane's window had its sidebar focused on when it was last recorded — at a
-	 *  launch, the record's — or `null` for the whole workspace.
+	 *  **Each workspace's narrowing** this plane's window had when it was last recorded (R-377, N1):
+	 *  at a launch, the record's `focuses`, with a record's lone `focus` read as its workspace's
+	 *  entry. Empty while no workspace is narrowed.
 	 */
-	reopenedFocus: (plane: PlaneId) => typedError<{
-	workspace: string,
-	repo: string,
-	piece: string | null,
-} | null, string>(__TAURI_INVOKE("reopened_focus", { plane })),
+	reopenedFocuses: (plane: PlaneId) => typedError<Focused[], string>(__TAURI_INVOKE("reopened_focuses", { plane })),
 	/**
 	 *  What Push would do to `change`: each member's repo, branch and destination, and each member
 	 *  that would not be pushed. Pushes nothing.
@@ -2910,6 +2921,10 @@ export const PROJECT_READY = "project-ready" as const;
 
 export const REPORT_DRAFTS_CHANGED = "report-drafts-changed" as const;
 
+export const REPOS_GLANCE = "repos-glance" as const;
+
+export const REPOS_MODEL_CHANGED = "repos-model-changed" as const;
+
 export const ROUTER_GRADE = "router-grade" as const;
 
 export const SESSION_BUS_ANSWERS = "session-bus://answers" as const;
@@ -2963,6 +2978,12 @@ export type Act =
 { kind: "offer"; of: string } | { kind: "try_again" } | { kind: "restore" } | { kind: "forget" } | { kind: "new_folder" } | { kind: "clone_again" } | { kind: "start_anyway"; of: {
 	task: number,
 } } | { kind: "put_back" } | { kind: "delete_set_aside" } | { kind: "reveal" };
+
+/**
+ *  **What an act came to** (design §7.2, review3 G1): none until phase 2's F2 makes the acts,
+ *  so no value of it exists yet and `acts` is always empty.
+ */
+export type ActResult = never;
 
 /**  What running an action answered (charter-app#341). */
 export type ActionAnswer = {
@@ -6119,8 +6140,17 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**  The tasks waiting for disk; Start anyway names one by its number. */
+	/**
+	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
+	 *  D5.
+	 */
 	waiting_for_disk: WaitingTask[],
+	/**
+	 *  **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+	 *  off at its threshold plus this, and a dismissed notice comes back once free space falls a
+	 *  further step. The window reads it here and never holds the number.
+	 */
+	hysteresis: number | null,
 };
 
 /**  **The disk each pool's runners hold**, as the use table says it (#3493). */
@@ -6135,6 +6165,12 @@ export type DiskHeld =
 /**  A disk's notice; its words are built from `disks` (design §5.4). */
 export type DiskNotice = {
 	mount: string,
+};
+
+/**  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone. */
+export type DiskPressure = {
+	mount: string,
+	pressure: Pressure,
 };
 
 /**  Why a grant the person accepted before waits for a yes again. */
@@ -8965,7 +9001,7 @@ export type Kept =
  *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
  *  mirrored for the bindings). The window says each in its words.
  */
-export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread" | "being_removed";
 
 /**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside
@@ -9748,6 +9784,17 @@ export type MemoryView = {
 	/**  The file's whole text as it was read — what a save is checked against (`Base::Read`). */
 	text: string,
 };
+
+/**  **What the window says it shows** (R-228): `merge_watch_focus`'s argument. */
+export type MergeFocus = 
+/**  A Work view is open. */
+"work" | 
+/**  The workspace is shown. */
+"workspace" | 
+/**  A window is shown, on something else. */
+"elsewhere" | 
+/**  Every window is hidden. */
+"hidden";
 
 /**
  *  **What a re-read of a held merge found** (Q248): the head the request is at now, and what its
@@ -11847,6 +11894,11 @@ export type PolicyPrerequisite = {
 	 *  keep the shipped `watch` until the press, and the window says so.
 	 */
 	nothing_kept: boolean,
+	/**
+	 *  Under Broken, what the keyring said where it did not take the acceptance's seal (#8684),
+	 *  with no secret: purlis keeps it again on its own once the keyring answers.
+	 */
+	seal_not_kept: string | null,
 	/**  The project's policy as it stands, from the same read: the waiting rows among it. */
 	policy: PolicyState,
 };
@@ -14344,6 +14396,20 @@ export type ReportSamples = {
 	draft: string,
 };
 
+/**
+ *  **What a window without the Repos view is sent** (R-258, R-305, design §7.2): no rows and
+ *  no head, only the disks under pressure, for the Repos icon's dot, and each workspace's disk
+ *  notices, for the title bar's workspace chip. Sent only when it changes; one with both lists
+ *  empty withdraws them. The badge count joins it with U1.
+ */
+export type ReposGlance = {
+	plane: string,
+	/**  Each disk under pressure, by mount; none while every disk has room. */
+	pressure: DiskPressure[],
+	/**  Each workspace with a disk notice, and its notices. */
+	notices: WorkspaceNotices[],
+};
+
 /**  **The model the Repos view draws** (design §7.1). */
 export type ReposModel = {
 	workspaces: WorkspaceRepos[],
@@ -14358,6 +14424,27 @@ export type ReposModel = {
 	 *  keeps no constant of its own (R-625, D24.4).
 	 */
 	view_is_mounted: boolean,
+};
+
+/**
+ *  **One `repos-model-changed`** (design §7.2): what moved in `plane`'s model since its last
+ *  event, numbered `generation`.
+ */
+export type ReposModelChanged = {
+	plane: string,
+	/**  One counter per plane, stepping by one with each event (R-304). */
+	generation: number,
+	/**  Each row new or changed since the last event, in the model's order. */
+	rows_upserted: RowUpserted[],
+	rows_gone: RowGone[],
+	/**  Removed entries new or changed: phase 2's F3 fills it. */
+	removed_upserted: RemovedEntry[],
+	/**  The ids of Removed entries gone: phase 2's F3 fills it. */
+	removed_gone: string[],
+	/**  Everything that is not a row, sent whole ([`head`]). */
+	head: ReposModel,
+	/**  What an act the asking window made came to: phase 2's F2 fills it. */
+	acts: ActResult[],
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
@@ -14771,6 +14858,16 @@ export type RowDetails = {
 };
 
 /**
+ *  A row gone: its workspace and id, and the Removed entry it became, where it became one
+ *  (phase 2's F3; `None` in phase 1).
+ */
+export type RowGone = {
+	workspace: string,
+	id: string,
+	removed: string | null,
+};
+
+/**
  *  **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for
  *  a clone's own folder and none for the workspace, so there is no `Own` and no `Workspace`.
  */
@@ -14784,6 +14881,12 @@ export type RowKind =
 
 /**  **Who a row is**: its task, its chat or its pull request. */
 export type RowOwner = { kind: "task"; of: string } | { kind: "chat"; of: string } | { kind: "request"; of: number };
+
+/**  A row new or changed, and the workspace it is in. */
+export type RowUpserted = {
+	workspace: string,
+	row: FolderRow,
+};
 
 /**  **A row's words, in one place** (K7997 §5). */
 export type RowWords = {
@@ -20172,6 +20275,12 @@ export type WorkspaceListing_Serialize = {
 	more: number,
 	/**  At the top, the workspace's repos by name; none below it. */
 	repos: WorkspaceRepo[],
+};
+
+/**  One workspace's disk notices: the title bar's workspace chip (R-258, D3.8). */
+export type WorkspaceNotices = {
+	workspace: string,
+	notices: DiskNotice[],
 };
 
 /**  One repo of a workspace, where its folder's top holds it. */

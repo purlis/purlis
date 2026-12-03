@@ -227,16 +227,15 @@ fn every_consumer_of_a_substitution_reads_its_body() {
     }
 }
 
-/// **An accepted trade** (ADR 0124, as amended 2026-11-23): the printed words of a program that
-/// does not print its words are read for a merge spelled out, not for a program the shell would
-/// build from them, since what jq prints was never its words. `jq -rn '"{gh,pr,merge} 3"'` does
-/// print `{gh,pr,merge} 3`, and a shell fed it would brace-expand it into a merge. This pins every
-/// form of that trade the floor lets through, so it is seen if it moves (#7709, round 3): a brace
-/// expansion, a parameter expansion that holds a command, a glob, a substitution as the program,
-/// and any of them as a function's body. A body the reader cannot close is not among them: that
-/// limit is no speculation, and holds on every reading.
+/// **A trade the ruling on #8595 closed** (ADR 0124, as amended 2026-11-23): the printed words
+/// of a program that does not print its words are read for a merge spelled out, not for a
+/// program the shell would build from them, since what jq prints was never its words. But
+/// `jq -rn '"{gh,pr,merge} 3"'` does print `{gh,pr,merge} 3`, and a shell that runs a process
+/// substitution runs whatever it prints: a script purlis can't read is held now, every form of
+/// the trade with it (#7709, round 3; #8643, round 3). Where no shell runs what jq prints, the
+/// trade stands.
 #[test]
-fn a_program_built_from_a_non_printers_words_is_an_accepted_loosening() {
+fn a_program_built_from_a_non_printers_words_is_held_where_a_shell_runs_it() {
     purlis_core::unsteered!();
     for printed in [
         "{gh,pr,merge} 3",
@@ -246,7 +245,9 @@ fn a_program_built_from_a_non_printers_words_is_an_accepted_loosening() {
         "$(echo gh) pr merge 3",
         "f() { {gh,pr,merge} 3; }; f",
     ] {
-        passes(&format!("bash <(jq -rn '\"{printed}\"')"));
+        let cmd = format!("bash <(jq -rn '\"{printed}\"')");
+        assert!(merge_reason(&cmd).is_some(), "not held: {cmd}");
+        passes(&format!("diff <(jq -rn '\"{printed}\"') expected.txt"));
     }
     held("bash <(jq -rn '\"echo \\\"$(: # )\ngh pr merge 3)\\\"\"')");
     // `yes` prints its words, so they are read as a shell reads the line.

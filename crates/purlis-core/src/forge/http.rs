@@ -35,7 +35,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-use super::etag::{EtagStore, Stored};
+use super::etag::{EtagStore, MOST_KEPT, Stored};
 use super::transport::{Call, Endpoint, Field, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind};
 
@@ -264,10 +264,23 @@ impl Http {
     }
 
     fn sent(&self, call: &Call) -> Result<Reply, String> {
+        match self.sent_asking(call, call.conditional.ask)? {
+            Sent::Reply(reply) => Ok(reply),
+            // The store kept the tag without the body, and this read wants the body: ask again
+            // with no `If-None-Match`, so the answer is the forge's whole page.
+            Sent::BodyGone => match self.sent_asking(call, false)? {
+                Sent::Reply(reply) => Ok(reply),
+                Sent::BodyGone => Err("the forge answered 304 to an unconditional read".into()),
+            },
+        }
+    }
+
+    /// Send `call`, with the stored ETag where `ask` and one is kept.
+    fn sent_asking(&self, call: &Call, ask: bool) -> Result<Sent, String> {
         let (method, url, body) = self.request_of(call)?;
         let conditional = method == http::Method::GET;
-        let stored = match (&self.etags, conditional) {
-            (Some(store), true) => store.get(call.path()),
+        let stored = match (&self.etags, conditional && ask) {
+            (Some(store), true) => store.get(&stored_key(call)),
             _ => None,
         };
         let token = self.tokens.token().map_err(|e| e.to_string())?;
@@ -356,6 +369,9 @@ impl Http {
         if status == 304
             && let Some(stored) = stored
         {
+            if !stored.whole && call.conditional.keep_body {
+                return Ok(Sent::BodyGone);
+            }
             // The stored answer, with its `Link`, under the `304`'s own status and rate-limit
             // headers: the budget counts a `304` as its forge does.
             let mut kept: Vec<(String, String)> = headers
@@ -365,31 +381,61 @@ impl Http {
             if let Some(link) = stored.link {
                 kept.push(("link".to_string(), link));
             }
-            return Ok(Reply {
+            return Ok(Sent::Reply(Reply {
                 code: 0,
-                out: stored.body,
+                out: if stored.whole {
+                    stored.body
+                } else {
+                    String::new()
+                },
                 err: String::new(),
                 status: Some(304),
                 headers: kept,
-            });
+            }));
         }
         let reply = reply_of(call, status, out, headers);
         if conditional
             && reply.ok()
             && status == 200
             && let (Some(store), Some(etag)) = (&self.etags, reply.header("etag"))
+            // An answer wanted whole but too large to keep is not kept at all: a tag alone would
+            // cost every later read a `304` and the same request again.
+            && (!call.conditional.keep_body || reply.out.len() <= MOST_KEPT)
         {
+            let whole = call.conditional.keep_body;
             store.put(
-                call.path(),
+                &stored_key(call),
                 Stored {
                     etag: etag.to_string(),
                     link: reply.header("link").map(str::to_string),
-                    body: reply.out.clone(),
+                    body: if whole {
+                        reply.out.clone()
+                    } else {
+                        String::new()
+                    },
+                    whole,
                 },
             );
         }
-        Ok(reply)
+        Ok(Sent::Reply(reply))
     }
+}
+
+/// **The key `call`'s answer is kept under**: its path and query, and a tag-only read's apart
+/// from a whole one's, so a read that wants the body never finds a tag kept alone, and a
+/// tag-only read never takes a whole read's entry for its own.
+fn stored_key(call: &Call) -> String {
+    if call.conditional.keep_body {
+        call.path().to_owned()
+    } else {
+        format!("{} (tag only)", call.path())
+    }
+}
+
+/// What one send got: the reply, or a `304` for a tag kept without the body a read wants.
+enum Sent {
+    Reply(Reply),
+    BodyGone,
 }
 
 /// The method, URL and JSON body `call` is sent as to `root`, read as `gh api` reads it.

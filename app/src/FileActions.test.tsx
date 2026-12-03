@@ -100,6 +100,8 @@ function core({ refuse, chat = false }: { refuse?: string; chat?: boolean } = {}
           stale: false,
         },
       ];
+    // A picked branch is the cockpit's narrowing (N1), so its head asks how far it is.
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     if (cmd === "branch_tree")
       return a.folder === "" && a.piece === "one"
         ? {
@@ -146,7 +148,7 @@ async function fromTheMenu(name: string, row: string | RegExp) {
   // Picked in the Repos view, the Panel's since #1737, which is what Files lists.
   const repos = await screen.findByRole("navigation", { name: "Repos" });
   await userEvent.click(await within(repos).findByRole("row", { name: /^one in svc/ }));
-  const tree = await screen.findByRole("treegrid", { name: "Files of one in svc" });
+  const tree = await screen.findByRole("treegrid", { name: "Files of one" });
   fireEvent.contextMenu(await within(tree).findByRole("row", { name: new RegExp(`^${name}`) }));
   const menu = await screen.findByRole("menu");
   await userEvent.click(within(menu).getByRole("menuitem", { name: row }));

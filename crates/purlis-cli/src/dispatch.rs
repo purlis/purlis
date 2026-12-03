@@ -1718,12 +1718,25 @@ fn its_socket_is_there() -> bool {
 }
 
 /// **Whether asking it twice does what asking it once does** (#8267): a read, a close (a closed
-/// task stays closed) and a read-receipt. What sends, starts, cancels or waits is not.
+/// task stays closed), a read-receipt, and a wait of no time, which only reads where a task
+/// stands (#8370). What sends, starts or cancels is not, nor a long wait, which is asked again
+/// as a wait of no time once it runs out ([`wait`]).
 fn may_ask_twice(what: &What) -> bool {
     matches!(
         what,
         What::List | What::Output { .. } | What::Read { .. } | What::Close { .. }
-    )
+    ) || matches!(what, What::Wait { within_secs: 0, .. })
+}
+
+/// How much longer than the wait itself the app has to answer one
+/// ([`A_WAIT_IS_ANSWERED_WITHIN`]), or what the test suite set in a debug build
+/// ([`PATIENCE_ENV`]).
+fn a_wait_is_answered_within() -> std::time::Duration {
+    patience(Patience {
+        each: A_WAIT_IS_ANSWERED_WITHIN,
+        total: A_WAIT_IS_ANSWERED_WITHIN,
+    })
+    .each
 }
 
 /// **How long an ask waits for a busy app**: each try, and all of them together.
@@ -1943,8 +1956,8 @@ pub fn wait(of: u32, within: Option<u32>) -> Result<String, CliError> {
         )
         .into());
     };
-    let held = std::time::Duration::from_secs(u64::from(within)) + A_WAIT_IS_ANSWERED_WITHIN;
-    let waited = answered(
+    let held = std::time::Duration::from_secs(u64::from(within)) + a_wait_is_answered_within();
+    let asked_to_wait = ask_app(
         &mut asking,
         chat,
         What::Wait {
@@ -1952,7 +1965,26 @@ pub fn wait(of: u32, within: Option<u32>) -> Result<String, CliError> {
             within_secs: within,
         },
         held,
-    )?;
+    );
+    let waited = match asked_to_wait {
+        Ok(waited) => waited,
+        Err(Failed::Refused(why)) => return Err(why.into()),
+        // **A wait the app did not answer in time has run out** (#8370): a busy app may answer
+        // a long wait late while it answers every read at once. Where the task stands is asked
+        // again, as a read is asked: a wait of no time, which the app answers within a
+        // second, so the chat hears "still running" and never that the app did not answer.
+        // The connection it was asked on is hung up first: the app's wait ends with it, and
+        // a late answer on it is never read as another ask's.
+        Err(Failed::NoAnswer(_)) => {
+            drop(asking);
+            let waited = asked(What::Wait { of, within_secs: 0 }, MAY_ASK_TWICE.each)?;
+            let Some((again, _)) = the_app() else {
+                return Err(no_answer_said(&Silence::NotReached).into());
+            };
+            asking = again;
+            waited
+        }
+    };
     let Answered::Waited { of, name, what } = waited else {
         return Err(not_asked_for("wait"));
     };
@@ -2081,6 +2113,14 @@ pub fn cancel(of: u32) -> Result<String, CliError> {
              has shown the person a prompt this turn, the person has typed in it, or its \
              harness is one purlis does not type into), the cancel takes effect when that \
              turn ends. `purlis dispatch wait {of}` waits for the report here.",
+            purlis_core::personas::one_line(&name)
+        )),
+        // **Its chat never started** (#8371): the app ended its dispatch, and there is no
+        // turn to end and no report to come.
+        Answered::Closed { of, name } => Ok(format!(
+            "{SAYS} cancelled '{}' (chat {of}): its chat never started, so purlis ended its \
+             dispatch as one that did not start. No report comes from it. A branch folder cut \
+             for it can be removed now.",
             purlis_core::personas::one_line(&name)
         )),
         _ => Err(not_asked_for("cancel")),

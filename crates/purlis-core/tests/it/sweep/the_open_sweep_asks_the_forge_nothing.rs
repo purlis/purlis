@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use purlis_core::finished::{Forges, Request, RequestCache};
+use purlis_core::finished::{Request, RequestCache};
 use purlis_core::sweep::{Limits, Schedule, Trigger};
 
 use super::super::support;
@@ -36,11 +36,7 @@ fn the_open_sweep_asks_the_forge_nothing() {
     schedule.told(Trigger::ProjectOpened, every(&["alpha"]), at(0));
     let open = schedule.due(at(0)).expect("the open sweep is due at once");
     let cache = RequestCache::empty();
-    let swept = swept_by(
-        &f.plane,
-        open.scope.clone(),
-        open.forges(Forges::asking(&forge), &cache),
-    );
+    let swept = swept_by(&f.plane, open.scope.clone(), open.forges(&forge, &cache));
 
     assert_eq!(
         swept.kept.len(),

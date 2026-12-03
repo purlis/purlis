@@ -85,7 +85,8 @@ mod tip;
 pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
     ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
-    cannot_check_said, check_push, check_push_since, too_large_to_show,
+    cannot_check_said, check_push, check_push_merged, check_push_since, check_push_vouched,
+    too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
@@ -337,6 +338,18 @@ pub trait HeldForge: Send + Sync {
     fn tag_at(&self, repo: &Repo, name: &TagName) -> Result<Option<HeadSha>, String>;
     /// The project's own `ci_config_path` (GitLab), read now.
     fn ci_config_path(&self, repo: &Repo) -> Result<Option<String>, String>;
+    /// **The tips of the branches whose rules stop a direct push** in `repo`, read now (#8715,
+    /// #8728): on GitHub a ruleset that requires a pull request or restricts updates, or classic
+    /// protection that requires reviews or restricts pushes; on GitLab a rule of the branch's own
+    /// name that lets only maintainers or no one push, with no wildcard rule matching it. Being
+    /// "protected" is not enough: a `~ALL` or `release/*` pattern, or protection against deletion
+    /// alone, also covers a branch a chat makes and pushes, which could then vouch for workflows
+    /// `main` has since changed. Only these may vouch for a CI file a merge carries
+    /// ([`check_push_vouched`]). At most one page of them; a branch whose rules the forge does not
+    /// show is not one, and `Err` where the forge did not list them, so nothing is vouched for.
+    fn protected_tips(&self, _repo: &Repo) -> Result<Vec<HeadSha>, String> {
+        Err("this forge does not say which of its branches are protected".to_owned())
+    }
     /// The forge's id for `repo`: what a fork is bound to, so a repo deleted and made again under
     /// the name is not the one the person was asked about.
     fn source_id(&self, repo: &Repo) -> Result<String, String>;
@@ -443,9 +456,15 @@ pub trait WorkflowCredential: Send + Sync {
     }
     /// The credential, for one push.
     fn secret(&self, host: &str) -> Result<Secret, Unavailable>;
-    /// The forge refused the credential `secret` handed out (401): it is dead. Mark it no longer
-    /// valid, so no ask offers it again until the person signs in again. Nothing by default.
-    fn refused(&self, _host: &str) {}
+    /// The forge refused `refused`, a credential [`Self::secret`] handed out (401) (#8576). With
+    /// `may_renew`, a credential that can still be renewed is renewed once now, and the one to
+    /// push with once more is answered; one that cannot, or that is refused after the push sent
+    /// once more (`may_renew` false), is marked no longer valid, so no ask offers it again until
+    /// the person signs in again. A credential another one has replaced since is never marked.
+    /// Nothing, and no retry, by default.
+    fn refused(&self, _host: &str, _refused: &Secret, _may_renew: bool) -> Option<Secret> {
+        None
+    }
 }
 
 /// The stub until slice C lands: no second sign-in has been made.

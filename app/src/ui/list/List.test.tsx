@@ -288,6 +288,44 @@ describe("a list of rows that act", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(rows[1]).toHaveFocus();
   });
+
+  it("a_rows_mark_given_words_is_heard_after_its_name", async () => {
+    // A row is named by its `textValue` alone (React Aria's `aria-label`), so a mark that says a
+    // state is heard as the row's description (UI.2: the mark is named by the state's word).
+    render(
+      <List aria-label="Folders">
+        <ListRow id="one" textValue="fix-1">
+          <RowLead said="Finished">
+            <svg aria-hidden="true" />
+          </RowLead>
+          <RowLabel>fix-1</RowLabel>
+        </ListRow>
+        <ListRow id="two" textValue="fix-2">
+          <RowLabel>fix-2</RowLabel>
+        </ListRow>
+      </List>,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: "fix-1" })).toHaveAccessibleDescription("Finished"),
+    );
+    expect(screen.getByRole("row", { name: "fix-2" })).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("a_list_whose_rows_are_still_read_is_busy_until_they_are", () => {
+    // React Aria's grid drops `aria-busy`, so the family writes it (R-341, R-408).
+    const folders = (busy: boolean) => (
+      <List aria-label="Folders" busy={busy}>
+        <ListRow id="one" textValue="one">
+          <RowLabel>one</RowLabel>
+        </ListRow>
+      </List>
+    );
+    const { rerender } = render(folders(true));
+    const list = screen.getByRole("grid", { name: "Folders" });
+    expect(list).toHaveAttribute("aria-busy", "true");
+    rerender(folders(false));
+    expect(screen.getByRole("grid", { name: "Folders" })).not.toHaveAttribute("aria-busy");
+  });
 });
 
 describe("a long list's filter (R164)", () => {

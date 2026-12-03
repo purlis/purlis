@@ -89,7 +89,7 @@ fn app_on(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
             crate::sandboxing::owed_restarts,
             crate::views::reopened_views,
             crate::layout::reopened_layout,
-            crate::views::reopened_focus,
+            crate::views::reopened_focuses,
             crate::chats_plane_updated,
             crate::open_planes,
             crate::title_bar_room,
@@ -166,7 +166,7 @@ fn the_reads(plane: &PlaneId) -> Vec<(&'static str, Value)> {
         ("owed_restarts", p.clone()),
         ("reopened_views", p.clone()),
         ("reopened_layout", p.clone()),
-        ("reopened_focus", p.clone()),
+        ("reopened_focuses", p.clone()),
         ("chats_plane_updated", p),
         ("open_planes", json!({})),
         ("title_bar_room", json!({})),
@@ -466,6 +466,10 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // A project's chat moves, and putting one away (#2048): in memory.
             "chat_moves",
             "put_away_chat_move",
+            // The Repos view closed (V3, #8135): a window's hold on a plane let go, under
+            // `Viewers`' lock, in memory. It overtakes an async `repos_model` still out, so the
+            // window sends it only once its last ask has settled.
+            "repos_view_closed",
             // A move waiting on a sign-in prepared again (#3477): in memory, the preparing on its
             // own thread.
             "chat_move_signed_in",
@@ -507,7 +511,7 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "stuck_fine",
             "reopened_views",
             "reopened_layout",
-            "reopened_focus",
+            "reopened_focuses",
             "open_planes",
             "agents_stopped",
             "plane_at_launch",

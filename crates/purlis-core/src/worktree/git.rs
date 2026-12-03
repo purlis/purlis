@@ -132,6 +132,11 @@ pub const NETWORK: Duration = Duration::from_secs(120);
 /// two minutes, as a save's own writes ([`crate::planegit`]'s `WRITE`), still ends.
 pub const WRITES_INDEX: Duration = Duration::from_secs(120);
 
+/// The deadline for a call that writes git's own record of a branch folder (its registration's
+/// lock, taken or taken off): a write, not a read, so it is held to a write's limit, as a
+/// save's own writes are ([`crate::planegit`]'s `WRITE`), and a slow disk is not called stuck.
+pub const WRITES_RECORD: Duration = Duration::from_secs(120);
+
 /// Where to look for git when the inherited `PATH` is not to be trusted.
 ///
 /// Charter runs from a hook, so `PATH` is attacker-settable and `Command::new("git")` would
@@ -1203,6 +1208,9 @@ fn proxy_in_env() -> bool {
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
+/// The setting that resets every credential helper ([`Isolated::without_credential_helpers`]).
+const NO_HELPER: &str = "credential.helper=";
+
 /// The one-credential rule (charter `docs/git-policy.md`), put where no config file can
 /// relax it: every call that crosses a network goes over HTTPS with ONE forge CLI's token,
 /// never SSH, never a prompt, never a helper the operator's config happens to name.
@@ -1639,6 +1647,19 @@ impl NetworkRoute {
 }
 
 impl Isolated {
+    /// **The same, with every credential helper reset** (#8538): `credential.helper=` empty on
+    /// the command line, which git reads last, empties the list every config file built, the
+    /// helpers kept for one URL included. For git that reaches no network (a commit, a rebase
+    /// going on), which asks no credential: whatever helper a clone's own config names never
+    /// runs for it. Never for a network call, whose forge helper it would empty too.
+    #[must_use]
+    pub fn without_credential_helpers(mut self) -> Self {
+        if !self.config.iter().any(|setting| setting == NO_HELPER) {
+            self.config.push(NO_HELPER.to_owned());
+        }
+        self
+    }
+
     /// This isolation, its network calls going through `route`.
     #[must_use]
     pub fn through_route(mut self, route: NetworkRoute) -> Self {

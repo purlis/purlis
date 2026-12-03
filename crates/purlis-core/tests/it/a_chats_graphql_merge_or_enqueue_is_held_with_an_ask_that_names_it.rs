@@ -408,3 +408,73 @@ fn an_enqueue_that_uses_an_undeclared_variable_is_refused_and_asks_nobody() {
     assert!(!matches!(out, Outcome::Forward(_)), "{out:?}");
     assert!(asked.0.lock().unwrap().is_empty(), "{out:?}");
 }
+
+/// Merges held only because this machine has not accepted the project's policy (Broken or
+/// Waiting; #8647).
+struct Unaccepted;
+
+impl purlis_core::forge::mergestance::MergeStance for Unaccepted {
+    fn mode(&self) -> purlis_core::enforcement::Mode {
+        purlis_core::enforcement::Mode::Enforce
+    }
+
+    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+
+    fn unaccepted(&self) -> bool {
+        true
+    }
+}
+
+/// Where the pull request cannot be named and the merge is held only because the policy is not
+/// accepted here, the chat is told so, and that the person accepts it in the window (#8647): it
+/// used to hear only that nobody was asked, with nothing for the person to press.
+#[test]
+fn a_merge_held_by_an_unaccepted_policy_that_cannot_be_named_says_what_the_person_accepts() {
+    purlis_core::unsteered!();
+    let asked = Arc::new(Asked::default());
+    let sink = Arc::clone(&asked);
+    let s = Scene::tuned(Pulls, move |proxy| {
+        proxy
+            .with_held(Box::new(Sink(sink)))
+            .with_merge_stance(Arc::new(Unaccepted))
+    });
+    let out = mutate(&s, "enqueuePullRequest", "PR_nonumber");
+    let Outcome::Held(held) = &out else {
+        panic!("not answered with a reason: {out:?}");
+    };
+    assert!(
+        held.said.contains("policy isn't accepted on this machine"),
+        "{}",
+        held.said
+    );
+    assert!(held.said.contains("purlis's window"), "{}", held.said);
+    assert!(asked.0.lock().unwrap().is_empty());
+}
+
+/// What `gh pr merge` sends, on a repo with a merge queue as on any other (#8678): the whole
+/// input as one `$input` variable. It raises the same Ask, naming the pull request.
+#[test]
+fn gh_pr_merge_with_its_input_as_one_variable_raises_one_ask_that_names_it() {
+    purlis_core::unsteered!();
+    let (s, asked) = scene();
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            "mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: \
+             $input){clientMutationId}}",
+            serde_json::json!({
+                "input": {
+                    "pullRequestId": "PR_kwDO_1",
+                    "expectedHeadOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                }
+            }),
+        ),
+    );
+    let Outcome::Held(held) = &out else {
+        panic!("not held, so refused or forwarded: {out:?}");
+    };
+    assert!(held.said.contains("Ask 41"), "{}", held.said);
+    assert_eq!(*asked.0.lock().unwrap(), [seven()], "one ask");
+}

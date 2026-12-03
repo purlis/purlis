@@ -1183,6 +1183,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         stand_at: vec![stood.path.join("src")],
         unnamed: false,
         unknown: false,
+        unknown_why: None,
     };
     assert_eq!(
         dispatchplace::tidy_recorded(
@@ -1225,6 +1226,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         stand_at: Vec::new(),
         unnamed: false,
         unknown: false,
+        unknown_why: None,
     };
     let tidy = |open: &dispatchplace::OpenChats| {
         dispatchplace::tidy_recorded(
@@ -1243,6 +1245,7 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
         stand_at: Vec::new(),
         unnamed: false,
         unknown: false,
+        unknown_why: None,
     };
     assert_eq!(tidy(&unknown), Tidied::Kept);
     assert!(held.path.is_dir());
@@ -1283,6 +1286,7 @@ fn tidy_keeps_every_finished_folder_of_a_workspace_whose_claims_or_open_chats_ca
     // Nor while who is open is not known yet (R-069).
     let unknown = dispatchplace::OpenChats {
         unknown: true,
+        unknown_why: None,
         ..dispatchplace::OpenChats::nobody()
     };
     assert_eq!(tidy(&unknown), Tidied::Kept);
@@ -2342,4 +2346,53 @@ fn a_discard_whose_branch_has_two_recorded_bases_keeps_the_branch() {
         Ok(Discarded::BranchKept)
     );
     assert!(has_branch(&f, &lane.branch));
+}
+
+#[test]
+fn a_folder_another_removal_holds_is_kept_by_the_tidy_saying_so() {
+    purlis_core::unsteered!();
+    // A2.3: a folder another removal has marked is that removal's. The tidy leaves it, and its
+    // record says why in a word of its own, not "could not read".
+    let f = support::plane_with_clone("api");
+    let iso = Isolated::default();
+    let id = dispatchrecord::mint();
+    let lane = cut_for(&f, "marked meanwhile", &id);
+    let record = recorded_as(&f.plane, &id, &lane, 7, true);
+    let now: jiff::Timestamp = "2026-11-29T09:00:00Z".parse().unwrap();
+    purlis_core::prune::records_for(&f.plane, false, false, now).expect("the state is made");
+    let marking = purlis_core::prune::mark_removal(
+        &f.plane,
+        &purlis_core::sweep::Folder {
+            ws: f.ws.clone(),
+            repo: f.repo.clone(),
+            piece: lane.piece.clone(),
+        },
+        false,
+        false,
+        &purlis_core::pieces::Who::here(None, None, None),
+        now,
+    )
+    .unwrap()
+    .expect("recorded");
+
+    let tidied = dispatchplace::tidy_recorded(
+        &f.plane,
+        &dispatchrecord::read(&f.plane, &record).unwrap(),
+        &dispatchplace::OpenChats::nobody(),
+        &iso,
+        Forges::none(),
+    );
+    assert_eq!(tidied, Tidied::Kept);
+    assert!(
+        lane.path.is_dir(),
+        "a folder another removal holds was taken"
+    );
+    let kept = dispatchrecord::read(&f.plane, &record)
+        .unwrap()
+        .place
+        .worktree
+        .unwrap()
+        .kept;
+    assert_eq!(kept, vec![Kept::BeingRemoved]);
+    marking.ended(&f.plane, false, now).expect("ended");
 }

@@ -17,7 +17,7 @@
 //! It fails on each of [`BANNED`] in any of them, however the path is imported (`thread::sleep`,
 //! `sleep(` after a `use`, `time::Instant::now`), naming the file, the line and the call. The
 //! one allowance is the real clock's three reads, in [`ALLOWED`], read from its file and held
-//! exactly as `six_unsafe_blocks.rs` holds its audited blocks, so a second real-time read is a
+//! exactly as `seven_unsafe_blocks.rs` holds its audited blocks, so a second real-time read is a
 //! visible change to this test. The calls already there are [`DEBTS`], by file and count, each
 //! with its reason: one more fails, and a debt is paid off by the next ticket that edits its
 //! file, never by widening the rule.
@@ -33,16 +33,22 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::six_unsafe_blocks::rust_files;
+use super::seven_unsafe_blocks::rust_files;
 
 /// The core's modules of the effort: `crates/purlis-core/src/<name>.rs` and `<name>/`, and the
 /// `it` tests whose name has `<name>` as a word.
 const CORE_MODULES: [&str; 5] = ["sweep", "reposmodel", "measure", "finished", "mergewatch"];
 
 /// The app host's: the sweeper (phase 1's V2.3), the model's assembly and `repos_model`
-/// (V2.4), the measure worker (phase 2's D2) and the `MergeWatch` loop (phase 2's C2), under
-/// `app/src-tauri/src/`.
-const APP_MODULES: [&str; 4] = ["sweeper", "reposmodel", "measure", "mergewatch"];
+/// (V2.4), the emitter that coalesces `repos-model-changed` (V2.5), the measure worker (phase
+/// 2's D2) and the `MergeWatch` loop (phase 2's C2), under `app/src-tauri/src/`.
+const APP_MODULES: [&str; 5] = [
+    "sweeper",
+    "reposmodel",
+    "reposevents",
+    "measure",
+    "mergewatch",
+];
 
 /// R-606's calls, each by its full path. A written path that is one of these, or its last two
 /// or more segments, is the call; so is any path whose head a `use` brings in from one.

@@ -92,29 +92,152 @@ enum Asks<'a> {
     Forge(&'a (dyn Fn(&str, &str, &str) -> Request + Sync)),
     /// Only the RequestCache: no forge is asked.
     Cache(&'a RequestCache),
+    /// The RequestCache, and the forge on a miss, whose answer it keeps.
+    Cached(
+        &'a (dyn Fn(&str, &str, &str) -> Request + Sync),
+        &'a RequestCache,
+    ),
 }
 
-/// **The forge answers a sweep keeps** (design §4.3, C22): `by_head` answers, read from it by a
-/// cache-only sweep ([`Forges::cache_only`]). It is keyed as [`Forges::ask`] is asked, by
-/// workspace, repo and branch. Phase 1's is always empty; phase 2's C2 fills it from the merge
-/// watch and the startup resolution, and rekeys it where design §4.3's key (forge, repo path,
-/// head ref) needs.
-#[derive(Debug, Default)]
+/// How long a negative answer ([`Request::Open`] or [`Request::None`]) is kept at most (R-222,
+/// design §4.3, C22): a day, and never past a list change naming its branch.
+pub const NEGATIVE_LASTS: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// **Which answer the RequestCache holds** (design §4.3, C22): a forge, by kind and host, a
+/// repo's path on it, and a branch, the head ref of its newest request.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CacheKey {
+    pub kind: crate::forge::Kind,
+    /// The forge's host, lowercased.
+    pub host: String,
+    pub path: String,
+    pub head_ref: String,
+}
+
+impl CacheKey {
+    pub fn new(kind: crate::forge::Kind, host: &str, path: &str, head_ref: &str) -> Self {
+        Self {
+            kind,
+            host: host.to_ascii_lowercase(),
+            path: path.to_owned(),
+            head_ref: head_ref.to_owned(),
+        }
+    }
+}
+
+/// **The forge answers a sweep keeps** (R-222, design §4.3, C22): `by_head` answers with when
+/// each was read, in memory only, keyed by [`CacheKey`]. A cache-only sweep answers from it alone
+/// ([`Forges::cache_only`]), and a fresh one asks the forge on a miss and keeps what it heard
+/// ([`Forges::cached`]).
+///
+/// - **A negative answer** (`Open` or `None`) lasts [`NEGATIVE_LASTS`] at most, and never past
+///   [`RequestCache::forget`], which a list change naming the branch calls. After that the branch
+///   has no answer, so it reads [`Request::Unasked`] and its folder is kept.
+/// - **A positive answer** (`Merged` or `Closed`) lasts until a list change names the branch
+///   again. A stale one is harmless: `holding`'s ancestry check reads the local tip.
+/// - **`Unasked` is never kept**: it is no answer.
+///
+/// A sweep asks by workspace and repo; which forge and path each clone is is told to the cache
+/// by whoever watches its merges ([`RequestCache::bind`]), so a sweep reads no git to find it. A
+/// clone never bound has no answer.
 pub struct RequestCache {
-    answers: std::collections::BTreeMap<(String, String, String), Request>,
+    time: std::sync::Arc<dyn crate::forge::budget::Time>,
+    kept: std::sync::Mutex<Kept>,
+}
+
+#[derive(Debug, Default)]
+struct Kept {
+    /// Each answer and the wall time it was read, in milliseconds.
+    answers: std::collections::BTreeMap<CacheKey, (Request, u64)>,
+    /// Each bound clone, by workspace and repo: its forge's kind and host, and its path there.
+    clones: std::collections::BTreeMap<(String, String), (crate::forge::Kind, String, String)>,
+}
+
+impl std::fmt::Debug for RequestCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestCache")
+            .field("kept", &*self.held())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for RequestCache {
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 impl RequestCache {
-    /// A cache with no answer in it.
+    /// A cache with no answer in it, telling the time by `time`.
+    pub fn new(time: std::sync::Arc<dyn crate::forge::budget::Time>) -> Self {
+        Self {
+            time,
+            kept: std::sync::Mutex::new(Kept::default()),
+        }
+    }
+
+    /// A cache with no answer in it, on the system's clock.
     pub fn empty() -> Self {
-        Self::default()
+        Self::new(std::sync::Arc::new(crate::forge::budget::SystemClock::new()))
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Clone `repo` of `ws` is the repo at `path` on `kind`'s forge at `host`.
+    pub fn bind(&self, ws: &str, repo: &str, kind: crate::forge::Kind, host: &str, path: &str) {
+        self.held().clones.insert(
+            (ws.to_owned(), repo.to_owned()),
+            (kind, host.to_ascii_lowercase(), path.to_owned()),
+        );
+    }
+
+    /// Clone `repo` of `ws` is no longer known: its branches have no answer.
+    pub fn unbind(&self, ws: &str, repo: &str) {
+        self.held().clones.remove(&(ws.to_owned(), repo.to_owned()));
+    }
+
+    /// The key of `branch` of clone `repo` of `ws`, where the clone is bound.
+    pub fn key_of(&self, ws: &str, repo: &str, branch: &str) -> Option<CacheKey> {
+        let held = self.held();
+        let (kind, host, path) = held.clones.get(&(ws.to_owned(), repo.to_owned()))?;
+        Some(CacheKey::new(*kind, host, path, branch))
+    }
+
+    /// Keep `answer` for `key`, read now. [`Request::Unasked`] is no answer and is not kept.
+    pub fn keep(&self, key: CacheKey, answer: Request) {
+        if matches!(answer, Request::Unasked(_)) {
+            return;
+        }
+        let now = self.time.wall();
+        self.held().answers.insert(key, (answer, now));
+    }
+
+    /// **A list change named `key`'s branch** (C3.1): its answer, whatever it was, is dropped.
+    pub fn forget(&self, key: &CacheKey) {
+        self.held().answers.remove(key);
+    }
+
+    /// The answer kept for `key`, if one is and it still holds.
+    pub fn answer(&self, key: &CacheKey) -> Option<Request> {
+        let now = self.time.wall();
+        let mut held = self.held();
+        let (answer, read_at) = held.answers.get(key)?;
+        let negative = matches!(answer, Request::Open { .. } | Request::None);
+        let lasts = u64::try_from(NEGATIVE_LASTS.as_millis()).unwrap_or(u64::MAX);
+        if negative && now.saturating_sub(*read_at) >= lasts {
+            held.answers.remove(key);
+            return None;
+        }
+        Some(answer.clone())
     }
 
     /// The answer kept for `branch` of `repo` in `ws`, if one is.
     fn answered(&self, ws: &str, repo: &str, branch: &str) -> Option<Request> {
-        self.answers
-            .get(&(ws.to_owned(), repo.to_owned(), branch.to_owned()))
-            .cloned()
+        self.answer(&self.key_of(ws, repo, branch)?)
     }
 }
 
@@ -132,9 +255,14 @@ impl<'a> Forges<'a> {
 
     /// No forge: every ask is [`Request::Unasked`], as [`Forge::none`].
     pub fn none() -> Forges<'static> {
+        Forges(Asks::Forge(Self::unasked()))
+    }
+
+    /// The ask of no forge: [`Request::Unasked`] for every branch.
+    pub fn unasked() -> &'static (dyn Fn(&str, &str, &str) -> Request + Sync) {
         static NONE: fn(&str, &str, &str) -> Request =
             |_, _, _| Request::Unasked("no forge was asked".to_owned());
-        Forges(Asks::Forge(&NONE))
+        &NONE
     }
 
     /// **A forge that asks nothing** (R-087, D7.6): it answers only from `cache`, and sends no
@@ -142,6 +270,15 @@ impl<'a> Forges<'a> {
     /// folder is kept. git may still fetch the head of a request the cache names.
     pub fn cache_only(cache: &'a RequestCache) -> Self {
         Self(Asks::Cache(cache))
+    }
+
+    /// **A fresh sweep's forge** (R-222): it answers from `cache`, and asks `ask` only on a
+    /// miss, keeping what it answered.
+    pub fn cached(
+        ask: &'a (dyn Fn(&str, &str, &str) -> Request + Sync),
+        cache: &'a RequestCache,
+    ) -> Self {
+        Self(Asks::Cached(ask, cache))
     }
 
     /// What the forge says of `branch` of `repo` in `ws`.
@@ -154,8 +291,25 @@ impl<'a> Forges<'a> {
                         .to_owned(),
                 )
             }),
+            Asks::Cached(ask, cache) => {
+                if let Some(answer) = cache.answered(ws, repo, branch) {
+                    return answer;
+                }
+                let answer = ask(ws, repo, branch);
+                if let Some(key) = cache.key_of(ws, repo, branch) {
+                    cache.keep(key, answer.clone());
+                }
+                answer
+            }
         }
     }
+}
+
+/// **The repo clone `repo` of `ws` is on its forge**, as its `origin` names it and the plane
+/// declares it: what the merge watch keys a clone's closed list by (C2).
+pub fn repo_of(plane: &Path, ws: &str, repo: &str) -> Result<Repo, String> {
+    let clone = worktree::clone_dir(plane, ws, repo).map_err(|why| why.to_string())?;
+    Repo::of_clone(plane, &clone)
 }
 
 /// The forge of each clone of every workspace of the plane, as [`of_the_plane`] asks it.
@@ -315,8 +469,10 @@ pub fn holding(
     }
     if let Some(base) = merged {
         // Into its own base, as the clone records it; any other, or one either side cannot
-        // name, keeps the branch (R-065).
-        let own = worktree::recorded_base(&clone, branch);
+        // name, keeps the branch (R-065). A base recorded as a remote-tracking branch
+        // (`origin/x`, #8365) is the forge's branch `x`.
+        let own =
+            worktree::recorded_base(&clone, branch).map(|own| worktree::base_branch(&clone, &own));
         return Ok(match (base, own) {
             (Some(into), Some(own)) if into == own => Found::Merged(number),
             _ => Found::MergedElsewhere(number),

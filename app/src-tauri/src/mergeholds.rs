@@ -787,6 +787,10 @@ pub fn pressed(
     // Where the forge refused, the ask waits again, unanswered.
     if merged.is_ok() {
         answered(held, session, true);
+        // A merge purlis made is read at once (R-214).
+        if let Some(watches) = crate::mergewatch::app() {
+            watches.prompt_repo(repo);
+        }
     }
     held.chats().asks_may_have_moved();
     merged

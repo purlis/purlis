@@ -315,12 +315,13 @@ async fn still_waits<T>(waiting: &mut tokio::task::JoinHandle<T>) -> bool {
 }
 
 /// #8488: a view's end waits while a stream of the link is on its way to the window's link, and
-/// goes the moment it settles: the window reads the view's last screen before it hears it ended.
+/// goes the moment it settles: the relay hands on the view's last screen before its end.
 #[tokio::test(start_paused = true)]
 async fn a_views_end_waits_while_a_stream_of_its_link_settles() {
     let joining = Joining::default();
     let (unparked, early) = joining.joined(1, 7);
     assert!(unparked.is_none() && early.is_none());
+    its_stream_came(&joining, 1);
     let settling = joining.settling(&mut joining.lock());
 
     let mut ending = tokio::spawn({
@@ -415,6 +416,7 @@ async fn an_end_said_before_its_attachs_answer_is_told_after_it() {
         "not the window's yet"
     );
     let (_, early) = joining.joined(1, 7);
+    its_stream_came(&joining, 1);
 
     assert_eq!(early, Some(ViewEnd::ProgramEnded), "kept for its answer");
     assert_eq!(
@@ -489,6 +491,263 @@ async fn the_ends_said_on_a_link_that_ended_are_each_told() {
         told,
         vec![(10, ViewEnd::ProgramEnded), (20, ViewEnd::Closed)]
     );
+}
+
+/// D-8488-5: the other host opens a view's stream before it answers the attach and says the view
+/// ended, but the link carries each stream on a queue of its own, so the answer and the end can
+/// both come before the stream: the end waits for it to come, and then for its last byte.
+#[tokio::test(start_paused = true)]
+async fn an_answered_views_end_waits_for_its_stream_to_come() {
+    let joining = Joining::default();
+    let _ = joining.joined(1, 7);
+
+    let mut ending = tokio::spawn({
+        let joining = joining.clone();
+        async move { joining.ours_once_settled(1, ViewEnd::ProgramEnded).await }
+    });
+
+    tokio::time::sleep(PARKED_FOR / 2).await;
+    assert!(still_waits(&mut ending).await, "no end before its stream");
+    let mut comes = joining.settling(&mut joining.lock());
+    comes.is_of(&mut joining.lock(), 1);
+    assert!(still_waits(&mut ending).await, "nor before its last byte");
+    drop(comes);
+    assert_eq!(
+        at_once(ending).await.unwrap(),
+        Some(7),
+        "told once it settles"
+    );
+}
+
+/// D-8488-5: once the link accepts no more streams, an end waits for none still to come.
+#[tokio::test(start_paused = true)]
+async fn an_end_waits_for_no_stream_once_its_link_accepts_none() {
+    let joining = Joining::default();
+    let _ = joining.joined(1, 7);
+
+    let mut ending = tokio::spawn({
+        let joining = joining.clone();
+        async move { joining.ours_once_settled(1, ViewEnd::ProgramEnded).await }
+    });
+
+    assert!(still_waits(&mut ending).await, "its stream may still come");
+    joining.streams_ended();
+    assert_eq!(at_once(ending).await.unwrap(), Some(7));
+}
+
+/// D-8488-5: the ends the other host said are all handed on once its link has ended, even while
+/// the link's acceptor has not yet said it accepts no more: an answered view whose stream never
+/// came is told as it ended, at once, not after `PARKED_FOR`.
+#[tokio::test(start_paused = true)]
+async fn an_end_said_on_a_link_that_ended_waits_for_no_stream_its_acceptor_still_awaits() {
+    let (client, mut pushed, _window, _host) = a_window_with_views(&[10]).await;
+    let joining = Joining::default();
+    let _ = joining.joined(1, 10);
+    // The link's acceptor stays open: it has not said yet that no stream comes.
+    let (mut theirs, _ours) = a_link().await;
+    let views = theirs.acceptor();
+    let (said, ends) = mpsc::unbounded_channel();
+    said.send((1, ViewEnd::ProgramEnded)).unwrap();
+    drop(said);
+
+    join_views(views, ends, Arc::clone(&client), joining).await;
+
+    match tokio::time::timeout(PATIENCE, pushed.recv()).await {
+        Ok(Some(Pushed::ViewEnded { view, why })) => {
+            assert_eq!((view, why), (10, ViewEnd::ProgramEnded));
+        }
+        other => panic!("its end is told at once: {other:?}"),
+    }
+}
+
+/// #8539: a stream the other host opened and never says its header on is let go of once
+/// `PARKED_FOR` has passed since it came, and the ends of other views on its link wait for it no
+/// longer than that: here an end said halfway is told then, not a whole `PARKED_FOR` after it.
+#[tokio::test(start_paused = true)]
+async fn a_stream_that_never_says_its_header_is_let_go_of_and_holds_no_end_past_parked_for() {
+    let (client, _pushed, _window, _host) = a_window_with_views(&[7]).await;
+    let joining = Joining::default();
+    let _ = joining.joined(1, 7);
+    its_stream_came(&joining, 1);
+    // The other host opens a stream and stalls after its first byte.
+    let Stalled {
+        from,
+        theirs: mut silent,
+        by,
+        _link,
+    } = a_stream_that_stalls_after(&[purlis_session_protocol::view::VIEW]).await;
+    let settling = joining.settling(&mut joining.lock());
+    let joined = tokio::spawn(join_one(from, by, settling, client, joining.clone()));
+
+    tokio::time::sleep(PARKED_FOR / 2).await;
+    let mut ending = tokio::spawn({
+        let joining = joining.clone();
+        async move { joining.ours_once_settled(1, ViewEnd::ProgramEnded).await }
+    });
+    tokio::time::sleep_until(by - Duration::from_millis(1)).await;
+    assert!(
+        still_waits(&mut ending).await,
+        "held while the stream may still say it"
+    );
+    tokio::time::sleep(Duration::from_millis(1)).await;
+
+    assert_eq!(
+        at_once(ending).await.unwrap(),
+        Some(7),
+        "told as the silent stream is let go of"
+    );
+    at_once(joined).await.unwrap();
+    assert_eq!(joining.lock().unread, 0, "no stream is left unread");
+    its_stream_is_let_go_of(&mut silent).await;
+}
+
+/// #8654: a code stream that never says its transfer is let go of once `PARKED_FOR` has passed
+/// since it came, as a view's stream is, and not kept for ever.
+#[tokio::test(start_paused = true)]
+async fn a_code_stream_that_never_says_its_header_is_let_go_of_at_parked_for() {
+    let (client, _pushed, _window, _host) = a_window_with_views(&[]).await;
+    let joining = Joining::default();
+    let Stalled {
+        from,
+        theirs: mut silent,
+        by,
+        _link,
+    } = a_stream_that_stalls_after(&[code::CODE, 0]).await;
+    let settling = joining.settling(&mut joining.lock());
+    let mut joined = tokio::spawn(join_one(from, by, settling, client, joining));
+
+    tokio::time::sleep_until(by - Duration::from_millis(1)).await;
+    assert!(
+        still_waits(&mut joined).await,
+        "kept while it may still say its transfer"
+    );
+    tokio::time::sleep(Duration::from_millis(1)).await;
+
+    assert!(!still_waits(&mut joined).await, "let go of at its deadline");
+    its_stream_is_let_go_of(&mut silent).await;
+}
+
+/// #8654: `PARKED_FOR` runs from when `join_views` accepts a stream, not from when its join is
+/// first run: a join that first runs halfway still lets a silent stream go at the same moment.
+#[tokio::test(start_paused = true)]
+async fn a_silent_streams_deadline_runs_from_its_accept_not_its_joins_start() {
+    use std::future::Future;
+    use std::task::Poll;
+
+    let (client, _pushed, _window, _host) = a_window_with_views(&[7]).await;
+    let joining = Joining::default();
+    let (mut relays, mut others) = a_link().await;
+    let (_said, ends) = mpsc::unbounded_channel();
+    let mut joins = Box::pin(join_views(relays.acceptor(), ends, client, joining.clone()));
+    let mut silent = others.open().await.unwrap();
+    silent
+        .write_all(&[purlis_session_protocol::view::VIEW])
+        .await
+        .unwrap();
+    silent.flush().await.unwrap();
+    // `join_views` is run here, in this task, until it has accepted the stream, so the join it
+    // spawns has not run yet.
+    let mut tries = 0;
+    while !std::future::poll_fn(|cx| {
+        let _ = joins.as_mut().poll(cx);
+        Poll::Ready(joining.lock().unread == 1)
+    })
+    .await
+    {
+        tries += 1;
+        assert!(tries < 1000, "the stream is accepted");
+        tokio::task::yield_now().await;
+    }
+    let by = tokio::time::Instant::now() + PARKED_FOR;
+
+    // The clock moves on before the join is first run.
+    tokio::time::advance(PARKED_FOR / 2).await;
+    tokio::time::sleep_until(by - Duration::from_millis(1)).await;
+    assert_eq!(joining.lock().unread, 1, "kept until its deadline");
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+
+    assert_eq!(joining.lock().unread, 0, "let go of at its deadline");
+    its_stream_is_let_go_of(&mut silent).await;
+}
+
+/// #8539: a header that comes slowly, but within `PARKED_FOR`, still joins its view to the
+/// window.
+#[tokio::test(start_paused = true)]
+async fn a_header_said_slowly_within_parked_for_still_joins_its_view() {
+    let (client, _pushed, mut window, _host) = a_window_with_views(&[7]).await;
+    let joining = Joining::default();
+    let _ = joining.joined(1, 7);
+    let header = Header {
+        view: ViewId(1),
+        epoch: Epoch(0),
+        snapshot: 0,
+    }
+    .to_bytes();
+    let Stalled {
+        from,
+        theirs: mut slow,
+        by,
+        _link,
+    } = a_stream_that_stalls_after(&header[..1]).await;
+    let settling = joining.settling(&mut joining.lock());
+    tokio::spawn(join_one(from, by, settling, client, joining.clone()));
+
+    tokio::time::sleep_until(by - Duration::from_millis(1)).await;
+    slow.write_all(&header[1..]).await.unwrap();
+    slow.flush().await.unwrap();
+
+    let mut to = tokio::time::timeout(PATIENCE, window.accept())
+        .await
+        .expect("the window is sent the view's stream")
+        .unwrap();
+    let joined = Header::read_from(&mut to).await.unwrap();
+    assert_eq!((joined.view, joined.epoch), (ViewId(7), Epoch(1)));
+}
+
+/// A stream the other host opened, said its first bytes on and then stalled on.
+struct Stalled {
+    /// The relay's end of it, as accepted.
+    from: Stream,
+    /// The other host's end of it.
+    theirs: Stream,
+    /// When it must have said what it is: [`PARKED_FOR`] after the relay accepted it.
+    by: tokio::time::Instant,
+    /// The link it is on, kept open while the test runs.
+    _link: (Link, Link),
+}
+
+/// A stream the other host opens, says `first` on and then stalls on.
+async fn a_stream_that_stalls_after(first: &[u8]) -> Stalled {
+    let (mut relays, mut others) = a_link().await;
+    let mut theirs = others.open().await.unwrap();
+    theirs.write_all(first).await.unwrap();
+    theirs.flush().await.unwrap();
+    let from = relays.accept().await.unwrap();
+    Stalled {
+        from,
+        theirs,
+        by: tokio::time::Instant::now() + PARKED_FOR,
+        _link: (relays, others),
+    }
+}
+
+/// The relay has let go of the stream the other host's end `stalled` is of: it reads its end.
+async fn its_stream_is_let_go_of(stalled: &mut Stream) {
+    let mut rest = Vec::new();
+    let read = tokio::time::timeout(PATIENCE, stalled.read_to_end(&mut rest)).await;
+    assert!(
+        read.is_ok() && rest.is_empty(),
+        "the other host's stream is let go of: {read:?}"
+    );
+}
+
+/// The stream of the other host's view `theirs` came and has sent the client its last byte.
+fn its_stream_came(joining: &Joining, theirs: u32) {
+    let settled = joining.flowing(&mut joining.lock(), theirs);
+    drop(settled);
 }
 
 const PATIENCE: Duration = Duration::from_secs(5);

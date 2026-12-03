@@ -14,7 +14,7 @@
 //!   fresh repository, the base fetched from the forge with the person's credential, the chat's
 //!   pack taken in by git, which hashes every object. **One quarantine per push**, kept for its
 //!   ask, so the ask, the press and the files the push sends are read from the same objects
-//!   ([`Quarantines`]). A push goes on only when [`check_push_since`] says it changes no CI file; a
+//!   ([`Quarantines`]). A push goes on only when [`check_push_vouched`] says it changes no CI file; a
 //!   refusal, or an unreadable `ci_config_path`, sends nothing.
 //!
 //! **Tier** (ADR 0069): the quarantines are Machine, device-bound and rebuildable
@@ -41,7 +41,7 @@ use purlis_core::forgewire::{ExposeSecret, SecretString};
 use purlis_core::heldact::{
     Act, FetchingTrees, Handoff, HeldContext, NoClone, NotAdopted, OwnedWorld, PushCheck,
     Quarantine, Recorded, Requested, TipFiles, Trees, Unavailable, WorkflowCredential,
-    check_push_since, follow_published, published_as_approved,
+    check_push_vouched, follow_published, published_as_approved,
 };
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
@@ -226,22 +226,29 @@ impl WorkflowCredential for WorkflowOver {
     }
 
     fn secret(&self, _: &str) -> Result<Secret, Unavailable> {
-        use accounts::workflow::{CiPushCredential, for_ci_push};
+        use accounts::workflow::{CiPushCredential, Renewing, for_ci_push};
         let scope = HostScope::claim()
             .ok_or_else(|| Unavailable("only the app itself may make this push".to_owned()))?;
         let keyring = accounts::keyring_at(&self.config_root);
-        match for_ci_push(&scope, keyring.as_ref(), &self.account) {
+        match for_ci_push(
+            &scope,
+            &self.config_root,
+            keyring.as_ref(),
+            &self.account,
+            &Renewing::by_the_forge(),
+        ) {
             Ok(CiPushCredential::Token(token)) => Ok(Secret::new(token.expose_secret().to_owned())),
             Ok(CiPushCredential::NeedsPress) => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
             Ok(CiPushCredential::NotOffered) => Err(Unavailable(NOT_OFFERED.to_owned())),
+            // Why it was lost, so the person knows the press is not a mistake of theirs (#8543).
+            Ok(CiPushCredential::Ended(why)) => Err(Unavailable(why)),
             Err(why) => Err(Unavailable(why)),
         }
     }
 
-    fn refused(&self, _: &str) {
-        if let Some(scope) = HostScope::claim() {
-            self.drop_refused(&scope);
-        }
+    fn refused(&self, _: &str, refused: &Secret, may_renew: bool) -> Option<Secret> {
+        let scope = HostScope::claim()?;
+        self.after_refused(&scope, refused, may_renew)
     }
 }
 
@@ -280,14 +287,36 @@ impl WorkflowOver {
         }
     }
 
-    /// [`WorkflowCredential::refused`] once the host's scope is in hand: the dead second token is
+    /// [`WorkflowCredential::refused`] once the host's scope is in hand (#8576): a pair that can
+    /// still be renewed is renewed and pushed with once more, and only a dead second token is
     /// deleted, and the window told. Best effort: the ask has ended whatever the keychain says,
     /// and the next push reads the item again. The keychain's words name the item, never the
     /// token.
-    fn drop_refused(&self, scope: &HostScope) {
+    fn after_refused(
+        &self,
+        scope: &HostScope,
+        refused: &Secret,
+        may_renew: bool,
+    ) -> Option<Secret> {
+        use accounts::workflow::{AfterRefused, Renewing};
         let keyring = accounts::keyring_at(&self.config_root);
-        if let Err(why) = accounts::workflow::refused(scope, keyring.as_ref(), &self.account) {
-            tracing::warn!(account = %self.account.id, "a refused second sign-in stays: {why}");
+        let renewing = Renewing::by_the_forge();
+        match accounts::workflow::refused(
+            scope,
+            &self.config_root,
+            keyring.as_ref(),
+            &self.account,
+            &refused.to_secret_string(),
+            may_renew.then_some(&renewing),
+        ) {
+            Ok(AfterRefused::PushAgain(token)) => {
+                Some(Secret::new(token.expose_secret().to_owned()))
+            }
+            Ok(AfterRefused::Ended) => None,
+            Err(why) => {
+                tracing::warn!(account = %self.account.id, "a refused second sign-in stays: {why}");
+                None
+            }
         }
     }
 }
@@ -961,16 +990,21 @@ impl CiPushGate {
                 }
             }
         }
-        let trees = quarantine.trees();
         let already = (!created).then_some(&base);
-        match check_push_since(
+        // A CI file the push holds as a protected branch it merged has it on the forge now (an
+        // integration branch a merge of the default branch was made into) is no change of its own
+        // (#8588), where one such branch holds them all (#8715). The forge's protected branches
+        // are read only for a push that would otherwise be held or refused.
+        let checked = check_push_vouched(
             forge.kind(),
             config.as_deref(),
-            &trees,
+            &quarantine,
             &default_tip,
             already,
             tip,
-        ) {
+            || forge.protected_tips(repo),
+        );
+        match checked {
             PushCheck::NoCiFiles => Ok(()),
             PushCheck::Refuse(why) => refuse(why),
             PushCheck::CannotCheck(why) => {
@@ -1156,6 +1190,19 @@ impl HeldSinks for AppHeldSinks {
 
     fn forget(&self, session: u32) {
         self.quarantines.forget(session);
+    }
+
+    fn floors(
+        &self,
+        project: &Path,
+        chat: &str,
+        chain: Option<&str>,
+    ) -> purlis_core::forge::mergestance::ChatFloors {
+        use tauri::Manager as _;
+        match self.app.state::<crate::planes::Planes>().held_at(project) {
+            Some(held) => held.chats().route_floors(chat, chain),
+            None => purlis_core::forge::mergestance::ChatFloors::fixed(chain),
+        }
     }
 
     fn push_gate(

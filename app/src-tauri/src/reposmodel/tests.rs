@@ -229,16 +229,29 @@ pub(crate) fn sweeping(
 
 /// The app on Tauri's mock runtime, holding what `planes` holds.
 pub(crate) fn an_app(planes: Planes) -> tauri::App<MockRuntime> {
-    mock_builder()
-        .manage(planes)
+    let app = mock_builder()
         .build(tauri_context!(test = true))
-        .expect("the app builds")
+        .expect("the app builds");
+    app.manage(planes);
+    app.manage(crate::reposevents::Viewers::default());
+    app.manage(crate::planes::Showing::default());
+    app
 }
 
-/// `repos_model`, asked as the window asks it, driven to its answer on this thread.
+/// `repos_model`, asked as the main window asks it, driven to its answer on this thread.
 pub(crate) fn asked(app: &tauri::App<MockRuntime>, plane: &PlaneId) -> ReposModel {
-    tauri::async_runtime::block_on(super::repos_model(app.state(), plane.clone()))
-        .expect("an answer")
+    asked_by(app, crate::windows::MAIN, plane)
+}
+
+/// `repos_model`, asked as the window labelled `window` asks it.
+pub(crate) fn asked_by(app: &tauri::App<MockRuntime>, window: &str, plane: &PlaneId) -> ReposModel {
+    tauri::async_runtime::block_on(answer(
+        &app.state::<Planes>(),
+        &app.state::<crate::reposevents::Viewers>(),
+        window,
+        plane,
+    ))
+    .expect("an answer")
 }
 
 /// Each row of `alpha`, as `(repo, piece, state)`.
@@ -392,4 +405,198 @@ fn phase_one_says_no_merge_watch_has_run_and_steps_no_generation() {
         serde_json::json!({ "kind": "not_yet" })
     );
     assert_eq!(model.generation, 0);
+}
+
+#[test]
+fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_can_go() {
+    use purlis_core::reposmodel::{FolderState, Size};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str| ListedFolder {
+        folder: folder(piece),
+        branch: Some(piece.to_owned()),
+        path: std::path::PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
+        gone: false,
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![listed("quiet"), listed("busy")],
+            },
+        )]
+        .into(),
+        answers: [
+            (folder("quiet"), unfinished.clone()),
+            (folder("busy"), unfinished),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+    let known = |outputs: f64| Size::Known {
+        total: 10.0 * outputs,
+        build_outputs: outputs,
+        measured_at: at,
+        stale: false,
+    };
+    let measured = super::Measured {
+        sizes: [(folder("quiet"), known(2e9)), (folder("busy"), known(5e9))].into(),
+        mid_turn: super::MidTurn {
+            folders: vec![std::path::PathBuf::from("/plane/.worktrees/api/busy/app")],
+            everywhere: false,
+        },
+        ..super::Measured::default()
+    };
+
+    let model = super::assembled_with(Some(&seen), &measured);
+
+    let alpha = &model.workspaces[0];
+    let rows = &alpha.repos[0].folders;
+    assert_eq!(rows[0].size, known(2e9));
+    assert_eq!(rows[1].size, known(5e9));
+    assert!(rows.iter().all(|row| row.state == FolderState::Unfinished));
+    assert_eq!(alpha.totals.unmeasured, 0);
+    assert_eq!(
+        alpha.totals.can_go_build_outputs,
+        Some(2e9),
+        "the folder a chat is mid-turn in is out"
+    );
+    assert_eq!(alpha.totals.bytes, Some(70e9));
+
+    // A chat in its turn at the plane's root may be writing in any folder: none's outputs can
+    // go.
+    let anywhere = super::Measured {
+        mid_turn: super::MidTurn {
+            folders: Vec::new(),
+            everywhere: true,
+        },
+        ..measured
+    };
+    let model = super::assembled_with(Some(&seen), &anywhere);
+    assert_eq!(model.workspaces[0].totals.can_go_build_outputs, Some(0.0));
+}
+
+#[test]
+fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
+    // R-255's model half (D9.5): the worker's disks are the model's, one per filesystem, and
+    // each workspace carries the notice of the disk under pressure that holds its folders,
+    // beside its per-repo subtotals.
+    use purlis_core::measure::disks::Seen as Disks;
+    use purlis_core::reposmodel::{Disk, DiskNotice, Pressure, Size};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |ws: &str| Folder {
+        ws: ws.to_owned(),
+        repo: "api".to_owned(),
+        piece: "lane".to_owned(),
+    };
+    let listing = |ws: &str| Listing {
+        at,
+        repos: vec!["api".to_owned()],
+        folders: vec![ListedFolder {
+            folder: folder(ws),
+            branch: Some("lane".to_owned()),
+            path: std::path::PathBuf::from(format!("/{ws}/.worktrees/api/lane")),
+            gone: false,
+        }],
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned(), "beta".to_owned()],
+        listings: [
+            ("alpha".to_owned(), listing("alpha")),
+            ("beta".to_owned(), listing("beta")),
+        ]
+        .into(),
+        answers: [
+            (folder("alpha"), unfinished.clone()),
+            (folder("beta"), unfinished),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+    let disk = |mount: &str, free: f64, size: f64, pressure: Pressure| Disk {
+        mount: mount.to_owned(),
+        free_bytes: free,
+        size_bytes: size,
+        read_at: at,
+        pressure,
+        waiting_for_disk: Vec::new(),
+        hysteresis: 5e9,
+    };
+    let disks = Disks {
+        disks: vec![
+            disk("/alpha", 49e9, 400e9, Pressure::On { threshold: 50e9 }),
+            disk("/beta", 120e9, 1e12, Pressure::Off),
+        ],
+        notices: [(
+            "alpha".to_owned(),
+            vec![DiskNotice {
+                mount: "/alpha".to_owned(),
+            }],
+        )]
+        .into(),
+    };
+    let known = Size::Known {
+        total: 3e9,
+        build_outputs: 1e9,
+        measured_at: at,
+        stale: false,
+    };
+    let measured = super::Measured {
+        sizes: [(folder("alpha"), known.clone()), (folder("beta"), known)].into(),
+        disks: disks.clone(),
+        ..super::Measured::default()
+    };
+
+    let model = super::assembled_with(Some(&seen), &measured);
+
+    assert_eq!(model.disks, disks.disks, "one disk per filesystem");
+    let [alpha, beta] = &model.workspaces[..] else {
+        panic!("two workspaces")
+    };
+    assert_eq!(
+        alpha.notices,
+        [DiskNotice {
+            mount: "/alpha".to_owned()
+        }]
+    );
+    assert!(beta.notices.is_empty(), "beta's disk has room");
+    for ws in [alpha, beta] {
+        assert_eq!(
+            ws.repos[0].subtotal.bytes,
+            Some(3e9),
+            "{}'s per-repo subtotal",
+            ws.workspace
+        );
+    }
+}
+
+/// **`repos_model`, asked by the window labelled `window`**: what the command reads, through
+/// the door it passes.
+pub(crate) async fn answer(
+    planes: &Planes,
+    viewers: &crate::reposevents::Viewers,
+    window: &str,
+    plane: &PlaneId,
+) -> Result<ReposModel, String> {
+    let read = super::asked(planes, viewers, window, plane)?;
+    crate::answer("repos_model", super::READING, read).await
 }

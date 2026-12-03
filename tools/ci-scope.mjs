@@ -184,6 +184,7 @@ export const READ_BY_RUST = [
   "app/src/writeSites.json",
   "app/src/invisible.cases.json",
   "app/src/reposModel.rows.json",
+  "app/src/ReposView.tracer.json",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",

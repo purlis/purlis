@@ -1376,6 +1376,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // row alone. A chat never turns off, or shortens, when the app may end another chat.
     "hibernate_after",
     "set_hibernate_after",
+    // What this window shows, told to the merge watches (C2, #8155): the window's own focus sets
+    // how often purlis reads the forge. A link has no window to show, and a chat never paces
+    // the reads.
+    "merge_watch_focus",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on
@@ -1754,7 +1758,7 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "recent_planes",
     "relaunch_ask",
     "rename_chat",
-    "reopened_focus",
+    "reopened_focuses",
     "reopened_layout",
     "reopened_views",
     "repo_instructions",
@@ -1763,6 +1767,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "repos_changed",
     // The Repos view's model (V2.4, #8133): a read the linked window draws as the window does.
     "repos_model",
+    // The Repos view closed (V3, #8135): the linked window lets go of its hold, as it took it.
+    "repos_view_closed",
     "resize_session",
     "reveal_branch_path",
     // Try now of a pool's runner whose link is down (#7134): the window's act.

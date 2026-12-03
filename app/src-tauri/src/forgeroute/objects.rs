@@ -36,6 +36,12 @@
 //! head repo that is gone (a deleted fork), an answer of another shape and a forge that could not
 //! be reached all answer `None`, and the core refuses the update.
 //!
+//! **A branch's tip** ([`ObjectRepo::branch_tip`]) is asked for a workflow dispatch (#8381),
+//! which runs at the tip of the branch its `ref` names: `ref(qualifiedName: "refs/heads/…")
+//! { target { oid } }` by repo owner and name, the branch as a variable. GitHub only; not
+//! cached, and fail closed as a head is: no such branch, or a forge that could not be asked,
+//! answers `None`, and the core refuses the dispatch.
+//!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
 use std::collections::{HashMap, VecDeque};
@@ -75,6 +81,9 @@ const HEAD_BY_NODE: &str = "query($id: ID!) { node(id: $id) { \
 const HEAD_OF_MERGE_REQUEST: &str = "query($path: ID!, $iid: String!) { project(fullPath: $path) { \
     mergeRequest(iid: $iid) { sourceBranch diffHeadSha sourceProject { fullPath } } } }";
 
+const BRANCH_TIP: &str = "query($owner: String!, $name: String!, $ref: String!) { \
+    repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) { target { oid } } } }";
+
 /// By number: `number` is a parsed integer, so it is written into the query, and the repo's owner
 /// and name go as variables.
 fn head_by_number(number: u64) -> String {
@@ -96,14 +105,14 @@ pub trait NodeRepos: Send + Sync {
 
     /// `Ok(Some(number))` for a pull request, `Ok(None)` for any other node, `Err` when the forge
     /// could not be asked: what a held merge names (#7543). A lookup that cannot say answers
-    /// `Ok(None)`, and the merge is refused with a reason instead of asked about.
+    /// `Ok(None)`, and the merge is refused with a reason instead of asked about. **No default**
+    /// (#8647): one that said `Ok(None)` stood in for the forge's own answer, and no held
+    /// GraphQL merge was ever asked about.
     fn pull_number_of_node(
         &self,
-        _request: &CredentialRequest,
-        _id: &str,
-    ) -> Result<Option<u64>, String> {
-        Ok(None)
-    }
+        request: &CredentialRequest,
+        id: &str,
+    ) -> Result<Option<u64>, String>;
 
     /// `Ok(Some(head))` for a pull request whose head repo and branch the forge names,
     /// `Ok(None)` for anything else it answered (no such pull request, a head repo that is
@@ -114,6 +123,17 @@ pub trait NodeRepos: Send + Sync {
         _pull: PullRef<'_>,
     ) -> Result<Option<PullHead>, String> {
         Err("this lookup does not read a pull request's head".to_owned())
+    }
+
+    /// `Ok(Some(oid))` for a branch of `request`'s repo the forge knows, `Ok(None)` for one it
+    /// does not, `Err` when it could not be asked. The default cannot ask.
+    fn branch_tip(
+        &self,
+        _request: &CredentialRequest,
+        _repo: &str,
+        _branch: &str,
+    ) -> Result<Option<String>, String> {
+        Err("this lookup does not read a branch's tip".to_owned())
     }
 }
 
@@ -177,30 +197,6 @@ impl ForgeLookup {
         }
         Ok(reply.out)
     }
-
-    fn pull_number_of_node(
-        &self,
-        request: &CredentialRequest,
-        id: &str,
-    ) -> Result<Option<u64>, String> {
-        let forge = Forge {
-            kind: ForgeKind::GitHub,
-            host: api_host(&request.host, request.port),
-        };
-        let tokens = Arc::new(RouteToken {
-            credentials: self.credentials.clone(),
-            request: request.clone(),
-        });
-        let transport = over_https(&forge, tokens).map_err(|e| e.to_string())?;
-        let call = Call::graphql(NUMBER_QUERY, vec![Field::text("id", id)], LOOKUP_TIMEOUT);
-        let reply = transport
-            .send(&forge, &call)
-            .map_err(|why| why.said().to_owned())?;
-        if !reply.ok() {
-            return Err(reply.said(ForgeKind::GitHub));
-        }
-        number_in(&reply.out)
-    }
 }
 
 /// The pull request number a lookup's answer names. `Ok(None)` where the node is not there or is
@@ -218,6 +214,14 @@ impl NodeRepos for ForgeLookup {
         id: &str,
     ) -> Result<Option<String>, String> {
         repo_in(&self.ask(request, QUERY, vec![Field::text("id", id)])?)
+    }
+
+    fn pull_number_of_node(
+        &self,
+        request: &CredentialRequest,
+        id: &str,
+    ) -> Result<Option<u64>, String> {
+        number_in(&self.ask(request, NUMBER_QUERY, vec![Field::text("id", id)])?)
     }
 
     fn pull_head(
@@ -263,6 +267,40 @@ impl NodeRepos for ForgeLookup {
         };
         head_in(pull)
     }
+
+    fn branch_tip(
+        &self,
+        request: &CredentialRequest,
+        repo: &str,
+        branch: &str,
+    ) -> Result<Option<String>, String> {
+        if request.kind != purlis_core::forge::proxy::Kind::GitHub {
+            return Ok(None);
+        }
+        let (owner, name) = repo
+            .split_once('/')
+            .ok_or_else(|| "the repo is not owner/name".to_owned())?;
+        let answer = self.ask(
+            request,
+            BRANCH_TIP,
+            vec![
+                Field::text("owner", owner),
+                Field::text("name", name),
+                Field::text("ref", &format!("refs/heads/{branch}")),
+            ],
+        )?;
+        tip_in(&answer)
+    }
+}
+
+/// The tip a branch lookup's answer names: `Ok(None)` where the forge knows no such branch.
+fn tip_in(answer: &str) -> Result<Option<String>, String> {
+    let json: serde_json::Value = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
+    Ok(json["data"]["repository"]["ref"]["target"]["oid"]
+        .as_str()
+        .filter(|oid| oid.len() == 40 && oid.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned))
 }
 
 /// The head a pull request's answer names: its branch and the lower-case repo it is in. `Ok(None)`
@@ -494,6 +532,23 @@ impl ObjectRepo for RunObjects {
         }
         let request = self.request_on(kind, host)?;
         self.lookup.pull_head(&request, pull).ok().flatten()
+    }
+
+    fn branch_tip(
+        &self,
+        kind: purlis_core::forge::proxy::Kind,
+        host: &str,
+        repo: &str,
+        branch: &str,
+    ) -> Option<String> {
+        if kind != purlis_core::forge::proxy::Kind::GitHub {
+            return None;
+        }
+        let request = self.request_on(kind, host)?;
+        self.lookup
+            .branch_tip(&request, repo, branch)
+            .ok()
+            .flatten()
     }
 }
 
