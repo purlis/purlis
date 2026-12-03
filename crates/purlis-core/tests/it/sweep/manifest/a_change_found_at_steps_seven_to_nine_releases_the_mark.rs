@@ -145,3 +145,54 @@ fn a_change_found_at_steps_seven_to_nine_releases_the_mark() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// What is mounted: nothing, but asking it touches `README.md`'s modification time, as a
+/// change landing after M0 and the judge, which `git status` reads as no change at all.
+struct TouchesWhenAsked(PathBuf);
+
+impl mounts::Mounts for TouchesWhenAsked {
+    fn below(&self, _folder: &Path) -> std::io::Result<Option<PathBuf>> {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(self.0.join("README.md"))?;
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))?;
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_change_after_the_judge_is_found_by_the_walk_alone() {
+    // Step 9 asks the `Mounts` seam after M0 is taken; the touch it makes leaves the content
+    // as committed, so the judge (git's reading) finds nothing, and only the walk compared
+    // with M0 before the move can keep the folder.
+    purlis_core::unsteered!();
+    let (f, done) = plane_and_folder("done");
+    let records = Memory::new().unwrap();
+    let touches = TouchesWhenAsked(done.clone());
+    let how = How {
+        trigger: purlis_core::sweep::Trigger::You,
+        mounts: Some(&touches),
+    };
+    let scope = Scope::Folders(vec![folder(&f, "done")]);
+    let (swept, said) = swept_as(
+        &f.plane,
+        scope,
+        super::super::removal::you(),
+        &records,
+        &OpenChats::nobody,
+        &how,
+    );
+    assert_eq!(
+        kinds_of(&records, "done"),
+        [StepKind::Marked, StepKind::Released],
+        "{said:?}\n{swept:?}"
+    );
+    assert!(done.join("README.md").is_file(), "{said:?}");
+    assert!(!locked_by_purlis(&f, "done"), "{said:?}");
+    assert!(swept.failed.is_empty(), "{swept:?}");
+    assert_eq!(
+        swept.kept.iter().map(|(_, k)| k.why()).collect::<Vec<_>>(),
+        ["it changed while purlis was removing it"],
+        "{swept:?}"
+    );
+}

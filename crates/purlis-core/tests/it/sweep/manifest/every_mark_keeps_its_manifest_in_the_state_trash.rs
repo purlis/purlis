@@ -23,6 +23,7 @@ fn mark(n: u128) -> ulid::Ulid {
 
 #[test]
 fn every_mark_keeps_its_manifest_in_the_state_trash() {
+    purlis_core::unsteered!();
     let mut wrong = Vec::new();
     // No EXDEV: the app state's trash; one: the project's; two: another disk, in place.
     for (exdev, lands) in [(0, "State"), (1, "Project"), (2, "in place")] {
@@ -70,6 +71,7 @@ fn every_mark_keeps_its_manifest_in_the_state_trash() {
 
 #[test]
 fn a_tampered_manifest_fails_its_digest() {
+    purlis_core::unsteered!();
     let l = laid();
     let id = mark(4);
     let lines = b"{\"p\":\"notes.md\"}\n";

@@ -945,8 +945,13 @@ fn a_hung_git_inside_a_mark_fails_git_busy_at_two_minutes() {
     let stopped_at = Arc::new(AtomicU64::new(0));
     let up = {
         let (clock, stopped_at, started) = (clock.clone(), stopped_at.clone(), started.clone());
-        Arc::new(move |_pid: u32| {
+        let hung = Arc::new(std::sync::Mutex::new(None::<u32>));
+        Arc::new(move |pid: u32| {
             if !started.exists() {
+                return false;
+            }
+            // The clock runs for the hung call alone: the unlock after it is a call of its own.
+            if *hung.lock().unwrap().get_or_insert(pid) != pid {
                 return false;
             }
             let now = clock.fetch_add(1_000, Ordering::SeqCst);

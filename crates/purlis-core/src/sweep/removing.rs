@@ -622,7 +622,7 @@ impl Stop {
             Self::Kept(kept) => Kept::from(kept.clone()).why(),
             Self::Failed(FailWhy::GitBusy) => GIT_TOOK_TOO_LONG.to_owned(),
             Self::Failed(FailWhy::Git(why)) => why.clone(),
-            Self::Failed(other) => format!("{other:?}"),
+            Self::Failed(_) => "git could not finish checking this folder".to_owned(),
         }
     }
 }
@@ -633,7 +633,23 @@ pub(crate) const GIT_TOOK_TOO_LONG: &str =
 
 /// [`unread`]'s reason, as a [`Stop`].
 fn unread_stop(why: String) -> Stop {
-    Stop::Kept(PruneKept::NotFinished(finished::NotFinished::Unread(why)))
+    Stop::Kept(PruneKept::NotFinished(finished::NotFinished::Unread(
+        plainly(&why),
+    )))
+}
+
+/// `text` as one plain line, whole (D28.14): an error here may carry a name from the folder or
+/// git's own words, which anyone with the folder could write. A control character parts words,
+/// and what draws as nothing or turns the text around goes; nothing is cut.
+fn plainly(text: &str) -> String {
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -686,10 +702,12 @@ fn before_the_move(
             unlock_own(plane, &one.folder, mark.id)
         });
         answer = Some(match (judged, unlocked) {
+            // purlis's own lock left on git's record is said, whatever the judge found: it is
+            // a failure to see to, never folded into a reason to keep.
+            (_, (Err(why), _)) => Err(Stop::Failed(FailWhy::Git(plainly(&why)))),
             (Err(stop), _) => Err(stop),
-            (Ok(()), (Err(why), _)) => Err(Stop::Failed(FailWhy::Git(why))),
             (Ok(()), (Ok(()), true)) => Err(Stop::Failed(FailWhy::GitBusy)),
-            (Ok(()), (Ok(()), false)) => unchanged_since_judged(plane, one, mark),
+            (Ok(()), (Ok(()), false)) => unchanged_since_judged(),
         });
     });
     match (checked, answer) {
@@ -725,7 +743,11 @@ fn in_place_steps(
         asked
             .records
             .keep_manifest(mark, &m0.tree_lines)
-            .map_err(|why| unread_stop(format!("its manifest could not be kept: {why}")))?;
+            .map_err(|why| {
+                unread_stop(format!(
+                    "purlis could not keep its list of what is in it: {why}"
+                ))
+            })?;
         // Step 9: the full judge, in place.
         if let Some(kept) = mounted(asked, &path, &m0) {
             return Err(Stop::Kept(PruneKept::Mounted(kept)));
@@ -759,23 +781,25 @@ thread_local! {
 
 /// **After the judge, no git** (R-100): the folder walked again with M0's build outputs and
 /// compared with M0; any difference, or a walk that cannot be made, keeps it.
-fn unchanged_since_judged(_plane: &Path, _one: &Candidate, _mark: &Mark) -> Result<(), Stop> {
-    #[cfg(unix)]
-    {
-        let Some((path, record, m0)) = TAKEN.with(|held| held.borrow_mut().take()) else {
-            return Err(unread_stop(
-                "its manifest was not taken before it was judged".to_owned(),
-            ));
-        };
-        return match super::manifest::again(&path, &record, &m0) {
-            Ok(m1) if m1.same(&m0) => Ok(()),
-            Ok(_) => Err(unread_stop(CHANGED_WHILE_REMOVING.to_owned())),
-            Err(why) => Err(unread_stop(format!(
-                "purlis could not read all of it: {why}"
-            ))),
-        };
+#[cfg(unix)]
+fn unchanged_since_judged() -> Result<(), Stop> {
+    let Some((path, record, m0)) = TAKEN.with(|held| held.borrow_mut().take()) else {
+        return Err(unread_stop(
+            "it could not be judged again before it was removed".to_owned(),
+        ));
+    };
+    match super::manifest::again(&path, &record, &m0) {
+        Ok(m1) if m1.same(&m0) => Ok(()),
+        Ok(_) => Err(unread_stop(CHANGED_WHILE_REMOVING.to_owned())),
+        Err(why) => Err(unread_stop(format!(
+            "purlis could not read all of it: {why}"
+        ))),
     }
-    #[allow(unreachable_code)]
+}
+
+/// Off unix, A2.4's judge alone stands before the move (R-622): there is no walk to compare.
+#[cfg(not(unix))]
+fn unchanged_since_judged() -> Result<(), Stop> {
     Ok(())
 }
 

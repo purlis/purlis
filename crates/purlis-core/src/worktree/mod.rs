@@ -1610,8 +1610,9 @@ pub(crate) fn lock_registration(
 }
 
 /// **Takes git's lock off the registration of `piece`** where purlis's `mark` wrote it
-/// (A2.3, R-131): `Ok(false)` where git lists it no more or it is not locked; a lock for any
-/// other reason is a refusal, and is left.
+/// (A2.3, R-131): `Ok(true)` where it took it off; `Ok(false)` where git lists it no more,
+/// it is not locked, or its lock is not this mark's, which is left as it is (A3b.1: every way out
+/// of a removal unlocks, and only its own lock). A refusal where git would not unlock it.
 pub(crate) fn unlock_registration(
     plane: &Path,
     ws: &str,
@@ -1630,18 +1631,10 @@ pub(crate) fn unlock_registration(
     let Some(reason) = &found.locked else {
         return Ok(false);
     };
+    // A lock that is not this mark's is not this removal's to take off: it is left, as git's
+    // own, and there is nothing to do.
     if crate::sweep::purlis_locked(reason) != Some(mark) {
-        return Err(Refusal::Stuck {
-            what: "worktree unlock".into(),
-            terminal: format!(
-                "git's record of '{piece}' is locked by something other than this removal, so \
-                 purlis left it as it is"
-            ),
-            window: format!(
-                "Something other than this removal locked git's record of '{piece}', so purlis \
-                 left it as it is."
-            ),
-        });
+        return Ok(false);
     }
     let at = within_workspace(plane, ws, &found.path)?;
     let unlocked = git::run(

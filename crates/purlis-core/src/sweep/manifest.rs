@@ -22,7 +22,8 @@
 //! that is not UTF-8, a folder that is not the one just read when it is opened (swapped between
 //! the read and the open). A folder on another device than the root's is a mount point: it is
 //! recorded, never walked into, and named in [`Manifest::mounted`], which is how the `Mounts`
-//! seam reads mounts off Linux ([`super::mounts`]).
+//! seam reads mounts off Linux ([`super::mounts`]). So is the root itself, where it is on another
+//! device than the folder it is in.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,8 @@ pub struct Manifest {
     /// The checkout's lines, as they are kept at step 8 (`<state>/trash/<mark>.manifest`):
     /// [`bound`] checks them against `tree`.
     pub tree_lines: Vec<u8>,
-    /// The first folder below the root on another device than the root's, where one is.
+    /// The root, where it is on another device than the folder it is in; else the first folder
+    /// below it on another device than its own, where one is.
     pub mounted: Option<PathBuf>,
     /// The build outputs, relative to the folder: a later walk reads them from here, with no git.
     outputs: Vec<String>,
@@ -179,6 +181,12 @@ impl Walk<'_> {
         let top = opened(&above, name, &read)?;
         self.root_dev = read.dev;
         self.line(&json!({"root": {"dev": read.dev, "ino": read.ino}}));
+        // A disk mounted at the folder itself is on another device than the folder it is in:
+        // named, and never walked into, as a mount below it is not.
+        if read.dev != above.identity()?.0 {
+            self.mounted = Some(root.to_path_buf());
+            return Ok(());
+        }
         self.below(&top, "")
     }
 

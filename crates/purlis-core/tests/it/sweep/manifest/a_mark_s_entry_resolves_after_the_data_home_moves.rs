@@ -14,6 +14,7 @@ use super::super::trash::laid;
 
 #[test]
 fn a_mark_s_entry_resolves_after_the_data_home_moves() {
+    purlis_core::unsteered!();
     let l = laid();
     let data = l.state.parent().unwrap().parent().unwrap().to_path_buf();
     let mark = Mark {

@@ -1816,9 +1816,9 @@ pub const TRASH: &str = "trash";
 
 #[cfg(unix)]
 pub mod intent;
-#[cfg(any(test, feature = "test-support"))]
 #[cfg(unix)]
 pub mod manifest;
+#[cfg(any(test, feature = "test-support"))]
 mod memory;
 pub mod mounts;
 mod reading;

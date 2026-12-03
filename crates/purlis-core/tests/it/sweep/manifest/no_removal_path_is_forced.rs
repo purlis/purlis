@@ -58,6 +58,7 @@ fn forced_calls(text: &str) -> Vec<String> {
 
 #[test]
 fn no_removal_path_is_forced() {
+    purlis_core::unsteered!();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sweep");
     let mut paths: Vec<String> = vec!["sweep.rs".into(), "prune.rs".into()];
     for entry in std::fs::read_dir(&dir).unwrap().flatten() {

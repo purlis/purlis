@@ -68,6 +68,7 @@ impl Rename for AcrossOnce {
 
 #[test]
 fn a_cross_device_rename_maps_to_the_next_place() {
+    purlis_core::unsteered!();
     // The raw error itself, on every OS this runs on.
     let exdev = io::Error::from_raw_os_error(libc::EXDEV);
     assert_eq!(exdev.kind(), io::ErrorKind::CrossesDevices);

@@ -66,3 +66,31 @@ fn the_manifest_sees_a_touched_file_and_not_git_status() {
     assert_ne!(touched.tree, m2.tree, "a touched file was not seen");
     assert_eq!(touched.record, m2.record);
 }
+
+#[test]
+fn a_folder_that_is_itself_a_mount_point_is_named_mounted() {
+    // Off Linux the walk is the `Mounts` seam: a disk mounted at the folder itself is on
+    // another device than the folder it is in, and is named as mounted, never walked into as
+    // if it were a plain folder.
+    purlis_core::unsteered!();
+    use std::os::unix::fs::MetadataExt as _;
+    let Some(mounted) = ["/dev", "/System/Volumes/Data", "/run", "/tmp"]
+        .into_iter()
+        .map(std::path::Path::new)
+        .find(|at| {
+            let (Ok(it), Some(Ok(above))) = (
+                std::fs::symlink_metadata(at),
+                at.parent().map(std::fs::symlink_metadata),
+            ) else {
+                return false;
+            };
+            it.is_dir() && it.dev() != above.dev()
+        })
+    else {
+        panic!("no mount point to read on this machine");
+    };
+    let record = tempfile::tempdir().unwrap();
+    let m = manifest::take(mounted, record.path(), Vec::new()).expect("named, never walked into");
+    assert_eq!(m.mounted.as_deref(), Some(mounted), "{}", mounted.display());
+    assert_eq!(m.entries, 0, "nothing below a mount point is read");
+}
