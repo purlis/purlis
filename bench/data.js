@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796288753321,
+  "lastUpdate": 1796289064816,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67116,6 +67116,48 @@ window.BENCHMARK_DATA = {
             "value": 102.171716,
             "unit": "ms",
             "extra": "median of 5 runs: 101.977, 102.022, 102.172, 102.573, 103.160 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c",
+          "message": "The leak guard cuts a one-letter flag's value after the whole letter, never inside it (#8771) (#8773)\n\nSources::add_tails indexed a short flag's value from byte 2, which panics\nwhen the flag letter is wider than a byte (-¡$x, \"A¡``-¡`# \"). A panic\nis an allow. The cut is now after the letter's width, and flag_values'\ncluster tail likewise. The proptest's two seeds are recorded, with a unit\ntest for each width of letter.\n\nCloses #8771.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X3BJGFX7J7W9PPBCWHY7J0\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T08:19:29Z",
+          "tree_id": "a180e41fe1b10998176236dadeee384a7977cf13",
+          "url": "https://github.com/purlis/purlis/commit/e19990c7b5ce9f97a550f2b832ca8bdbdeb9c41c"
+        },
+        "date": 1796289055190,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6826099999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.679, 0.679, 0.683, 0.686, 0.690 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.627198,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.392, 16.472, 16.627, 16.675, 16.754 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.159974,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.916, 102.029, 102.160, 102.173, 102.624 ms"
           }
         ]
       }
