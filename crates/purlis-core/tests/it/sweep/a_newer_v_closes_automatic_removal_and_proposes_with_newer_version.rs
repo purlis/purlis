@@ -1,0 +1,95 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A store of a newer purlis closes automatic removal** (R-105, the `v` rule): a Removed
+//! file or an intent record with a `"v"` this build does not know makes the version check
+//! answer `Because::NewerVersion`, and every finished folder is proposed with it; with only
+//! `"v":1` lines the check passes, and proposals carry `Because::NotChosenYet`.
+
+use std::path::PathBuf;
+
+use purlis_core::sweep::{self, Because, Mark, Mode, Records, Removal, RemovedLine, Scope, Step};
+
+use super::super::support;
+use super::{cut, swept};
+
+/// A `Records` over two store folders, Removed's and the intent record's, that reads their
+/// version and writes nothing.
+struct Stores {
+    removed: PathBuf,
+    removing: PathBuf,
+}
+
+impl Records for Stores {
+    fn step(&self, _: &Mark, _: Step) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn removed(&self, _: &RemovedLine) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn open_marks(&self, _: &str) -> std::io::Result<Vec<Mark>> {
+        Ok(Vec::new())
+    }
+    fn lock_mark(&self, _: &Mark) -> std::io::Result<Option<purlis_core::filelock::Held>> {
+        Ok(None)
+    }
+    fn newer_version(&self) -> std::io::Result<bool> {
+        sweep::newer_version_in(&[&self.removed, &self.removing])
+    }
+}
+
+fn because_of_each(v_removed: u32, v_removing: u32) -> Vec<Removal> {
+    let f = support::plane_with_clone("api");
+    cut(&f.plane, "alpha", "api", "one");
+    cut(&f.plane, "alpha", "api", "two");
+    let state = tempfile::tempdir().unwrap();
+    let removed = state.path().join("removed-folders/alpha");
+    let removing = state.path().join("removing");
+    std::fs::create_dir_all(&removed).unwrap();
+    std::fs::create_dir_all(&removing).unwrap();
+    std::fs::write(
+        removed.join("2026-11.jsonl"),
+        format!("{{\"v\":1,\"id\":\"a\"}}\n{{\"v\":{v_removed},\"id\":\"b\"}}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        removing.join("01JDQ.jsonl"),
+        format!("{{\"v\":{v_removing},\"mark\":\"01JDQ\",\"step\":\"marked\"}}\n"),
+    )
+    .unwrap();
+    let stores = Stores { removed, removing };
+    let (answer, _) = swept(
+        &f.plane,
+        Scope::Every {
+            ws: vec!["alpha".to_owned()],
+        },
+        Mode::Propose,
+        &stores,
+    );
+    assert_eq!(answer.proposed.len(), 2, "{:?}", answer.kept);
+    answer.proposed.into_iter().map(|(_, how)| how).collect()
+}
+
+#[test]
+fn a_newer_v_closes_automatic_removal_and_proposes_with_newer_version() {
+    purlis_core::unsteered!();
+    let newer = Removal::Proposed(Because::NewerVersion);
+    assert_eq!(
+        because_of_each(2, 1),
+        [newer.clone(), newer.clone()],
+        "a newer Removed"
+    );
+    assert_eq!(
+        because_of_each(1, 2),
+        [newer.clone(), newer],
+        "a newer intent record"
+    );
+    let not_yet = Removal::Proposed(Because::NotChosenYet);
+    assert_eq!(because_of_each(1, 1), [not_yet.clone(), not_yet]);
+    // UI.8's sentence, word for word (spec.md's Window copy row V1.2 owns).
+    assert_eq!(
+        sweep::said::NEWER_VERSION,
+        "A newer purlis is managing this project's folders. Update purlis to remove folders \
+         here again."
+    );
+}

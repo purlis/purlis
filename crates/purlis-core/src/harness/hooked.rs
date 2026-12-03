@@ -625,9 +625,15 @@ impl HookAsks {
 
     /// Withdraws hook ask `id`: its hook went away, or the harness answered it in the pane.
     pub fn withdraw(&self, id: &AskId) -> bool {
+        self.withdraw_as(id, Refused::Withdrawn)
+    }
+
+    /// Withdraws hook ask `id`, an answer to it refused afterwards as `why`: its hook's host was
+    /// lost, say, so nothing waits for its answer (#3800).
+    pub fn withdraw_as(&self, id: &AskId, why: Refused) -> bool {
         let mut waiting = self.waiting();
         waiting.remove(id);
-        self.asks.withdraw(id)
+        self.asks.withdraw_as(id, why)
     }
 
     /// Stops holding every ask past its deadline at `now`, and says which, so each hook can

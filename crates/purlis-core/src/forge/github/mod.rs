@@ -148,6 +148,7 @@ impl GitHub {
             url: pr.url,
             state: state_of(record, &doing)?,
             head: head.to_string(),
+            base: record["base"]["ref"].as_str().map(str::to_owned),
         }))
     }
 

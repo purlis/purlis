@@ -1399,8 +1399,68 @@ fn the_browsers_left_on_this_machines_host_reach_the_put_back_through_the_routin
     let left = world.sessions.browsers_left();
 
     assert_eq!(left.len(), 1);
-    assert_eq!(left[0].program, "01J9BRWSR000000000000000000");
+    assert_eq!(left[0].browser.program, "01J9BRWSR000000000000000000");
+    assert_eq!(left[0].pool, None, "this machine's own");
     assert!(world.sessions.browsers_left().is_empty(), "each once");
+}
+
+/// #3380, #4434: a browser left on a pool's runner reaches the put back too, named by its pool,
+/// so it is taken back or ended there: none runs on with no row or tab.
+#[test]
+fn the_browsers_left_on_a_pools_runner_reach_the_put_back_named_by_their_pool() {
+    let world = a_world();
+    world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap();
+    world
+        .builds
+        .leaves_a_browser(a_left_browser("01J9BRWSR000000000000000001"));
+    world
+        .here
+        .leaves_a_browser(a_left_browser("01J9BRWSR000000000000000002"));
+
+    let mut left: Vec<(Option<String>, String)> = world
+        .sessions
+        .browsers_left()
+        .into_iter()
+        .map(|left| (left.pool, left.browser.program))
+        .collect();
+    left.sort();
+
+    assert_eq!(
+        left,
+        [
+            (None, "01J9BRWSR000000000000000002".to_owned()),
+            (
+                Some("builds".to_owned()),
+                "01J9BRWSR000000000000000001".to_owned()
+            ),
+        ]
+    );
+}
+
+fn a_left_browser(program: &str) -> purlis_session_protocol::session::HeldProgram {
+    purlis_session_protocol::session::HeldProgram {
+        program: program.into(),
+        kind: purlis_session_protocol::session::ProgramKind::Browser,
+        number: 0,
+        process: Some(4343),
+        run: None,
+        exit: None,
+        confined: None,
+        plan: None,
+        sandbox: None,
+        cols: 1280,
+        rows: 800,
+        driver: None,
+        note: None,
+        logins: Vec::new(),
+        prompt_key: None,
+        armed_skills: None,
+        skills_not_there: None,
+        pools_held: None,
+    }
 }
 
 /// Every method of the window's chats' host that has a default is one the routing says, so no
@@ -1413,9 +1473,14 @@ fn the_routing_says_every_method_of_a_chats_host() {
         let at = source.find(opening).expect("the block");
         let block = &source[at..];
         let end = block.find("\n}\n").expect("its end");
-        block[..end]
-            .lines()
-            .filter_map(|line| line.strip_prefix("    fn "))
+        // A `#[cfg(test)]` method (`notes_have_settled`, #7431) is a test's wait on the host
+        // it is given, never an answer the routing could lose: production does not have it.
+        let lines: Vec<&str> = block[..end].lines().collect();
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at == 0 || lines[*at - 1].trim() != "#[cfg(test)]")
+            .filter_map(|(_, line)| line.strip_prefix("    fn "))
             .filter_map(|rest| rest.split(['(', '<']).next())
             .map(str::to_owned)
             .collect()
@@ -1426,6 +1491,9 @@ fn the_routing_says_every_method_of_a_chats_host() {
     // (`FetchingBack`), and what a fresh runner's end asks, and a fetch asks of each host, is that
     // host's own. `link_down` and `link_now` (#7134) are each host's own too: the routing answers
     // for them by pool, as `runners_down` and `link_pool_now`.
+    // `stayed_on` (#8506) is what the routing asks each host it left on a draining runner, as it
+    // names that host's browsers, and `let_go_of_its_link` (#8507) what it asks of a host it
+    // made to ask a pool no workspace runs on now.
     let its_own = [
         "link_down",
         "link_now",
@@ -1436,6 +1504,8 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "programs_have_ended",
         "reaches_runner",
         "let_go_of_runner",
+        "stayed_on",
+        "let_go_of_its_link",
     ];
     let unsaid: Vec<&String> = every
         .iter()
@@ -1579,4 +1649,216 @@ fn a_finished_task_left_on_this_machine_is_read_and_closed_here() {
     );
     assert_eq!(world.here.closed_left(), [7]);
     assert!(world.builds.terminal().is_empty());
+}
+
+/// A window with `app`'s chats on `builds`, each host of `builds` a new one, kept in the order it
+/// was made: what drains one runner after another.
+fn a_window_making_a_host_each_time(
+    machine: &AMachine,
+) -> (RoutedSessions, Arc<Mutex<Vec<Pretend>>>) {
+    let made: Arc<Mutex<Vec<Pretend>>> = Arc::default();
+    let to_a_pool: ToAPool = {
+        let made = Arc::clone(&made);
+        Arc::new(move |pool| match pool {
+            "builds" => {
+                let host = Pretend::default();
+                host.on_a_runner();
+                made.lock().unwrap().push(host.clone());
+                Ok(Box::new(host) as Box<dyn SessionHost>)
+            }
+            other => Err(format!("pool {other} is not kept")),
+        })
+    };
+    let setting = Arc::clone(&machine.setting);
+    let runs_on: RunsOn = Arc::new(move |workspace, _start| {
+        Ok(workspace.and_then(|workspace| setting.lock().unwrap().get(workspace).cloned()))
+    });
+    let store: Arc<dyn KeptPlaces> = machine.store.clone();
+    let window = RoutedSessions::new(
+        Path::new("/planes/a"),
+        Box::new(machine.here.clone()),
+        runs_on,
+        on_pools(),
+        to_a_pool,
+    )
+    .keeping_chats(ChatsKept::in_places(store));
+    window.when_one_ends(Arc::new(|_, _| {}));
+    (window, made)
+}
+
+fn a_chat_of_app(window: &RoutedSessions) -> u32 {
+    window
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .expect("it starts on the pool")
+        .number
+}
+
+/// The host `made[index]`, as the window made it.
+fn made_host(made: &Arc<Mutex<Vec<Pretend>>>, index: usize) -> Pretend {
+    made.lock().unwrap()[index].clone()
+}
+
+/// The first host's runner drains while `stayed` run there, a chat starts on the pool's runner
+/// now, then the drain is over and a fetch lets go of the first host (#8472).
+fn a_fetch_lets_go_of_the_first_host(
+    window: &RoutedSessions,
+    made: &Arc<Mutex<Vec<Pretend>>>,
+) -> u32 {
+    made_host(made, 0).drains();
+    let moved_on = a_chat_of_app(window);
+    assert_eq!(
+        made.lock().unwrap().len(),
+        2,
+        "a host for the pool's runner now"
+    );
+    made_host(made, 0).its_runner_is_gone();
+    let _ = fetch_back_pool(
+        &window.shared,
+        &window.to_a_pool,
+        &window.draining_of,
+        "builds",
+        "app",
+        false,
+    );
+    moved_on
+}
+
+/// **A chat whose host a fetch let go of is still read through that host after the pool's next
+/// runner drains too** (#8472): the next drain's start does not put it on the host it never ran
+/// on, so it still says it ended with its runner, and its close reaches the host that has it.
+#[test]
+fn a_chat_on_a_host_a_fetch_let_go_of_is_read_there_through_a_second_drain() {
+    let machine = AMachine::new();
+    let (window, made) = a_window_making_a_host_each_time(&machine);
+    let stayed = a_chat_of_app(&window);
+    a_fetch_lets_go_of_the_first_host(&window, &made);
+    made_host(&made, 0).program_ends_with_its_runner(stayed);
+    assert!(window.lost_with_its_runner(stayed));
+
+    made_host(&made, 1).drains();
+    a_chat_of_app(&window);
+    assert_eq!(made.lock().unwrap().len(), 3, "a host for the runner after");
+
+    assert!(
+        window.lost_with_its_host(stayed) && window.lost_with_its_runner(stayed),
+        "read through the host it ran on"
+    );
+    assert_eq!(window.close(stayed), Ok(()), "closed where it ran");
+    assert!(lock(&window.shared.chats).get(&stayed).is_none());
+    assert!(lock(&window.shared.stayed).get(&stayed).is_none());
+}
+
+/// **A host a fetch let go of is kept only while a chat of it is** (#8472): a close lets go of it
+/// for one, and a number that lands on this machine for the last.
+#[test]
+fn a_host_a_fetch_let_go_of_goes_with_the_last_of_its_chats() {
+    let machine = AMachine::new();
+    let (window, made) = a_window_making_a_host_each_time(&machine);
+    let (closed, landed) = (a_chat_of_app(&window), a_chat_of_app(&window));
+    a_fetch_lets_go_of_the_first_host(&window, &made);
+    made_host(&made, 0).program_ends_with_its_runner(closed);
+    made_host(&made, 0).program_ends_with_its_runner(landed);
+    let kept = Arc::downgrade(&host_of(&window.shared, closed).expect("it is kept"));
+
+    assert_eq!(window.close(closed), Ok(()));
+    assert!(kept.upgrade().is_some(), "a chat of it is still open");
+    window.landed_here(landed);
+    assert!(kept.upgrade().is_none(), "let go of with its last chat");
+    assert!(!window.lost_with_its_runner(landed));
+}
+
+/// **A chat lost with its runner leaves its record at once** (#8472): no runner is left to ask
+/// for it, as for one whose runner went after it ended.
+#[test]
+fn a_chat_lost_with_its_runner_leaves_its_record_at_once() {
+    let machine = AMachine::new();
+    let window = machine.window();
+    window.when_one_ends(Arc::new(|_, _| {}));
+    let number = a_chat_of_app(&window);
+    machine.builds.program_ends_with_its_runner(number);
+    window.chats_kept.settled();
+    assert!(machine.kept().is_empty());
+}
+
+/// The end of a put back that took no browser back (#8533), once its let-go has run.
+fn a_put_back_that_took_nothing_back(window: &RoutedSessions) {
+    window.close_what_was_not_reattached();
+    window.browsers_put_back(&[]);
+    window.let_go_has_run();
+}
+
+/// **The host the put back made to settle a chat kept on a pool no workspace runs on now is let
+/// go of** (#8533, #4590): nothing of the window's runs there once the chat is closed.
+#[test]
+fn a_host_the_put_back_made_to_settle_a_moved_off_pools_chat_is_let_go_of() {
+    let machine = AMachine::new();
+    let kept = machine.a_chat_left_on_builds();
+    machine.moves_app_to(None);
+    let window = machine.window();
+
+    a_put_back_that_took_nothing_back(&window);
+
+    assert!(!machine.kept().contains(&kept), "the chat is settled");
+    assert_eq!(machine.builds.links_let_go(), 1);
+}
+
+/// **A host of a pool no workspace runs on now that the put back did not make to settle a chat
+/// is left alone** (#8533): a move or a start made it, and what it does is its own.
+#[test]
+fn a_host_of_a_moved_off_pool_the_put_back_did_not_make_is_left_alone() {
+    let machine = AMachine::new();
+    machine.moves_app_to(None);
+    let window = machine.window();
+    window
+        .move_in("builds", &[])
+        .expect("a move is asked of the pool");
+
+    a_put_back_that_took_nothing_back(&window);
+
+    assert_eq!(machine.builds.links_let_go(), 0);
+}
+
+/// **A chat's fresh runner is never let go of by the put back** (#8533, #4569): no workspace runs
+/// on it, and no chat may be held there now, but its own end lets it go, once its work came back.
+#[test]
+fn a_chats_fresh_runner_is_left_alone_by_the_put_back() {
+    let (world, fresh) = a_world_with_a_fresh_runner();
+    assert!(
+        !world.sessions.left_running_on(7, FRESH),
+        "asked, it has no chat there"
+    );
+    assert!(lock(&world.sessions.shared.pools).contains_key(FRESH));
+
+    a_put_back_that_took_nothing_back(&world.sessions);
+
+    assert_eq!(fresh.links_let_go(), 0);
+}
+
+/// **The end of a put back never waits on a fetch** (#8533): its let-go waits for the fetch on a
+/// thread of its own, and runs once the fetch is over. Opening the project goes on meanwhile.
+#[test]
+fn the_end_of_a_put_back_never_waits_on_a_fetch() {
+    let machine = AMachine::new();
+    machine.a_chat_left_on_builds();
+    machine.moves_app_to(None);
+    let window = Arc::new(machine.window());
+    let fetch = lock(&window.shared.fetching);
+
+    let (ended, put_back_ended) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let window = Arc::clone(&window);
+        move || {
+            window.close_what_was_not_reattached();
+            window.browsers_put_back(&[]);
+            ended.send(()).expect("the test waits");
+        }
+    });
+    put_back_ended
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the put back ends while the fetch runs");
+    assert_eq!(machine.builds.links_let_go(), 0, "not while the fetch runs");
+
+    drop(fetch);
+    window.let_go_has_run();
+    assert_eq!(machine.builds.links_let_go(), 1);
 }

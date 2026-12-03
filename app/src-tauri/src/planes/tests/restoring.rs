@@ -195,73 +195,6 @@ fn a_quit_while_chats_come_back_leaves_every_chat_in_the_record() {
     });
 }
 
-/// #2004: a window whose chats run in its own process puts none back before its gate lets it,
-/// so a session host a crashed window left has ended the chats it kept first; and a gate that
-/// refuses puts none back and leaves the record as it was.
-#[cfg(unix)]
-#[test]
-fn no_chat_is_put_back_before_the_gate_lets_it_and_none_when_it_refuses() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let root = a_plane_with_chats(&dir.path().join("plane"), 2);
-    let host = Pretend::default();
-    let (asked, entered) = std::sync::mpsc::channel::<()>();
-    let (open, opened) = std::sync::mpsc::channel::<()>();
-    let (asked, opened) = (Mutex::new(asked), Mutex::new(opened));
-    let planes = planes_on(&[&host], &dir.path().join("config")).putting_back_chats_after(
-        Arc::new(move || {
-            let _ = asked.lock().unwrap().send(());
-            opened
-                .lock()
-                .unwrap()
-                .recv()
-                .map_err(|_| "the gate stayed shut".to_owned())
-        }),
-    );
-
-    let plane = approve_and_open(&planes, &root);
-    let held = planes.held(&plane).expect("it is held");
-    // The gate is asked, and holds: a start comes only after it answers.
-    entered
-        .recv_timeout(SOON)
-        .expect("the gate is asked before anything starts");
-    assert!(
-        host.asked().is_empty(),
-        "a chat started before the gate let it"
-    );
-    assert_eq!(held.chats().drawn_now().len(), 2, "each still has its tab");
-
-    open.send(()).expect("the gate opens");
-    until("both chats to start", || held.chats().open_now().len() == 2);
-    planes.let_go_of_all();
-
-    // A gate that refuses, on the thread that asks: once the open returns, the put back is
-    // over, nothing started, and the record still holds every chat.
-    let refusing = tempfile::tempdir().expect("a directory");
-    let root = a_plane_with_chats(&refusing.path().join("plane"), 2);
-    let host = Pretend::default();
-    let planes = {
-        let host = host.clone();
-        Planes::telling(
-            Arc::new(|_: Moved| {}),
-            crate::Shipped::default(),
-            Some(refusing.path().join("config")),
-        )
-        .running_sessions_on(Arc::new(move |_, _: &std::path::Path| {
-            Box::new(host.clone())
-        }))
-        .putting_back_chats_after(Arc::new(|| Err("a host still runs them".to_owned())))
-    };
-    let plane = approve_and_open(&planes, &root);
-    let held = planes.held(&plane).expect("it is held");
-    assert!(host.asked().is_empty(), "a chat started past a refusal");
-    assert!(held.chats().open_now().is_empty());
-    planes.let_go_of_all();
-    let kept = reopen::read_or_refusal(&root).expect("the record reads");
-    let mut names: Vec<String> = kept.chats.iter().map(|chat| chat.name.clone()).collect();
-    names.sort();
-    assert_eq!(names, ["chat 1", "chat 2"], "the record lost a chat");
-}
-
 /// **One project's chats that hang as they start hold up no other project's, nor a Retry**
 /// (the operator's report of 2026-11-03: one project of three came back, and Retry seemed
 /// stuck). The projects share one gate, as the app's do.
@@ -391,37 +324,6 @@ fn a_project_with_nothing_to_put_back_says_it_is_ready_with_none_of_none() {
     planes.let_go_of_all();
 }
 
-/// **A project whose chats are not put back says it failed, and why** (#5322): a gate that
-/// refuses (#2004) is a real error, not a project with no chats.
-#[cfg(unix)]
-#[test]
-fn a_project_whose_chats_the_gate_refuses_says_it_failed_with_why() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let root = a_plane_with_chats(&dir.path().join("plane"), 2);
-    let (planes, told) = telling_ready(
-        planes_on(&[&Pretend::default()], &dir.path().join("config"))
-            .putting_back_chats_after(Arc::new(|| Err("a host still runs them".to_owned()))),
-    );
-
-    let plane = approve_and_open(&planes, &root);
-
-    until("the project to say it failed", || {
-        !told.lock().unwrap().is_empty()
-    });
-    assert_eq!(
-        *told.lock().unwrap(),
-        [ProjectReady {
-            plane,
-            outcome: ProjectOutcome::Failed {
-                error: "a host still runs them".to_owned(),
-            },
-        }]
-    );
-    planes.let_go_of_all();
-}
-
-/// A record that cannot be read puts nothing back, and the project says it failed with the
-/// refusal rather than that it is ready with none of none.
 #[cfg(unix)]
 #[test]
 fn a_project_whose_record_is_refused_says_it_failed_with_the_refusal() {
@@ -506,48 +408,6 @@ fn retrying_a_project_whose_chat_still_will_not_start_says_it_is_still_short() {
         told[1].outcome,
         ProjectOutcome::Ready { back: 2, wanted: 3 }
     );
-    planes.let_go_of_all();
-}
-
-/// **A project whose gate refused comes back when it lets** (#5324): the chats it registered
-/// and did not start are the ones that start, once each.
-#[cfg(unix)]
-#[test]
-fn retrying_a_project_the_gate_refused_puts_its_chats_back() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let root = a_plane_with_chats(&dir.path().join("plane"), 2);
-    let refusing = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let gate = {
-        let refusing = Arc::clone(&refusing);
-        Arc::new(move || {
-            if refusing.load(std::sync::atomic::Ordering::SeqCst) {
-                Err("a host still runs them".to_owned())
-            } else {
-                Ok(())
-            }
-        })
-    };
-    let (planes, told) = telling_ready(
-        planes_on(&[&Pretend::default()], &dir.path().join("config"))
-            .putting_back_chats_after(gate),
-    );
-    let plane = approve_and_open(&planes, &root);
-    until("the project to say it failed", || {
-        !told.lock().unwrap().is_empty()
-    });
-
-    refusing.store(false, std::sync::atomic::Ordering::SeqCst);
-    planes.retry_project(&plane).expect("it is held");
-
-    until("the project to say it is ready", || {
-        told.lock().unwrap().len() == 2
-    });
-    assert_eq!(
-        told.lock().unwrap()[1].outcome,
-        ProjectOutcome::Ready { back: 2, wanted: 2 }
-    );
-    let held = planes.held(&plane).expect("it is held");
-    assert_eq!(held.chats().open_now().len(), 2);
     planes.let_go_of_all();
 }
 
@@ -671,5 +531,153 @@ fn a_chat_forgotten_after_it_did_not_start_keeps_its_closed_record() {
             .collect::<Vec<_>>(),
         [(2, id.as_str())]
     );
+    planes.let_go_of_all();
+}
+
+/// **A project's Retry starts its missing chats through the restore gate** (#8409): a launch
+/// still starting another project's chats keeps its place, and the retried chat waits its turn
+/// with theirs, never starting beside every start the gate lets through. Two are missing, so
+/// the Retry starts them on hands of their own, as a launch does.
+#[cfg(unix)]
+#[test]
+fn retrying_a_project_starts_its_missing_chats_through_the_restore_gate() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 4);
+    let host = Pretend::default();
+    host.refuses_number(2, "its program went");
+    host.refuses_number(3, "its program went");
+    let gate = Arc::new(crate::restoring::Gate::letting(1, Duration::from_secs(60)));
+    crate::restoring::one_gate_in_this_test(Arc::clone(&gate));
+    let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say it is ready", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let held = planes.held(&plane).expect("it is held");
+    host.stops_refusing(2);
+    host.stops_refusing(3);
+    // Another project's start holds the gate's one place.
+    let elsewhere = gate.enter(Path::new("/restoring/elsewhere"), &|| {
+        crate::restoring::Rank {
+            heavy: true,
+            behind: false,
+            hidden: false,
+        }
+    });
+
+    std::thread::scope(|scope| {
+        let retry = scope.spawn(|| planes.retry_project(&plane));
+        // Far longer than a start on this host takes.
+        std::thread::sleep(Duration::from_millis(500));
+        let waited = !retry.is_finished() && held.chats().open_now().len() == 2;
+        drop(elsewhere);
+        let retried = retry.join().expect("the retry").expect("it is held");
+        assert!(waited, "the retried chat started past the gate");
+        assert_eq!(retried.started.len(), 2);
+    });
+    assert_eq!(held.chats().open_now().len(), 4);
+    planes.let_go_of_all();
+}
+
+/// **A Retry while its chats are still starting joins that put back and says how far it has
+/// got** (#8409): the row says "Still restoring: 1 of 3 chats back", and nothing starts twice.
+#[cfg(unix)]
+#[test]
+fn retrying_a_project_still_putting_its_chats_back_says_how_many_are_back_so_far() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 3);
+    let host = Pretend::default();
+    host.hangs_number(2);
+    host.hangs_number(3);
+    let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+    let plane = approve_and_open(&planes, &root);
+    let held = planes.held(&plane).expect("it is held");
+    until("the first chat to start", || {
+        held.chats().open_now().len() == 1
+    });
+
+    let retried = planes.retry_project(&plane).expect("it is held");
+
+    assert!(retried.started.is_empty());
+    assert_eq!(
+        retried.restoring,
+        Some(super::StillRestoring { back: 1, wanted: 3 })
+    );
+    host.lets_go(2);
+    host.lets_go(3);
+    until("the project to say it is ready", || {
+        !told.lock().unwrap().is_empty()
+    });
+    assert_eq!(told.lock().unwrap().len(), 1, "told once");
+    planes.let_go_of_all();
+}
+
+/// **A Retry waiting at the restore gate when the quit begins starts nothing** (#8409), as a
+/// launch's start does: the chat stays among the ones waiting, in the record the quit writes.
+#[cfg(unix)]
+#[test]
+fn a_retry_waiting_at_the_restore_gate_starts_nothing_once_the_quit_has_begun() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 2);
+    let host = Pretend::default();
+    host.refuses_number(2, "its program went");
+    let gate = Arc::new(crate::restoring::Gate::letting(1, Duration::from_secs(60)));
+    crate::restoring::one_gate_in_this_test(Arc::clone(&gate));
+    let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say it is ready", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let held = planes.held(&plane).expect("it is held");
+    host.stops_refusing(2);
+    let elsewhere = gate.enter(Path::new("/restoring/elsewhere"), &|| {
+        crate::restoring::Rank {
+            heavy: true,
+            behind: false,
+            hidden: false,
+        }
+    });
+
+    std::thread::scope(|scope| {
+        let retry = scope.spawn(|| planes.retry_project(&plane));
+        // Far longer than a start on this host takes: the retry waits at the gate.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!retry.is_finished(), "the retry did not wait at the gate");
+        // The quit begins while it waits.
+        held.chats().write_last(|_| {});
+        drop(elsewhere);
+        let retried = retry.join().expect("the retry").expect("it is held");
+        assert!(
+            retried.started.is_empty(),
+            "a chat started after the quit began"
+        );
+    });
+    assert_eq!(held.chats().open_now().len(), 1);
+    assert_eq!(held.chats().would_not_start().len(), 1);
+    planes.let_go_of_all();
+}
+
+/// **A Retry that joins a put back knowing of no chat yet says nothing of how far it has got**
+/// (#8409): before the record's chats are registered, while a Retry reads it again, or for a
+/// record with none, the row says it is loading, never "Still restoring: 0 of 0 chats back".
+#[cfg(unix)]
+#[test]
+fn a_retry_joining_a_put_back_with_no_chat_known_yet_says_nothing_of_how_far_it_has_got() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 0);
+    let host = Pretend::default();
+    let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say it is ready", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let held = planes.held(&plane).expect("it is held");
+    // As it stands before `begin_reopen` has registered the record's chats.
+    *super::lock_put_back(&held) = super::PutBack::Going { wanted: 0 };
+
+    let retried = planes.retry_project(&plane).expect("it is held");
+
+    assert_eq!(retried.restoring, None);
+    *super::lock_put_back(&held) = super::PutBack::Done { wanted: 0 };
     planes.let_go_of_all();
 }

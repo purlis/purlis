@@ -772,6 +772,9 @@ fn an_idle_kept_runner_is_suspended_and_its_desktop_runs_it_again() {
             .await
             .expect("the hold waited, and no longer than its time")
             .expect("the runner came back and holds the project");
+        // What it runs has ended as its view is attached, so the runner says the view ended as
+        // it sends its last screen: the desktop's relay hands the window that screen first
+        // (#8488, `a_view_of_a_program_that_ended_reaches_the_window_before_its_end`).
         let said = ran(
             &window,
             &mut views,

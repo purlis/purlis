@@ -1,7 +1,7 @@
 # Your sign-in, brokered: one approach for every forge
 
-**Proposed 2026-11-20; brought in line with what was built, round 10, 2026-11-21.** Round 1 (numbered 0127 there; 0127 is the project-policy ADR on
-`m75-policy`) proposed a per-owner App and GitLab project tokens, and four reviewers rejected it.
+**Proposed 2026-11-20; brought in line with what was built, round 10, 2026-11-21.** Round 1 (numbered 0127 there; the project-policy ADR,
+now 0133, held 0127 on `m75-policy`) proposed a per-owner App and GitLab project tokens, and four reviewers rejected it.
 Round 2 proposed per-user tokens as the base and a bot as an opt-in second mode; the person
 rejected two modes. Round 3 was one approach. Three reviewers (security, feasibility, coverage)
 read round 3 and said **fixes needed, the shape stands**; round 4 folded the steward's rulings on
@@ -1825,5 +1825,7 @@ liveness), and the held-act quarantine (app-owned, rebuildable).
 
 ## Amendments
 
-An amendment to this decision is a file of its own in [`0128/`](0128/), named
-`<yyyy-mm-dd>-<slug>.md`, never a section added to this record (#1982).
+The amendments to this decision are files of their own in [`0128/`](0128/), one per
+amendment, named `<yyyy-mm-dd>-<slug>.md`. A new amendment is a new file there and never a
+section added to this record, so two pull requests that amend it do not touch the same lines
+(#1982).

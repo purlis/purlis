@@ -14,21 +14,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
-const PUBLISHING = ["release.yml", "runner-image.yml", "operator-image.yml"];
+import { jobLines } from "./workflow-jobs.mjs";
 
-/** The jobs of a workflow's text, by name, each its lines with comments dropped. */
-function jobs(text) {
-  const lines = text.split("\n");
-  const out = new Map();
-  let current = null;
-  for (const line of lines.slice(lines.indexOf("jobs:") + 1)) {
-    if (/^\S/.test(line)) break;
-    if (/^ {2}[\w-]+:$/.test(line)) out.set((current = line.trim().slice(0, -1)), []);
-    else if (current && !line.trim().startsWith("#")) out.get(current).push(line);
-  }
-  return out;
-}
+const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+// `parity-fixture-images.yml` publishes too (#8009): it signs no provenance, so only the first
+// check reaches it, and its pins are its digests, checked by an anonymous pull. So does
+// `runner-image-base.yml` (#8248), whose attest pins its provenance to the commit it built.
+const PUBLISHING = ["release.yml", "runner-image.yml", "operator-image.yml", "parity-fixture-images.yml", "runner-image-base.yml"];
+
+const jobs = (text) => jobLines(text);
 
 /** The top-level `on:` keys. */
 function triggers(text) {
@@ -63,8 +57,9 @@ test("every provenance check is pinned to the commit the run built", () => {
       assert.ok(!body.some((line) => /^ {10}SHA:/.test(line)), `${name} ${job}: a step sets its own SHA`);
     }
   }
-  // release.yml's provenance and publish, and each image's attest.
-  assert.equal(seen, 4);
+  // release.yml's provenance and publish, and each image's attest: the runner image's, the
+  // operator image's and the runner image base's.
+  assert.equal(seen, 5);
 });
 
 test("the operator image is published by operator.yml's run of a push to main, after its checks and kind tests", () => {

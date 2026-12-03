@@ -6,7 +6,7 @@ import { expect } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
-import type { Moved, OpenChat } from "./bindings";
+import { PROJECT_READY, type Moved, type OpenChat, type ProjectReady } from "./bindings";
 import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import { CHAT_EVENTS } from "./chatEvents";
 import { aBatchOf } from "./chatEvents.testkit";
@@ -57,6 +57,15 @@ export type Shape = {
  *  window's still (`projectSwitch.cost.test.tsx`). */
 const clock = performance.now.bind(performance);
 
+/**
+ * **How long a step that builds the shape may wait for the window** (#8106): a split's picker,
+ * and its pane once the chat starts. Nothing measured is read in it, so it holds no budget of a
+ * switch's; it only has to outlast a slow runner. Drawn over twenty to forty panes, the picker
+ * came 0.3 s to 38 s past Testing Library's 5 s with ten copies of this file running at once,
+ * every time with the same asks as on an idle machine: slow, never lost.
+ */
+const BUILDING_MS = 120_000;
+
 export const rootOf = (n: number) => `/home/dev/project-${n}`;
 export const nameOf = (n: number) => `project-${n}`;
 
@@ -101,14 +110,24 @@ const START_OPTIONS = {
   declares_none: true,
 };
 
-/** What the window sent the core, in order. */
-export type Asked = { cmd: string; plane: string | undefined };
+/** What the window sent the core, in order; a listen or an unlisten names its event, and an ask
+ *  naming chats (`finished_turns`) the sessions it named. */
+export type Asked = {
+  cmd: string;
+  plane: string | undefined;
+  event?: string;
+  sessions?: readonly number[];
+};
 
 /** A core holding the projects `shape` names, with every call kept. */
 type Core = {
   asked: Asked[];
-  /** Says `plane-changed` for `plane`'s answer `answer`, as the core's watcher would. */
-  planeChanged: (plane: string, answer: string) => Promise<void>;
+  /** How many Tauri listeners the window holds now, by event name: each listen it made that
+   *  it has not unlistened. */
+  listeners: () => Record<string, number>;
+  /** Says `plane-changed` for `plane`'s answer `answer`, as the core's watcher would; `null`
+   *  says the core cannot name what moved, which concerns every reader. */
+  planeChanged: (plane: string, answer: string | null) => Promise<void>;
   /** Says `chat-moved` with `payload`, as the core does for each move of a chat. */
   chatMoved: (payload: unknown) => void;
   /** Holds every `plane_sidebar` answer from now on until the function it answers is called. */
@@ -137,9 +156,16 @@ const keysReversed = (value: unknown): unknown =>
  */
 export type Answers = Record<string, (given: Record<string, unknown>) => unknown>;
 
+/**
+ * The Tauri listeners the window holds, each by its handler under its event's name: every listen
+ * not yet unlistened. **Kept across the cores a test file mounts**, because a window is one page:
+ * a listener a module makes once, as it is first loaded, is made under the first core and held
+ * for every window after it, as a webview holds it for its life.
+ */
+const listening = new Map<string, number[]>();
+
 function core(shape: Shape, answers: Answers = {}): Core {
   const asked: Asked[] = [];
-  const listening = new Map<string, number[]>();
   let held: Promise<void> | undefined;
   let reversed = false;
   const roots = Array.from({ length: shape.projects }, (_, n) => rootOf(n));
@@ -148,21 +174,64 @@ function core(shape: Shape, answers: Answers = {}): Core {
   );
   // Past every session a project was given: a chat a split starts is a new one.
   let started = 1_000;
+  /**
+   * **The core says each project it opens is back** (`project-ready`, #5322), as the real one
+   * does once the project's chats are put back. Unsaid, every project stayed loading for ever,
+   * and 15 s after the mount the window's wall clock had each row say it was still loading and
+   * offer its Retry (`STILL_LOADING_AFTER`, #5323): 42 mounts more in whichever switch that
+   * moment fell in, the third of four on a slow runner (#8106).
+   */
+  const ready = (plane: string) => {
+    const back = chats.get(plane)?.length ?? 0;
+    for (const handler of listening.get(PROJECT_READY) ?? [])
+      window.__TAURI_INTERNALS__.runCallback(handler, {
+        event: PROJECT_READY,
+        id: 1,
+        payload: {
+          plane,
+          outcome: { kind: "ready", back, wanted: back },
+        } satisfies ProjectReady,
+      });
+  };
   mockIPC(async (cmd, args) => {
     const given = (args ?? {}) as Record<string, unknown>;
     const plane = given.plane as string | undefined;
-    asked.push({ cmd, plane });
+    const event = cmd.startsWith("plugin:event|") ? (given.event as string) : undefined;
+    const sessions = Array.isArray(given.sessions) ? (given.sessions as number[]) : undefined;
+    asked.push(
+      event !== undefined
+        ? { cmd, plane, event }
+        : sessions !== undefined
+          ? { cmd, plane, sessions }
+          : { cmd, plane },
+    );
+    // A listener is known by its handler, which is the id its unlisten names, as Tauri's own
+    // mock has it (`shouldMockEvents`).
     if (cmd === "plugin:event|listen") {
       const { event, handler } = given as { event: string; handler: number };
       listening.set(event, [...(listening.get(event) ?? []), handler]);
-      return 1;
+      return handler;
+    }
+    if (cmd === "plugin:event|unlisten") {
+      const { event, eventId } = given as { event: string; eventId: number };
+      listening.set(
+        event,
+        (listening.get(event) ?? []).filter((one) => one !== eventId),
+      );
+      return null;
     }
     const open = chats.get(plane ?? "") ?? [];
     if (cmd === "plane_sidebar" && held !== undefined) await held;
     if (cmd === "plane_at_launch") return { plane: null, from: null, why: null };
     if (cmd === "planes_to_restore")
       return { windows: [{ planes: roots, active: 0 }], dropped: [], gone: [] };
-    if (cmd === "open_plane") return { plane: given.path, ask: null };
+    if (cmd === "open_plane") {
+      // Back, every chat with it, as the core says (#5322). The core tells it from the thread
+      // that puts the chats back, so it races the answer; App takes it in either order. Here it
+      // comes just after the answer.
+      setTimeout(() => ready(given.path as string));
+      return { plane: given.path, ask: null };
+    }
     if (cmd === "plane_sidebar") {
       const answer = {
         root: plane ?? "",
@@ -221,13 +290,23 @@ function core(shape: Shape, answers: Answers = {}): Core {
   });
   return {
     asked,
+    listeners: () =>
+      Object.fromEntries(
+        [...listening]
+          .filter(([, handlers]) => handlers.length > 0)
+          .map(([event, handlers]) => [event, handlers.length]),
+      ),
     planeChanged: async (plane, answer) => {
       await act(async () => {
         for (const handler of listening.get("plane-changed") ?? [])
           window.__TAURI_INTERNALS__.runCallback(handler, {
             event: "plane-changed",
             id: 1,
-            payload: { plane, changes: null, answers: [{ answer, workspace: null }] },
+            payload: {
+              plane,
+              changes: null,
+              answers: answer === null ? null : [{ answer, workspace: null }],
+            },
           });
       });
     },
@@ -428,8 +507,12 @@ export async function switches(shape: Shape, visits: readonly number[]): Promise
     // The tab in front, split until it holds as many panes as the shape says.
     for (let held = screen.getAllByTestId("pane").length; held < (shape.panes ?? 1); held++) {
       fireEvent.click(screen.getAllByRole("button", { name: "Split right" })[0]);
-      fireEvent.click(await screen.findByRole("button", { name: "Start chat" }));
-      await waitFor(() => expect(screen.getAllByTestId("pane")).toHaveLength(held + 1));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Start chat" }, { timeout: BUILDING_MS }),
+      );
+      await waitFor(() => expect(screen.getAllByTestId("pane")).toHaveLength(held + 1), {
+        timeout: BUILDING_MS,
+      });
       await settled(asked);
     }
     // Each split offers its Undo for a few seconds (#4763). The line is put away now, as the
@@ -447,6 +530,9 @@ export async function switches(shape: Shape, visits: readonly number[]): Promise
       );
     await settled(asked);
     expect(document.querySelector('[data-cause="layout-changed"]')).toBeNull();
+    // Every project is back (#8106): no row is still loading, so the 15 s "still loading" can
+    // never come due inside a measured switch.
+    expect(document.querySelector('[data-scope="rail"][data-part="loading"]')).toBeNull();
   }
 
   const out: Switch[] = [];

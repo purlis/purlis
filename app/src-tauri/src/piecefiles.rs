@@ -65,7 +65,7 @@ pub async fn piece_file(
 ) -> Result<PieceFile, String> {
     // Resolved here, so a project that is not open refuses here rather than in the thread.
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the file", move || {
+    crate::answer("piece_file", "reading the file", move || {
         file_of(
             &crate::reader(),
             &root,
@@ -928,7 +928,7 @@ pub async fn plane_tree(
 ) -> Result<FolderListing, String> {
     // Resolved here, so a project that is not open refuses here rather than in the thread.
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the folder", move || {
+    crate::answer("plane_tree", "reading the folder", move || {
         tree_of(&crate::reader(), &root, Branch::plane_root(), &folder)
     })
     .await
@@ -947,7 +947,7 @@ pub async fn plane_file(
     path: String,
 ) -> Result<PieceFile, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the file", move || {
+    crate::answer("plane_file", "reading the file", move || {
         file_of(&crate::reader(), &root, Branch::plane_root(), &path)
     })
     .await
@@ -1019,7 +1019,7 @@ pub async fn workspace_tree(
     folder: String,
 ) -> Result<WorkspaceListing, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the folder", move || {
+    crate::answer("workspace_tree", "reading the folder", move || {
         workspace_tree_of(&root, &workspace, &folder, &extension_folders())
     })
     .await
@@ -1038,7 +1038,7 @@ pub async fn workspace_file(
     path: String,
 ) -> Result<WorkspaceFile, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the file", move || {
+    crate::answer("workspace_file", "reading the file", move || {
         workspace_file_of(&root, &workspace, &path, &extension_folders())
     })
     .await
@@ -1058,9 +1058,11 @@ pub async fn workspace_save_with_the_project(
     path: String,
 ) -> Result<bool, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("saving the file with the project", move || {
-        workspace_save_of(&root, &workspace, &path, &extension_folders())
-    })
+    crate::answer(
+        "workspace_save_with_the_project",
+        "saving the file with the project",
+        move || workspace_save_of(&root, &workspace, &path, &extension_folders()),
+    )
     .await
 }
 
@@ -1353,9 +1355,11 @@ pub async fn move_their_agents_md_aside(
     piece: Option<String>,
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("moving AGENTS.md aside", move || {
-        purlis_core::guest::move_agents_md_aside(&root, branch(&workspace, &repo, &piece))
-    })
+    crate::answer(
+        "move_their_agents_md_aside",
+        "moving AGENTS.md aside",
+        move || purlis_core::guest::move_agents_md_aside(&root, branch(&workspace, &repo, &piece)),
+    )
     .await
 }
 
@@ -1402,7 +1406,7 @@ pub async fn copy_branch_path(
     absolute: bool,
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    let text = crate::off_the_window("placing the path", move || {
+    let text = crate::answer("copy_branch_path", "placing the path", move || {
         path_text(
             &crate::reader(),
             &root,
@@ -1434,7 +1438,7 @@ pub async fn reveal_branch_path(
     use tauri_plugin_opener::OpenerExt as _;
     let root = planes.held(&plane)?.root().to_path_buf();
     let asked = path.clone();
-    let placed = crate::off_the_window("placing the path", move || {
+    let placed = crate::answer("reveal_branch_path", "placing the path", move || {
         placed_of(
             &crate::reader(),
             &root,

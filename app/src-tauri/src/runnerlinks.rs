@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use purlis_core::clusterpool::Kubectl;
 use purlis_core::dockerpool::{Docker, Missing};
+use purlis_core::pools::VOUCHED_NOW_WITHIN;
 use purlis_core::profilestore::sign_in::callback::CARRIED_WITHIN;
 use purlis_core::runners::{ClusterKept, ClusterPool, Kept};
 use purlis_host::{CommandConnector, NotChecked};
@@ -39,6 +40,12 @@ pub struct ToARunner {
     pinned: Pinned,
     /// The pool it serves, named in what a link that is down says.
     pool: String,
+    /// **How long this link waits for one answer**: its pool's "Longest wait for a runner's
+    /// answer" as the link was made (#4470), so raising the limit moves it from the next link.
+    answer: std::time::Duration,
+    /// The pool's limits as the link was made: what a wait for an answer that runs out offers to
+    /// raise it to (#8494).
+    limits: purlis_core::poollimits::Chosen,
 }
 
 /// Where this machine's runners are: its config home, its `docker` and the keyring its link
@@ -211,11 +218,22 @@ impl ToARunner {
             // The container is checked as it was made before every connection (ADR 0078 as
             // amended 2026-10-17, item 2): anything else refuses the link and runs nothing.
             Arc::new(move || {
-                if let Some((local, pool)) = &forwarding {
-                    purlis_core::sshroute::pool::docker_of_named(&config, local, pool)
-                        .map_err(NotChecked::Refused)?;
-                }
-                let checked = checked_or_woken(&checking, &config, &of, resumes);
+                // The `docker` the engine's check went through checks the container too: on a
+                // cold link it hands on the daemon's options its `docker info` read (#7862).
+                let through;
+                let checking = match &forwarding {
+                    Some((local, pool)) => {
+                        // A machine that answers and refuses is not dialled again on a timer
+                        // (#7187): the link says why once, and Check pool says what changed.
+                        through = purlis_core::sshroute::pool::docker_of_named_in_state(
+                            &config, local, pool,
+                        )
+                        .map_err(|(why, state)| not_checked_as(why, state))?;
+                        &through
+                    }
+                    None => &checking,
+                };
+                let checked = checked_or_woken(checking, &config, &of, resumes);
                 // A refusal of a container Docker no longer lists is a runner removed outside
                 // purlis, never linked to again on its own (#4149).
                 // On another engine it may be there still: the link keeps trying, so it comes
@@ -223,9 +241,9 @@ impl ToARunner {
                 checked.map_err(|why| match checking.missing(&made, of.engine.as_deref()) {
                     Ok(Some(Missing::Removed(gone))) => NotChecked::Gone(gone_said(&of, gone)),
                     Ok(Some(Missing::OnAnotherEngine)) => {
-                        NotChecked::Refused(on_another_engine_said(&of))
+                        NotChecked::Unreachable(on_another_engine_said(&of))
                     }
-                    _ => NotChecked::Refused(why.0),
+                    _ => NotChecked::Unreachable(why.0),
                 })
             }),
         )
@@ -236,12 +254,16 @@ impl ToARunner {
             Ok(purlis_host::Prepared { env, cleared, held })
         }))
         .within(CHECK_WITHIN);
+        let limits = purlis_core::runners::chosen_limits_of(&machine.config, kept.pool())
+            .unwrap_or_default();
         Ok(ToARunner {
             connector,
             device: desktop.device,
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: kept.pool().to_owned(),
+            answer: purlis_core::runners::answer_wait_in(&limits),
+            limits,
         })
     }
 
@@ -290,19 +312,27 @@ impl ToARunner {
                 held: Box::new(()),
             })
         }));
+        let limits =
+            purlis_core::runners::chosen_limits_of(config, pool.name()).unwrap_or_default();
         Ok(ToARunner {
             connector,
             device: desktop.device,
             key: desktop.key,
             pinned: kept.pinned.clone(),
             pool: pool.name().to_owned(),
+            answer: purlis_core::runners::answer_wait_in(&limits),
+            limits,
         })
     }
 
     /// A link kept to the runner for as long as what it answers is held
     /// ([`hostlink::keep_linked`]).
+    ///
+    /// **Try now forgets what the forward remembers of its failure** (#7187): a click dials
+    /// at once, and the 5 to 120 second wait is for purlis's own tries only.
     pub fn keep(&self) -> hostlink::Links {
-        hostlink::keep_linked(
+        let pool = self.pool.clone();
+        let links = hostlink::keep_linked(
             self.connector.clone(),
             Handshake::THIS_BUILD,
             Identity {
@@ -312,6 +342,10 @@ impl ToARunner {
             self.pinned.clone(),
             Liveness::default(),
         )
+        .with_try_now(move || purlis_core::sshroute::pool::try_now(&pool));
+        // Where it stands, for `purlis pool status` and the status bar (#7865).
+        crate::poolstatus::kept().keeping(&self.pool, &links);
+        links
     }
 }
 
@@ -341,6 +375,21 @@ pub fn on_another_engine_said(kept: &Kept) -> String {
     )
 }
 
+/// **A forward's failure, said to the link by the state it puts the pool in** (#7187): a
+/// machine that does not answer is tried again; one that answers and refuses, or whose key or
+/// engine changed, is not.
+pub fn not_checked_as(
+    why: String,
+    state: purlis_core::sshroute::connect::RemoteState,
+) -> NotChecked {
+    use purlis_core::sshroute::connect::RemoteState;
+    match state {
+        RemoteState::HostKeyChanged => NotChecked::HostKeyChanged(why),
+        state if state.retries() => NotChecked::Unreachable(why),
+        _ => NotChecked::Refused(why),
+    }
+}
+
 /// **A cluster runner's check, said to the link** (#3292): a changed runner key or a changed
 /// cluster operator key is a changed key, which the window asks the person about.
 pub fn not_checked(why: purlis_core::clusterpool::Refused) -> NotChecked {
@@ -350,7 +399,7 @@ pub fn not_checked(why: purlis_core::clusterpool::Refused) -> NotChecked {
             NotChecked::KeyChanged(why.to_string())
         }
         Refused::NotVouched(_) | Refused::WaitRanOut(_) | Refused::Other(_) => {
-            NotChecked::Refused(why.to_string())
+            NotChecked::Unreachable(why.to_string())
         }
     }
 }
@@ -377,10 +426,92 @@ pub fn cluster_reached(
     }
 }
 
+/// **Whether pool `pool`'s runner runs now**, read without waking it (#8485): a Docker runner's
+/// container runs, or a cluster runner is not idle. A restart asks a pool no chat came back on
+/// only where it does, since a link starts a suspended runner (#2051) and waits on an idle one.
+/// `false` where that cannot be read.
+pub fn runs_now(config: &Path, pool: &str) -> bool {
+    match cluster_reached(config, pool) {
+        Ok(Some((cluster, kept))) => {
+            return crate::clusterpools::kubectl(config).is_ok_and(|kubectl| {
+                a_cluster_runner_runs(
+                    &cluster.kubectl(&kubectl),
+                    &kept.claimed.namespace,
+                    &kept.claimed.name,
+                )
+            });
+        }
+        Ok(None) => {}
+        Err(_) => return false,
+    }
+    let Ok(kept) = purlis_core::runners::runner_for(config, pool) else {
+        return false;
+    };
+    // A pool on this machine asks its own engine, whose inspect is held to `READS_WITHIN`: a
+    // Docker still starting after the restart is waited for, as it always was.
+    if !purlis_core::sshroute::pool::is_remote(config, pool) {
+        return docker()
+            .and_then(|here| purlis_core::sshroute::pool::docker_of_named(config, &here, pool))
+            .is_ok_and(|docker| matches!(docker.running(&kept.made), Ok(true)));
+    }
+    let (config, pool) = (config.to_path_buf(), pool.to_owned());
+    a_remote_docker_runner_runs(
+        move || {
+            docker().and_then(|here| {
+                purlis_core::sshroute::pool::docker_of_named(&config, &here, &pool)
+            })
+        },
+        kept.made,
+    )
+}
+
+/// [`runs_now`] for the Docker runner made as `made` on another machine, on the engine `reach`
+/// answers: **held to [`VOUCHED_NOW_WITHIN`]** (#8519), as a cluster runner's check is
+/// ([`a_cluster_runner_runs`]). Its pool is reached through its forward, which opens, checks the
+/// pin and looks for why it failed, each with a wait of its own, so the whole check is held to
+/// one time rather than each step. An engine that does not answer in it counts as a runner that
+/// does not run, so it is not asked, and a restart's put back does not wait on it.
+///
+/// **The check is let go of, not ended**, once its time is up: it goes on, on a thread of its
+/// own, until its own waits end. A forward it opens late is the pool's one forward, held as any
+/// reach's is, so the pool's next reach uses it rather than opening another.
+pub(crate) fn a_remote_docker_runner_runs(
+    reach: impl FnOnce() -> Result<Docker, String> + Send + 'static,
+    made: purlis_core::dockerpool::Made,
+) -> bool {
+    let (answer, answered) = std::sync::mpsc::channel();
+    let asked = std::thread::Builder::new()
+        .name("purlis-runs-now".into())
+        .spawn(move || {
+            let runs = reach().is_ok_and(|docker| matches!(docker.running(&made), Ok(true)));
+            let _ = answer.send(runs);
+        });
+    if let Err(why) = asked {
+        tracing::warn!("purlis: whether a runner runs could not be checked: {why}");
+        return false;
+    }
+    answered.recv_timeout(VOUCHED_NOW_WITHIN).unwrap_or(false)
+}
+
+/// [`runs_now`] for the cluster runner of Claim `namespace`/`name`, through `kubectl`: **held to
+/// [`VOUCHED_NOW_WITHIN`]** (#8508), as every kubectl read before a link is, and as a remote
+/// Docker runner's whole check is ([`a_remote_docker_runner_runs`]). A cluster that does not
+/// answer in it counts as a runner that does not run, so it is not asked, and a restart's put
+/// back does not wait on it.
+pub(crate) fn a_cluster_runner_runs(kubectl: &Kubectl, namespace: &str, name: &str) -> bool {
+    let kubectl = kubectl.clone().within(VOUCHED_NOW_WITHIN);
+    matches!(kubectl.is_idle(namespace, name), Ok(false))
+}
+
 /// **The draining runners of `pool` a window's restart asks for the chats it left** (#4271), each
 /// as `<pool>/<runner>`. Only one that runs: a link wakes a suspended runner (#2051), which holds
 /// no chat. None whose drain began, which takes no link or has no chat left. Why, for one that
 /// can't be told, which says nothing of the chats it may run (#4590).
+///
+/// **Asked of the pool's own engine** (#6266, 2026-11-26), as the drain asks it: a pool on another
+/// machine is reached through its forward, and this machine's Docker answers *No such container*
+/// for each of its runners, which made every fetch of the pool fail and so no draining runner of
+/// it ever go.
 pub fn draining_to_ask(config: &Path, pool: &str) -> Vec<Result<String, String>> {
     // None of that pool drains: a machine with no Docker has nothing to say of it.
     if purlis_core::runners::draining(config)
@@ -388,13 +519,17 @@ pub fn draining_to_ask(config: &Path, pool: &str) -> Vec<Result<String, String>>
     {
         return Vec::new();
     }
-    match docker() {
+    let docker =
+        docker().and_then(|here| purlis_core::sshroute::pool::docker_of_named(config, &here, pool));
+    match docker {
         Ok(docker) => draining_to_ask_on(&docker, config, pool),
         Err(why) => vec![Err(why)],
     }
 }
 
-/// [`draining_to_ask`], through `docker`.
+/// [`draining_to_ask`], through `docker`: **each runner checked at once** (2026-11-26), so a slow
+/// or gone one adds its own wait, never the sum of all of theirs, to the restart, fetch or record
+/// that asks.
 pub(crate) fn draining_to_ask_on(
     docker: &Docker,
     config: &Path,
@@ -404,16 +539,29 @@ pub(crate) fn draining_to_ask_on(
         Ok(draining) => draining,
         Err(why) => return vec![Err(why.to_string())],
     };
-    draining
+    let asked: Vec<Kept> = draining
         .into_iter()
         .filter(|kept| kept.pool() == pool)
         .filter(|kept| !kept.unpaired && !kept.carried && !kept.carry_failed)
-        .filter_map(|kept| match docker.running(&kept.made) {
-            Ok(true) => Some(Ok(format!("{}/{}", kept.pool(), kept.name()))),
-            Ok(false) => None,
-            Err(why) => Some(Err(why.to_string())),
-        })
-        .collect()
+        .collect();
+    std::thread::scope(|scope| {
+        let checks: Vec<_> = asked
+            .iter()
+            .map(|kept| (kept, scope.spawn(|| docker.running(&kept.made))))
+            .collect();
+        checks
+            .into_iter()
+            .filter_map(|(kept, check)| match check.join() {
+                Ok(Ok(true)) => Some(Ok(format!("{}/{}", kept.pool(), kept.name()))),
+                Ok(Ok(false)) => None,
+                Ok(Err(why)) => Some(Err(why.to_string())),
+                Err(_) => Some(Err(format!(
+                    "whether runner {} runs could not be read",
+                    kept.name()
+                ))),
+            })
+            .collect()
+    })
 }
 
 /// This machine's `docker`, where the window's `PATH` or Docker's installers put it.
@@ -660,7 +808,9 @@ pub fn count_of(
             u32::try_from(listed.iter().filter(|program| !program.ended).count())
                 .unwrap_or(u32::MAX),
         ),
-        Err(PoolLink::Down { why }) => Err(crate::devices::shown_safely(&why)),
+        Err(
+            PoolLink::Down { why } | PoolLink::Refused { why } | PoolLink::HostKeyChanged { why },
+        ) => Err(crate::devices::shown_safely(&why)),
         Err(PoolLink::KeyChanged) => {
             Err("the runner answered with another key than the one pinned for it".to_owned())
         }
@@ -678,21 +828,31 @@ pub fn count_of(
     }
 }
 
-/// **Runs `then` on the first link to `to`**, on a runtime of its own, waiting at most
-/// [`ANSWER_WITHIN`] for the link and for `then`: a link that is up, or why there is none.
+/// **Runs `then` on the first link to `to`**, on a runtime of its own, waiting at most its pool's
+/// wait for an answer for `then`: a link that is up, or why there is none. Where that wait runs
+/// out it says so as a start does, and offers to raise it ([`answer_late`], #8494).
 fn on_one_link<T>(
     to: &ToARunner,
     then: impl AsyncFnOnce(
         Result<purlis_session_protocol::session::Client, hostlink::Down>,
     ) -> Result<T, String>,
 ) -> Result<T, String> {
-    on_one_link_within(to, ANSWER_WITHIN, then)
+    on_one_link_within(to, HeldTo::ThePoolsWait, then)
 }
 
-/// [`on_one_link`], waiting at most `within` for `then`.
+/// **What a link's `then` is held to** (#8494): the pool's wait for one answer, which offers to
+/// be raised where it runs out, or a wait of purlis's own, which says [`LATE`] and offers
+/// nothing, since raising the limit would not move it.
+#[derive(Debug, Clone, Copy)]
+enum HeldTo {
+    ThePoolsWait,
+    Ours(std::time::Duration),
+}
+
+/// [`on_one_link`], waiting as `held` says for `then`.
 fn on_one_link_within<T>(
     to: &ToARunner,
-    within: std::time::Duration,
+    held: HeldTo,
     then: impl AsyncFnOnce(
         Result<purlis_session_protocol::session::Client, hostlink::Down>,
     ) -> Result<T, String>,
@@ -703,7 +863,12 @@ fn on_one_link_within<T>(
         .build()
         .map_err(|why| format!("the link could not be started: {why}"))?;
     runtime.block_on(async move {
-        let mut links = to.keep();
+        let step = purlis_session_protocol::steps::begin_in(
+            purlis_session_protocol::steps::Name::FirstLink,
+            &to.pool,
+        );
+        // The link's task is begun inside the step, so what it runs names it its parent.
+        let mut links = step.inside(|| to.keep());
         // A link made anew: the connector's check of the container, `docker exec` of the
         // runner's `purlis bridge`, and the handshake, all within this.
         let linked = tokio::time::timeout(FIRST_LINK_WITHIN, links.next())
@@ -711,14 +876,22 @@ fn on_one_link_within<T>(
             .map_err(|_| LATE.to_owned())?;
         let client = match linked {
             Some(hostlink::Linked::Up(link)) => {
+                step.done();
                 Ok(purlis_session_protocol::session::Client::new(*link).0)
             }
             Some(hostlink::Linked::Down(down)) => Err(with_a_way_on(&to.pool, down)),
             None => return Err("the link to the runner ended".to_owned()),
         };
+        let within = match held {
+            HeldTo::ThePoolsWait => to.answer,
+            HeldTo::Ours(within) => within,
+        };
         tokio::time::timeout(within, then(client))
             .await
-            .map_err(|_| LATE.to_owned())?
+            .map_err(|_| match held {
+                HeldTo::ThePoolsWait => answer_late(&to.pool, &to.limits, to.answer),
+                HeldTo::Ours(_) => LATE.to_owned(),
+            })?
     })
 }
 
@@ -729,7 +902,9 @@ fn with_a_way_on(pool: &str, mut down: hostlink::Down) -> hostlink::Down {
     if down.gone {
         return down;
     }
-    let way_on = if down.key_changed {
+    let way_on = if down.host_key_changed {
+        format!("Check pool {pool} in Pool setup, and trust it again if the change is expected")
+    } else if down.key_changed {
         format!("To pair it again, remove pool {pool} in Pool setup and add it again")
     } else {
         format!("Check pool {pool} in Pool setup")
@@ -760,8 +935,8 @@ pub type Held = (Vec<purlis_core::codelink::held::Held>, Vec<String>);
 /// where it did not list.
 pub fn repos_held_on(to: &ToARunner) -> Result<Option<Held>, String> {
     use purlis_session_protocol::session::{Answer, Command, KNOWS_REPOS_HELD};
-    let within = purlis_core::codelink::held::LOOK_WITHIN + ANSWER_WITHIN;
-    on_one_link_within(to, within, async |linked| {
+    let within = purlis_core::codelink::held::LOOK_WITHIN + to.answer;
+    on_one_link_within(to, HeldTo::Ours(within), async |linked| {
         let client = linked.map_err(|down| down.why)?;
         if client.version() < KNOWS_REPOS_HELD {
             return Ok(None);
@@ -781,24 +956,60 @@ pub fn repos_held_on(to: &ToARunner) -> Result<Option<Held>, String> {
 /// each project found among those this machine knows in `config`
 /// ([`purlis_core::pools::left_beyond_a_fetch`]). Why, where it did not list.
 pub fn left_on(to: &ToARunner, config: &std::path::Path) -> Result<Vec<String>, String> {
-    left_of(repos_held_on(to)?, |held, unread| {
-        purlis_core::pools::left_beyond_a_fetch(config, held, unread)
-    })
+    left_of(
+        repos_held_on(to)?,
+        |held, unread| purlis_core::pools::left_beyond_a_fetch(config, held, unread),
+        || left_on_a_runner_that_cannot_list(config, &to.pool),
+    )
 }
 
-/// What `prove` finds of what a runner `listed`: nothing from a runner too old to list what it
-/// holds, which goes as it did before it could.
+/// What `prove` finds of what a runner `listed`, or, from a runner too old to list what it holds,
+/// what `unlisted` says may be on it.
 pub(crate) fn left_of(
     listed: Option<Held>,
     prove: impl FnOnce(&[purlis_core::codelink::held::Held], &[String]) -> Result<Vec<String>, String>,
+    unlisted: impl FnOnce() -> Result<Vec<String>, String>,
 ) -> Result<Vec<String>, String> {
-    listed.map_or(Ok(Vec::new()), |(held, unread)| prove(&held, &unread))
+    match listed {
+        Some((held, unread)) => prove(&held, &unread),
+        None => unlisted(),
+    }
 }
 
-/// **A profile a runner kept**: whether it is signed in there.
+/// **What may be on a draining runner of `pool` too old to list what it holds** (before 1.69),
+/// in sentences: each project that keeps a chat on the pool whose record can't say which runner
+/// it is on ([`purlis_core::pools::chats_of_no_recorded_runner`]). A runner that lists says
+/// whether that chat's work is on it, and its chat count whether one runs there; this one can't,
+/// so the chat may have run and ended on it with its work not yet fetched, and it stays
+/// (2026-11-26). Why, where this machine's records can't be read.
+pub fn left_on_a_runner_that_cannot_list(
+    config: &std::path::Path,
+    pool: &str,
+) -> Result<Vec<String>, String> {
+    Ok(
+        purlis_core::pools::chats_of_no_recorded_runner(config, pool)?
+            .iter()
+            .map(|owing| {
+                format!(
+                    "it is too old to list what it holds, and project {} keeps a chat on pool \
+                     {pool} whose runner is not recorded, so that chat's work may be on it",
+                    owing.plane.display()
+                )
+            })
+            .collect(),
+    )
+}
+
+/// **A profile a runner kept**: whether it is signed in there, and what it holds of its
+/// settings since.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileKept {
     pub standing: purlis_session_protocol::session::ProfileStanding,
+    /// [`whole_kept`](purlis_core::profilestore::onrunner::whole_kept) of the settings the keep
+    /// put in place of all it held, where the runner is of 1.99 or later and
+    /// so starts a chat only where it still holds them (#7863). `None` for a keep that left them
+    /// as they were, and from an older runner.
+    pub held: Option<String>,
 }
 
 /// What a runner answered each profile it was asked to keep: [`ProfileKept`], or why it was not
@@ -814,14 +1025,15 @@ fn refused_by_the_runner(why: &purlis_session_protocol::session::CallError) -> S
 }
 
 /// **`sending`, kept over `client`'s link** (#4081): its batches first, each answered before the
-/// next and each given [`ANSWER_WITHIN`], so a large profile is held to a runner that keeps
-/// answering, within [`all_kept_within`]. The first refused stops them, and no keep is sent: what the link
-/// staged is dropped there, so nothing of it is kept.
+/// next and each given the pool's wait for an answer, so a large profile is held to a runner that
+/// keeps answering, within [`all_kept_within`]. The first refused stops them, and no keep is sent:
+/// what the link staged is dropped there, so nothing of it is kept.
 async fn keep_one(
     client: &purlis_session_protocol::session::Client,
     sending: purlis_core::profilestore::onrunner::ToKeep,
     answer: std::time::Duration,
 ) -> Result<ProfileKept, String> {
+    let held = held_after(client.version(), &sending);
     let late = |_| ANSWER_LATE.to_owned();
     for batch in sending.batches {
         tokio::time::timeout(answer, client.stage_profile_settings(batch))
@@ -839,7 +1051,23 @@ async fn keep_one(
         .await
         .map_err(|_| late.to_owned())?
         .map_err(|why| refused_by_the_runner(&why))?;
-    Ok(ProfileKept { standing })
+    Ok(ProfileKept { standing, held })
+}
+
+/// **What a runner speaking `version` holds of a profile's settings once it keeps `sending`**
+/// (#7863): [`whole_kept`](purlis_core::profilestore::onrunner::whole_kept), where the keep puts
+/// its staged files in place of all it held and the runner is of 1.99 or later. `None`
+/// otherwise, so no start on it skips the keep.
+fn held_after(
+    version: purlis_session_protocol::version::Version,
+    sending: &purlis_core::profilestore::onrunner::ToKeep,
+) -> Option<String> {
+    if version < purlis_session_protocol::session::KNOWS_PROFILE_HELD
+        || sending.profile.settings_staged.is_none()
+    {
+        return None;
+    }
+    Some(purlis_core::profilestore::onrunner::whole_kept(sending))
 }
 
 /// The most pages of what it holds a runner is asked for: more than the most files it holds take
@@ -938,7 +1166,7 @@ pub fn keep_profiles(
     profiles: Vec<purlis_core::profilestore::onrunner::Kept>,
 ) -> Result<Option<ProfilesKept>, String> {
     let within = all_kept_within(&profiles);
-    on_one_link_within(to, within, async |linked| match linked {
+    on_one_link_within(to, HeldTo::Ours(within), async |linked| match linked {
         Ok(client) if !keeps_profiles(client.version()) => Ok(None),
         Ok(client) => {
             let version = client.version();
@@ -966,17 +1194,23 @@ const OLDER_RUNNER: &str = "this pool's runner is older than this version of pur
 /// (`sign_in_redirect`, 1.59, #4044): `Ok` once the login took it, or why not, in words.
 pub fn sign_in_redirect(to: &ToARunner, target: &str) -> Result<(), String> {
     use purlis_session_protocol::session::KNOWS_SIGN_IN_REDIRECT;
-    on_one_link_within(to, CARRIED_WITHIN, async |linked| match linked {
-        Ok(client) if client.version() < KNOWS_SIGN_IN_REDIRECT => Err(OLDER_RUNNER.to_owned()),
-        Ok(client) => client
-            .sign_in_redirect(target)
-            .await
-            .map_err(|why| match why.refusal() {
-                Some(refused) => said_by_the_runner(&refused.why),
-                None => why.to_string(),
-            }),
-        Err(down) => Err(down.why),
-    })
+    on_one_link_within(
+        to,
+        HeldTo::Ours(CARRIED_WITHIN),
+        async |linked| match linked {
+            Ok(client) if client.version() < KNOWS_SIGN_IN_REDIRECT => Err(OLDER_RUNNER.to_owned()),
+            Ok(client) => {
+                client
+                    .sign_in_redirect(target)
+                    .await
+                    .map_err(|why| match why.refusal() {
+                        Some(refused) => said_by_the_runner(&refused.why),
+                        None => why.to_string(),
+                    })
+            }
+            Err(down) => Err(down.why),
+        },
+    )
 }
 
 /// **The runner's own sign-in, run over a link of its own to it** (1.79): the link proves the
@@ -990,8 +1224,30 @@ pub fn sign_in_on(
     to: &ToARunner,
     start: purlis_session_protocol::session::SignInToStart,
 ) -> Result<Option<purlis_core::profilestore::sign_in::driven::Started>, String> {
-    let to = to.clone();
+    sign_in_over(to, start, FIRST_LINK_WITHIN, signing_in_over)
+}
+
+/// What a sign-in over the link tells the thread that asked of its start.
+type SaidOfAStart = std::sync::mpsc::Sender<
+    Result<Option<purlis_core::profilestore::sign_in::driven::Started>, Unstarted>,
+>;
+
+/// [`sign_in_on`], its link made by `over` within `first` on a thread of its own, and its start
+/// heard here.
+fn sign_in_over<Over>(
+    to: &ToARunner,
+    start: purlis_session_protocol::session::SignInToStart,
+    first: std::time::Duration,
+    over: impl FnOnce(ToARunner, purlis_session_protocol::session::SignInToStart, SaidOfAStart) -> Over
+    + Send
+    + 'static,
+) -> Result<Option<purlis_core::profilestore::sign_in::driven::Started>, String>
+where
+    Over: std::future::Future<Output = ()>,
+{
+    let answer = to.answer;
     let (said, heard) = std::sync::mpsc::channel();
+    let to_over = to.clone();
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -999,15 +1255,43 @@ pub fn sign_in_on(
         {
             Ok(runtime) => runtime,
             Err(why) => {
-                let _ = said.send(Err(format!("the link could not be started: {why}")));
+                let _ = said.send(Err(Unstarted::from(format!(
+                    "the link could not be started: {why}"
+                ))));
                 return;
             }
         };
-        runtime.block_on(signing_in_over(to, start, said));
+        runtime.block_on(over(to_over, start, said));
     });
     heard
-        .recv_timeout(SIGN_IN_STARTS_WITHIN)
+        // A moment past the thread's own deadlines, so its verdict, the pool's wait among them,
+        // is what is said (#8494).
+        .recv_timeout(sign_in_starts_within(first, answer) + HEARD_AFTER)
         .map_err(|_| LATE.to_owned())?
+        .map_err(|unstarted| said_of_a_start(to, unstarted))
+}
+
+/// **Why a sign-in over the link did not start**, as its own thread tells it: in words, or the
+/// pool's wait for the runner's answer to the start run out, which is said where the window's
+/// attempt runs so the raise is offered there ([`answer_late`], #8494).
+#[derive(Debug)]
+enum Unstarted {
+    Said(String),
+    AnswerLate,
+}
+
+impl From<String> for Unstarted {
+    fn from(why: String) -> Self {
+        Self::Said(why)
+    }
+}
+
+/// What a sign-in over the link to `to` that did not start says, on the thread that asked.
+fn said_of_a_start(to: &ToARunner, unstarted: Unstarted) -> String {
+    match unstarted {
+        Unstarted::Said(why) => why,
+        Unstarted::AnswerLate => answer_late(&to.pool, &to.limits, to.answer),
+    }
 }
 
 /// What a sign-in over the link runs as, here: how it ended, once the link said so, and the word
@@ -1020,9 +1304,16 @@ struct OverTheLink {
 
 /// How long a sign-in over the link waits to start: the link's first word, up or down and why,
 /// then the runner's answer to the start. Never shorter than the first word's own wait, or a link
-/// that is down would be said as a runner that was late.
-const SIGN_IN_STARTS_WITHIN: std::time::Duration =
-    std::time::Duration::from_secs(FIRST_LINK_WITHIN.as_secs() + ANSWER_WITHIN.as_secs());
+/// that is down would be said as a runner that was late. `answer` is the pool's wait for one.
+fn sign_in_starts_within(
+    first: std::time::Duration,
+    answer: std::time::Duration,
+) -> std::time::Duration {
+    first + answer
+}
+
+/// How long past a sign-in's own deadlines the asking thread waits to hear how its start went.
+const HEARD_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long ending a sign-in over the link waits for the runner to say it ended.
 const A_SIGN_IN_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1062,9 +1353,23 @@ fn three_pipes() -> std::io::Result<(Pipe, Pipe, Pipe)> {
 async fn signing_in_over(
     to: ToARunner,
     start: purlis_session_protocol::session::SignInToStart,
-    said: std::sync::mpsc::Sender<
-        Result<Option<purlis_core::profilestore::sign_in::driven::Started>, String>,
-    >,
+    said: SaidOfAStart,
+) {
+    let mut links = to.keep();
+    let first = tokio::time::timeout(FIRST_LINK_WITHIN, links.next())
+        .await
+        .ok();
+    // The sign-in ends with the link: these are held until it does.
+    signing_in_on(to, first, start, said).await;
+    drop(links);
+}
+
+/// [`signing_in_over`], from the link's `first` word: `None` where it did not come in time.
+async fn signing_in_on(
+    to: ToARunner,
+    first: Option<Option<hostlink::Linked>>,
+    start: purlis_session_protocol::session::SignInToStart,
+    said: SaidOfAStart,
 ) {
     use purlis_session_protocol::session::{Client, KNOWS_SIGN_IN_OVER_THE_LINK};
     use std::io::{Read, Write};
@@ -1072,19 +1377,21 @@ async fn signing_in_over(
         Some(refused) => said_by_the_runner(&refused.why),
         None => why.to_string(),
     };
-    let mut links = to.keep();
-    let client = match tokio::time::timeout(FIRST_LINK_WITHIN, links.next()).await {
+    let answer = to.answer;
+    let client = match first.ok_or(()) {
         Ok(Some(hostlink::Linked::Up(link))) => Arc::new(Client::new(*link).0),
         Ok(Some(hostlink::Linked::Down(down))) => {
-            let _ = said.send(Err(with_a_way_on(&to.pool, down).why));
+            let _ = said.send(Err(Unstarted::from(with_a_way_on(&to.pool, down).why)));
             return;
         }
         Ok(None) => {
-            let _ = said.send(Err("the link to the runner ended".to_owned()));
+            let _ = said.send(Err(Unstarted::from(
+                "the link to the runner ended".to_owned(),
+            )));
             return;
         }
         Err(_) => {
-            let _ = said.send(Err(LATE.to_owned()));
+            let _ = said.send(Err(Unstarted::from(LATE.to_owned())));
             return;
         }
     };
@@ -1092,14 +1399,14 @@ async fn signing_in_over(
         let _ = said.send(Ok(None));
         return;
     }
-    let sign_in = match tokio::time::timeout(ANSWER_WITHIN, client.start_sign_in(start)).await {
+    let sign_in = match tokio::time::timeout(answer, client.start_sign_in(start)).await {
         Ok(Ok(sign_in)) => sign_in,
         Ok(Err(why)) => {
-            let _ = said.send(Err(refused(why)));
+            let _ = said.send(Err(Unstarted::from(refused(why))));
             return;
         }
         Err(_) => {
-            let _ = said.send(Err(LATE.to_owned()));
+            let _ = said.send(Err(Unstarted::AnswerLate));
             return;
         }
     };
@@ -1107,7 +1414,9 @@ async fn signing_in_over(
         Ok(pipes) => pipes,
         Err(why) => {
             let _ = client.end_sign_in(sign_in).await;
-            let _ = said.send(Err(format!("the sign-in's pipes could not be made: {why}")));
+            let _ = said.send(Err(Unstarted::from(format!(
+                "the sign-in's pipes could not be made: {why}"
+            ))));
             return;
         }
     };
@@ -1151,16 +1460,16 @@ async fn signing_in_over(
     };
     let code = loop {
         if state.ending.load(std::sync::atomic::Ordering::SeqCst) {
-            let _ = tokio::time::timeout(ANSWER_WITHIN, client.end_sign_in(sign_in)).await;
+            let _ = tokio::time::timeout(answer, client.end_sign_in(sign_in)).await;
             break None;
         }
-        match tokio::time::timeout(ANSWER_WITHIN, client.sign_in_next(sign_in)).await {
+        match tokio::time::timeout(answer, client.sign_in_next(sign_in)).await {
             Ok(Ok((out, err, ended))) => {
                 let shown = out_here
                     .write_all(&out)
                     .and_then(|()| err_here.write_all(&err));
                 if shown.is_err() {
-                    let _ = tokio::time::timeout(ANSWER_WITHIN, client.end_sign_in(sign_in)).await;
+                    let _ = tokio::time::timeout(answer, client.end_sign_in(sign_in)).await;
                     break None;
                 }
                 if let Some(ended) = ended {
@@ -1178,7 +1487,6 @@ async fn signing_in_over(
         .ended
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(code);
-    drop(links);
 }
 
 /// **`kept`, as a runner speaking `version` is sent it**: with its settings, read now, only from
@@ -1340,6 +1648,14 @@ pub fn link_of(down: hostlink::Down) -> crate::dockerpools::PoolLink {
     use crate::dockerpools::PoolLink;
     if down.key_changed {
         PoolLink::KeyChanged
+    } else if down.host_key_changed {
+        PoolLink::HostKeyChanged {
+            why: crate::devices::shown_safely(&down.why),
+        }
+    } else if down.refused {
+        PoolLink::Refused {
+            why: crate::devices::shown_safely(&down.why),
+        }
     } else {
         PoolLink::Down {
             why: crate::devices::shown_safely(&down.why),
@@ -1383,9 +1699,6 @@ pub fn listed(
     }
 }
 
-/// How long one link to a runner waits for it to answer.
-const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
-
 /// **How long the check before each link to a Docker runner may take** (ADR 0078, amended
 /// 2026-11-17): its runs of `docker` (over the pool's SSH forward, for a pool on another machine,
 /// which may be opened again) and the start of a runner stopped or suspended. One that takes
@@ -1418,6 +1731,29 @@ pub(crate) const LATE: &str = "the runner did not answer in time";
 /// own words are always marked as its ([`said_by_the_runner`]), so none of them is this.
 pub(crate) const ANSWER_LATE: &str = "the runner did not answer within this pool's limit";
 
+/// **What a wait of `waited` for one answer at pool `pool`'s limit says once it runs out**:
+/// [`ANSWER_LATE`] and the limit's own sentence, with what to raise it to, and the hit kept for
+/// the attempt, which the window offers to raise (spec #4275). A start's and a link's alike
+/// (#8494), measured by purlis, never read from a runner's words.
+pub(crate) fn answer_late(
+    pool: &str,
+    limits: &purlis_core::poollimits::Chosen,
+    waited: std::time::Duration,
+) -> String {
+    use purlis_core::poollimits::LimitId;
+    let hit = limits.waited(LimitId::AnswerWait, waited.as_secs(), None);
+    format!(
+        "{ANSWER_LATE}: {}",
+        purlis_core::poollimits::hit_on(pool, hit)
+    )
+}
+
+/// **`work`, whose failure is logged and passed over**, as an attempt of its own (#8494): a wait
+/// of the pool's it ran out of is never offered beside a refusal it had no part in.
+pub(crate) fn passed_over<T>(work: impl FnOnce() -> T) -> T {
+    purlis_core::poollimits::attempt(work).0
+}
+
 /// Whether `why` is a runner that stopped answering, which is asked nothing more.
 fn stopped_answering(why: &str) -> bool {
     why == LATE || why == ANSWER_LATE
@@ -1427,7 +1763,7 @@ fn stopped_answering(why: &str) -> bool {
 fn answer_wait(kept: &purlis_core::profilestore::onrunner::Kept) -> std::time::Duration {
     kept.limits
         .wait(purlis_core::poollimits::LimitId::AnswerWait)
-        .unwrap_or(ANSWER_WITHIN)
+        .unwrap_or(purlis_core::poollimits::ANSWER_WAIT)
 }
 
 /// How long a runner has to keep a profile's staged settings: it writes each of them.

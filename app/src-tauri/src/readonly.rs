@@ -59,9 +59,11 @@ pub async fn project_read_only(
 ) -> Result<Option<ReadOnlyProject>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1949): the project's manifest is read from the disk.
-    crate::off_the_window("reading the project's version", move || {
-        Ok(read_only(compat::read(&root)))
-    })
+    crate::answer(
+        "project_read_only",
+        "reading the project's version",
+        move || Ok(read_only(compat::read(&root))),
+    )
     .await
 }
 

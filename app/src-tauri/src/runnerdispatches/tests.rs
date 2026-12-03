@@ -18,6 +18,7 @@ fn a_task(chat: u32, name: &str, brief: &str) -> Wanted {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        start: None,
     }
 }
 
@@ -265,4 +266,27 @@ fn a_pools_chats_hold_at_most_eight_together() {
             .is_ok(),
         "an answer frees a place"
     );
+}
+
+/// #8339 round 2: the backstop beside the token's own answer. A dispatch whose (chat, start
+/// token) is already held is not held a second time: the person sees one row, and the second
+/// note answers the first one's id. One with no token is held as asked.
+#[test]
+fn a_dispatch_of_a_start_token_already_held_is_one_row() {
+    let held = RunnerDispatches::default();
+    let mut task = a_task(4, "check prod", "look at the cluster");
+    task.start = Some("0123456789abcdef0123456789abcdef".to_owned());
+    let first = held
+        .note(Some("builds"), None, task.clone(), 100)
+        .expect("held");
+    let again = held.note(Some("builds"), None, task, 101).expect("held");
+    assert_eq!(again, first);
+    assert_eq!(held.every().len(), 1);
+
+    let untokened = a_task(4, "check prod", "look at the cluster");
+    held.note(Some("builds"), None, untokened.clone(), 102)
+        .expect("held");
+    held.note(Some("builds"), None, untokened, 103)
+        .expect("held");
+    assert_eq!(held.every().len(), 3, "no token, no claim to be the same");
 }

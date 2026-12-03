@@ -508,7 +508,11 @@ pub async fn open_repo(
             });
         }
     };
-    let opened = opened_off_the_runtime(app, root.clone()).await?;
+    let opening = root.clone();
+    let opened = crate::answer("open_repo", "opening the project", move || {
+        opened_if_approved(&app, &opening)
+    })
+    .await?;
     Ok(RepoAnswer {
         opened: Some(OpenedRepo {
             opened,
@@ -818,20 +822,20 @@ pub async fn open_local_project(app: tauri::AppHandle, forge: ForgeWord) -> Resu
     })
     .await
     .map_err(|err| format!("purlis could not open its project: {err}"))??;
-    opened_off_the_runtime(app, root).await
-}
-
-/// [`Planes::open_if_approved`] on a blocking thread (#1949): an open sweeps the project's old
-/// files and may wait for a close of it still letting go, which is no work for one of the async
-/// runtime's few threads.
-async fn opened_off_the_runtime(app: tauri::AppHandle, root: PathBuf) -> Result<Opened, String> {
-    crate::off_the_window("opening the project", move || {
-        use tauri::Manager as _;
-        app.state::<Planes>()
-            .open_if_approved(&root)
-            .map(Opened::from)
+    crate::answer("open_local_project", "opening the project", move || {
+        opened_if_approved(&app, &root)
     })
     .await
+}
+
+/// [`Planes::open_if_approved`], for a command to run through the door (#1949): an open sweeps
+/// the project's old files and may wait for a close of it still letting go, which is no work
+/// for one of the async runtime's few threads.
+fn opened_if_approved(app: &tauri::AppHandle, root: &Path) -> Result<Opened, String> {
+    use tauri::Manager as _;
+    app.state::<Planes>()
+        .open_if_approved(root)
+        .map(Opened::from)
 }
 
 /// Where the local project goes: purlis's data home, never the config home a chat's sandbox

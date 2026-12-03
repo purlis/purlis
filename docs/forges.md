@@ -106,9 +106,10 @@ On GitLab that means a push that only edits a YAML file nothing includes (a data
 values, an OpenAPI document) asks too. purlis accepts the extra ask because a pipeline file read
 two ways by two parsers is worse, and it asks for every YAML edit rather than guess.
 
-**GitHub's CI-file push needs a second sign-in.** The first time one is asked for, the window
-offers **Allow CI files** in Settings › You › Accounts: a second GitHub sign-in that asks for
-`workflow`, kept apart from your everyday one and used only for a push you approved. If GitHub
+**GitHub's CI-file push needs a second sign-in.** The first time one is asked for, its Ask
+offers **Allow CI files** (so does Settings › You › Accounts): a second GitHub sign-in that asks
+for `workflow`, kept apart from your everyday one and used only for a push you approved. The push
+waits in Asks until you have made it, and nothing is pushed before. If GitHub
 adds that permission to your everyday sign-in instead, purlis shows a Notice, serves that account
 to no chat until you sign in again without it, and does not offer the push; push it from your
 terminal. GitLab has no second sign-in: its `api` permission covers CI files, so the Ask is the
@@ -212,8 +213,14 @@ the sign-in. With one login on:
   key on your press once you are done.
 - **A vault item** purlis recorded as a forge token is refused to a chat. You at your own terminal
   are not refused.
-- **Agent identity and GitLab access** no longer set anything up. Their removal paths still work.
-  The organization's GitHub App stays installed, untouched: an owner may uninstall it.
+- **Agent identity and GitLab access** no longer set anything up, and their tabs offer no setup:
+  they show what was set up before, and remove it. The organization's GitHub App stays installed,
+  untouched: an owner may uninstall it.
+- **Pool setup's Forge sign-in step** (once Agent identity) is done once you are signed in to the
+  forge your repos are on, as Settings › Accounts reads it, and signs you in in place. A setup
+  saved with the step skipped stays skipped. A chat on a pool keeps its runner's token connection
+  until pools can use your sign-in (see Runners, above). Agent identity's tab only inspects and
+  removes, and inspecting no longer contacts GitHub.
 - **Nothing is deleted for you.** purlis removes its own record and, on your yes, the vault key.
 - **A teammate on an older build** keeps the old route until they update. The two builds agree
   about the repo, and differ only about the credential.

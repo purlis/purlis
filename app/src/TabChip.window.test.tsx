@@ -26,6 +26,7 @@ import { goToWorkspace, stripNamed } from "./test-strips";
 import { hoverPlacementOf, hoverTipOf } from "./ui/tooltip/tooltip.testkit";
 import { heard } from "./frame.testkit";
 import { onTheWire } from "./chatEvents.testkit";
+import { openTasksMenu } from "./paneTasks.testkit";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { findTree, rowsOf } from "./ui/tree/tree.testkit";
 
@@ -747,7 +748,7 @@ describe("the menu a chip opens", () => {
 
   it("shows the row picked in the focused pane, closes, and puts the keyboard in that chat", async () => {
     const { asked } = await drawn(withTasks());
-    press(theChip("steward 1"));
+    await openTasksMenu("steward 1", "talk");
 
     await userEvent.click(line("sweep"));
 
@@ -900,7 +901,7 @@ describe("what the menu says of the work (#1493, #1494, #1495)", () => {
 
   it("opens the session's Activity in a tab of its own", async () => {
     await drawn(withTasks());
-    press(theChip("steward 1"));
+    await openTasksMenu("steward 1", "talk");
 
     const activity = within(menu() as HTMLElement)
       .getAllByRole("menuitem")
@@ -1086,8 +1087,7 @@ describe("opening and closing the menu", () => {
   it("closes on Escape, and the keyboard goes back to where it was", async () => {
     await drawn(withTasks());
     pane(1).focus();
-    press(theChip("steward 1"));
-    expect(menu()).not.toBeNull();
+    await openTasksMenu("steward 1", "talk");
 
     await userEvent.keyboard("{Escape}");
 

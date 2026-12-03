@@ -7,10 +7,10 @@ press"), with the person's ruling **Q339.9** of 2026-11-28 (#7034, the review of
 
 - **Until the hand-over and the press of "Let this chat push it" land**, a branch folder's owner
   record ends in two ways, and in no other:
-  - **its owner runs `purlis worktree done` in the folder.** The command, run in a chat, tells the
-    app (`GitWork::WorktreeDone`), and the app ends only a record that names that chat
-    (`policy::owner::end_by_its_owner`). The piece log's `done` line is the chat's own to write,
-    so it is never read for this.
+  - **its owner runs `purlis worktree done` in the folder.** The command, run in a chat, asks the
+    app (`GitWork::WorktreeDone`), which writes the piece log's `done` line for it (#8357) and,
+    once it is written, ends only a record that names that chat
+    (`policy::owner::end_by_its_owner`). The piece log is never read for this.
   - **the folder is removed**, on every path that removes one: a chat's `purlis worktree remove`,
     a prune, the app's removal of a finished folder, a dispatch's clean-up, the person's terminal
     (`worktree::remove`, `worktree::clear_gone`). A record ends only once nothing stands at the

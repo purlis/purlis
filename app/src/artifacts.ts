@@ -14,6 +14,7 @@
  */
 import type { ArtifactFresh, ArtifactTheme } from "./bindings";
 import type { About } from "./planeChanged";
+import { clockNow } from "./rowClock";
 import type { ViewRef } from "./tabs";
 import { property, TOKENS } from "./theme/theme";
 import { crosses } from "./ui/popover/offPage";
@@ -154,7 +155,7 @@ export function followDrawnTheme(
  */
 export function freshness(
   fresh: ArtifactFresh | null | undefined,
-  now: number = Date.now(),
+  now: number = clockNow(),
 ): { said: string; stale: boolean } | undefined {
   if (fresh === null || fresh === undefined || fresh.at === null) return undefined;
   const stale = fresh.stale_at !== null && now >= fresh.stale_at;

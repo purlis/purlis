@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
-  fireEvent,
   render as renderBare,
   screen,
   waitFor,
@@ -15,7 +14,7 @@ import {
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
-import { findTasksButton } from "./paneTasks.testkit";
+import { openTasksMenu } from "./paneTasks.testkit";
 import type { FinishedTask, Moved, OpenChat } from "./bindings";
 import type { State } from "./chatState";
 import { cardOf, theCard } from "./chatCard.testkit";
@@ -578,9 +577,7 @@ describe("a limit, said where it binds (#1498)", () => {
     render(<App />);
     await rows(3);
 
-    // Pressed plainly, as the chip's own window tests press it.
-    fireEvent.click(await findTasksButton("steward 1"));
-    const menu = await screen.findByRole("menu", { name: /^Tasks of steward 1/ });
+    const menu = await openTasksMenu("steward 1", "check prod");
 
     // At the menu's foot, under its rows, on the surface it stands on.
     const surface = menu.closest('[data-scope="popover"][data-part="root"]');

@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { commands, type PlaneId, type SigningLane, type SigningWaiting } from "./bindings";
+import { READS, askRead } from "./reads";
 import { useChatsHere, useChatsSelect } from "./chatState";
 import { ACCOUNTS_CHANGED } from "./ForgeSignInEnded";
 import { Notice } from "./Notice";
@@ -51,8 +52,7 @@ export function useSigningWaiting(plane: PlaneId): {
   }, []);
   useEffect(() => {
     let live = true;
-    void commands
-      .signingWaiting(plane)
+    void askRead(READS.signingWaiting(plane))
       .then((read) => {
         if (live && read.status === "ok" && Array.isArray(read.data)) setWaiting(read.data);
       })
@@ -223,7 +223,7 @@ export function SigningSetupAsked({ plane }: { plane: PlaneId }) {
       const wanted = (event as CustomEvent<SigningSetupAskedDetail>).detail;
       if (wanted.plane !== plane) return;
       const forge = wanted.forge;
-      void commands.signingWaiting(plane).then((read) => {
+      void askRead(READS.signingWaiting(plane)).then((read) => {
         if (read.status !== "ok") return;
         const still = read.data.filter(
           (one) =>

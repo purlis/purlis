@@ -80,6 +80,12 @@ describe("what a project's row says of its loading (#5323)", () => {
     expect(loadSaid(load, 1_000 + STILL_LOADING_AFTER)).toBe("Still loading…");
   });
 
+  it("says how far a restore a Retry joined has got (#8409)", () => {
+    const load = { kind: "loading" as const, since: 0, restoring: { back: 3, wanted: 12 } };
+    expect(loadSaid(load, 0)).toBe("Still restoring: 3 of 12 chats back");
+    expect(offersRetry(load, STILL_LOADING_AFTER)).toBe(true);
+  });
+
   it("says how many chats came back when only some did, and nothing when all did", () => {
     expect(loadSaid({ kind: "ready", back: 2, wanted: 3 }, 0)).toBe("2 of 3 chats back");
     expect(loadSaid({ kind: "ready", back: 3, wanted: 3 }, 0)).toBeUndefined();

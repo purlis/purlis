@@ -36,6 +36,7 @@ use crate::forge::confirmed::{self, Admission, ConfirmedRepo, Serving};
 use crate::forge::proxy::{
     self, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource, TokenKind,
 };
+use crate::forge::refresh::AfterRefusal;
 use crate::forge::route::HostScope;
 use crate::secrets::keyring::Secret;
 
@@ -142,8 +143,12 @@ impl ChatRoute {
     }
 }
 
-impl CredentialSource for ChatRoute {
-    fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
+impl ChatRoute {
+    /// The one account that serves `request` now, by every condition the module names.
+    fn account_for(
+        &self,
+        request: &CredentialRequest,
+    ) -> Result<accounts::ForgeAccount, CredentialError> {
         let unavailable = |why: &str| {
             tracing::info!("purlis: a chat's forge request was given no credential: {why}");
             CredentialError::Unavailable
@@ -171,19 +176,66 @@ impl CredentialSource for ChatRoute {
                 _ => return Err(unavailable("the chosen account cannot serve it now")),
             }
         }
-        let Some(account) = serving else {
-            return Err(unavailable("the chosen account cannot serve it now"));
-        };
+        serving.ok_or_else(|| unavailable("the chosen account cannot serve it now"))
+    }
+}
+
+impl CredentialSource for ChatRoute {
+    fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
+        let account = self.account_for(request)?;
+        let now = accounts::now();
         let credential = self
             .signed_in
-            .credential_of(&account.host, &account.id, accounts::now())
-            .map_err(|why| unavailable(&format!("{why:?}")))?;
+            .credential_of(&account.host, &account.id, now)
+            .map_err(|why| match why {
+                // The token has run out and its renewal could not be made now: the chat is told
+                // to wait for it, never that there is no sign-in (#8025).
+                super::CredentialError::Unreachable { .. } => {
+                    tracing::info!(
+                        "purlis: a chat's forge request waits for a sign-in to {} to renew",
+                        account.host
+                    );
+                    CredentialError::Renewing {
+                        retry_in: self.signed_in.retry_in(&account, now),
+                    }
+                }
+                why => {
+                    tracing::info!(
+                        "purlis: a chat's forge request was given no credential: {why:?}"
+                    );
+                    CredentialError::Unavailable
+                }
+            })?;
         Ok(Credential {
             token_kind: match credential.token_kind() {
                 super::TokenKind::SignIn => TokenKind::Oauth,
                 _ => TokenKind::Pat,
             },
             secret: Secret::new(credential.expose().to_string()),
+            account: Some(account.id.clone()),
         })
+    }
+
+    /// The forge answered `401`: the account that serves `request` **now**, by every condition
+    /// above, has its token forgotten and renewed once ([`SignedIn::renew_refused`]). A request
+    /// that no account serves any more renews nothing, and is refused as the first would be.
+    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> proxy::CredentialRefused {
+        let Ok(account) = self.account_for(request) else {
+            return proxy::CredentialRefused::SignInAgain;
+        };
+        match self
+            .signed_in
+            .renew_refused(&account.host, &account.id, refused, accounts::now())
+        {
+            AfterRefusal::Renewed => proxy::CredentialRefused::Renewed,
+            AfterRefusal::RetryIn(wait) => proxy::CredentialRefused::RetryIn(wait),
+            AfterRefusal::SignInAgain => {
+                tracing::info!(
+                    "purlis: a chat's forge request met a sign-in to {} that nothing renews",
+                    account.host
+                );
+                proxy::CredentialRefused::SignInAgain
+            }
+        }
     }
 }

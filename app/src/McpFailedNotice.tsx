@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext } from "react";
 import { commands, type McpFailed, type PlaneId } from "./bindings";
-import { listen } from "./here";
+import { READS, readAgain, useRead } from "./reads";
 import { Notice, NoticeOf } from "./Notice";
 
 /**
@@ -76,44 +76,19 @@ export function McpFailedNotice({
   );
 }
 
+/** No server failed: one answer, so a reader drawn again is handed the same. */
+const NONE: readonly McpFailed[] = [];
+
 /**
- * The servers chat `session` could not start, read when the pane mounts and each time the core
- * says one failed, and `read` to read them again after a press. A list that cannot be read shows
- * nothing: the chat is still told.
+ * The servers chat `session` could not start, read through the window's store (`reads.ts`) when
+ * the pane is given the chat and each time the core says one of its servers failed, and `read` to
+ * read them again after a press. A list that cannot be read shows nothing: the chat is still told.
  */
 export function useMcpFailures(
   plane: PlaneId,
   session: number,
 ): { list: readonly McpFailed[]; read: () => void } {
-  const [list, setList] = useState<readonly McpFailed[]>([]);
-  const read = useCallback(() => {
-    void commands
-      .mcpFailures(plane, session)
-      .then((answer) => {
-        if (answer.status === "ok" && Array.isArray(answer.data)) setList(answer.data);
-      })
-      .catch(() => {});
-  }, [plane, session]);
-  useEffect(() => {
-    read();
-    let gone = false;
-    let stop: (() => void) | undefined;
-    void (async () => {
-      try {
-        const unlisten = await listen<McpFailed>("chat-mcp-failed", (event) => {
-          if (event.payload.plane !== plane || event.payload.session !== session) return;
-          read();
-        });
-        if (gone) unlisten();
-        else stop = unlisten;
-      } catch {
-        // No window to listen in: a unit test, or a webview being torn down.
-      }
-    })();
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, [plane, session, read]);
-  return { list, read };
+  const said = useRead(READS.mcpFailures(plane, session));
+  const read = useCallback(() => readAgain(READS.mcpFailures(plane, session)), [plane, session]);
+  return { list: Array.isArray(said) ? said : NONE, read };
 }

@@ -541,7 +541,11 @@ impl Store {
     /// put a limit before a question to the person. Reading it grants nothing; the entry
     /// points below are still what a dispatch starts by.
     pub fn in_force_for(&self, root: &Path, asking: &Asking, works_in: Option<&str>) -> InForce {
-        InForce::read(root, self.chat_pairs(asking.id.as_deref(), works_in)).for_task_in(works_in)
+        // The chat's own grants are read after the nevers, as every other grant is (#7952's
+        // round 2): Seal these nevers clears them before the nevers read.
+        let mut read = InForce::read(root, Vec::new());
+        read.chat = self.chat_pairs(asking.id.as_deref(), works_in);
+        read.for_task_in(works_in)
     }
 
     /// [`Store::request_in`], for a task at the project's root: what the tests of everything
@@ -678,6 +682,12 @@ impl Store {
                 Requested::Refused(dispatchgrant::denied_said(target, deny)),
                 None,
             ),
+            // The nevers do not read only while the project's policy isn't accepted (ADR 0130
+            // §7): refused as the unaccepted policy's, and nobody is asked until the press.
+            Covers::NeversUnaccepted => (
+                Requested::Refused(dispatchgrant::unread_unaccepted_said(target)),
+                None,
+            ),
             // The person said no on this chat's tab already: their answer, and no second
             // question.
             Covers::NeedsGrant | Covers::Unread if self.is_kept_blocked(&asking, target) => {
@@ -745,6 +755,53 @@ impl Store {
     /// ([`crate::handoff::answered`] calls this on every arm).
     pub fn end_once(&self, id: u32) {
         lock(&self.once).retain(|one| one.id != id);
+    }
+
+    /// **Every grant made for one chat of this project, and every one start the person allowed,
+    /// cleared** (#7852): Seal these nevers' share of clearing the project's dispatch grants on
+    /// this machine, beside those its file keeps
+    /// ([`purlis_core::sandbox::local::clear_dispatch_grants`]). What a chat's tab kept blocked
+    /// stays, as it only refuses, and so do the dispatches waiting on the person, who are asked.
+    pub fn clear_grants(&self) {
+        lock(&self.chat).clear();
+        lock(&self.once).clear();
+    }
+
+    /// A grant made for the chat `chat` of `asking` to `target`, and one start allowed for it:
+    /// what a test of a clear begins with.
+    #[cfg(test)]
+    pub(crate) fn a_grant_for_one_chat_for_this_test(
+        &self,
+        chat: &str,
+        asking: &str,
+        target: &str,
+    ) {
+        let pair = ChatPair {
+            asking: Some(asking.to_owned()),
+            target: target.to_owned(),
+        };
+        lock(&self.chat)
+            .entry(chat.to_owned())
+            .or_default()
+            .push(ChatMade {
+                pair: pair.clone(),
+                works_in: None,
+                at: 0,
+                chat: chat.to_owned(),
+            });
+        lock(&self.once).push(Once {
+            id: 1,
+            whose: Whose::Id(chat.to_owned()),
+            pair,
+            works_in: None,
+            brief: dispatchgrant::shown_brief("a brief"),
+        });
+    }
+
+    /// Whether any grant made for one chat, or one start allowed, is held.
+    #[cfg(test)]
+    pub(crate) fn holds_a_grant_for_this_test(&self) -> bool {
+        lock(&self.chat).values().any(|made| !made.is_empty()) || !lock(&self.once).is_empty()
     }
 
     /// **The person took something back for `asking` to `target`** (`None`: every target, for
@@ -2156,7 +2213,7 @@ pub async fn dispatch_grants_needed(
     session: u32,
 ) -> Result<Vec<DispatchPending>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(READING_GRANTS, move || {
+    crate::answer("dispatch_grants_needed", READING_GRANTS, move || {
         let root = held.root();
         let locks = sandbox::policy::Locks::of(root);
         let store = held.dispatch_grants();
@@ -2203,7 +2260,7 @@ pub async fn allow_dispatch(
     shown: String,
 ) -> Result<DispatchAllowed, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("allowing the dispatch", move || {
+    crate::answer("allow_dispatch", "allowing the dispatch", move || {
         let allowed = with_ground(&held, |ground| {
             held.dispatch_grants().allow_with(
                 ground,
@@ -2248,7 +2305,7 @@ pub async fn never_dispatch(
     id: u32,
 ) -> Result<DispatchAllowed, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(ANSWERING_GRANTS, move || {
+    crate::answer("never_dispatch", ANSWERING_GRANTS, move || {
         with_ground(&held, |ground| held.dispatch_grants().never(ground, id))
             .map(|said| DispatchAllowed { said })
     })
@@ -2889,7 +2946,7 @@ pub async fn dispatch_standing(
     plane: PlaneId,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(READING_GRANTS, move || {
+    crate::answer("dispatch_standing", READING_GRANTS, move || {
         Ok(standing_read(held.root(), held.dispatch_grants()))
     })
     .await
@@ -2907,7 +2964,7 @@ pub async fn lift_dispatch_never(
     target: String,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(ANSWERING_GRANTS, move || {
+    crate::answer("lift_dispatch_never", ANSWERING_GRANTS, move || {
         let root = held.root();
         lift_never(root, &asking, &target, &|number, audited| {
             held.hooks().record_dispatch_grant(root, number, audited)
@@ -2932,7 +2989,7 @@ pub async fn allow_dispatch_to_any(
     level: GrantLevel,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("allowing any persona", move || {
+    crate::answer("allow_dispatch_to_any", "allowing any persona", move || {
         let root = held.root();
         let personas = purlis_core::workspaces::Plane::open(root.to_path_buf())
             .personas()
@@ -2965,7 +3022,7 @@ pub async fn revoke_dispatch_to_any(
     level: GrantLevel,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(ANSWERING_GRANTS, move || {
+    crate::answer("revoke_dispatch_to_any", ANSWERING_GRANTS, move || {
         let root = held.root();
         revoke_any(root, &asking, dispatch_level(level)?, &|number, audited| {
             held.hooks().record_dispatch_grant(root, number, audited)
@@ -2989,7 +3046,7 @@ pub async fn decline_project_dispatch(
     target: String,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(ANSWERING_GRANTS, move || {
+    crate::answer("decline_project_dispatch", ANSWERING_GRANTS, move || {
         let root = held.root();
         decline(root, &asking, &target, &|number, audited| {
             held.hooks().record_dispatch_grant(root, number, audited)
@@ -3018,21 +3075,25 @@ pub async fn accept_project_dispatch(
     target: String,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("accepting the project's dispatch grant", move || {
-        let root = held.root();
-        let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
-        with_ground(&held, |ground| {
-            accept(
-                held.dispatch_grants(),
-                ground,
-                &|name| personas.iter().any(|one| one == name),
-                &asking,
-                &target,
-            )
-        })?;
-        arrival_moved(&plane);
-        Ok(standing_read(root, held.dispatch_grants()))
-    })
+    crate::answer(
+        "accept_project_dispatch",
+        "accepting the project's dispatch grant",
+        move || {
+            let root = held.root();
+            let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
+            with_ground(&held, |ground| {
+                accept(
+                    held.dispatch_grants(),
+                    ground,
+                    &|name| personas.iter().any(|one| one == name),
+                    &asking,
+                    &target,
+                )
+            })?;
+            arrival_moved(&plane);
+            Ok(standing_read(root, held.dispatch_grants()))
+        },
+    )
     .await
 }
 
@@ -3050,7 +3111,7 @@ pub async fn give_back_dispatch(
     name: String,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("giving the grants back", move || {
+    crate::answer("give_back_dispatch", "giving the grants back", move || {
         let root = held.root();
         with_ground(&held, |ground| {
             give_back(root, &name, ground.audit)?;
@@ -3075,7 +3136,7 @@ pub async fn remove_dormant_dispatch(
     any: bool,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(ANSWERING_GRANTS, move || {
+    crate::answer("remove_dormant_dispatch", ANSWERING_GRANTS, move || {
         let root = held.root();
         if !purlis_core::dispatchdormant::remove(root, &asking, &target, any)? {
             return Err("purlis removed nothing: that grant is no longer there.".to_owned());
@@ -3106,24 +3167,28 @@ pub async fn allow_dispatch_anywhere(
     shown: String,
 ) -> Result<DispatchAllowed, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("allowing the dispatch", move || {
-        let allowed = with_ground(&held, |ground| {
-            held.dispatch_grants().allow_anywhere_with(
-                ground,
-                id,
-                dispatch_level(level)?,
-                &Ticked {
-                    also: &also,
-                    shown: Some(&shown),
-                },
-            )
-        })
-        .map(|said| DispatchAllowed { said });
-        // An Allow for everyone answers a grant of the project's that was waiting (#1506),
-        // the wider Allow as the narrower one does.
-        arrival_moved(&plane);
-        allowed
-    })
+    crate::answer(
+        "allow_dispatch_anywhere",
+        "allowing the dispatch",
+        move || {
+            let allowed = with_ground(&held, |ground| {
+                held.dispatch_grants().allow_anywhere_with(
+                    ground,
+                    id,
+                    dispatch_level(level)?,
+                    &Ticked {
+                        also: &also,
+                        shown: Some(&shown),
+                    },
+                )
+            })
+            .map(|said| DispatchAllowed { said });
+            // An Allow for everyone answers a grant of the project's that was waiting (#1506),
+            // the wider Allow as the narrower one does.
+            arrival_moved(&plane);
+            allowed
+        },
+    )
     .await
 }
 
@@ -3378,24 +3443,28 @@ pub async fn set_dispatch_workspace(
 ) -> Result<DispatchStanding, String> {
     use dispatchwithin::Within;
     let held = planes.held(&plane)?;
-    crate::off_the_window("changing where the dispatch grant holds", move || {
-        let root = held.root();
-        let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
-        with_ground(&held, |ground| {
-            set_workspace(
-                held.dispatch_grants(),
-                ground,
-                &|name| personas.iter().any(|one| one == name),
-                &asking,
-                &target,
-                dispatch_level(level)?,
-                (&Within::of(from.as_deref()), &Within::of(to.as_deref())),
-            )
-        })?;
-        // A project grant widened to any workspace answers one that was waiting.
-        arrival_moved(&plane);
-        Ok(standing_read(root, held.dispatch_grants()))
-    })
+    crate::answer(
+        "set_dispatch_workspace",
+        "changing where the dispatch grant holds",
+        move || {
+            let root = held.root();
+            let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
+            with_ground(&held, |ground| {
+                set_workspace(
+                    held.dispatch_grants(),
+                    ground,
+                    &|name| personas.iter().any(|one| one == name),
+                    &asking,
+                    &target,
+                    dispatch_level(level)?,
+                    (&Within::of(from.as_deref()), &Within::of(to.as_deref())),
+                )
+            })?;
+            // A project grant widened to any workspace answers one that was waiting.
+            arrival_moved(&plane);
+            Ok(standing_read(root, held.dispatch_grants()))
+        },
+    )
     .await
 }
 
@@ -3413,20 +3482,24 @@ pub async fn accept_project_dispatch_in(
     workspace: String,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("accepting the project's dispatch grant", move || {
-        let root = held.root();
-        let one = dispatchwithin::Limited::new(&asking, &target, &workspace)?;
-        let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
-        with_ground(&held, |ground| {
-            accept_in(
-                held.dispatch_grants(),
-                ground,
-                &|name| personas.iter().any(|one| one == name),
-                &one,
-            )
-        })?;
-        Ok(standing_read(root, held.dispatch_grants()))
-    })
+    crate::answer(
+        "accept_project_dispatch_in",
+        "accepting the project's dispatch grant",
+        move || {
+            let root = held.root();
+            let one = dispatchwithin::Limited::new(&asking, &target, &workspace)?;
+            let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
+            with_ground(&held, |ground| {
+                accept_in(
+                    held.dispatch_grants(),
+                    ground,
+                    &|name| personas.iter().any(|one| one == name),
+                    &one,
+                )
+            })?;
+            Ok(standing_read(root, held.dispatch_grants()))
+        },
+    )
     .await
 }
 
@@ -3443,7 +3516,7 @@ pub async fn decline_project_dispatch_in(
     workspace: String,
 ) -> Result<DispatchStanding, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(ANSWERING_GRANTS, move || {
+    crate::answer("decline_project_dispatch_in", ANSWERING_GRANTS, move || {
         let root = held.root();
         let one = dispatchwithin::Limited::new(&asking, &target, &workspace)?;
         decline_in(root, &one, &|number, audited| {
@@ -3713,32 +3786,36 @@ pub async fn add_dispatch_grant(
     workspace: Option<String>,
 ) -> Result<DispatchGrants, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("adding the dispatch grant", move || {
-        let root = held.root();
-        let personas = purlis_core::dispatchdormant::personas_of(root);
-        let known = |name: &str| {
-            personas
-                .as_ref()
-                .is_some_and(|all| all.iter().any(|one| one == name))
-        };
-        with_ground(&held, |ground| {
-            add_grant(
-                held.dispatch_grants(),
-                ground,
+    crate::answer(
+        "add_dispatch_grant",
+        "adding the dispatch grant",
+        move || {
+            let root = held.root();
+            let personas = purlis_core::dispatchdormant::personas_of(root);
+            let known = |name: &str| {
                 personas
-                    .is_some()
-                    .then_some(&known as &dyn Fn(&str) -> bool),
-                (&asking, &target),
-                dispatch_level(level)?,
-                workspace.as_deref(),
-            )
-        })?;
-        arrival_moved(&plane);
-        let open = open_ids(&held);
-        Ok(state_of(root, held.dispatch_grants(), &|id| {
-            open.contains(id)
-        }))
-    })
+                    .as_ref()
+                    .is_some_and(|all| all.iter().any(|one| one == name))
+            };
+            with_ground(&held, |ground| {
+                add_grant(
+                    held.dispatch_grants(),
+                    ground,
+                    personas
+                        .is_some()
+                        .then_some(&known as &dyn Fn(&str) -> bool),
+                    (&asking, &target),
+                    dispatch_level(level)?,
+                    workspace.as_deref(),
+                )
+            })?;
+            arrival_moved(&plane);
+            let open = open_ids(&held);
+            Ok(state_of(root, held.dispatch_grants(), &|id| {
+                open.contains(id)
+            }))
+        },
+    )
     .await
 }
 
@@ -4103,12 +4180,16 @@ pub async fn dispatch_grants(
     plane: PlaneId,
 ) -> Result<DispatchGrants, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the dispatch grants", move || {
-        let open = open_ids(&held);
-        Ok(state_of(held.root(), held.dispatch_grants(), &|id| {
-            open.contains(id)
-        }))
-    })
+    crate::answer(
+        "dispatch_grants",
+        "reading the dispatch grants",
+        move || {
+            let open = open_ids(&held);
+            Ok(state_of(held.root(), held.dispatch_grants(), &|id| {
+                open.contains(id)
+            }))
+        },
+    )
     .await
 }
 
@@ -4124,17 +4205,21 @@ pub async fn revoke_dispatch_grant(
     id: String,
 ) -> Result<DispatchGrants, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("revoking the dispatch grant", move || {
-        let root = held.root();
-        revoke(root, held.dispatch_grants(), &id, &|number, audited| {
-            held.hooks().record_dispatch_grant(root, number, audited)
-        })?;
-        arrival_moved(&plane);
-        let open = open_ids(&held);
-        Ok(state_of(root, held.dispatch_grants(), &|id| {
-            open.contains(id)
-        }))
-    })
+    crate::answer(
+        "revoke_dispatch_grant",
+        "revoking the dispatch grant",
+        move || {
+            let root = held.root();
+            revoke(root, held.dispatch_grants(), &id, &|number, audited| {
+                held.hooks().record_dispatch_grant(root, number, audited)
+            })?;
+            arrival_moved(&plane);
+            let open = open_ids(&held);
+            Ok(state_of(root, held.dispatch_grants(), &|id| {
+                open.contains(id)
+            }))
+        },
+    )
     .await
 }
 
@@ -4463,9 +4548,11 @@ pub async fn dispatch_arrival(
     plane: PlaneId,
 ) -> Result<DispatchArrival, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the project's dispatch grants", move || {
-        Ok(arrival_of(&root))
-    })
+    crate::answer(
+        "dispatch_arrival",
+        "reading the project's dispatch grants",
+        move || Ok(arrival_of(&root)),
+    )
     .await
 }
 
@@ -4488,26 +4575,30 @@ pub async fn answer_dispatch_arrival(
     listed: Vec<String>,
 ) -> Result<DispatchArrivalAnswered, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("answering the project's dispatch grants", move || {
-        let root = held.root();
-        let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
-        let said = with_ground(&held, |ground| {
-            answer_arrival(
-                held.dispatch_grants(),
-                ground,
-                &|name| personas.iter().any(|one| one == name),
-                accepted,
-                &shown,
-                &listed,
-            )
-        });
-        // Told whatever came of it: an answer refused half way may have answered some.
-        arrival_moved(&plane);
-        Ok(DispatchArrivalAnswered {
-            said: said?,
-            arrival: arrival_of(root),
-        })
-    })
+    crate::answer(
+        "answer_dispatch_arrival",
+        "answering the project's dispatch grants",
+        move || {
+            let root = held.root();
+            let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
+            let said = with_ground(&held, |ground| {
+                answer_arrival(
+                    held.dispatch_grants(),
+                    ground,
+                    &|name| personas.iter().any(|one| one == name),
+                    accepted,
+                    &shown,
+                    &listed,
+                )
+            });
+            // Told whatever came of it: an answer refused half way may have answered some.
+            arrival_moved(&plane);
+            Ok(DispatchArrivalAnswered {
+                said: said?,
+                arrival: arrival_of(root),
+            })
+        },
+    )
     .await
 }
 
@@ -4523,7 +4614,7 @@ pub async fn dispatch_gone_told(
     shown: Vec<String>,
 ) -> Result<DispatchArrival, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("recording what was read", move || {
+    crate::answer("dispatch_gone_told", "recording what was read", move || {
         purlis_core::dispatcharrival::told_gone(&root, &shown)
             .map_err(|why| format!("purlis could not record that it was read: {why}"))?;
         arrival_moved(&plane);

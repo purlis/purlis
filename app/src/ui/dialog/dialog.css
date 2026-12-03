@@ -35,6 +35,10 @@
    The scrim: the window dimmed behind a modal, and the frame the dialog is placed in.
    --------------------------------------------------------------------------------------------- */
 
+/* **A dialog draws over every panel** (#8117, R-392, R-590, bug 2): it is portaled to the body,
+   after the window, and each panel is its own stacking context (`panel.css`), so no layer a
+   panel's parts set (a sticky group line, a selection bar, whatever its `z-index`) reaches above
+   it. It is given no number to win with (`App.css`, #1481). */
 [data-scope="dialog"][data-part="scrim"] {
   position: fixed;
   inset: 0;
@@ -163,6 +167,16 @@
   margin-block-end: 0;
 }
 
+/* What an alert the app raises says of itself (`RaisedAlert.tsx`, #7728): that it changed, or that
+   a press came too soon. A live region, drawn while empty so a screen reader hears it fill. */
+[data-scope="dialog"][data-part="said"] {
+  margin-block: 0 var(--space-4);
+}
+
+[data-scope="dialog"][data-part="said"]:empty {
+  margin-block: 0;
+}
+
 /* The body's size (`ui-text-body`, #1920), in the dialog's secondary tier (`DIALOG_TIERS`). */
 [data-scope="dialog"][data-part="description"] {
   margin-block-end: var(--space-5);
@@ -254,4 +268,58 @@ div[data-scope="reserved"][data-part="root"] {
 /* The room of a grant's lock on an answer that may be a grant (`reserveGrant`): held, not drawn. */
 [data-scope="reserved"][data-part="lock"] {
   visibility: hidden;
+}
+
+/* **The confirm list** (#8118, `ConfirmList.tsx`): its two lists, one under the other, each with
+   its head over a box of seven items that scrolls, the "N more" line held at the box's foot over
+   the items under it, on the dialog's own ground. Its box's height is set as it is laid out, so
+   heads between the items are in it. */
+[data-scope="confirm-list"][data-part="lists"] {
+  display: grid;
+  gap: var(--space-4);
+}
+
+[data-scope="confirm-list"][data-part="list"] {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+[data-scope="confirm-list"][data-part="head"] {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: 0;
+}
+
+/* Its names are cut at words to their room (`CutRoom`), which its box's scrollbar never narrows
+   as it comes: its gutter is held from the first. */
+[data-scope="confirm-list"][data-part="list"]
+  > [data-scope="list"][data-part="cut-room"]
+  > [data-scope="list"][data-part="keys"]
+  > [data-scope="list"][data-part="body"] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* Its summary is the figure the person decides on, so it wraps where the family's would be cut
+   (at twice the text, "at least 41.0 GB b…"). */
+[data-scope="dialog"][data-part="root"]:has([data-scope="confirm-list"])
+  [data-scope="dialog"][data-part="summary"] {
+  overflow: visible;
+  white-space: normal;
+}
+
+/* An item's repo and what becomes of its branch, or its reason, are never cut: its name gives
+   way first, so "branch deleted" never reads "branch del…". */
+[data-scope="confirm-list"] [data-scope="list"][data-part="root"] [data-part="description"] {
+  flex-shrink: 0;
+}
+
+/* Over the list family's row, which stands `position: relative` (`list.css`, loaded later). */
+[data-scope="confirm-list"] [data-scope="list"][data-part="root"][data-confirm-more] {
+  position: sticky;
+  inset-block-end: 0;
+  background-color: var(--surface-overlay);
 }

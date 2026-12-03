@@ -70,11 +70,11 @@ export function useTaskBranchActs({
     setBusy(false);
     if (answer.status === "error") return setMerging({ ...merging, trouble: answer.error });
     setMerging(undefined);
+    // The folder is the tidy's, which runs after the merge has answered (#8021): its end tells
+    // the window the rows changed, and the task's row then says what became of it.
     told({
       tone: "news",
-      says: answer.data.folder_removed
-        ? `${answer.data.branch} is merged, and its folder is removed: it held nothing else.`
-        : `${answer.data.branch} is merged. Its folder is kept: it holds something git does not track.`,
+      says: `“${answer.data.branch}” is merged. purlis removes its folder if nothing is left in it.`,
     });
     changed?.();
   };

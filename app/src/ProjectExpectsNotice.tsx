@@ -5,10 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { commands, type ExpectedItem, type PlaneId, type ProjectExpects } from "./bindings";
 import { Notice } from "./Notice";
 import { inTheWindow } from "./personaHostsAllow";
-import { SETTINGS, usePlaneChanged } from "./planeChanged";
+import { READS, askRead, useRead, wroteThrough } from "./reads";
 import { useSandboxCommands } from "./sandboxAsked";
 import { inertly } from "./sandboxBlocks";
-import { useWindowFocused } from "./windowFocused";
 import { allowable, asDrawn, asNamed } from "./projectExpects";
 import { asksMoved } from "./asks";
 
@@ -36,8 +35,7 @@ export function useProjectExpects(
     let live = true;
     const unread = (why: string) =>
       console.warn(`purlis could not read what this project expects: ${why}`);
-    void commands
-      .sandboxState(plane)
+    void askRead(READS.sandboxState(plane))
       .then((answer) => {
         if (!live) return;
         if (answer.status === "ok") setExpects(answer.data?.expects ?? null);
@@ -118,17 +116,18 @@ export function ProjectExpectsNotice({
 }) {
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
-  // Read when the project's settings change on disk, and when the window comes back: an Allow
-  // made in another window. An Allow in Settings, in this window, is a sandbox command (#1888).
-  const onDisk = usePlaneChanged([plane], SETTINGS);
-  const focused = useWindowFocused();
 
   /** Asked again after an Allow that was refused: what waits may stand otherwise by now. */
   const [again, setAgain] = useState(0);
 
-  // A project whose state cannot be read asks nothing here: a declaration grants nothing, so
+  // Read with the project's sandbox state (`reads.ts`): when the project's settings change on
+  // disk, and when the window comes back, an Allow made in another window; and an Allow in
+  // Settings, in this window, is a sandbox command (#1888), which this reads again for. A
+  // project whose state cannot be read asks nothing here: a declaration grants nothing, so
   // saying nothing is the safe way to be wrong.
-  const [expects, setExpects] = useProjectExpects(plane, undefined, onDisk + focused + again);
+  const moved = useSandboxCommands();
+  const state = useRead(READS.sandboxState(plane), `${moved}:${again}`);
+  const expects = state === undefined ? undefined : (state?.expects ?? null);
 
   if (expects === undefined || expects === null || !expects.asked || expects.items.length === 0)
     return null;
@@ -152,7 +151,7 @@ export function ProjectExpectsNotice({
           setAgain((n) => n + 1);
           return;
         }
-        setExpects(done.data.expects ?? null);
+        wroteThrough(READS.sandboxState(plane), done.data);
         asksMoved(plane);
       })
       .catch((err: unknown) => setSaid(`purlis could not keep your answer: ${String(err)}`))

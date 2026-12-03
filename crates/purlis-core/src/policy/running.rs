@@ -1,10 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **How a running chat picks up a change** (M75 slice 23, #7032; spec §9.5, ADR 0127).
+//! **How a running chat picks up a change** (M75 slice 23, #7032; spec §9.5, ADR 0133).
 //!
 //! **Hook and permission decisions always use the current policy** (the person's ruling of
-//! 2026-11-25, H1; ADR 0127 as amended that day). Only the shell sandbox, compiled at start, waits
+//! 2026-11-25, H1; ADR 0133 as amended that day). Only the shell sandbox, compiled at start, waits
 //! for a restart.
 //!
 //! **A tightening reaches a chat at its next decision with nothing here:** every decision the host

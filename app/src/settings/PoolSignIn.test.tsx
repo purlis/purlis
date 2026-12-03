@@ -69,6 +69,8 @@ let said: PoolSignInStep[];
 let waiting: ((step: PoolSignInStep) => void) | undefined;
 /** What each typed call waits on, in turn, where a test holds them; an error refuses it. */
 let typing: Promise<void>[];
+/** What the start is refused with, where a test says: a `throw`n LimitRefused. */
+let startRefused: unknown;
 
 /** The core says `step`. */
 function says(step: PoolSignInStep) {
@@ -85,6 +87,7 @@ beforeEach(() => {
   said = [];
   waiting = undefined;
   typing = [];
+  startRefused = undefined;
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     asked.push({ cmd, args: a });
@@ -107,7 +110,10 @@ beforeEach(() => {
         addable: [{ name: "home", harness: "Codex" }],
       };
     }
-    if (cmd === "pool_sign_in_start") return 7;
+    if (cmd === "pool_sign_in_start") {
+      if (startRefused !== undefined) throw startRefused;
+      return 7;
+    }
     if (cmd === "pool_sign_in_type") return typing.shift() ?? null;
     if (cmd === "pool_sign_in_next") {
       const next = said.shift();
@@ -168,6 +174,65 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
     await userEvent.click(within(opened).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(profilesAsked).toBe(before + 1));
     expect(calls("pool_sign_in_cancel")).toEqual([]);
+  });
+
+  it("says the runner has not answered after 30 s, and Try again starts afresh (#7939)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const opened = await strip();
+      expect(within(opened).getByText(/Step 1 of 3/)).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(29_000));
+      expect(within(opened).queryByText(/runner has not/)).toBeNull();
+
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(
+        await within(opened).findByText(
+          "builds's runner has not shown the sign-in page for 30 s. It may still be fetching Claude Code. At 3 minutes purlis stops waiting and shows what the runner printed, or try again now.",
+        ),
+      ).toBeVisible();
+
+      await userEvent.click(within(opened).getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
+      expect(within(opened).queryByText(/runner has not/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the runner has not asked for the code after 30 s at the open page, and when purlis stops (#7942)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const opened = await strip();
+      says({ at: "open", url: PAGE });
+      await within(opened).findByText(/Step 1 of 3/);
+      act(() => vi.advanceTimersByTime(29_000));
+      expect(within(opened).queryByText(/runner has not/)).toBeNull();
+
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(
+        await within(opened).findByText(
+          "builds's runner has not asked for the code yet. At 1 minute purlis stops waiting and shows what the runner printed, or try again now.",
+        ),
+      ).toBeVisible();
+      expect(within(opened).queryByText(/sign-in page for 30 s/)).toBeNull();
+      expect(within(opened).getByRole("button", { name: "Try again" })).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing of a wait while the person is at the page (#7939)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const opened = await strip();
+      says({ at: "open", url: PAGE });
+      says({ at: "code" });
+      await within(opened).findByRole("textbox", { name: "Paste code" });
+      act(() => vi.advanceTimersByTime(120_000));
+      expect(within(opened).queryByText(/runner has not/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says a refused code in the harness's words and takes another", async () => {
@@ -435,6 +500,44 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
       "work (Claude Code) did not sign in on builds: the code has expired",
     );
     await userEvent.click(within(opened).getByRole("button", { name: "Open the page again" }));
+    await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
+  });
+
+  it("offers to raise the pool's answer wait where the link to the runner ran out of it as it started (#8494)", async () => {
+    const late =
+      "the runner did not answer within this pool's limit: it took longer than this pool's " +
+      "limit of 30 seconds (Longest wait for a runner's answer): raise it to 60 seconds";
+    startRefused = {
+      words: late,
+      limit: {
+        pool: "builds",
+        hits: [
+          {
+            key: "answerWait",
+            plain: "Longest wait for a runner's answer",
+            unit: "seconds",
+            in_force: 30,
+            needed: 30,
+            suggested: 60,
+            team_suggests: false,
+          },
+        ],
+      },
+    };
+    const opened = await strip();
+
+    expect(await within(opened).findByRole("alert")).toHaveTextContent(late);
+    const box = await within(opened).findByRole("textbox", {
+      name: /Longest wait for a runner's answer/,
+    });
+    expect(box).toHaveValue("60");
+    startRefused = undefined;
+    await userEvent.click(
+      within(opened).getByRole("button", { name: "Save to the pool and try again" }),
+    );
+    await waitFor(() =>
+      expect(calls("pool_limit_set")).toEqual([{ pool: "builds", key: "answerWait", value: 60 }]),
+    );
     await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
   });
 

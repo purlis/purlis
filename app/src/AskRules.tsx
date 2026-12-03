@@ -9,6 +9,7 @@ import { chainSaid } from "./inboxRowParts";
 import { counted } from "./dispatches";
 import { Button } from "./ui/button/Button";
 import { Dialog } from "./ui/dialog/Dialog";
+import { clockNow } from "./rowClock";
 
 /**
  * **Ask less** (ADR 0121 decision 7, #6010), as Asks draws it:
@@ -62,7 +63,7 @@ export function CoolingLine({
   };
   return (
     <div className="inbox-snooze-line">
-      <p className="inbox-none">{trouble ?? coolingSaid(cooling, until, new Date())}</p>
+      <p className="inbox-none">{trouble ?? coolingSaid(cooling, until, new Date(clockNow()))}</p>
       <Button size="sm" onPress={() => void end()}>
         {END_COOL_OFF}
       </Button>

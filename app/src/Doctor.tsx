@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, LoaderCircle, Stethoscope, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { Notice } from "./Notice";
 import { landSettingsFocus } from "./settings/entering";
@@ -272,22 +272,42 @@ export function useDoctor(plane: PlaneId): DoctorState {
     setLastFix(undefined);
   }, []);
   const ours = lastFix?.plane === plane ? lastFix : undefined;
+  const fixing = ours?.fixing;
+  const fixed = ours?.fixed;
 
-  return {
-    report,
-    running,
-    trouble,
-    run,
-    fix,
-    fixAll,
-    fixIdentity,
-    identityNow,
-    movePlan,
-    moveIntoRepos,
-    fixing: ours?.fixing,
-    fixed: ours?.fixed,
-    forget,
-  };
+  // One object while none of it moved (FS-W3, #7911): the Notices it is handed to are held on it.
+  return useMemo(
+    () => ({
+      report,
+      running,
+      trouble,
+      run,
+      fix,
+      fixAll,
+      fixIdentity,
+      identityNow,
+      movePlan,
+      moveIntoRepos,
+      fixing,
+      fixed,
+      forget,
+    }),
+    [
+      report,
+      running,
+      trouble,
+      run,
+      fix,
+      fixAll,
+      fixIdentity,
+      identityNow,
+      movePlan,
+      moveIntoRepos,
+      fixing,
+      fixed,
+      forget,
+    ],
+  );
 }
 
 /**

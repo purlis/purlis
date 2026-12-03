@@ -33,6 +33,11 @@ pub struct PoolSetupCheck {
     pub verdict: String,
     pub title: String,
     pub more: Option<String>,
+    /// How long the check took, in milliseconds, once it was done (#7191). None where it wasn't
+    /// timed.
+    pub took_ms: Option<u32>,
+    /// Where it has taken over thirty seconds: what it is waiting on and why (#7191).
+    pub waiting_on: Option<String>,
 }
 
 /// One step as it stands.
@@ -47,6 +52,8 @@ pub struct PoolSetupStep {
     pub skippable: bool,
     pub see: Option<PoolSetupSee>,
     pub checks: Vec<PoolSetupCheck>,
+    /// How long the step took, in milliseconds, where it was timed (#7191): the rail shows it.
+    pub took_ms: Option<u32>,
     /// A second way on, beside `next`: on Where, the other kind (ADR 0123 §6).
     pub other: Option<PoolSetupAction>,
     /// The machine, on Connect (#6266).
@@ -64,6 +71,17 @@ pub struct PoolSetupStep {
     pub undo: Option<PoolSetupSee>,
     /// What Set up Docker on another machine, or Connect again, opens Connect with (#6268).
     pub prefill: Option<PoolSetupPrefill>,
+    /// The forge host Forge sign-in signs in to (#8244), where the person is signed out there.
+    pub forge: Option<PoolSetupForge>,
+}
+
+/// **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`), its host, and whether it
+/// has a browser sign-in; where it has none, the window signs in with a token.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupForge {
+    pub kind: String,
+    pub host: String,
+    pub browser: bool,
 }
 
 /// **A machine to open Connect with** (#6268): its route, and the Docker context it was read
@@ -126,6 +144,18 @@ pub struct PoolSetupMachine {
     /// That doctor couldn't measure Docker's disk there, which holds nothing up (#6272).
     #[specta(optional)]
     pub disk_unmeasured: Option<bool>,
+    /// **How long each of those checks took**, by cause, and what a slow one waits on (#7191).
+    #[specta(optional)]
+    pub took: Option<Vec<PoolSetupCheckTook>>,
+}
+
+/// One check of the machine's engine, timed (#7191): by its cause, in milliseconds where it is
+/// done, with what it waits on and why where it has taken past thirty seconds.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupCheckTook {
+    pub cause: String,
+    pub took_ms: Option<u32>,
+    pub waiting_on: Option<String>,
 }
 
 /// The TLS files named for a `tcp://` machine, as Connect's Options show them (#6267).
@@ -165,6 +195,9 @@ pub struct PoolSetupContexts {
     pub chosen: Option<String>,
     /// The chosen cluster's Pools, by name, where its operator runs (#4494).
     pub pools: Vec<String>,
+    /// The one kubeconfig file the contexts are read from (#7192): the one chosen, else the
+    /// home's `.kube/config` where it exists. Its path, nothing of what is in it.
+    pub kubeconfig: Option<String>,
     /// Whether the person joins their team's install (#4495): the key is then confirmed by
     /// pasting the one their admin gave them.
     pub joining: bool,
@@ -194,6 +227,20 @@ pub struct PoolSetupShown {
     /// The name a new pool is recommended, which no pool here has (#6256).
     pub recommended: String,
     pub contexts: PoolSetupContexts,
+    /// **The pool's state, where there is one to say** (#7191): the status bar's. A failed add
+    /// keeps the pool, `refused`, with its reason. Remote trains A's `RemoteState` replaces what
+    /// reads this once it is on `main`.
+    #[specta(optional)]
+    pub pool_state: Option<PoolSetupPoolState>,
+}
+
+/// **A pool's state, as the status bar reads it** (#7191): `unreachable`, `refused`,
+/// `host-key-changed`, `runner-gone` or `pool-forgotten`, with the reason of a refusal.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupPoolState {
+    pub pool: String,
+    pub state: String,
+    pub reason: Option<String>,
 }
 
 /// What the Pool step's button did: nothing made, and why, where a team's image breaks the
@@ -243,11 +290,17 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
         recommended,
         others: setup.others.clone(),
         kind: word(&setup.kind),
+        pool_state: setup.pool_state.as_ref().map(|status| PoolSetupPoolState {
+            pool: status.pool.clone(),
+            state: status.state.word().to_owned(),
+            reason: status.state.reason().map(str::to_owned),
+        }),
         contexts: PoolSetupContexts {
             names: setup.contexts.names.clone(),
             recommended: setup.contexts.recommended.clone(),
             chosen: setup.contexts.chosen.clone(),
             pools: setup.contexts.pools.clone(),
+            kubeconfig: setup.contexts.kubeconfig.clone(),
             joining: setup.contexts.joining,
             pinned: setup.contexts.pinned.clone(),
             key_changed: setup.contexts.named_now.is_some(),
@@ -276,6 +329,11 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
                     })
                     .collect(),
                 admin: step.admin.clone(),
+                forge: step.forge.as_ref().map(|forge| PoolSetupForge {
+                    kind: word(&forge.kind),
+                    host: forge.host.clone(),
+                    browser: forge.browser,
+                }),
                 undo: step.undo.as_ref().map(|undo| PoolSetupSee {
                     note: undo.note.clone(),
                     text: undo.text.clone(),
@@ -316,6 +374,17 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
                             .collect(),
                     ),
                     disk_unmeasured: Some(machine.disk_unmeasured),
+                    took: Some(
+                        machine
+                            .took
+                            .iter()
+                            .map(|one| PoolSetupCheckTook {
+                                cause: one.cause.to_owned(),
+                                took_ms: one.took_ms,
+                                waiting_on: one.waiting_on.clone(),
+                            })
+                            .collect(),
+                    ),
                 }),
                 prefill: step.prefill.as_ref().map(|prefill| PoolSetupPrefill {
                     route: prefill.route.clone(),
@@ -335,8 +404,14 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
                         verdict: word(&check.verdict),
                         title: check.title.clone(),
                         more: check.more.clone(),
+                        took_ms: check.took_ms,
+                        waiting_on: check.waiting_on.clone(),
                     })
                     .collect(),
+                // The rail's time: what the step's own timed checks took, together.
+                took_ms: purlis_core::poolsetup::timing::added(
+                    step.checks.iter().map(|check| check.took_ms),
+                ),
             })
             .collect(),
     }
@@ -358,7 +433,7 @@ pub async fn pool_setup(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("reading Pool setup", move || {
+        crate::answer("pool_setup", "reading Pool setup", move || {
             use purlis_core::dockerpool::Docker;
             use purlis_core::poolsetup::{self, Here};
             let config = config_root()?;
@@ -384,6 +459,121 @@ pub async fn pool_setup(
     }
 }
 
+/// **Forget the pool an add refused** (#7191), from the status bar: no pool was made, so the
+/// refusal Pool setup keeps is all there is to forget. Nothing on any machine is touched.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_forget_refused() -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "pool_setup_forget_refused",
+            "forgetting the refused pool",
+            move || {
+                purlis_core::poolsetup::declined::forget_kept(&config_root()?)
+                    .map_err(|why| why.to_string())
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
+/// **Try now** (#7191), on the status bar of a pool that can't be reached: every failing forward
+/// is tried again at once, not after its wait (the forward's own retry, as Check again does
+/// first), and the pool is read again. It runs no doctor: that is Check pool's.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_try_now(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<PoolSetupShown, String> {
+    purlis_core::sshroute::pool::look_again();
+    pool_setup(planes, plane).await
+}
+
+/// **Where pool `pool`'s link stands now** (#7865 part 1), for the status bar's strip: what
+/// `purlis pool status` says, read from the links this window keeps. It reaches no machine, so the
+/// tab may ask it each second.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_standing(pool: String) -> Result<PoolSetupStanding, String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "pool_setup_standing",
+            "reading where a pool's link stands",
+            move || {
+                crate::poolstatus::answer(&config_root()?, crate::poolstatus::kept(), &pool)
+                    .map(|standing| PoolSetupStanding::of(&standing))
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pool;
+        Err("Pool setup is not on this system yet.".to_owned())
+    }
+}
+
+/// **Where a pool's link stands, as the status bar's strip reads it** (#7865): the core's
+/// [`purlis_core::poolstatus::Standing`], in words of its fixed sets and numbers alone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupStanding {
+    /// `linked`, `connecting`, `unreachable`, `refused`, `host-key-changed`, `key-changed`,
+    /// `runner-gone` or `not-linked`.
+    pub state: String,
+    /// Why the last try failed, as its step line says it.
+    pub cause: Option<String>,
+    /// The tries since the link was last up that failed.
+    pub attempt: u32,
+    /// How long until the next try, where one is due.
+    pub next_try_in_ms: Option<u32>,
+    /// The last link's steps, `link_dial` last.
+    pub last_link: Vec<PoolSetupStepTime>,
+    /// The round trip the link's last answered ping measured.
+    pub rtt_ms: Option<u32>,
+    /// What the window's last check of the pool's machine found: a cause word, or `passed`.
+    pub last_found: Option<String>,
+}
+
+/// One step of a pool's last link, and how long it took.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupStepTime {
+    /// The step's name, as the step contract says it (`link_dial`).
+    pub step: String,
+    /// `done`, `refused`, `cancelled` or `gave_up`.
+    pub outcome: String,
+    pub ms: u32,
+}
+
+impl PoolSetupStanding {
+    #[cfg(unix)]
+    fn of(standing: &purlis_core::poolstatus::Standing) -> PoolSetupStanding {
+        PoolSetupStanding {
+            state: word(&standing.state),
+            cause: standing.cause.clone(),
+            attempt: standing.attempt,
+            next_try_in_ms: standing.next_try_in_ms.map(small),
+            last_link: standing
+                .last_link
+                .iter()
+                .map(|took| PoolSetupStepTime {
+                    step: took.step.clone(),
+                    outcome: took.outcome.clone(),
+                    ms: small(took.ms),
+                })
+                .collect(),
+            rtt_ms: standing.rtt_ms.map(small),
+            last_found: standing.last_found.clone(),
+        }
+    }
+}
+
 /// **Check again** (#6266, #6272): [`pool_setup`], with every pool on another machine whose
 /// forward has been failing tried again and looked at again now, not after its wait, and, for a
 /// pool on another machine, every check of doctor's run on it (ADR 0123 §7), as `purlis pool
@@ -398,7 +588,7 @@ pub async fn pool_setup_check_again(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("checking the pool", move || {
+        crate::answer("pool_setup_check_again", "checking the pool", move || {
             use purlis_core::dockerpool::Docker;
             use purlis_core::poolsetup::{self, Here};
             let config = config_root()?;
@@ -430,7 +620,7 @@ pub async fn pool_setup_check_again(
 pub async fn pool_setup_choose_docker() -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", || {
+        crate::answer("pool_setup_choose_docker", "keeping your choice", || {
             purlis_core::poolsetup::choose_kind(
                 &config_root()?,
                 purlis_core::poolsetup::Kind::Docker,
@@ -452,13 +642,17 @@ pub async fn pool_setup_choose_docker() -> Result<(), String> {
 pub async fn pool_setup_choose_remote_docker() -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", || {
-            purlis_core::poolsetup::choose_kind(
-                &config_root()?,
-                purlis_core::poolsetup::Kind::RemoteDocker,
-            )
-            .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_choose_remote_docker",
+            "keeping your choice",
+            || {
+                purlis_core::poolsetup::choose_kind(
+                    &config_root()?,
+                    purlis_core::poolsetup::Kind::RemoteDocker,
+                )
+                .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -470,24 +664,82 @@ pub async fn pool_setup_choose_remote_docker() -> Result<(), String> {
 /// **Keeps that the person chose their team's cluster on Where**, through kubeconfig context
 /// `context` (#4492): its name alone. Nothing on the cluster changes. With no context, only the
 /// kind is kept, as Add a cluster pool… opens Pool setup: Where then recommends a context.
+/// `kubeconfig` is the one file the context is read from (#7192): a path, never `KUBECONFIG`'s
+/// list; none is kubectl's default.
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_setup_choose_cluster(context: Option<String>) -> Result<(), String> {
+pub async fn pool_setup_choose_cluster(
+    context: Option<String>,
+    kubeconfig: Option<String>,
+) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", move || {
-            use purlis_core::poolsetup::{self, Kind};
-            let config = config_root()?;
-            if let Some(context) = context {
-                return poolsetup::choose_cluster(&config, &context).map_err(|why| why.to_string());
-            }
-            poolsetup::choose_kind(&config, Kind::Cluster).map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_choose_cluster",
+            "keeping your choice",
+            move || {
+                use purlis_core::poolsetup::{self, Kind};
+                let config = config_root()?;
+                if let Some(context) = context {
+                    // Empty is kubectl's default file; `~/` is the home, as the field's hint says.
+                    let file = kubeconfig
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|typed| !typed.is_empty())
+                        .map(|typed| {
+                            match (
+                                typed.strip_prefix("~/"),
+                                purlis_core::envvar::var_os("HOME"),
+                            ) {
+                                (Some(rest), Some(home)) => {
+                                    std::path::PathBuf::from(home).join(rest)
+                                }
+                                _ => std::path::PathBuf::from(typed),
+                            }
+                        });
+                    let file = file.as_deref();
+                    return poolsetup::choose_cluster_in(&config, file, &context)
+                        .map_err(|why| why.to_string());
+                }
+                poolsetup::choose_kind(&config, Kind::Cluster).map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = context;
+        let _ = (context, kubeconfig);
+        Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
+/// **Keeps the folder a kubeconfig's credential plugin is in** (#7192), named where purlis found
+/// it in none of the usual install folders. Only that folder is added to the commands purlis runs
+/// for the cluster.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_plugin_folder(folder: String) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "pool_setup_plugin_folder",
+            "keeping the folder",
+            move || {
+                let config = config_root()?;
+                let home = purlis_core::envvar::var_os("HOME").map(std::path::PathBuf::from);
+                purlis_core::poolsetup::choose_plugin_folder_typed(
+                    &config,
+                    &folder,
+                    home.as_deref(),
+                )
+                .map_err(|why| why.to_string())
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
 }
@@ -502,7 +754,7 @@ pub async fn pool_setup_machine(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", move || {
+        crate::answer("pool_setup_machine", "keeping your choice", move || {
             purlis_core::poolsetup::choose_machine(
                 &config_root()?,
                 route.as_deref(),
@@ -535,10 +787,14 @@ pub(crate) fn shown_pin(pin: &str) -> serde_json::Value {
 pub async fn pool_setup_choose_owned(owned: bool, pin: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your answer", move || {
-            purlis_core::poolsetup::choose_owned(&config_root()?, owned, &shown_pin(&pin))
-                .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_choose_owned",
+            "keeping your answer",
+            move || {
+                purlis_core::poolsetup::choose_owned(&config_root()?, owned, &shown_pin(&pin))
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -556,13 +812,18 @@ pub async fn pool_setup_choose_owned(owned: bool, pin: String) -> Result<(), Str
 pub async fn pool_setup_install(part: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("installing on your cluster", move || {
-            use purlis_core::poolsetup::{self, install::PartId};
-            let part: PartId = serde_json::from_value(serde_json::Value::String(part.clone()))
-                .map_err(|_| format!("there is no part of the install called {part}"))?;
-            let kubectl = poolsetup::cluster::kubectl_here()?;
-            poolsetup::install_part(&config_root()?, &kubectl, part).map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_install",
+            "installing on your cluster",
+            move || {
+                use purlis_core::poolsetup::{self, install::PartId};
+                let part: PartId = serde_json::from_value(serde_json::Value::String(part.clone()))
+                    .map_err(|_| format!("there is no part of the install called {part}"))?;
+                let kubectl = poolsetup::cluster::kubectl_here()?;
+                poolsetup::install_part(&config_root()?, &kubectl, part)
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -579,12 +840,16 @@ pub async fn pool_setup_install(part: String) -> Result<(), String> {
 pub async fn pool_setup_cluster_pool(name: String, image: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("making a pool in your cluster", move || {
-            use purlis_core::poolsetup;
-            let kubectl = poolsetup::cluster::kubectl_here()?;
-            poolsetup::create_cluster_pool(&config_root()?, &kubectl, &name, &image)
-                .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_cluster_pool",
+            "making a pool in your cluster",
+            move || {
+                use purlis_core::poolsetup;
+                let kubectl = poolsetup::cluster::kubectl_here()?;
+                poolsetup::create_cluster_pool(&config_root()?, &kubectl, &name, &image)
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -601,7 +866,7 @@ pub async fn pool_setup_cluster_pool(name: String, image: String) -> Result<(), 
 pub async fn pool_setup_ssh_hosts() -> Result<Vec<String>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading your SSH hosts", || {
+        crate::answer("pool_setup_ssh_hosts", "reading your SSH hosts", || {
             let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
             Ok(purlis_core::sshroute::hosts_here(home.as_deref()))
         })
@@ -629,16 +894,20 @@ pub struct PoolSetupPodmanConnection {
 pub async fn pool_setup_podman_connections() -> Result<Vec<PoolSetupPodmanConnection>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading your Podman connections", || {
-            Ok(purlis_core::sshroute::podman_connections_here()
-                .into_iter()
-                .map(|one| PoolSetupPodmanConnection {
-                    name: one.name,
-                    route: one.route.spelled(),
-                    identity: one.route.identity().map(|path| path.display().to_string()),
-                })
-                .collect())
-        })
+        crate::answer(
+            "pool_setup_podman_connections",
+            "reading your Podman connections",
+            || {
+                Ok(purlis_core::sshroute::podman_connections_here()
+                    .into_iter()
+                    .map(|one| PoolSetupPodmanConnection {
+                        name: one.name,
+                        route: one.route.spelled(),
+                        identity: one.route.identity().map(|path| path.display().to_string()),
+                    })
+                    .collect())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -667,31 +936,35 @@ pub struct PoolSetupDockerContext {
 pub async fn pool_setup_docker_contexts() -> Result<Vec<PoolSetupDockerContext>, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading your Docker contexts", || {
-            use purlis_core::dockercontext::Endpoint;
-            let Some(docker) = purlis_core::poolsetup::docker_here() else {
-                return Ok(Vec::new());
-            };
-            Ok(purlis_core::dockercontext::contexts_here(docker.program())
-                .into_iter()
-                .map(|one| {
-                    let route = one.endpoint.route();
-                    let (over, refused) = match &one.endpoint {
-                        Endpoint::Here => ("here", None),
-                        Endpoint::Ssh(_) => ("ssh", None),
-                        Endpoint::Tls { .. } => ("tls", None),
-                        Endpoint::Refused(why) => ("refused", Some(why.clone())),
-                    };
-                    PoolSetupDockerContext {
-                        name: one.name,
-                        current: one.current,
-                        over: over.to_owned(),
-                        route,
-                        refused,
-                    }
-                })
-                .collect())
-        })
+        crate::answer(
+            "pool_setup_docker_contexts",
+            "reading your Docker contexts",
+            || {
+                use purlis_core::dockercontext::Endpoint;
+                let Some(docker) = purlis_core::poolsetup::docker_here() else {
+                    return Ok(Vec::new());
+                };
+                Ok(purlis_core::dockercontext::contexts_here(docker.program())
+                    .into_iter()
+                    .map(|one| {
+                        let route = one.endpoint.route();
+                        let (over, refused) = match &one.endpoint {
+                            Endpoint::Here => ("here", None),
+                            Endpoint::Ssh(_) => ("ssh", None),
+                            Endpoint::Tls { .. } => ("tls", None),
+                            Endpoint::Refused(why) => ("refused", Some(why.clone())),
+                        };
+                        PoolSetupDockerContext {
+                            name: one.name,
+                            current: one.current,
+                            over: over.to_owned(),
+                            route,
+                            refused,
+                        }
+                    })
+                    .collect())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -708,22 +981,26 @@ pub async fn pool_setup_docker_contexts() -> Result<Vec<PoolSetupDockerContext>,
 pub async fn pool_setup_docker_context(name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", move || {
-            let docker = purlis_core::poolsetup::docker_here()
-                .ok_or_else(|| "purlis found no docker on this machine.".to_owned())?;
-            let contexts = purlis_core::dockercontext::contexts_here(docker.program());
-            let context = contexts
-                .iter()
-                .find(|one| one.name == name)
-                .ok_or_else(|| {
-                    format!(
-                        "Your Docker has no context named {} now. Pick it again from the list.",
-                        purlis_core::shown::short(&name)
-                    )
-                })?;
-            purlis_core::poolsetup::choose_docker_context(&config_root()?, context)
-                .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_docker_context",
+            "keeping your choice",
+            move || {
+                let docker = purlis_core::poolsetup::docker_here()
+                    .ok_or_else(|| "purlis found no docker on this machine.".to_owned())?;
+                let contexts = purlis_core::dockercontext::contexts_here(docker.program());
+                let context = contexts
+                    .iter()
+                    .find(|one| one.name == name)
+                    .ok_or_else(|| {
+                        format!(
+                            "Your Docker has no context named {} now. Pick it again from the list.",
+                            purlis_core::shown::short(&name)
+                        )
+                    })?;
+                purlis_core::poolsetup::choose_docker_context(&config_root()?, context)
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -740,10 +1017,14 @@ pub async fn pool_setup_docker_context(name: String) -> Result<(), String> {
 pub async fn pool_setup_keep_pool_as_it_is(pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping the pool as it is", move || {
-            purlis_core::runners::forget_docker_context(&config_root()?, &pool)
-                .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_keep_pool_as_it_is",
+            "keeping the pool as it is",
+            move || {
+                purlis_core::runners::forget_docker_context(&config_root()?, &pool)
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -759,12 +1040,16 @@ pub async fn pool_setup_keep_pool_as_it_is(pool: String) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_pin_again(pool: String, key: String) -> Result<(), String> {
-    crate::off_the_window("pinning the cluster operator's key", move || {
-        let config = config_root()?;
-        let kubectl = crate::clusterpools::kubectl(&config)?;
-        purlis_core::pools::pin_again(&config, &kubectl, &pool, &key)
-            .map_err(|why| crate::devices::shown_safely(&why.to_string()))
-    })
+    crate::answer(
+        "pool_setup_pin_again",
+        "pinning the cluster operator's key",
+        move || {
+            let config = config_root()?;
+            let kubectl = crate::clusterpools::kubectl(&config)?;
+            purlis_core::pools::pin_again(&config, &kubectl, &pool, &key)
+                .map_err(|why| crate::devices::shown_safely(&why.to_string()))
+        },
+    )
     .await
 }
 
@@ -785,61 +1070,65 @@ pub async fn pool_setup_get_help(
     let held = planes.held(&plane)?;
     #[cfg(unix)]
     {
-        crate::off_the_window("starting a chat to help with Pool setup", move || {
-            use purlis_core::dockerpool::Docker;
-            use purlis_core::poolsetup::{self, Here, StepId};
-            let step: StepId = serde_json::from_value(serde_json::Value::String(step.clone()))
-                .map_err(|_| {
-                    format!(
-                        "Pool setup has no step called {}",
-                        purlis_core::shown::short(&step)
-                    )
-                })?;
-            let root = held.root().to_path_buf();
-            let config = config_root()?;
-            let docker = poolsetup::docker_here();
-            let kubectl = poolsetup::cluster::kubectl_here();
-            let here = Here {
-                config: &config,
-                plane: Some(&root),
-                docker: docker.as_ref(),
-                engine: Docker::engine_on_this_machine(),
-                kubectl: kubectl.as_ref().map_err(String::as_str),
-            };
-            let setup = poolsetup::resumed(&here)
-                .map_err(|why| why.to_string())?
-                .setup;
-            let prompt = poolsetup::help::opening(&setup, step, error.as_deref())
-                .map_err(|why| why.to_string())?;
-            let label = poolsetup::help::label(step);
-            let (profile, _kind) =
-                crate::curation::default_profile(&root, "no chat was started to help")?;
-            let started = crate::curation::start_sent(
-                &held,
-                crate::curation::ChatTyped {
-                    profile,
+        crate::answer(
+            "pool_setup_get_help",
+            "starting a chat to help with Pool setup",
+            move || {
+                use purlis_core::dockerpool::Docker;
+                use purlis_core::poolsetup::{self, Here, StepId};
+                let step: StepId = serde_json::from_value(serde_json::Value::String(step.clone()))
+                    .map_err(|_| {
+                        format!(
+                            "Pool setup has no step called {}",
+                            purlis_core::shown::short(&step)
+                        )
+                    })?;
+                let root = held.root().to_path_buf();
+                let config = config_root()?;
+                let docker = poolsetup::docker_here();
+                let kubectl = poolsetup::cluster::kubectl_here();
+                let here = Here {
+                    config: &config,
+                    plane: Some(&root),
+                    docker: docker.as_ref(),
+                    engine: Docker::engine_on_this_machine(),
+                    kubectl: kubectl.as_ref().map_err(String::as_str),
+                };
+                let setup = poolsetup::resumed(&here)
+                    .map_err(|why| why.to_string())?
+                    .setup;
+                let prompt = poolsetup::help::opening(&setup, step, error.as_deref())
+                    .map_err(|why| why.to_string())?;
+                let label = poolsetup::help::label(step);
+                let (profile, _kind) =
+                    crate::curation::default_profile(&root, "no chat was started to help")?;
+                let started = crate::curation::start_sent(
+                    &held,
+                    crate::curation::ChatTyped {
+                        profile,
+                        persona: None,
+                        cwd: root.clone(),
+                        label: label.clone(),
+                        prompt,
+                        then_a_space: false,
+                        starts_runs: None,
+                        studio: None,
+                        skill: None,
+                    },
+                    purlis_core::engine::Size { columns, rows },
+                    crate::curation::SentFor::PoolSetupHelp,
+                )?;
+                Ok(crate::savefix::Fixing {
+                    session: started.session,
+                    name: started.name,
+                    label,
                     persona: None,
-                    cwd: root.clone(),
-                    label: label.clone(),
-                    prompt,
-                    then_a_space: false,
-                    starts_runs: None,
-                    studio: None,
-                    skill: None,
-                },
-                purlis_core::engine::Size { columns, rows },
-                crate::curation::SentFor::PoolSetupHelp,
-            )?;
-            Ok(crate::savefix::Fixing {
-                session: started.session,
-                name: started.name,
-                label,
-                persona: None,
-                harness: started.ready.declaration().map(|d| d.name.clone()),
-                workspace: None,
-                existing: false,
-            })
-        })
+                    harness: started.ready.declaration().map(|d| d.name.clone()),
+                    workspace: None,
+                    existing: false,
+                })
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -862,10 +1151,14 @@ pub async fn pool_setup_ask_admin(
     let project = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping that you asked your admin", move || {
-            purlis_core::poolsetup::admin::asked(&config_root()?, Some(&project), seconds_now())
-                .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_ask_admin",
+            "keeping that you asked your admin",
+            move || {
+                purlis_core::poolsetup::admin::asked(&config_root()?, Some(&project), seconds_now())
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -882,9 +1175,14 @@ pub async fn pool_setup_ask_admin(
 pub async fn pool_setup_stop_waiting(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(unix)]
     {
-        let forgot = crate::off_the_window("forgetting that you asked your admin", move || {
-            purlis_core::poolsetup::admin::forget(&config_root()?).map_err(|why| why.to_string())
-        })
+        let forgot = crate::answer(
+            "pool_setup_stop_waiting",
+            "forgetting that you asked your admin",
+            move || {
+                purlis_core::poolsetup::admin::forget(&config_root()?)
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await;
         let _ = tauri::Emitter::emit(&app, POOL_SETUP_READY, ());
         forgot
@@ -958,10 +1256,14 @@ pub fn recheck_now_and_then(app: &tauri::AppHandle) {
 pub async fn pool_setup_operator_image(image: Option<String>) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", move || {
-            purlis_core::poolsetup::choose_operator_image(&config_root()?, image.as_deref())
-                .map_err(|why| why.to_string())
-        })
+        crate::answer(
+            "pool_setup_operator_image",
+            "keeping your choice",
+            move || {
+                purlis_core::poolsetup::choose_operator_image(&config_root()?, image.as_deref())
+                    .map_err(|why| why.to_string())
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -989,7 +1291,7 @@ pub async fn pool_setup_tls_files(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping the TLS files", move || {
+        crate::answer("pool_setup_tls_files", "keeping the TLS files", move || {
             use purlis_core::tlsroute::{Files, KeyFrom};
             let config = config_root()?;
             let filled = |text: Option<String>| text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
@@ -1040,7 +1342,7 @@ pub async fn pool_setup_connect(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("contacting the machine", move || {
+        crate::answer("pool_setup_connect", "contacting the machine", move || {
             use purlis_core::poolsetup::{self, Pressed};
             let config = config_root()?;
             let chosen = poolsetup::read_choices(&config)
@@ -1075,7 +1377,7 @@ pub async fn pool_setup_trust(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("checking the machine", move || {
+        crate::answer("pool_setup_trust", "checking the machine", move || {
             use purlis_core::poolsetup::{self, Pressed};
             let config = config_root()?;
             let chosen = poolsetup::read_choices(&config)
@@ -1100,6 +1402,94 @@ pub async fn pool_setup_trust(
     }
 }
 
+/// What **Trust and create the pool** did (#7191): what is shown now, and what stopped it where
+/// the pool wasn't made.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupTrustedAndCreated {
+    /// Pool setup as it stands, with a finding of Connect's laid over Connect.
+    pub shown: PoolSetupShown,
+    /// What a team's image breaks, where it makes nothing.
+    pub breaks: Vec<String>,
+    /// Why the add was refused, where it was: the pool is kept, Refused, with this reason.
+    pub refused: Option<String>,
+}
+
+/// **Trust and create the pool** (#7191, Refined 2): for Docker on another machine, Connect and
+/// Pool in one press. The machine Connect read is trusted at `fingerprint`, which the person saw;
+/// every check of the pool's image is asked of its engine, so a full disk or a missing image is a
+/// finding before the machine is called connected; `owned` is who can sign in there; and the pool
+/// is made. A refused add keeps the pool, Refused, with its reason.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_trust_and_create(
+    app: tauri::AppHandle,
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    fingerprint: String,
+    owned: bool,
+    adding: PoolAdding,
+) -> Result<PoolSetupTrustedAndCreated, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    #[cfg(unix)]
+    {
+        let asked = adding.asked();
+        let done = crate::answer(
+            "pool_setup_trust_and_create",
+            "checking the machine and making the pool",
+            move || {
+                use purlis_core::poolsetup::{self, Pressed, asked::Created};
+                let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
+                let chosen = poolsetup::read_choices(&machine.config)
+                    .map_err(|why| why.to_string())?
+                    .connect
+                    .ok_or_else(|| "Pick the machine first.".to_owned())?;
+                let tls = purlis_core::tlsroute::is_tcp(&chosen.route);
+                let desktop = machine.desktop_made()?.pinned();
+                let answered = poolsetup::connecting::trust_and_create(
+                    &machine.config,
+                    &machine.docker,
+                    &chosen,
+                    &fingerprint,
+                    owned,
+                    &asked,
+                    &desktop,
+                );
+                let (pressed, breaks, refused) = match answered {
+                    Ok(Ok(Created::Added)) => (None, Vec::new(), None),
+                    Ok(Ok(Created::Breaks(problems))) => (None, problems, None),
+                    Ok(Err(finding)) => (Some(Pressed::Found(finding)), Vec::new(), None),
+                    Err(why) => (
+                        None,
+                        Vec::new(),
+                        Some(crate::dockerpools::refused_said(&why.to_string())),
+                    ),
+                };
+                let made = pressed.is_none() && breaks.is_empty() && refused.is_none();
+                Ok((
+                    PoolSetupTrustedAndCreated {
+                        shown: read_shown(&machine.config, &root, pressed)?,
+                        breaks,
+                        refused,
+                    },
+                    made && tls,
+                ))
+            },
+        )
+        .await;
+        // Every window asks again which chats run on an older sandbox, as a pool over TLS added
+        // by the Pool step's button says so (#6472).
+        if let Ok((_, true)) = &done {
+            let _ = tauri::Emitter::emit(&app, TLS_POOL_ADDED, ());
+        }
+        done.map(|(created, _)| created)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, root, fingerprint, owned, adding);
+        Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
 /// **Check and trust again** (#6270, ADR 0123 §3): pool `pool`'s machine met again as Connect
 /// to meets a new one, without its pin, laid over Connect for the person to check: the key it
 /// shows now, or the CA its file holds now. Nothing is kept.
@@ -1113,15 +1503,19 @@ pub async fn pool_setup_check_and_trust_again(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("contacting the machine", move || {
-            use purlis_core::poolsetup;
-            let config = config_root()?;
-            let docker = poolsetup::docker_here()
-                .ok_or_else(|| "purlis found no docker command on this machine.".to_owned())?;
-            let pressed = poolsetup::connecting::meet_pool(&config, &docker, &pool)
-                .map_err(|why| why.to_string())?;
-            read_shown(&config, &root, Some(pressed))
-        })
+        crate::answer(
+            "pool_setup_check_and_trust_again",
+            "contacting the machine",
+            move || {
+                use purlis_core::poolsetup;
+                let config = config_root()?;
+                let docker = poolsetup::docker_here()
+                    .ok_or_else(|| "purlis found no docker command on this machine.".to_owned())?;
+                let pressed = poolsetup::connecting::meet_pool(&config, &docker, &pool)
+                    .map_err(|why| why.to_string())?;
+                read_shown(&config, &root, Some(pressed))
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1143,27 +1537,46 @@ pub async fn pool_setup_trust_again(
     pool: String,
     fingerprint: String,
 ) -> Result<PoolSetupShown, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("checking the machine", move || {
-            use purlis_core::poolsetup::{self, Pressed};
-            let config = config_root()?;
-            let docker = poolsetup::docker_here()
-                .ok_or_else(|| "purlis found no docker command on this machine.".to_owned())?;
-            match poolsetup::connecting::trust_pool(&config, &docker, &pool, &fingerprint)
-                .map_err(|why| why.to_string())?
-            {
-                Ok(()) => read_shown(&config, &root, None),
-                Err(finding) => read_shown(&config, &root, Some(Pressed::Found(finding))),
-            }
-        })
+        crate::answer(
+            "pool_setup_trust_again",
+            "checking the machine",
+            move || {
+                use purlis_core::poolsetup::{self, Pressed};
+                let config = config_root()?;
+                let docker = poolsetup::docker_here()
+                    .ok_or_else(|| "purlis found no docker command on this machine.".to_owned())?;
+                let trusted =
+                    poolsetup::connecting::trust_pool(&config, &docker, &pool, &fingerprint)
+                        .map_err(|why| why.to_string())?;
+                links_back_once_trusted(trusted.is_ok(), || {
+                    held.chats().sessions().link_pool_now(&pool);
+                });
+                match trusted {
+                    Ok(()) => read_shown(&config, &root, None),
+                    Err(finding) => read_shown(&config, &root, Some(Pressed::Found(finding))),
+                }
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = (root, pool, fingerprint);
+        let _ = (root, held, pool, fingerprint);
         Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
+/// **A host key the person said is all right brings the link back** (#7187): Host key changed
+/// never retries on its own, so once the new key is kept the pool's link is taken at once
+/// (`link_now`), and the chats dimmed for it return without a Try now.
+#[cfg(unix)]
+fn links_back_once_trusted(trusted: bool, link_now: impl FnOnce()) {
+    if trusted {
+        link_now();
     }
 }
 
@@ -1196,7 +1609,7 @@ fn read_shown(
 pub async fn pool_setup_name(name: Option<String>) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", move || {
+        crate::answer("pool_setup_name", "keeping your choice", move || {
             purlis_core::poolsetup::choose_name(&config_root()?, name.as_deref())
                 .map_err(|why| why.to_string())
         })
@@ -1215,7 +1628,7 @@ pub async fn pool_setup_name(name: Option<String>) -> Result<(), String> {
 pub async fn pool_setup_pool(name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", move || {
+        crate::answer("pool_setup_pool", "keeping your choice", move || {
             purlis_core::poolsetup::choose_pool(&config_root()?, &name)
                 .map_err(|why| why.to_string())
         })
@@ -1235,7 +1648,7 @@ pub async fn pool_setup_pool(name: String) -> Result<(), String> {
 pub async fn pool_setup_add() -> Result<bool, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("starting a new pool", || {
+        crate::answer("pool_setup_add", "starting a new pool", || {
             purlis_core::poolsetup::start_adding(&config_root()?)
                 .map(|found| found == purlis_core::poolsetup::Adding::Continuing)
                 .map_err(|why| why.to_string())
@@ -1254,7 +1667,7 @@ pub async fn pool_setup_add() -> Result<bool, String> {
 pub async fn pool_setup_start_over() -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("starting over", || {
+        crate::answer("pool_setup_start_over", "starting over", || {
             purlis_core::poolsetup::start_over(&config_root()?).map_err(|why| why.to_string())
         })
         .await
@@ -1282,12 +1695,15 @@ pub async fn pool_setup_command(adding: PoolAdding) -> Result<String, String> {
 }
 
 /// **Makes the pool `adding` asks for**, on the Pool step's own button: what `purlis pool add`
-/// runs, a team's image held to the contract first.
+/// runs, a team's image held to the contract first. `start` is the id the window named as Create
+/// was pressed (#8489): the steps it makes are that Start's, so the window reads which one is
+/// under way (`start_chat_step`), the runner image's download among them, as Start chat does.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_create(
     app: tauri::AppHandle,
     adding: PoolAdding,
+    start: Option<String>,
 ) -> Result<PoolSetupCreated, String> {
     #[cfg(unix)]
     {
@@ -1296,8 +1712,14 @@ pub async fn pool_setup_create(
             .on
             .as_deref()
             .is_some_and(purlis_core::tlsroute::is_tcp);
-        let created = crate::off_the_window("adding a pool", move || {
+        let created = crate::answer("pool_setup_create", "adding a pool", move || {
             use purlis_core::poolsetup::asked::{self, Created};
+            use purlis_session_protocol::steps;
+            // Held for the whole make, on the thread that makes it.
+            let _starting = start
+                .as_deref()
+                .and_then(steps::StartId::parse)
+                .map(steps::starting);
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
             let desktop = machine.desktop_made()?.pinned();
             let made = asked::create(&machine.config, &machine.docker, &asked, &desktop)
@@ -1319,7 +1741,7 @@ pub async fn pool_setup_create(
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, adding);
+        let _ = (app, adding, start);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
 }
@@ -1409,7 +1831,7 @@ pub async fn pool_setup_sizes(
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
-        crate::off_the_window("measuring your profiles", move || {
+        crate::answer("pool_setup_sizes", "measuring your profiles", move || {
             let config = config_root()?;
             // Held to what the pool's runner takes where it can say, as a send to it is (#4719).
             let highest = crate::poolprofiles::runner_speaks(&config, &pool).map_or_else(
@@ -1513,7 +1935,7 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
                 );
             }
         };
-        crate::off_the_window("moving a pool to this version", move || {
+        crate::answer("pool_setup_move_runner", "moving a pool to this version", move || {
             let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
             let desktop = machine.desktop()?.pinned();
@@ -1544,7 +1966,7 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
 pub async fn pool_setup_skip(pool: String, step: String, skipped: bool) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("keeping your choice", move || {
+        crate::answer("pool_setup_skip", "keeping your choice", move || {
             use purlis_core::poolsetup::{self, StepId};
             let step: StepId = serde_json::from_value(serde_json::Value::String(step))
                 .map_err(|_| "Pool setup has no step of that name.".to_owned())?;
@@ -1573,7 +1995,7 @@ pub async fn pool_setup_skip(pool: String, step: String, skipped: bool) -> Resul
 pub async fn pool_setup_wake(pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("waking the runner", move || {
+        crate::answer("pool_setup_wake", "waking the runner", move || {
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
             let kept = purlis_core::runners::runner_for(&machine.config, &pool)
                 .map_err(|why| why.to_string())?;
@@ -1607,10 +2029,6 @@ pub struct PoolSetupTried {
     pub failed: Option<PoolSetupFailed>,
     /// The person cancelled it (#4976): nothing was kept, and its chat is closed.
     pub cancelled: bool,
-    /// What Try it proved of the agent's identity itself (#4490), for the identity's line: a
-    /// read-only token GitHub made for the App, read with and revoked. None where the identity
-    /// step's own line stands: no App of Agent identity's, no repo, or a step not done.
-    pub identity: Option<PoolSetupCheck>,
     /// **The link's round trip** (#6272, ADR 0123 §6), measured once a chat started on a pool on
     /// another machine: `about` is `link`. None for a pool on this machine.
     pub link: Option<PoolSetupCheck>,
@@ -1662,7 +2080,7 @@ pub async fn pool_setup_try(
     let held = planes.held(&plane)?;
     #[cfg(unix)]
     {
-        crate::off_the_window("trying the pool", move || {
+        crate::answer("pool_setup_try", "trying the pool", move || {
             let docker = purlis_core::poolsetup::docker_here();
             try_it(
                 &held,
@@ -1797,7 +2215,6 @@ fn failed(why: String, step: Option<purlis_core::poolsetup::StepId>) -> PoolSetu
             step: step.as_ref().map(word),
         }),
         cancelled: false,
-        identity: None,
         link: None,
         workspace: None,
     }
@@ -1862,7 +2279,6 @@ impl Drop for Backstop {
 const CANCELLED: PoolSetupTried = PoolSetupTried {
     failed: None,
     cancelled: true,
-    identity: None,
     link: None,
     workspace: None,
 };
@@ -1977,6 +2393,18 @@ fn try_on(
     use purlis_core::poolsetup::{self, Here, trying};
     use purlis_core::reopen::Chat;
 
+    // A runner chat the person starts waits as a local one does while a prerequisite of the
+    // project is open (ADR 0130 §5), before the pool or a profile is read, so what it tries is
+    // what is there once they answer. Try it's own Cancel ends the wait, as it ends the try.
+    if let Err(why) =
+        crate::prerequisites::hold_start(held, &purlis_core::sandbox::Made::Window, &trying_now.1)
+    {
+        return Ok(if trying_now.cancelled() {
+            CANCELLED
+        } else {
+            failed(why, None)
+        });
+    }
     let root = held.root().to_path_buf();
     let here = Here {
         config,
@@ -2124,7 +2552,6 @@ fn try_on(
     Ok(PoolSetupTried {
         failed: None,
         cancelled: false,
-        identity: proved_identity(&here, &root, pool),
         link: link_measured(config, docker, pool),
         workspace: Some(workspace),
     })
@@ -2142,86 +2569,15 @@ fn link_measured(
         .ok()?
         .into_iter()
         .find(|one| one.name() == pool)?;
+    // The link's round trip is a real one: how long it took is said beside it (#7191).
     let check = purlis_core::poolsetup::doctoring::link_of(docker?, &kept)?;
     Some(PoolSetupCheck {
         about: word(&check.about),
         verdict: word(&check.verdict),
         title: check.title,
         more: check.more,
-    })
-}
-
-/// **What Try it proves of the agent's identity** (#4490), where the identity step reads as set
-/// and the project has a repo: GitHub makes the App a token narrowed to reading metadata, one repo
-/// is read with it, and it is revoked (`agentidentity::prove`, Finish's own proof). It runs in
-/// this process, with the App's key read only to mint, and nothing of the token or the key goes
-/// anywhere. Only an App Agent identity set up is proved: a hand-written line is never signed
-/// with. It doesn't run `gh` or a push in the chat itself.
-#[cfg(unix)]
-fn proved_identity(
-    here: &purlis_core::poolsetup::Here<'_>,
-    root: &std::path::Path,
-    pool: &str,
-) -> Option<PoolSetupCheck> {
-    use purlis_core::forge::agentidentity;
-    use purlis_core::poolsetup::{CheckOf, StepId, Verdict};
-    let setup = purlis_core::poolsetup::read(here, Some(pool)).ok()?;
-    let line = setup
-        .step(StepId::Try)?
-        .checks
-        .iter()
-        .find(|check| check.about == CheckOf::Identity)?;
-    if line.verdict != Verdict::Ok {
-        return None;
-    }
-    // The App behind the very persona and tool the step reads as set, and only a line Agent
-    // identity wrote: a proof never stands in for another identity than the line it replaces.
-    let (persona, tool) = purlis_core::poolsetup::identity_set_in(root)?;
-    if tool != "gh" {
-        return None;
-    }
-    let app = agentidentity::held(root)
-        .ok()?
-        .into_iter()
-        .find(|held| held.ours() && held.personas.contains(&persona))?
-        .app;
-    let ctx = purlis_core::secrets::Ctx::new(root, purlis_core::secrets::Env::from_process());
-    let check = |verdict: Verdict, title: String, more: String| PoolSetupCheck {
-        about: word(&CheckOf::Identity),
-        verdict: word(&verdict),
-        title,
-        more: Some(more),
-    };
-    Some(match agentidentity::prove(&ctx, &app) {
-        Ok(proof) => check(
-            Verdict::Ok,
-            match &proof.read {
-                Some(repo) => format!(
-                    "The agent's identity read {repo} on GitHub as {}",
-                    proof.stand.acts_as()
-                ),
-                None => format!(
-                    "The agent's identity got a token from GitHub as {}",
-                    proof.stand.acts_as()
-                ),
-            },
-            "purlis made a read-only token for it and revoked it at once. It doesn't run gh or \
-             git push in the chat itself yet."
-                .to_owned(),
-        ),
-        Err(why) => {
-            let why = purlis_core::shown::short(why.trim());
-            let why = if why.ends_with(['.', '!', '?']) {
-                why
-            } else {
-                format!("{why}.")
-            };
-            check(
-                Verdict::Missing,
-                "GitHub didn't confirm the agent's identity".to_owned(),
-                format!("{why} Open Agent identity to see how it stands."),
-            )
-        }
+        took_ms: check.took_ms,
+        waiting_on: check.waiting_on,
     })
 }
 
@@ -2236,43 +2592,47 @@ pub struct PoolInPicker {
 }
 
 /// **How each pool this machine keeps stands in the chat picker of `plane`** (#4484): read from
-/// what this machine keeps and the plane's personas, with nothing asked of Docker or a runner.
-/// It changes nothing.
+/// what this machine keeps and its forge accounts (#8244), with nothing asked of Docker, a runner
+/// or the keychain. A plane that isn't open is refused. It changes nothing.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_in_the_picker(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
 ) -> Result<Vec<PoolInPicker>, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    planes.held(&plane)?;
     #[cfg(unix)]
     {
-        crate::off_the_window("reading how your pools stand", move || {
-            use purlis_core::poolsetup::{InThePicker, in_the_picker};
-            let config = config_root()?;
-            let pools = purlis_core::runners::pool_names(&config).map_err(|why| why.to_string())?;
-            Ok(in_the_picker(&config, Some(&root), &pools)
-                .into_iter()
-                .map(|(pool, standing)| {
-                    let (offered, said) = match standing {
-                        InThePicker::Offered => (true, None),
-                        InThePicker::NotFinished(said) => (true, Some(said)),
-                        InThePicker::NotOffered(said) => (false, Some(said)),
-                    };
-                    PoolInPicker {
-                        pool,
-                        offered,
-                        said,
-                    }
-                })
-                .collect())
-        })
+        crate::answer(
+            "pool_setup_in_the_picker",
+            "reading how your pools stand",
+            move || {
+                use purlis_core::poolsetup::{InThePicker, in_the_picker};
+                let config = config_root()?;
+                let pools =
+                    purlis_core::runners::pool_names(&config).map_err(|why| why.to_string())?;
+                Ok(in_the_picker(&config, &pools)
+                    .into_iter()
+                    .map(|(pool, standing)| {
+                        let (offered, said) = match standing {
+                            InThePicker::Offered => (true, None),
+                            InThePicker::NotFinished(said) => (true, Some(said)),
+                            InThePicker::NotOffered(said) => (false, Some(said)),
+                        };
+                        PoolInPicker {
+                            pool,
+                            offered,
+                            said,
+                        }
+                    })
+                    .collect())
+            },
+        )
         .await
     }
     // No pool runs here.
     #[cfg(not(unix))]
     {
-        let _ = root;
         Ok(Vec::new())
     }
 }
@@ -2284,7 +2644,7 @@ pub async fn pool_setup_in_the_picker(
 pub async fn pool_setup_open_docker() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        crate::off_the_window("opening Docker", || {
+        crate::answer("pool_setup_open_docker", "opening Docker", || {
             let opened = purlis_core::forklock::output(
                 std::process::Command::new("/usr/bin/open").args(["-a", "Docker"]),
             )
@@ -2308,9 +2668,22 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
-    use super::{NotStarted, said_as_time, step_of_a_refused_start, waited_for_its_start};
+    use super::{
+        NotStarted, links_back_once_trusted, said_as_time, step_of_a_refused_start,
+        waited_for_its_start,
+    };
     use crate::skillrun::Watched;
     use purlis_core::poolsetup::StepId;
+
+    /// #7187: a host key the person trusts brings the link back; one that does not hold does not.
+    #[test]
+    fn a_trusted_host_key_takes_the_link_at_once_and_a_failed_trust_does_not() {
+        let mut linked = 0;
+        links_back_once_trusted(true, || linked += 1);
+        assert_eq!(linked, 1);
+        links_back_once_trusted(false, || linked += 1);
+        assert_eq!(linked, 1);
+    }
 
     const RUNNING: fn() -> bool = || true;
     const NOT_CANCELLED: fn() -> bool = || false;

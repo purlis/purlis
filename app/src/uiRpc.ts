@@ -202,6 +202,8 @@ export const commands = {
 	 */
 	windowHoldsPlanes: (held: WindowTabs) => __TAURI_INVOKE<void>("window_holds_planes", { held }),
 	projectReadOnly: __WINDOW_ONLY_RESULT,
+	/**  **The Repos view's model of the project, as known** (R-308, class `Model`). */
+	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**
@@ -380,6 +382,8 @@ export const commands = {
 	reportConsent: __WINDOW_ONLY_RESULT,
 	keepReportConsent: __WINDOW_ONLY_RESULT,
 	reportsSent: __WINDOW_ONLY_RESULT,
+	detailedRemoteLog: __WINDOW_ONLY,
+	setDetailedRemoteLog: __WINDOW_ONLY,
 	reportSamples: __WINDOW_ONLY_RESULT,
 	reportDrafts: __WINDOW_ONLY_RESULT,
 	editReportDraft: __WINDOW_ONLY_RESULT,
@@ -413,12 +417,28 @@ export const commands = {
 	 */
 	projectPolicyState: (plane: PlaneId) => typedError<PolicyState, string>(__TAURI_INVOKE("project_policy_state", { plane })),
 	acceptProjectPolicy: __WINDOW_ONLY_RESULT,
+	acceptProjectPolicyWithNewKey: __WINDOW_ONLY_RESULT,
+	keepProjectNevers: __WINDOW_ONLY_RESULT,
+	sealUnvouchedProjectNevers: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **What the project's `[policy]` let through and logged** (Q308a: the "would have blocked"
 	 *  count, which opens the log): every chat's lines, newest first. A read, off the window's
 	 *  thread.
 	 */
 	policyLog: (plane: PlaneId) => typedError<PolicyLog, string>(__TAURI_INVOKE("policy_log", { plane })),
+	/**
+	 *  **The project's prerequisites now**: what a window that opens, or one that missed an event,
+	 *  asks. Evaluated first where it never was. Off the window's thread.
+	 */
+	projectPrerequisites: (plane: PlaneId) => typedError<Prerequisites, string>(__TAURI_INVOKE("project_prerequisites", { plane })),
+	/**
+	 *  **The answer that grants nothing**: "Work in strict mode" under Broken, "Keep my current
+	 *  rules" under Waiting (ADR 0130 §6). Kept in the app's memory for this run, against what was
+	 *  `shown`, and never written anywhere; the entry then reads deferred, a start the person made
+	 *  in the project and held on it starts, under the policy in force, and every window is told the
+	 *  new list. It grants nothing, so a linked page may give it too; Accept stays the window's.
+	 */
+	deferProjectPrerequisite: (plane: PlaneId, shown: ShownPrerequisite) => typedError<Prerequisites, string>(__TAURI_INVOKE("defer_project_prerequisite", { plane, shown })),
 	/**
 	 *  Whether chat `session` holds the asking chat's persona grants instead of its own, and whose
 	 *  (#1362): `null` for a chat that holds its own.
@@ -550,6 +570,26 @@ export const commands = {
 	putAwayMcpFailure: __WINDOW_ONLY_RESULT,
 	putAwayLeftMessages: __WINDOW_ONLY_RESULT,
 	putAwayArrivedFiles: __WINDOW_ONLY_RESULT,
+	/**  Chat `session`, where it is hibernated. */
+	chatHibernated: (plane: PlaneId, session: number) => typedError<{
+	by: By,
+	/**
+	 *  What the pane typed into it once its program was ending, which no program read: its
+	 *  unsent text, held in memory, never lost (SC-4d, #7633). Absent where it typed nothing.
+	 */
+	unsent?: string | null,
+	/**
+	 *  Why purlis could not wake it when its pane typed into it or a tell reached it, in the
+	 *  core's words (SC-4j, #7639): what it holds stays unsent. Absent where nothing was refused.
+	 */
+	not_woken?: string | null,
+} | null, string>(__TAURI_INVOKE("chat_hibernated", { plane, session })),
+	hibernatedChatScreen: __WINDOW_ONLY_RESULT,
+	/**  The chats of `plane` that are hibernated: what the window reads its rows by as it opens. */
+	hibernatedChats: (plane: PlaneId) => typedError<number[], string>(__TAURI_INVOKE("hibernated_chats", { plane })),
+	hibernateChat: __WINDOW_ONLY_RESULT,
+	hibernateAfter: __WINDOW_ONLY_RESULT,
+	setHibernateAfter: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Chat `session`, where its program ended with its session host and the person has not put
 	 *  it away.
@@ -566,6 +606,17 @@ export const commands = {
 	 *  home (#4350).
 	 */
 	with_the_runner: boolean,
+	/**
+	 *  Its pool was forgotten on this machine (#7187, Pool forgotten): the chat ended, and the
+	 *  runner may be there still, though no longer reached from here.
+	 */
+	pool_forgotten: boolean,
+	/**
+	 *  **The home volume of its pool's runner, where purlis left that runner behind on another
+	 *  Docker engine** (#8473, Runner left behind): the chat ended, and its conversation is still
+	 *  in that volume there, though purlis no longer reaches it. None otherwise.
+	 */
+	left_behind_in: string | null,
 	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
@@ -965,13 +1016,6 @@ export const commands = {
 	signingReplaceKey: __WINDOW_ONLY_RESULT,
 	signingRemoveEverywhere: __WINDOW_ONLY_RESULT,
 	agentIdentities: __WINDOW_ONLY_RESULT,
-	agentIdentityCreate: __WINDOW_ONLY_RESULT,
-	agentIdentityCreateCancel: __WINDOW_ONLY,
-	agentIdentityReopen: __WINDOW_ONLY_RESULT,
-	agentIdentityCreateFromAddress: __WINDOW_ONLY_RESULT,
-	agentIdentityStand: __WINDOW_ONLY_RESULT,
-	agentIdentityLines: __WINDOW_ONLY_RESULT,
-	agentIdentityFinish: __WINDOW_ONLY_RESULT,
 	agentIdentityRemove: __WINDOW_ONLY_RESULT,
 	gitlabAccessList: __WINDOW_ONLY_RESULT,
 	gitlabAccessLines: __WINDOW_ONLY_RESULT,
@@ -986,6 +1030,7 @@ export const commands = {
 	forgeProjectAccounts: __WINDOW_ONLY_RESULT,
 	forgeChooseProjectAccount: __WINDOW_ONLY_RESULT,
 	forgeTrustCloneRepo: __WINDOW_ONLY_RESULT,
+	forgeUnconfirmedClones: __WINDOW_ONLY_RESULT,
 	forgeCiPermissionStart: __WINDOW_ONLY_RESULT,
 	forgeCiPermissionWait: __WINDOW_ONLY_RESULT,
 	forgeCiPermissionCancel: __WINDOW_ONLY,
@@ -1678,9 +1723,10 @@ export const commands = {
 	/**
 	 *  **Each asked chat's finishes in the last day** (R-241, R-178): its turns that ended and its
 	 *  own runs that ended failed, each with its turn's blocks still unresolved at its end, from
-	 *  this machine's event log. Read as a chat's turn ends, off the window's thread.
+	 *  this machine's event log, with the stamp of the Locks their levels were read under (#8066).
+	 *  Read as a chat's turn ends, off the window's thread.
 	 */
-	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurn[], string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
+	finishedTurns: (plane: PlaneId, sessions: number[]) => typedError<FinishedTurns, string>(__TAURI_INVOKE("finished_turns", { plane, sessions })),
 	questionTrail: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **Chat `session`'s Chat log** (R-224): its rows, from this machine's event log, oldest
@@ -1755,6 +1801,8 @@ export const commands = {
 	fixStaleClone: __WINDOW_ONLY_RESULT,
 	clonesToVouch: __WINDOW_ONLY_RESULT,
 	vouchClone: __WINDOW_ONLY_RESULT,
+	allowChatPush: __WINDOW_ONLY_RESULT,
+	keepChatPushBlocked: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Make a workspace: `charter workspace create <name>`, with the vision when one was typed.
 	 * 
@@ -1935,8 +1983,18 @@ export const commands = {
 	/**
 	 *  The state of each of this repo's branch folders, asked once `worktree_list` has named them
 	 *  (#5321): what each has uncommitted, or why it could not be read.
+	 * 
+	 *  **An answer may be partial** (H16): a folder still being read has `reading` set and nothing
+	 *  else, and the window asks again at once, which waits for the next folder to finish. The
+	 *  whole of 133 folders took 47 s in one answer; the first now comes in about one status's time,
+	 *  and an ask with nothing changed reads nothing.
+	 * 
+	 *  **`round` is the refresh an ask continues** (#7667): an ask with none is a new refresh, and
+	 *  reads again what no watch vouches for; one naming the `round` an answer carried is given
+	 *  what that refresh has read. Each ask without a `round` starts a new round, so a window that
+	 *  never names one makes every ask a refresh of its own.
 	 */
-	worktreeStates: (plane: PlaneId, workspace: string, repo: string) => typedError<PieceState[], string>(__TAURI_INVOKE("worktree_states", { plane, workspace, repo })),
+	worktreeStates: (plane: PlaneId, workspace: string, repo: string, round: number | null) => typedError<PieceState[], string>(__TAURI_INVOKE("worktree_states", { plane, workspace, repo, round })),
 	/**
 	 *  **New branch**, from a repo's row (GL-1): cut a piece off the clone's HEAD and log it
 	 *  `claimed`. It starts nothing. `branch` is the name the operator typed, used exactly or
@@ -2071,6 +2129,11 @@ export const commands = {
 	dockerPools: __WINDOW_ONLY_RESULT,
 	poolSetup: __WINDOW_ONLY_RESULT,
 	poolSetupCheckAgain: __WINDOW_ONLY_RESULT,
+	poolSetupTryNow: __WINDOW_ONLY_RESULT,
+	poolSetupStanding: __WINDOW_ONLY_RESULT,
+	startChatStep: __WINDOW_ONLY,
+	poolSetupForgetRefused: __WINDOW_ONLY_RESULT,
+	poolSetupTrustAndCreate: __WINDOW_ONLY_RESULT,
 	poolSetupChooseDocker: __WINDOW_ONLY_RESULT,
 	poolSetupChooseRemoteDocker: __WINDOW_ONLY_RESULT,
 	poolSetupMachine: __WINDOW_ONLY_RESULT,
@@ -2086,6 +2149,7 @@ export const commands = {
 	poolSetupTlsFiles: __WINDOW_ONLY_RESULT,
 	poolSetupChooseOwned: __WINDOW_ONLY_RESULT,
 	poolSetupChooseCluster: __WINDOW_ONLY_RESULT,
+	poolSetupPluginFolder: __WINDOW_ONLY_RESULT,
 	poolSetupInstall: __WINDOW_ONLY_RESULT,
 	poolSetupOperatorImage: __WINDOW_ONLY_RESULT,
 	poolSetupClusterPool: __WINDOW_ONLY_RESULT,
@@ -2127,6 +2191,7 @@ export const commands = {
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
+	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
@@ -2135,7 +2200,7 @@ export const commands = {
 	poolLimitCheck: __WINDOW_ONLY_RESULT,
 	poolLimitSet: __WINDOW_ONLY_RESULT,
 	poolProfileRemove: __WINDOW_ONLY_RESULT,
-	poolSignInStart: __WINDOW_ONLY_RESULT,
+	poolSignInStart: __WINDOW_ONLY_LIMIT_REFUSED,
 	poolSignInNext: __WINDOW_ONLY_RESULT,
 	poolSignInPaste: __WINDOW_ONLY_RESULT,
 	poolSignInCancel: __WINDOW_ONLY,
@@ -2835,6 +2900,12 @@ export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
+export const POOL_SIGN_IN_NEXT_WITHIN_SECS = 60 as const;
+
+export const POOL_SIGN_IN_PAGE_WITHIN_SECS = 180 as const;
+
+export const PREREQUISITES_CHANGED = "prerequisites-changed" as const;
+
 export const PROJECT_READY = "project-ready" as const;
 
 export const REPORT_DRAFTS_CHANGED = "report-drafts-changed" as const;
@@ -2856,6 +2927,8 @@ export const SKILL_RUNS_PANEL = "runs" as const;
 export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
+
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -2883,6 +2956,13 @@ export type About = {
 	 */
 	notes: Notes | null,
 };
+
+/**  **What a button or menu item does** (design §7.1, *Where each act is carried*). */
+export type Act = 
+/**  A catalogue offer's id, run by the window's `onPress`. */
+{ kind: "offer"; of: string } | { kind: "try_again" } | { kind: "restore" } | { kind: "forget" } | { kind: "new_folder" } | { kind: "clone_again" } | { kind: "start_anyway"; of: {
+	task: number,
+} } | { kind: "put_back" } | { kind: "delete_set_aside" } | { kind: "reveal" };
 
 /**  What running an action answered (charter-app#341). */
 export type ActionAnswer = {
@@ -3363,12 +3443,33 @@ export type AnswerPath =
  */
 { via: "trust-clone"; folder: string; place: string } | 
 /**
+ *  `allow_chat_push` for Allow and `keep_chat_push_blocked` for Keep blocked, each for the
+ *  ask the refusal raised: chat `chat`'s update of `branch` in `repo` (lower case) at `host`,
+ *  the repo the forge numbers `repo_id`. Allow records the chat as the owner at the branch's
+ *  tip **read from the forge as the person when pressed**, never one the chat said.
+ */
+{ via: "let-chat-push"; chat: string; host: string; repo: string; repo_id: string; branch: string } | 
+/**
  *  `vouch_clone` for Trust all, on each of `clones` at the one address its remote names: the
  *  clone Notice's own command, and each clone it trusts leaves the ask (R-336).
  */
 { via: "trust-clones"; clones: CloneToVouch[] } | 
+/**
+ *  `press_held_act` twice and `dont_held_act`, for held act `ask`, from its own card in Asks,
+ *  which draws exactly what the core read and hands back its digest (#7685).
+ */
+{ via: "held-act"; ask: number } | 
 /**  Nothing the window can send: the person answers in the chat. */
 { via: "in-its-pane" };
+
+/**  How long `n` answers to `command` of class `class` took: the median and 99th percentile. */
+export type AnswerSpread = {
+	command: string,
+	class: string,
+	n: number,
+	p50_ms: number,
+	p99_ms: number,
+};
 
 /**  Where the open project's sealed answers stand. */
 export type AnswersShown = {
@@ -3898,6 +3999,14 @@ export type AskSource =
  */
 "trust-clone" | 
 /**
+ *  **A chat refused an update of a branch it has no record of** (ADR 0128, amended
+ *  2026-11-23, #7363): pushed before the route existed, or by another chat. Allow records the
+ *  chat as its owner at the commit the forge holds when pressed, and Keep blocked leaves it
+ *  refused. One per chat and branch, and never for a protected, default, deploy or pages
+ *  branch.
+ */
+"let-chat-push" | 
+/**
  *  **The clones purlis has no record of** (R-336, Q184): one ask for all of them, no chat's,
  *  never one per clone. Trust all records each, as its Notice's Trust this clone does.
  */
@@ -3906,7 +4015,13 @@ export type AskSource =
  *  **Pool setup's cluster is ready** (#4496): the admin the person asked has given what
  *  the install couldn't, and Pool setup goes on. Said once, about no chat.
  */
-"pool-setup";
+"pool-setup" | 
+/**
+ *  **A forge act a chat's route held** (ADR 0128 D8, #7685): a tag, a release, a push that
+ *  changes CI files or a fork. The chat did not do it: the person's two presses make it,
+ *  with their own sign-in, on its card in Asks (`HeldActAsks`).
+ */
+"held-act";
 
 /**
  *  Every ask a project holds open, as the window lists them: the whole list each time, so the
@@ -4106,6 +4221,11 @@ export type BatchState = { state: "waiting" } | { state: "running" } |
 /**  It was never graded, and why, in a sentence. */
 { state: "not-run"; why: string };
 
+/**  **Why a finished folder is proposed and not removed** (design §3.8). */
+export type Because = { kind: "not_chosen_yet" } | { kind: "listed" } | { kind: "turned_off"; of: {
+	by: Source,
+} } | { kind: "another_window_sweeps" } | { kind: "no_data_folder" } | { kind: "settings_unreadable" } | { kind: "setting_unsaved"; of: string } | { kind: "state_unwritable"; of: string } | { kind: "disk_full" } | { kind: "newer_version" };
+
 /**  One file that stays behind. */
 export type BehindFile = {
 	path: string,
@@ -4274,12 +4394,21 @@ export type Boxes = {
 	 *  It never writes a setting.
 	 */
 	runs_on?: RunsOnPick | null,
+	/**
+	 *  The id of this Start, minted by the window as the person pressed Start (session protocol
+	 *  1.98, #7865): every step the start makes names it, and the dialog asks for its step by it
+	 *  (`start_chat_step`). One that has not a Start id's shape is none, and one is minted.
+	 */
+	start?: string | null,
 };
 
 /**  What `branch-changed` carries: the branches, of those this window listens to, that moved. */
 export type BranchChanged = {
 	branches: WatchedBranch[],
 };
+
+/**  What became of a removed folder's branch. */
+export type BranchFate = "kept" | "deleted" | "gone";
 
 /**
  *  One folder of a branch, as the window names it: the plane, the workspace, the repo, the piece
@@ -4545,12 +4674,30 @@ export type BusNotice = {
 	can_restart: boolean,
 };
 
+/**  **What a row is busy with**, so its act cannot be pressed twice (design §7.1, UI.5). */
+export type Busy = "restoring" | "clearing" | "forgetting" | "putting_back" | "cutting" | "cloning" | "starting";
+
 /**  A chat working in the folder that is not idle. */
 export type BusyChat = {
 	name: string,
 	/**  Its state, as a sentence ends: "is running". */
 	state: string,
 };
+
+/**  How a chat that is hibernated was put to rest. */
+export type By = 
+/**  The person did, from its row. */
+"operator" | 
+/**
+ *  The app did, by itself, for a rested chat while the device was over its hot target
+ *  (SC-4g, #7636), or read back from the record at a restart (SC-4e, #7634).
+ */
+"idle" | 
+/**
+ *  Its session host ended while it rested at a turn's end (#2278), read back from the
+ *  record at a restart (SC-4e, #7634): it has no kept screen.
+ */
+"host_crash";
 
 /**
  *  A harness the operator started by hand in a shell tab, as the window draws its banner.
@@ -4641,6 +4788,12 @@ export type ChangeShown = {
 	hunks: GitHunk[],
 };
 
+/**
+ *  What the window is told when a chat is hibernated or woken, or its unsent text changes: what
+ *  [`CHANGED`] carries.
+ */
+export type Changed = Changed_Serialize | Changed_Deserialize;
+
 /**  The files a task changed in one repo's folder, or in one branch's. */
 export type ChangedIn = {
 	workspace: string,
@@ -4662,6 +4815,52 @@ export type ChangedIn = {
 	more: number,
 	/**  Why purlis could not read what changed there, where it could not. */
 	unread: string | null,
+};
+
+/**
+ *  What the window is told when a chat is hibernated or woken, or its unsent text changes: what
+ *  [`CHANGED`] carries.
+ */
+export type Changed_Deserialize = {
+	plane: PlaneId,
+	session: number,
+	/**  Whether it is hibernated now. */
+	hibernated: boolean,
+	/**
+	 *  **The run it was woken as**, where purlis woke it on its own: a message typed in its
+	 *  pane, or a parent's tell (SC-4j, #7639). The window draws that run in its place, as
+	 *  after a Resume. Absent otherwise.
+	 */
+	woken?: number | null,
+	/**
+	 *  **What its woken run never read, handed back to the person** (SC-4j, #7639), told in the
+	 *  event itself, for each session it names: the window keeps it from a listener that is
+	 *  always mounted, so it is not lost where no pane of the chat is. Absent otherwise.
+	 */
+	handed_back?: HandedBack | null,
+};
+
+/**
+ *  What the window is told when a chat is hibernated or woken, or its unsent text changes: what
+ *  [`CHANGED`] carries.
+ */
+export type Changed_Serialize = {
+	plane: PlaneId,
+	session: number,
+	/**  Whether it is hibernated now. */
+	hibernated: boolean,
+	/**
+	 *  **The run it was woken as**, where purlis woke it on its own: a message typed in its
+	 *  pane, or a parent's tell (SC-4j, #7639). The window draws that run in its place, as
+	 *  after a Resume. Absent otherwise.
+	 */
+	woken?: number | null,
+	/**
+	 *  **What its woken run never read, handed back to the person** (SC-4j, #7639), told in the
+	 *  event itself, for each session it names: the window keeps it from a listener that is
+	 *  always mounted, so it is not lost where no pane of the chat is. Absent otherwise.
+	 */
+	handed_back?: HandedBack | null,
 };
 
 /**
@@ -4927,6 +5126,39 @@ export type ChatHeld = {
 	session: number,
 };
 
+/**  Chat `session` as the window reads its hibernation. */
+export type ChatHibernation = ChatHibernation_Serialize | ChatHibernation_Deserialize;
+
+/**  Chat `session` as the window reads its hibernation. */
+export type ChatHibernation_Deserialize = {
+	by: By,
+	/**
+	 *  What the pane typed into it once its program was ending, which no program read: its
+	 *  unsent text, held in memory, never lost (SC-4d, #7633). Absent where it typed nothing.
+	 */
+	unsent?: string | null,
+	/**
+	 *  Why purlis could not wake it when its pane typed into it or a tell reached it, in the
+	 *  core's words (SC-4j, #7639): what it holds stays unsent. Absent where nothing was refused.
+	 */
+	not_woken?: string | null,
+};
+
+/**  Chat `session` as the window reads its hibernation. */
+export type ChatHibernation_Serialize = {
+	by: By,
+	/**
+	 *  What the pane typed into it once its program was ending, which no program read: its
+	 *  unsent text, held in memory, never lost (SC-4d, #7633). Absent where it typed nothing.
+	 */
+	unsent?: string | null,
+	/**
+	 *  Why purlis could not wake it when its pane typed into it or a tell reached it, in the
+	 *  core's words (SC-4j, #7639): what it holds stays unsent. Absent where nothing was refused.
+	 */
+	not_woken?: string | null,
+};
+
 /**  A chat's Chat log: whether purlis knows the chat, and its rows. */
 export type ChatLog = {
 	/**  purlis knows the chat by its number: open, or ended here and still kept. */
@@ -5079,6 +5311,12 @@ export type ChatNoticed = {
 	 *  whose adapter reports no mode purlis can check.
 	 */
 	mode: ModeDiffers | null,
+	/**
+	 *  The forge sign-ins its route found missing or ended (ADR 0128, #7290), one per host and
+	 *  in host order: each a standing fault its pane says in a Notice with a way into Settings ›
+	 *  You › Accounts. Empty until one is found.
+	 */
+	sign_in: SignInNeeded[],
 };
 
 /**  A chat on a device, as its row names it. */
@@ -5130,6 +5368,13 @@ export type ChatRestart = {
 	 */
 	notices: string[],
 	not_yet: string | null,
+	/**
+	 *  **Asked again at the chat's next pause** (#7950): the restart, at a pause, waited on the
+	 *  person's answer to what the project needs, while the chat ran on and could start a turn,
+	 *  so it was not made. Still owed, and the window asks for it again once the chat is at a
+	 *  pause, which may be now.
+	 */
+	ask_again: boolean,
 };
 
 /**  **What the chat a `chat 641` link names is**, for its hover's second line. */
@@ -5366,6 +5611,9 @@ export type CheckSet = {
 /**  How much a check result matters, in SARIF's words. */
 export type CheckSeverity = "error" | "warning" | "note" | "none";
 
+/**  How a repo head's checks stand. */
+export type Checks = "none" | "passing" | "running" | "failing";
+
 /**  One child agent of a chat, as the window draws it under the chat (ADR 0066, ADR 0076 §6). */
 export type ChildAgent = {
 	/**  The harness's id for it, unique within the chat. */
@@ -5424,6 +5672,11 @@ export type CloneRefused = {
 	/**  The server the person needs to sign in to, where that is why (#4079). */
 	sign_in: string | null,
 };
+
+/**  **Whether a repo is cloned** (D8.4). */
+export type CloneState = { kind: "cloned" } | { kind: "not_cloned" } | { kind: "cloning"; of: {
+	percent: number,
+} } | { kind: "failed"; of: Reason };
 
 /**  A clone of the project's workspaces that purlis did not clone and the person has not trusted. */
 export type CloneToVouch = {
@@ -5567,6 +5820,13 @@ export type CommandDoes =
 /**  Runs one of its actions, on nothing in particular. */
 { kind: "run"; action: RowAction };
 
+/**  A commit, as a row or a Removed line names it. */
+export type Commit = {
+	sha: string,
+	subject: string,
+	at: string,
+};
+
 /**  What a recording found, for the window to say. */
 export type ConfirmedAnswer = {
 	/**  `recorded`, `choose` (several accounts on the host: the person picks) or `sign-in` (none). */
@@ -5574,6 +5834,21 @@ export type ConfirmedAnswer = {
 	/**  The repo as recorded, `owner/name`. */
 	path: string | null,
 	host: string | null,
+};
+
+/**  **How many read rows are in each state** (design §7.1). A row not read yet is in none (C94). */
+export type Counts = {
+	needs_you: number,
+	working: number,
+	/**  Every finished row, held ones included. */
+	finished: number,
+	finished_can_go: number,
+	/**  Finished and held by a chat: never due (C93). */
+	finished_held: number,
+	dormant: number,
+	unfinished: number,
+	gone: number,
+	set_aside: number,
 };
 
 /**  The crash Notice's state (#5700), as the window names it. */
@@ -5739,6 +6014,25 @@ export type DeletesCutShort = {
 	unsettled: string[],
 };
 
+/**  What the switch says, as the window reads it. */
+export type DetailedRemoteLog = {
+	/**  When it turns itself off, in RFC 3339, while it is on; `null` while it is off. */
+	until: string | null,
+};
+
+/**  What Diagnostics says of the device's RAM class (ADR 0082 §3). */
+export type DeviceClass = 
+/**  The machine's memory is still being read. */
+{ kind: "reading" } | 
+/**  The machine's memory could not be read: no class is known, and so no target. */
+{ kind: "not_known" } | 
+/**  The class, and the hot target it gives: a budget, never a cap. */
+{ kind: "known"; 
+/**  The class in GB (8, 16, 32 or 64), or `None` under 8 GB. */
+class_gb: number | null; 
+/**  How many hot chats the device targets. */
+hot_target: number };
+
 /**  The device id, as Settings shows it: a display label only, with no rename. */
 export type DeviceShown = {
 	/**
@@ -5780,10 +6074,13 @@ export type DiagnosticsHere = {
 	/**  The chats open in every project this app holds, a shell tab not among them. */
 	open: number,
 	/**
-	 *  The open chats whose run has a program (the glossary's **hot chat**): any not done or
-	 *  failed.
+	 *  The open chats whose run has a process (the glossary's **hot chat**): `starting`,
+	 *  `working`, `input-required` or `paused`, on this device. A queued or hibernated run is
+	 *  open, not hot, and so is a runner's or a pool's chat, whose program runs elsewhere.
 	 */
 	hot: number,
+	/**  The device's RAM class and its hot target. */
+	device: DeviceClass,
 };
 
 /**  What a discard is checked against. */
@@ -5814,6 +6111,18 @@ export type DiscardTarget =
 /**  A binary file's change, whole. */
 { kind: "whole" };
 
+/**  **One filesystem that holds folders** (design §5.4). */
+export type Disk = {
+	mount: string,
+	free_bytes: number | null,
+	size_bytes: number | null,
+	/**  When its free space was read: the tooltip's "read 1m ago". */
+	read_at: string,
+	pressure: Pressure,
+	/**  The tasks waiting for disk; Start anyway names one by its number. */
+	waiting_for_disk: WaitingTask[],
+};
+
 /**  **The disk each pool's runners hold**, as the use table says it (#3493). */
 export type DiskHeld = 
 /**  Each pool's, in the order the pools were added. */
@@ -5822,6 +6131,11 @@ export type DiskHeld =
 { state: "not_read"; why: string } | 
 /**  It was not read within the time a second read of it waits ([`WAITS_AT_MOST`]). */
 { state: "unanswered" };
+
+/**  A disk's notice; its words are built from `disks` (design §5.4). */
+export type DiskNotice = {
+	mount: string,
+};
 
 /**  Why a grant the person accepted before waits for a yes again. */
 export type DispatchAgain = 
@@ -6898,6 +7212,9 @@ export type FactColumn = {
 	cells: FactCell[],
 };
 
+/**  Why a removal failed (design §3.9). The words are phase 2's and 3's. */
+export type FailWhy = { kind: "in_use" } | { kind: "no_permission"; of: string } | { kind: "disk_full" } | { kind: "name_taken" } | { kind: "place_taken"; of: string } | { kind: "git_busy" } | { kind: "git"; of: string };
+
 /**
  *  One check that failed on a save's pull request: its name as the forge shows it, and its
  *  page there when it has one. Both are made safe to show by the core
@@ -7187,6 +7504,18 @@ export type FinishedTurn = {
 	blocks: FinishedBlock[],
 };
 
+/**
+ *  **The asked chats' finishes, and the stamp of the Locks their blocks' levels were read under**
+ *  (#8066). The window reads each chat again only as its turn ends (#7903), so a Locks change
+ *  would leave another chat's levels as they were: it holds each chat's answer with this stamp,
+ *  and asks again for a chat with blocks held under a stamp the newest answer no longer says.
+ */
+export type FinishedTurns = {
+	turns: FinishedTurn[],
+	/**  The stamp of the Locks every `allow_levels` here was read under. */
+	locks: LocksStamp,
+};
+
 /**  One ended task's tokens, by its dispatch record's id. */
 export type FinishedUsed = {
 	id: string,
@@ -7381,6 +7710,58 @@ export type FolderListing_Serialize = {
 	more: number,
 };
 
+/**  **What needs the person**, in urgency order (D4.9, D4.12): an input to [`state`] (C35). */
+export type FolderNeedsYou = { kind: "conflict"; request: number } | { kind: "check_failed"; request: number; check: string; at: string } | { kind: "behind_dirty"; behind: number; changed: number } | { kind: "unwired"; layer: string } | { kind: "merge_waiting"; request: number };
+
+/**  **One row of the view** (design §7.1). */
+export type FolderRow = {
+	/**  [`row_id`]: stable across Put away and Restore. */
+	id: string,
+	kind: RowKind,
+	repo: string,
+	piece: string | null,
+	branch: string | null,
+	path: string | null,
+	/**  The task's or chat's title. */
+	title: string | null,
+	state: FolderState,
+	/**  For the tooltip and, where it adds something, the second line. */
+	reasons: Reason[],
+	size: Size,
+	untouched_since: string | null,
+	owner: RowOwner | null,
+	last_commit: Commit | null,
+	request: RequestRef | null,
+	ahead: number | null,
+	behind: number | null,
+	changed: number | null,
+	/**  Set only where `Mode::Auto` would remove it (design §3.3). */
+	settling: string | null,
+	/**  So a button cannot be pressed twice. */
+	busy: Busy | null,
+	words: RowWords,
+	/**  Working's three sub-groups. */
+	working: WorkingKind | null,
+};
+
+/**
+ *  **The one state a folder is in** (design §2.2), from [`state`].
+ * 
+ *  `Finished` here is not the app's `crate::finished`, the ended-task rows: that module is never
+ *  imported under that name beside this (C35).
+ */
+export type FolderState = 
+/**  Its first reading has not ended (rule 0, C94). */
+{ kind: "not_read" } | { kind: "needs_you"; of: FolderNeedsYou[] } | { kind: "working" } | { kind: "unfinished" } | 
+/**  How it stands as a finished folder, `Held { by }` among them (C93). */
+{ kind: "finished"; of: Removal } | 
+/**  Sent and drawn, its place kept (C74). */
+{ kind: "removing"; of: {
+	by_you: boolean,
+} } | { kind: "dormant"; of: {
+	has_folder: boolean,
+} } | { kind: "gone" };
+
 /**
  *  **The trust ask a refused theme's Review and allow draws** (#2647): the project's [`Ask`],
  *  about font files alone, and the theme folders those files belong to, which the dialog names.
@@ -7523,6 +7904,9 @@ export type ForgeRow = {
 	/**  Whether it is logged in to its default host. */
 	signed_in: boolean,
 };
+
+/**  **How the forge of a repo answers**, per repo (design §4.3). */
+export type ForgeState = { kind: "ok" } | { kind: "not_asked_yet" } | { kind: "offline"; since: string } | { kind: "no_forge" } | { kind: "signed_out" } | { kind: "limited"; until: string };
 
 /**  A token the window hands over: never printed, and wiped as it is handed to the core. */
 export type ForgeToken = string;
@@ -8082,6 +8466,23 @@ export type Handed =
 { kind: "copied"; text: string; why: string };
 
 /**
+ *  **What a woken chat's pane typed that its woken run never read** (SC-4j, #7639), handed back
+ *  to the person with why.
+ */
+export type HandedBack = {
+	/**  What was typed, as typed. */
+	text: string,
+	/**  Why it was not sent, as a sentence. */
+	why: string,
+	/**
+	 *  The sessions whose pane may show it: the woken run's, and the hibernated run's it woke
+	 *  from, where that is known. It rides the window's event ([`Changed::handed_back`]), and the
+	 *  window keeps it under each: the pane that swaps to the woken run still shows it.
+	 */
+	sessions: number[],
+};
+
+/**
  *  Where a chat another chat started came from, as the window draws it: its note, and its
  *  place in the project's tree of chats (#1447).
  */
@@ -8236,12 +8637,28 @@ export type HeldActShown = {
 	body: HeldBodyShown | null,
 	/**  What a press names, so it performs only what was drawn. */
 	digest: string,
+	/**
+	 *  **A CI-file push that waits on the second sign-in** (#8265): the account whose sign-in
+	 *  that allows CI files is not there now, and why, so the row offers Allow CI files. Read
+	 *  afresh each time the asks are listed, and never part of `digest`: making the sign-in
+	 *  changes nothing the press makes.
+	 */
+	ci_sign_in: HeldCiSignIn | null,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
 export type HeldBodyShown = {
 	label: string,
 	text: string,
+};
+
+/**  **The second sign-in a held CI-file push waits on** (#8265). */
+export type HeldCiSignIn = {
+	account_id: string,
+	login: string,
+	host: string,
+	/**  Why it cannot be had now: not made yet, or the keychain did not answer. */
+	said: string,
 };
 
 /**  **What a press did.** */
@@ -8265,6 +8682,13 @@ export type HeldRowShown = {
 	label: string,
 	value: string,
 };
+
+/**  What the window is answered when it asks for a chat's hibernation. */
+export type Hibernation = 
+/**  Its program ended as a hibernation. */
+{ outcome: "hibernated" } | 
+/**  It may not be hibernated now, for this reason. */
+{ outcome: "refused"; why: Why };
 
 /**
  *  The project's hosts as they changed (`sandbox::local::HostsChange`): each spelled as the
@@ -8315,17 +8739,6 @@ export type HowFailed =
 export type IdentitiesShown = {
 	rows: IdentityRow[],
 	pending: IdentityPending[],
-	owners: IdentityOwner[],
-	personas: string[],
-};
-
-/**  What Finish did. */
-export type IdentityFinished = {
-	row: IdentityRow,
-	/**  What it read as proof. */
-	read: string | null,
-	/**  Personas with an Allow of their own still to give: Finish allows only what it showed. */
-	to_allow: string[],
 };
 
 /**  Where one of a vault's identity variables is read from now (#237). */
@@ -8337,18 +8750,9 @@ export type IdentityHeld =
 /**  Nowhere: the vault cannot be read. */
 "unset";
 
-/**  An owner the App can be made under. */
-export type IdentityOwner = {
-	name: string,
-	/**  The person's own account, as their forge sign-in says. */
-	personal: boolean,
-};
-
-/**  An App whose key is kept and whose lines Finish hasn't written. */
+/**  An App whose key is kept and whose lines were never written: made, and its setup never finished. */
 export type IdentityPending = {
 	app: string,
-	stand: IdentityStand | null,
-	trouble: string | null,
 };
 
 /**  What a removal left, for the row to say. */
@@ -8358,34 +8762,16 @@ export type IdentityRemoved = {
 };
 
 /**
- *  One App's row (Q6, Q17): what it acts as, on how many repos, and for whom. A forge host has
- *  one, or one per owner where a project's repos are under several.
+ *  One App's row (Q6): which App, and for whom. A forge host has one, or one per owner where a
+ *  project's repos are under several.
  */
 export type IdentityRow = {
 	host: string,
 	/**  The App's public client id. */
 	app: string,
 	personas: string[],
-	/**  What it acts as, where GitHub could say. */
-	acts_as: string | null,
-	repos: number | null,
-	/**  The App's page on GitHub, where it is deleted. */
-	settings_page: string | null,
-	/**  Why GitHub couldn't say. The row stays, and can still be removed. */
-	trouble: string | null,
 	/**  A line this flow didn't write: shown, never read with, and removed in the project file. */
 	by_hand: boolean,
-};
-
-/**  An App as GitHub says it is, before Finish. */
-export type IdentityStand = {
-	acts_as: string,
-	owner: string,
-	installed: boolean,
-	/**  Whether it may change CI workflows too. */
-	workflows: boolean,
-	install_page: string,
-	settings_page: string,
 };
 
 /**  One save setting as the project has it: its value, and the file that decided it. */
@@ -8576,6 +8962,12 @@ export type Kept =
 "missing";
 
 /**
+ *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
+ *  mirrored for the bindings). The window says each in its words.
+ */
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
+
+/**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside
  *  what was allowed, since a no leaves no grant behind.
  */
@@ -8602,7 +8994,7 @@ export type KeyAct = "down" | "up";
  *  **What the pane's pattern took a candidate for**: a hint, never trusted for more. The wire's
  *  half of the core's [`Kind`]; a kind's resolver is the core's `LinkKind`.
  */
-export type KindHint = "url" | "file" | "chat" | "osc8";
+export type KindHint = "url" | "file" | "chat" | "osc8" | "issue";
 
 /**  One known gap, as the window says it. */
 export type KnownGapShown = {
@@ -8879,6 +9271,11 @@ export type LinkCandidate = {
 	kind: KindHint,
 	text: string,
 	target?: string | null,
+	/**
+	 *  Whether the pane read the words across a line break the program wrote at its edge
+	 *  (#7819): a web address read so asks before it opens. Left out, it is not.
+	 */
+	joined?: boolean | null,
 };
 
 /**  **What ⌘-click on a link would do**, said on its hover. */
@@ -8922,6 +9319,12 @@ export type LinkFileAt =
 export type LinkFrom = {
 	plane: PlaneId | null,
 	session: number | null,
+	/**
+	 *  What the pane's program last said its folder is by OSC 7 (#6367), as it said it
+	 *  (`file://host/path`): untrusted, read by the core ([`folder::said_by_osc7`]), and only
+	 *  ever where a relative path starts.
+	 */
+	folder?: string | null,
 };
 
 /**  **What a chat counts as its own**, for the ask that says a file is not in it, with its folder. */
@@ -8959,9 +9362,32 @@ export type LinkSeen = {
 	does: LinkDoes,
 	/**  The words of a link a program marked, where they name another target than it goes to. */
 	its_text?: string | null,
+	/**
+	 *  Why the editor checks this file only as it opens (#6489): its branch could not say
+	 *  whether it offers it. None for every other link.
+	 */
+	unchecked?: string | null,
 	/**  What the chat a chat link names is: none for every other kind. */
 	chat: ChatSeen | null,
 };
+
+/**
+ *  **Which remote state a pool's runner is in while its link is down** (#7187, CONTEXT.md), as
+ *  the window says it: the core's [`RemoteState`](purlis_core::sshroute::connect::RemoteState),
+ *  read where the link tells it. A runner gone and a pool forgotten are not here: a link that
+ *  says them is not down but ended, and they are told as [`Reconnection::RunnerGone`] and
+ *  [`Reconnection::PoolForgotten`], with no [`LinkDown`] kept.
+ */
+export type LinkState = 
+/**
+ *  Nothing answers, or not yet (Docker still starting on a machine whose `sshd` is up
+ *  included): purlis tries again, and the person may press Try now.
+ */
+"unreachable" | 
+/**  The machine answers and refuses: purlis stopped trying on its own; Try now and Check pool. */
+"refused" | 
+/**  The machine presents another key or engine than the pinned one. */
+"host_key_changed";
 
 /**  One repo the person can get. */
 export type ListedRepo = {
@@ -9022,6 +9448,12 @@ export type LocalModelRow = {
 	/**  The harness that can use it with no account (`opencode`). */
 	harness: string,
 };
+
+/**
+ *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
+ *  moved. It says nothing of what they are, and holds only for this run of the app.
+ */
+export type LocksStamp = string;
 
 /**
  *  **A suggested login, as its notice draws it** (#4595). The vault and key names, and never a
@@ -9087,6 +9519,17 @@ export type LostChat = {
 	 *  home (#4350).
 	 */
 	with_the_runner: boolean,
+	/**
+	 *  Its pool was forgotten on this machine (#7187, Pool forgotten): the chat ended, and the
+	 *  runner may be there still, though no longer reached from here.
+	 */
+	pool_forgotten: boolean,
+	/**
+	 *  **The home volume of its pool's runner, where purlis left that runner behind on another
+	 *  Docker engine** (#8473, Runner left behind): the chat ended, and its conversation is still
+	 *  in that volume there, though purlis no longer reaches it. None otherwise.
+	 */
+	left_behind_in: string | null,
 	/**
 	 *  **What it had left running of its own, which ended with its host** (#5752, spec #5743),
 	 *  in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
@@ -9369,6 +9812,14 @@ export type MergeShown = {
 	 */
 	digest: string,
 };
+
+/**  **How the merge watch stands** (design §4.3). */
+export type MergeWatchState = 
+/**
+ *  No merge watch has run: the window shows it as not read. Phase 1 answers this until
+ *  phase 2's C2 starts the watch (D28.11).
+ */
+{ kind: "not_yet" } | { kind: "ok"; read_at: string } | { kind: "failing"; since: string; why: string };
 
 /**  What a merge did, for the window to report. */
 export type Merged = {
@@ -9722,6 +10173,28 @@ export type NeedsYou = {
 	fix_label: string,
 	/**  What pressing it does, in a sentence. */
 	fix_does: string,
+};
+
+/**  One pair said never to: the asking persona, and the persona it never dispatches to. */
+export type NeverPair = {
+	/**  The persona that asks. */
+	asking: string,
+	/**  The persona it never dispatches to. */
+	target: string,
+};
+
+/**
+ *  **The never-dispatch list's pairs the window offers to keep after a new seal key** (#7714,
+ *  H1 of #7734's round 3): what Keep these nevers ([`keep_project_nevers`]) seals, exactly.
+ */
+export type NeversToKeep = {
+	/**  The pairs the list's file holds now, in its order: none where it holds none, or is gone. */
+	pairs: NeverPair[],
+	/**
+	 *  Their digest: what the press names, so a list that changed since it was shown keeps
+	 *  nothing.
+	 */
+	digest: string,
 };
 
 /**  A branch the window cut: the piece it is, and what git calls it (ADR 0072 §4). */
@@ -10141,6 +10614,25 @@ export type OpenChat = {
 	 *  a runner before 1.51, whose Move here row says such a clone stays there.
 	 */
 	clones_come_back?: boolean | null,
+	/**
+	 *  Whether its row offers Hibernate (SC-4a, #7630): its harness resumes a conversation by
+	 *  id and its session host can hibernate a chat (session protocol 1.96). `null` otherwise:
+	 *  a shell, a harness that cannot, or a host that would refuse it.
+	 */
+	hibernates?: boolean | null,
+	/**
+	 *  Why its row's Hibernate is greyed, where it is (#7877): one of the core's reasons it may
+	 *  not be hibernated (SC-4c, #7632), today `on_a_runner` alone, whose link refuses the act.
+	 *  `null` for a chat offered Hibernate, and for one offered none.
+	 */
+	hibernate_greyed?: Why | null,
+	/**
+	 *  **Why it may never be started on its conversation again** (#8486), where it may not:
+	 *  its row offers no Restart chat, and its ended band no Resume. `runner_gone_before_this_launch`
+	 *  also has no program, so its pane says how it ended in place of a terminal. `null` for
+	 *  every other chat.
+	 */
+	unresumable?: Unresumable | null,
 	/**  The persona it adopted. */
 	persona: string | null,
 	/**  What its harness cannot tell charter, said on the chat — none where it tells all. */
@@ -10298,6 +10790,9 @@ export type OpenedRepo = {
 	 */
 	protection_said: string | null,
 };
+
+/**  Which start an opening was (#8408): a new chat's, a put-back's at a launch, or a Retry's. */
+export type OpeningStart = "new" | "put_back" | "retry";
 
 /**  **Where a link that opens without asking opens.** */
 export type OpensIn = 
@@ -10916,6 +11411,13 @@ export type PieceState = {
 	uncommitted?: number | null,
 	/**  As [`Piece::unread`]. */
 	unread?: string | null,
+	/**  Still being read: ask again (H16). Neither of the others is said while it is. */
+	reading?: boolean | null,
+	/**
+	 *  The refresh this answer belongs to, the same on every folder of one answer: the window
+	 *  names it when it asks again for the folders still reading (#7667).
+	 */
+	round?: number | null,
 };
 
 /**  What the plane's pin says against this charter. */
@@ -11319,6 +11821,36 @@ export type PolicyOverride = {
 	runs: string,
 };
 
+/**
+ *  **The policy prerequisite**: one read of the project's policy, so the reasons, the rows and
+ *  the digest the window presses are all of the same file.
+ */
+export type PolicyPrerequisite = {
+	/**  Open, or deferred for this run. */
+	state: PrerequisiteState,
+	/**  Broken, Waiting, or both, Broken first. */
+	reasons: PolicyReason[],
+	/**  The digest an Accept must name. */
+	digest: string,
+	/**
+	 *  Whether Accept must first replace a seal key another program made (#7714): the press is
+	 *  Make a new key and accept.
+	 */
+	needs_new_key: boolean,
+	/**
+	 *  Whether the acceptance broke because purlis replaced its seal key on this machine
+	 *  (#7714), never because something edited it.
+	 */
+	after_new_key: boolean,
+	/**
+	 *  Whether nothing was ever kept on this machine for the project: under Waiting, the chats
+	 *  keep the shipped `watch` until the press, and the window says so.
+	 */
+	nothing_kept: boolean,
+	/**  The project's policy as it stands, from the same read: the waiting rows among it. */
+	policy: PolicyState,
+};
+
 /**  **The loosening press** (M75-15): what Accept would accept, against the policy in force. */
 export type PolicyPress = {
 	/**  Why it is raised: `loosening`, `past-the-cap`, `local-removal`, `shipped-default` or `lost-store`. */
@@ -11341,6 +11873,19 @@ export type PolicyPress = {
 	/**  After a lost store, what was lost, in one sentence. */
 	lost: string | null,
 };
+
+/**  Why the policy prerequisite is open. */
+export type PolicyReason = 
+/**
+ *  An acceptance was kept on this machine, and what is here now is not it: the project's
+ *  chats work in strict mode until the person answers.
+ */
+"broken" | 
+/**
+ *  The committed policy loosens what this machine accepted, or the shipped `watch` where
+ *  nothing holds.
+ */
+"waiting";
 
 /**
  *  **What the controls would refuse, said before a review** (#6031): the core's sentence, and
@@ -11369,6 +11914,38 @@ export type PolicyState = {
 	not_in_force: string[],
 	/**  Whether this machine keeps an acceptance whose seal does not hold, which counts as none. */
 	unsealed: boolean,
+	/**
+	 *  Whether the seal's key on this machine is another program's, most likely an earlier
+	 *  build's before an update (#7714): nothing holds, and the window offers Make a new key and
+	 *  accept ([`accept_project_policy_with_new_key`]) in place of Accept.
+	 */
+	key_foreign: boolean,
+	/**
+	 *  Whether the acceptance does not hold because purlis made a new seal key on this machine
+	 *  since it was sealed (#7714), never because something edited it: the window says so.
+	 */
+	new_key: boolean,
+	/**
+	 *  Whether purlis vouches that this project's never-dispatch list was anchored by a seal key
+	 *  it has replaced since (#7714): it reads as unread until the person keeps the pairs shown
+	 *  ([`keep_project_nevers`]). Accept never seals them.
+	 */
+	nevers_new_key: boolean,
+	/**  The pairs Keep these nevers keeps, where `nevers_new_key` and the list's file reads. */
+	nevers_to_keep: NeversToKeep | null,
+	/**
+	 *  Whether that list holds a name purlis cannot show faithfully (#7734's round 4): no pair
+	 *  is offered to keep or to seal, and the window says so.
+	 */
+	nevers_unshowable: boolean,
+	/**
+	 *  Whether this project's never-dispatch list reads as unread because a list of a replaced
+	 *  seal key that purlis cannot vouch for names it, and no keychain item can be named to
+	 *  delete (#7852): the window offers Seal these nevers ([`seal_unvouched_project_nevers`]).
+	 */
+	nevers_unvouched: boolean,
+	/**  The pairs Seal these nevers seals, where `nevers_unvouched` and the list's file reads. */
+	nevers_to_seal: NeversToKeep | null,
 	/**
 	 *  The digest of the committed text this was read from: what Accept names, so a press on a
 	 *  file that changed since it was shown accepts nothing.
@@ -11562,6 +12139,17 @@ export type PoolLink =
 /**  It did not answer, and why. */
 { state: "down"; why: string } | 
 /**
+ *  **Its machine answers, but refuses** (#7187, Refused): its sign-in, Docker or forwarding
+ *  fails, and why. purlis stopped trying on its own; Check pool says what changed.
+ */
+{ state: "refused"; why: string } | 
+/**
+ *  **Its machine presents another host key, CA or engine than the pinned one** (#7187, Host
+ *  key changed), and why, as a link says it: a security stop, never tried again on its own;
+ *  the person says it is all right in the pool's settings.
+ */
+{ state: "host_key_changed"; why: string } | 
+/**
  *  It suspended itself, a day without a link (#2051): its container is stopped, its home
  *  kept, and the window's next chat there starts it again. A check never wakes it.
  */
@@ -11689,8 +12277,18 @@ export type PoolProfiles = {
 export type PoolRemoval = 
 /**  It is gone, or what of it stays is said in `left`. */
 { state: "removed"; left: string | null } | 
-/**  Its machine, `host`, doesn't answer, `why`: nothing was removed, and nothing was sent. */
-{ state: "unreachable"; why: string; host: string };
+/**
+ *  Its machine, `host`, doesn't answer, or presents another key or engine, `why`: nothing
+ *  was removed, and nothing was sent. Such a machine is never contacted (#7187, Unreachable,
+ *  Host key changed).
+ */
+{ state: "unreachable"; why: string; host: string } | 
+/**
+ *  Its machine, `host`, answers and refuses, `why` (#7187, Refused): nothing was removed.
+ *  Remove, which cleans the machine, stays offered beside Forget it here, and goes on where
+ *  it is asked again.
+ */
+{ state: "refused"; why: string; host: string };
 
 /**
  *  **A pool whose runner was removed outside purlis** (#4149): what the Notice of a refused
@@ -11753,6 +12351,12 @@ export type PoolRow = {
 	 *  which is refused where the machine was trusted again since.
 	 */
 	pin?: string | null,
+	/**
+	 *  **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): its forward opened
+	 *  and its engine's pin checked, so the first start skips both. Only a pool reached over SSH
+	 *  has it; left out for the rest, which have no forward to open.
+	 */
+	warms_on_open?: boolean | null,
 };
 
 /**  One step's next action. */
@@ -11778,6 +12382,23 @@ export type PoolSetupCheck = {
 	verdict: string,
 	title: string,
 	more: string | null,
+	/**
+	 *  How long the check took, in milliseconds, once it was done (#7191). None where it wasn't
+	 *  timed.
+	 */
+	took_ms: number | null,
+	/**  Where it has taken over thirty seconds: what it is waiting on and why (#7191). */
+	waiting_on: string | null,
+};
+
+/**
+ *  One check of the machine's engine, timed (#7191): by its cause, in milliseconds where it is
+ *  done, with what it waits on and why where it has taken past thirty seconds.
+ */
+export type PoolSetupCheckTook = {
+	cause: string,
+	took_ms: number | null,
+	waiting_on: string | null,
 };
 
 /**  The kubeconfig's contexts, by name alone, for Where's Options on a cluster (#4492). */
@@ -11787,6 +12408,11 @@ export type PoolSetupContexts = {
 	chosen: string | null,
 	/**  The chosen cluster's Pools, by name, where its operator runs (#4494). */
 	pools: string[],
+	/**
+	 *  The one kubeconfig file the contexts are read from (#7192): the one chosen, else the
+	 *  home's `.kube/config` where it exists. Its path, nothing of what is in it.
+	 */
+	kubeconfig: string | null,
 	/**
 	 *  Whether the person joins their team's install (#4495): the key is then confirmed by
 	 *  pasting the one their admin gave them.
@@ -11829,6 +12455,16 @@ export type PoolSetupFailed = {
 	why: string,
 	/**  The step to go to, by its id: `signins` for a sign-in. Null where trying again is it. */
 	step: string | null,
+};
+
+/**
+ *  **A forge host to sign in to** (#8244): its kind (`github`, `gitlab`), its host, and whether it
+ *  has a browser sign-in; where it has none, the window signs in with a token.
+ */
+export type PoolSetupForge = {
+	kind: string,
+	host: string,
+	browser: boolean,
 };
 
 /**  A host key, as Connect shows it (#6266). */
@@ -11883,6 +12519,8 @@ export type PoolSetupMachine = {
 	checked?: string[] | null,
 	/**  That doctor couldn't measure Docker's disk there, which holds nothing up (#6272). */
 	disk_unmeasured?: boolean | null,
+	/**  **How long each of those checks took**, by cause, and what a slow one waits on (#7191). */
+	took?: PoolSetupCheckTook[] | null,
 };
 
 /**  A limit a profile is over. */
@@ -11916,6 +12554,16 @@ export type PoolSetupPodmanConnection = {
 	name: string,
 	route: string,
 	identity: string | null,
+};
+
+/**
+ *  **A pool's state, as the status bar reads it** (#7191): `unreachable`, `refused`,
+ *  `host-key-changed`, `runner-gone` or `pool-forgotten`, with the reason of a refusal.
+ */
+export type PoolSetupPoolState = {
+	pool: string,
+	state: string,
+	reason: string | null,
 };
 
 /**
@@ -11965,6 +12613,12 @@ export type PoolSetupShown = {
 	/**  The name a new pool is recommended, which no pool here has (#6256). */
 	recommended: string,
 	contexts: PoolSetupContexts,
+	/**
+	 *  **The pool's state, where there is one to say** (#7191): the status bar's. A failed add
+	 *  keeps the pool, `refused`, with its reason. Remote trains A's `RemoteState` replaces what
+	 *  reads this once it is on `main`.
+	 */
+	pool_state?: PoolSetupPoolState | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */
@@ -11972,6 +12626,30 @@ export type PoolSetupSizes = {
 	most_mib: number,
 	most_files: number,
 	profiles: PoolSetupProfileSize[],
+};
+
+/**
+ *  **Where a pool's link stands, as the status bar's strip reads it** (#7865): the core's
+ *  [`purlis_core::poolstatus::Standing`], in words of its fixed sets and numbers alone.
+ */
+export type PoolSetupStanding = {
+	/**
+	 *  `linked`, `connecting`, `unreachable`, `refused`, `host-key-changed`, `key-changed`,
+	 *  `runner-gone` or `not-linked`.
+	 */
+	state: string,
+	/**  Why the last try failed, as its step line says it. */
+	cause: string | null,
+	/**  The tries since the link was last up that failed. */
+	attempt: number,
+	/**  How long until the next try, where one is due. */
+	next_try_in_ms: number | null,
+	/**  The last link's steps, `link_dial` last. */
+	last_link: PoolSetupStepTime[],
+	/**  The round trip the link's last answered ping measured. */
+	rtt_ms: number | null,
+	/**  What the window's last check of the pool's machine found: a cause word, or `passed`. */
+	last_found: string | null,
 };
 
 /**  One step as it stands. */
@@ -11985,6 +12663,8 @@ export type PoolSetupStep = {
 	skippable: boolean,
 	see: PoolSetupSee | null,
 	checks: PoolSetupCheck[],
+	/**  How long the step took, in milliseconds, where it was timed (#7191): the rail shows it. */
+	took_ms: number | null,
 	/**  A second way on, beside `next`: on Where, the other kind (ADR 0123 §6). */
 	other: PoolSetupAction | null,
 	/**  The machine, on Connect (#6266). */
@@ -12004,6 +12684,17 @@ export type PoolSetupStep = {
 	undo: PoolSetupSee | null,
 	/**  What Set up Docker on another machine, or Connect again, opens Connect with (#6268). */
 	prefill: PoolSetupPrefill | null,
+	/**  The forge host Forge sign-in signs in to (#8244), where the person is signed out there. */
+	forge: PoolSetupForge | null,
+};
+
+/**  One step of a pool's last link, and how long it took. */
+export type PoolSetupStepTime = {
+	/**  The step's name, as the step contract says it (`link_dial`). */
+	step: string,
+	/**  `done`, `refused`, `cancelled` or `gave_up`. */
+	outcome: string,
+	ms: number,
 };
 
 /**  The TLS files named for a `tcp://` machine, as Connect's Options show them (#6267). */
@@ -12025,18 +12716,25 @@ export type PoolSetupTried = {
 	/**  The person cancelled it (#4976): nothing was kept, and its chat is closed. */
 	cancelled: boolean,
 	/**
-	 *  What Try it proved of the agent's identity itself (#4490), for the identity's line: a
-	 *  read-only token GitHub made for the App, read with and revoked. None where the identity
-	 *  step's own line stands: no App of Agent identity's, no repo, or a step not done.
-	 */
-	identity: PoolSetupCheck | null,
-	/**
 	 *  **The link's round trip** (#6272, ADR 0123 §6), measured once a chat started on a pool on
 	 *  another machine: `about` is `link`. None for a pool on this machine.
 	 */
 	link: PoolSetupCheck | null,
 	/**  The workspace its chat started in, where it got that far: where Open a chat opens. */
 	workspace: string | null,
+};
+
+/**
+ *  What **Trust and create the pool** did (#7191): what is shown now, and what stopped it where
+ *  the pool wasn't made.
+ */
+export type PoolSetupTrustedAndCreated = {
+	/**  Pool setup as it stands, with a finding of Connect's laid over Connect. */
+	shown: PoolSetupShown,
+	/**  What a team's image breaks, where it makes nothing. */
+	breaks: string[],
+	/**  Why the add was refused, where it was: the pool is kept, Refused, with this reason. */
+	refused: string | null,
 };
 
 /**
@@ -12204,6 +12902,35 @@ export type PossibleDuplicate = {
 	url: string,
 };
 
+/**  **One prerequisite**, by its kind. */
+export type Prerequisite = 
+/**  The project's `[policy]` is not accepted on this machine (ADR 0130 §3). */
+{
+	kind: "policy",
+} & PolicyPrerequisite;
+
+/**  Where a prerequisite stands this run. */
+export type PrerequisiteState = 
+/**  Unanswered: it waits for the person. */
+"open" | 
+/**  Answered for this run with the answer that grants nothing. */
+"deferred";
+
+/**
+ *  **A project's whole list of prerequisites, in the core's order**: what [`EVENT`] carries,
+ *  what [`project_prerequisites`] answers, and what the hook socket hands a chat's `purlis`.
+ *  Never a delta.
+ */
+export type Prerequisites = {
+	/**  The project it is of. */
+	plane: PlaneId,
+	/**
+	 *  Each prerequisite, open or deferred, in the core's order: none where the project needs
+	 *  nothing of the person.
+	 */
+	list: Prerequisite[],
+};
+
 /**
  *  The project's presets as they changed (`sandbox::local::PresetsChange`): each named as the
  *  window names it.
@@ -12283,6 +13010,13 @@ export type Pressed =
 { kind: "done"; said: string } | 
 /**  The notice was drawn again and takes another press: what changed. */
 { kind: "drawn-again"; said: string };
+
+/**  **Disk pressure** (design §5.4). */
+export type Pressure = { kind: "off" } | 
+/**  Free space fell under this many bytes. */
+{ kind: "on"; threshold: number | null } | 
+/**  Under the floor. */
+{ kind: "floor" };
 
 /**
  *  **A pool's price per hour, as it declares it** (#3491): its amount the decimal it was
@@ -12552,6 +13286,8 @@ export type ProjectReady = {
 export type ProjectRetried = {
 	ask: Ask | null,
 	started: StartedAgain[],
+	/**  How far the restore this press joined has got, where one was still going (#8409). */
+	restoring: StillRestoring | null,
 };
 
 /**  Both files. */
@@ -12680,6 +13416,17 @@ export type ProofShot = {
 	at: number,
 	/**  SHA-256 of its bytes, lower-case hex. */
 	digest: string,
+};
+
+/**  **The first sweep's proposal** (design §3.8). */
+export type Proposal = {
+	because: Because,
+	folders: number,
+	/**  `None` while measuring. */
+	bytes: number | null,
+	workspaces: number,
+	branches_left_behind: number,
+	still_checking: number,
 };
 
 /**
@@ -12961,6 +13708,16 @@ export type ReadOnlyProject = {
 	mendable: boolean,
 };
 
+/**
+ *  **How far the first readings have got** (R-291): there is no "not read yet" reason, only
+ *  this and a row's [`FolderState::NotRead`].
+ */
+export type ReadState = 
+/**  `done` of `of` folders have had their first reading: "Reading 40 of 133 branches…". */
+{ kind: "reading"; done: number; of: number } | 
+/**  Every first reading has ended, the last at `at`. */
+{ kind: "read"; at: string };
+
 /**  What asking about the project's forge came to. */
 export type ReadinessAnswer = 
 /**
@@ -12985,6 +13742,20 @@ export type ReadinessCheck = {
 	/**  A short message for whoever can fix it, when it is not the person. */
 	request: string | null,
 };
+
+/**  **Why a row is as it is, in window words** (C65). */
+export type Reason = {
+	kind: ReasonKind,
+	in_window: string,
+	next_step: string | null,
+	act: Act | null,
+};
+
+/**
+ *  **Which reason it is**: one per row of design §7.1's table of reasons. There is no
+ *  `NotReadYet`: a folder not read yet is [`FolderState::NotRead`] (R-291).
+ */
+export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed";
 
 /**  The prefix rebuilds this conversation has paid for (`↻N 696k`). */
 export type Rebuilds = {
@@ -13070,11 +13841,25 @@ export type Reconnection =
  */
 "key_changed" | 
 /**
- *  The runner was removed outside purlis (#4149): its host does not link to it again until
- *  it is made again, so its chats stay dimmed and the window offers Make the runner again in
- *  a Notice of its own.
+ *  The runner was removed outside purlis (#4149, #7187 Runner gone): its chats end, as a
+ *  forgotten pool's do, and are not dimmed; the window offers Start again on this pool in a
+ *  Notice of its own.
  */
-"runner_gone";
+"runner_gone" | 
+/**
+ *  The runner's machine answers, but its sign-in, Docker or forwarding fails (#7187,
+ *  Refused): its host stops trying on its own, so its chats stay dimmed and the window says
+ *  why, with Check pool and Try now, which dials once.
+ */
+"refused" | 
+/**
+ *  The runner's machine presents another host key, CA or engine than the pinned one (#7187,
+ *  Host key changed): its host never links to it again on its own, so its chats stay dimmed
+ *  and the window says why, with Check and trust again in the pool's settings.
+ */
+"host_key_changed" | 
+/**  The pool was forgotten here (#7187, Pool forgotten): its chats end, and say so. */
+"pool_forgotten";
 
 /**
  *  The level a referrer is changed at, when it is not the entry's own
@@ -13182,6 +13967,59 @@ export type RemoteReaders =
 { kind: "unknown"; why: string };
 
 /**
+ *  **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
+ *  too ([`crate::reposmodel::FolderState::Finished`]).
+ */
+export type Removal = { kind: "due" } | { kind: "proposed"; of: Because } | { kind: "not_worked_in"; of: {
+	restored: boolean,
+} } | { kind: "young"; of: {
+	until: string,
+	restored: boolean,
+} } | 
+/**  An open chat holds it or stands in it: never due. */
+{ kind: "held"; of: {
+	by: string,
+} } | 
+/**  Neither trash place is on its filesystem. */
+{ kind: "other_disk" } | { kind: "retrying"; of: number } | { kind: "failed"; of: FailWhy } | { kind: "set_aside"; of: {
+	why: SetAsideWhy,
+	path: string,
+} };
+
+/**
+ *  **One line of Removed, as the view draws it** (design §3.6, §7.1). Its `trigger` is never on
+ *  screen, so it is not here.
+ */
+export type RemovedEntry = {
+	id: string,
+	at: string,
+	repo: string,
+	title: string | null,
+	branch_name: string,
+	last_commit: Commit,
+	/**  Built as [`RowWords::name`]. */
+	name: string,
+	/**  `why` in window words. */
+	why_said: string,
+	freed: number | null,
+	why: RemovedWhy,
+	branch: BranchFate,
+	tip_moved: boolean,
+	restore: RemovedRestore,
+	/**  An entry set aside after `removed`. */
+	set_aside: SetAsideNote | null,
+	busy: Busy | null,
+};
+
+/**  **Whether a Removed line can be restored.** */
+export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } | 
+/**  A clearing has none. */
+{ kind: "none" };
+
+/**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" };
+
+/**
  *  What opening a repo on the first run came to: opened, or a question about the forge.
  * 
  *  Two nullable fields rather than a tagged union, as `Opened` is: exactly one is ever set.
@@ -13209,6 +14047,33 @@ export type RepoChanged = {
 	changes: FolderChanges | null,
 	/**  Why it could not be read, in the sentence the window shows; `null` when it was. */
 	trouble: string | null,
+};
+
+/**  **One repo of a workspace** (D9.5). */
+export type RepoFolders = {
+	repo: string,
+	clone: CloneState,
+	subtotal: Totals,
+	/**  `None` while not cloned. */
+	head: RepoHead | null,
+	/**
+	 *  The repo's rows, in the order its folders are listed; `repos-model-changed` patches
+	 *  them by [`FolderRow::id`] (D28.3).
+	 */
+	folders: FolderRow[],
+};
+
+/**  **A repo's own checkout, as Changes reads it** (C85, C89). */
+export type RepoHead = {
+	branch: string,
+	on_default: boolean,
+	ahead: number,
+	behind: number,
+	checks: Checks,
+	uncommitted: number,
+	forge: ForgeState,
+	/**  Extension columns, from Changes. */
+	facts: ([string, string])[],
 };
 
 /**  `[repos.<name>]` for one repo, as `planesave::Settings::repo` resolves it. */
@@ -13477,6 +14342,28 @@ export type ReportSamples = {
 	crash: string,
 	/**  A Report draft an agent wrote, exactly as Always send would send it. */
 	draft: string,
+};
+
+/**  **The model the Repos view draws** (design §7.1). */
+export type ReposModel = {
+	workspaces: WorkspaceRepos[],
+	disks: Disk[],
+	/**  The one first-sweep proposal for the project (design §3.8). */
+	proposal: Proposal | null,
+	merge_watch: MergeWatchState,
+	/**  One counter per plane, stepping by one with each event (design §7.2). */
+	generation: number,
+	/**
+	 *  [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
+	 *  keeps no constant of its own (R-625, D24.4).
+	 */
+	view_is_mounted: boolean,
+};
+
+/**  A row's pull request, from the RequestCache (design §4.3). */
+export type RequestRef = {
+	number: number,
+	open: boolean,
 };
 
 /**
@@ -13883,6 +14770,38 @@ export type RowDetails = {
 	billed_to: string | null,
 };
 
+/**
+ *  **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for
+ *  a clone's own folder and none for the workspace, so there is no `Own` and no `Workspace`.
+ */
+export type RowKind = 
+/**  A folder on a branch. */
+"branch" | 
+/**  A folder on no branch. */
+"detached" | 
+/**  A branch whose folder was put away. */
+"branch_only";
+
+/**  **Who a row is**: its task, its chat or its pull request. */
+export type RowOwner = { kind: "task"; of: string } | { kind: "chat"; of: string } | { kind: "request"; of: number };
+
+/**  **A row's words, in one place** (K7997 §5). */
+export type RowWords = {
+	/**  The title, else the branch as words. */
+	name: string,
+	/**  The short form, used only in Stays. */
+	short: string | null,
+	/**  Only where it adds something; never a lone number. */
+	second: string | null,
+	/**  2 for Needs you and failed or held Finished rows, else 1. */
+	clamp: number,
+	trail: string | null,
+	/**  A Needs-you row's one action. */
+	act: Act | null,
+	/**  What the row does not show. */
+	tip: string[],
+};
+
 /**  A dispatch's worktree, as its row lists it (#1453). */
 export type RowWorktree = {
 	/**  The repo it was cut from. */
@@ -13900,6 +14819,11 @@ export type RowWorktree = {
 	 *  still stands in it.
 	 */
 	discard: boolean,
+	/**
+	 *  Why purlis's last look kept its folder, as its record says (#8021, D26.7). Empty once
+	 *  it is taken away, and where no look kept it.
+	 */
+	kept: KeptBecause[],
 };
 
 /**  **A rule an offer made**, as the window tells it once the ask's answer went through. */
@@ -14262,6 +15186,8 @@ export type RunnerLinkDown = {
 	why: string,
 	/**  When the link went down, in seconds since 1970. */
 	since: number,
+	/**  Which state it is in (#7187): Refused says why and offers Check pool and Try now (purlis's own retries stopped). */
+	state: LinkState,
 };
 
 /**  How the window reads what a runner records (#3393). */
@@ -15020,6 +15946,16 @@ export type SentReport = {
 	waiting: boolean,
 };
 
+/**  **How much of a step's send has gone** (#3070), in whole MiB. */
+export type SentSoFar = {
+	/**  The MiB gone so far. */
+	mib: number,
+	/**  The MiB the send carries in all, rounded up. */
+	of_mib: number,
+	/**  Whether every byte of it has gone. */
+	all: boolean,
+};
+
 /**  One session record, as the palette and the Sessions panel name it. */
 export type SessionRecordRow = {
 	/**  Its plane-relative path — what it is opened and resumed by (`sessionrecord::locate`). */
@@ -15072,6 +16008,15 @@ export type SessionRecordView = {
 	/**  The number of the chat that wrote it, where that chat is open here (R-226). */
 	session: number | null,
 };
+
+/**  Where a set-aside entry is, and why (design §3.4). */
+export type SetAsideNote = {
+	why: SetAsideWhy,
+	path: string,
+};
+
+/**  Why an entry purlis stopped working on was set aside (design §3.4). */
+export type SetAsideWhy = { kind: "changed_after_removal" } | { kind: "could_not_put_back"; of: FailWhy } | { kind: "could_not_delete"; of: FailWhy } | { kind: "could_not_finish"; of: FailWhy } | { kind: "unreadable" } | { kind: "unexpected" };
 
 /**  What a save is: Edit as TOML's whole text, or a form's changes to the text it was read as. */
 export type SettingsChange = { kind: "raw"; text: string } | { kind: "edits"; edits: SettingsEdit[] };
@@ -15469,6 +16414,15 @@ export type ShownPage = {
 };
 
 /**
+ *  **What the window showed when the person gave the answer that grants nothing**: the entry as
+ *  it was drawn, so the answer is kept against what the person saw, never against what is there
+ *  by the time it lands.
+ */
+export type ShownPrerequisite = 
+/**  The policy prerequisite, with the digest and the reasons it was shown with. */
+{ kind: "policy"; digest: string; reasons: PolicyReason[] };
+
+/**
  *  **What attaching would send**, shown to the person before anything goes, and handed back
  *  unchanged to [`attach_browser_proof`].
  */
@@ -15533,6 +16487,15 @@ export type SidebarWorkspace = {
 	 *  (charter-app#301). Every place a workspace is drawn marks it.
 	 */
 	live: boolean,
+};
+
+/**
+ *  **A chat's forge route had no usable sign-in**: the host, and whether there never was one
+ *  (`missing`) or it ended (`ended`). Never told for a forge that merely could not be reached.
+ */
+export type SignInNeeded = {
+	host: string,
+	ended: boolean,
 };
 
 /**  A forge account setup adds the key to. */
@@ -15719,6 +16682,9 @@ export type SigningWaiting = {
 	/**  Why the last Sign and retry did not send it, where it did not. */
 	why?: string | null,
 };
+
+/**  **A folder's size** (design §5.2). */
+export type Size = { kind: "no_folder" } | { kind: "not_measured" } | { kind: "failed" } | { kind: "known"; total: number | null; build_outputs: number | null; measured_at: string; stale: boolean };
 
 /**  **One skill act this machine recorded** (#6031), as the audit wrote it: metadata only. */
 export type SkillAct = {
@@ -16802,15 +17768,20 @@ export type SlowMoment =
 /**  An answer to `command` that took `ms`, asked at `at`, while `hot` chats were working. */
 { kind: "answer"; command: string; ms: number; at: number | null; hot: number } | 
 /**
- *  A gap of `ms` between two of the window's frames, seen at `at`, while `hot` chats were
- *  working, with the tab in front (`front`) and whether a view of a chat was opening, and
- *  what the window's thread did in that frame, the top five of each (felt speed round 4,
- *  H9): the regions whose React commits took longest (`react`), the core's events handled
- *  (`events`) and answers handled (`answers`) by name and count, and the scripts the webview
- *  said made the frame long (`scripts`). `dark`: the thread answered all through the gap,
- *  so the webview withheld its frames (a locked screen, a display asleep, a window covered).
+ *  A gap of `ms` between two of the frames of the window labelled `window`, seen at `at`,
+ *  while `hot` chats were working, with the tab in front (`front`) and whether a view of a
+ *  chat was opening, and what the window's thread did in that frame (felt speed round 4,
+ *  H9; #7891): `render_ms`, what React's renders of the measured regions took of the gap,
+ *  `terminal_ms`, what the terminals took to parse what they were written (#7899), and the
+ *  top five of each, the regions whose renders took longest by their own time
+ *  (`react`), the core's events handled, each once (`events`), the calls of their listeners
+ *  (`listeners`), the answers handled (`answers`) and what happened that costs a frame
+ *  (`marks`), by name and count.
+ *  `dark`: the thread answered all through the gap, so the webview withheld its frames (a
+ *  locked screen, a display asleep, or a window covered whole that WebKit did not report as
+ *  hidden).
  */
-{ kind: "stall"; ms: number; at: number | null; hot: number; front: string | null; opening: boolean; dark: boolean; react: StallTook[]; events: StallCounted[]; answers: StallCounted[]; scripts: StallTook[] } | 
+{ kind: "stall"; ms: number; at: number | null; window: string; hot: number; front: string | null; opening: boolean; dark: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] } | 
 /**
  *  The core's main thread ran a ping `ms` after it was asked to at `at`, busy with the
  *  command `running` when the wait was noticed (`crate::mainwatch`). The core writes it; the
@@ -16821,7 +17792,31 @@ export type SlowMoment =
  *  The command `command`, received on the core's main thread at `at`, held it for `ms`
  *  (`crate::mainwatch`). The core writes it; the window only reads it back.
  */
-{ kind: "core_command"; command: string; ms: number; at: number | null };
+{ kind: "core_command"; command: string; ms: number; at: number | null } | 
+/**
+ *  A chat's opening that took `ms`, begun at `at`, while `hot` chats were open, the phases
+ *  it passed through in the order it ran them (H12), and which start it was (#8408). The
+ *  core writes it; the window only reads it back.
+ */
+{ kind: "opening"; ms: number; at: number | null; hot: number; phases: StallTook[]; start?: OpeningStart } | 
+/**
+ *  The window labelled `window` was visible (`visible`) or not at `at`: once as it starts
+ *  watching, then at each `visibilitychange` (#7891). On macOS WebKit fires one for a window
+ *  minimised or hidden, and, by its occlusion handling, for one covered whole, which is
+ *  unverified until checked by hand; what WebKitGTK on Linux reports is not known.
+ */
+{ kind: "visibility"; at: number | null; window: string; visible: boolean } | 
+/**
+ *  The core's answer to `command` of class `class`, asked at `at`: `queued_ms` waiting for
+ *  a thread, then `work_ms` doing it (#7893). The core writes it; the window only reads it
+ *  back.
+ */
+{ kind: "answer_span"; command: string; class: string; queued_ms: number; work_ms: number; at: number | null } | 
+/**
+ *  How long the core's answers to each command took from `since` to `at` (#7893). The core
+ *  writes it; the window only reads it back.
+ */
+{ kind: "answer_summary"; at: number | null; since: number | null; commands: AnswerSpread[] };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {
@@ -16866,6 +17861,21 @@ export type SnoozedChat = {
 	session: number,
 	asks: string[],
 };
+
+/**
+ *  Where an answer came from: which layer of the Shared/Workspace/Local overlay decided it
+ *  (ADR 0048). Every reader of the overlay answers with it: [`crate::extension::project`],
+ *  [`crate::planesave`] and the rest (charter-app#309).
+ */
+export type Source = 
+/**  No file said: the machine's answer, or the setting's declared default. */
+"default" | 
+/**  `charter.toml`. */
+"shared" | 
+/**  The `settings` of the workspace's `workspace.json` (charter-app#280). */
+"workspace" | 
+/**  `charter.local.toml`. */
+"local";
 
 /**  What a source offers. */
 export type SourceBrowse = {
@@ -16987,13 +17997,25 @@ export type StaleRemote = {
 	pushes_kept: string[],
 };
 
-/**  Something the window handled `n` times in a stalled frame, by name. */
+/**  Something the window handled or did `n` times in a stalled frame, by name. */
 export type StallCounted = {
 	name: string,
 	n: number,
 };
 
-/**  Something the window's thread did in a stalled frame, by name, and how long it took there. */
+/**
+ *  A region of the window React rendered in a stalled frame, by name: `ms` with the regions
+ *  inside it, `self_ms` its own body's, and `commits`, how many of React's commits in the frame
+ *  rendered anything inside it.
+ */
+export type StallRendered = {
+	name: string,
+	ms: number,
+	self_ms: number,
+	commits: number,
+};
+
+/**  A phase of an opening, by name, and how long it took. */
 export type StallTook = {
 	name: string,
 	ms: number,
@@ -17122,6 +18144,17 @@ export type StartSecretAsk = {
 	declined: string,
 };
 
+/**
+ *  **The step a Start is on** (#7865), and how much of what it sends has gone where it sends
+ *  any (#3070).
+ */
+export type StartStep = {
+	/**  Its name in the step contract (`runner_start`). */
+	name: string,
+	/**  How much of its send has gone, where it is a send. */
+	sent: SentSoFar | null,
+};
+
 /**  A chat that started: its session, and the name it was given as charter holds it. */
 export type Started = {
 	session: number,
@@ -17192,6 +18225,17 @@ export type StatsRow = {
 	 *  0 in every other grouping.
 	 */
 	misses: number,
+};
+
+/**
+ *  **How far a project's put back still going has got** (#8409): what its row says to a Retry
+ *  that joined it, as "Still restoring: 3 of 12 chats back".
+ */
+export type StillRestoring = {
+	/**  How many of its chats are back so far. */
+	back: number,
+	/**  How many its record held. */
+	wanted: number,
 };
 
 /**  Where a chat's stop stands. */
@@ -17817,14 +18861,12 @@ export type TaskFile = {
 	also: string[],
 };
 
-/**  What a merge did. */
+/**
+ *  What a merge did: the branch it merged. What becomes of the task's folder is not known yet:
+ *  its tidy runs after the merge has answered (#8021), and its record says.
+ */
 export type TaskMerged = {
 	branch: string,
-	/**
-	 *  Whether the task's folder was taken away now that its branch is merged: it held
-	 *  nothing else. One holding an ignored file of the task's stays, with Discard.
-	 */
-	folder_removed: boolean,
 };
 
 /**  A question a task is paused on, as the window shows it to be answered (#1496). */
@@ -18166,6 +19208,25 @@ export type TodoView = {
 	body: string,
 };
 
+/**
+ *  **What the read rows add up to** (design §7.1, *Sizes*). A row not read yet adds nothing
+ *  (C94).
+ */
+export type Totals = {
+	bytes: number | null,
+	folders: number,
+	can_go: number | null,
+	can_go_finished: number | null,
+	can_go_build_outputs: number | null,
+	dormant: number | null,
+	dormant_can_go: number | null,
+	dormant_can_go_count: number,
+	set_aside_bytes: number | null,
+	/**  Rows whose size is not [`Size::Known`]. */
+	unmeasured: number,
+	upper_bound: boolean,
+};
+
 /**  One file across one turn on a branch: the file diff's turn picker (#5405, #5408). */
 export type TurnChanged = 
 /**  No turn to show, and why, in a sentence. */
@@ -18185,6 +19246,14 @@ undo: string[] | null };
 export type TurnPick = {
 	chat: string,
 	number: number,
+};
+
+/**  A clone the person trusted that is not confirmed with the forge, so no chat's route serves it. */
+export type UnconfirmedClone = {
+	/**  Its folder, relative to the project. */
+	folder: string,
+	/**  The `<host>/<owner>/<repo>` the trust list holds for it. */
+	place: string,
 };
 
 /**  What an undo came to. */
@@ -18228,6 +19297,39 @@ export type UnreadFor =
 "sign-in" | 
 /**  Anything else. The token may or may not be the cause. */
 "other";
+
+/**
+ *  **Why a chat may never be started on its conversation again** (#8486, #8471, #4350): its
+ *  conversation is somewhere purlis no longer reaches. The window offers it no Restart chat, and
+ *  [`Chats::again_on_its_conversation`] refuses one.
+ */
+export type Unresumable = 
+/**
+ *  Its pool's runner went for good while it was open, and its conversation with that
+ *  runner's home. Its pane keeps what it showed.
+ */
+"runner_gone" | 
+/**
+ *  Its pool was forgotten on this machine while it was open (#7187): the runner may be
+ *  there still, though purlis no longer reaches it from here.
+ */
+"pool_forgotten" | 
+/**
+ *  A launch put it back ended with its runner (#8471): it has no program, so its pane has
+ *  no screen to show.
+ */
+"runner_gone_before_this_launch" | 
+/**
+ *  Its pool's runner was left behind on another Docker engine while it was open (#8473,
+ *  #8509): its conversation is still in that runner's home there, which purlis never links
+ *  to again. Its pane keeps what it showed.
+ */
+"runner_left_behind" | 
+/**
+ *  A launch put it back with its runner left behind (#8509): it has no program, so its pane
+ *  has no screen to show, and says where its conversation is.
+ */
+"runner_left_behind_before_this_launch";
 
 /**  Why a chat's tokens are a dash: true in every case that leads to it. */
 export type Unsaid = 
@@ -18657,6 +19759,12 @@ export type WaitingProject = {
 	views: number,
 };
 
+/**  A task waiting for disk (design §5.5). */
+export type WaitingTask = {
+	number: number,
+	title: string,
+};
+
 /**  What a task waiting to start again offers beside trying again and ending it. */
 export type WaitsToStart = {
 	/**
@@ -18735,6 +19843,13 @@ export type WhatChanged = {
 	 */
 	sinceTurnEnded: boolean,
 };
+
+/**
+ *  **Why a chat was not hibernated**, as the window is told it: the core's
+ *  [`NotRested`], one value for one reason, whose words are the window's
+ *  (`app/src/hibernationWords.ts`, `docs/ui-copy.md`).
+ */
+export type Why = "working" | "asking" | "paused" | "hibernated" | "ended" | "cannot_resume" | "cannot_see_its_own_work" | "own_work" | "line_coming" | "task_open" | "report_owed" | "observed" | "on_a_runner" | "child_run" | "looked_at";
 
 /**
  *  A tint holds `token`, tinted, at least `distance` from `from` in OKLab, `from` as the tint
@@ -19009,6 +20124,9 @@ export type WorkedIn = {
 	personas: string[],
 };
 
+/**  **Working's three sub-groups** (K7997 §4.7). */
+export type WorkingKind = { kind: "chat_working"; holder: string | null } | { kind: "waiting_on_request" } | { kind: "idle"; dormant_in_days: number };
+
 /**  A file of a workspace's own files, as the light editor draws it, and whether purlis keeps it. */
 export type WorkspaceFile = {
 	file: PieceFile,
@@ -19061,6 +20179,21 @@ export type WorkspaceRepo = {
 	name: string,
 	/**  In `repos/`, or at the top as a clone made before structure version 6 (ADR 0114). */
 	inside_repos: boolean,
+};
+
+/**  **One workspace's folders** (design §7.1). */
+export type WorkspaceRepos = {
+	workspace: string,
+	read: ReadState,
+	/**  The Everything filter's tooltip. */
+	totals: Totals,
+	counts: Counts,
+	repos: RepoFolders[],
+	/**  Today's Removed lines. */
+	removed: RemovedEntry[],
+	/**  The lines under "Earlier", paged by `removed_earlier`. */
+	earlier: number,
+	notices: DiskNotice[],
 };
 
 /**

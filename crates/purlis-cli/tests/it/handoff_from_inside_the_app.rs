@@ -280,7 +280,10 @@ fn opens_as_nine(tickets: &Tickets, connection: u64, ask: Ask) -> Answer {
         | Ask::Decide(_)
         | Ask::Why(_)
         | Ask::PersonWhy(_)
-        | Ask::RemoteRefs(_) => Answer::No {
+        | Ask::RemoteRefs(_)
+        | Ask::Prerequisites(_)
+        | Ask::PoolStatus(_)
+        | Ask::PoolStandings(_) => Answer::No {
             why: "not a handoff".to_owned(),
         },
     }

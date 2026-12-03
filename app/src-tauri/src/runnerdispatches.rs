@@ -168,7 +168,8 @@ impl RunnerDispatches {
 
     /// Holds `wanted`, of a chat running as `from` on `pool`: its id, or why not. A move (no
     /// pool, a place named) to a place the person refused this chat before is not held: the
-    /// person isn't asked again ([`NotHeld::RefusedBefore`]).
+    /// person isn't asked again ([`NotHeld::RefusedBefore`]). One of the same chat and start
+    /// token already held is the one held: its id is answered.
     pub fn note(
         &self,
         pool: Option<&str>,
@@ -177,6 +178,16 @@ impl RunnerDispatches {
         now: u64,
     ) -> Result<u32, NotHeld> {
         let mut inner = self.lock();
+        // **One row per start token** (#8339): a try of the same dispatch asked again is the
+        // one already held, never a second row for the person.
+        if wanted.start.is_some()
+            && let Some(one) = inner
+                .held
+                .iter()
+                .find(|one| one.session == wanted.chat && one.wanted.start == wanted.start)
+        {
+            return Ok(one.id);
+        }
         if pool.is_none()
             && let Some(runs_on) = &wanted.runs_on
             && inner.refused_before(wanted.chat, runs_on)
@@ -477,14 +488,18 @@ pub async fn runner_dispatch(
     id: u32,
 ) -> Result<RunnerDispatchWhole, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a runner chat's dispatch", move || {
-        held.runner_dispatches()
-            .every()
-            .into_iter()
-            .find(|one| one.id == id)
-            .ok_or_else(|| WAITS_NO_MORE.to_owned())
-            .and_then(|one| whole_of(&held, &one))
-    })
+    crate::answer(
+        "runner_dispatch",
+        "reading a runner chat's dispatch",
+        move || {
+            held.runner_dispatches()
+                .every()
+                .into_iter()
+                .find(|one| one.id == id)
+                .ok_or_else(|| WAITS_NO_MORE.to_owned())
+                .and_then(|one| whole_of(&held, &one))
+        },
+    )
     .await
 }
 
@@ -497,19 +512,23 @@ pub async fn approve_runner_dispatch(
     id: u32,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    let (said, arrivals) = crate::off_the_window("starting a runner chat's dispatch", move || {
-        let arrivals = Mutex::new(Vec::new());
-        let said = approved(&held, &plane, id, &|it| {
-            arrivals
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(it);
-        });
-        let arrivals = arrivals
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        said.map(|said| (said, arrivals))
-    })
+    let (said, arrivals) = crate::answer(
+        "approve_runner_dispatch",
+        "starting a runner chat's dispatch",
+        move || {
+            let arrivals = Mutex::new(Vec::new());
+            let said = approved(&held, &plane, id, &|it| {
+                arrivals
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(it);
+            });
+            let arrivals = arrivals
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner);
+            said.map(|said| (said, arrivals))
+        },
+    )
     .await?;
     for it in arrivals {
         planes.arrived(it);
@@ -552,9 +571,11 @@ pub async fn refuse_runner_dispatch(
     id: u32,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("refusing a runner chat's dispatch", move || {
-        refused(&held, id)
-    })
+    crate::answer(
+        "refuse_runner_dispatch",
+        "refusing a runner chat's dispatch",
+        move || refused(&held, id),
+    )
     .await
 }
 

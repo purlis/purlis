@@ -7,6 +7,7 @@ import { counted } from "./dispatches";
 import { DismissUndo, useDismissHold } from "./dismissHold";
 import { Notice } from "./Notice";
 import { Button, ButtonRow } from "./ui/button/Button";
+import { clockNow } from "./rowClock";
 
 /**
  * **Snooze all on Asks** (#5647, ADR 0119): every listed chat's asks put away at once, answering
@@ -157,7 +158,7 @@ export function SnoozeAll({ listed, snoozing }: { listed: readonly Shown[]; snoo
           <p className="inbox-none">
             {until === null
               ? `${asks(snoozing.snoozed.length)} snoozed until their chats ask again.`
-              : `${asks(snoozing.snoozed.length)} snoozed until ${backAtSaid(until, new Date())}, or until their chats ask again.`}
+              : `${asks(snoozing.snoozed.length)} snoozed until ${backAtSaid(until, new Date(clockNow()))}, or until their chats ask again.`}
           </p>
           <Button size="sm" onPress={() => void takeBack()}>
             Show them now

@@ -828,11 +828,10 @@ fn a_token_mint_refused_for_an_unrecorded_clone_raises_trust_this_clone() {
     assert_eq!((raised[0].session, &raised[0].control), (7, &trust));
     assert!(
         raised[0]
-            .control
             .says()
             .starts_with("Trust this clone so chats can use GitHub"),
         "{}",
-        raised[0].control.says()
+        raised[0].says()
     );
     // The chat is told what was asked and where, never "from the window" alone.
     assert!(said.contains("Trust this clone"), "{said}");
@@ -880,6 +879,51 @@ fn a_token_mint_refused_for_an_unrecorded_clone_raises_trust_this_clone() {
     assert_eq!(mint().unwrap().as_str(), "ghs_minted");
     assert_eq!(crate::windowonly::every(root), []);
     let _ = taken_at_end(root, None);
+}
+
+/// **Trust this clone still follows `[policy] consents`** (Q308b), unlike a push to another
+/// chat's branch, which asks in every mode since #7749 (review of #7840): under `off` and `log`
+/// a mint refused for an unrecorded clone raises no ask, and the chat is told the person trusts
+/// it in the window.
+#[test]
+fn a_token_mint_refused_for_an_unrecorded_clone_raises_no_ask_under_consents_off_and_log() {
+    for consents in ["off", "log"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            crate::names::manifest(root),
+            format!("[policy]\nconsents = \"{consents}\"\n"),
+        )
+        .unwrap();
+        a_clone(root, "api", "https://github.com/acme/api.git");
+        let config = tempfile::tempdir().unwrap();
+        let ws = root.join("workspaces/ws");
+        let chat = For {
+            root,
+            chat: 7,
+            folder: Some(&ws),
+            here: None,
+            writes: &[],
+            started: None,
+            on_a_runner: false,
+            config_root: Some(config.path()),
+            ends_seen: None,
+        };
+
+        let said = token_for(&chat, &minted_gh(), &|| {
+            Err("the key is read only to mint".to_owned())
+        })
+        .unwrap_err();
+
+        assert_eq!(crate::windowonly::every(root), [], "{consents}");
+        assert!(
+            said.contains("the person trusts it in the window"),
+            "{consents}: {said}"
+        );
+        assert!(!said.contains("Asks"), "{consents}: {said}");
+        assert!(said.contains("Trust this clone"), "{consents}: {said}");
+        let _ = taken_at_end(root, None);
+    }
 }
 
 #[test]

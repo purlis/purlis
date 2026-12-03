@@ -14,6 +14,11 @@ use purlis_session_protocol::session::{self, Client};
 
 use super::*;
 
+// The one gate every real-infrastructure test passes through (#7188, ruling 4), the file
+// `purlis-core`'s tests use: a missing fixture fails where `PURLIS_PARITY` is set.
+#[path = "../../../../crates/purlis-core/tests/support/real_infra.rs"]
+mod real_infra;
+
 const PATIENCE: Duration = Duration::from_secs(60);
 
 struct Echo;
@@ -114,8 +119,15 @@ fn a_link_to_a_runner_reads_this_desktops_key_and_never_makes_one() {
             .public(),
     };
     let locked = purlis_core::runners::lock(config.path());
-    purlis_core::runners::keep_for_its_pool(config.path(), &made, &runner, &desktop, &locked)
-        .unwrap();
+    purlis_core::runners::keep_for_its_pool(
+        config.path(),
+        made.runner.name(),
+        &made,
+        &runner,
+        &desktop,
+        &locked,
+    )
+    .unwrap();
     drop(locked);
     let refused = ToARunner::of(&machine, "builds").err().unwrap();
     assert!(refused.contains("not in your keychain"), "{refused}");
@@ -129,13 +141,17 @@ fn a_link_to_a_runner_reads_this_desktops_key_and_never_makes_one() {
 /// window's link is relayed by the desktop's host to the pool's runner, through `docker exec`
 /// and the key pinned at its pairing. It needs Docker and a runner image of this build named by
 /// digest in `DOCKER_POOL_TEST_IMAGE` (`docker` on `PATH`, or the command
-/// `DOCKER_POOL_TEST_DOCKER` names); without the image it runs nothing and passes, as
+/// `DOCKER_POOL_TEST_DOCKER` names); without the image it prints a SKIP line and passes (where `PURLIS_PARITY` is set it fails, #7188), as
 /// `purlis-core`'s `a_docker_pool_runner_is_linked_through_docker_exec` does.
 #[test]
 fn a_window_reaches_a_pool_added_on_this_machine_through_its_own_host() {
     // A change of Runs on rechecks the marks other tests read (#4591).
     let _marks = crate::notheld::rechecking();
-    let Ok(image) = std::env::var("DOCKER_POOL_TEST_IMAGE") else {
+    let Some(image) = real_infra::fixture_or_skip(
+        "a runner image of this build, named by digest",
+        "tests/parity/build-images.sh",
+        std::env::var("DOCKER_POOL_TEST_IMAGE").ok(),
+    ) else {
         return;
     };
     let config = tempfile::tempdir().unwrap();
@@ -322,6 +338,7 @@ fn a_start_is_refused_unless_its_runner_is_kept_and_not_draining() {
     let locked = purlis_core::runners::lock(config.path());
     purlis_core::runners::keep_for_its_pool(
         config.path(),
+        made.runner.name(),
         &made,
         &answered("01JB0RUNNER0000000000000000"),
         &ours,
@@ -361,13 +378,17 @@ fn a_start_is_refused_unless_its_runner_is_kept_and_not_draining() {
 /// pool's runner through `docker exec`; the runner holds the project where it keeps it, and the
 /// window sends it the project's own repository, which the runner checks out there, less what is
 /// this machine's alone. It needs Docker and a runner image of this build named by digest in
-/// `DOCKER_POOL_TEST_IMAGE`; without the image it runs nothing and passes. The project keeps its
+/// `DOCKER_POOL_TEST_IMAGE`; without the image it prints a SKIP line and passes (where `PURLIS_PARITY` is set it fails, #7188). The project keeps its
 /// git directory beside its tree, so it runs where a sandbox refuses a folder's own
 /// `.git/config`.
 #[test]
 fn a_project_reaches_a_pools_runner_through_the_window() {
     use crate::host::SessionHost as _;
-    let Ok(image) = std::env::var("DOCKER_POOL_TEST_IMAGE") else {
+    let Some(image) = real_infra::fixture_or_skip(
+        "a runner image of this build, named by digest",
+        "tests/parity/build-images.sh",
+        std::env::var("DOCKER_POOL_TEST_IMAGE").ok(),
+    ) else {
         return;
     };
     let config = tempfile::tempdir().unwrap();
@@ -686,6 +707,8 @@ fn a_link_that_is_down_says_why_safely_in_the_pools_settings() {
         why: "anything".to_owned(),
         key_changed: true,
         gone: false,
+        refused: false,
+        host_key_changed: false,
     };
     assert_eq!(link_of(changed), PoolLink::KeyChanged);
 }
@@ -898,18 +921,23 @@ fn keeping_a_profile_has_the_time_its_limit_could_take() {
     );
 }
 
-/// **A runner too old to list what it holds goes as it did before purlis could ask**
-/// (ruled 2026-11-07): nothing is proved of it, and nothing is said.
+/// **Of a runner too old to list what it holds, nothing is proved** (ruled 2026-11-07): what may
+/// be on it is what this machine's records say (2026-11-26), and one that lists is proved alone.
 #[test]
-fn a_runner_too_old_to_list_what_it_holds_leaves_nothing_to_prove() {
+fn a_runner_too_old_to_list_what_it_holds_is_said_from_the_records_not_proved() {
     assert_eq!(
-        super::left_of(None, |_, _| panic!("nothing listed is proved")),
-        Ok(Vec::new())
+        super::left_of(
+            None,
+            |_, _| panic!("nothing listed is proved"),
+            || Ok(vec!["a chat may have run there".to_owned()])
+        ),
+        Ok(vec!["a chat may have run there".to_owned()])
     );
     assert_eq!(
         super::left_of(
             Some((Vec::new(), vec!["a folder ran out".to_owned()])),
-            |_, unread| { Ok(unread.to_vec()) }
+            |_, unread| { Ok(unread.to_vec()) },
+            || panic!("a runner that listed is not said from the records")
         ),
         Ok(vec!["a folder ran out".to_owned()])
     );
@@ -917,11 +945,22 @@ fn a_runner_too_old_to_list_what_it_holds_leaves_nothing_to_prove() {
 
 /// A runner whose check takes `check` before its program, which never answers the handshake.
 fn a_slow_silent_runner(check: Duration) -> ToARunner {
+    a_runner_running(
+        "/bin/sleep",
+        &["600"],
+        check,
+        purlis_core::poollimits::ANSWER_WAIT,
+    )
+}
+
+/// A runner whose check takes `check` before `program` runs as it, on a pool whose wait for an
+/// answer is `answer`.
+fn a_runner_running(program: &str, args: &[&str], check: Duration, answer: Duration) -> ToARunner {
     use purlis_session_protocol::hostlink::{LinkKey, Pinned};
     ToARunner {
         connector: CommandConnector::new(
-            "/bin/sleep",
-            vec!["600".to_owned()],
+            program,
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
             Arc::new(move || {
                 std::thread::sleep(check);
                 Ok(())
@@ -934,7 +973,167 @@ fn a_slow_silent_runner(check: Duration) -> ToARunner {
             key: LinkKey::generate().unwrap().public(),
         },
         pool: "docker".to_owned(),
+        answer,
+        limits: purlis_core::poollimits::Chosen::default(),
     }
+}
+
+/// **A link waits as long as its pool's "Longest wait for a runner's answer"** (#4470): one wait,
+/// as the person reads it, so a pool's raised or lowered limit moves it, where the link once
+/// held to a fixed 20 seconds of its own.
+#[test]
+fn a_link_waits_for_an_answer_as_long_as_its_pools_limit() {
+    let answer = Duration::from_secs(2);
+    // A runner that ends at once: the link is down at its first word, and what runs on it then
+    // never answers, so only the pool's wait ends it.
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, answer);
+    let asked = std::time::Instant::now();
+    let said = on_one_link(&to, async |_| {
+        std::future::pending::<()>().await;
+        Ok(())
+    })
+    .unwrap_err();
+    let waited = asked.elapsed();
+    assert!(said.starts_with(ANSWER_LATE), "{said}");
+    assert!(waited >= answer, "gave up after {waited:?}");
+    assert!(
+        waited < answer + Duration::from_secs(10),
+        "waited {waited:?}, not the pool's {answer:?}"
+    );
+}
+
+/// **A link that runs out of its pool's answer wait says it as a start does, and offers to raise
+/// the limit** (#8494): the start's words ([`ANSWER_LATE`] and the limit's sentence), and the hit
+/// kept for the attempt the window draws the raise from, never read from those words.
+#[test]
+fn a_link_that_runs_out_of_its_pools_answer_wait_offers_to_raise_it_as_a_start_does() {
+    use purlis_core::poollimits::{LimitId, attempt};
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, Duration::from_secs(2));
+    let (said, refused) = attempt(|| {
+        on_one_link(&to, async |_| {
+            std::future::pending::<()>().await;
+            Ok(())
+        })
+    });
+    assert_eq!(
+        said.unwrap_err(),
+        "the runner did not answer within this pool's limit: it took longer than this pool's \
+         limit of 2 seconds (Longest wait for a runner's answer): raise it to 4 seconds"
+    );
+    let refused = refused.expect("the wait the link ran out of");
+    assert_eq!(refused.pool, "docker");
+    assert_eq!(refused.hits.len(), 1);
+    assert_eq!(refused.hits[0].limit, LimitId::AnswerWait);
+    assert_eq!(refused.hits[0].in_force, 2);
+    assert_eq!(refused.hits[0].suggested, Some(4));
+}
+
+/// **A link's wait of purlis's own still says [`LATE`], and offers nothing** (#8494): raising the
+/// pool's limit would not move it, so the window must not say it would.
+#[test]
+fn a_link_that_runs_out_of_a_wait_of_purlis_own_says_late_and_offers_nothing() {
+    let to = a_runner_running(
+        "/usr/bin/true",
+        &[],
+        Duration::ZERO,
+        Duration::from_secs(30),
+    );
+    let (said, refused) = purlis_core::poollimits::attempt(|| {
+        on_one_link_within(&to, HeldTo::Ours(Duration::from_secs(1)), async |_| {
+            std::future::pending::<()>().await;
+            Ok(())
+        })
+    });
+    assert_eq!(said.unwrap_err(), LATE);
+    assert_eq!(refused, None);
+}
+
+/// **A sign-in over the link whose start the runner did not answer within the pool's wait offers
+/// the raise on the window's thread** (#8494): the start is heard on a thread of its own, so the
+/// hit is kept where the window's attempt runs, and only for the pool's wait.
+#[test]
+fn a_sign_in_whose_start_ran_out_of_the_pools_wait_offers_to_raise_it() {
+    use purlis_core::poollimits::{LimitId, attempt};
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, Duration::from_secs(2));
+    let (said, refused) = attempt(|| said_of_a_start(&to, Unstarted::AnswerLate));
+    assert!(said.starts_with(ANSWER_LATE), "{said}");
+    assert!(said.contains("raise it to 4 seconds"), "{said}");
+    let refused = refused.expect("the wait the start ran out of");
+    assert_eq!(refused.hits[0].limit, LimitId::AnswerWait);
+
+    let (said, refused) = attempt(|| said_of_a_start(&to, Unstarted::Said(LATE.to_owned())));
+    assert_eq!(said, LATE);
+    assert_eq!(refused, None);
+}
+
+/// **A link passed over on a start's way offers nothing beside the start's own refusal** (#8494):
+/// the tidy before a start, or the runner's version for its Sign-ins step, runs out of the pool's
+/// wait, is logged, and the start goes on to fail for another reason.
+#[test]
+fn a_link_passed_over_that_ran_out_of_the_pools_wait_offers_nothing_beside_another_refusal() {
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, Duration::from_secs(2));
+    let (refusal, refused) = purlis_core::poollimits::attempt(|| -> Result<(), String> {
+        let passed = passed_over(|| {
+            on_one_link(&to, async |_| {
+                std::future::pending::<()>().await;
+                Ok(())
+            })
+        });
+        assert!(passed.unwrap_err().starts_with(ANSWER_LATE));
+        Err("the runner says: no".to_owned())
+    });
+    assert_eq!(refusal, Err("the runner says: no".to_owned()));
+    assert_eq!(refused, None);
+}
+
+/// A stand-in runner of this build that never answers a sign-in's start.
+struct NeverStartsASignIn;
+
+impl session::Host for NeverStartsASignIn {
+    async fn call(
+        &self,
+        command: session::Command,
+        _peer: &session::Peer,
+    ) -> Result<session::Answer, session::Refusal> {
+        if matches!(command, session::Command::StartSignIn(_)) {
+            std::future::pending::<()>().await;
+        }
+        Ok(session::Answer::Done)
+    }
+}
+
+/// **A sign-in over the link whose runner never answers its start offers to raise the pool's
+/// wait** (#8494): the start is held to that wait on its own thread, and the thread that asked,
+/// waiting a moment past it, hears so and keeps the hit, however long the first link took.
+#[test]
+fn a_sign_in_whose_runner_never_answers_its_start_offers_to_raise_the_pools_wait() {
+    use purlis_core::poollimits::{LimitId, attempt};
+    let to = a_runner_running("/usr/bin/true", &[], Duration::ZERO, Duration::from_secs(2));
+    // The first link takes all of its own wait, as a slow check makes it.
+    let first = Duration::from_secs(1);
+    let start = session::SignInToStart {
+        profile: "work".to_owned(),
+        provider: None,
+        by: session::SignInBy::Driven,
+    };
+    let (said, refused) = attempt(|| {
+        sign_in_over(&to, start, first, move |to, start, said| async move {
+            tokio::time::sleep(first).await;
+            let (a, b) = tokio::io::duplex(256 * 1024);
+            let (client, served) = tokio::join!(
+                link::connect_as_a_device(a, session::speaks()),
+                link::serve_as_a_device(b, session::speaks(), link::ProvenDevice::stand_in())
+            );
+            tokio::spawn(session::serve(served.unwrap(), NeverStartsASignIn, None));
+            let up = hostlink::Linked::Up(Box::new(client.unwrap()));
+            signing_in_on(to, Some(Some(up)), start, said).await;
+        })
+    });
+    let said = said.err().expect("no sign-in started");
+    assert!(said.starts_with(ANSWER_LATE), "{said}");
+    assert!(said.contains("raise it to 4 seconds"), "{said}");
+    let refused = refused.expect("the wait the start ran out of");
+    assert_eq!(refused.hits[0].limit, LimitId::AnswerWait);
 }
 
 /// **A link that fails is said by why, with a way on, never as a runner that did not answer in
@@ -952,7 +1151,10 @@ fn a_link_that_fails_after_a_slow_check_says_why_and_where_to_look_not_that_it_w
     })
     .unwrap_err();
     assert_ne!(said, LATE);
-    assert!(said.contains("did not finish linking within"), "{said}");
+    assert!(
+        said.contains("did not finish the link's handshake within"),
+        "{said}"
+    );
     assert!(said.contains("Pool setup"), "{said}");
 }
 
@@ -961,6 +1163,110 @@ fn the_first_link_waits_out_the_checks_and_the_handshakes_own_deadlines() {
     let handshake = purlis_session_protocol::version::HANDSHAKE_TIMEOUT;
     // Hello and handshake, then the session protocol's proof: each its own deadline.
     assert!(FIRST_LINK_WITHIN > CHECK_WITHIN + handshake * 2);
-    // A sign-in waits for the link's first word inside its own wait.
-    assert!(SIGN_IN_STARTS_WITHIN > FIRST_LINK_WITHIN);
+    // A sign-in waits for the link's first word inside its own wait, however short the pool's
+    // wait for an answer.
+    let least = Duration::from_secs(purlis_core::poollimits::LimitId::AnswerWait.limit().least);
+    assert!(sign_in_starts_within(FIRST_LINK_WITHIN, least) > FIRST_LINK_WITHIN);
+}
+
+/// **A machine that answers and refuses is not dialled again on a timer** (#7187): the forward's
+/// failure is told as a refusal the link stops on, and a down link that says so is the pool
+/// settings' Refused. One that does not answer is retried as ever.
+#[test]
+fn a_forward_that_refuses_stops_the_link_and_one_that_is_silent_does_not() {
+    use crate::dockerpools::PoolLink;
+    use purlis_core::sshroute::connect::RemoteState;
+    assert_eq!(
+        not_checked_as("sign-in refused".into(), RemoteState::Refused),
+        purlis_host::NotChecked::Refused("sign-in refused".into())
+    );
+    assert_eq!(
+        not_checked_as("no answer".into(), RemoteState::Unreachable),
+        purlis_host::NotChecked::Unreachable("no answer".into())
+    );
+    let mut down = purlis_session_protocol::hostlink::Down::because("sign-in refused");
+    down.refused = true;
+    assert_eq!(
+        link_of(down),
+        PoolLink::Refused {
+            why: "sign-in refused".to_owned()
+        }
+    );
+}
+
+/// **A changed host key is its own state** (#7187): the forward's failure is told as a changed
+/// host key the link stops on, not as a refusal, and what a link that says so tells the person
+/// is to check the pool and trust it again.
+#[test]
+fn a_forward_that_finds_another_host_key_is_told_as_its_own_state() {
+    use purlis_core::sshroute::connect::RemoteState;
+    assert_eq!(
+        not_checked_as("another key".into(), RemoteState::HostKeyChanged),
+        purlis_host::NotChecked::HostKeyChanged("another key".into())
+    );
+    let mut down = purlis_session_protocol::hostlink::Down::because("another key");
+    down.host_key_changed = true;
+    assert!(down.stops_retrying());
+    let said = with_a_way_on("first", down).why;
+    assert!(said.contains("trust it again"), "{said}");
+}
+
+/// **A machine whose `sshd` is up before its `dockerd` recovers without a click** (#7187, steward
+/// decision 2026-11-19): after a reboot the forward opens, but Docker does not answer yet. That
+/// is Unreachable, so the kept link is told down without stopping, tries again on its own pause
+/// and, the second time Docker answers, gets past the check to the connection: nobody pressed
+/// Try now.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_machine_with_sshd_up_and_dockerd_late_is_linked_again_without_a_click() {
+    use purlis_core::sshroute::connect::Finding;
+    use purlis_session_protocol::hostlink::{
+        self, Handshake, Identity, LinkKey, Linked, Liveness, Pinned,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let checks = Arc::new(AtomicUsize::new(0));
+    let connector = purlis_host::CommandConnector::checked("/bin/cat", Vec::new(), {
+        let checks = Arc::clone(&checks);
+        Arc::new(move || {
+            // The first try finds `dockerd` still starting; every later one finds it up.
+            if checks.fetch_add(1, Ordering::SeqCst) == 0 {
+                let finding = Finding::EngineSilent {
+                    host: "build-box".to_owned(),
+                    said: "Cannot connect to the Docker daemon".to_owned(),
+                };
+                return Err(not_checked_as(
+                    purlis_core::poolsetup::connect_said(&finding),
+                    finding.remote_state(),
+                ));
+            }
+            Ok(())
+        })
+    });
+    let mut links = hostlink::keep_linked(
+        connector,
+        Handshake::THIS_BUILD,
+        Identity {
+            device: "01JA0DESKT0P00000000000000".into(),
+            key: LinkKey::generate().unwrap(),
+        },
+        Pinned {
+            device: "01JB0RUNNER000000000000000".into(),
+            key: LinkKey::generate().unwrap().public(),
+        },
+        Liveness::default(),
+    );
+    match links.next().await {
+        Some(Linked::Down(down)) => {
+            assert!(!down.stops_retrying(), "{down:?}");
+            assert!(down.why.contains("isn't answering yet"), "{down:?}");
+        }
+        _ => panic!("the link came up with Docker down"),
+    }
+    // The second Down is the second try's: it got past the check, with nobody asking.
+    let second = tokio::time::timeout(Duration::from_secs(10), links.next())
+        .await
+        .expect("a second try was made on its own");
+    assert!(matches!(second, Some(Linked::Down(_))), "cat is no host");
+    assert!(checks.load(Ordering::SeqCst) >= 2);
 }

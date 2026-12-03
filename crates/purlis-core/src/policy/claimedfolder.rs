@@ -59,13 +59,15 @@ pub struct Asking<'a> {
 
 /// **The action a branch folder's act is** in the schema, or `None` for one this rule does not
 /// decide: a push reads its forge branch's owner, not its folder's (`guards-git-push-not-own`),
-/// and a plain write of a file is no git act.
+/// and a plain write of a file is no git act. Nor is a folder declared done or abandoned for a
+/// chat (#8357): a line in the piece log, which the one-writer mutex holds, and the owner's
+/// `done` is what ends its record (Q339.9), so the rule never stands in its way.
 pub fn action_of(act: Act) -> Option<&'static str> {
     match act {
         Act::Commit => Some("commit"),
         Act::Update => Some("update"),
         Act::Remove => Some("discard"),
-        Act::Push | Act::Write => None,
+        Act::Push | Act::Write | Act::Declare => None,
     }
 }
 

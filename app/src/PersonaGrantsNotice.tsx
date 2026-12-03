@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
-import { useOnShownAgain } from "./projectShown";
-import { commands, type GrantsHeld, type PlaneId } from "./bindings";
+import { useState } from "react";
+import { commands, type PlaneId } from "./bindings";
+import { READS, useRead } from "./reads";
 import { Notice } from "./Notice";
 
 /**
@@ -44,27 +44,12 @@ export function PersonaGrantsNotice({
   /** Asks for the chat's restart on its conversation. The window waits for its turn to end. */
   onRestart: () => void;
 }) {
-  const [held, setHeld] = useState<GrantsHeld>();
+  // Read as the pane is first drawn, and again each time its project comes back to the front
+  // (`useRead`): a pane that is kept is not built again. A chat whose hold cannot be read says
+  // nothing here: it keeps holding, which is safe.
+  const held = useRead(READS.personaGrantsHeld(plane, session)) ?? undefined;
   const [allowed, setAllowed] = useState(false);
   const [kept, setKept] = useState(false);
-
-  // Read as the pane is first drawn, and again each time its project comes back to the front
-  // (`projectShown.tsx`): a pane that is kept is not built again.
-  const [again, setAgain] = useState(0);
-  useOnShownAgain(() => setAgain((n) => n + 1));
-  useEffect(() => {
-    let live = true;
-    void commands
-      .personaGrantsHeld(plane, session)
-      .then((said) => {
-        if (live && said.status === "ok") setHeld(said.data ?? undefined);
-      })
-      // A chat whose hold cannot be read says nothing here: it keeps holding, which is safe.
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [plane, session, again]);
 
   if (held === undefined || kept) return null;
   const persona = held.persona ?? "its persona";

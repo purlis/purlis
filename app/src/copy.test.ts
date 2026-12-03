@@ -8,6 +8,21 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { copyFaults, refusedWord, retiredTerms } from "./copy";
 import { OUTSIDE_THE_FIRST_HOUR } from "./firstHour";
+import {
+  ALREADY_FINISHED,
+  BRANCH_DELETED,
+  BRANCH_KEPT,
+  CHANGED,
+  CHANGED_SAID,
+  GOES,
+  NOT_FINISHED,
+  NOTHING_GOES,
+  STAYS,
+  WAITING,
+  moreSaid,
+  sizeWords,
+  summarySaid,
+} from "./ui/dialog/confirmWords";
 import { uiStrings } from "./uiStrings";
 
 describe("the copy guide's mechanical rules (docs/ui-copy.md)", () => {
@@ -364,11 +379,38 @@ const SOURCES = Object.keys({
 /**
  * **The retired terms still in the window, and why** (#602): `file: "the string"`, one entry
  * per string, exactly, so paying one off or adding one is a visible change — the way
- * `Notice.guard.test.ts` keeps its `COPY_ONLY`. Empty since train 29 paid the last one off: a
- * string added here needs its reason beside it, and is fixed by that file's next owner, never by
- * widening the rule.
+ * `Notice.guard.test.ts` keeps its `COPY_ONLY`. Train 29 paid the last of FR-3's off; what is
+ * here is R-004's "stale", retired after the window said it (R-608, #8122). A string added here
+ * needs its reason beside it, and is fixed by that file's next owner, never by widening the rule.
  */
-const RETIRED_TERM_DEBT: readonly (readonly [string, string])[] = [];
+const RETIRED_TERM_DEBT: readonly (readonly [string, string])[] = [
+  [
+    "src/ChangesView.tsx: stale",
+    "a branch folder's label when git still lists it but its folder is gone (:552); the Repos " +
+      "view's rework of the branch list gives it its words",
+  ],
+  [
+    "src/ChangesView.tsx: stale",
+    "the count of those folders on a repo's row (:626), with the label above",
+  ],
+  [
+    "src/SavingView.tsx: · stale",
+    "the save indicator's mark while its fetches keep failing; its title already says since when",
+  ],
+  [
+    "src/StaleCloneNotices.tsx: purlis could not check some repos for a stale branch or address:",
+    "a stale clone is a repo whose branch or address moved, not a measure; its Notice's next " +
+      "owner names that change instead",
+  ],
+  [
+    "src/Worktree.tsx: stale",
+    "the same label as ChangesView's :552, on the branch folder's own row",
+  ],
+  [
+    "src/ui/tabs/PaneBand.stories.tsx: Stale clone",
+    "a story's label for the stale clone Notice, which follows that Notice's words",
+  ],
+];
 
 /** Every fault `rule` finds in `app/src`, with where it is and the string itself. */
 const FAULTS = (rule: typeof copyFaults) =>
@@ -409,10 +451,127 @@ describe("every string in app/src", () => {
     ]);
   });
 
+  it("the copy lint refuses a planted landed and a planted stale (R-608)", () => {
+    // R-004's other two words: a branch is on its base or carried, and a size says when it
+    // was measured.
+    const planted = uiStrings(
+      `const row = { label: "Its branch landed" };
+       <Tooltip>Size is stale</Tooltip>`,
+    );
+    expect(planted.map(({ text, seen }) => retiredTerms(text, seen))).toEqual([
+      ["a retired term: say on its base or carried, not landed"],
+      ["a retired term: say when it was measured, not stale"],
+    ]);
+  });
+
   it("keeps the retired terms among the first hour's (ADR 0072 §3)", () => {
     // FR-3's three words are retired everywhere on screen, so the first hour never says them
     // either: one family of lists, not two that drift.
     for (const term of ["plane", "worktree", "piece"])
       expect(OUTSIDE_THE_FIRST_HOUR).toContain(term);
+  });
+});
+
+/**
+ * **Phase 0's window strings** (K0, #8126; R-004, R-633): the Window copy table's rows, as the
+ * code makes them, each held to the table's words, and every string in the files that draw them or
+ * show them in stories: the confirm list's words (L4), the word cut's (L2), the pending family's
+ * (L1), the merge's notice (P2) and K0's composed play. Every string in app/src is linted above
+ * too; this test also refuses debt in these files, which `RETIRED_TERM_DEBT` can never excuse.
+ */
+const NOW = new Date("2026-11-30T12:00:00Z");
+const HOURS_AGO_2 = NOW.getTime() / 1000 - 2 * 3600;
+const GB = 1e9;
+
+/** `[the copy table's words, what the code makes for them]`. A size is said to one decimal,
+ *  "28.0 GB", by the app's one size formatter (D26.3). */
+const PHASE_0_COPY_TABLE: readonly (readonly [string, string])[] = [
+  ["Goes", GOES],
+  ["Stays", STAYS],
+  ["branch deleted", BRANCH_DELETED],
+  ["branch kept", BRANCH_KEPT],
+  ["Not finished", NOT_FINISHED],
+  ["Already finished", ALREADY_FINISHED],
+  ["35 more: scroll the list", moreSaid(35)],
+  ["1 more: scroll the list", moreSaid(1)],
+  [
+    "4 folders go, 28.0 GB back · 1 stays",
+    summarySaid({ goes: 4, stays: 1, bytes: 28 * GB, unmeasured: 0 }),
+  ],
+  ["1 folder goes, 1.0 GB back", summarySaid({ goes: 1, stays: 0, bytes: GB, unmeasured: 0 })],
+  [
+    "5 folders go, at least 3.0 GB back · 2 not measured",
+    summarySaid({ goes: 5, stays: 0, bytes: 3 * GB, unmeasured: 2 }),
+  ],
+  [
+    "2 folders go, at least 3.0 GB back · 1 not measured",
+    summarySaid({ goes: 2, stays: 0, bytes: 3 * GB, unmeasured: 1 }),
+  ],
+  ["4 folders go · 4 not measured", summarySaid({ goes: 4, stays: 0, bytes: 0, unmeasured: 4 })],
+  ["1 folder goes · 1 not measured", summarySaid({ goes: 1, stays: 0, bytes: 0, unmeasured: 1 })],
+  ["2 stay", summarySaid({ goes: 0, stays: 2, bytes: 0, unmeasured: 0 })],
+  ["1 stays", summarySaid({ goes: 0, stays: 1, bytes: 0, unmeasured: 0 })],
+  ["Changed", CHANGED],
+  ["This changed since the list opened.", CHANGED_SAID],
+  ["Nothing in this list can go.", NOTHING_GOES],
+  ["Waiting for the answer.", WAITING],
+  ["Not measured yet", sizeWords({ state: "not_measured" }, NOW).name ?? ""],
+  ["Size unknown", sizeWords({ state: "failed", why: "du failed" }, NOW).shown],
+  [
+    "Measured 2 hours ago",
+    sizeWords({ state: "known", total: GB, measured_at: HOURS_AGO_2, stale: true }, NOW).tip ?? "",
+  ],
+  [
+    "Measured just now",
+    sizeWords({ state: "known", total: GB, measured_at: NOW.getTime() / 1000, stale: true }, NOW)
+      .description ?? "",
+  ],
+];
+
+/** P2's notice, as `taskBranchActs.tsx` writes it around the branch's name. */
+const MERGED_NOTICE = "” is merged. purlis removes its folder if nothing is left in it.";
+
+/** The files that draw phase 0's window strings, or show them in a story. */
+const PHASE_0_FILES: readonly string[] = [
+  "src/taskBranchActs.tsx",
+  "src/ui/dialog/ConfirmList.tsx",
+  "src/ui/dialog/ConfirmList.stories.tsx",
+  "src/ui/dialog/confirmWords.ts",
+  "src/ui/list/CutWords.tsx",
+  "src/ui/list/CutWords.stories.tsx",
+  "src/ui/list/ChosenToConfirm.stories.tsx",
+  "src/ui/list/wordCut.ts",
+  "src/ui/pending/Pending.tsx",
+  "src/ui/pending/Pending.stories.tsx",
+];
+
+describe("phase 0's window strings (K0, #8126)", () => {
+  it("phase_0_s_window_strings_pass_the_copy_lint", () => {
+    // The code says the copy table's words: a reworded string is red here, not only below.
+    expect(PHASE_0_COPY_TABLE.map(([, made]) => made)).toEqual(
+      PHASE_0_COPY_TABLE.map(([table]) => table),
+    );
+    expect(readFileSync(join(process.cwd(), "src/taskBranchActs.tsx"), "utf8")).toContain(
+      MERGED_NOTICE,
+    );
+    // Every file is read, and holds strings: a file moved away would make this pass on nothing.
+    for (const path of PHASE_0_FILES) expect(SOURCES, path).toContain(path);
+    const rules = [copyFaults, refusedWord, retiredTerms];
+    const said = [...PHASE_0_COPY_TABLE.map(([, made]) => made), `“purlis-k0${MERGED_NOTICE}`];
+    const tableFaults = said.flatMap((text) =>
+      rules
+        .flatMap((rule) => rule(text, "shown"))
+        .map((fault) => `${JSON.stringify(text)}: ${fault}`),
+    );
+    const fileFaults = PHASE_0_FILES.flatMap((path) => {
+      const strings = uiStrings(readFileSync(join(process.cwd(), path), "utf8"));
+      expect(strings.length, `${path} shows no string`).toBeGreaterThan(0);
+      return strings.flatMap(({ text, seen, line }) =>
+        rules
+          .flatMap((rule) => rule(text, seen))
+          .map((fault) => `${path}:${line} ${JSON.stringify(text)}: ${fault}`),
+      );
+    });
+    expect([...tableFaults, ...fileFaults]).toEqual([]);
   });
 });

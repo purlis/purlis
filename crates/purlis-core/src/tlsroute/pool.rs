@@ -12,9 +12,10 @@ use super::{Pin, Remote, Through};
 use crate::dockerpool::Docker;
 use crate::sshroute::connect::Finding;
 
-/// How long an engine found to be the pinned one is taken as it: as for SSH
-/// ([`crate::sshroute::pool::ENGINE_CHECKED_FOR`]).
-pub const ENGINE_CHECKED_FOR: Duration = crate::sshroute::pool::ENGINE_CHECKED_FOR;
+/// **How long an engine found to be the pinned one is taken as it**: a pool's surfaces ask after
+/// its runner often, and each ask would otherwise be a `docker info` over TLS. Over SSH a check
+/// holds as long as the forward it was made over; TLS holds no connection to tie it to.
+pub const ENGINE_CHECKED_FOR: Duration = Duration::from_secs(30);
 
 type Checked = std::collections::BTreeMap<String, (Pin, Instant)>;
 static CHECKED: std::sync::Mutex<Checked> =
