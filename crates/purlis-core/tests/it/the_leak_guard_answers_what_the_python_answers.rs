@@ -603,22 +603,35 @@ fn the_recorded_python_answer_is_the_answer_this_guard_gives() {
     }
 
     // A heredoc body is data unless something runs it — the leak guard's half of A7's fact.
+    // Near a vault path the allowlist then refuses the heredoc all the same: its grammar holds
+    // none but the quoted commit-message one as `git commit -m`'s value (ADR 0125, amended
+    // 2026-12-03). The readers answer first, so a refusal that is the allowlist's own text is
+    // one where they took the body for data.
+    let refused_as_a_heredoc_only = |cmd: &str| {
+        let allowlist = purlis_core::plainlead::refused_near_a_vault(cmd);
+        assert_eq!(
+            allowlist.as_ref().map(|r| r.construct),
+            Some("heredoc"),
+            "{cmd}"
+        );
+        leakguard::leak_reason(cmd, "", &state) == allowlist.map(|r| r.message())
+    };
     let quiet = format!("cat <<'EOF'\n{vault}\nEOF");
     has(&quiet);
     assert!(
-        leakguard::leak_reason(&quiet, "", &state).is_none(),
+        refused_as_a_heredoc_only(&quiet),
         "a body `cat` swallows is data, not a command line",
     );
     let loud = format!("bash <<'EOF'\ncat {vault}\nEOF");
     has(&loud);
     assert!(
-        leakguard::leak_reason(&loud, "", &state).is_some(),
+        leakguard::leak_reason(&loud, "", &state).is_some() && !refused_as_a_heredoc_only(&loud),
         "a body a SHELL receives is commands, and the guard has to see them",
     );
     let message = format!("git commit -F - <<'MSG'\nmentions {vault}\nMSG");
     has(&message);
     assert!(
-        leakguard::leak_reason(&message, "", &state).is_none(),
+        refused_as_a_heredoc_only(&message),
         "a commit message is stored, never run (#997)",
     );
 }
