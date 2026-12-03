@@ -29,6 +29,13 @@ use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
+pub mod words;
+
+pub use words::{
+    ago_said, branch_goes, branch_words, day_said, day_said_in, gb_said, put_away_stays,
+    remove_stays, second_line, still_here, time_said, trail_words, working_kind, Now,
+};
+pub use words::words;
 
 /// **The model the Repos view draws** (design §7.1).
 #[derive(Debug, Clone, PartialEq, Serialize)]

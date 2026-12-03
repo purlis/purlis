@@ -1532,7 +1532,11 @@ fn on_its_runner(states: &mut RepoStates, root: &Path, workspace: &str, pool: &s
 /// Split so the refresh trigger below is a test's to drive: `charter_binary` looks beside the
 /// running executable, and a test that may not touch the environment cannot point it anywhere
 /// (`std::env::set_var` is `unsafe`, and this workspace forbids that).
-fn states_of(root: &Path, workspace: &str, binary: Option<&Path>) -> Result<RepoStates, String> {
+pub(crate) fn states_of(
+    root: &Path,
+    workspace: &str,
+    binary: Option<&Path>,
+) -> Result<RepoStates, String> {
     let found = repos::clones(root, workspace).map_err(|why| why.to_string())?;
     // Read once for the whole listing, so every row ages against the same instant and a
     // refusal is reported once rather than on every row.

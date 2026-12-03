@@ -541,3 +541,97 @@ fn an_open_view_asks_the_state_cache_as_it_is_costed() {
     drop(run.app);
     drop(project.dir);
 }
+
+/// Each repo's head in the model, by its name, as it would be assembled now.
+fn heads(run: &Running) -> BTreeMap<String, Option<purlis_core::reposmodel::RepoHead>> {
+    crate::reposmodel::assembled(run.held.sweeper_seen().as_ref())
+        .workspaces
+        .iter()
+        .flat_map(|ws| &ws.repos)
+        .map(|repo| (repo.repo.clone(), repo.head.clone()))
+        .collect()
+}
+
+/// **The repo head reads as Changes does** (M1, R-299; D15.1, C74): on the same fixture, each
+/// repo's `ahead`, `behind`, `checks` and `uncommitted` equal what Changes reads through
+/// `panels::repo_states`, read on the sweeper's thread only while a window holds the view open;
+/// closed, no head is kept, and none is read (the closed view's zero is
+/// `with_no_repos_view_open_the_model_starts_no_status`'s).
+#[test]
+fn the_repo_head_reads_as_changes_does() {
+    let project = two_repos(1, 1);
+    let alpha = project.root.join("workspaces/alpha");
+    // `api` tracks an origin it is two commits ahead of and one behind, with one file changed
+    // and one untracked; `web` tracks nothing and is clean.
+    let origin = project.dir.path().join("origin.git");
+    super::git(project.dir.path(), &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    let api = alpha.join("api");
+    super::git(&api, &["remote", "add", "origin", &origin.display().to_string()]);
+    super::git(&api, &["push", "-q", "-u", "origin", "main"]);
+    let other = project.dir.path().join("other");
+    super::git(project.dir.path(), &["clone", "-q", &origin.display().to_string(), "other"]);
+    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+    super::git(&other, &["add", "theirs.txt"]);
+    super::git(&other, &["commit", "-q", "-m", "theirs"]);
+    super::git(&other, &["push", "-q", "origin", "main"]);
+    for n in 0..2 {
+        std::fs::write(api.join(format!("mine{n}.txt")), "mine\n").unwrap();
+        super::git(&api, &["add", "."]);
+        super::git(&api, &["commit", "-q", "-m", "mine"]);
+    }
+    super::git(&api, &["fetch", "-q", "origin"]);
+    std::fs::write(api.join("README.md"), "changed\n").unwrap();
+    std::fs::write(api.join("new.txt"), "untracked\n").unwrap();
+
+    let (cache, _) = a_cache(none);
+    let spy = Spy::of(cache, None);
+    let run = running(&project, &spy, "state");
+    run.an_event();
+    assert!(
+        heads(&run).values().all(Option::is_none),
+        "closed: no head is read: {:?}",
+        heads(&run)
+    );
+
+    run.open_view();
+    let changes = serde_json::to_value(
+        // Changes' reader without the pools' and runners' branches, which read this machine's
+        // store and add nothing to these four figures.
+        crate::panels::states_of(&project.root, "alpha", None).expect("Changes reads the clones"),
+    )
+    .unwrap();
+    let model = heads(&run);
+    let read = changes["repos"].as_array().expect("Changes' repos");
+    assert_eq!(read.len(), 2);
+    for state in read {
+        let name = state["name"].as_str().unwrap();
+        let head = model[name]
+            .clone()
+            .unwrap_or_else(|| panic!("{name} has a head: {model:?}"));
+        let n = |field: &str| u32::try_from(state[field].as_u64().unwrap()).unwrap();
+        assert_eq!(head.ahead, n("ahead"), "{name}");
+        assert_eq!(head.behind, n("behind"), "{name}");
+        assert_eq!(head.uncommitted, n("tracked") + n("untracked"), "{name}");
+        assert_eq!(
+            head.checks,
+            match state["ci"].as_str() {
+                Some("success") => purlis_core::reposmodel::Checks::Passing,
+                Some("failed") => purlis_core::reposmodel::Checks::Failing,
+                Some("running" | "pending") => purlis_core::reposmodel::Checks::Running,
+                _ => purlis_core::reposmodel::Checks::None,
+            },
+            "{name}"
+        );
+        assert_eq!(Some(head.branch.as_str()), state["branch"].as_str(), "{name}");
+    }
+    // The fixture says something: `api`'s figures are not zero.
+    let api = model["api"].clone().unwrap();
+    assert_eq!((api.ahead, api.behind, api.uncommitted), (2, 1, 2));
+
+    // Closed again: no head is kept to be drawn when it opens again.
+    run.close_view(Closed::ByTheView);
+    run.an_event();
+    assert!(heads(&run).values().all(Option::is_none), "{:?}", heads(&run));
+    drop(run.app);
+    drop(project.dir);
+}
