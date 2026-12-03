@@ -140,7 +140,6 @@ import {
   LICENCES_VIEW,
   SHORTCUTS_VIEW,
   AGENT_IDENTITY_VIEW,
-  AGENT_IDENTITY_TITLE,
   GITLAB_ACCESS_VIEW,
   DEVICES_VIEW,
   SETTINGS_TAB_TITLE,
@@ -822,8 +821,6 @@ export function ViewPane({
             plane={plane}
             workspace={workspace}
             onOpenChat={onNewChatOn}
-            onOpenIdentity={() => onOpenView(AGENT_IDENTITY_VIEW, AGENT_IDENTITY_TITLE)}
-            onOpenSettings={() => onOpenView(settingsView("project"), SETTINGS_TAB_TITLE)}
             onOpenPools={() => onOpenView(settingsView("you"), SETTINGS_TAB_TITLE)}
           />
         ) : isSaving(view) ? (

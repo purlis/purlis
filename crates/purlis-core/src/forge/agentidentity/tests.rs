@@ -638,6 +638,26 @@ fn an_app_not_installed_yet_is_said_so_and_mints_nothing() {
     assert!(refused.contains("isn't installed"), "{refused}");
 }
 
+/// What removal asks to name the App's page (#8313): who it is and where it is installed, and no
+/// access token, even for an App installed somewhere.
+#[test]
+fn the_stand_of_an_installed_app_asks_for_no_access_token() {
+    let jwt = Api::say(vec![
+        the_app(),
+        (
+            "app/installations?per_page=100",
+            serde_json::json!([{ "id": 7 }]),
+        ),
+    ]);
+    let stood = stand_over(&jwt).unwrap();
+    assert_eq!(stood.installations, [7]);
+    assert_eq!(
+        *jwt.asked.lock().unwrap(),
+        ["app", "app/installations?per_page=100"],
+        "no POST to app/installations/7/access_tokens"
+    );
+}
+
 #[test]
 fn finish_proves_a_real_token_reads_with_it_and_revokes_it() {
     let jwt = Api::say(vec![
@@ -751,6 +771,37 @@ fn the_project_s_forge_hosts_are_read_from_its_clones_with_a_host_it_knows_no_fo
             ("github.com", Some(crate::forge::Kind::GitHub)),
         ],
         "each host once, a forge purlis knows by its kind, and nothing that isn't a host"
+    );
+}
+
+/// **The project's servers keep an HTTPS remote's port** (#8244, #1850): Forge sign-in matches an
+/// account on its host and port, so a remote on another port is another server.
+#[test]
+fn the_project_s_servers_keep_an_https_remote_s_port_and_its_hosts_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("charter.toml"), "schema = 1\n").unwrap();
+    for folder in ["personas", "inventory", "workspaces"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    clone_with_remotes(
+        &root,
+        "svc",
+        &[
+            "https://ghe.acme.internal:8443/acme/svc.git",
+            "git@bitbucket.org:acme/svc.git",
+        ],
+    );
+    let hosts =
+        |found: Vec<HostFound>| -> Vec<String> { found.into_iter().map(|one| one.host).collect() };
+    assert_eq!(
+        hosts(servers_of_the_project(&root)),
+        ["bitbucket.org", "ghe.acme.internal:8443"]
+    );
+    assert_eq!(
+        hosts(hosts_of_the_project(&root)),
+        ["bitbucket.org", "ghe.acme.internal"],
+        "the hosts, as the other readers take them, are unchanged"
     );
 }
 
@@ -1118,7 +1169,7 @@ fn a_chat_that_cannot_use_the_persons_login_is_pointed_to_the_sign_in_and_no_flo
         Some("dev"),
     )
     .expect("a note");
-    assert!(note.contains("sign in under Settings › Forges"), "{note}");
+    assert!(note.contains("sign in under Settings › Accounts"), "{note}");
     assert!(!note.contains("Agent identity"), "{note}");
     assert!(!note.contains("purlis gitlab access"), "{note}");
 }

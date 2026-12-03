@@ -371,19 +371,24 @@ impl Working {
     }
 
     /// Adds the chat's own tasks **orphaned by the app's restart** (#3900) to its roster, each
-    /// by its number and name: tasks whose dispatch still runs that this app cannot reach, so
-    /// the chat does not take one for a task at work, nor forget it. Held to [`MOST_ROWS`] with
-    /// the rest. Only a turn's answer carries a roster, so only it is given these. A task known
-    /// only by its dispatch record comes as number 0, which names no chat (#3932).
-    pub fn with_orphans(mut self, orphans: impl IntoIterator<Item = (u32, String)>) -> Self {
+    /// by its number, name and liveness: tasks whose dispatch still runs that this app cannot
+    /// reach, so the chat does not take one for a task at work, nor forget it. One whose chat
+    /// never started says so, as its list row does (#8371), and not that a restart orphaned it.
+    /// Held to [`MOST_ROWS`] with the rest. Only a turn's answer carries a roster, so only it is
+    /// given these. A task known only by its dispatch record comes as number 0, which names no
+    /// chat (#3932).
+    pub fn with_orphans(
+        mut self,
+        orphans: impl IntoIterator<Item = (u32, String, crate::dispatchliveness::Liveness)>,
+    ) -> Self {
         let mut all: Vec<OpenTask> = std::mem::take(&mut self.open_tasks);
-        all.extend(orphans.into_iter().map(|(chat, name)| OpenTask {
+        all.extend(orphans.into_iter().map(|(chat, name, liveness)| OpenTask {
             chat,
             name,
             state: Doing::Open,
             on_the_person: false,
             long: false,
-            liveness: Some(crate::dispatchliveness::Liveness::orphaned()),
+            liveness: Some(liveness),
         }));
         self.more_tasks += all.len().saturating_sub(MOST_ROWS);
         all.truncate(MOST_ROWS);

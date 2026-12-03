@@ -147,7 +147,7 @@ pub async fn use_one_address(
     to: String,
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::answer("use_one_address", "setting the address", move || {
         let scope = HostScope::claim()
             .ok_or_else(|| "An address is set from the window alone.".to_owned())?;
         let config_root = purlis_core::machine::config_root().ok_or_else(|| {
@@ -166,7 +166,6 @@ pub async fn use_one_address(
         )
     })
     .await
-    .map_err(|err| format!("setting the address did not finish: {err}"))?
 }
 
 /// **The person's Clone it** (A2): clones the inventory's repo `name` into `workspace` with their
@@ -186,7 +185,7 @@ pub async fn clone_with_sign_in(
     repo: String,
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::answer("clone_with_sign_in", "the clone", move || {
         HostScope::claim()
             .ok_or_else(|| "A clone uses your sign-in from the window alone.".to_owned())?;
         let control = purlis_core::windowonly::Control::CloneWithSignIn {
@@ -201,7 +200,6 @@ pub async fn clone_with_sign_in(
         Ok(format!("{repo} was cloned into {workspace}"))
     })
     .await
-    .map_err(|err| format!("the clone did not finish: {err}"))?
 }
 
 /// **The person's Record this repo** (A3): records the repo of the clone `clone` of `workspace`
@@ -224,7 +222,7 @@ pub async fn record_repo(
     // The folders the live chats may write: a clone whose git directory is in one is never
     // recorded, as the ask is never raised for it.
     let writes = live_writes(&held);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::answer("record_repo", "recording the repo", move || {
         HostScope::claim().ok_or_else(|| "A repo is recorded from the window alone.".to_owned())?;
         purlis_core::windowonly::record_this_repo(
             &root,
@@ -237,5 +235,4 @@ pub async fn record_repo(
         )
     })
     .await
-    .map_err(|err| format!("recording the repo did not finish: {err}"))?
 }

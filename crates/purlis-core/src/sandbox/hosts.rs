@@ -40,13 +40,13 @@ use std::path::Path;
 pub const KEY: &str = "hosts";
 
 /// One host a chat may reach: its name, and the one port it is held to, where it has one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Host {
     name: Name,
     port: Option<u16>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Name {
     Domain(String),
     /// `*.<suffix>`: every name under the suffix.

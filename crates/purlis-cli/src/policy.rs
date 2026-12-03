@@ -20,7 +20,19 @@ const ANSWERED_WITHIN: Duration = Duration::from_millis(500);
 /// The app's answer about this chat's policy, or none: then every family is enforced.
 fn asked() -> Option<Resolved> {
     match crate::brokered::asked(|chat| Ask::Policy(PolicyAsk { chat }), ANSWERED_WITHIN) {
-        Ok(Ok(Answer::Policy { spelled })) => Some(Resolved::parse(&spelled)),
+        // The cause of an enforced family (ADR 0130 §7) changes only the words of its refusal.
+        // Whether the person pressed Accept since this chat started: only then does the answer
+        // run without the start's floor (ADR 0125 as amended 2026-11-26). An older app sends
+        // none, which reads as no press.
+        Ok(Ok(Answer::Policy {
+            spelled,
+            unaccepted,
+            pressed,
+        })) => Some(
+            Resolved::parse(&spelled)
+                .with_unaccepted(&unaccepted)
+                .with_pressed(pressed),
+        ),
         _ => None,
     }
 }

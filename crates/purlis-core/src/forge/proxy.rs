@@ -72,6 +72,7 @@ mod policy;
 mod repo;
 mod request;
 mod rest;
+mod said;
 mod schema;
 mod sentinel;
 
@@ -81,20 +82,26 @@ pub use commands::has_merge_command;
 pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
-pub use held::{Held, HeldSink};
+pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
-    Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, GithubAlias, NoObjects,
-    ObjectRepo, Refusal, TouchedRepo, is_download_host,
+    Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, DispatchRef,
+    DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, NoObjects, NotYours, ObjectRepo,
+    PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo, is_ci_storage_host,
+    is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
 use request::host as policy_host;
+pub use said::Refused;
 pub use sentinel::{ChatId, Sentinel, SentinelRegistry};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use crate::forge::pin;
+use crate::enforcement::Mode;
+use crate::forge::createdbranches::CreatedBranch;
+use crate::forge::{mergestance, pin};
 use crate::secrets::keyring::Secret;
 
 /// What a credential is, which decides the header the forge reads it from.
@@ -129,6 +136,11 @@ pub struct CredentialRequest {
 pub struct Credential {
     pub token_kind: TokenKind,
     pub secret: Secret,
+    /// The id of the account the secret belongs to, or `None` for a source with one credential
+    /// per host and no accounts (a token connection). A request that touches several repos is
+    /// sent only when every repo is served by the same account: compared by this, never by the
+    /// token's bytes, which a renewal between two lookups changes.
+    pub account: Option<String>,
 }
 
 /// Why a credential could not be had. Either way the request is refused.
@@ -136,13 +148,41 @@ pub struct Credential {
 pub enum CredentialError {
     /// The person has no credential on this host, or it is not readable now.
     Unavailable,
+    /// The person's credential is being renewed, or its renewal could not be made just now (the
+    /// forge could not be reached, or it is not asked again yet): the chat is told to try again
+    /// after `retry_in`, never that it has no sign-in (#8025).
+    Renewing { retry_in: Duration },
 }
 
 /// Where the real credential comes from. Slice C implements it (the keyring's `purlis/@forge/…`
-/// items, ADR 0128 D3); it reads what is stored and never refreshes.
+/// items, ADR 0128 D3).
 pub trait CredentialSource: Send + Sync {
     fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError>;
+
+    /// The forge answered `401` to `refused`, the secret this source gave for `request`. A source
+    /// that remembers its credential forgets it, and one that can renew it renews it **once**, so
+    /// that the next [`Self::credential_for`] answers with a credential the forge takes (#8025).
+    /// A source that can do neither leaves this as it is: nothing will renew its credential, so
+    /// the proxy sends nothing more and the chat is refused as with no sign-in.
+    fn refused(&self, _request: &CredentialRequest, _refused: &[u8]) -> CredentialRefused {
+        CredentialRefused::SignInAgain
+    }
 }
+
+/// What the credential's source made of the forge's `401` ([`CredentialSource::refused`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialRefused {
+    /// It holds another credential now: the request is decided again and sent once more.
+    Renewed,
+    /// It could not renew the credential now, and tries again after this: the chat is told to
+    /// wait ([`Refusal::CredentialRenewing`]).
+    RetryIn(Duration),
+    /// Nothing will renew it: the chat is refused as with no sign-in ([`Refusal::NoCredential`]).
+    SignInAgain,
+}
+
+/// How long a chat is told to wait when a credential's source gives no time of its own.
+pub const RENEWAL_RETRY: Duration = Duration::from_secs(60);
 
 /// The stub until slice C lands: nobody has a credential, so every allowed request is refused
 /// with [`Refusal::NoCredential`].
@@ -197,6 +237,7 @@ impl CredentialSource for BrokeredCredentials {
         Ok(Credential {
             token_kind,
             secret: Secret::new(held.expose().to_string()),
+            account: None,
         })
     }
 }
@@ -244,16 +285,34 @@ pub struct Forwarded {
     /// The body to send in place of the chat's, when the chat's was read: the canonical
     /// re-serialisation of what was checked. `headers` already carry its `Content-Length`.
     pub body: Option<Vec<u8>>,
-    /// Branches a push makes, for [`ForgeProxy::confirm_push`].
-    pub(crate) created: Vec<(String, String, String)>,
+    /// Branches a push makes or moves, for [`ForgeProxy::confirm_push`].
+    pub(crate) created: Vec<CreatedBranch>,
+    /// The branches of a push whose update must be a fast-forward (the chat holds them by the
+    /// person's Allow), which the listener hands its push gate to read in the push's objects.
+    pub(crate) fast_forward_only: Vec<String>,
     /// What the answer must never hold: the real credential, as it is sent and in the other forms
     /// a forge or a proxy may give it back. The listener reads the answer for these; memory only,
     /// and zeroed with the request.
     needles: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    /// What the credential source was asked and gave, when the request is credentialed: what a
+    /// `401` is reported against ([`ForgeProxy::credential_refused`]). Boxed: only a `401` reads it.
+    given: Option<Box<Given>>,
     /// The host the request is for, and the allowed repo (empty for a public one): what the
     /// listener tells the core of a push's advertisement and its outcome.
     pub host: String,
     pub repo: String,
+    /// Which forge's rules the request was decided under; `None` for a fetch the listener makes
+    /// for itself (an LFS object). A redirect is followed by the rules of this one.
+    pub kind: Option<Kind>,
+}
+
+/// The credential a request was given, and what it was given for.
+struct Given {
+    /// What the credential source was asked.
+    asked: CredentialRequest,
+    /// The credential as it was put in: what a retry after a `401` is compared with
+    /// ([`Forwarded::same_credential`]). Memory only, zeroed with the request.
+    sent: zeroize::Zeroizing<Vec<u8>>,
 }
 
 impl Forwarded {
@@ -268,9 +327,12 @@ impl Forwarded {
             credentialed: false,
             body: None,
             created: Vec::new(),
+            fast_forward_only: Vec::new(),
             needles: Vec::new(),
             host: host.to_string(),
             repo: String::new(),
+            kind: None,
+            given: None,
         }
     }
 
@@ -285,6 +347,7 @@ impl Forwarded {
             credentialed: false,
             body: None,
             created: Vec::new(),
+            fast_forward_only: Vec::new(),
             needles: self
                 .needles
                 .iter()
@@ -292,12 +355,38 @@ impl Forwarded {
                 .collect(),
             host: self.host.clone(),
             repo: String::new(),
+            kind: self.kind,
+            given: None,
         }
     }
 
     /// The byte strings the answer to this request may not contain.
     pub fn leak_needles(&self) -> impl Iterator<Item = &[u8]> {
         self.needles.iter().map(|n| n.as_slice())
+    }
+
+    /// The credential this request carries, as it was put in, or `None` for a
+    /// request that carries none.
+    fn credential(&self) -> Option<&[u8]> {
+        self.credentialed
+            .then(|| self.given.as_ref().map(|g| g.sent.as_slice()))
+            .flatten()
+    }
+
+    /// What the answer to `other` may not hold, which the answer to this one may not hold either:
+    /// a request sent again after a `401` is read also for the credential that was refused.
+    pub(crate) fn also_never(&mut self, other: &Forwarded) {
+        for needle in &other.needles {
+            if !self.needles.contains(needle) {
+                self.needles.push(zeroize::Zeroizing::new(needle.to_vec()));
+            }
+        }
+    }
+
+    /// Whether this request and `other` carry the same credential: a retry that would send the
+    /// one the forge just refused is not sent.
+    pub fn same_credential(&self, other: &Forwarded) -> bool {
+        self.credential().is_some() && self.credential() == other.credential()
     }
 }
 
@@ -323,14 +412,50 @@ pub struct ForgeProxy {
     objects: Box<dyn ObjectRepo>,
     audit: AuditLog,
     held: Option<Box<dyn HeldSink>>,
+    /// Where the ask to let a chat push a branch it has no record of is raised.
+    branch_ask: Option<Box<dyn BranchAsk>>,
     /// The administrator's never-allow pin, asked on every request and connection (D3g).
     pin: Arc<dyn pin::Pin>,
+    /// How `guards.merge` runs, asked on every merge a chat sends (ADR 0128 D8, 2026-11-22).
+    merges: Arc<dyn mergestance::MergeStance>,
     /// Told the branches the forge confirmed a push made: the app's own record of them.
     created: Option<CreatedSink>,
+    gone: Option<GoneSink>,
+    /// Where each chat's policy reads the tip it last put on a branch, at every update.
+    tips: Option<TipSource>,
+    /// Where each chat's policy lists the branches the record holds for it, when an advertisement
+    /// is noted.
+    recorded: Option<RecordedBranches>,
+    /// Where each chat's policy asks whether the chat holds a pull request's head in a branch
+    /// folder of its own (#8356).
+    held_heads: Option<HeldHeads>,
+    /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
+    /// (#8381).
+    dispatchable: Option<DispatchableWorkflows>,
+    /// Told each refusal of a chat that proved itself, of the two kinds a forge refusal is
+    /// ([`Refused`]): what Settings › Project › Policy counts under "Would have blocked".
+    refusals: Option<RefusalSink>,
+    /// When each (chat, rule, `host:port`) was last told to [`Self::refusals`]: a refusal is
+    /// counted once in [`COUNT_WINDOW`], so a chat retrying in a loop writes one line, not the
+    /// enforcement log's cap.
+    counted: Mutex<HashMap<(ChatId, &'static str, String), Instant>>,
+    /// Per chat, the host whose credential is renewing and when the chat may try again: what a
+    /// [`Refusal::CredentialRenewing`] tells it.
+    renewing: Mutex<HashMap<ChatId, (String, Instant)>>,
 }
 
-/// What is told the `(host, repo path, branch)` triples a confirmed push made.
-pub type CreatedSink = Box<dyn Fn(&[(String, String, String)]) + Send + Sync>;
+/// How long one refusal, by its chat, rule and `host:port`, is counted once (#7779).
+const COUNT_WINDOW: Duration = Duration::from_secs(60);
+
+/// What is told each forge refusal, by its kind and act ([`ForgeProxy::with_refusals`]).
+pub type RefusalSink = Box<dyn Fn(&ChatId, &Refused) + Send + Sync>;
+
+/// What is told the branches, and the tips, a confirmed push made or moved.
+pub type CreatedSink = Box<dyn Fn(&[CreatedBranch]) + Send + Sync>;
+
+/// Told which recorded branches the forge no longer lists ([`ForgeProxy::note_advertised`]), so
+/// their record ends ([`crate::forge::createdbranches::forget`]).
+pub type GoneSink = Box<dyn Fn(&[CreatedBranch]) + Send + Sync>;
 
 impl ForgeProxy {
     pub fn new(credentials: Box<dyn CredentialSource>, objects: Box<dyn ObjectRepo>) -> Self {
@@ -341,16 +466,195 @@ impl ForgeProxy {
             objects,
             audit: AuditLog::default(),
             held: None,
+            branch_ask: None,
             pin: Arc::new(pin::NoPin),
+            merges: Arc::new(mergestance::HoldMerges),
             created: None,
+            gone: None,
+            tips: None,
+            recorded: None,
+            held_heads: None,
+            dispatchable: None,
+            refusals: None,
+            counted: Mutex::new(HashMap::new()),
+            renewing: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Tell `sink` each branch the forge confirms a chat's push made, so the app can keep its own
+    /// Tell `sink` each refusal of a chat that proved itself, when it is a request purlis doesn't
+    /// carry or a known act the policy doesn't allow (#7779): its kind and act, and the
+    /// `host:port`, never a path, a body or a number. The app writes it to the chat's enforcement
+    /// log, which "Would have blocked" counts.
+    #[must_use]
+    pub fn with_refusals(mut self, sink: RefusalSink) -> Self {
+        self.refusals = Some(sink);
+        self
+    }
+
+    /// **What chat `chat` is told for `refusal` of the request `head`** (#7779; ADR 0128, amended
+    /// 2026-11-27, §10): a request purlis doesn't carry, or a known act the policy doesn't allow,
+    /// with the act, the repo and why. `None` for any other refusal, which says what it always did.
+    ///
+    /// **Only a caller whose `headers` prove it is `chat` is told where the request went** and how
+    /// `guards.merge` stands: any other is told [`said::UNPROVEN`] alone.
+    pub fn refused_said(
+        &self,
+        chat: &ChatId,
+        head: &RequestHead,
+        headers: &[(String, String)],
+        refusal: Refusal,
+    ) -> Option<String> {
+        if refusal == Refusal::CredentialRenewing {
+            return Some(self.renewing_said(chat));
+        }
+        if !said::is_said(refusal) {
+            return None;
+        }
+        if !self.sentinels.proves(chat, headers) {
+            return Some(said::UNPROVEN.to_owned());
+        }
+        let policy = self
+            .policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .cloned()?;
+        let place = policy.place(head)?;
+        let merge = match self.merges.mode() {
+            Mode::Enforce if self.merges.unaccepted() => said::MergeHeld::Unaccepted,
+            Mode::Enforce => said::MergeHeld::ByTheFamily,
+            _ => said::MergeHeld::Otherwise,
+        };
+        said::said(refusal, &place, merge)
+    }
+
+    /// The forge answered `401` to `forwarded`, a credentialed request of `chat`'s: its credential
+    /// source is told, once, so that the next [`Self::handle`] of the request reads a renewed
+    /// credential (#8025). What the chat is told if it still cannot be sent is noted here. A
+    /// request that carried no credential has nothing to renew.
+    pub fn credential_refused(&self, chat: &ChatId, forwarded: &Forwarded) -> CredentialRefused {
+        let (Some(Given { asked, .. }), Some(refused)) =
+            (forwarded.given.as_deref(), forwarded.credential())
+        else {
+            return CredentialRefused::SignInAgain;
+        };
+        let answer = self.credentials.refused(asked, refused);
+        let wait = match answer {
+            CredentialRefused::RetryIn(wait) => wait,
+            CredentialRefused::Renewed | CredentialRefused::SignInAgain => RENEWAL_RETRY,
+        };
+        self.note_renewing(chat, &asked.host, wait);
+        answer
+    }
+
+    /// `chat` is told that `host`'s credential is renewing, and to try again after `retry_in`.
+    fn note_renewing(&self, chat: &ChatId, host: &str, retry_in: Duration) {
+        self.renewing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(chat.clone(), (host.to_owned(), Instant::now() + retry_in));
+    }
+
+    /// What [`Refusal::CredentialRenewing`] tells `chat`: whose credential, and when to try again.
+    /// It names the recorded host the proxy decided the request for (never the request's own
+    /// words) and a number of seconds, never a token.
+    fn renewing_said(&self, chat: &ChatId) -> String {
+        let noted = self
+            .renewing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .cloned();
+        let (host, wait) = match noted {
+            Some((host, at)) => (host, at.saturating_duration_since(Instant::now())),
+            None => ("this forge".to_owned(), RENEWAL_RETRY),
+        };
+        said::renewing(&host, wait)
+    }
+
+    /// Tell [`Self::with_refusals`]' sink of `refusal`, where it is one of the two kinds, once in
+    /// [`COUNT_WINDOW`] for its chat, rule and `host:port`.
+    fn count(&self, chat: &ChatId, policy: &ChatPolicy, head: &RequestHead, refusal: Refusal) {
+        let Some(sink) = &self.refusals else {
+            return;
+        };
+        let Some(refused) = policy
+            .place(head)
+            .and_then(|place| said::counted(refusal, &place))
+        else {
+            return;
+        };
+        {
+            let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            counted.retain(|_, at| now.duration_since(*at) < COUNT_WINDOW);
+            let key = (chat.clone(), refused.rule, refused.host.clone());
+            if counted.contains_key(&key) {
+                return;
+            }
+            counted.insert(key, now);
+        }
+        sink(chat, &refused);
+    }
+
+    /// Let a merge through where `merges` says `guards.merge` is `log` (and record it) or `off`,
+    /// asked on each merge and never kept. Without it, every merge is a held act. Only a recorded
+    /// repo of the chat's own run and a valid sentinel ever reach it, and an administrator's pin
+    /// and lock still win.
+    #[must_use]
+    pub fn with_merge_stance(mut self, merges: Arc<dyn mergestance::MergeStance>) -> Self {
+        self.merges = merges;
+        self
+    }
+
+    /// Tell `sink` each branch the forge confirms a chat's push made or moved, so the app can keep its own
     /// record of what the chat created ([`crate::forge::createdbranches`]).
     #[must_use]
     pub fn with_created(mut self, sink: CreatedSink) -> Self {
         self.created = Some(sink);
+        self
+    }
+
+    /// Where each update's old id is checked: the tip the chat last put on the branch, asked of
+    /// `tips` at every update (the app's record, which every chat's confirmed push moves).
+    /// Without it a policy checks against what it saw itself.
+    #[must_use]
+    pub fn with_tips(mut self, tips: TipSource) -> Self {
+        self.tips = Some(tips);
+        self
+    }
+
+    /// Where each chat's policy lists the branches the record holds for it, asked when an
+    /// advertisement is noted, so a recorded branch gone from the forge ends its record.
+    #[must_use]
+    pub fn with_recorded(mut self, recorded: RecordedBranches) -> Self {
+        self.recorded = Some(recorded);
+        self
+    }
+
+    /// Where each chat's policy asks whether the chat holds a pull request's head in a branch
+    /// folder of its own, at the forge's very tip, before an update-branch or a rebase of a head
+    /// the record names no tip of its on ([`HeldHeads`], #8356).
+    #[must_use]
+    pub fn with_held_heads(mut self, held: HeldHeads) -> Self {
+        self.held_heads = Some(held);
+        self
+    }
+
+    /// Where each chat's policy reads the workflows it may dispatch in a repo
+    /// ([`DispatchableWorkflows`], #8381): asked at every dispatch, so a workflow the project
+    /// drops is refused at once, for chats already running too. Without it, nothing is
+    /// dispatched.
+    #[must_use]
+    pub fn with_dispatchable_workflows(mut self, dispatchable: DispatchableWorkflows) -> Self {
+        self.dispatchable = Some(dispatchable);
+        self
+    }
+
+    /// Where a recorded branch the forge no longer lists is told, so its record ends.
+    #[must_use]
+    pub fn with_gone(mut self, sink: GoneSink) -> Self {
+        self.gone = Some(sink);
         self
     }
 
@@ -398,6 +702,14 @@ impl ForgeProxy {
         self
     }
 
+    /// Raise an ask, through `sink`, for a push refused only because its branch is not the chat's
+    /// ([`Refusal::NotYourBranch`]). Without one the push is refused as it was, with no ask.
+    #[must_use]
+    pub fn with_branch_ask(mut self, sink: Box<dyn BranchAsk>) -> Self {
+        self.branch_ask = Some(sink);
+        self
+    }
+
     /// The listener read a push that changes CI files (from its objects, on a quarantined tree):
     /// hand it over. What the chat is told, or `None` where nothing is held here.
     pub fn hand_over(
@@ -416,10 +728,23 @@ impl ForgeProxy {
     /// Whatever it enrols, the pin is read on every request and connection all the same, so a pin
     /// set later reaches the chat at once.
     pub fn enrol(&self, chat: &ChatId, repos: Vec<AllowedRepo>) -> Sentinel {
+        let mut policy = ChatPolicy::new(repos);
+        if let Some(tips) = &self.tips {
+            policy = policy.with_tips(tips.clone());
+        }
+        if let Some(recorded) = &self.recorded {
+            policy = policy.with_recorded(recorded.clone());
+        }
+        if let Some(held) = &self.held_heads {
+            policy = policy.with_held_heads(held.clone());
+        }
+        if let Some(dispatchable) = &self.dispatchable {
+            policy = policy.with_dispatchable_workflows(dispatchable.clone());
+        }
         self.policies
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(chat.clone(), Arc::new(ChatPolicy::new(repos)));
+            .insert(chat.clone(), Arc::new(policy));
         self.sentinels.issue(chat)
     }
 
@@ -448,12 +773,17 @@ impl ForgeProxy {
             .get(chat)
             .cloned();
         if let Some(policy) = policy {
-            policy.note_advertised(host, repo_path, branches);
+            let gone = policy.note_advertised(host, repo_path, branches);
+            if let Some(sink) = &self.gone
+                && !gone.is_empty()
+            {
+                sink(&gone);
+            }
         }
     }
 
-    /// The forge's report of a push `forwarded` says it made its branches: only now are they the
-    /// chat's own to move. A push the forge refused, or one never sent, makes no branch the chat
+    /// The forge's report of a push `forwarded` says it made or moved its branches: only now are
+    /// they the chat's own to move, and their tip the one the next update must name. A push the forge refused, or one never sent, makes no branch the chat
     /// owns, so a branch cannot be claimed by asking for it.
     pub fn confirm_push(&self, chat: &ChatId, forwarded: &Forwarded) {
         let policy = self
@@ -472,13 +802,50 @@ impl ForgeProxy {
         }
     }
 
-    /// A chat ends: its sentinel stops working at once, and its policy goes. Its audit stays.
+    /// **The person's approved CI-file push made `created` on the forge** for `chat` (#8273): a
+    /// push this route checked and let through as the chat's, then held for the person, whom the
+    /// app pushed it as. It is recorded as [`Self::confirm_push`] records a push the forge
+    /// confirmed, so the chat moves the branch from the published commit on, and the chat that
+    /// dispatched it updates its pull request from there. Nothing where the chat's run has ended.
+    pub fn confirm_held_push(&self, chat: &ChatId, created: &[CreatedBranch]) {
+        let policy = self
+            .policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .cloned();
+        if let Some(policy) = policy {
+            policy.confirm_created(created);
+            if let Some(sink) = &self.created
+                && !created.is_empty()
+            {
+                sink(created);
+            }
+        }
+    }
+
+    /// A chat ends: its sentinel stops working at once, and its policy goes, with any renewal it
+    /// was told to wait for. Its audit stays.
     pub fn retire(&self, chat: &ChatId) {
         self.policies
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(chat);
+        self.renewing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(chat);
         self.sentinels.revoke(chat);
+    }
+
+    /// Whether `host` is the API host of one of `chat`'s GitHub repos on port 443 (see
+    /// [`ChatPolicy::is_github_api_host`]).
+    pub fn is_github_api_host(&self, chat: &ChatId, host: &str) -> bool {
+        self.policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .is_some_and(|policy| policy.is_github_api_host(host))
     }
 
     /// Where `github.localhost` leads for `chat` (`gh`'s `GH_HOST`, on its unix socket): the one
@@ -592,9 +959,53 @@ impl ForgeProxy {
             .head
             .clone()
             .with_content_type(header_value(inbound.headers, "content-type"));
-        let mut allowed = match policy.decide(&head, inbound.body, self.objects.as_ref()) {
+        // `guards.merge`, asked now: a merge is let through under `log` or `off` for a chat that
+        // proved itself, by the same recorded-repo checks as any write. Under `enforce`, and for
+        // anything that is not one of the merge routes, nothing changes.
+        //
+        // **No lookup before the sentinel is proved**: resolving a node id asks the forge with the
+        // person's credential, so a caller that has not proved itself is decided with
+        // [`NoObjects`] and costs the forge, and the person, nothing. It is refused the same way
+        // whatever the id is in.
+        let objects: &dyn ObjectRepo = if sentinel.is_ok() {
+            self.objects.as_ref()
+        } else {
+            &NoObjects
+        };
+        let mut logged_merge = false;
+        let mut decision = policy.decide(&head, inbound.body, objects);
+        if sentinel.is_ok()
+            && decision == Decision::Refuse(Refusal::Merge)
+            && let mode @ (Mode::Log | Mode::Off) = self.merges.mode()
+        {
+            let merging = policy.decide_merging(&head, inbound.body, objects);
+            if matches!(merging, Decision::Allow(_)) {
+                logged_merge = mode == Mode::Log;
+                decision = merging;
+            }
+        }
+        let mut allowed = match decision {
             Decision::Allow(allowed) => allowed,
             Decision::Refuse(refusal) => {
+                // A GraphQL merge, auto-merge or merge-queue mutation of a pull request the forge
+                // names is held like a REST merge is (#7543): the person's Merge press performs
+                // it, and nothing of the document is forwarded. Where the pull request cannot be
+                // named, the chat is refused and told why.
+                if sentinel.is_ok()
+                    && refusal == Refusal::Merge
+                    && let Some(sink) = &self.held
+                    && let Some(named) = policy.held_graphql_merge(&head, inbound.body, objects)
+                {
+                    let said = match named {
+                        Ok(requested) => sink.ask(chat, &requested),
+                        Err(why) => format!(
+                            "purlis holds merges. Nobody was asked, so the merge will not happen: {why}."
+                        ),
+                    };
+                    self.audit
+                        .record(chat, inbound.head, None, Verdict::Refused(refusal));
+                    return Outcome::Held(Held { refusal, said });
+                }
                 // Only a chat that proved itself asks, and only for a held route.
                 if sentinel.is_ok()
                     && held::is_a_held_route(refusal)
@@ -606,6 +1017,24 @@ impl ForgeProxy {
                         refusal,
                         said: told,
                     });
+                }
+                // Only a chat that proved itself asks, and only for a branch the policy read
+                // from this push as unowned and unprotected.
+                if sentinel.is_ok()
+                    && refusal == Refusal::NotYourBranch
+                    && let Some(sink) = &self.branch_ask
+                {
+                    let unowned = policy.unowned_updates(&head, inbound.body);
+                    if !unowned.is_empty()
+                        && let Some(said) = sink.ask(chat, &unowned)
+                    {
+                        self.audit
+                            .record(chat, inbound.head, None, Verdict::Refused(refusal));
+                        return Outcome::Held(Held { refusal, said });
+                    }
+                }
+                if sentinel.is_ok() {
+                    self.count(chat, &policy, inbound.head, refusal);
                 }
                 return self.refuse(chat, inbound, None, refusal);
             }
@@ -637,9 +1066,12 @@ impl ForgeProxy {
                 credentialed: false,
                 body: allowed.canonical_body,
                 created: Vec::new(),
+                fast_forward_only: Vec::new(),
                 needles: Vec::new(),
                 host: allowed.host,
                 repo: allowed.repo,
+                kind: Some(allowed.kind),
+                given: None,
             });
         }
         let request = |repo_id: Option<u64>, repo: &str| CredentialRequest {
@@ -665,21 +1097,45 @@ impl ForgeProxy {
                 {
                     Ok(next) => match &first {
                         None => first = Some(next),
-                        Some(held) if held.secret.expose() == next.secret.expose() => {}
+                        // Both name an account, and the same one. A source that names none says
+                        // nothing about who it serves, so two such answers are **not** the same
+                        // account (`None == None` must not pass for a future source).
+                        Some(held) if held.account.is_some() && held.account == next.account => {}
                         Some(_) => outcome = Err(CredentialError::Unavailable),
                     },
-                    Err(why) => outcome = Err(why),
+                    // A repo that will not be served outweighs one whose credential is renewing:
+                    // waiting would not change its answer.
+                    Err(why) if outcome != Err(CredentialError::Unavailable) => outcome = Err(why),
+                    Err(_) => {}
                 }
             }
             outcome.and_then(|()| first.ok_or(CredentialError::Unavailable))
         };
-        let Ok(credential) = credential else {
-            return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
+        let credential = match credential {
+            Ok(credential) => credential,
+            Err(CredentialError::Renewing { retry_in }) => {
+                self.note_renewing(chat, &allowed.host, retry_in);
+                return self.refuse(chat, inbound, Some(&allowed), Refusal::CredentialRenewing);
+            }
+            Err(CredentialError::Unavailable) => {
+                return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
+            }
         };
-        let Some((mut headers, needles)) = swap_credential(inbound.headers, &allowed, credential)
+        // A `401` is reported against what was asked: the request's repo, or a document's first.
+        let asked = match allowed.touched.first() {
+            Some(repo) => request(repo.repo_id, &repo.repo),
+            None => request(allowed.repo_id, &allowed.repo),
+        };
+        let Some((mut headers, needles, sent)) =
+            swap_credential(inbound.headers, &allowed, credential)
         else {
             return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
         };
+        // One quiet line for a merge `log` let through, once the credential is in and it is sent.
+        if logged_merge {
+            self.merges
+                .forwarded(chat.as_str(), &allowed.host, &allowed.repo);
+        }
         self.audit
             .record(chat, inbound.head, Some(&allowed), Verdict::Allowed);
         apply_canonical(&mut headers, &allowed);
@@ -690,9 +1146,12 @@ impl ForgeProxy {
             credentialed: true,
             body: allowed.canonical_body,
             created: allowed.created,
+            fast_forward_only: allowed.fast_forward_only,
             needles,
             host: allowed.host,
             repo: allowed.repo,
+            kind: Some(allowed.kind),
+            given: Some(Box::new(Given { asked, sent })),
         })
     }
 
@@ -785,6 +1244,32 @@ fn apply_canonical(headers: &mut Vec<(String, String)>, allowed: &Allowed) {
     headers.push(("Content-Length".to_string(), body.len().to_string()));
 }
 
+/// Which check found `inbound` malformed, in the words a chat is told after `MalformedRequest`:
+/// the checks [`ForgeProxy::handle`] makes, in its order, and otherwise the policy's reading of
+/// the request line.
+pub(crate) fn malformed_because(inbound: &Inbound<'_>) -> &'static str {
+    if !framing_is_unambiguous(inbound.headers) {
+        "its framing is ambiguous: more than one Content-Length, one that is not a number, a \
+         Transfer-Encoding other than one chunked, or both"
+    } else if inbound
+        .headers
+        .iter()
+        .any(|(n, _)| n.is_empty() || n.contains('_'))
+    {
+        "a header name is empty or has an underscore in it"
+    } else if !header_names_are_plain(inbound.headers) {
+        "it has more than one Content-Type"
+    } else if !host_agrees(inbound) {
+        "its Host header does not name the host and port it was sent to"
+    } else if has_header(inbound.headers, "content-encoding")
+        && request::parse_target(&inbound.head.target).is_ok()
+    {
+        "it has a Content-Encoding, which only a git fetch may send"
+    } else {
+        "its method, host, path, query or body cannot be read one way"
+    }
+}
+
 /// A header name is a token, and a forge's front end may read `Content_Type` as `Content-Type`
 /// while this reads it as another header: a name with an underscore is refused, as is a second
 /// `Content-Type` of any spelling (two readers pick two types).
@@ -835,7 +1320,11 @@ fn swap_credential(
     sent: &[(String, String)],
     allowed: &Allowed,
     credential: Credential,
-) -> Option<(Vec<(String, String)>, Vec<zeroize::Zeroizing<Vec<u8>>>)> {
+) -> Option<(
+    Vec<(String, String)>,
+    Vec<zeroize::Zeroizing<Vec<u8>>>,
+    zeroize::Zeroizing<Vec<u8>>,
+)> {
     let secret = zeroize::Zeroizing::new(credential.secret.into_inner());
     if secret.is_empty() || secret.bytes().any(|b| b.is_ascii_control()) {
         return None;
@@ -859,7 +1348,8 @@ fn swap_credential(
         (policy::Surface::Api, _, _) => ("Authorization", format!("Bearer {}", secret.as_str())),
     };
     headers.push((name.to_string(), value));
-    Some((headers, needles))
+    let sent = zeroize::Zeroizing::new(secret.as_bytes().to_vec());
+    Some((headers, needles, sent))
 }
 
 /// The forms of a credential an answer must not hold: as it is, percent-encoded, in Base64
@@ -987,5 +1477,40 @@ mod tests {
         let other = format!("x-access-token:{secret}x");
         let unrelated = data_encoding::BASE64.encode(other.replace("test", "tset").as_bytes());
         assert!(!found(&unrelated), "{unrelated}");
+    }
+
+    struct NoneToGive;
+
+    impl CredentialSource for NoneToGive {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Err(CredentialError::Unavailable)
+        }
+    }
+
+    /// The wait is said in whole seconds, rounded up, never fewer than one, and one is singular.
+    #[test]
+    fn a_renewal_wait_is_said_in_whole_seconds_and_one_second_is_singular() {
+        let said = |wait| said::renewing("github.com", wait);
+        assert!(said(Duration::ZERO).contains("Try again in 1 second;"));
+        assert!(said(Duration::from_millis(1500)).contains("Try again in 2 seconds;"));
+        assert!(said(Duration::from_secs(90)).contains("Try again in 90 seconds;"));
+    }
+
+    /// A chat that ends leaves no note of a renewal behind (#8025): what it was told to wait for
+    /// goes with its policy and sentinel.
+    #[test]
+    fn a_chat_that_ends_leaves_no_note_of_a_renewal_it_waited_for() {
+        let proxy = ForgeProxy::new(Box::new(NoneToGive), Box::new(policy::NoObjects));
+        let chat = ChatId::new("chat-1");
+        proxy.note_renewing(&chat, "github.com", Duration::from_secs(30));
+        assert!(proxy.renewing_said(&chat).contains("github.com"));
+        proxy.retire(&chat);
+        assert!(
+            proxy
+                .renewing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
     }
 }

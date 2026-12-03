@@ -85,7 +85,11 @@ test("the_release_profile_job_runs_nightly_and_on_pull_requests_that_change_an_e
   const { entryFiles, plan: planOf } = await import("./sandbox-scenarios-plan.mjs");
   const entries = entryFiles();
   const pr = (paths) => planOf({ event: "pull_request", paths, entries });
-  assert.equal(pr(["app/src-tauri/src/agentidentity.rs"]).releaseProfile, true);
+  // An app file the list names today, not a fixed one: an entry leaves the list when its branch
+  // leaves the source (agentidentity.rs's fence did, #8338).
+  const appEntry = [...entries].find((file) => file.startsWith("app/src-tauri/src/"));
+  assert.ok(appEntry, "the list names an app file");
+  assert.equal(pr([appEntry]).releaseProfile, true);
   assert.equal(pr(["app/src-tauri/src/scenarios/switches.json"]).releaseProfile, true);
   assert.equal(pr(["tools/land.mjs"]).releaseProfile, false);
   assert.equal(planOf({ event: "merge_group", entries }).releaseProfile, false);

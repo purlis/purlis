@@ -141,20 +141,6 @@
   ],
   "switches": [
     {
-      "file": "app/src-tauri/src/agentidentity.rs",
-      "at": "if purlis_core::fence::FENCED {",
-      "kind": "switch",
-      "reason": "The fence (charter-app#129): a fenced build refuses, or stands in for, what reaches past its fence folder (the temp folder in a test): stores, keychains, forges, update checks. A release build has no fence. The scenario keeps every home inside the fence, so the fenced branch adds a refusal it never meets.",
-      "covers": {
-        "linux": [
-          "linux-release-profile"
-        ],
-        "macos": [
-          "macos-live-check"
-        ]
-      }
-    },
-    {
       "file": "app/src-tauri/src/autosave.rs",
       "at": "let _counted = running::Counted::on(&root);",
       "kind": "switch",
@@ -1235,21 +1221,6 @@
       }
     },
     {
-      "file": "crates/purlis-core/src/artifact/approval.rs",
-      "at": "const RUNS: bool = SCRIPT_RUNS_HERE || cfg!(all(unix, any(test, feature = \"test-support\")));",
-      "kind": "switch",
-      "reason": "Whether an artifact's approval script runs here: a fenced or test build runs it on any unix; no scenario path approves an artifact.",
-      "covers": {
-        "linux": [
-          "host-process",
-          "linux-release-profile"
-        ],
-        "macos": [
-          "macos-live-check"
-        ]
-      }
-    },
-    {
       "file": "crates/purlis-core/src/browserlimits.rs",
       "at": "if !crate::fence::inside(&config, &crate::fence::fence()) {",
       "kind": "switch",
@@ -1371,9 +1342,9 @@
     {
       "file": "crates/purlis-core/src/enforcement.rs",
       "at": "thread_local! {",
-      "count": 1,
+      "count": 2,
       "kind": "switch",
-      "reason": "A test's own hook (a gate, latch, counter or stand-in a test may set, or a shorter wait): unset in a scenario, it changes no decision a scenario's path makes.",
+      "reason": "Another crate's test's per-thread stand-ins (`IN_THE_APP_HERE`, `ANSWERED_HERE`): set only by test files, unset (`None`) in a scenario, so whether this process is the app and what the app answered are read as in production. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
       "covers": {
         "linux": [
           "linux-release-profile"
@@ -2345,7 +2316,7 @@
     {
       "file": "crates/purlis-core/src/secrets/keyhold.rs",
       "at": "if crate::fence::FENCED {",
-      "count": 3,
+      "count": 5,
       "kind": "switch",
       "reason": "The fence (charter-app#129): a fenced build refuses, or stands in for, what reaches past its fence folder (the temp folder in a test): stores, keychains, forges, update checks. A release build has no fence. The scenario keeps every home inside the fence, so the fenced branch adds a refusal it never meets.",
       "covers": {
@@ -2467,7 +2438,7 @@
     {
       "file": "crates/purlis-core/src/secrets/seal.rs",
       "at": "if !super::keyhold::is_the_app() || crate::fence::FENCED {",
-      "count": 3,
+      "count": 6,
       "kind": "switch",
       "reason": "The fence (charter-app#129) on the dispatch-grant seal key (Q306): a fenced build never reads the login keychain for it, as no test touches the person's keychain; a release build reads it, in the app alone.",
       "covers": {
@@ -2564,6 +2535,738 @@
       "covers": {
         "linux": [
           "host-process",
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/autohibernate.rs",
+      "at": "impl Clock for HeldClock {",
+      "kind": "switch",
+      "reason": "A test's held clock for the hibernation gate (`HeldClock`), which code that does not name it can run through the `Clock` trait: only a test builds one, and the scenario host's window keeps the system clock, so it changes no decision of when a chat hibernates. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/chats.rs",
+      "at": "purlis_core::opening::recording(self.open_count(), kind, start)",
+      "kind": "switch",
+      "reason": "A test build writes a put-back's or a Retry's opening to the test's own slow log, or nowhere where it set none, never the machine's; production writes the machine's slow log (H12). The slow log is a record of how long an opening took: the start runs the same either way, and decides nothing. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/chats.rs",
+      "at": "slow_log: None,",
+      "kind": "switch",
+      "reason": "A test build writes a put-back's or a Retry's opening to the test's own slow log, or nowhere where it set none, never the machine's; production writes the machine's slow log (H12). The slow log is a record of how long an opening took: the start runs the same either way, and decides nothing. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/chats.rs",
+      "at": "slow_log: Option<PathBuf>,",
+      "kind": "switch",
+      "reason": "A test build writes a put-back's or a Retry's opening to the test's own slow log, or nowhere where it set none, never the machine's; production writes the machine's slow log (H12). The slow log is a record of how long an opening took: the start runs the same either way, and decides nothing. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/chats.rs",
+      "at": "{",
+      "kind": "switch",
+      "reason": "A test build writes a put-back's or a Retry's opening to the test's own slow log, or nowhere where it set none, never the machine's; production writes the machine's slow log (H12). The slow log is a record of how long an opening took: the start runs the same either way, and decides nothing. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/lib.rs",
+      "at": "const UI_RPC: &str = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../src/uiRpc.ts\");",
+      "kind": "switch",
+      "reason": "Where the UI RPC's typed client lives, for the test that checks `uiRpc.ts` is fresh (FD-26): a path no scenario path reads; its `not(feature = \"e2e\")` half only leaves it out of the e2e build's tests. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/planes.rs",
+      "at": "fn no_host_yet() -> Hosting {",
+      "kind": "switch",
+      "reason": "What a plane's chats run on until the launch hands the session host: a test build's default is the in-process stand-in (`sessions::Sessions`), production's refuses every start (`host::NoHost`). It could change where a chat runs, but the scenario host replaces it before any plane is held: `hostedsessions::chats_in_the_host` calls `Planes::running_sessions_on` with the host's own code (the in-process host substitution), so no scenario chat runs on either default. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/planes.rs",
+      "at": "read_again: std::sync::atomic::AtomicUsize,",
+      "kind": "switch",
+      "reason": "A counter of the folders a cut or a claim had its sweeper read again, for a test to see the refresh was handed before it waits; the sweeper is handed the folder the same way in either build, and nothing reads the count but a test. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/planes.rs",
+      "at": "read_again: std::sync::atomic::AtomicUsize::new(0),",
+      "kind": "switch",
+      "reason": "A counter of the folders a cut or a claim had its sweeper read again, for a test to see the refresh was handed before it waits; the sweeper is handed the folder the same way in either build, and nothing reads the count but a test. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/planes.rs",
+      "at": "self.read_again",
+      "kind": "switch",
+      "reason": "A counter of the folders a cut or a claim had its sweeper read again, for a test to see the refresh was handed before it waits; the sweeper is handed the folder the same way in either build, and nothing reads the count but a test. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sessions/in_this_process.rs",
+      "at": "if spawned.is_err() {",
+      "kind": "switch",
+      "reason": "The in-process session stand-in's count of strays notes still being listed, for a test to wait on in place of a sleep (#7431). The whole module (`sessions::in_this_process`) is `#[cfg(test)]`, and the scenario host runs its chats on the session host's own code, not this stand-in. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sessions/in_this_process.rs",
+      "at": "let noting = {",
+      "kind": "switch",
+      "reason": "The in-process session stand-in's count of strays notes still being listed, for a test to wait on in place of a sleep (#7431). The whole module (`sessions::in_this_process`) is `#[cfg(test)]`, and the scenario host runs its chats on the session host's own code, not this stand-in. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sessions/in_this_process.rs",
+      "at": "noting: Arc::default(),",
+      "kind": "switch",
+      "reason": "The in-process session stand-in's count of strays notes still being listed, for a test to wait on in place of a sleep (#7431). The whole module (`sessions::in_this_process`) is `#[cfg(test)]`, and the scenario host runs its chats on the session host's own code, not this stand-in. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sessions/in_this_process.rs",
+      "at": "noting: Arc<(Mutex<usize>, std::sync::Condvar)>,",
+      "kind": "switch",
+      "reason": "The in-process session stand-in's count of strays notes still being listed, for a test to wait on in place of a sleep (#7431). The whole module (`sessions::in_this_process`) is `#[cfg(test)]`, and the scenario host runs its chats on the session host's own code, not this stand-in. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sessions/in_this_process.rs",
+      "at": "{",
+      "kind": "switch",
+      "reason": "The in-process session stand-in's count of strays notes still being listed, for a test to wait on in place of a sleep (#7431). The whole module (`sessions::in_this_process`) is `#[cfg(test)]`, and the scenario host runs its chats on the session host's own code, not this stand-in. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/starttiming.rs",
+      "at": "SAID.set(Some(line.clone()));",
+      "kind": "switch",
+      "reason": "A test build keeps the start's timing line it logged, for a test to read; the same line is logged in either build, and nothing decides by it. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/statecache.rs",
+      "at": "const FORGET_AFTER: Duration = if cfg!(test) {",
+      "kind": "switch",
+      "reason": "A test build forgets a folder no ask names, with its watches, after a second, production after ten minutes. A forgotten folder is read again from disk at its next ask, so the states a scenario's window is answered are the same; only how long a watch is kept differs. No policy or approval reads it. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/statecache.rs",
+      "at": "if NO_THREADS.with(std::cell::Cell::get) {",
+      "kind": "switch",
+      "reason": "A test's own refusal of the state cache's reader thread (`NO_THREADS`), set only inside a test on its own thread: unset in a scenario, the thread starts as in production. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sweeper.rs",
+      "at": "let started = match counts.clone() {",
+      "kind": "switch",
+      "reason": "A sweeper and a measure worker are started counted only where a test hands a `forklock::counting` scope; the scenario host hands none, so both start as production's (`Sweeper::start`, `Worker::start`), and the count decides nothing. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sweeper.rs",
+      "at": "let started = match counts.cloned() {",
+      "kind": "switch",
+      "reason": "A sweeper and a measure worker are started counted only where a test hands a `forklock::counting` scope; the scenario host hands none, so both start as production's (`Sweeper::start`, `Worker::start`), and the count decides nothing. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sweeper.rs",
+      "at": "let started = {",
+      "count": 2,
+      "kind": "switch",
+      "reason": "A sweeper and a measure worker are started counted only where a test hands a `forklock::counting` scope; the scenario host hands none, so both start as production's (`Sweeper::start`, `Worker::start`), and the count decides nothing. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/taskblocks.rs",
+      "at": "if let Some(late) = &*self",
+      "kind": "switch",
+      "reason": "A test's own hook (`in_withdrawal`), run while an ask is leaving, to land a proxy's late raise in that window (#7434): set only by a test, unset in a scenario, so the withdrawal runs as production's. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/taskblocks.rs",
+      "at": "in_withdrawal: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,",
+      "kind": "switch",
+      "reason": "A test's own hook (`in_withdrawal`), run while an ask is leaving, to land a proxy's late raise in that window (#7434): set only by a test, unset in a scenario, so the withdrawal runs as production's. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-cli/src/dispatch.rs",
+      "at": "if let Ok(ms) = std::env::var(PATIENCE_ENV) {",
+      "kind": "switch",
+      "reason": "A debug-build switch: a debug `purlis` takes its patience with a late app from the environment (`PURLIS_TEST_APP_PATIENCE_MS`), for its own tests. No scenario sets it, so a scenario's `purlis` waits as long as a release one. Gated by `debug_assertions`, which the `release` and `dev-release` profiles leave off (no profile in Cargo.toml turns them on).",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/artifact/approval.rs",
+      "at": "pub(crate) const WIDENED: bool = cfg!(all(unix, any(test, feature = \"test-support\")));",
+      "kind": "switch",
+      "reason": "**Can change an approval decision**: a test build judges every unix as proven for an artifact's script (ADR 0122 §10), so the record's tests run on any unix. On macOS and Linux, the only OSes a scenario runs on, `SCRIPT_RUNS_HERE` is already true, so the gate answers the same with it or without it; it would differ only on another unix. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature. And `forge::budget`'s build probe fails the build if a build without `test-support` widens the gate (`assert!(!WIDENED)`, R-605).",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/enforcement.rs",
+      "at": "if let Some(here) = IN_THE_APP_HERE.with(std::cell::Cell::get) {",
+      "kind": "switch",
+      "reason": "**Can change a policy decision**: whether this process is the app, the one that verifies what the person accepted, and so whether a loosened policy family takes effect (#8068). Another crate's test may set it for its own thread (`in_the_app_on_this_thread`), and only test files call that; unset (`None`) it falls through to `keyhold::is_the_app`, as production does, and no scenario sets it. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/enforcement.rs",
+      "at": "pub fn in_the_app_on_this_thread(in_the_app: Option<bool>) {",
+      "kind": "switch",
+      "reason": "**Can change a policy decision** (see `IN_THE_APP_HERE` above): the setter of another crate's test's per-thread stand-in for whether this process is the app. Called only from test files (`off_the_main_thread/tests/counts.rs`), never from a scenario path. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forge/budget.rs",
+      "at": "const _: () = assert!(",
+      "kind": "switch",
+      "reason": "A compile-time build probe of `e2e-clock` (R-605, D25.6), inside `forge::budget`'s `e2e_clock_probe`: a `const` or a module that only makes the build fail if a feature carries what it must not. It runs nothing and decides nothing at run time. Its module is gated by `e2e-clock`, which no release build names.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forge/budget.rs",
+      "at": "const _STAND_IN: fn(Option<crate::enforcement::Resolved>) =",
+      "kind": "switch",
+      "reason": "A compile-time build probe of `e2e-clock` (R-605, D25.6), inside `forge::budget`'s `e2e_clock_probe`: a `const` or a module that only makes the build fail if a feature carries what it must not. It runs nothing and decides nothing at run time. Its module is gated by `e2e-clock`, which no release build names.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forge/budget.rs",
+      "at": "const _TOKEN_HOOK: fn(&std::path::Path, u32, &str) = crate::forge::apptoken::keep_for_a_test;",
+      "kind": "switch",
+      "reason": "A compile-time build probe of `e2e-clock` (R-605, D25.6), inside `forge::budget`'s `e2e_clock_probe`: a `const` or a module that only makes the build fail if a feature carries what it must not. It runs nothing and decides nothing at run time. Its module is gated by `e2e-clock`, which no release build names.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forge/budget.rs",
+      "at": "mod absent {",
+      "kind": "switch",
+      "reason": "A compile-time build probe of `e2e-clock` (R-605, D25.6), inside `forge::budget`'s `e2e_clock_probe`: a `const` or a module that only makes the build fail if a feature carries what it must not. It runs nothing and decides nothing at run time. Its module is gated by `e2e-clock`, which no release build names.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forge/budget.rs",
+      "at": "mod no_policy_stand_in {",
+      "kind": "switch",
+      "reason": "A compile-time build probe of `e2e-clock` (R-605, D25.6), inside `forge::budget`'s `e2e_clock_probe`: a `const` or a module that only makes the build fail if a feature carries what it must not. It runs nothing and decides nothing at run time. Its module is gated by `e2e-clock`, which no release build names.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forge/budget.rs",
+      "at": "mod no_token_hook {",
+      "kind": "switch",
+      "reason": "A compile-time build probe of `e2e-clock` (R-605, D25.6), inside `forge::budget`'s `e2e_clock_probe`: a `const` or a module that only makes the build fail if a feature carries what it must not. It runs nothing and decides nothing at run time. Its module is gated by `e2e-clock`, which no release build names.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "HELD.with_borrow(|held| {",
+      "count": 2,
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "UNDER_CLAIMS.set(UNDER_CLAIMS.get().saturating_sub(1));",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "counts: HELD.with_borrow(Clone::clone),",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "counts: Option<Arc<Counts>>,",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "let _ = command;",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "let _ = waited;",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "note(|counts| &counts.denial_builds);",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "note(|counts| &counts.doors);",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "note(|counts| &counts.locks_reads);",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "note(|counts| &counts.plane_reads);",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "note(|counts| &counts.stamp_reads);",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "note(|counts| &counts.state_asks);",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "note(|counts| &counts.wakeups);",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "then()",
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "{",
+      "count": 2,
+      "kind": "switch",
+      "reason": "The work counter (`forklock::counting`, #7892, FS-G2): notes a program's start, a read or a door into the scope a test opened, and holds nothing where no scope is open. The scenario host opens none, so every note is a no-op there, as in production, and nothing decides by a count. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "return HELD.with_borrow(Option::is_some);",
+      "kind": "switch",
+      "reason": "Whether this thread counts in a scope (`is_counting`): a cache whose keeping turns on the clock keeps nothing while a count is taken. Without a scope it is false, as production's constant is; the scenario host opens none, so the caches keep what production's keep. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/forklock/counting.rs",
+      "at": "false",
+      "kind": "switch",
+      "reason": "Whether this thread counts in a scope (`is_counting`): a cache whose keeping turns on the clock keeps nothing while a count is taken. Without a scope it is false, as production's constant is; the scenario host opens none, so the caches keep what production's keep. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/hookwire.rs",
+      "at": "if let Some(ms) = crate::envvar::var(A_LINE_DEADLINE_ON_PURPOSE_ENV)",
+      "kind": "switch",
+      "reason": "A debug-build switch: a debug hook takes how long a line waits for the app from the environment (`PURLIS_TEST_HOOK_LINE_DEADLINE_MS`), for its tests on a loaded runner. No scenario sets it, so a scenario's hook spools a line as a release one does. Gated by `debug_assertions`, which the `release` and `dev-release` profiles leave off (no profile in Cargo.toml turns them on).",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "crates/purlis-core/src/sweep.rs",
+      "at": "{",
+      "count": 2,
+      "kind": "switch",
+      "reason": "Whether the Repos view is mounted (R-625): a test may set it (`view_mounted_for_a_test`, only from `reposmodel/tests.rs`), and unset it is false, as production's constant is. It changes which sentences send the person to Repos, no policy or approval; no scenario sets it. Gated by purlis-core's `test-support` feature, which only `[dev-dependencies]` turn on (the app, the CLI, the scenario and recording crates); resolver 3 keeps dev-dependency features out of `release.yml`'s `-p purlis-app -p purlis-cli -p persona-statistics` build, which names no feature.",
+      "covers": {
+        "linux": [
           "linux-release-profile"
         ],
         "macos": [

@@ -14,6 +14,7 @@ import { expectFocusInSight } from "../stories.testkit";
 import { SignInsStep } from "./SignInsStep";
 
 const STEP: PoolSetupStep = {
+  took_ms: null,
   id: "signins",
   name: "Sign-ins",
   state: "current",
@@ -26,6 +27,7 @@ const STEP: PoolSetupStep = {
   admin: null,
   undo: null,
   prefill: null,
+  forge: null,
   see: {
     note: "This is the sign-in the button runs.",
     text: "purlis profile sign-in personal --pool dev-box",

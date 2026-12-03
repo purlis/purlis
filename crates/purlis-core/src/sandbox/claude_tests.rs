@@ -723,6 +723,57 @@ fn two_claude_code_chats_are_each_given_a_temporary_folder_of_their_own() {
     assert!(other.is_dir());
 }
 
+/// The `claude` process is started with no `xcrun_db` (security review of #8454, #8383). xcrun
+/// trusts its cache as a plain name to path table, and every unsandboxed child of `claude` (hook
+/// commands, MCP servers, plugin scripts, Claude Code's own git calls) inherits the variable. A
+/// cache in a folder the chat may write would let the chat choose which binary `/usr/bin/git`
+/// runs outside its sandbox.
+#[test]
+fn a_claude_code_chat_is_started_with_no_xcrun_cache_it_could_write() {
+    let dir = tempfile::tempdir().expect("a project");
+    let root = dir.path().canonicalize().expect("real");
+    let cwd = root.join("w");
+    std::fs::create_dir_all(&cwd).expect("a folder");
+    let mut applied = applied_at(&root);
+    applied.answered("2.1.296 (Claude Code)");
+    let super::Form::ClaudeCode(settings) = applied.form_in(Some(&cwd)) else {
+        panic!("compiled for Claude Code");
+    };
+    let confinement = applied.confine().expect("started").expect("a proxy");
+    let line = applied
+        .line(
+            super::Words {
+                program: "claude".to_owned(),
+                command: Vec::new(),
+                armed: armed_with(&settings),
+                charters: Vec::new(),
+            },
+            &super::At {
+                cwd: Some(&cwd),
+                hook_socket: None,
+                confinement: Some(&confinement),
+                no_opt_out: false,
+                purlis: None,
+            },
+        )
+        .expect("a line");
+    assert!(
+        line.env
+            .iter()
+            .any(|(key, _)| key == super::claude_wrap::TMP_ENV),
+        "the start line is the confined one: {:?}",
+        line.env
+    );
+    assert!(
+        !line
+            .env
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("xcrun_db")),
+        "{:?}",
+        line.env
+    );
+}
+
 /// #1699: where an administrator's managed Claude Code settings turn `allowLocalBinding` on,
 /// purlis's `false` does not outrank them, so it is said. A `false` in force wins, as in Claude
 /// Code's merge; a file that is not there says nothing; one that cannot be read is said so.

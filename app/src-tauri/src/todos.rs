@@ -84,7 +84,7 @@ pub async fn todo_read(
     slug: String,
 ) -> Result<Option<TodoView>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("reading the todo", move || {
+    crate::answer("todo_read", "reading the todo", move || {
         read_in(&root, &workspace, &slug)
     })
     .await
@@ -117,7 +117,7 @@ pub async fn todo_add(
     text: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("todo_add", WRITING, move || {
         let said = add_in(held.root(), &workspace, &text, now());
         // Told whether or not it was written, as a persona's write is: a refusal moved
         // nothing, and the store is read once more.
@@ -149,7 +149,7 @@ pub async fn todo_done(
     slug: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("todo_done", WRITING, move || {
         let said = done_in(held.root(), &workspace, &slug, now());
         // The journal records it, then the todo moves to the done ones.
         held.wrote(&[
@@ -186,7 +186,7 @@ pub async fn todo_reopen(
     slug: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("todo_reopen", WRITING, move || {
         let said = reopen_in(held.root(), &workspace, &slug);
         held.wrote(&[format!("workspaces/{workspace}/todos")]);
         said
@@ -214,7 +214,7 @@ pub async fn todo_forget_done(
     slug: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("todo_forget_done", WRITING, move || {
         let said = forget_done_in(held.root(), &workspace, &slug);
         held.wrote(&[format!("workspaces/{workspace}/todos")]);
         said
@@ -242,7 +242,7 @@ pub async fn todo_forget(
     slug: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("todo_forget", WRITING, move || {
         let said = forget_in(held.root(), &workspace, &slug);
         held.wrote(&[format!("workspaces/{workspace}/todos")]);
         said

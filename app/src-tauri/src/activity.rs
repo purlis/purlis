@@ -248,7 +248,7 @@ pub(crate) async fn activity(
     session: u32,
 ) -> Result<Option<Activity>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a chat's activity", move || {
+    crate::answer("activity", "reading a chat's activity", move || {
         Ok(read(&held, session))
     })
     .await

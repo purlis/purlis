@@ -29,8 +29,9 @@ use std::time::Duration;
 
 use super::{
     Brought, Here, MOVED, NewBase, Piece, Reach, brought_up, commit_of, first_line, is_ancestor,
-    note, rerecord, stage_resolved, stopped_in, unstopped_and_clean, untracked_kept,
+    note, rerecord, stage_the_resolution, stopped_in, unstopped_and_clean, untracked_kept,
 };
+use crate::gitbroker::commit as broker;
 use crate::gitstate::{self, Operation};
 use crate::repocmd::Say;
 use crate::worktree::git;
@@ -166,6 +167,19 @@ pub(super) fn start(
 ) -> Result<u8, String> {
     unstopped_and_clean(here)?;
     let brought = brought_up(piece, here, base, reach, say)?;
+    merged(piece, here, &brought, take_base_baselines, reach, say)
+}
+
+/// [`start`], once the folder is clean and its base `brought` up: what a plain update of a
+/// branch already on its remote runs in place of a rebase too (#8369).
+pub(super) fn merged(
+    piece: &Piece,
+    here: &Here,
+    brought: &Brought,
+    take_base_baselines: bool,
+    reach: &Reach,
+    say: &mut dyn FnMut(Say),
+) -> Result<u8, String> {
     let label = &here.label;
     let onto_id = commit_of(&here.folder, &brought.onto).ok_or_else(|| {
         format!(
@@ -224,7 +238,7 @@ pub(super) fn start(
     // Untimed: a merge checks trees out, and one killed halfway is left half done.
     let went = git::run_untimed(&here.folder, &args).map_err(|e| e.to_string())?;
     if went.ok() {
-        return Ok(finished(here, &note, &brought, say));
+        return Ok(finished(here, &note, brought, say));
     }
     if !is_stopped(here) {
         Note::remove(&here.notes);
@@ -240,14 +254,25 @@ pub(super) fn start(
             first_line(said).trim_end_matches('.')
         ));
     }
-    let conflicted = gitstate::unmerged(&here.folder);
+    // Fail closed (#8632): a list git could not give, read as empty, would commit the merge
+    // with its conflicts in it.
+    let unread = |said: String| {
+        format!(
+            "the merge of {} into {label} stopped, and git could not list the conflicted files: \
+             {}. Resolve them in the folder, then `purlis worktree update --continue`; or \
+             `purlis worktree update --abort` puts the branch back where it was",
+            brought.base,
+            first_line(&said).trim_end_matches('.')
+        )
+    };
+    let conflicted = gitstate::unmerged_read(&here.folder).map_err(unread)?;
     if take_base_baselines {
         take_the_bases_copy(here, &note.onto, &conflicted)?;
     }
-    let left = gitstate::unmerged(&here.folder);
+    let left = gitstate::unmerged_read(&here.folder).map_err(unread)?;
     if left.is_empty() {
-        committed(here, &note)?;
-        return Ok(finished(here, &note, &brought, say));
+        committed(here, &note, None)?;
+        return Ok(finished(here, &note, brought, say));
     }
     let mut stopped = format!(
         "the merge of {} into {label} stopped on a conflict in {}. Resolve them in the folder, \
@@ -347,10 +372,10 @@ fn each_of(here: &Here, args: &[&str], paths: &[&String]) -> Result<(), String> 
     Ok(())
 }
 
-/// The stopped merge committed, as what is staged and nothing else, with the message purlis wrote
-/// and no text from git's own notes of the conflict.
-fn committed(here: &Here, note: &Note) -> Result<(), String> {
-    let message = note.message();
+/// The stopped merge committed, as what is staged and nothing else, with `message` where one is
+/// given (#8364), else the message purlis wrote, and no text from git's own notes of the conflict.
+fn committed(here: &Here, note: &Note, message: Option<&str>) -> Result<(), String> {
+    let message = message.map_or_else(|| note.message(), str::to_owned);
     let mut args: Vec<&str> = MERGE.to_vec();
     args.extend([
         "commit",
@@ -413,20 +438,28 @@ fn finished(here: &Here, note: &Note, brought: &Brought, say: &mut dyn FnMut(Say
     0
 }
 
-/// `--continue`: the files git named staged, once resolved, and the merge committed.
-pub(super) fn go_on(here: &Here, say: &mut dyn FnMut(Say)) -> Result<u8, String> {
+/// `--continue`: the whole resolution staged ([`stage_the_resolution`]), and the merge committed
+/// with `message` where one is given.
+pub(super) fn go_on(
+    here: &Here,
+    message: Option<&str>,
+    say: &mut dyn FnMut(Say),
+) -> Result<u8, String> {
     let label = &here.label;
+    // As a brokered commit's message is (#1476): asked before anything is staged.
+    if let Some(message) = message {
+        broker::message_ok(message)
+            .and_then(|()| broker::trailers_ok(message))
+            .map_err(|why| format!("{why}. Nothing was staged or committed in {label}"))?;
+    }
     let note = Note::of_the_stopped_merge(here).ok_or_else(|| {
         format!(
             "the merge stopped in {label} is not one purlis started: finish it from your own \
              terminal"
         )
     })?;
-    let files = gitstate::unmerged(&here.folder);
-    if !files.is_empty() {
-        stage_resolved(here, &files)?;
-    }
-    committed(here, &note)?;
+    stage_the_resolution(here)?;
+    committed(here, &note, message)?;
     signed(here, &note, say);
     Note::remove(&here.notes);
     NewBase::recorded(here, &note.branch, say);

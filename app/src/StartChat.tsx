@@ -42,8 +42,10 @@ import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { Select } from "./ui/select/Select";
 import { reachableWords, START_WITHOUT_SANDBOX, startAnswer } from "./StartChatApproval";
 import { Reserved } from "./ui/dialog/Reserved";
+import { sentSaid, stepSaid } from "./poolsetup/stepWords";
+import { useStepUnderWay } from "./useStepUnderWay";
 import { RaiseLimit } from "./RaiseLimit";
-import type { Offered, Shown } from "./bindings";
+import type { Offered, Shown, StartStep } from "./bindings";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
 import type { VaultEntries } from "./VaultEntryPicker";
 
@@ -260,6 +262,7 @@ export function StartChat({
   place,
   starting = false,
   readStage,
+  readStep,
   prefer,
   trouble,
   signIn,
@@ -291,6 +294,12 @@ export function StartChat({
   starting?: boolean;
   /** Where the runner of this start has got to, asked while it waits (#3709). */
   readStage?: (runsOn: RunsOnPick | null) => Promise<RunnerStage | undefined>;
+  /**
+   * The step of the step contract the start in flight is on (`runner_start`), or none, asked
+   * each second while it starts (#7865): said in plain words, with the seconds since Start, and
+   * how much of a large send has gone (#3070).
+   */
+  readStep?: () => Promise<StartStep | null>;
   /**
    * The harness (a profile's `kind`) to start on, when something already knows which one is
    * wanted — a harness started by hand in a shell tab, opened as a chat instead (ADR 0062).
@@ -491,9 +500,29 @@ export function StartChat({
       setHostSlow(false);
     };
   }, [starting]);
+  // **What a start is doing, from its first second** (#7865 part 2): the step it is on, in plain
+  // words, and the seconds since Start, read at once and each second while the window is shown.
+  // The last step said is kept through a read of none, between steps or while a runner works on
+  // its own machine. Never a budget: a start takes the time it takes.
+  const { step: lastStep, seconds: stepSeconds } = useStepUnderWay(starting, readStep, true);
   const [stage, setStage] = useState<RunnerStage | undefined>();
   /** Where the start in flight chose to run, which its stage line is read for. */
   const [startedOn, setStartedOn] = useState<RunsOnPick | undefined>();
+  // The place the start was pressed for, as the stage line reads: its pool, else the levels'.
+  const stepPool =
+    startedOn !== undefined
+      ? startedOn.pool
+      : runsOn === undefined || runsOn.at_root
+        ? null
+        : runsOn.pool;
+  const stepLine =
+    stepSeconds !== undefined && lastStep !== undefined
+      ? {
+          words: `${stepSaid(lastStep.name, stepPool ?? "this machine")}…`,
+          sent: sentSaid(lastStep.sent),
+          seconds: stepSeconds,
+        }
+      : undefined;
   useEffect(() => {
     if (!hostSlow || readStage === undefined) return;
     let left = false;
@@ -877,6 +906,14 @@ export function StartChat({
           <span className="start-chat-summary" role="status" data-testid="start-chat-stage">
             <strong>{stage.said}</strong> {stage.more}
             {stage.cluster_said !== null && ` The cluster says: ${stage.cluster_said}`}
+          </span>
+        ) : stepLine !== undefined ? (
+          <span className="start-chat-summary" data-testid="start-chat-step">
+            {/* Heard once a step, not each second: the seconds are beside the live region. */}
+            {/* So is how much of a send has gone, which changes as often (#3070). */}
+            <span role="status">{stepLine.words}</span>{" "}
+            {stepLine.sent !== undefined && <span>{stepLine.sent}, </span>}
+            <span>{stepLine.seconds} s</span>
           </span>
         ) : hostSlow ? (
           <span className="start-chat-summary" role="status" data-testid="start-chat-host">

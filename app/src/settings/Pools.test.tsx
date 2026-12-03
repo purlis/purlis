@@ -89,6 +89,7 @@ let namedBy: PoolNamedBy[];
 let heldRunners: string[];
 /** What each removal was told to discard (#4860). */
 let discarded: unknown[];
+let despiteChecks: boolean[] = [];
 /** What Remove answers, where a test says: a `throw`n refusal or a PoolRemoval. */
 let removeCame: { refused: string } | PoolRemoval | undefined;
 let forgotten: unknown[];
@@ -146,6 +147,7 @@ beforeEach(() => {
   namedBy = [];
   heldRunners = [];
   discarded = [];
+  despiteChecks = [];
   removeCame = undefined;
   forgotten = [];
   mockIPC(
@@ -189,6 +191,12 @@ beforeEach(() => {
       if (cmd === "set_remote_pool_owned") {
         pools = pools.map((one) =>
           one.name === a.name ? { ...one, owned: a.owned as boolean } : one,
+        );
+        return null;
+      }
+      if (cmd === "set_pool_warms_on_open") {
+        pools = pools.map((one) =>
+          one.name === a.name ? { ...one, warms_on_open: a.on as boolean } : one,
         );
         return null;
       }
@@ -246,6 +254,7 @@ beforeEach(() => {
       if (cmd === "remove_docker_pool") {
         removed.push(a.name);
         discarded.push(a.discarding);
+        despiteChecks.push(a.despiteItsCheck as boolean);
         if (removeCame !== undefined && "refused" in removeCame) throw removeCame.refused;
         if (removeCame !== undefined) return removeCame;
         pools = pools.filter((one) => one.name !== a.name);
@@ -1467,6 +1476,31 @@ describe("A cluster pool (#3292)", () => {
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
   });
 
+  it("over SSH connects when a project opens until the person turns it off (#7866)", async () => {
+    pools = [{ ...onAnother(true), warms_on_open: true }];
+    const group = await poolsGroup();
+    const warm = await within(group).findByRole("switch", {
+      name: "Connect to lab when a project opens",
+    });
+    expect(warm).toBeChecked();
+    expect(warm).toHaveAccessibleDescription(/purlis connects to lab and checks its engine/);
+    await userEvent.click(warm);
+    await waitFor(() => expect(pools[0]?.warms_on_open).toBe(false));
+    expect(calls.filter((call) => call.cmd === "set_pool_warms_on_open")[0]?.args).toEqual({
+      name: "build-box",
+      on: false,
+    });
+    await waitFor(() => expect(warm).not.toBeChecked());
+    expect(warm).toHaveAccessibleDescription(/only when a chat needs it/);
+  });
+
+  it("on this machine has no connection to make when a project opens (#7866)", async () => {
+    pools = [a_pool("builds")];
+    const group = await poolsGroup();
+    await within(group).findByRole("button", { name: "Remove pool builds" });
+    expect(within(group).queryByRole("switch", { name: /when a project opens/ })).toBeNull();
+  });
+
   it("on another machine sends nothing while the keyboard moves through the answers (#6271)", async () => {
     pools = [onAnother(true)];
     const group = await poolsGroup();
@@ -1565,10 +1599,12 @@ describe("A cluster pool (#3292)", () => {
     const forget = await within(group).findByRole("button", { name: "Forget it here" });
     expect(
       within(group).getByText(
-        /lab didn.t answer on port 22\..*Nothing was removed\. Forget it here forgets pool build-box on this machine without contacting lab\. Its runner.s container and home volume stay on lab\. lab still lists this machine as the runner.s peer\./,
+        /lab didn.t answer on port 22\..*Nothing was removed\. Forget it here forgets pool build-box on this machine without contacting lab\. Whatever may be left on lab stays there: its runner.s container and home volume, the browsers it ran, and the logins given on it\. lab still lists this machine as the runner.s peer\./,
       ),
     ).toBeInTheDocument();
     expect(forgotten).toEqual([]);
+    // A machine that doesn't answer is never contacted: Forget alone.
+    expect(within(group).queryByRole("button", { name: "Remove" })).toBeNull();
     await userEvent.click(forget);
     await waitFor(() => expect(forgotten).toEqual(["build-box"]));
     await waitFor(() =>
@@ -1582,7 +1618,30 @@ describe("A cluster pool (#3292)", () => {
     expect(within(group).queryByRole("button", { name: "Forget it here" })).toBeNull();
   });
 
-  it("on another machine that answers and refuses offers no Forget it here", async () => {
+  it("on another machine that answers and refuses offers Remove beside Forget it here, and Remove goes on to clean it (#7187)", async () => {
+    pools = [onAnother(true)];
+    removeCame = {
+      state: "refused",
+      why: "lab didn't accept your sign-in.",
+      host: "lab",
+    };
+    const group = await poolsGroup();
+    await removeIt(group, "build-box");
+    expect(await within(group).findByRole("button", { name: "Forget it here" })).toBeEnabled();
+    expect(despiteChecks).toEqual([false]);
+    // Remove, beside Forget: asked again, it goes on instead of stopping at the check.
+    removeCame = undefined;
+    await userEvent.click(within(group).getByRole("button", { name: "Remove" }));
+    const asked = await screen.findByRole("alertdialog", { name: "Remove pool build-box?" });
+    await waitFor(() =>
+      expect(within(asked).getByRole("button", { name: "Remove pool" })).toBeEnabled(),
+    );
+    await userEvent.click(within(asked).getByRole("button", { name: "Remove pool" }));
+    await waitFor(() => expect(despiteChecks).toEqual([false, true]));
+    expect(forgotten).toEqual([]);
+  });
+
+  it("on another machine that answers and refuses with no offer of Forget it here is only an error", async () => {
     pools = [onAnother(true)];
     removeCame = { refused: "lab didn't accept your sign-in." };
     const group = await poolsGroup();

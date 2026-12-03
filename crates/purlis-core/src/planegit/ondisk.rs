@@ -252,6 +252,60 @@ pub(crate) enum PutBack<'a> {
     /// commit would carry. It carries every file that was staged, all put back where git could
     /// not say which are held.
     Conflicted(&'a [String]),
+    /// As the index had them before they were staged, each row as [`index_rows`] read it then:
+    /// a stopped merge's or rebase's other files, where `HEAD` may not have the file at all
+    /// (one the base added), so putting it back as `HEAD` has it would untrack it. A path with
+    /// no row then has none again.
+    AsBefore(&'a [String]),
+}
+
+/// **The index's rows of `paths` in the repository at `root`, as `ls-files -s` writes them**
+/// (`<mode> <object> <stage>\t<path>`), each path read letter for letter: what
+/// [`PutBack::AsBefore`] puts back.
+pub(crate) fn index_rows(root: &Path, paths: &[String]) -> Result<Vec<String>, String> {
+    let mut rows = Vec::new();
+    for part in paths.chunks(UNSTAGED_AT_ONCE) {
+        let specs: Vec<String> = part.iter().map(|path| super::literally(path)).collect();
+        let mut args = vec!["ls-files", "-s", "-z", "--"];
+        args.extend(specs.iter().map(String::as_str));
+        rows.extend(listed(root, &args)?);
+    }
+    Ok(rows)
+}
+
+/// The path of an `ls-files -s` row.
+fn row_path(row: &str) -> Option<&str> {
+    row.split_once('\t').map(|(_, path)| path)
+}
+
+/// Puts each of `held` back in the index of the repository at `root` as `rows` had it, in one
+/// index write: a path with no row in `rows` is taken out. Every path is taken out first, all
+/// its stages, so a saved row at stage 1 to 3 never lands beside the stage-0 entry staging
+/// left, which `git fsck` calls broken and `merge --abort` cannot undo.
+fn restore_rows(root: &Path, held: &[Held], rows: &[String]) -> Result<(), String> {
+    let mut ours: Vec<&str> = held.iter().map(|one| one.path.as_str()).collect();
+    ours.sort_unstable();
+    ours.dedup();
+    if ours.is_empty() {
+        return Ok(());
+    }
+    let none = no_object(root, None)?;
+    let mut lines = Vec::new();
+    for path in &ours {
+        lines.extend_from_slice(format!("0 {none}\t{path}\0").as_bytes());
+    }
+    for row in rows {
+        if row_path(row).is_some_and(|path| ours.binary_search(&path).is_ok()) {
+            lines.extend_from_slice(row.as_bytes());
+            lines.push(0);
+        }
+    }
+    written(git::run_with_input(
+        root,
+        &["update-index", "-z", "--index-info"],
+        lines,
+        super::WRITE,
+    ))
 }
 
 /// **What a save of the repository at `root` says where [`not_as_staged`] answered `found`**,
@@ -323,6 +377,18 @@ pub(crate) fn refused_into(
                         .collect();
                     put_back_and_forget(root, &all, back)
                 }
+                // Every file staged goes back as the index had it before, as below.
+                PutBack::AsBefore(rows) => {
+                    let all: Vec<Held> = rows
+                        .iter()
+                        .filter_map(|row| row_path(row))
+                        .map(|path| Held {
+                            path: path.to_owned(),
+                            why: Why::Changed,
+                        })
+                        .collect();
+                    put_back_and_forget(root, &all, back)
+                }
             };
             return Some(Refusal {
                 named: vec![format!(
@@ -367,6 +433,12 @@ fn put_back(root: &Path, held: &[Held], back: PutBack<'_>) -> (bool, String) {
                 "Nothing was committed, and those files are marked as conflicted again.".to_owned(),
             );
         }
+        (PutBack::AsBefore(_), Ok(())) => {
+            return (
+                true,
+                "Nothing was committed, and those files are staged as they were before.".to_owned(),
+            );
+        }
         (PutBack::AsHead, Err(said)) => format!(
             "Nothing was committed, and git could not take those files out of the index again \
              ({said}). Unstage them with `git reset -- <path>` before committing."
@@ -375,14 +447,20 @@ fn put_back(root: &Path, held: &[Held], back: PutBack<'_>) -> (bool, String) {
             "Nothing was committed, and git could not mark those files as conflicted again \
              ({said}). Finish or abort the rebase from your own terminal."
         ),
+        (PutBack::AsBefore(_), Err(said)) => format!(
+            "Nothing was committed, and git could not stage those files as they were before \
+             ({said}). Finish or abort the rebase or merge from your own terminal."
+        ),
     };
     (false, then)
 }
 
-/// [`unstage`], or for a stopped rebase's resolved files their conflict restored.
+/// [`unstage`], or for a stopped rebase's resolved files their conflict restored, or each row
+/// as the index had it before ([`PutBack::AsBefore`]).
 fn unstage_as(root: &Path, held: &[Held], back: PutBack<'_>) -> Result<(), String> {
     match back {
         PutBack::AsHead => unstage(root, held),
+        PutBack::AsBefore(rows) => restore_rows(root, held, rows),
         // `update-index` takes paths, not pathspecs: each is the file of that name.
         PutBack::Conflicted(_) => {
             for part in held.chunks(UNSTAGED_AT_ONCE) {
@@ -1076,6 +1154,8 @@ fn hash_all(root: &Path, hashing: Vec<Hashing>) -> Vec<Blob> {
             .collect();
     }
     let isolation = git::isolation();
+    // And what it starts counts where this thread's does (#7892).
+    let counting = crate::forklock::counting::carried();
     let count = hashing.len();
     let queue = std::sync::Mutex::new(hashing.into_iter().enumerate());
     let done = std::sync::Mutex::new(Vec::with_capacity(count));
@@ -1083,19 +1163,21 @@ fn hash_all(root: &Path, hashing: Vec<Hashing>) -> Vec<Blob> {
         for _ in 0..threads {
             scope.spawn(|| {
                 git::within(isolation.as_ref(), || {
-                    loop {
-                        let next = queue
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .next();
-                        let Some((at, one)) = next else {
-                            break;
-                        };
-                        let sha = hash_one(root, one.what, &one.path);
-                        done.lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push((at, one.path, one.mode, sha));
-                    }
+                    counting.within(|| {
+                        loop {
+                            let next = queue
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .next();
+                            let Some((at, one)) = next else {
+                                break;
+                            };
+                            let sha = hash_one(root, one.what, &one.path);
+                            done.lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .push((at, one.path, one.mode, sha));
+                        }
+                    })
                 });
             });
         }
@@ -1180,6 +1262,10 @@ pub(crate) fn refused_unstaged(held: &[Held], back: PutBack<'_>) -> Option<Refus
         named: named(held),
         then: match back {
             PutBack::AsHead => "Nothing was staged or committed.".to_owned(),
+            // The files git named as conflicted are staged by now: only these were not.
+            PutBack::AsBefore(_) => {
+                "Nothing was committed, and those files were not staged.".to_owned()
+            }
             PutBack::Conflicted(_) => {
                 "Nothing was committed, and those files are marked as conflicted again.".to_owned()
             }

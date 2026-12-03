@@ -3,6 +3,7 @@
 
 import { ALLOWED_LIST, askSettingsLink, OPEN_ALLOWED_LIST } from "./settings/links";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -241,8 +242,13 @@ export const NOTICES = "Notices";
  * there, a Smart close that stopped. Each has Dismiss, and Go to chat where it is about one; a
  * refused dispatch has its own three answers. **Mark all read and Dismiss all act on updates
  * alone** (I-10): an ask is never answered in bulk, so neither button is drawn among them.
+ *
+ * **Memoised** (FS-W3, #7911): what it is handed to draw inside it (`notices`, `project`,
+ * `quietTop`) is made once by the window and held while its props stand, so a draw of the window
+ * that moves nothing a part reads, such as a change to the project's settings, draws none of its
+ * parts.
  */
-export function Inbox({
+export const Inbox = memo(function Inbox({
   part,
   plane,
   asks,
@@ -501,7 +507,14 @@ export function Inbox({
       : part !== "updates"
         ? { ...updates, rows: shownRows }
         : heldBy(hold, updates, shownRows, from === "project" ? teammatesClear : undefined);
-  const listed = (unheld ?? []).filter(scopeHolds(scope, sets));
+  const inScope = (unheld ?? []).filter(scopeHolds(scope, sets));
+  // A held forge act (#7685) is counted with the asks, and drawn by its own card below, with its
+  // two presses (`HeldActAsks`): never a row of its own as well. The scope narrows its cards as
+  // it narrows the rows, so what Asks draws is what it counts.
+  const listed = inScope.filter((ask) => ask.answer.via !== "held-act");
+  const heldActsListed = inScope.flatMap((ask) =>
+    ask.answer.via === "held-act" ? [ask.answer.ask] : [],
+  );
   /** This project's name, as its tab says it: every row is tagged with it and its workspace (ADR
    *  0121 decision 5, #6006). */
   const project = elsewhere?.waitingHere?.find((one) => one.plane === plane)?.project;
@@ -845,7 +858,7 @@ export function Inbox({
         </div>
       )}
       {/* **Held forge acts** (one login F2): a tag, release, CI-file push or fork a chat asked for. */}
-      {drawsAsks && <HeldActAsks plane={plane} />}
+      {drawsAsks && <HeldActAsks plane={plane} listed={heldActsListed} />}
       {drawsAsks && <DismissUndo hold={ignoring} cause="ask-ignored" said={ignoredSaid} />}
       {/* What was just dismissed, while its Undo stands (#5650). */}
       {(part === "updates" || part === "notices") && <DismissUndo hold={hold} />}
@@ -928,7 +941,7 @@ export function Inbox({
         {!drawsAsks ? null : asks === undefined ? (
           // Not read yet is not empty; what the window already knows waits wider is offered.
           <EmptyScope said={NOT_READ_YET} wider={wider} onWiden={widen} />
-        ) : rows.length === 0 ? (
+        ) : rows.length === 0 && heldActsListed.length === 0 ? (
           wider === undefined ? (
             <Empty
               recent={recent.slice(0, MOST_ANSWERED)}
@@ -1122,7 +1135,7 @@ export function Inbox({
   ) : (
     <SeenRowsOf.Provider value={seen}>{drawn}</SeenRowsOf.Provider>
   );
-}
+});
 
 /** Where the window's own lines are drawn in a project's Inbox, and how many there are. */
 export type WindowLines = {

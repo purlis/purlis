@@ -157,8 +157,8 @@ fn every() -> Vec<Row> {
             },
             ssh,
             "engine-silent",
-            "Docker on build-box didn't answer through SSH. Check that Docker is running there, \
-             then check again.",
+            "Docker on build-box isn't answering yet. purlis keeps trying; if Docker isn't running \
+             there, start it, then check again.",
             ActionId::CheckAgain,
         ),
         row(
@@ -402,6 +402,7 @@ fn variant(finding: &Finding) -> usize {
         Finding::NotSsh { .. } => 24,
         Finding::NotMetThrough { .. } => 25,
         Finding::KernelShort { .. } => 26,
+        Finding::ImageLate { .. } => 27,
     }
 }
 
@@ -423,7 +424,7 @@ fn facts(route: &str, finding: &Finding) -> Facts {
             ..Connecting::default()
         }),
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: super::super::cluster::ClusterFacts::default(),
     }
@@ -783,7 +784,8 @@ impl Stand {
              *'{{{{json .}}}}'*) cat \"$d/info\" ;;\n\
              *'image inspect'*) [ -f \"$d/inspect\" ] || {{ echo '[]'; echo 'Error: No such \
              image' >&2; exit 1; }}; cat \"$d/inspect\" ;;\n\
-             *'pull '*) cat \"$d/pull-said\" >&2 2>/dev/null; code=$(cat \"$d/pull-exit\" \
+             *'pull '*) [ -f \"$d/pull-hangs\" ] && exec sleep 60; \
+             cat \"$d/pull-said\" >&2 2>/dev/null; code=$(cat \"$d/pull-exit\" \
              2>/dev/null || echo 0); [ \"$code\" = 0 ] && cp \"$d/pulled\" \"$d/inspect\"; \
              exit $code ;;\n\
              esac\n"
@@ -885,6 +887,29 @@ fn a_download_that_fills_the_disk_is_a_full_disk() {
     );
 }
 
+/// **A download that runs out of its time is said so, not as a registry out of reach** (#8489):
+/// it may only be slow, and Check again carries it on.
+#[test]
+fn a_download_that_runs_out_of_its_time_is_late_not_unreachable() {
+    let stand = Stand::new();
+    stand.gone("inspect");
+    stand.set("pull-hangs", "");
+    let within = std::time::Duration::from_secs(2);
+    let found = engine(&stand.docker().pulls_within(within), "build-box", &ours());
+    assert_eq!(
+        found,
+        Err(Finding::ImageLate {
+            host: "build-box".into(),
+            within
+        })
+    );
+    let said = crate::poolsetup::connecting::said(&found.unwrap_err());
+    assert!(
+        said.contains("didn't finish within 2 seconds") && said.contains("Check again to carry on"),
+        "{said}"
+    );
+}
+
 /// **A disk that couldn't be measured passes, and is said so** (#6272 review): nothing is held
 /// up, and nothing says there is room.
 #[test]
@@ -974,6 +999,7 @@ fn connect_checks_the_engine_with_docker_info_alone() {
         Ok(Passed {
             checked: vec!["unconfined", "unsupported-architecture", "kernel-short"],
             disk_unmeasured: false,
+            timed: Vec::new(),
         })
     );
     stand.set("info", r#"{"OSType":"linux","Architecture":"riscv64"}"#);
@@ -1062,6 +1088,27 @@ fn an_image_that_cant_say_its_landlock_is_judged_by_the_hosts_release() {
     assert!(passed.checked.contains(&"disk-full"), "{passed:?}");
 }
 
+#[test]
+fn every_check_connect_ran_carries_its_time() {
+    let stand = Stand::new();
+    let passed = on_connect(&stand.docker(), "build-box").expect("passes");
+    let timed: Vec<&str> = passed.timed.iter().map(|one| one.cause).collect();
+    assert_eq!(
+        timed,
+        ["unconfined", "unsupported-architecture", "kernel-short"]
+    );
+    // What the window draws: one line per check, timed, and none of them waiting on anything,
+    // since a fast stand never runs past thirty seconds.
+    let lines = super::super::timing::lines(&passed.timed, "build-box");
+    assert_eq!(lines.iter().map(|one| one.cause).collect::<Vec<_>>(), timed);
+    assert!(
+        lines
+            .iter()
+            .all(|one| one.took_ms.is_some() && one.waiting_on.is_none()),
+        "{lines:?}"
+    );
+}
+
 /// **Connect says a short kernel up front, from `docker info` alone** (#7084): before an image
 /// is picked, the host's release is all there is to read, and nothing is run there.
 #[test]
@@ -1072,6 +1119,7 @@ fn connect_finds_a_short_kernel_from_docker_info_alone() {
         Ok(Passed {
             checked: vec!["unconfined", "unsupported-architecture", "kernel-short"],
             disk_unmeasured: false,
+            timed: Vec::new(),
         })
     );
     stand.set(

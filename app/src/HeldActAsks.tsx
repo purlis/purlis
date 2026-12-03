@@ -10,6 +10,8 @@ import { Button, ButtonRow } from "./ui/button/Button";
 import { Card, CardTitle } from "./ui/card/Card";
 import { Fact, Facts } from "./ui/card/Facts";
 import { CodeBlock } from "./ui/code/CodeBlock";
+import { Notice } from "./Notice";
+import { ForgeCiPermission } from "./ForgeCiPermission";
 
 /**
  * **Held forge acts in Asks** (one login F2; ADR 0128 D8): a tag, a release, a push that changes
@@ -25,6 +27,8 @@ import { CodeBlock } from "./ui/code/CodeBlock";
  *   what will be made; the second, naming the nonce the first returned, makes it.
  * - **Don't** puts the ask away and makes nothing, at either step.
  * - **Never a rule.** Nothing here is remembered: the next ask is asked afresh.
+ * - **A CI-file push that waits on the second sign-in** (`ci_sign_in`, #8265) says why, and
+ *   offers **Allow CI files** on its row; its push waits until the sign-in is made.
  */
 
 /** The verb of a kind's press, and what the sentence asked once more says it makes. */
@@ -46,6 +50,12 @@ export const askedSaid = (act: HeldActShown) =>
 export const onceMoreSaid = (act: HeldActShown) =>
   `Once more: ${verbsOf(act.kind).making}? It is made with your sign-in, as shown.`;
 
+/** What a CI-file push that waits on the second sign-in says on its row (#8265). */
+export const signInSaid = (act: HeldActShown) =>
+  act.ci_sign_in === null
+    ? undefined
+    : `This push waits on the sign-in that allows CI files for ${act.ci_sign_in.login} on ${act.ci_sign_in.host}: ${act.ci_sign_in.said}.`;
+
 /** Where the first press has been made: the nonce the second names. */
 export type FirstPress = { nonce: string; digest: string };
 
@@ -61,6 +71,7 @@ export function HeldActRow({
   onPress,
   onCancel,
   onDont,
+  onSignedIn,
 }: {
   act: HeldActShown;
   first?: FirstPress;
@@ -69,9 +80,13 @@ export function HeldActRow({
   onPress: () => void;
   onCancel: () => void;
   onDont: () => void;
+  /** The second sign-in this row offered was made or left: the asks are read again. */
+  onSignedIn?: () => void;
 }) {
   const verb = verbsOf(act.kind);
   const asking = first !== undefined;
+  const needs = act.ci_sign_in;
+  const [allowing, setAllowing] = useState(false);
   return (
     <Card as="li" variant="ask" aria-label={askedSaid(act)} data-ask={act.ask}>
       <CardTitle>{askedSaid(act)}</CardTitle>
@@ -83,10 +98,20 @@ export function HeldActRow({
         ))}
       </Facts>
       {act.body !== null && <CodeBlock label={act.body.label} text={act.body.text} />}
+      {needs !== null && <p role="status">{signInSaid(act)}</p>}
       {asking && <p role="status">{onceMoreSaid(act)}</p>}
       {refused !== undefined && <p role="status">{refused}</p>}
       <ButtonRow size="sm">
-        <Button variant="primary" isDisabled={busy} onPress={onPress}>
+        {needs !== null && (
+          <Button variant="primary" isDisabled={busy} onPress={() => setAllowing(true)}>
+            Allow CI files
+          </Button>
+        )}
+        <Button
+          variant={needs === null ? "primary" : "secondary"}
+          isDisabled={busy || needs !== null}
+          onPress={onPress}
+        >
           {asking ? `Yes, ${verb.press.toLowerCase()}` : verb.press}
         </Button>
         {asking && (
@@ -98,6 +123,21 @@ export function HeldActRow({
           Don&apos;t
         </Button>
       </ButtonRow>
+      {allowing && needs !== null && (
+        <ForgeCiPermission
+          accountId={needs.account_id}
+          login={needs.login}
+          host={needs.host}
+          onDone={() => {
+            setAllowing(false);
+            onSignedIn?.();
+          }}
+          onCancel={() => {
+            setAllowing(false);
+            onSignedIn?.();
+          }}
+        />
+      )}
     </Card>
   );
 }
@@ -107,11 +147,24 @@ function without<T>(record: Record<number, T>, key: number): Record<number, T> {
   return Object.fromEntries(Object.entries(record).filter(([one]) => Number(one) !== key));
 }
 
-/** The asks of one project, as Asks draws them, each with its own two presses. */
-export function HeldActAsks({ plane }: { plane: PlaneId }) {
+/** `record` with only the asks still `listed`: an ask gone for any reason takes its entry along. */
+function listedOnly<T>(record: Record<number, T>, listed: readonly HeldActShown[]) {
+  return Object.fromEntries(
+    Object.entries(record).filter(([one]) => listed.some((act) => act.ask === Number(one))),
+  ) as Record<number, T>;
+}
+
+/**
+ * The asks of one project, as Asks draws them, each with its own two presses. `listed` is the
+ * asks the registry lists in Asks' scope now, by number: only those are drawn, so the cards agree
+ * with what Asks counts. Without it, every one the core holds is.
+ */
+export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readonly number[] }) {
   const [acts, setActs] = useState<readonly HeldActShown[]>([]);
   const [firsts, setFirsts] = useState<Record<number, FirstPress>>({});
   const [refusals, setRefusals] = useState<Record<number, string>>({});
+  /** Refusals that ended their ask with the press (a dead second sign-in), until dismissed. */
+  const [ended, setEnded] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState<number>();
   /** What the last act made, said where its row was: the ask is gone once it is made. */
   const [made, setMade] = useState<string>();
@@ -121,7 +174,12 @@ export function HeldActAsks({ plane }: { plane: PlaneId }) {
       .heldActsWaiting(plane)
       .then((listed) => {
         // A core that lists nothing (an older one, a test's stand-in) holds none.
-        if (listed?.status === "ok" && Array.isArray(listed.data)) setActs(listed.data);
+        if (listed?.status === "ok" && Array.isArray(listed.data)) {
+          const now = listed.data;
+          setActs(now);
+          setRefusals((was) => listedOnly(was, now));
+          setFirsts((was) => listedOnly(was, now));
+        }
       })
       .catch(() => undefined);
   }, [plane]);
@@ -149,8 +207,20 @@ export function HeldActAsks({ plane }: { plane: PlaneId }) {
       .pressHeldAct(plane, act.ask, act.digest, first?.nonce ?? null)
       .then((answer) => {
         if (answer.status === "error") {
-          setRefusals((was) => ({ ...was, [act.ask]: answer.error }));
-          return;
+          const said = answer.error;
+          // Whether this press ended the ask is read off the list right after it: an ask that
+          // waits again keeps its refusal on its row, one that is gone says it where the row was.
+          return commands
+            .heldActsWaiting(plane)
+            .then((listed) => {
+              const gone =
+                listed?.status === "ok" &&
+                Array.isArray(listed.data) &&
+                !listed.data.some((one) => one.ask === act.ask);
+              if (gone) setEnded((was) => ({ ...was, [act.ask]: said }));
+              else setRefusals((was) => ({ ...was, [act.ask]: said }));
+            })
+            .catch(() => setRefusals((was) => ({ ...was, [act.ask]: said })));
         }
         if (answer.data.step === "asks-once-more") {
           const again = answer.data;
@@ -183,16 +253,29 @@ export function HeldActAsks({ plane }: { plane: PlaneId }) {
       .finally(() => {
         setBusy(undefined);
         setFirsts((was) => without(was, act.ask));
+        setRefusals((was) => without(was, act.ask));
         asksMoved(plane);
       });
   };
 
-  if (acts.length === 0 && made === undefined) return null;
+  const endedSaid = Object.entries(ended);
+  const drawn = listed === undefined ? acts : acts.filter((act) => listed.includes(act.ask));
+  if (drawn.length === 0 && made === undefined && endedSaid.length === 0) return null;
   return (
     <>
       {made !== undefined && <p role="status">{made}</p>}
+      {endedSaid.map(([ask, said]) => (
+        <Notice
+          key={`ended-${ask}`}
+          cause={`held-act-ended:${plane}:${ask}`}
+          tone="trouble"
+          onDismiss={() => setEnded((was) => without(was, Number(ask)))}
+        >
+          {said}
+        </Notice>
+      ))}
       <ul aria-label="Held forge acts" className="held-acts">
-        {acts.map((act) => (
+        {drawn.map((act) => (
           <HeldActRow
             key={act.ask}
             act={act}
@@ -202,6 +285,7 @@ export function HeldActAsks({ plane }: { plane: PlaneId }) {
             onPress={() => press(act)}
             onCancel={() => setFirsts((was) => without(was, act.ask))}
             onDont={() => dont(act)}
+            onSignedIn={read}
           />
         ))}
       </ul>

@@ -51,7 +51,7 @@ pub async fn persona_create(
     parent: Option<String>,
 ) -> Result<Vec<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("persona_create", WRITING, move || {
         let said = create_in(
             held.root(),
             &held.chats().skills_now(),
@@ -127,7 +127,7 @@ pub async fn persona_remove(
     name: String,
 ) -> Result<Vec<String>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("persona_remove", WRITING, move || {
         let said = remove_in(held.root(), &name);
         // A removed persona's grants are in force for no chat (#1504): the core marked the
         // name gone, and the grants made for one chat that name it are this app's to end.
@@ -190,7 +190,10 @@ pub async fn persona_marks(
     plane: PlaneId,
 ) -> Result<Vec<PersonaMark>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the personas' icons", move || marks_in(held.root())).await
+    crate::answer("persona_marks", "reading the personas' icons", move || {
+        marks_in(held.root())
+    })
+    .await
 }
 
 /// The marks themselves, against a root the registry has already vouched for.
@@ -228,7 +231,7 @@ pub async fn persona_mark_set(
     colour: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("persona_mark_set", WRITING, move || {
         let said =
             purlis_core::personamark::set(held.root(), &name, icon.as_deref(), colour.as_deref());
         held.wrote(&["personas".to_owned()]);
@@ -253,12 +256,16 @@ pub async fn persona_edit(
     let root = planes.held(&plane)?.root().to_path_buf();
     // Off the window's thread (#1949): the definition is found on the disk and handed to the
     // system's opener, which starts a program.
-    crate::off_the_window("opening the persona's definition", move || {
-        let file = definition_of(&root, &name)?;
-        app.opener()
-            .open_path(file.to_string_lossy(), None::<&str>)
-            .map_err(|e| format!("the system did not open {}: {e}", file.display()))
-    })
+    crate::answer(
+        "persona_edit",
+        "opening the persona's definition",
+        move || {
+            let file = definition_of(&root, &name)?;
+            app.opener()
+                .open_path(file.to_string_lossy(), None::<&str>)
+                .map_err(|e| format!("the system did not open {}: {e}", file.display()))
+        },
+    )
     .await
 }
 
@@ -286,9 +293,11 @@ pub async fn persona_profile(
     name: String,
 ) -> Result<PersonaProfile, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading the persona's profile", move || {
-        profile_in(held.root(), &name)
-    })
+    crate::answer(
+        "persona_profile",
+        "reading the persona's profile",
+        move || profile_in(held.root(), &name),
+    )
     .await
 }
 
@@ -324,7 +333,7 @@ pub async fn persona_set_profile(
     profile: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(WRITING, move || {
+    crate::answer("persona_set_profile", WRITING, move || {
         let set = purlis_core::personaprofile::set(held.root(), &name, profile.as_deref());
         held.wrote(&["personas".to_owned()]);
         set

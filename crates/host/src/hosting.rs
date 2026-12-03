@@ -601,6 +601,16 @@ const MOST_WINDOWS_KEPT: usize = 16;
 /// The most notices a subscriber's queue holds before it is let go of.
 const MOST_NOTICES_QUEUED: usize = 1024;
 
+/// **How long a start waits for a runner whose link is down, for every kind of pool** (#7187):
+/// the way a cluster pool's start waits for its runner. It is the window's own 30 seconds
+/// before "Reconnecting…" says why (#7135), so a start that gives up says it as that notice
+/// does. A key changed or a runner gone is never waited out.
+pub const LINK_DOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// **The longest a start on a relayed runner takes** (#7187): three minutes, after which it
+/// fails naming the step it was stuck on, so nothing on the remote path hangs for ever.
+pub const START_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
+
 /// The hosted programs and the projects they are in: what answers the session protocol on
 /// every link. A clone is the same host.
 #[derive(Clone)]
@@ -643,6 +653,8 @@ struct Inner {
     /// The window each link this host relays is named, across every relay its links make
     /// (#2744): one link holds a name at a time.
     claimed: crate::relay::Claimed,
+    /// The window's notes of what this host's relays send on (#3380), shared as `claimed` is.
+    relayed_notes: crate::relay::KeptNotes,
     /// What moves code in a project this host keeps (#2046): the binary's, or nothing, and every
     /// transfer is refused.
     code: OnceLock<Arc<dyn crate::code::Code>>,
@@ -656,6 +668,12 @@ struct Inner {
     drains: OnceLock<crate::routing::DrainsTo>,
     /// What asks for a suspended runner it relays to to run again, as a chat starts there (#3980).
     runs_again: OnceLock<crate::routing::RunsAgain>,
+    /// How long a start waits for a runner whose link is down (#7187): [`LINK_DOWN_WAIT`]
+    /// unless a test holds it shorter.
+    link_down_wait: OnceLock<std::time::Duration>,
+    /// The longest a start on a relayed runner takes (#7187): [`START_WITHIN`] unless a test
+    /// holds it shorter.
+    start_within: OnceLock<std::time::Duration>,
     /// Until when a start waits for each runner asked to run again (#4403), by `<pool>/<runner>`:
     /// a wake is one word on its Claim, and every link's start waits for that one wake.
     waking: Mutex<HashMap<String, std::time::Instant>>,
@@ -996,6 +1014,9 @@ struct Hosted {
     process: Option<u32>,
     /// Where it started, where its start said: what its project's saver asks.
     cwd: Option<PathBuf>,
+    /// Whether its id is its chat's own, as its start named it (ADR 0066), not one minted here:
+    /// only such an id can be matched to a claim (`open_chats_of`, H1.1).
+    named: bool,
     ended: bool,
     /// How it ended, once it has: what a window that comes back is told (#2006).
     exit: Option<Exit>,
@@ -1041,6 +1062,10 @@ struct Hosted {
     /// launch said (1.89): kept in memory alone, for a window that takes it back, as
     /// [`Self::prompt_key`] is.
     pools_held: Option<Vec<String>>,
+    /// **The policy it started under, as its window's launch's `PURLIS_POLICY` spelled it** (1.105,
+    /// #7729, R11): kept for a window that takes it back after it restarted, and on its host
+    /// record line. Never from anything the chat sent; none for a start this host composed.
+    start_policy: Option<String>,
 }
 
 /// **Who opened a hosted program** (#2050): a link of this host's own (its window), or a link
@@ -1272,11 +1297,14 @@ impl Hosting {
                 elsewhere: OnceLock::new(),
                 relays: OnceLock::new(),
                 claimed: Arc::default(),
+                relayed_notes: Arc::default(),
                 code: OnceLock::new(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
                 drains: OnceLock::new(),
                 runs_again: OnceLock::new(),
+                link_down_wait: OnceLock::new(),
+                start_within: OnceLock::new(),
                 waking: Mutex::default(),
                 runners,
                 unattended: crate::unattended::Links::default(),
@@ -1514,6 +1542,39 @@ impl Hosting {
         self
     }
 
+    /// This host, a start waiting `wait` for a runner whose link is down instead of
+    /// [`LINK_DOWN_WAIT`].
+    #[must_use]
+    pub fn waiting_for_a_down_link(self, wait: std::time::Duration) -> Hosting {
+        let _ = self.inner.link_down_wait.set(wait);
+        self
+    }
+
+    /// This host, a start on a relayed runner held to `within` instead of [`START_WITHIN`].
+    #[must_use]
+    pub fn starting_within(self, within: std::time::Duration) -> Hosting {
+        let _ = self.inner.start_within.set(within);
+        self
+    }
+
+    /// The longest a start on a relayed runner takes (#7187).
+    pub(crate) fn start_within(&self) -> std::time::Duration {
+        self.inner
+            .start_within
+            .get()
+            .copied()
+            .unwrap_or(START_WITHIN)
+    }
+
+    /// How long a start waits for a runner whose link is down (#7187).
+    pub(crate) fn link_down_wait(&self) -> std::time::Duration {
+        self.inner
+            .link_down_wait
+            .get()
+            .copied()
+            .unwrap_or(LINK_DOWN_WAIT)
+    }
+
     /// Whether this host is stopped: nothing wakes a runner meanwhile (#2051, #4403).
     pub(crate) fn is_stopped(&self) -> bool {
         self.inner.switch.is_stopped()
@@ -1569,6 +1630,21 @@ impl Hosting {
     /// The names this host's relayed links hold (#2744), which every relay it makes shares.
     pub(crate) fn claimed(&self) -> crate::relay::Claimed {
         Arc::clone(&self.inner.claimed)
+    }
+
+    /// The window's notes of the programs this host's relays send on (#3380), which every
+    /// relay it makes shares.
+    pub(crate) fn relayed_notes(&self) -> crate::relay::KeptNotes {
+        Arc::clone(&self.inner.relayed_notes)
+    }
+
+    /// How many of the window's notes this host keeps for the programs it relays (#3380).
+    pub fn relayed_notes_kept(&self) -> usize {
+        self.inner
+            .relayed_notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     /// A host that moves code in the projects it keeps with `code` (`take_code`, `give_code`,
@@ -2303,6 +2379,18 @@ impl Hosting {
         self.let_through(&start, peer)?;
         a_note_that_fits(start.note.as_ref())?;
         let _starting = self.starting(&start)?;
+        // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
+        // so this line in the runner's log joins the window's.
+        let step = purlis_session_protocol::steps::begin(
+            purlis_session_protocol::steps::Name::HarnessSpawn,
+        )
+        .of_start(
+            start
+                .start
+                .as_deref()
+                .and_then(purlis_session_protocol::steps::StartId::parse)
+                .as_ref(),
+        );
         let start = ids_of(start, peer.scope());
         let size = Size {
             columns: start.cols.unwrap_or(80),
@@ -2394,6 +2482,8 @@ impl Hosting {
         // window's launch says where it runs, never where it reports (#2000).
         let channel = self.channel(&at);
         let mut start = start;
+        // Whether that id is its chat's own, as the start named it, before it is set below.
+        let named = start.program.is_some();
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
         let started_by = peer.scope();
@@ -2418,6 +2508,11 @@ impl Hosting {
         };
         // Its prompt key (#3369): the window's launch's, or one minted here for a chat's harness
         // this host composes, as its token is issued here.
+        // **The policy it starts under** (1.105, #7729, R11), as its window's launch spelled it.
+        let start_policy = start
+            .launch
+            .as_ref()
+            .and_then(purlis_session_protocol::session::start_policy_of);
         let prompt_key = match &start.launch {
             Some(launch) => launch.prompt_key.clone(),
             None if start.kind == ProgramKind::Harness => match session::PromptKey::mint() {
@@ -2571,6 +2666,7 @@ impl Hosting {
                         .and_then(|launch| launch.cwd.as_ref())
                         .map(PathBuf::from)
                         .or(cwd),
+                    named,
                     ended: false,
                     exit: None,
                     stopping: Arc::clone(&stopping),
@@ -2589,6 +2685,7 @@ impl Hosting {
                         .launch
                         .as_ref()
                         .and_then(|launch| launch.pools_held.clone()),
+                    start_policy: start_policy.clone(),
                 },
             );
             Some(windowless)
@@ -2615,6 +2712,7 @@ impl Hosting {
                 boot: crate::hostrecord::this_boot(),
                 sandbox: Some(sandbox.clone()),
                 ends_strays,
+                policy: start_policy.clone(),
             });
         }
         // A stop thrown while this one was being started: it is listed by now, so either the
@@ -2687,6 +2785,7 @@ impl Hosting {
         });
         // How it runs sandboxed, as recorded above: what a window that started it by its names
         // judges it by (1.29, #2692).
+        step.done();
         Ok(Answer::ProgramStarted {
             program,
             number: Some(number),
@@ -2819,6 +2918,8 @@ impl Hosting {
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.
                 cwd: None,
+                // No chat's: `open_chats_of` answers no browser.
+                named: false,
                 ended: false,
                 exit: None,
                 stopping,
@@ -2844,6 +2945,7 @@ impl Hosting {
                 armed_skills: None,
                 skills_not_there: None,
                 pools_held: None,
+                start_policy: None,
             },
         );
         drop(state);
@@ -3056,6 +3158,58 @@ impl Hosting {
         Ok(Answer::Done)
     }
 
+    /// **Who is open in `project`** (1.104, H1.1): each chat program it has that no client has
+    /// closed, running or ended, as held on this link and opened for the window that asks, by
+    /// number. A browser is no chat. Its id only where its start named it, so a minted one is
+    /// matched to no claim. A link between hosts that named no window is refused: it could be
+    /// answered no chat, which would read as nobody open rather than as not known. So is a
+    /// chat standing in a folder whose path is not UTF-8: it is never sent as another path.
+    fn open_chats_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
+        let state = self.state();
+        let at = held_by(&state, project, link_of(peer))
+            .cloned()
+            .ok_or_else(|| no_such_project(project))?;
+        let asked_for = opened_by(&state, peer);
+        if asked_for == OpenedBy::Relayed(None) {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "who is open is answered only to a window, and this link named none".into(),
+            });
+        }
+        let mut chats: Vec<session::OpenChat> = state
+            .programs
+            .iter()
+            .filter(|(_, hosted)| {
+                hosted.at == at
+                    && hosted.kind != ProgramKind::Browser
+                    && (asked_for == OpenedBy::ThisHost || hosted.opened_by == asked_for)
+            })
+            .map(|(id, hosted)| {
+                // Sent as it is, or not at all: a path sent as some other path would leave the
+                // folder it stands in judged as one no chat stands in.
+                let cwd = match &hosted.cwd {
+                    Some(cwd) => Some(cwd.to_str().map(str::to_owned).ok_or_else(|| Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why: format!(
+                            "chat {} stands in a folder whose path is not UTF-8, which this \
+                             protocol cannot name: who is open is not answered",
+                            hosted.number
+                        ),
+                    })?),
+                    None => None,
+                };
+                Ok(session::OpenChat {
+                    chat: hosted.named.then(|| id.clone()),
+                    number: hosted.number,
+                    cwd,
+                    ended: hosted.ended,
+                })
+            })
+            .collect::<Result<_, Refusal>>()?;
+        chats.sort_by_key(|chat| chat.number);
+        Ok(Answer::OpenChats(chats))
+    }
+
     /// Every harness and shell `project` still has, running or ended, at the place the link
     /// `peer` came on holds it, which it must (#2006): what a window that comes back takes back,
     /// each with the place of the confinement it runs in. Each confinement it answers is named to
@@ -3127,6 +3281,7 @@ impl Hosting {
                 armed_skills: hosted.armed_skills.clone(),
                 skills_not_there: hosted.skills_not_there.clone(),
                 pools_held: hosted.pools_held.clone(),
+                start_policy: hosted.start_policy.clone(),
             })
             .collect();
         programs.sort_by(|a, b| (a.number, &a.program).cmp(&(b.number, &b.program)));
@@ -3275,6 +3430,47 @@ impl Hosting {
         Ok(Answer::Done)
     }
 
+    /// **Ends `program` as a hibernation** (#7630): its end is marked the host's lowest act
+    /// ([`Stopped::Hibernated`]) first, so any other act racing it wins, and the program is
+    /// stopped off the runtime. **Then its engine is dropped**: it is forgotten as a close
+    /// forgets it, unless a close already did, which leaves that close's end. Answered once it
+    /// has ended.
+    async fn hibernate(&self, program: &str) -> Result<Answer, Refusal> {
+        let running = {
+            let state = self.state();
+            let hosted = state
+                .programs
+                .get(program)
+                .ok_or_else(|| no_such_program(program))?;
+            stopping_by(&hosted.stopping, Stopped::Hibernated);
+            Arc::clone(&hosted.running)
+        };
+        let _ = tokio::task::spawn_blocking(move || running.stop()).await;
+        let (hosted, confinements) = {
+            let mut state = self.state();
+            let Some(hosted) = state.programs.remove(program) else {
+                // A close forgot it while it ended: that end stands.
+                return Ok(Answer::Done);
+            };
+            state.closed.extend(hosted.process);
+            let confinements = take_confinements(&mut state, |owner| {
+                *owner == Owner::Program(program.to_owned())
+            });
+            (hosted, confinements)
+        };
+        // A line for it is not read from now on: one that came after the intent belongs to
+        // the run that ended, and is dropped.
+        if let Some(channel) = self.channel(&hosted.at) {
+            channel.forget(hosted.number);
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            drop(hosted);
+            drop(confinements);
+        })
+        .await;
+        Ok(Answer::Done)
+    }
+
     /// Deals the next number in held `project`, at the place `peer`'s link holds it (#2000): it
     /// only rises, so no chat there has had it.
     fn deal(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
@@ -3349,7 +3545,7 @@ impl Hosting {
             code: session::NOT_STARTED.into(),
             why: format!("the read did not finish: {why}"),
         })??;
-        Ok(Answer::File(Box::new(read)))
+        Ok(Answer::File(Box::new(said_to(read, peer.version()))))
     }
 
     /// The hook channel of `project`, where it has one, for the link `peer` came on, which must
@@ -4189,6 +4385,7 @@ impl session::Host for Hosting {
                 self.clones_of(&project, workspace, peer).await
             }
             Command::ReposHeld => self.repos_held().await,
+            Command::HeadsHeld { project, repo } => self.heads_held(&project, repo, peer).await,
             Command::ReadFile {
                 program,
                 path,
@@ -4378,11 +4575,14 @@ impl session::Host for Hosting {
             Command::LogIn { program, login } => self.log_in(&program, *login).await,
             Command::FillSecret { program, fill } => self.fill_secret(&program, *fill).await,
             Command::ProgramsOf { project } => self.programs_of(&project, peer),
+            Command::OpenChatsOf { project } => self.open_chats_of(&project, peer),
             // Only the window's link reaches this: the grants refuse every other.
             Command::NoteProgram { program, note } => self.note_program(&program, note, peer),
             // Only the window's link reaches this: the grants refuse every other.
             Command::NoteStrays { program } => self.note_strays(&program),
             Command::Hold { program, still } => self.hold_still(&program, still).await,
+            // Only the window's link reaches this: the grants refuse every other.
+            Command::Hibernate { program } => self.hibernate(&program).await,
             // Only the window's link reaches this: the grants refuse every other.
             Command::Quit => Ok(self.quit().await),
             // The person's own (#2014): each may wait on the engine (a take-over on an act's
@@ -4626,6 +4826,19 @@ fn a_note_that_fits(note: Option<&session::ProgramNote>) -> Result<(), Refusal> 
             ),
         }),
         _ => Ok(()),
+    }
+}
+
+/// **`read` as a window of `version` hears it** (#7064): one before 1.97 knows no
+/// [`session::FileRead::Kept`], and no [`session::FileRead::Unsure`], so a file kept from it, or one the host could not tell of, is not there and stays no link.
+pub(crate) fn said_to(read: session::FileRead, version: Version) -> session::FileRead {
+    match read {
+        session::FileRead::Kept { .. } | session::FileRead::Unsure { .. }
+            if version < session::KNOWS_KEPT_FILES =>
+        {
+            session::FileRead::NotThere
+        }
+        read => read,
     }
 }
 

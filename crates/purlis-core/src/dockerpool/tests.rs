@@ -2983,6 +2983,302 @@ fn a_running_runner_is_only_checked() {
     assert!(!fake.file("log").contains("start "), "{}", fake.file("log"));
 }
 
+/// How many of the fake's logged runs began with `words`.
+pub(crate) fn runs_of(fake: &FakeDocker, words: &str) -> usize {
+    fake.file("log")
+        .lines()
+        .filter(|line| line.starts_with(words))
+        .count()
+}
+
+/// **A link's container check reads each fact once** (#7862, T6 Q2): the daemon, the container
+/// and its home volume, one `docker` run each, where the check before the start and the whole
+/// check after it read the daemon and the container twice.
+/// Seen red: two `info` runs and two `container inspect` runs, before `checked` took what
+/// `resumed` had read.
+#[test]
+fn a_running_runners_check_reads_its_daemon_container_and_home_once_each() {
+    let fake = FakeDocker::new(&inspected());
+    assert_eq!(
+        fake.docker()
+            .resumed(&made())
+            .map(|resumed| resumed.started),
+        Ok(false)
+    );
+    let log = fake.file("log");
+    assert_eq!(runs_of(&fake, "info "), 1, "{log}");
+    assert_eq!(runs_of(&fake, "container inspect "), 1, "{log}");
+    assert_eq!(runs_of(&fake, "volume inspect "), 1, "{log}");
+}
+
+/// **A started runner's check reads its daemon once and its container again** (#7862): the start
+/// changed the container, so it is inspected again after it; the daemon and the volume did not
+/// change, and are not read again.
+/// Seen red: two `info` runs, the daemon read again by the whole check after the start.
+#[test]
+fn a_started_runners_check_reads_its_container_again_and_nothing_else() {
+    let mut stopped = inspected();
+    stopped[0]["State"]["Running"] = false.into();
+    let fake = FakeDocker::new(&inspected());
+    fake.set("inspect-once", &stopped.to_string());
+    assert_eq!(
+        fake.docker()
+            .resumed(&made())
+            .map(|resumed| resumed.started),
+        Ok(true)
+    );
+    let log = fake.file("log");
+    assert_eq!(runs_of(&fake, "info "), 1, "{log}");
+    assert_eq!(runs_of(&fake, "container inspect "), 2, "{log}");
+    assert_eq!(runs_of(&fake, "volume inspect "), 1, "{log}");
+}
+
+/// **The daemon, the container and its home are read at once** (#7862, T6 Q2): each read waits,
+/// in the stand-in, until all three have begun, and gives up after five seconds. Read one after
+/// another, the first gives up, and the check is refused.
+/// Seen red: refused, `docker info` read alone.
+#[test]
+fn a_containers_check_reads_its_daemon_container_and_home_at_once() {
+    let fake = FakeDocker::new(&inspected());
+    let dir = fake.dir.path();
+    std::fs::create_dir(dir.join("together")).unwrap();
+    stand_in::program(
+        &dir.join("together"),
+        "docker",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'info '*|'container inspect'|'volume inspect') \
+             touch '{dir}/arrived-'\"$1\"; n=0; \
+             while [ \"$(ls '{dir}' | grep -c '^arrived-')\" -lt 3 ]; do \
+             n=$((n+1)); [ $n -gt 100 ] && {{ echo \"$1 was read alone\" >&2; exit 1; }}; \
+             sleep 0.05; done ;;\nesac\nexec '{docker}' \"$@\"\n",
+            dir = dir.display(),
+            docker = dir.join("docker").display(),
+        ),
+    );
+    let docker = Docker::at(dir.join("together/docker")).with_settings_in(dir.join("settings"));
+    assert_eq!(docker.check(&made()), Ok(()), "{}", fake.file("log"));
+}
+
+/// The stand-in's `docker info --format '{{json .}}'`, as a Docker of id `engine` with `options`
+/// as its daemon's security options prints it.
+pub(crate) fn info_of(engine: &str, options: &serde_json::Value) -> String {
+    serde_json::json!({ "ID": engine, "SecurityOptions": options, "ServerErrors": [] }).to_string()
+}
+
+/// What the pin check of an engine found to be the pinned one reads and hands on (#7922).
+fn pin_checked(docker: &Docker) -> String {
+    docker.keep_for_the_daemon_check(docker.engine_id_read().expect("the engine answers"))
+}
+
+/// **On a cold link, the daemon's options are the pin's own `docker info`'s** (#7862, T6 Q2): the
+/// engine's check through a forward just opened reads all of `docker info`, the daemon's security
+/// options with it, and the container's check after it takes them from there. Taken once: the
+/// next check reads them again.
+/// Seen red: a second `docker info` (here answered as a whole info, which no check passes).
+#[test]
+fn a_cold_links_container_check_takes_the_daemon_from_the_pins_docker_info() {
+    let fake = FakeDocker::new(&inspected());
+    fake.set(
+        "info",
+        &info_of(
+            "ENGINE",
+            &serde_json::json!(["name=seccomp,profile=builtin", "name=cgroupns"]),
+        ),
+    );
+    let docker = fake
+        .docker()
+        .with_pin_clock_stopped_at(std::time::Instant::now())
+        .keeping_what_its_pin_said();
+    assert_eq!(pin_checked(&docker), "ENGINE");
+    assert_eq!(
+        docker.resumed(&made()).map(|resumed| resumed.started),
+        Ok(false)
+    );
+    assert_eq!(runs_of(&fake, "info "), 1, "{}", fake.file("log"));
+    // Taken once: the next check reads the daemon again, here as the whole info it can't pass.
+    assert!(docker.check(&made()).is_err());
+    assert!(runs_of(&fake, "info ") > 1, "{}", fake.file("log"));
+}
+
+/// **A daemon the pin's `docker info` says gives no built-in seccomp profile is refused as it
+/// always was** (#7862): nothing is checked differently for where the options were read.
+/// Seen red: "docker info did not say which security options its daemon has", the pin's info
+/// not taken and the stand-in's whole info read as the options.
+#[test]
+fn a_daemon_the_pins_docker_info_finds_without_the_builtin_profile_is_refused() {
+    let fake = FakeDocker::new(&inspected());
+    fake.set(
+        "info",
+        &info_of(
+            "ENGINE",
+            &serde_json::json!(["name=seccomp,profile=unconfined"]),
+        ),
+    );
+    let docker = fake
+        .docker()
+        .with_pin_clock_stopped_at(std::time::Instant::now())
+        .keeping_what_its_pin_said();
+    assert_eq!(pin_checked(&docker), "ENGINE");
+    let refused = docker.resumed(&made()).map(|_| ()).unwrap_err();
+    assert_eq!(
+        refused,
+        check_daemon(&serde_json::json!(["name=seccomp,profile=unconfined"])).unwrap_err()
+    );
+    assert_eq!(runs_of(&fake, "info "), 1, "{}", fake.file("log"));
+}
+
+/// **A `docker` that was never a pool's pin keeps nothing of what `docker info` said** (#7862):
+/// only the check of a pool's own link hands on what its pin read. A guard: it passed before the
+/// hand-off, and fails if every `docker` kept what its info said.
+#[test]
+fn a_docker_not_pointed_at_a_pool_keeps_nothing_its_info_said() {
+    let fake = FakeDocker::new(&inspected());
+    fake.set(
+        "info",
+        &info_of(
+            "ENGINE",
+            &serde_json::json!(["name=seccomp,profile=builtin"]),
+        ),
+    );
+    let docker = fake.docker();
+    assert_eq!(pin_checked(&docker), "ENGINE");
+    assert!(docker.check(&made()).is_err(), "{}", fake.file("log"));
+    assert!(runs_of(&fake, "info ") > 1, "{}", fake.file("log"));
+}
+
+/// **What the pin's `docker info` said stands for a few seconds, never longer** (#7922): on a link
+/// the daemon's check follows the pin's within milliseconds, so what was read five seconds ago is
+/// read again. The clock is the one handed in: `before` is read before the info is kept and
+/// `after` after, so the bound is met on either side whatever the machine's speed.
+/// Seen red: with the 30 s it had, what was read five seconds ago was taken.
+#[test]
+fn what_the_pins_docker_info_said_is_taken_up_to_its_few_seconds_and_never_after() {
+    let fake = FakeDocker::new(&inspected());
+    fake.set(
+        "info",
+        &info_of(
+            "ENGINE",
+            &serde_json::json!(["name=seccomp,profile=builtin"]),
+        ),
+    );
+    let docker = fake.docker().keeping_what_its_pin_said();
+    let five_seconds = std::time::Duration::from_secs(5);
+
+    let before = std::time::Instant::now();
+    assert_eq!(pin_checked(&docker), "ENGINE");
+    assert_eq!(
+        docker
+            .pin_said
+            .take_security_options_at(before + PIN_SAID_FOR),
+        Some(serde_json::json!(["name=seccomp,profile=builtin"])),
+        "taken at its bound"
+    );
+
+    assert_eq!(pin_checked(&docker), "ENGINE");
+    let after = std::time::Instant::now();
+    let late = after + PIN_SAID_FOR + std::time::Duration::from_millis(1);
+    assert_eq!(docker.pin_said.take_security_options_at(late), None);
+
+    assert_eq!(pin_checked(&docker), "ENGINE");
+    let after = std::time::Instant::now();
+    assert_eq!(
+        docker
+            .pin_said
+            .take_security_options_at(after + five_seconds),
+        None,
+        "read five seconds ago"
+    );
+}
+
+/// What the step guard wrote while `then` ran (#7182), at `debug` so a `docker` call is there too.
+fn steps_said_while(then: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Said(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Said {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Said {
+        type Writer = Said;
+        fn make_writer(&'a self) -> Said {
+            self.clone()
+        }
+    }
+    let said = Said::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(said.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    tracing::subscriber::with_default(subscriber, then);
+    String::from_utf8(said.0.lock().unwrap().clone()).unwrap()
+}
+
+fn step_line<'a>(out: &'a str, name: &str) -> &'a str {
+    out.lines()
+        .find(|line| line.contains(&format!("purlis: step {name} ")))
+        .unwrap_or_else(|| panic!("no {name} line in {out}"))
+}
+
+/// **A runner's check names the step it is inside, and its start names the check** (#7182): the
+/// rows with no parent are the ones a table sums; a `docker` call names none.
+#[test]
+fn a_container_check_inside_a_link_check_names_it_and_a_runner_start_names_the_check() {
+    let mut stopped = inspected();
+    stopped[0]["State"]["Running"] = false.into();
+    let fake = FakeDocker::new(&stopped);
+    let out = steps_said_while(|| {
+        let link =
+            purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::LinkCheck);
+        let _ = link.inside(|| fake.docker().resumed(&made()));
+    });
+    assert!(
+        step_line(&out, "container_check").contains("(parent: link_check)"),
+        "{out}"
+    );
+    assert!(
+        step_line(&out, "runner_start").contains("(parent: container_check)"),
+        "{out}"
+    );
+    assert!(
+        !step_line(&out, "docker_container_inspect").contains("(parent:"),
+        "{out}"
+    );
+    assert!(!step_line(&out, "link_check").contains("(parent:"), "{out}");
+}
+
+/// **Does a missing container fail the container check on a normal first start? No** (#7182):
+/// the check runs for a runner that was made, so its container is there. Where Docker answers
+/// "No such container" the runner was removed outside purlis (#4149), the link is refused, and the
+/// step is a `container_check` refused, as it should be.
+#[test]
+fn a_container_docker_no_longer_has_is_a_container_check_refused() {
+    let fake = FakeDocker::new(&inspected());
+    stand_in::program(
+        fake.dir.path(),
+        "docker",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'container inspect') echo 'Error: No such \
+             container' >&2; exit 1 ;;\n  'info '*) case \"$*\" in *.ID*) cat '{engine}' \
+             2>/dev/null || true ;; *) cat '{info}' ;; esac ;;\nesac\n",
+            engine = fake.dir.path().join("engine").display(),
+            info = fake.dir.path().join("info").display(),
+        ),
+    );
+    let out = steps_said_while(|| {
+        assert!(fake.docker().resumed(&made()).is_err());
+    });
+    assert!(
+        step_line(&out, "container_check").contains("container_check refused after"),
+        "{out}"
+    );
+}
+
 /// **A runner whose container Docker no longer has was removed outside purlis** (#4149): the
 /// person's cleanup took it, and Docker answers "No such container" to every check. It is told
 /// apart from one only stopped or suspended, which Docker still lists, and says whether its
@@ -3206,22 +3502,10 @@ fn a_containers_latest_run_is_read_in_seconds_and_an_unset_time_is_none() {
 // ---------------------------------------------------------------------------------------------
 // Every run that only reads is held to a time (#3546)
 
-/// A `docker` that never answers what only reads (an inspect, an `info`, a list, an exec) and
-/// pulls in three seconds, in `dir`, its reads held to `within`. A time of seconds, not
-/// milliseconds, where the stand-in must answer in it: a loaded machine starts a shell slowly.
+/// A `docker` that never answers anything, in `dir`, its reads held to `within`: a read is
+/// ended at its time whether or not a loaded machine has started the stand-in's shell yet.
 fn a_wedged_docker(dir: &std::path::Path, within: std::time::Duration) -> Docker {
-    let pulled = dir.join("pulled").display().to_string();
-    stand_in::program(
-        dir,
-        "docker",
-        &format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n  \
-             'pull '*) sleep 3; touch '{pulled}' ;;\n  \
-             'image inspect') [ -f '{pulled}' ] || exit 1; \
-             echo '[{{\"Config\":{{\"User\":\"10001:10001\",\"Env\":[\"HOME=/home/purlis\"]}}}}]' ;;\n  \
-             *) exec sleep 30 ;;\nesac\n"
-        ),
-    );
+    stand_in::program(dir, "docker", "#!/bin/sh\nexec sleep 30\n");
     Docker::at(dir.join("docker"))
         .with_settings_in(dir.join("settings"))
         .within(within)
@@ -3263,10 +3547,59 @@ fn every_run_that_only_reads_is_ended_when_its_time_is_up_and_says_it_did_not_an
     }
 }
 
+/// **A time that is up for a run only once its stand-in says it is waiting** (#8553): by the
+/// file `dir/waiting.<its process id>`, which the stand-in writes as it stops answering. Never
+/// a moment before, however slowly a loaded machine starts the stand-in's shell; and named as
+/// `said` where a refusal names it.
+fn up_once_waiting(dir: &std::path::Path, said: std::time::Duration) -> crate::boundedrun::Within {
+    let dir = dir.to_owned();
+    crate::boundedrun::Within::When {
+        said,
+        up: std::sync::Arc::new(move |pid| dir.join(format!("waiting.{pid}")).exists()),
+    }
+}
+
+/// A `docker` whose reads answer at once and whose pull, once a read's time would be up for it
+/// (it says it is waiting), goes on until its own time has been looked at (#8553), in `dir`.
+/// A read's time is up only for a run that says it is waiting ([`up_once_waiting`]); a pull's
+/// never is, and each look at it while it waits is marked `dir/looked.<its process id>`. So a
+/// pull held to a read's time is ended, whatever the machine's load, and one held to its own
+/// is waited for.
+fn a_docker_whose_pull_outlasts_a_reads_time(dir: &std::path::Path) -> Docker {
+    let at = dir.display().to_string();
+    stand_in::program(
+        dir,
+        "docker",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  \
+             'pull '*) touch '{at}/waiting.'$$; n=0; \
+             until [ -f '{at}/looked.'$$ ]; do \
+             n=$((n+1)); [ $n -gt 600 ] && exit 1; sleep 0.05; done; \
+             rm -f '{at}/waiting.'$$; touch '{at}/pulled' ;;\n  \
+             'image inspect') [ -f '{at}/pulled' ] || exit 1; \
+             echo '[{{\"Config\":{{\"User\":\"10001:10001\",\"Env\":[\"HOME=/home/purlis\"]}}}}]' ;;\n  \
+             *) exit 1 ;;\nesac\n"
+        ),
+    );
+    let looked = dir.to_owned();
+    Docker::at(dir.join("docker"))
+        .with_settings_in(dir.join("settings"))
+        .within(up_once_waiting(dir, std::time::Duration::from_secs(2)))
+        .pulls_within(crate::boundedrun::Within::When {
+            said: std::time::Duration::from_secs(60),
+            up: std::sync::Arc::new(move |pid| {
+                if looked.join(format!("waiting.{pid}")).exists() {
+                    let _ = std::fs::write(looked.join(format!("looked.{pid}")), "");
+                }
+                false
+            }),
+        })
+}
+
 #[test]
 fn a_pull_is_not_held_to_the_time_of_a_read() {
     let dir = tempfile::tempdir().unwrap();
-    let docker = a_wedged_docker(dir.path(), std::time::Duration::from_secs(2));
+    let docker = a_docker_whose_pull_outlasts_a_reads_time(dir.path());
     assert_eq!(
         docker.declared(&image()).unwrap(),
         (User::new(10001, 10001).unwrap(), "/home/purlis".to_owned()),
@@ -3274,22 +3607,101 @@ fn a_pull_is_not_held_to_the_time_of_a_read() {
     );
 }
 
+/// A `docker` that holds no image and whose pull never ends, in `dir`, its pulls held to
+/// `within` (#8489).
+fn a_docker_whose_pull_never_ends(dir: &std::path::Path, within: std::time::Duration) -> Docker {
+    stand_in::program(
+        dir,
+        "docker",
+        "#!/bin/sh\ncase \"$1 $2\" in\n  \
+         'pull '*) exec sleep 60 ;;\n  \
+         *) exit 1 ;;\nesac\n",
+    );
+    Docker::at(dir.join("docker"))
+        .with_settings_in(dir.join("settings"))
+        .pulls_within(within)
+}
+
+/// **A runner image's download that never ends is ended at its time** (#8489): Add pool, Make
+/// it again, a pool's follow and its changes all read the image through [`Docker::declared`],
+/// and a registry that stalls held them for ever.
+#[test]
+fn a_runner_images_download_that_never_ends_is_ended_at_its_time_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker = a_docker_whose_pull_never_ends(dir.path(), std::time::Duration::from_secs(2));
+    let started = std::time::Instant::now();
+    let why = docker.declared(&image()).unwrap_err();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "it waited past its time: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        why.0
+            .contains("the runner image's download did not finish within 2 seconds"),
+        "{why}"
+    );
+}
+
+/// **Doctor's download of the runner image is held to the same time** (#8489).
+#[test]
+fn doctors_download_that_never_ends_is_ended_at_its_time_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let within = std::time::Duration::from_secs(2);
+    let docker = a_docker_whose_pull_never_ends(dir.path(), within);
+    let started = std::time::Instant::now();
+    let why = docker.pull(&image()).unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert!(
+        matches!(why, Pulled::Late(late) if late == within),
+        "it is said apart as late: {why:?}"
+    );
+}
+
+/// **A download of a runner image is a step of the contract, under way for the Start it is
+/// for** (#8489): what Pool setup's Create reads while it waits, and the log's `image_pull` line.
+#[test]
+fn a_runner_images_download_is_the_image_pull_step_under_way_for_its_start() {
+    use purlis_session_protocol::steps;
+    let dir = tempfile::tempdir().unwrap();
+    let docker = a_docker_whose_pull_never_ends(dir.path(), std::time::Duration::from_secs(3));
+    let id = steps::StartId::mint();
+    // Held for the test's length: a Start that is dropped is over.
+    let _starting = steps::starting(id.clone());
+    let context = steps::current();
+    let pulling = std::thread::spawn(move || context.run(|| docker.declared(&image())));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut seen = None;
+    while seen.is_none() && std::time::Instant::now() < deadline {
+        seen = steps::under_way_for(&id);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(seen, Some("image_pull"));
+    assert!(pulling.join().unwrap().is_err());
+    assert_eq!(
+        steps::under_way_for(&id),
+        None,
+        "it is not under way once it ends"
+    );
+}
+
 /// A `docker` whose every run is logged in `dir/log`, that never answers an inspect or an
-/// `info`, and pulls at once.
+/// `info`, and pulls at once. Each read's time is up once it is logged and says it is waiting
+/// ([`up_once_waiting`], #8553), so none is ended before it is logged.
 fn a_docker_that_never_answers_a_read(dir: &std::path::Path) -> Docker {
-    let log = dir.join("log").display().to_string();
+    let at = dir.display().to_string();
     stand_in::program(
         dir,
         "docker",
         &format!(
-            "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$1 $2\" in\n  \
+            "#!/bin/sh\necho \"$*\" >> '{at}/log'\ncase \"$1 $2\" in\n  \
              'pull '*) ;;\n  \
-             *) exec sleep 30 ;;\nesac\n"
+             *) touch '{at}/waiting.'$$; exec sleep 30 ;;\nesac\n"
         ),
     );
     Docker::at(dir.join("docker"))
         .with_settings_in(dir.join("settings"))
-        .within(std::time::Duration::from_secs(2))
+        .within(up_once_waiting(dir, std::time::Duration::from_secs(2)))
 }
 
 #[test]
@@ -4486,6 +4898,95 @@ fn a_runner_container_has_no_restart_policy_so_the_next_chat_starts_it() {
         !args.iter().any(|arg| arg.starts_with("--restart")),
         "{args:?}"
     );
+}
+
+mod docker_step_tests {
+    use super::super::docker_step;
+
+    fn step(args: &[&str]) -> &'static str {
+        docker_step(
+            &args
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn a_docker_run_is_named_by_its_verb() {
+        assert_eq!(
+            step(&["container", "inspect", "x"]),
+            "docker_container_inspect"
+        );
+        assert_eq!(step(&["exec", "-i", "x", "purlis"]), "docker_exec");
+        assert_eq!(step(&["frobnicate"]), "docker_other");
+        assert_eq!(step(&[]), "docker_other");
+    }
+
+    #[test]
+    fn global_flags_before_the_verb_are_skipped() {
+        assert_eq!(step(&["-H", "ssh://lab", "exec", "x"]), "docker_exec");
+        assert_eq!(step(&["--host=tcp://lab:2376", "info"]), "docker_info");
+        assert_eq!(step(&["--context", "lab", "volume", "ls"]), "docker_volume");
+        assert_eq!(
+            step(&["-c", "lab", "-D", "--tls", "start", "x"]),
+            "docker_start"
+        );
+        assert_eq!(
+            step(&["--config", "/c", "-l", "debug", "stop", "x"]),
+            "docker_stop"
+        );
+    }
+
+    #[test]
+    fn the_verbs_the_pool_uses_are_each_named() {
+        for (args, named) in [
+            (&["create", "--name", "x", "img"][..], "docker_create"),
+            (&["rm", "-f", "x"][..], "docker_rm"),
+            (&["cp", "x:/a", "/b"][..], "docker_cp"),
+            (&["ps", "-a"][..], "docker_ps"),
+            (&["inspect", "x"][..], "docker_inspect"),
+            (&["network", "ls"][..], "docker_network"),
+            (&["system", "df", "--verbose"][..], "docker_system"),
+            (&["volume", "rm", "--force", "v"][..], "docker_volume"),
+        ] {
+            assert_eq!(step(args), named, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_container_and_an_image_are_named_by_their_subcommand() {
+        for (args, named) in [
+            (&["container", "create", "x"][..], "docker_container_create"),
+            (
+                &["container", "rm", "--force", "x"][..],
+                "docker_container_rm",
+            ),
+            (&["container", "ls", "--all"][..], "docker_container_ls"),
+            (&["container", "cp", "a", "b"][..], "docker_container_cp"),
+            (&["container", "pause", "x"][..], "docker_container_other"),
+            (&["container"][..], "docker_container_other"),
+            (&["image", "pull", "img@sha256:0"][..], "docker_image_pull"),
+            (&["image", "inspect", "img"][..], "docker_image_inspect"),
+            (&["image", "load"][..], "docker_image_load"),
+            (&["image", "prune"][..], "docker_image_other"),
+            (&["pull", "img"][..], "docker_image_pull"),
+            (&["load"][..], "docker_image_load"),
+            (
+                &["-H", "ssh://lab", "container", "inspect", "x"][..],
+                "docker_container_inspect",
+            ),
+        ] {
+            assert_eq!(step(args), named, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn an_argument_never_names_a_step() {
+        // A container named like a verb, or like a subcommand, is an argument.
+        assert_eq!(step(&["exec", "inspect", "ls"]), "docker_exec");
+        assert_eq!(step(&["frobnicate", "container"]), "docker_other");
+    }
 }
 
 /// A device id as a desktop keeps it (a ULID, ADR 0066).

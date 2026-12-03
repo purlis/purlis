@@ -251,6 +251,7 @@ fn left_in(process: u32, started: Option<String>, boot: Option<String>) -> Start
         sandbox: None,
         // A chat's harness, whose strays end with it (#5749).
         ends_strays: true,
+        policy: None,
     }
 }
 

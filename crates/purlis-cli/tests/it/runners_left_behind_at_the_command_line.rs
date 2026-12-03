@@ -89,6 +89,18 @@ fn a_runner_left_on_another_engine_is_listed_with_its_engine_and_the_commands_th
         said.contains("docker volume rm --force purlis-runner-builds-home"),
         "{said}"
     );
+    // Its home holds the conversations of its chats, which those commands delete (#8473).
+    assert!(
+        said.contains(
+            "Its home volume purlis-runner-builds-home holds the conversations of the chats that \
+             ran on it"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("--remove, or removing a home volume, deletes those conversations"),
+        "{said}"
+    );
 }
 
 #[test]

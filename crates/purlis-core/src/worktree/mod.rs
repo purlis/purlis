@@ -19,6 +19,7 @@ pub mod listing;
 pub mod name;
 pub mod pointer;
 pub mod porcelain;
+pub mod record;
 pub mod standing;
 
 use std::path::{Path, PathBuf};
@@ -40,12 +41,115 @@ fn base_key(branch: &str) -> String {
 /// The branch `branch` was cut from, as the clone at `clone` recorded it: one value, a name
 /// purlis would hand git, and not a detached commit. `None` otherwise.
 pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
-    let recorded = git::run(
+    match recorded_base_of(clone, branch) {
+        RecordedBase::Base(base) => Some(base),
+        RecordedBase::None | RecordedBase::Unread => None,
+    }
+}
+
+/// **What the clone records of the branch `branch` was cut from**, where telling "none" from
+/// "cannot be read" decides whether the branch may be deleted (D9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedBase {
+    /// git says no base is recorded: its `config` answers 1 and nothing else.
+    None,
+    /// One base, a name purlis would hand git.
+    Base(String),
+    /// git did not answer, or the record holds two values, a detached commit or a name purlis
+    /// would not hand git: nothing can be said the branch reached.
+    Unread,
+}
+
+/// **The ref a recorded base names in the clone at `clone`** (#8365): the clone's branch
+/// (`refs/heads/<base>`) where it has one, else the remote-tracking branch
+/// (`refs/remotes/<base>`) where it has that, as `purlis worktree update --base origin/x`
+/// records a branch the clone has only on its remote. None where it has neither, or where its
+/// refs cannot be read: the caller then asks git nothing of the base, since a name of neither,
+/// handed to git, may be read by git's rules for a short name as another ref.
+///
+/// **Each ref is looked up by its whole name** (#8632), as `git show-ref --verify` does, never
+/// by git's rules for a short name: a branch called `refs/heads/origin/x`, whose ref is
+/// `refs/heads/refs/heads/origin/x`, does not answer for `refs/heads/origin/x`. Read in this
+/// process where [`git::head::clone_refs`] opens the clone, isolated or not, so the sweep's open
+/// read starts no program for it (#8631); else with one `git for-each-ref`, which also matches
+/// whole names only.
+pub fn base_ref(clone: &Path, base: &str) -> Option<String> {
+    let local = name::as_ref(base);
+    let tracking = format!("refs/remotes/{base}");
+    match commits_named(clone, [&local, &tracking]) {
+        [true, _] => Some(local),
+        [false, true] => Some(tracking),
+        [false, false] => None,
+    }
+}
+
+/// **The branch of the forge a recorded base stands for**: `x` for a base recorded as the
+/// remote-tracking branch `origin/x` ([`base_ref`]), else the base as it is recorded.
+pub fn base_branch(clone: &Path, base: &str) -> String {
+    if !base_ref(clone, base).is_some_and(|found| found.starts_with("refs/remotes/")) {
+        return base.to_owned();
+    }
+    let listed = git::run(clone, &["remote"], git::READ);
+    let remotes: Vec<&str> = match &listed {
+        Ok(listed) if listed.ok() => listed.out.lines().map(str::trim).collect(),
+        _ => Vec::new(),
+    };
+    fresh::split_remote(base, &remotes).map_or_else(|| base.to_owned(), |(_, b)| b.to_owned())
+}
+
+/// Whether each of `full_refs`, by its whole name, is a ref of the clone at `clone` that
+/// names a commit, peeled through any tag as `<ref>^{commit}` is. `false` wherever that cannot
+/// be read.
+fn commits_named<const N: usize>(clone: &Path, full_refs: [&str; N]) -> [bool; N] {
+    // A name that is not plain ASCII git may spell otherwise than the disk does
+    // (`core.precomposeUnicode`): git's to read.
+    let plain = full_refs.iter().all(|full| full.is_ascii());
+    if let Some(repo) = plain.then(|| git::head::clone_refs(clone)).flatten() {
+        return full_refs.map(|full| {
+            repo.try_find_reference(full)
+                .ok()
+                .flatten()
+                // A lookup may try a name under other prefixes where it finds none by itself,
+                // as git's rules for a short name do: only the ref of that very name answers.
+                .filter(|found| found.name().as_bstr() == full.as_bytes())
+                .is_some_and(|mut found| found.peel_to_commit().is_ok())
+        });
+    }
+    let mut args = vec![
+        "for-each-ref",
+        "--format=%(refname)%00%(objecttype)%00%(*objecttype)",
+    ];
+    args.extend(full_refs);
+    let listed = match git::run(clone, &args, git::READ) {
+        Ok(listed) if listed.ok() => listed.out,
+        _ => return [false; N],
+    };
+    // A pattern also matches the refs below it (`refs/heads/a/b` for `refs/heads/a`): only the
+    // whole name answers.
+    full_refs.map(|full| {
+        listed.lines().any(|line| {
+            let mut fields = line.split('\0');
+            fields.next() == Some(full) && fields.any(|kind| kind == "commit")
+        })
+    })
+}
+
+/// [`RecordedBase`] of `branch` in the clone at `clone`.
+pub fn recorded_base_of(clone: &Path, branch: &str) -> RecordedBase {
+    let Ok(recorded) = git::run(
         clone,
         &["config", "--get-all", &base_key(branch)],
         git::READ,
-    )
-    .ok()?;
+    ) else {
+        return RecordedBase::Unread;
+    };
+    if recorded.code == Some(1) && recorded.out.trim().is_empty() && recorded.err.trim().is_empty()
+    {
+        return RecordedBase::None;
+    }
+    if !recorded.ok() {
+        return RecordedBase::Unread;
+    }
     let values: Vec<&str> = recorded
         .out
         .lines()
@@ -54,9 +158,9 @@ pub fn recorded_base(clone: &Path, branch: &str) -> Option<String> {
         .collect();
     match values.as_slice() {
         [base] if !base.starts_with(DETACHED_PREFIX) && name::branch_name_ok(base).is_ok() => {
-            Some((*base).to_owned())
+            RecordedBase::Base((*base).to_owned())
         }
-        _ => None,
+        _ => RecordedBase::Unread,
     }
 }
 
@@ -206,6 +310,25 @@ pub enum Refusal {
          branch if nothing on it is needed"
     )]
     BranchTaken { repo: String, branch: String },
+    /// A branch whose name reads as `<remote>/<branch>` would shadow that remote-tracking
+    /// branch wherever a recorded base is looked up ([`base_ref`] tries `refs/heads` first).
+    #[error(
+        "purlis will not cut branch '{branch}' in {repo}: it reads as a branch of the remote \
+         '{remote}', and would stand in for it wherever a base names it. Pick a name that does \
+         not start with '{remote}/'"
+    )]
+    BranchNamesARemote {
+        repo: String,
+        branch: String,
+        remote: String,
+    },
+    /// A branch whose name starts with `refs/` would answer for the ref it spells wherever
+    /// git reads a short name, as `refs/heads/origin/x` does for that remote-tracking branch.
+    #[error(
+        "purlis will not cut branch '{branch}' in {repo}: a name starting with 'refs/' reads \
+         as one of git's own refs. Pick a name that does not start with 'refs/'"
+    )]
+    BranchNamesARef { repo: String, branch: String },
     #[error(
         "no worktree '{piece}' for {repo} in workspace '{ws}'. See what exists: git -C \
          <clone> worktree list"
@@ -243,6 +366,15 @@ pub enum Refusal {
          by hand: git -C <clone> config --replace-all branch.{branch}.charterBase <base>"
     )]
     BaseNotRecorded { branch: String, why: String },
+    /// The cut's own note of the branch could not be written (#7594): without it the app's git
+    /// would not act on the piece for a chat, so the cut fails rather than leave a piece nothing
+    /// can update.
+    #[error(
+        "'{branch}' was cut, but purlis could not note the branch it was cut for ({why}), so \
+         it would not update or push the folder for a chat. The branch folder is there; remove it \
+         and cut it again"
+    )]
+    BranchNotNoted { branch: String, why: String },
     /// A writing chat's cut whose base could not be recorded, taken back again
     /// ([`crate::chatpiece`]). `kept` is why the take-back failed, when it did, and then the
     /// folder and the branch are still there.
@@ -353,9 +485,26 @@ impl Refusal {
                 "branch '{branch}' already exists in {repo}. Pick another name, or delete that \
                  branch if nothing on it is needed."
             ),
+            Self::BranchNamesARemote {
+                repo,
+                branch,
+                remote,
+            } => format!(
+                "purlis will not make branch '{branch}' in {repo}: it reads as a branch of the \
+                 remote '{remote}' and would stand in for it. Pick a name that does not start \
+                 with '{remote}/'."
+            ),
+            Self::BranchNamesARef { repo, branch } => format!(
+                "purlis will not make branch '{branch}' in {repo}: a name starting with 'refs/' \
+                 reads as one of git's own refs. Pick a name that does not start with 'refs/'."
+            ),
             Self::NoSuchPiece { ws, repo, piece } => {
                 format!("{repo} in workspace '{ws}' has no branch folder called '{piece}'.")
             }
+            Self::BranchNotNoted { branch, why } => format!(
+                "purlis cut branch '{branch}' but could not note the branch the folder was cut \
+                 for ({why}), so it would not update or push it for a chat."
+            ),
             Self::BaseNotRecorded { branch, why } => format!(
                 "purlis cut branch '{branch}' but could not record the branch it came from \
                  ({why}), so a merge would not know where to land it."
@@ -472,7 +621,9 @@ pub enum Note {
     /// base was behind it and left where it is, or had moved on from it (#3903).
     Fresh(String),
     /// No default branch of the remote could be read, or the clone has none of that name, so
-    /// the branch was cut from the clone's HEAD, as `purlis worktree add` does then (#3903).
+    /// the branch was cut from the clone's HEAD, as `purlis worktree add` does then (#3903). A
+    /// dispatch says it only of a clone with no remote: where it has one that does not answer,
+    /// its cut is refused instead (#7870).
     FromHead { repo: String },
 }
 
@@ -658,7 +809,11 @@ pub enum Dirt {
 /// same answer: a workspace that deleted a worktree `wt remove` would have refused over is
 /// charter#91 again, one command along.
 pub fn dirt_of(tree: &Path) -> Dirt {
-    dirt(tree)
+    match changes(tree) {
+        Some(changes) if changes.is_empty() => Dirt::Clean,
+        Some(_) => Dirt::Dirty,
+        None => Dirt::Unknown,
+    }
 }
 
 /// How many commits this tree holds that no other ref reaches, or `None` when git would not
@@ -672,17 +827,95 @@ pub fn unique_commits_of(tree: &Path, branch: Option<&str>) -> Option<u32> {
 
 /// The paths `git status --porcelain` reports, as it prints them (`?? new.txt`, ` M a.rs`),
 /// or `None` when git could not say — [`Dirt`]'s three states, with the dirt spelled out.
+/// What a branch moved under the folder reads as is set aside ([`but_the_move`]).
 fn changes(tree: &Path) -> Option<Vec<String>> {
     match git::run(tree, &["status", "--porcelain"], git::READ) {
-        Ok(seen) if seen.ok() => Some(
+        Ok(seen) if seen.ok() => Some(but_the_move(
+            tree,
             seen.out
                 .lines()
                 .filter(|l| !l.trim().is_empty())
                 .map(str::to_string)
                 .collect(),
-        ),
+        )),
         _ => None,
     }
+}
+
+/// How far back along HEAD's first parents [`moved_from`] looks for the commit a folder still
+/// holds: a branch the steward moves ahead under a folder moves by a fix or a few, and the
+/// bound keeps one read of a folder to a fixed number of git calls whatever the history
+/// behind it.
+const HELD_WITHIN: &str = "16";
+
+/// **The commit a folder still holds where its branch was moved ahead under it** (#8089): the
+/// nearest ancestor of HEAD, within [`HELD_WITHIN`] first parents, whose tree the folder's
+/// index reads exactly as, where the branch has since been moved from outside the folder
+/// (`git update-ref` in the clone, as the steward lands a fix) to a commit after it. `None`
+/// otherwise, and where git would not say.
+///
+/// The folder's HEAD reflog is not asked: whether it holds an entry, and what `HEAD@{0}`
+/// names, differ between git versions and `core.logAllRefUpdates` (#8097: Apple git 2.39
+/// found the commit there and the Linux runner's git did not). The index is what the folder
+/// holds, so it is compared itself, by reads only: `git write-tree` would take the folder's
+/// `index.lock` and rewrite its index, under a chat that may be committing there. That the
+/// commit is an ancestor of HEAD is what makes setting the move aside sound: every file the
+/// index holds is then in a commit the branch reaches, and [`unique_commits`] still guards
+/// the branch's own commits.
+fn moved_from(tree: &Path) -> Option<String> {
+    let answered = |args: &[&str]| {
+        git::run(tree, args, git::READ)
+            .ok()
+            .filter(git::Run::ok)
+            .map(|run| run.line().trim().to_owned())
+    };
+    // Exit 0 only where the index and that commit's tree are the same; 1 where they differ,
+    // and anything else where git could not say, which is not "the same".
+    let index_reads_as = |commit: &str| answered(&["diff", "--cached", "--quiet", commit, "--"]);
+    // An index that reads as HEAD has no line to set aside: one call, not the walk.
+    if index_reads_as("HEAD").is_some() {
+        return None;
+    }
+    let ancestors = answered(&[
+        "log",
+        "--first-parent",
+        "--max-count",
+        HELD_WITHIN,
+        "--format=%H",
+        "HEAD^{commit}",
+        "--",
+    ])?;
+    // The first line is HEAD itself, which the index does not read as.
+    ancestors
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|commit| !commit.is_empty())
+        .find(|commit| index_reads_as(commit).is_some())
+        .map(str::to_owned)
+}
+
+/// `lines` of `git status --porcelain` in `tree`, less **what only its branch's move under it
+/// put there** (#8089): where [`moved_from`] finds the folder's index reading exactly as an
+/// ancestor of HEAD, a line that differs only between the index and HEAD (`M  a.rs`,
+/// `D  b.rs`) is that move and nothing else. An edit in the working tree, a new file and a
+/// conflict each keep their line, as does every line where the index is anything else.
+pub(crate) fn but_the_move(tree: &Path, lines: Vec<String>) -> Vec<String> {
+    let only_staged = |line: &String| {
+        let mut marks = line.chars();
+        matches!(
+            (marks.next(), marks.next()),
+            (Some(staged), Some(' ')) if !matches!(staged, ' ' | '?' | '!')
+        )
+    };
+    // The walk runs only where there is a line it could set aside.
+    if !lines.iter().any(only_staged) || moved_from(tree).is_none() {
+        return lines;
+    }
+    lines
+        .into_iter()
+        .filter(|line| !only_staged(line))
+        .collect()
 }
 
 fn dirt(tree: &Path) -> Dirt {
@@ -768,6 +1001,34 @@ fn branch_on_a_remote(clone: &Path, branch: &str) -> Result<bool, Refusal> {
         }
     }
     Ok(false)
+}
+
+/// What a branch's name may not start with, in any case ([`add_vetted`], #8632).
+const REFS: &str = "refs/";
+
+/// The remote of the clone at `clone` that `branch` reads as a branch of
+/// ([`fresh::split_remote`]), whether that remote has the branch yet or not. Refused where git
+/// cannot list the remotes: a name that may shadow one is not minted on a guess.
+fn remote_it_names(clone: &Path, branch: &str) -> Result<Option<String>, Refusal> {
+    let listed = git::run(clone, &["remote"], git::READ)?;
+    if !listed.ok() {
+        return Err(Refusal::Unreadable {
+            what: "the clone's remotes".to_string(),
+            why: crate::gitstate::said(&listed),
+        });
+    }
+    let remotes: Vec<&str> = listed.out.lines().map(str::trim).collect();
+    // Case folded (#8632): on a filesystem that folds case, as macOS's does, the loose ref of
+    // a branch `Origin/x` answers for `origin/x`.
+    let folded: Vec<String> = remotes.iter().map(|remote| remote.to_lowercase()).collect();
+    let folded: Vec<&str> = folded.iter().map(String::as_str).collect();
+    let branch = branch.to_lowercase();
+    Ok(
+        fresh::split_remote(&branch, &folded).and_then(|(remote, _)| {
+            let at = folded.iter().position(|folded| *folded == remote)?;
+            Some(remotes[at].to_owned())
+        }),
+    )
 }
 
 /// A piece, cut.
@@ -909,6 +1170,27 @@ pub fn add_vetted(
             branch,
         });
     }
+    // A branch named `refs/heads/x` has the ref `refs/heads/refs/heads/x`, which git's rules
+    // for a short name find for `refs/heads/x` where that is not there (#8632).
+    if branch
+        .get(..REFS.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(REFS))
+    {
+        return Err(Refusal::BranchNamesARef {
+            repo: repo.to_string(),
+            branch,
+        });
+    }
+    // A branch named `origin/x` would shadow the remote-tracking `origin/x` wherever a
+    // recorded base is looked up ([`base_ref`] reads `refs/heads` first), so a piece cut from
+    // that base would read as landed and deletable while its commits are nowhere else.
+    if let Some(remote) = remote_it_names(&clone, &branch)? {
+        return Err(Refusal::BranchNamesARemote {
+            repo: repo.to_string(),
+            branch,
+            remote,
+        });
+    }
 
     let (base, dirt_of) = match from {
         Some(start) => {
@@ -1000,6 +1282,13 @@ pub fn add_vetted(
             name: branch.clone(),
             err: created.err,
         });
+    }
+
+    // The branch this folder is cut for, in the app's own notes (#7594): the app's git holds
+    // `HEAD` to it, never to the folder's name, which `--branch` makes a different string. A
+    // piece without the note is noted from the branch it is on at its first use.
+    if let Err(why) = record::note_branch(plane, &path, &branch) {
+        return Err(Refusal::BranchNotNoted { branch, why });
     }
 
     // Recorded on the BRANCH, which `--branch` makes a different string from the piece, and
@@ -1152,9 +1441,63 @@ pub fn clear_gone(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<boo
     }
 }
 
+/// **Step 12 of a removal** (R-582, design §3.4; D9.3): git's registration of `piece` unlocked
+/// where purlis's `mark` locked it, then that registration alone cleared ([`clear_stale`]) and
+/// its notes forgotten; never a global `git worktree prune`, so another stale registration
+/// stays. `Ok(false)` where git lists it no more: already cleared, nothing to do. A lock for
+/// any other reason, or a folder still there, is a refusal, and nothing is changed.
+pub(crate) fn clear_registration(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    mark: ulid::Ulid,
+) -> Result<bool, Refusal> {
+    relocation_refusal(plane)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let Some(found) = list(plane, ws, repo)?
+        .into_iter()
+        .find(|p| p.piece == piece)
+    else {
+        return Ok(false);
+    };
+    if let Some(reason) = &found.locked {
+        if crate::sweep::purlis_locked(reason) != Some(mark) {
+            return Err(Refusal::Stuck {
+                what: "worktree unlock".into(),
+                terminal: format!(
+                    "git's record of '{piece}' is locked by something other than this removal, \
+                     so purlis left it as it is"
+                ),
+                window: format!(
+                    "Something other than this removal locked git's record of '{piece}', so \
+                     purlis left it as it is."
+                ),
+            });
+        }
+        let at = within_workspace(plane, ws, &found.path)?;
+        let unlocked = git::run(
+            &clone,
+            &["worktree", "unlock", "--", &at.display().to_string()],
+            git::READ,
+        )?;
+        if !unlocked.ok() {
+            return Err(Refusal::Stuck {
+                what: "worktree unlock".into(),
+                terminal: unlocked.err.trim().to_owned(),
+                window: format!("git would not unlock its record of '{piece}'."),
+            });
+        }
+    }
+    clear_stale(plane, ws, repo, piece, &clone)?;
+    crate::pieceupdate::forget_notes(plane, &clone.join(".git").join("worktrees").join(piece));
+    Ok(true)
+}
+
 /// [`remove`] of a piece whose folder is gone: git's record of it cleared, where git lists it
-/// as one it can prune.
-fn clear_stale(
+/// as one it can prune. Never while git's lock is on it: git lists a locked registration as one
+/// it can prune only once its lock is off, so a locked one is not found here (R-582).
+pub(crate) fn clear_stale(
     plane: &Path,
     ws: &str,
     repo: &str,
@@ -1223,7 +1566,52 @@ fn remove_present(
 
     if !force {
         guard(path, piece, branch.as_deref(), branch_stays)?;
+        // A folder whose branch moved ahead under it (#8089) is put back on the commit it
+        // holds, detached, so git's own guard below reads it as it is: clean, or with
+        // whatever was edited since the look above, which git then refuses over (the checkout
+        // carries such an edit, and the folder is left there, detached at that commit). The
+        // branch stays where it was moved.
+        if let Some(held) = moved_from(path) {
+            let back = git::run(
+                path,
+                &["checkout", "--quiet", "--detach", &held, "--"],
+                git::WRITES_INDEX,
+            )?;
+            if !back.ok() {
+                return Err(Refusal::Stuck {
+                    what: "checkout".into(),
+                    terminal: format!(
+                        "{}\nThe branch of '{piece}' was moved ahead under its folder, and git \
+                         would not put the folder back on the commit it holds, so nothing was \
+                         removed",
+                        back.err.trim()
+                    ),
+                    window: format!(
+                        "The branch of '{piece}' was moved ahead under its folder, and git would \
+                         not put the folder back on the commit it holds, so nothing was removed."
+                    ),
+                });
+            }
+        }
     }
+
+    // Read before the folder goes, so a commit made after it keeps the branch (#8048).
+    let tip = branch.as_deref().filter(|_| delete_branch).and_then(|b| {
+        git::run(
+            clone,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("{}^{{commit}}", name::as_ref(b)),
+            ],
+            git::READ,
+        )
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.out.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
+    });
 
     let mut argv = vec!["worktree", "remove"];
     if force {
@@ -1241,11 +1629,15 @@ fn remove_present(
         });
     }
 
+    // By the one delete function (design §3.1): forced, at the tip it was at; else only where
+    // that tip reached its recorded base, its upstream or the clone's HEAD, as `-d` asked.
     let mut branch_deleted = false;
-    if let (true, Some(b)) = (delete_branch, &branch) {
-        let flag = if force { "-D" } else { "-d" };
-        branch_deleted =
-            git::run(clone, &["branch", flag, "--", b], git::READ).is_ok_and(|seen| seen.ok());
+    if let (Some(b), Some(tip)) = (&branch, &tip)
+        && (force || standing::reached(clone, b, tip))
+        && let Some(id) = standing::removal_id()
+    {
+        branch_deleted = standing::drop_in_clone(clone, b, tip, id, &mut standing::patiently())
+            == standing::Dropped::Deleted;
     }
     Ok(Removed {
         branch,
@@ -1393,6 +1785,9 @@ pub struct Piece {
     pub path: PathBuf,
     pub branch: Option<String>,
     pub prunable: Option<String>,
+    /// git's lock on its registration (`git worktree lock`), with the reason it gives, empty
+    /// where it gives none; `None` where it is not locked (C45).
+    pub locked: Option<String>,
     /// Whether charter's harness layer is in this tree.
     ///
     /// Since M1.x a worktree charter cuts is wired as it is cut, so `false` is no longer the
@@ -1457,6 +1852,7 @@ pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
             path: row.path,
             branch: row.branch,
             prunable: row.prunable,
+            locked: row.locked,
             wired,
         });
     }

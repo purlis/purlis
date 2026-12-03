@@ -12,12 +12,8 @@ context="$RUNNER_TEMP/runner"
 mkdir -p "$context"
 cp target/debug/purlis "$context/purlis"
 cp -R app/src-tauri/plugin "$context/plugin"
-# gh's and glab's packages, fetched and checked against the Dockerfile's sums before the
-# build, which then runs none of its ADDs (runner-image/fetch-forge-programs.sh).
-arch=$(dpkg --print-architecture)
-runner-image/fetch-forge-programs.sh "$arch" "$RUNNER_TEMP/forge-programs"
-docker build --file runner-image/Dockerfile --build-context "forge-programs-$arch=$RUNNER_TEMP/forge-programs" \
-  --tag purlis-runner:parity "$context"
+# On the base runner-image/base.json pins, by digest, so Ubuntu's archive is not asked (#8248).
+runner-image/build-here.sh "$context" purlis-runner:parity
 # The runner image as it ships, with no harness, and one an update moves it to, for the
 # test of a person's whole way through a pool (`behaviour::pool_journey`).
 docker tag purlis-runner:parity localhost:5000/purlis-runner:shipped

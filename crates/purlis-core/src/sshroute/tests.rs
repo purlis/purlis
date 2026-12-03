@@ -1006,3 +1006,152 @@ fn a_server_that_trickles_its_answer_is_given_up_on_within_one_deadline() {
     let took = started.elapsed();
     assert!(took < Duration::from_secs(3), "took {took:?}");
 }
+
+/// An `ssh` for the check of a pinned key: a sign-in under `StrictHostKeyChecking=yes` ends with
+/// `signed_in`, and a first contact (which accepts what it meets) saves `met` under its alias, or
+/// nothing where `met` is `None`.
+#[cfg(unix)]
+fn an_ssh_that_meets(folder: &Path, signed_in: i32, met: Option<&HostKey>) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let ssh = folder.join("ssh");
+    let saves = match met {
+        Some(key) => format!(
+            "printf '%s %s\\n' purlis-first-contact '{}' >> \"$f\"",
+            key.spelled()
+        ),
+        None => String::new(),
+    };
+    std::fs::write(
+        &ssh,
+        format!(
+            "#!/bin/sh\nf=\nfor a in \"$@\"; do case $a in\n\
+             StrictHostKeyChecking=yes) exit {signed_in} ;;\n\
+             UserKnownHostsFile=*) f=$(printf %s \"$a\" | sed 's/^UserKnownHostsFile=\"//; s/\"$//') ;;\n\
+             esac; done\n{saves}\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ssh
+}
+
+/// **A changed host key is told as one, not left for the link to misread** (#7240): a machine
+/// whose ssh refuses the pinned key ends the stream before the link's first word, which the link
+/// can only read as a peer that is not a purlis host, and retries. What tells it apart is the
+/// check before each dial, from ssh's exit and the key a first contact meets, never ssh's words.
+#[cfg(unix)]
+#[test]
+fn a_machine_whose_key_is_not_the_pinned_one_is_a_changed_key_and_nothing_else_is() {
+    let other = HostKey::parse(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExxHsYI9UnIswq1HBUE9zECyyjh0ixyp2O+1SfSzZmy",
+    )
+    .unwrap();
+    let route = Route::parse("ssh://me@box").unwrap();
+    for (signed_in, met, changed, said) in [
+        // ssh refuses the pinned key, and the machine shows another: the key changed.
+        (255, Some(other.clone()), true, "another key"),
+        // ssh ends the same way, and the machine shows the pinned key: not a key's matter.
+        (255, Some(key()), false, "the same key"),
+        // ssh ends and nothing was met: the machine does not answer, and waiting mends it.
+        (255, None, false, "no key met"),
+        // The sign-in holds.
+        (0, None, false, "signed in"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = an_ssh_that_meets(dir.path(), signed_in, met.as_ref());
+        let settings = dir.path().join("s");
+        let found = connect::key_held(&ssh, &route, "build", &key(), &settings);
+        match (changed, found) {
+            (true, Err(connect::Finding::KeyChanged { pinned, now, .. })) => {
+                assert_eq!((pinned, Some(now)), (key(), met), "{said}");
+            }
+            (false, Ok(())) => {}
+            (_, found) => panic!("{said}: {found:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_detailed_remote_log_never_makes_ssh_verbose() {
+    // #7864: Settings › Diagnostics' detailed remote log raises purlis's own steps alone; ssh's
+    // verbose output never joins the log.
+    let route = Route::parse("ssh://me@box/var/run/docker.sock").unwrap();
+    let before = forward_args(&route, "build", Path::new("/k"), Path::new("/s")).unwrap();
+    let now = jiff::Timestamp::now();
+    crate::detailedlog::this_process().turn_on(now);
+    let args = forward_args(&route, "build", Path::new("/k"), Path::new("/s")).unwrap();
+    crate::detailedlog::this_process().turn_off();
+    assert_eq!(args, before);
+    assert_eq!(option(&args, "LogLevel"), Some("ERROR"));
+    assert!(
+        !args
+            .iter()
+            .any(|arg| arg.starts_with("-v") || arg == "-d" || arg.contains("DEBUG")),
+        "{args:?}"
+    );
+}
+
+/// **An engine that is not the pinned one hands nothing on to the container's check** (#7922):
+/// the pin check keeps what its `docker info` said only once that engine is found to be the
+/// pinned one, so the daemon's check that follows on the same `docker` reads the daemon itself.
+/// Seen red: the other engine's info kept before the match, and the check taking its options
+/// without a `docker info` of its own.
+#[test]
+fn an_engine_that_is_not_the_pinned_one_hands_nothing_on_to_the_container_check() {
+    use crate::dockerpool::tests::{FakeDocker, info_of, inspected, made, runs_of};
+    let fake = FakeDocker::new(&inspected());
+    fake.set(
+        "info",
+        &info_of(
+            "ANOTHER",
+            &serde_json::json!(["name=seccomp,profile=builtin"]),
+        ),
+    );
+    let docker = fake
+        .docker()
+        .with_pin_clock_stopped_at(std::time::Instant::now())
+        .keeping_what_its_pin_said();
+    let route = Route::parse("ssh://me@box").unwrap();
+    let pin = Pin {
+        host_key: key(),
+        engine: EnginePin::Docker("PINNED".into()),
+    };
+    assert!(matches!(
+        connect::engine_holds(&docker, &route, &pin),
+        Err(connect::Finding::EngineChanged { .. })
+    ));
+    assert_eq!(runs_of(&fake, "info "), 1, "{}", fake.file("log"));
+    // The check reads the daemon itself, here as the whole info it can't pass.
+    assert!(docker.check(&made()).is_err(), "{}", fake.file("log"));
+    assert!(runs_of(&fake, "info ") > 1, "{}", fake.file("log"));
+}
+
+/// **The pinned engine's `docker info` is handed on to the container's check** (#7862, #7922):
+/// kept once the pin is found to hold, so a cold link reads the daemon's options once. A guard
+/// that the keep after the match is still made.
+/// Seen red: with `keep_for_the_daemon_check` left out of `engine_holds`, the check read the daemon
+/// again (2 `docker info` runs, not 1).
+#[test]
+fn the_pinned_engines_docker_info_is_handed_on_to_the_container_check() {
+    use crate::dockerpool::tests::{FakeDocker, info_of, inspected, made, runs_of};
+    let fake = FakeDocker::new(&inspected());
+    fake.set(
+        "info",
+        &info_of(
+            "PINNED",
+            &serde_json::json!(["name=seccomp,profile=builtin", "name=cgroupns"]),
+        ),
+    );
+    let docker = fake
+        .docker()
+        .with_pin_clock_stopped_at(std::time::Instant::now())
+        .keeping_what_its_pin_said();
+    let route = Route::parse("ssh://me@box").unwrap();
+    let pin = Pin {
+        host_key: key(),
+        engine: EnginePin::Docker("PINNED".into()),
+    };
+    assert_eq!(connect::engine_holds(&docker, &route, &pin), Ok(()));
+    assert!(docker.check(&made()).is_ok(), "{}", fake.file("log"));
+    assert_eq!(runs_of(&fake, "info "), 1, "{}", fake.file("log"));
+}

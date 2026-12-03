@@ -148,6 +148,10 @@ pub struct Tasks {
     /// Whether a reported task's end runs on the clock in a test ([`Tasks::on_the_clock`]).
     #[cfg(test)]
     clocked: std::sync::atomic::AtomicBool,
+    /// **The tasks cancelled while their start was under way** (#8371), by number: cancelled
+    /// as soon as their chat has started ([`started`]), for the chat its record then names as
+    /// its asker, which a restart of the chat that cancelled it moves (#8564 round 2).
+    cancel_once_started: Mutex<std::collections::HashSet<u32>>,
 }
 
 /// One finished task being reopened: the chat that was started for it, once one was, and when.
@@ -371,6 +375,18 @@ impl Drop for Parked {
 /// that ended, a command that hung up, a project that was let go.
 const A_WAIT_LOOKS_EVERY: Duration = Duration::from_millis(500);
 
+/// **What task `task` is said to be, where it is `state`**: [`dispatched::State::say`], but for
+/// a task waiting on its own work that was noted as having no output (#8623), which is said to
+/// have had none, and for how long ([`purlis_core::silence::no_output_said`]).
+pub(crate) fn said_of(held: &Held, task: u32, state: dispatched::State) -> String {
+    match held.tasks().quiet().no_output_for(task) {
+        Some(minutes) if state == dispatched::State::WaitingOnItsOwnWork => {
+            purlis_core::silence::no_output_said(minutes)
+        }
+        _ => state.say(),
+    }
+}
+
 /// Chat `chat` as the app knows it now, for a module beside this one (#1981).
 pub(crate) fn seen_now(held: &Held, chat: u32) -> Seen {
     seen(held, chat)
@@ -384,8 +400,12 @@ fn seen(held: &Held, chat: u32) -> Seen {
         .iter()
         .any(|open| open.session == chat);
     let glance = held.board().glance(chat);
+    // **A hibernated chat has not ended** (SC-4j, #7639; ADR 0076 as amended 2026-11-25): its
+    // program rests and its conversation is kept, so no *ended without a report* is said of it,
+    // a tell to it is not refused as finished, and a wake brings it back.
+    let hibernated = held.hibernated().of(chat).is_some() || held.hibernated().in_flight(chat);
     Seen {
-        ended: !open || matches!(glance.state, State::Done | State::Failed),
+        ended: !hibernated && (!open || matches!(glance.state, State::Done | State::Failed)),
         heard: glance.state != State::Unknown,
         // A turn the board heard begin, which has shown the person no prompt: a prompt mid-turn
         // moves the board to waiting, with `asking` set until the turn ends.
@@ -844,6 +864,12 @@ fn record_with(
 /// still working and not being cancelled, then left for its next turn.
 fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> {
     let (name, number) = tell_numbered(held, asker, to, said, None)?;
+    // A hibernated task the tell could not wake: the parent is told why, not left to wait on
+    // a task that sends nothing (SC-4j, #7639).
+    let not_woken = held
+        .hibernated()
+        .of(to)
+        .and_then(|_| held.hibernated().why_not_woken(to));
     record_with(
         held,
         asker,
@@ -856,6 +882,7 @@ fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> 
         kind: Kind::FollowUp,
         to: name,
         instruction: Some(number),
+        not_woken,
     }))
 }
 
@@ -1670,8 +1697,11 @@ pub(crate) mod woke_later {
 
 /// A chat a delivery wakes: typed the line, where it takes one now.
 enum Wake {
-    Told(u32),
     ToldOrSettled(u32),
+    /// A parent's tell landed for it: a hibernated task is woken to read it (SC-4j, #7639).
+    Tell(u32),
+    /// What its pane typed while it was hibernated is typed into its woken run (SC-4j, #7639).
+    Typed(u32),
 }
 
 thread_local! {
@@ -1699,11 +1729,39 @@ fn woken(held: &Held, wake: Wake) {
 /// Wakes the chat `wake` names, now.
 fn wake_now(held: &Held, wake: Wake) {
     match wake {
-        Wake::Told(chat) => {
-            tell_the_chat(held, chat);
-        }
         Wake::ToldOrSettled(chat) => told_or_settled(held, chat),
+        Wake::Tell(chat) => told_or_woken(held, chat),
+        Wake::Typed(chat) => held.deliver_held(chat),
     }
+}
+
+/// **A tell landed for chat `chat`** (SC-4j, #7639; ADR 0076 as amended 2026-11-25): a
+/// hibernated task, or one being hibernated, is woken, and the tell follows it to its woken
+/// run (`followed`), which is told it once it takes a line, after its wake line. One that is
+/// not, or whose act of hibernation gave way, is told it now. A wake that is refused leaves
+/// the tell waiting for the next one.
+///
+/// **A latch between the look and the line strands no tell**: one that was not hibernated as
+/// this looked, but whose act of hibernation latched before [`tell_the_chat`] typed, is typed
+/// nothing there, and is woken here as if it had been.
+fn told_or_woken(held: &Held, chat: u32) {
+    if !hibernated_or_in_flight(held, chat) && tell_the_chat(held, chat) {
+        return;
+    }
+    if !hibernated_or_in_flight(held, chat) {
+        // Not typed for another reason (a turn under way, a stop): told at its next line, as
+        // every chat that is not hibernated is.
+        return;
+    }
+    if held.wake_on_its_own(chat).is_none() && held.hibernated().of(chat).is_none() {
+        tell_the_chat(held, chat);
+    }
+}
+
+/// Whether chat `chat` is hibernated, or its act of hibernation is in flight.
+fn hibernated_or_in_flight(held: &Held, chat: u32) -> bool {
+    let hibernated = held.hibernated();
+    hibernated.of(chat).is_some() || hibernated.in_flight(chat)
 }
 
 /// [`tell`], as instruction `number`, or one numbered here once every check has let it
@@ -1748,7 +1806,7 @@ fn tell_numbered(
     held.tasks().ledger().landed(to, Landed::FollowUp);
     // One more message on the task's dispatch record (#1452), now that it is kept.
     crate::dispatches::message(held, to, &message);
-    woken(held, Wake::Told(to));
+    woken(held, Wake::Tell(to));
     Ok((name, number))
 }
 
@@ -1867,6 +1925,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
         kind,
         to,
         instruction: None,
+        not_woken: None,
     }))
 }
 
@@ -1936,6 +1995,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         kind: Kind::Answer,
         to: name,
         instruction: None,
+        not_woken: None,
     }))
 }
 
@@ -2418,9 +2478,11 @@ pub(crate) async fn task_question_answered(
     number: u32,
 ) -> Result<Option<ChatAnsweredShown>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading what a chat answered a task", move || {
-        Ok(chat_answered_of(&held, session, number))
-    })
+    crate::answer(
+        "task_question_answered",
+        "reading what a chat answered a task",
+        move || Ok(chat_answered_of(&held, session, number)),
+    )
     .await
 }
 
@@ -2453,13 +2515,17 @@ pub(crate) async fn answer_task_question(
     overrides: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("answering a task's question", move || {
-        if overrides {
-            person_overrides(&held, session, number, &question, &text)
-        } else {
-            person_answers(&held, session, number, &question, &text)
-        }
-    })
+    crate::answer(
+        "answer_task_question",
+        "answering a task's question",
+        move || {
+            if overrides {
+                person_overrides(&held, session, number, &question, &text)
+            } else {
+                person_answers(&held, session, number, &question, &text)
+            }
+        },
+    )
     .await
 }
 
@@ -2604,10 +2670,17 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
         }
         let seen = seen(&held, of);
         let hung_up = held.hooks().asker_gone(connection);
+        // **A hibernated task sends nothing until it is woken** (SC-4j, #7639): answered at
+        // once, never waited out. Not an end: no *ended without a report* is said of it.
+        // With why its last wake was refused, where one was, so the asking chat is not told
+        // again that a tell wakes it.
+        let hibernated = held.hibernated().of(of).map(|_| Waited::Hibernated {
+            not_woken: held.hibernated().why_not_woken(of),
+        });
         let mut ledger = tasks.ledger();
-        let ended = ledger.waited(of, &from, seen).or_else(|| {
+        let ended = ledger.waited(of, &from, seen).or(hibernated).or_else(|| {
             (hung_up || Instant::now() >= until).then(|| Waited::Running {
-                state: ledger.state(of, &from, seen).say(),
+                state: said_of(&held, of, ledger.state(of, &from, seen)),
             })
         });
         if let Some(what) = ended {
@@ -2691,6 +2764,14 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
             // while the board and the chats are asked.
             let seen_now = seen(held, listed.session);
             let running = !seen_now.ended;
+            // Its notes that wait in purlis's queue (#8260): read off disk, so before the
+            // ledger is taken too.
+            let notes_waiting = held.hooks().socket().and_then(|socket| {
+                dispatched::NotesWaiting::of(
+                    purlis_core::dispatchqueue::notes_waiting(socket, listed.session),
+                    jiff::Timestamp::now().as_second(),
+                )
+            });
             let ledger = held.tasks().ledger();
             let own = dispatched::owned(asker, listed.session, Some(from)).is_ok();
             let state = match (own, listed.state) {
@@ -2709,7 +2790,11 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 {
                     listed.said.clone()
                 }
-                (true, _) => ledger.state(listed.session, from, seen_now).say(),
+                (true, _) => said_of(
+                    held,
+                    listed.session,
+                    ledger.state(listed.session, from, seen_now),
+                ),
                 (false, _) => listed.said.clone(),
             };
             let last_note = ledger.last_note(listed.session);
@@ -2728,6 +2813,7 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 by_person: !own,
                 branch: branch.as_ref().map(|(branch, _)| branch.clone()),
                 branch_stands: branch.map(|(_, stands)| stands),
+                notes_waiting,
                 finished: false,
                 // A long-running task, and its last note (#3905).
                 long: from.long,
@@ -2751,11 +2837,58 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
     let unstarting = std::time::Instant::now();
     rows.extend(crate::unstarted::listed_for(held, asker, &store));
     steps.unstarted = unstarting.elapsed();
+    // **And the ones whose start is under way** (#8371): what a dispatch of the same name
+    // is refused for, so listed by the number a cancel takes, never hidden.
+    rows.extend(starting_rows(held, asker));
     // And the ones nothing brought back at all, orphaned by a restart (#3900), marked so.
     let orphaning = std::time::Instant::now();
     rows.extend(crate::finished::orphans_listed_for(held, asker));
     steps.finished += orphaning.elapsed();
     (rows, steps)
+}
+
+/// What a task whose start is under way is said to be doing (#8371).
+const BEING_STARTED: &str = "being started";
+
+/// **The rows of chat `asker`'s tasks whose start is under way** (#8371): each under the
+/// number its start was dealt, with the name it was reserved under. A cancel of one is
+/// carried out as soon as its chat has started.
+fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
+    held.chats()
+        .starting_tasks_of(asker)
+        .into_iter()
+        .map(|starting| Row {
+            chat: starting.number,
+            name: starting.name,
+            persona: starting.persona,
+            place: Place::PlaneRoot.word().to_owned(),
+            state: if held.tasks().cancelled_once_started(starting.number) {
+                format!("{BEING_STARTED}, cancelled once it has")
+            } else {
+                BEING_STARTED.to_owned()
+            },
+            age_secs: None,
+            by_person: starting.by_person,
+            branch: None,
+            branch_stands: None,
+            notes_waiting: None,
+            finished: false,
+            long: false,
+            last_note: None,
+            noted_secs: None,
+            liveness: None,
+        })
+        .collect()
+}
+
+impl Tasks {
+    /// Whether task `task`, whose start is under way, is to be cancelled once it has started.
+    fn cancelled_once_started(&self, task: u32) -> bool {
+        self.cancel_once_started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&task)
+    }
 }
 
 /// **Chat `asker`'s list, shared with a list of its that is under way** (felt speed round 2):
@@ -2820,8 +2953,15 @@ fn cancel(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
         // one order: either the task has reported and the cancel is refused, or the cancel is
         // recorded first and the report is delivered as cancelled.
         let deciding = held.chats().deciding();
-        let (from, name) = owned(held, asker, of)
-            .map_err(|why| or_finished(held, asker, of, why, "nothing to cancel"))?;
+        let (from, name) = match owned(held, asker, of) {
+            Ok(owned) => owned,
+            Err(why) => {
+                drop(deciding);
+                return cancel_not_open(held, asker, of).unwrap_or_else(|| {
+                    Err(or_finished(held, asker, of, why, "nothing to cancel"))
+                });
+            }
+        };
         // The person is stopping it already: that ends it and tells this chat, and a chat in
         // a stop is not cancelled as well (D-T59-j3).
         if held.stopping().is_stopping(of) {
@@ -2871,9 +3011,108 @@ pub(crate) fn cancelled_without_a_report(held: &Held, task: u32) {
     }
 }
 
-/// The app started the persona chat `task`.
+/// **A cancel of chat `asker`'s task `of` that has no chat open here** (#8371), or `None`
+/// where `of` is no such task of its:
+///
+/// - **its start is under way**: the cancel is kept, and carried out as soon as its chat has
+///   started ([`started`]); its report reaches the asking chat as `cancelled`, as any
+///   cancel's does;
+/// - **its chat never started** (its record was written before its folder was cut, and
+///   nothing started on it): its dispatch ends now, as one that did not start, which frees its
+///   folder for removal.
+///
+/// **One the person asked for from `asker`'s tab is refused** as an open one is (#1438,
+/// #8564 round 2): it is theirs, and `asker` cancels nothing of it.
+fn cancel_not_open(held: &Held, asker: u32, of: u32) -> Option<Result<Answer, String>> {
+    if let Some(starting) = held
+        .chats()
+        .starting_tasks_of(asker)
+        .into_iter()
+        .find(|starting| starting.number == of)
+    {
+        if starting.by_person {
+            return Some(Err(dispatched::asked_by_the_person(of)));
+        }
+        let kept = || {
+            held.tasks()
+                .cancel_once_started
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        kept().insert(of);
+        // Its start may have ended between the look and the keeping, before [`started`]
+        // could find the cancel: where it is no longer starting and the cancel is still kept,
+        // it is carried out here, on the chat as it now stands.
+        let (_, starting_now) = held.chats().numbers_held();
+        if !starting_now.contains(&of) && kept().remove(&of) {
+            return Some(cancel(held, asker, of));
+        }
+        return Some(Ok(task(Answered::Cancelling {
+            of,
+            name: starting.name,
+        })));
+    }
+    let never = crate::finished::never_started(held, asker, of)?;
+    if never.by_person {
+        return Some(Err(dispatched::asked_by_the_person(of)));
+    }
+    let (id, name) = (never.id, never.name);
+    let ended = purlis_core::dispatchrecord::did_not_start(
+        held.root(),
+        &id,
+        CANCELLED_BEFORE_IT_STARTED,
+        1,
+        jiff::Timestamp::now(),
+    );
+    Some(match ended {
+        Ok(_) => Ok(task(Answered::Closed { of, name })),
+        Err(why) => Err(format!(
+            "purlis could not end the dispatch of '{}' (chat {of}): {why}. The Dispatches \
+             tab shows it.",
+            purlis_core::personas::one_line(&name)
+        )),
+    })
+}
+
+/// Why a task cancelled before its chat started did not start (#8371), as its row says it.
+const CANCELLED_BEFORE_IT_STARTED: &str =
+    "the chat that dispatched it cancelled it before its chat started";
+
+/// The app started the persona chat `task`. **A cancel asked while its start was under way**
+/// (#8371) is carried out now.
 pub fn started(held: &Held, task: u32) {
     held.tasks().ledger().started(task, SystemTime::now());
+    let cancelled = held
+        .tasks()
+        .cancel_once_started
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&task);
+    // For the chat its record names as its asker now: a restart of the chat that cancelled it
+    // moved that to the chat started in its place (#8564 round 2).
+    let asker = cancelled
+        .then(|| held.chats().handed_from(task))
+        .flatten()
+        .map(|from| from.chat);
+    if cancelled && asker.is_none() {
+        tracing::info!(
+            "purlis: a task cancelled while it started has no record of the chat that asked \
+             for it, so its cancel could not be carried out"
+        );
+    }
+    // On a thread of its own: a start is said here under locks a cancel takes too.
+    if let Some(asker) = asker {
+        let held = held.weak();
+        std::thread::spawn(move || {
+            if let Some(held) = held.upgrade()
+                && let Err(why) = cancel(&held, asker, task)
+            {
+                tracing::info!(
+                    "purlis: a task cancelled while it started could not be cancelled ({why})"
+                );
+            }
+        });
+    }
 }
 
 /// Chat `task` was put back by a launch (#1463): where it is a dispatch's running task among
@@ -3319,6 +3558,11 @@ fn end_look_after(held: &Held, task: u32, after: Duration, looked: Looked) {
 /// questions of tasks it dispatched, and a message from the chat that dispatched it. Answers
 /// whether a line was typed.
 fn tell_the_chat(held: &Held, chat: u32) -> bool {
+    // **A hibernated chat has no program to type into** (SC-4j, #7639): what was left for it
+    // stays, for the run it wakes as. A report never wakes it; a tell does (`told_or_woken`).
+    if hibernated_or_in_flight(held, chat) {
+        return false;
+    }
     // A chat the person is stopping, or its own chat cancelling, is typed that stop's one line
     // and no other.
     if held.stopping().in_its_last_turn(chat) {
@@ -3367,6 +3611,11 @@ pub fn heard(held: &Held, report: &Report) {
 fn heard_now(held: &Held, report: &Report) {
     // A chat a Reopen started was heard from: its harness brought the conversation back.
     reopen_settled(held, report.chat, false);
+    // A woken chat was heard from: its harness reads its input, so what its pane typed while
+    // it was hibernated is typed into it now, after its wake line (SC-4j, #7639).
+    if held.hibernated().holds_for(report.chat) {
+        woken(held, Wake::Typed(report.chat));
+    }
     // The app hears from it, so what it queued while the app did not answer is delivered
     // now (#3902). One look at a folder where it queued nothing.
     deliver_queued(held, report.chat, None);

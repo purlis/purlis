@@ -55,6 +55,13 @@ pub struct LostChat {
     /// Its host was a pool's runner, gone for good, and its conversation went with that runner's
     /// home (#4350).
     pub with_the_runner: bool,
+    /// Its pool was forgotten on this machine (#7187, Pool forgotten): the chat ended, and the
+    /// runner may be there still, though no longer reached from here.
+    pub pool_forgotten: bool,
+    /// **The home volume of its pool's runner, where purlis left that runner behind on another
+    /// Docker engine** (#8473, Runner left behind): the chat ended, and its conversation is still
+    /// in that volume there, though purlis no longer reaches it. None otherwise.
+    pub left_behind_in: Option<String>,
     /// **What it had left running of its own, which ended with its host** (#5752, spec #5743),
     /// in purlis's words ("1 background shell, 1 monitor"), from the record of its last turn's
     /// end ([`ended_with_it`]). None where it had nothing running: only then was nothing lost.
@@ -103,11 +110,44 @@ pub fn after_the_host(
 }
 
 /// How one chat was left by its host's end, kept until the person answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LostRun {
     pub left_in: LeftIn,
     pub resumable: bool,
     pub with_the_runner: bool,
+    pub pool_forgotten: bool,
+    pub left_behind_in: Option<String>,
+}
+
+impl LostRun {
+    /// **How the chat stands now, its left-behind home judged again** (#8581): `purlis pool
+    /// left-behind --remove`, run from a terminal, tells the app nothing, so a home the window
+    /// still names is asked after as it is read. One `still_left_behind` says is gone took the
+    /// conversation with it: the chat ended with its runner, and names no home.
+    pub fn standing_now(self, still_left_behind: impl FnOnce(&str) -> bool) -> LostRun {
+        match self.left_behind_in.as_deref() {
+            Some(home) if !still_left_behind(home) => LostRun {
+                with_the_runner: true,
+                left_behind_in: None,
+                ..self
+            },
+            _ => self,
+        }
+    }
+}
+
+/// **Whether `home` is still a runner's left behind** (#8531), of `container` where a chat's mark
+/// names one (#8581), as the runners left behind under `pools_in` say: yes wherever nothing says
+/// otherwise (no machine store, a list that can't be read or isn't there), so a mark is only
+/// ever dropped on a list that was read.
+pub(crate) fn still_left_behind(
+    pools_in: Option<&std::path::Path>,
+    home: &str,
+    container: Option<&str>,
+) -> bool {
+    pools_in.is_none_or(|config| {
+        purlis_core::runners::left::holds_home(config, home, container) != Some(false)
+    })
 }
 
 /// The chats of a project whose program ended with their session host, by session, until the
@@ -127,7 +167,7 @@ impl Lost {
 
     /// How chat `session` was left, until it is put away.
     pub fn of(&self, session: u32) -> Option<LostRun> {
-        self.held().get(&session).copied()
+        self.held().get(&session).cloned()
     }
 
     /// The person resumed or dismissed it, or the chat closed.
@@ -146,14 +186,39 @@ pub fn chat_lost_with_the_host(
     session: u32,
 ) -> Result<Option<LostChat>, String> {
     let held = planes.held(&plane)?;
-    Ok(held.lost_with_the_host().of(session).map(|lost| LostChat {
-        plane: plane.clone(),
-        session,
-        left_in: lost.left_in,
-        resumable: lost.resumable,
-        with_the_runner: lost.with_the_runner,
-        ended: ended_with_it(held.chats(), session),
-    }))
+    Ok(lost_chat_as_it_stands(&held, &plane, session))
+}
+
+/// What [`chat_lost_with_the_host`] answers of chat `session` of `held`: how it was lost, its
+/// left-behind home judged again as it is asked ([`LostRun::standing_now`], #8581).
+pub(crate) fn lost_chat_as_it_stands(
+    held: &crate::planes::Held,
+    plane: &PlaneId,
+    session: u32,
+) -> Option<LostChat> {
+    let chats = held.chats();
+    let judged = |lost: LostRun| {
+        lost.standing_now(|home| {
+            still_left_behind(
+                chats.pools_in().as_deref(),
+                home,
+                chats.left_behind_container(session).as_deref(),
+            )
+        })
+    };
+    held.lost_with_the_host()
+        .of(session)
+        .map(judged)
+        .map(|lost| LostChat {
+            plane: plane.clone(),
+            session,
+            left_in: lost.left_in,
+            resumable: lost.resumable,
+            with_the_runner: lost.with_the_runner,
+            pool_forgotten: lost.pool_forgotten,
+            left_behind_in: lost.left_behind_in,
+            ended: ended_with_it(chats, session),
+        })
 }
 
 /// **Dismiss** on the Notice, and what Resume does once it has asked for the chat's restart:
@@ -218,20 +283,45 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_left_behind_whose_home_is_gone_now_stands_ended_with_its_runner() {
+        let left = LostRun {
+            left_in: LeftIn::Failed,
+            resumable: false,
+            with_the_runner: false,
+            pool_forgotten: false,
+            left_behind_in: Some("purlis-runner-first-home".to_owned()),
+        };
+
+        assert_eq!(
+            left.clone().standing_now(|_| false),
+            LostRun {
+                with_the_runner: true,
+                left_behind_in: None,
+                ..left.clone()
+            }
+        );
+        assert_eq!(left.clone().standing_now(|_| true), left, "still there");
+    }
+
+    #[test]
     fn a_lost_chat_is_kept_until_put_away() {
         let lost = Lost::default();
         let hibernated = LostRun {
             left_in: LeftIn::Hibernated,
             resumable: true,
             with_the_runner: false,
+            pool_forgotten: false,
+            left_behind_in: None,
         };
         let failed = LostRun {
             left_in: LeftIn::Failed,
             resumable: false,
             with_the_runner: false,
+            pool_forgotten: false,
+            left_behind_in: None,
         };
         lost.note(3, hibernated);
-        lost.note(4, failed);
+        lost.note(4, failed.clone());
 
         lost.forget(3);
 

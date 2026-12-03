@@ -16,7 +16,7 @@
 //! are not on any table: a type that reaches *other* repos' content (`search`, `organization`,
 //! `user(login:)`, `topic`, `enterprise`, a fork's `forks`, GitLab's `group` and `namespace`), a
 //! type that holds the repo's administration (collaborators, rulesets, webhooks, keys, secrets,
-//! variables, protection rules, environments, merge queues), and any field this list was not
+//! variables, protection rules, environments, a merge queue's configuration), and any field this list was not
 //! told of. A field GitHub or GitLab adds tomorrow is refused until someone reads it and adds it.
 //!
 //! **A repo reached from an object** (a pull request's head repository, a fork's parent, an
@@ -45,11 +45,31 @@ use Ty::{Conn, Obj};
 /// The type a repo reached from another object has.
 pub(crate) const REPO_REF: &str = "RepoRef";
 
+/// The type a pull request's head ref has: it may be a fork's.
+pub(crate) const HEAD_REF: &str = "HeadRef";
+
 type Table = &'static [(
     &'static str,
     &'static [&'static str],
     &'static [(&'static str, Ty)],
 )];
+
+/// **Whether `type_name` stands for an object that may be another repo's**, shown by what names
+/// it alone: a repo reached from an object, a fork's parent, a pull request's head ref, and the
+/// issues and pull requests a reference or a relation names. A field or a fragment that is not on
+/// such a type's table reaches into that other repo.
+pub(crate) fn is_reference(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        REPO_REF
+            | HEAD_REF
+            | "RepoName"
+            | "RepoParent"
+            | "IssueRef"
+            | "RelatedIssue"
+            | "PullRequestRef"
+    )
+}
 
 /// What a type's table says of one field: its type, or `None` for a field not on the list.
 pub(crate) fn field(kind: Kind, parent: &Ty, name: &str) -> Option<Ty> {
@@ -145,6 +165,15 @@ pub(crate) fn narrow(kind: Kind, parent: &Ty, cond: &str) -> Option<Ty> {
     let Ty::Obj(parent) = parent else {
         return None;
     };
+    // A fragment on `Repository` spread on a fork's parent (`gh`'s `repo` fragment is) reads only
+    // what the parent's own table has: it narrows to that table, never to the whole repository.
+    if *parent == "RepoParent" && cond == "Repository" {
+        return Some(Obj("RepoParent"));
+    }
+    // So does a fragment on `Ref` spread on a pull request's head: never a `compare` there.
+    if *parent == HEAD_REF && cond == "Ref" {
+        return Some(Obj(HEAD_REF));
+    }
     let cond = type_named(kind, cond)?;
     let same = *parent == cond;
     let possible = POSSIBLE
@@ -168,6 +197,10 @@ const POSSIBLE: &[(&str, &[&str])] = &[
     ("GitObject", &["Commit", "Blob"]),
     ("IssueOrPullRequest", &["Issue", "PullRequest"]),
     ("StatusCheckRollupContext", &["CheckRun", "StatusContext"]),
+    (
+        "PullRequestTimelineItems",
+        &["AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent"],
+    ),
     (
         "ProjectV2ItemFieldValue",
         &["ProjectV2ItemFieldSingleSelectValue"],
@@ -242,6 +275,9 @@ const GITHUB: Table = &[
         ("comment", Obj("PullRequestReviewComment")),
         ("labelable", Obj("IssueOrPullRequest")),
         ("repository", Obj("RepoRef")),
+        // What `enqueuePullRequest` and `dequeuePullRequest` answer with (#7678): the entry of a
+        // pull request the mutation was already tied to the chat's repo by.
+        ("mergeQueueEntry", Obj("MergeQueueEntry")),
     ]),
     (REPO_REF, &["id", "name", "nameWithOwner", "url", "isPrivate", "viewerPermission", "databaseId"], &[
         ("owner", Obj("Actor")),
@@ -250,6 +286,17 @@ const GITHUB: Table = &[
     // A repository named by a reference in text: what names it, not what the viewer may do to it
     // or whether it is private (that would say whether a repo a chat typed exists).
     ("RepoName", &["id", "name", "nameWithOwner", "url", "databaseId"], &[("owner", Obj("Actor"))]),
+    // The upstream a fork was made from, as `gh pr create` reads it (#7485): its `repo` fragment
+    // is asked of the repo and of its `parent` alike. What names it and what the viewer may do
+    // to it, as RepoRef, and the three settings that fragment holds; no connection, so nothing of
+    // the parent beyond that can be walked into.
+    ("RepoParent", &[
+        "id", "name", "nameWithOwner", "url", "isPrivate", "viewerPermission", "databaseId",
+        "description", "hasIssuesEnabled", "hasWikiEnabled",
+    ], &[
+        ("owner", Obj("Actor")),
+        ("defaultBranchRef", Obj("RefName")),
+    ]),
     ("RefName", &["id", "name", "prefix"], &[]),
     ("Repository", &[
         "id", "databaseId", "name", "nameWithOwner", "url", "resourcePath", "description",
@@ -286,7 +333,7 @@ const GITHUB: Table = &[
         ("ref", Obj("Ref")),
         ("refs", Conn("Ref")),
         ("object", Obj("GitObject")),
-        ("parent", Obj("RepoRef")),
+        ("parent", Obj("RepoParent")),
         ("templateRepository", Obj("RepoRef")),
         ("assignableUsers", Conn("Actor")),
         ("mentionableUsers", Conn("Actor")),
@@ -295,6 +342,31 @@ const GITHUB: Table = &[
         ("contactLinks", Obj("ContactLink")),
         ("fundingLinks", Obj("FundingLink")),
         ("codeOfConduct", Obj("CodeOfConduct")),
+        ("mergeQueue", Obj("MergeQueue")),
+    ]),
+    // The state of a merge queue, read only (#7358): who is in it and where. Its `configuration`
+    // (the rule's settings) is left out. Enqueueing and dequeueing stay refused as merges.
+    ("MergeQueue", &["id", "url", "nextEntryEstimatedTimeToMerge"], &[
+        ("entries", Conn("MergeQueueEntry")),
+    ]),
+    ("MergeQueueEntry", &["id", "position", "state", "enqueuedAt", "estimatedTimeToMerge", "solo", "jump"], &[
+        ("enqueuer", Obj("Actor")),
+        ("pullRequest", Obj("PullRequest")),
+        ("headCommit", Obj("Commit")),
+    ]),
+    ("PullRequestTimelineItems", &[], &[]),
+    ("AddedToMergeQueueEvent", &["id", "createdAt"], &[
+        ("actor", Obj("Actor")),
+        ("enqueuer", Obj("Actor")),
+        ("mergeQueue", Obj("MergeQueue")),
+        ("pullRequest", Obj("PullRequest")),
+    ]),
+    ("RemovedFromMergeQueueEvent", &["id", "createdAt", "reason"], &[
+        ("actor", Obj("Actor")),
+        ("enqueuer", Obj("Actor")),
+        ("beforeCommit", Obj("Commit")),
+        ("mergeQueue", Obj("MergeQueue")),
+        ("pullRequest", Obj("PullRequest")),
     ]),
     ("IssueOrPullRequest", &["id", "number", "title", "url", "state", "body"], &[]),
     ("SearchResultItem", &[], &[]),
@@ -306,7 +378,17 @@ const GITHUB: Table = &[
     ("Ref", &["id", "name", "prefix"], &[
         ("target", Obj("GitObject")),
         ("associatedPullRequests", Conn("PullRequestRef")),
+        // `gh pr update-branch` asks how far the head is behind its base first (#7957): the
+        // counts and the status alone, never the commits or either side's target.
+        ("compare", Obj("Comparison")),
     ]),
+    // A pull request's head, which may be a ref in a fork: a Ref's table without `compare`, so
+    // nothing compares in a repo that is not the chat's (ADR 0128 D3d).
+    (HEAD_REF, &["id", "name", "prefix"], &[
+        ("target", Obj("GitObject")),
+        ("associatedPullRequests", Conn("PullRequestRef")),
+    ]),
+    ("Comparison", &["aheadBy", "behindBy", "status"], &[]),
     ("GitObject", &["id", "oid", "abbreviatedOid"], &[]),
     ("Commit", &[
         "id", "oid", "abbreviatedOid", "message", "messageHeadline", "messageBody",
@@ -346,7 +428,12 @@ const GITHUB: Table = &[
         "authorAssociation", "isReadByViewer", "viewerCanUpdate", "viewerCanReact",
         "viewerDidAuthor", "viewerSubscription", "viewerCanApplySuggestion",
         "viewerCanDeleteHeadRef", "includesCreatedEdit", "lastEditedAt", "publishedAt",
+        "isInMergeQueue", "isMergeQueueEnabled",
     ], &[
+        ("mergeQueueEntry", Obj("MergeQueueEntry")),
+        // Why a pull request left the merge queue (#8624): only the merge-queue items of its
+        // timeline ([`POSSIBLE`]); any other item is refused where a fragment names it.
+        ("timelineItems", Conn("PullRequestTimelineItems")),
         ("author", Obj("Actor")),
         ("editor", Obj("Actor")),
         ("mergedBy", Obj("Actor")),
@@ -368,7 +455,7 @@ const GITHUB: Table = &[
         ("repository", Obj("RepoRef")),
         ("mergeCommit", Obj("Commit")),
         ("potentialMergeCommit", Obj("Commit")),
-        ("headRef", Obj("Ref")),
+        ("headRef", Obj(HEAD_REF)),
         ("baseRef", Obj("Ref")),
         ("autoMergeRequest", Obj("AutoMergeRequest")),
         ("projectCards", Conn("ProjectCard")),

@@ -34,7 +34,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use purlis_session_protocol::browsing::BrowserReach;
-use purlis_session_protocol::session::HeldProgram;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -579,6 +578,7 @@ fn owner_in(session: u32, chat: &Chat, name: &str, program: &str) -> Owner {
 pub fn take_back(held: &crate::planes::Held) {
     let left = held.chats().browsers_left();
     if left.is_empty() {
+        held.chats().browsers_put_back(&[]);
         return;
     }
     let open: Vec<(u32, Option<String>)> = held
@@ -597,29 +597,38 @@ pub fn take_back(held: &crate::planes::Held) {
         as_persona: &|session| super::as_persona_of(held, session),
         may_log_in: &|session, login| super::may_log_in(held, session, login),
     };
-    take_back_from(
+    let kept = take_back_from(
         left,
         &back,
         held.browsers(),
         held.browser_driver(),
         held.root(),
     );
+    held.chats().browsers_put_back(&kept);
     held.browsers_listed_since(listing);
 }
 
 /// [`take_back`]'s work: browsers `left` in the project at `root`, taken back into `browsers`
-/// and `driver` by what `back` says of the chats open now, or ended.
+/// and `driver` by what `back` says of the chats open now, or ended, each where it runs.
+/// Answers the ones taken back, or not ended for want of a driver, which go on over the links
+/// they were found on (#8533).
 pub(crate) fn take_back_from(
-    left: Vec<HeldProgram>,
+    left: Vec<crate::host::LeftBrowser>,
     back: &Back<'_>,
     browsers: &ChatBrowsers,
     driver: Option<&Arc<dyn Driver>>,
     root: &Path,
-) {
+) -> Vec<crate::host::LeftBrowser> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    for browser in left {
+    let mut kept = Vec::new();
+    for one in left {
+        let crate::host::LeftBrowser {
+            pool,
+            runner,
+            browser,
+        } = &one;
         let note = Note::read(browser.note.as_ref());
         // One whose engine ended while no window was there is gone.
         let taken = if browser.exit.is_some() {
@@ -638,11 +647,28 @@ pub(crate) fn take_back_from(
                 now,
             )
         };
-        end_or_keep(driver, root, &browser.program, taken);
+        end_or_keep(
+            driver,
+            root,
+            (pool.as_deref(), runner.as_deref()),
+            &browser.program,
+            taken,
+        );
+        // With no driver nothing was ended: it runs on over the link it was found on.
+        if taken != TakenBack::NotTaken || driver.is_none() {
+            kept.push(one);
+        }
     }
+    kept
 }
 
-fn end_or_keep(driver: Option<&Arc<dyn Driver>>, root: &Path, program: &str, taken: TakenBack) {
+fn end_or_keep(
+    driver: Option<&Arc<dyn Driver>>,
+    root: &Path,
+    (pool, runner): (Option<&str>, Option<&str>),
+    program: &str,
+    taken: TakenBack,
+) {
     match taken {
         TakenBack::HeldHere => {}
         TakenBack::NotTaken => {
@@ -650,10 +676,8 @@ fn end_or_keep(driver: Option<&Arc<dyn Driver>>, root: &Path, program: &str, tak
                 "purlis: browser {program} was left in the session host and nothing took it \
                  back, so it is ended"
             );
-            if let Some(driver) = driver
-                && driver.close(program).is_err()
-            {
-                let _ = driver.stop(program);
+            if let Some(driver) = driver {
+                driver.end_left(root, pool, runner, program);
             }
         }
         taken => {
@@ -661,7 +685,7 @@ fn end_or_keep(driver: Option<&Arc<dyn Driver>>, root: &Path, program: &str, tak
                 "purlis: browser {program} was left in the session host and is back ({taken:?})"
             );
             if let Some(driver) = driver {
-                driver.taken_back(root, program);
+                driver.taken_back(root, pool, runner, program);
             }
         }
     }

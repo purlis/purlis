@@ -51,7 +51,7 @@ pub async fn ask_answered(
 ) -> Result<(), String> {
     planes.held(&plane)?;
     // On a blocking thread: it writes this machine's record (`<data>/inbox/rules.json`).
-    crate::off_the_window("noting an answer", move || {
+    crate::answer("ask_answered", "noting an answer", move || {
         store()?
             .answered(
                 &asked(&plane, session, request),
@@ -165,7 +165,7 @@ pub async fn ask_measures(planes: tauri::State<'_, Planes>) -> Result<Vec<AskMea
     let open = planes.open_now();
     // On a blocking thread: it reads this machine's record (`<data>/inbox/rules.json`) and each
     // project's network record.
-    crate::off_the_window("reading the week's asks", move || {
+    crate::answer("ask_measures", "reading the week's asks", move || {
         let record = store()?.read();
         let now = crate::sandboxing::now_secs();
         Ok(open
@@ -198,7 +198,7 @@ pub async fn rules_made(planes: tauri::State<'_, Planes>) -> Result<Vec<RuleMade
     let open = planes.open_now();
     // On a blocking thread: it reads this machine's record (`<data>/inbox/rules.json`), and each
     // rule's project's network record for the asks it saved.
-    crate::off_the_window("reading the rules made", move || {
+    crate::answer("rules_made", "reading the rules made", move || {
         Ok(listed(&store()?, &open))
     })
     .await
@@ -240,7 +240,10 @@ pub async fn rule_made(
     let held = planes.held(&plane)?;
     // On a blocking thread: it reads the chat's grants and writes this machine's record
     // (`<data>/inbox/rules.json`).
-    crate::off_the_window("keeping a rule", move || keep_rule(&held, &plane, made)).await
+    crate::answer("rule_made", "keeping a rule", move || {
+        keep_rule(&held, &plane, made)
+    })
+    .await
 }
 
 /// [`rule_made`]'s work: the grant `made`'s answer wrote, found in `held`, kept with its rule.
@@ -321,7 +324,7 @@ pub async fn undo_rule(
         let browsers_ended = std::sync::Arc::clone(planes.browsers_ended());
         // On a blocking thread: it writes the project's grants, its manifest and this machine's
         // network record.
-        crate::off_the_window("undoing a rule", move || {
+        crate::answer("undo_rule", "undoing a rule", move || {
             take_away(&held, &plane, network.as_ref(), &browsers_ended, &rule)
         })
         .await?;
@@ -329,7 +332,11 @@ pub async fn undo_rule(
     store
         .undo(&id)
         .map_err(|why| format!("purlis could not forget the rule: {why}"))?;
-    crate::off_the_window("reading the rules made", move || Ok(listed(&store, &open))).await
+    // A second answer, told under `undo_rule` too: what an Undo costs is both.
+    crate::answer("undo_rule", "reading the rules made", move || {
+        Ok(listed(&store, &open))
+    })
+    .await
 }
 
 /// [`undo_rule`]'s work: `rule`'s grant revoked as Revoke revokes it, and the tool line an
@@ -402,7 +409,7 @@ pub async fn end_cool_off(
 ) -> Result<(), String> {
     planes.held(&plane)?;
     // On a blocking thread: it writes this machine's record (`<data>/inbox/rules.json`).
-    crate::off_the_window("ending a cool-off", move || {
+    crate::answer("end_cool_off", "ending a cool-off", move || {
         store()?
             .ended(
                 &asked(&plane, session, request),

@@ -5,7 +5,7 @@
 //! hooks, proxy, OS wrap, stop writer and Tauri commands, for a protection, a persona and a
 //! dialect of the fake harness.
 //!
-//! - **In the session host**, production's default (`hostedsessions::chats_run_in_the_host`):
+//! - **In the session host**, where production runs every chat (#2005):
 //!   the host's own code over the in-memory link (`behaviour::a_host_with`), its proxies started
 //!   through `sandbox::hosted::start_through` by the fixture's own [`Confines`], which hands
 //!   each one scaled [`Timings`] and the scenario's resolver seam ([`Names`]). The window is the
@@ -1149,11 +1149,13 @@ impl Scenario {
         let plane = window.planes().open(&root);
         reopened(&window, &plane, &root);
         runs_under(template, &root, |shown| {
-            tauri::async_runtime::block_on(crate::policypress::accept_project_policy(
-                tauri::Manager::state(&window.app),
-                plane.clone(),
-                shown,
-            ))
+            // The window's Accept (`accept_project_policy`) as it runs past its `AppHandle`, which
+            // a mock app has none of: the press on this project, then every other one's list.
+            let planes = window.planes();
+            let held = planes.held(&plane).expect("the project is open");
+            crate::policypress::pressed(held.root(), &held.prerequisites(), &shown, || {
+                crate::policypress::every_other_list(&planes, &plane)
+            })
             .expect("the person accepts the project's [policy] in the window");
         });
         let scenario = Scenario {
@@ -1599,6 +1601,7 @@ impl Scenario {
             piece: cut.piece.clone(),
             branch: Some(cut.branch.clone()),
             removed: None,
+            kept: Vec::new(),
         };
         let folder = cut.path.clone();
         // Inside the branch folder, the one place the task's wrap lets it write (its tmp aside).

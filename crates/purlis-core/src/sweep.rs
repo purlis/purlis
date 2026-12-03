@@ -1,0 +1,1633 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The sweep** (map #7990, design §3.1): the one place that decides which branch folders go,
+//! and removes them.
+//!
+//! This module holds the effort's types, so that every later part speaks the same names: what
+//! a run is asked ([`Asked`]), what it answers ([`Swept`]), why a folder stays ([`Kept`]), the
+//! seam to the records a removal writes ([`Records`]), and every number the design fixes
+//! ([`Limits`]). It reads ([`run`]) and removes nothing yet: the removal comes with phase 2's
+//! A1. Until then `purlis worktree prune` and the ended-task tidy run as they do
+//! ([`crate::prune`], [`crate::dispatchplace`]). When a run is due is [`Schedule`]'s, a pure
+//! machine on the time seam (V2.1).
+//!
+//! No file here sleeps or reads the real clock: a time is read through the injected
+//! [`Time`], as a mark's id is ([`mark_id`]), and the no-sleep lint reads this module by its
+//! path (R-606).
+
+use std::io;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::dispatchplace::OpenChats;
+use crate::filelock::Held;
+use crate::finished::{self, NotFinished};
+use crate::forge::budget::Time;
+use crate::piececlaim::{self, Live};
+use crate::pieces::Who;
+use crate::worktree::git;
+
+/// **What a run is asked** (design §3.1): which folders, how, by whom, and why now.
+pub struct Asked<'a> {
+    /// The folders it reads.
+    pub scope: Scope,
+    pub mode: Mode,
+    /// Which branches go with their folders.
+    pub branches: BranchPolicy,
+    /// The chats open, read again before each folder, so a chat opened during a run keeps its
+    /// folder. prune passes a closure over its `live`.
+    pub open: &'a (dyn Fn() -> OpenChats + Sync),
+    /// Who asked, as a chat's hold on a folder is judged.
+    pub asker: Asker<'a>,
+    /// Who every piece-log line the run writes names.
+    pub who: &'a Who,
+    /// The isolation each folder's git runs in, inside
+    /// [`crate::gitbroker::in_a_checked_folder`].
+    pub isolation: &'a git::Isolated,
+    /// The forge a branch neither on its base nor carried is asked of.
+    pub forge: finished::Forges<'a>,
+    /// The intent record, Removed and the hidden refs.
+    pub records: &'a dyn Records,
+    pub limits: &'a Limits,
+    /// What caused the run, written into each Removed line.
+    pub trigger: Trigger,
+    /// **The size cache a dry run says each folder's size from** (R-157, design §5.3): none
+    /// says no size, and nothing is ever measured for it.
+    pub sizes: Option<&'a crate::measure::sizes::Sizes>,
+}
+
+/// **Who asks a prune or a sweep**, as an open chat's hold on a folder is judged. It moved here
+/// from [`crate::prune`] unchanged in meaning; prune imports it from here.
+#[derive(Debug, Clone, Copy)]
+pub struct Asker<'a> {
+    pub who: &'a Who,
+    /// The chats the app has open; `None` where no app said, and every held folder is kept.
+    pub live: Option<&'a [Live]>,
+    /// For a chat's prune the app runs: each folder's git is run in the checked clone and
+    /// folder, as a chat's removal is ([`crate::gitbroker::in_a_checked_folder`]).
+    pub brokered: bool,
+    /// The branch folder the asking chat stands in, which is never pruned for it: removing it
+    /// would take the chat's folder from under it.
+    pub stands_in: Option<&'a finished::Folder>,
+}
+
+impl<'a> Asker<'a> {
+    /// **Who judges the removal** (ADR 0110 §5): a chat, by the chats the app has open, where
+    /// the asker is brokered or is a chat; the person otherwise.
+    pub fn judged(&self) -> piececlaim::Judged<'a> {
+        if self.brokered || self.who.chat.is_some() {
+            piececlaim::Judged::ByAChat(self.live)
+        } else {
+            piececlaim::Judged::ByThePerson
+        }
+    }
+}
+
+/// **What caused a run** (design §3.1), as the Removed line's `trigger` spells it (design §3.6).
+/// A merge seen carries its request's number, written beside it as `trigger_request` (D26.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    PrMergeSeen(u64),
+    ChatClosed,
+    ProjectOpened,
+    Timer,
+    You,
+    Prune,
+    FirstSweep,
+    SettingChanged,
+}
+
+impl Trigger {
+    /// The spelling on disk: `pr_merge_seen`, `chat_closed`, …
+    pub fn spelled(self) -> &'static str {
+        match self {
+            Self::PrMergeSeen(_) => "pr_merge_seen",
+            Self::ChatClosed => "chat_closed",
+            Self::ProjectOpened => "project_opened",
+            Self::Timer => "timer",
+            Self::You => "you",
+            Self::Prune => "prune",
+            Self::FirstSweep => "first_sweep",
+            Self::SettingChanged => "setting_changed",
+        }
+    }
+
+    /// The request a merge seen names; `None` for every other trigger.
+    pub fn request(self) -> Option<u64> {
+        match self {
+            Self::PrMergeSeen(number) => Some(number),
+            _ => None,
+        }
+    }
+
+    /// The trigger `spelled` and `request` name. An unknown spelling is an error, never a
+    /// default, and so is a merge seen without its request or another trigger with one.
+    pub fn read(spelled: &str, request: Option<u64>) -> Result<Self, String> {
+        let trigger = match spelled {
+            "pr_merge_seen" => {
+                return request
+                    .map(Self::PrMergeSeen)
+                    .ok_or_else(|| "a pr_merge_seen trigger names no request".to_owned());
+            }
+            "chat_closed" => Self::ChatClosed,
+            "project_opened" => Self::ProjectOpened,
+            "timer" => Self::Timer,
+            "you" => Self::You,
+            "prune" => Self::Prune,
+            "first_sweep" => Self::FirstSweep,
+            "setting_changed" => Self::SettingChanged,
+            unknown => return Err(format!("an unknown trigger: {unknown}")),
+        };
+        match request {
+            None => Ok(trigger),
+            Some(_) => Err(format!("a {spelled} trigger names a request")),
+        }
+    }
+}
+
+/// **How a run goes** (design §3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// Removes by itself: only a folder worked in and past its grace (design §3.3).
+    Auto,
+    /// Reads and lists, and removes nothing.
+    Propose,
+    /// The person's own act.
+    You { judge: Judge },
+    /// `purlis worktree prune`, with its extras: a gone folder's record cleared, and branches
+    /// whose folder is gone deleted.
+    Prune {
+        dry_run: bool,
+        keep_branches: bool,
+        repo: Option<String>,
+    },
+}
+
+/// What the person's act judges a folder by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judge {
+    /// The finished test: Remove N, Try again, the Repos row's Remove.
+    Finished,
+    /// All of it but the commits: Put away (design §6.3).
+    AllButCommits,
+}
+
+/// **The folders a run reads**: every folder of these workspaces, or these folders. Each
+/// [`Folder`] names its workspace, so one sweeper serves every workspace of a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    Every { ws: Vec<String> },
+    Folders(Vec<Folder>),
+}
+
+impl Scope {
+    /// The workspaces it covers, each once, in the order it names them.
+    pub fn workspaces(&self) -> Vec<&str> {
+        let named: Vec<&str> = match self {
+            Self::Every { ws } => ws.iter().map(String::as_str).collect(),
+            Self::Folders(folders) => folders.iter().map(|f| f.ws.as_str()).collect(),
+        };
+        let mut each: Vec<&str> = Vec::new();
+        for ws in named {
+            if !each.contains(&ws) {
+                each.push(ws);
+            }
+        }
+        each
+    }
+}
+
+/// One branch folder of a project, by its workspace, repo and piece.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Folder {
+    pub ws: String,
+    pub repo: String,
+    pub piece: String,
+}
+
+/// **Which branches go with their folders** (design §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchPolicy {
+    /// A branch whose commits reached its own base is deleted at its judged tip.
+    DeleteReached,
+    /// Every branch is kept.
+    KeepAll,
+}
+
+/// **What becomes of a removed folder's branch** (design §3.1's mapping; D2.4, D2.10, D9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItsBranch {
+    /// Deleted by the one delete function at its judged tip
+    /// ([`crate::worktree::standing::drop_carried`]), and why that loses nothing.
+    Deleted(String),
+    /// Kept, and why.
+    Kept(BranchKept),
+    /// The folder is on no branch.
+    None,
+}
+
+/// **Why a removed folder's branch is kept** (design §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchKept {
+    /// Every branch was asked to be kept ([`BranchPolicy::KeepAll`]).
+    Asked,
+    /// One commit already on its base makes its whole change, and its base changed it since.
+    InHistory,
+    /// Its request closed without merging: its commits have not reached its base (D9.1).
+    ClosedUnmerged(u64),
+    /// Its request merged into another base than its own (R-065).
+    MergedElsewhere(u64),
+}
+
+impl BranchKept {
+    /// The spelling on disk: `asked`, `in_history`, `closed_unmerged`, `merged_elsewhere`.
+    pub fn spelled(self) -> &'static str {
+        match self {
+            Self::Asked => "asked",
+            Self::InHistory => "in_history",
+            Self::ClosedUnmerged(_) => "closed_unmerged",
+            Self::MergedElsewhere(_) => "merged_elsewhere",
+        }
+    }
+
+    /// The reason, as a clause, as prune says it.
+    pub fn why(self) -> String {
+        match self {
+            Self::Asked => "its branches were asked to be kept".to_owned(),
+            Self::InHistory => "its base has changed it since".to_owned(),
+            Self::ClosedUnmerged(number) => format!(
+                "its pull request {number} closed without merging, so its commits have not \
+                 reached its base"
+            ),
+            Self::MergedElsewhere(number) => {
+                format!("its pull request {number} merged into another base than its own")
+            }
+        }
+    }
+}
+
+/// **What becomes of the branch of a folder whose commits stand as `commits`**, under
+/// `policy` (design §3.1's table).
+pub fn its_branch(commits: finished::Commits, policy: BranchPolicy) -> ItsBranch {
+    use finished::Commits;
+    let kept = match (commits, policy) {
+        (Commits::NoBranch, _) => return ItsBranch::None,
+        (_, BranchPolicy::KeepAll) => BranchKept::Asked,
+        (Commits::InHistory, _) => BranchKept::InHistory,
+        (Commits::InClosedRequestOnOrigin(number), _) => BranchKept::ClosedUnmerged(number),
+        (Commits::InRequestMergedElsewhere(number), _) => BranchKept::MergedElsewhere(number),
+        (Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_), _) => {
+            return commits
+                .why_its_branch_goes()
+                .map_or(ItsBranch::Kept(BranchKept::InHistory), ItsBranch::Deleted);
+        }
+    };
+    ItsBranch::Kept(kept)
+}
+
+/// **What a run answers** (design §3.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// Written to Removed.
+    pub removed: Vec<RemovedLine>,
+    /// Each finished folder not removed, and how it stands. Sizes are joined in the app.
+    pub proposed: Vec<(Folder, Removal)>,
+    /// Each other folder, and why it stays.
+    pub kept: Vec<(Folder, Kept)>,
+    pub failed: Vec<(Folder, Failure)>,
+    /// **Each folder's `git status --ignored` reading**, as the run read it (design §5.1,
+    /// review3 I8): the paths git ignores there, a folder ignored whole as one entry
+    /// (`target/`). The measure names its build outputs from it
+    /// ([`crate::measure::outputs`]) and so starts no git of its own. Only a folder that is
+    /// there and that git answered for is in it.
+    pub ignored: std::collections::BTreeMap<Folder, Vec<String>>,
+}
+
+impl Swept {
+    /// A run's answer from its readings: each folder finished, with how it stands, or kept,
+    /// with why. Nothing is removed and nothing failed.
+    pub fn of_readings(readings: Vec<(Folder, Result<Removal, Kept>)>) -> Self {
+        let mut swept = Self::default();
+        for (folder, read) in readings {
+            match read {
+                Ok(removal) => swept.proposed.push((folder, removal)),
+                Err(kept) => swept.kept.push((folder, kept)),
+            }
+        }
+        swept
+    }
+}
+
+/// **A removal that failed** (design §3.9): at which step, why, and the tip it was judged at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub step: StepKind,
+    pub why: FailWhy,
+    pub tip: String,
+}
+
+/// Why a removal failed (design §3.9). The words are phase 2's and 3's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum FailWhy {
+    InUse,
+    NoPermission(String),
+    DiskFull,
+    NameTaken,
+    PlaceTaken(String),
+    GitBusy,
+    Git(String),
+}
+
+/// What `recover` settled and set aside (phase 2's A4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recovered {
+    pub settled: Vec<String>,
+    pub set_aside: Vec<String>,
+}
+
+/// What `clear` cleared of build outputs (phase 4's D4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cleared {}
+
+/// **Why a folder stays** (design §2.1, C43).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// Its task, as said: it has not ended, or its record cannot be read.
+    Task(String),
+    /// An open chat holds it or stands in it, as said.
+    Held(String),
+    /// It is not finished.
+    Not(NotFinished),
+    /// These folders link into it, each as `<repo> · <piece>`.
+    Linked(Vec<String>),
+    /// git's registration of it is locked, for the reason git holds, where it holds one
+    /// (C45): written by whoever locked it, so it is said only cleaned and cut.
+    Locked(Option<String>),
+}
+
+impl Kept {
+    /// The reason, as a clause, as prune says it: "its task 'Fix it' has not ended".
+    pub fn why(&self) -> String {
+        match self {
+            Self::Task(why) | Self::Held(why) => why.clone(),
+            Self::Not(not) => not.why(),
+            Self::Linked(by) => NotFinished::LinkedInto(by.clone()).why(),
+            Self::Locked(None) => "git's record of it is locked".to_owned(),
+            Self::Locked(Some(reason)) => {
+                format!("git's record of it is locked: \"{reason}\"")
+            }
+        }
+    }
+}
+
+/// **Each kept reason prune says today** (`prune.rs`'s `why_kept` and `gone_folder`), and the
+/// sweep's own [`PruneKept::Locked`]: each maps onto one [`Kept`], keeping its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PruneKept {
+    /// A task that has not ended, by its short title.
+    TaskNotEnded(String),
+    /// A dispatch record purlis cannot read names the folder, by its id.
+    UnreadDispatchRecord(String),
+    /// A chat holds it open ([`piececlaim::held_open`]), as said.
+    HeldOpen(String),
+    /// The asking chat stands in it.
+    StandsIn,
+    /// It is not finished; [`NotFinished::LinkedInto`] among them.
+    NotFinished(NotFinished),
+    /// Its folder is gone, and only git's record of it is left.
+    GoneRecordAlone(finished::Folder),
+    /// Its folder is gone, and its task has not ended: prune says only that git's record is
+    /// left, and the task is what keeps it.
+    GoneTaskRunning(finished::Folder),
+    /// Its folder is gone, and its branch is not finished.
+    GoneNotFinished(finished::Folder, NotFinished),
+    /// git's registration of it is locked, for a reason that is not purlis's (C45), as git
+    /// holds it: raw, until [`Kept`] cleans it.
+    Locked(Option<String>),
+}
+
+impl From<PruneKept> for Kept {
+    fn from(reason: PruneKept) -> Self {
+        let clears = |folder: &finished::Folder| {
+            format!(
+                "its folder is already gone, and only git's record of it is left: `purlis \
+                 worktree remove {} {}` clears it",
+                folder.repo, folder.piece
+            )
+        };
+        match reason {
+            PruneKept::TaskNotEnded(task) => Self::Task(format!("its task '{task}' has not ended")),
+            PruneKept::UnreadDispatchRecord(id) => Self::Task(format!(
+                "a dispatch record purlis cannot read ({id}.json) names it: if no task works \
+                 there, move that file out of its folder"
+            )),
+            PruneKept::HeldOpen(why) => Self::Held(why),
+            PruneKept::StandsIn => Self::Held("this chat stands in it".to_owned()),
+            PruneKept::NotFinished(NotFinished::LinkedInto(by)) => Self::Linked(by),
+            PruneKept::NotFinished(not) => Self::Not(not),
+            PruneKept::GoneTaskRunning(folder) => Self::Task(clears(&folder)),
+            PruneKept::GoneRecordAlone(folder) => Self::Not(NotFinished::Unread(clears(&folder))),
+            PruneKept::GoneNotFinished(folder, not) => Self::Not(NotFinished::Unread(format!(
+                "{}, and {}",
+                clears(&folder),
+                not.why()
+            ))),
+            PruneKept::Locked(reason) => {
+                Self::Locked(reason.as_deref().and_then(finished::held::one_line))
+            }
+        }
+    }
+}
+
+/// **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
+/// too ([`crate::reposmodel::FolderState::Finished`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum Removal {
+    Due,
+    Proposed(Because),
+    NotWorkedIn {
+        restored: bool,
+    },
+    Young {
+        until: jiff::Timestamp,
+        restored: bool,
+    },
+    /// An open chat holds it or stands in it: never due.
+    Held {
+        by: String,
+    },
+    /// Neither trash place is on its filesystem.
+    OtherDisk,
+    Retrying(u8),
+    Failed(FailWhy),
+    SetAside {
+        why: SetAsideWhy,
+        path: String,
+    },
+}
+
+impl Removal {
+    /// **Whether a finished folder that stands so may go now** (R-036; D2.6, C93): what
+    /// `can_go_finished` and Remove N's list read, and nothing else. False for a held one, a
+    /// restored one still in its grace (`NotWorkedIn` or `Young` with `restored`, design §2.2:
+    /// until a chat, a task or a commit in it after the Restore), and a set-aside one, which
+    /// only Finish removing takes (design §2.3).
+    pub fn goes_now(&self) -> bool {
+        !matches!(
+            self,
+            Self::Held { .. }
+                | Self::NotWorkedIn { restored: true }
+                | Self::Young { restored: true, .. }
+                | Self::SetAside { .. }
+        )
+    }
+}
+
+/// **Why a finished folder is proposed and not removed** (design §3.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum Because {
+    NotChosenYet,
+    Listed,
+    TurnedOff { by: crate::settings::Source },
+    AnotherWindowSweeps,
+    NoDataFolder,
+    SettingsUnreadable,
+    SettingUnsaved(String),
+    StateUnwritable(String),
+    DiskFull,
+    NewerVersion,
+}
+
+/// Why an entry purlis stopped working on was set aside (design §3.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum SetAsideWhy {
+    ChangedAfterRemoval,
+    CouldNotPutBack(FailWhy),
+    CouldNotDelete(FailWhy),
+    CouldNotFinish(FailWhy),
+    Unreadable,
+    Unexpected,
+}
+
+/// **Whether `folder` is at its place**: one `lstat` of its path, never following a link;
+/// `None` where that cannot be told, and the caller decides nothing by it.
+pub(crate) fn folder_stands(plane: &std::path::Path, folder: &Folder) -> Option<bool> {
+    let path = crate::worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece).ok()?;
+    match path.symlink_metadata() {
+        Ok(_) => Some(true),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// **Which step of the intent record** (design §3.4), as a line's `step` spells it: a
+/// [`Step`] without what it carries, as a [`Failure`] names where a removal stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepKind {
+    Marked,
+    GitRemoving,
+    Moved,
+    Branch,
+    Removed,
+    Deleted,
+    Released,
+    SetAside,
+    InPlace,
+    Deleting,
+    Emptied,
+    ForwardFailed,
+    DeleteAsked,
+    Clearing,
+    ClearingEntry,
+    Cleared,
+}
+
+/// **One line of a mark's intent record** (R-103, design §3.4), each kind with what it
+/// carries. On disk it is the line's `"step"` and its fields, beside `"v"` and `"mark"`
+/// ([`IntentLine`]). Which ticket writes each: A2.2 `marked`, `git_removing`, `branch` and
+/// `removed`; A3b.2 `moved` and `set_aside`; A4.1 `deleting` and `deleted`; phase 4's D4 the
+/// clearing's three.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum Step {
+    /// The judgment, and everything the Removed line needs (D20.3).
+    Marked(Box<Marked>),
+    /// Today's guarded removal begins: git removes the folder where it stands. Written before
+    /// it acts, so a mark past it is never released while its folder may be gone; the stand-in
+    /// for steps 7 to 11 until A3b's `moved`.
+    GitRemoving { ts: String },
+    /// The folder is in the trash, as the two digests found it.
+    Moved(Box<Moved>),
+    /// What became of the branch (step 13).
+    Branch {
+        fate: BranchOutcome,
+        why: Option<String>,
+    },
+    /// The Removed line is written and the claim ended.
+    Removed { ts: String },
+    /// The trash entry is gone.
+    Deleted { ts: String, bytes: u64 },
+    /// The mark ended with the folder at its place.
+    Released { ts: String, why: String },
+    /// purlis stopped working on the entry: where it is, and why.
+    SetAside {
+        ts: String,
+        #[serde(rename = "where")]
+        at: Place,
+        why: SetAsideWhy,
+    },
+    /// The person's Remove on another disk deletes it where it stands.
+    InPlace { ts: String },
+    /// The deleter's walk agreed, before its first unlink.
+    Deleting { ts: String },
+    /// An `in_place` folder is gone.
+    Emptied { ts: String, bytes: u64 },
+    /// A roll-forward that failed: a count on the mark, not a step.
+    ForwardFailed { ts: String, why: FailWhy },
+    /// The person's **Delete it…**.
+    DeleteAsked { ts: String },
+    /// A clearing of build outputs begins (§5.1): its mark's first line.
+    Clearing {
+        ts: String,
+        ws: String,
+        repo: String,
+        piece: String,
+    },
+    /// One build output, by its identity, before its rename.
+    ClearingEntry { path: String, dev: u64, ino: u64 },
+    /// The clearing is done.
+    Cleared { ts: String, bytes: u64 },
+}
+
+impl Step {
+    /// Which step it is.
+    pub fn kind(&self) -> StepKind {
+        match self {
+            Self::Marked(_) => StepKind::Marked,
+            Self::GitRemoving { .. } => StepKind::GitRemoving,
+            Self::Moved(_) => StepKind::Moved,
+            Self::Branch { .. } => StepKind::Branch,
+            Self::Removed { .. } => StepKind::Removed,
+            Self::Deleted { .. } => StepKind::Deleted,
+            Self::Released { .. } => StepKind::Released,
+            Self::SetAside { .. } => StepKind::SetAside,
+            Self::InPlace { .. } => StepKind::InPlace,
+            Self::Deleting { .. } => StepKind::Deleting,
+            Self::Emptied { .. } => StepKind::Emptied,
+            Self::ForwardFailed { .. } => StepKind::ForwardFailed,
+            Self::DeleteAsked { .. } => StepKind::DeleteAsked,
+            Self::Clearing { .. } => StepKind::Clearing,
+            Self::ClearingEntry { .. } => StepKind::ClearingEntry,
+            Self::Cleared { .. } => StepKind::Cleared,
+        }
+    }
+}
+
+/// **A line of the intent record as it is written**: `{"v":1,"mark":"01J…","step":…, …}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentLine {
+    pub v: u64,
+    pub mark: ulid::Ulid,
+    #[serde(flatten)]
+    pub step: Step,
+}
+
+/// **`marked`** (R-103): the judgment, read by step 9's judge before anything moves, and
+/// everything the Removed line needs, so recovery can write that line from it alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "MarkedOnDisk", into = "MarkedOnDisk")]
+pub struct Marked {
+    pub ts: String,
+    pub ws: String,
+    pub repo: String,
+    pub piece: String,
+    pub branch: String,
+    pub judged_tip: String,
+    pub base: String,
+    /// What the judge planned for the branch.
+    pub fate: BranchFate,
+    /// `sha` is `judged_tip`.
+    pub last_commit: LastCommit,
+    pub checkout_bytes: u64,
+    pub why: RemovedWhy,
+    pub trigger: Trigger,
+    pub title: Option<String>,
+    /// Who removes it: `sweep`, `you`, `prune`, …
+    pub by: String,
+    /// The writer, for `purlis doctor` only: no liveness is read from it (R-108).
+    pub writer: Writer,
+}
+
+/// The process that wrote a mark, for `purlis doctor` only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Writer {
+    pub pid: u32,
+}
+
+impl Marked {
+    /// The folder it marks.
+    pub fn folder(&self) -> Folder {
+        Folder {
+            ws: self.ws.clone(),
+            repo: self.repo.clone(),
+            piece: self.piece.clone(),
+        }
+    }
+
+    /// **The Removed line of mark `id`, from this line alone** and the branch's outcome
+    /// (step 14, and recovery's, D20.3): the two are equal, field for field.
+    pub fn removed_line(&self, id: ulid::Ulid, branch: BranchFate) -> RemovedLine {
+        RemovedLine {
+            v: u32::try_from(STORE_V).unwrap_or(u32::MAX),
+            id,
+            ts: self.ts.clone(),
+            repo: self.repo.clone(),
+            title: self.title.clone(),
+            branch_name: self.branch.clone(),
+            piece: self.piece.clone(),
+            base: self.base.clone(),
+            last_commit: self.last_commit.clone(),
+            checkout_bytes: self.checkout_bytes,
+            why: self.why.clone(),
+            trigger: self.trigger,
+            branch,
+            bytes_freed: None,
+        }
+    }
+}
+
+/// [`Marked`] as it is written: its trigger as a word, and a merge seen's request beside it
+/// (D26.10), as the Removed line writes them.
+#[derive(Serialize, Deserialize)]
+struct MarkedOnDisk {
+    ts: String,
+    ws: String,
+    repo: String,
+    piece: String,
+    branch: String,
+    judged_tip: String,
+    base: String,
+    fate: BranchFate,
+    last_commit: LastCommit,
+    checkout_bytes: u64,
+    why: RemovedWhy,
+    trigger: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trigger_request: Option<u64>,
+    title: Option<String>,
+    by: String,
+    writer: Writer,
+}
+
+impl From<Marked> for MarkedOnDisk {
+    fn from(m: Marked) -> Self {
+        Self {
+            trigger: m.trigger.spelled().to_owned(),
+            trigger_request: m.trigger.request(),
+            ts: m.ts,
+            ws: m.ws,
+            repo: m.repo,
+            piece: m.piece,
+            branch: m.branch,
+            judged_tip: m.judged_tip,
+            base: m.base,
+            fate: m.fate,
+            last_commit: m.last_commit,
+            checkout_bytes: m.checkout_bytes,
+            why: m.why,
+            title: m.title,
+            by: m.by,
+            writer: m.writer,
+        }
+    }
+}
+
+impl TryFrom<MarkedOnDisk> for Marked {
+    type Error = String;
+
+    fn try_from(m: MarkedOnDisk) -> Result<Self, String> {
+        Ok(Self {
+            trigger: Trigger::read(&m.trigger, m.trigger_request)?,
+            ts: m.ts,
+            ws: m.ws,
+            repo: m.repo,
+            piece: m.piece,
+            branch: m.branch,
+            judged_tip: m.judged_tip,
+            base: m.base,
+            fate: m.fate,
+            last_commit: m.last_commit,
+            checkout_bytes: m.checkout_bytes,
+            why: m.why,
+            title: m.title,
+            by: m.by,
+            writer: m.writer,
+        })
+    }
+}
+
+/// **`moved`**: the trash entry, by its place and a path relative to it, the entry's device
+/// and inode, the two digests, and how many entries the walk found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    pub ts: String,
+    pub trash: Place,
+    pub dev: u64,
+    pub ino: u64,
+    pub manifest: Digests,
+    pub entries: u64,
+}
+
+/// A place on disk, never an absolute path: which root, and a path relative to it, so a moved
+/// project's marks still point at their entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub at: PlaceRoot,
+    pub path: String,
+}
+
+/// The root a [`Place`] is relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlaceRoot {
+    /// `<state>`, the clone's app state.
+    State,
+    /// The project's own state folder.
+    Project,
+}
+
+/// The two digests of a manifest: the checkout's and git's record's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Digests {
+    pub tree: String,
+    pub record: String,
+}
+
+/// **A removal's mark** (design §3.4): its id, which the intent record, the Removed line and
+/// the hidden ref share, and the folder it removes. The id's time is the mark's age.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub id: ulid::Ulid,
+    pub folder: Folder,
+}
+
+/// **A new mark's id**, at the injected clock's wall time: never the system clock, so a test
+/// on a [`crate::forge::budget::VirtualClock`] reads its marks' ages back. Ids sort by their
+/// millisecond; two minted in the same one are in no order.
+pub fn mark_id(time: &dyn Time) -> io::Result<ulid::Ulid> {
+    minted(time.wall())
+}
+
+/// [`mark_id`] at a run's time, `now`. A time before the epoch is an error.
+pub fn mark_id_at(now: jiff::Timestamp) -> io::Result<ulid::Ulid> {
+    let wall = u64::try_from(now.as_millisecond())
+        .map_err(|_| io::Error::other("a time before 1970 cannot name a mark"))?;
+    minted(wall)
+}
+
+/// A ULID at `wall` milliseconds, its random part from the system's randomness.
+fn minted(wall: u64) -> io::Result<ulid::Ulid> {
+    let mut random = [0; size_of::<u128>()];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    Ok(ulid::Ulid::from_parts(wall, u128::from_le_bytes(random)))
+}
+
+/// **One line of Removed** (design §3.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "OnDisk", into = "OnDisk")]
+pub struct RemovedLine {
+    pub v: u32,
+    /// The mark's id.
+    pub id: ulid::Ulid,
+    pub ts: String,
+    pub repo: String,
+    /// The owning task's or chat's title, where one exists.
+    pub title: Option<String>,
+    pub branch_name: String,
+    pub piece: String,
+    pub base: String,
+    pub last_commit: LastCommit,
+    /// The checkout's size without its build outputs.
+    pub checkout_bytes: u64,
+    pub why: RemovedWhy,
+    pub trigger: Trigger,
+    pub branch: BranchFate,
+    pub bytes_freed: Option<u64>,
+}
+
+/// The commit a removed folder's branch was at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastCommit {
+    pub sha: String,
+    pub subject: String,
+    pub at: String,
+}
+
+/// What became of a removed folder's branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum BranchFate {
+    Kept,
+    Deleted,
+    Gone,
+}
+
+/// **What step 13 did with a removed folder's branch** (R-583, design §3.4), as the intent
+/// record's `branch` line writes it: [`BranchFate`]'s three, and `pending`, a delete git's ref
+/// lock held off past its retries, owed to the next run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchOutcome {
+    Kept,
+    Deleted,
+    Gone,
+    Pending,
+}
+
+impl BranchOutcome {
+    /// What the Removed line says of it: a `pending` branch is there yet, so `kept`, until a
+    /// `branch_for` line corrects it (design §3.6).
+    pub fn fate(self) -> BranchFate {
+        match self {
+            Self::Kept | Self::Pending => BranchFate::Kept,
+            Self::Deleted => BranchFate::Deleted,
+            Self::Gone => BranchFate::Gone,
+        }
+    }
+}
+
+/// **The reason purlis locks git's registration of a folder it removes** (design §3.4 step 7):
+/// `purlis is removing this folder (<mark>)`.
+pub fn lock_reason(mark: ulid::Ulid) -> String {
+    format!("{LOCK_REASON_SAYS} ({mark})")
+}
+
+/// What every lock reason of purlis's begins with ([`lock_reason`]).
+const LOCK_REASON_SAYS: &str = "purlis is removing this folder";
+
+/// **Whether git's lock `reason` on a registration is purlis's own** ([`lock_reason`]), and of
+/// which mark: `None` for a reason anyone else wrote, which keeps the folder (C45).
+pub fn purlis_locked(reason: &str) -> Option<ulid::Ulid> {
+    reason
+        .trim()
+        .strip_prefix(LOCK_REASON_SAYS)?
+        .trim()
+        .strip_prefix('(')?
+        .strip_suffix(')')?
+        .parse()
+        .ok()
+}
+
+/// Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RemovedWhy {
+    PrMerged {
+        #[cfg_attr(feature = "specta", specta(type = u32))]
+        number: u64,
+        forge: String,
+    },
+    MergedElsewhere {
+        #[cfg_attr(feature = "specta", specta(type = u32))]
+        number: u64,
+        into: String,
+    },
+    OnBase,
+    Carried,
+    InHistory,
+    ClosedPushed {
+        #[cfg_attr(feature = "specta", specta(type = u32))]
+        number: u64,
+    },
+    NothingLeft,
+    NoBranch,
+    YouRemoved,
+    YouDeletedBranch,
+    YouDiscarded,
+    ByChat {
+        chat: u32,
+    },
+    FromTerminal,
+}
+
+/// [`RemovedLine`] as it is written: its trigger as a word, and a merge seen's request beside
+/// it as `trigger_request` (D26.10).
+#[derive(Serialize, Deserialize)]
+struct OnDisk {
+    v: u32,
+    id: ulid::Ulid,
+    ts: String,
+    repo: String,
+    title: Option<String>,
+    branch_name: String,
+    piece: String,
+    base: String,
+    last_commit: LastCommit,
+    checkout_bytes: u64,
+    why: RemovedWhy,
+    trigger: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trigger_request: Option<u64>,
+    branch: BranchFate,
+    bytes_freed: Option<u64>,
+}
+
+impl From<RemovedLine> for OnDisk {
+    fn from(line: RemovedLine) -> Self {
+        Self {
+            v: line.v,
+            id: line.id,
+            ts: line.ts,
+            repo: line.repo,
+            title: line.title,
+            branch_name: line.branch_name,
+            piece: line.piece,
+            base: line.base,
+            last_commit: line.last_commit,
+            checkout_bytes: line.checkout_bytes,
+            why: line.why,
+            trigger: line.trigger.spelled().to_owned(),
+            trigger_request: line.trigger.request(),
+            branch: line.branch,
+            bytes_freed: line.bytes_freed,
+        }
+    }
+}
+
+impl TryFrom<OnDisk> for RemovedLine {
+    type Error = String;
+
+    fn try_from(line: OnDisk) -> Result<Self, String> {
+        Ok(Self {
+            trigger: Trigger::read(&line.trigger, line.trigger_request)?,
+            v: line.v,
+            id: line.id,
+            ts: line.ts,
+            repo: line.repo,
+            title: line.title,
+            branch_name: line.branch_name,
+            piece: line.piece,
+            base: line.base,
+            last_commit: line.last_commit,
+            checkout_bytes: line.checkout_bytes,
+            why: line.why,
+            branch: line.branch,
+            bytes_freed: line.bytes_freed,
+        })
+    }
+}
+
+/// **The seam to what a removal records** (design §3.1, §3.4, §3.6): the intent record,
+/// Removed and the hidden refs. A fake whose `step` fails at step *n* is the crash seam
+/// (phase 2's R1), and `lock_mark` the liveness seam (A2).
+///
+/// **What cannot be read is an error, never an answer** (D26.11): an intent record that cannot
+/// be read is not "nothing open", and a lock that cannot be opened is not "another holds it".
+/// Every caller holds on an `Err` and keeps the folder.
+pub trait Records: Sync {
+    /// One appended line of the mark's intent record.
+    fn step(&self, mark: &Mark, step: Step) -> io::Result<()>;
+    /// One Removed line.
+    fn removed(&self, line: &RemovedLine) -> io::Result<()>;
+    /// The marks of `ws` still open; `Err` where the intent record cannot be read.
+    fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>>;
+    /// The mark's lock, where it can be taken; `None` where another holds it, and `Err` where
+    /// it cannot be tried.
+    fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>>;
+    /// **The version check** (R-105, design §3.4): whether the intent record or Removed holds
+    /// a line of a `"v"` this build does not know, so the stores are another version's and
+    /// nothing is removed by itself. A real store answers [`newer_version_in`] of its folders.
+    fn newer_version(&self) -> io::Result<bool>;
+    /// The marks of `ws` a whole line of which does not parse (R-102): each folder named is
+    /// set aside as `Unreadable`, and nothing automatic touches it. `Err` where the intent
+    /// record cannot be read.
+    fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>>;
+    /// **Why this run records nothing**, where it does not (R-061, R-135): every removal takes
+    /// today's path, with no mark, no Removed line, and every branch kept, and `Mode::Auto`
+    /// only proposes. `None` for every store that records.
+    fn unrecorded(&self) -> Option<Unrecorded>;
+    /// **Whether `folder`'s open marker is there** (design §3.4 step 3): another removal has
+    /// it. One `stat`; `Err` where it cannot be told, and the caller keeps the folder.
+    fn being_removed(&self, folder: &Folder) -> io::Result<bool>;
+    /// **Mark `id`'s steps as written**, in order (each finishing step reads what is there
+    /// first, design §3.4); `None` where it has none. `Err` where they cannot be read, a whole
+    /// line that does not parse among them (R-102).
+    fn steps_of(&self, id: ulid::Ulid) -> io::Result<Option<Vec<Step>>>;
+    /// **Whether Removed holds mark `mark`'s line** (step 14 reads it first, R-117).
+    fn has_removed(&self, mark: &Mark) -> io::Result<bool>;
+    /// **Makes or removes `mark`'s open marker as its steps now say** (step 15, R-106): the
+    /// one write a roll-forward repeats where the step before it was written and it was not.
+    fn settle_marker(&self, mark: &Mark) -> io::Result<()>;
+    /// **A removal's branch, corrected in Removed** (`branch_for`, design §3.6): a `pending`
+    /// delete that ended later.
+    fn branch_for(&self, mark: &Mark, fate: BranchFate, now: jiff::Timestamp) -> io::Result<()>;
+    /// **Whether a Restore of `mark` has begun** (R-583, design §3.7): its restore record holds
+    /// `restoring` or `restored`, which ends a `pending` delete as `kept`. `Err` where it cannot
+    /// be read, and the branch is not deleted.
+    fn restoring(&self, mark: &Mark) -> io::Result<bool>;
+}
+
+/// A mark whose intent record cannot be read (R-102), with the folder it names where its first
+/// line names one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableMark {
+    pub id: ulid::Ulid,
+    pub folder: Option<Folder>,
+}
+
+/// **Why a run records nothing** (R-061, R-135, R-156).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unrecorded {
+    /// A chat's prune that no app brokered.
+    NoApp,
+    /// This machine has no data home (`appstate::kept_here` is false).
+    NoDataHome,
+}
+
+impl Unrecorded {
+    /// The terminal's line for a folder removed this way (design §3.6 as amended, E-11):
+    /// `named` is the folder as prune names it, `branch` its branch, where it is on one.
+    pub fn said(self, named: &str, branch: Option<&str>) -> String {
+        let why = match self {
+            Self::NoApp => "the purlis app is not open",
+            Self::NoDataHome => "purlis has no data folder on this machine",
+        };
+        match branch {
+            Some(branch) => {
+                format!(
+                    "Removed {named}. It cannot be restored: {why}. Its branch `{branch}` is kept."
+                )
+            }
+            None => format!("Removed {named}. It cannot be restored: {why}."),
+        }
+    }
+}
+
+/// **The records of a run that records nothing** (R-061, R-135): no mark is open or unreadable,
+/// and every write is refused, so nothing is ever written through it.
+#[derive(Debug, Clone, Copy)]
+pub struct NotRecorded(pub Unrecorded);
+
+impl NotRecorded {
+    fn refused() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this removal records nothing: it takes today's path",
+        )
+    }
+}
+
+impl Records for NotRecorded {
+    fn step(&self, _: &Mark, _: Step) -> io::Result<()> {
+        Err(Self::refused())
+    }
+
+    fn removed(&self, _: &RemovedLine) -> io::Result<()> {
+        Err(Self::refused())
+    }
+
+    fn open_marks(&self, _: &str) -> io::Result<Vec<Mark>> {
+        Ok(Vec::new())
+    }
+
+    fn lock_mark(&self, _: &Mark) -> io::Result<Option<Held>> {
+        Err(Self::refused())
+    }
+
+    fn newer_version(&self) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<UnreadableMark>> {
+        Ok(Vec::new())
+    }
+
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        Some(self.0)
+    }
+
+    fn being_removed(&self, _: &Folder) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn steps_of(&self, _: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        Ok(None)
+    }
+
+    fn has_removed(&self, _: &Mark) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn settle_marker(&self, _: &Mark) -> io::Result<()> {
+        Err(Self::refused())
+    }
+
+    fn branch_for(&self, _: &Mark, _: BranchFate, _: jiff::Timestamp) -> io::Result<()> {
+        Err(Self::refused())
+    }
+
+    fn restoring(&self, _: &Mark) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
+/// The `"v"` of the stores this build writes and reads: the intent record and Removed.
+pub const STORE_V: u64 = 1;
+
+/// **Whether any store under `folders` is a newer purlis's**: a whole line of a `.jsonl` file
+/// below one of them with a `"v"` that is not [`STORE_V`], whatever it is (a number above it,
+/// a string, a fraction). Links are not followed. A folder that is not there holds none;
+/// a line that does not parse, or is not UTF-8, says nothing of its version (each store has its own rule for
+/// it); a file that cannot be read is an error.
+pub fn newer_version_in(folders: &[&std::path::Path]) -> io::Result<bool> {
+    fn newer_in(at: &std::path::Path) -> io::Result<bool> {
+        let entries = match std::fs::read_dir(at) {
+            Ok(entries) => entries,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(why) => return Err(why),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            // A link is not followed: one pointing above would never end.
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                if newer_in(&path)? {
+                    return Ok(true);
+                }
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            let bytes = std::fs::read(&path)?;
+            // A line counts only with its newline: a torn tail says nothing, and nor does a
+            // line that is not UTF-8.
+            let newer = bytes
+                .split_inclusive(|b| *b == b'\n')
+                .filter_map(|line| line.strip_suffix(b"\n"))
+                .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+                .any(|line| line.get("v").is_some_and(|v| v.as_u64() != Some(STORE_V)));
+            if newer {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    for at in folders {
+        if newer_in(at)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// **The sweep's sentences the window shows** (R-633): `app/src/copy.rust.test.ts` reads
+/// them.
+pub mod said {
+    /// [`super::Because::NewerVersion`] in the window (UI.8; drawn from phase 2's F2).
+    pub const NEWER_VERSION: &str = "A newer purlis is managing this project's folders. \
+                                     Update purlis to remove folders here again.";
+
+    /// [`super::Because::AnotherWindowSweeps`] (design §7.1's *Proposed, other window* row).
+    pub const ANOTHER_WINDOW_SWEEPS: &str =
+        "Another purlis window removes finished folders for this project.";
+
+    /// [`super::Because::StateUnwritable`] (design §3.8), with why.
+    pub fn state_unwritable(why: &str) -> String {
+        format!("purlis could not write its own records: {why}.")
+    }
+}
+
+/// **A run** (design §3.1): reads every folder of `asked.scope`, then proposes what may go
+/// (`Mode::Propose`, prune's dry run) or removes it (`Mode::Prune`, `Mode::You { judge:
+/// Judge::Finished }`, and `Mode::Auto`, which removes as the person's act does until its own
+/// guards come, D-1), one folder at a time in link order; and answers what went, what it
+/// proposes, what it keeps and what failed. `Mode::You { judge: Judge::AllButCommits }`
+/// proposes, with a warning, until Put away is built.
+///
+/// Only `Mode::Prune` keeps prune's extras (C3): a gone folder's record cleared, and the
+/// branches whose folder is gone deleted; and it says, through `say`, each line prune prints
+/// between its header and its summary. `now` is the run's time: every removal's id and line
+/// are read from it, never from the clock.
+pub fn run(
+    plane: &std::path::Path,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    say: &mut dyn FnMut(crate::repocmd::Say),
+) -> Swept {
+    run_heard(plane, asked, now, say, &mut |_| {})
+}
+
+/// **[`run`], telling what it hears as it goes** (V2.4): each workspace's listing as git gave
+/// it, before any of its folders is read, then that workspace's answers once they are read.
+/// The sweeper keeps both, and `repos_model` answers from them without asking git.
+pub fn run_heard(
+    plane: &std::path::Path,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    say: &mut dyn FnMut(crate::repocmd::Say),
+    heard: &mut dyn FnMut(Heard),
+) -> Swept {
+    reading::run_through(plane, asked, now, say, heard, &reading::Checked)
+}
+
+/// **Who is open, as the sweep asks it** (R-070, R-532): `asked.open`, the open-chat seam,
+/// counted as a host call, since the session host's answer (H1.1) may be behind it. The sweep
+/// asks it through here only, and never under a workspace's claims lock.
+pub(crate) fn who_is_open(asked: &Asked<'_>) -> OpenChats {
+    crate::forklock::counting::note_a_host_call();
+    (asked.open)()
+}
+
+/// **Whether the Repos view is mounted where the person can open it** (R-625, D24.4): false
+/// until phase 4's X1. Every sentence or control that sends the person to Repos, or offers a
+/// way back only Repos has, reads it, and `ReposModel.view_is_mounted` carries it to the
+/// window, which keeps no constant of its own. A test sets it through
+/// [`view_mounted_for_a_test`]; a release build cannot.
+pub fn view_is_mounted() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        mounted::SET.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        false
+    }
+}
+
+/// **[`view_is_mounted`] answers `mounted` until the guard is dropped**, then false again. One
+/// test at a time holds it: a second waits for the first's guard. A test that reads the value
+/// holds a guard too, `false` where it wants the unset one, so it never sees another test's
+/// `true`. The read itself takes no lock: the holder reads it, on its own thread or on the
+/// door's while it waits for an answer, and a lock there would never be let go.
+#[cfg(any(test, feature = "test-support"))]
+pub fn view_mounted_for_a_test(mounted: bool) -> mounted::Guard {
+    let held = mounted::ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    mounted::SET.store(mounted, std::sync::atomic::Ordering::SeqCst);
+    mounted::Guard { _held: held }
+}
+
+/// What [`view_mounted_for_a_test`] holds.
+#[cfg(any(test, feature = "test-support"))]
+pub mod mounted {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+
+    pub(super) static SET: AtomicBool = AtomicBool::new(false);
+    pub(super) static ONE: Mutex<()> = Mutex::new(());
+
+    /// While held, [`super::view_is_mounted`] answers what the test set.
+    pub struct Guard {
+        pub(super) _held: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SET.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// **What a run tells as it goes** ([`run_heard`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Heard {
+    /// A workspace's folders, as git listed them, none read yet. A workspace git could not list
+    /// at all tells nothing; a repo it could not list is in `repos` with none of its folders.
+    Listed {
+        ws: String,
+        repos: Vec<String>,
+        folders: Vec<ListedFolder>,
+    },
+    /// The answers of a workspace's folders the run judged: each finished, with how it stands,
+    /// or kept, with why.
+    Read {
+        ws: String,
+        answers: Vec<(Folder, Result<Removal, Kept>)>,
+    },
+}
+
+/// **One folder of a workspace's listing** (V2.4): what a row is keyed and drawn by before
+/// the folder is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedFolder {
+    pub folder: Folder,
+    /// Its branch; `None` for a folder on no branch.
+    pub branch: Option<String>,
+    pub path: std::path::PathBuf,
+    /// Only git's record of it is left.
+    pub gone: bool,
+}
+
+/// How many times each of [`Records`]' calls was made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Calls {
+    pub step: usize,
+    pub removed: usize,
+    pub open_marks: usize,
+    pub lock_mark: usize,
+}
+
+/// **A [`Records`] that counts every call and writes nothing**: no mark is open, and no lock is
+/// had. For a run that must record nothing, and its tests. [`Counting::failing`] answers every
+/// call with an error instead, so a test sees what its caller does with one.
+#[derive(Debug, Default)]
+pub struct Counting {
+    calls: std::sync::Mutex<Calls>,
+    fails: Option<io::ErrorKind>,
+}
+
+impl Counting {
+    /// A fake whose every call is counted and fails with `kind`.
+    pub fn failing(kind: io::ErrorKind) -> Self {
+        Self {
+            calls: std::sync::Mutex::default(),
+            fails: Some(kind),
+        }
+    }
+
+    /// The calls made so far.
+    pub fn calls(&self) -> Calls {
+        *self
+            .calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Counts one call, and answers it: `Err` where the fake fails.
+    fn count(&self, which: impl FnOnce(&mut Calls) -> &mut usize) -> io::Result<()> {
+        let mut calls = self
+            .calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *which(&mut calls) += 1;
+        match self.fails {
+            Some(kind) => Err(io::Error::new(kind, "the counting fake fails every call")),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Records for Counting {
+    fn step(&self, _: &Mark, _: Step) -> io::Result<()> {
+        self.count(|c| &mut c.step)
+    }
+
+    fn removed(&self, _: &RemovedLine) -> io::Result<()> {
+        self.count(|c| &mut c.removed)
+    }
+
+    fn open_marks(&self, _: &str) -> io::Result<Vec<Mark>> {
+        self.count(|c| &mut c.open_marks).map(|()| Vec::new())
+    }
+
+    fn lock_mark(&self, _: &Mark) -> io::Result<Option<Held>> {
+        self.count(|c| &mut c.lock_mark).map(|()| None)
+    }
+
+    fn newer_version(&self) -> io::Result<bool> {
+        match self.fails {
+            Some(kind) => Err(io::Error::new(kind, "the counting fake fails every call")),
+            None => Ok(false),
+        }
+    }
+
+    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<UnreadableMark>> {
+        match self.fails {
+            Some(kind) => Err(io::Error::new(kind, "the counting fake fails every call")),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn unrecorded(&self) -> Option<Unrecorded> {
+        None
+    }
+
+    fn being_removed(&self, _: &Folder) -> io::Result<bool> {
+        self.answer(false)
+    }
+
+    fn steps_of(&self, _: ulid::Ulid) -> io::Result<Option<Vec<Step>>> {
+        self.answer(None)
+    }
+
+    fn has_removed(&self, _: &Mark) -> io::Result<bool> {
+        self.answer(false)
+    }
+
+    fn settle_marker(&self, _: &Mark) -> io::Result<()> {
+        self.answer(())
+    }
+
+    fn branch_for(&self, _: &Mark, _: BranchFate, _: jiff::Timestamp) -> io::Result<()> {
+        self.answer(())
+    }
+
+    fn restoring(&self, _: &Mark) -> io::Result<bool> {
+        self.answer(false)
+    }
+}
+
+impl Counting {
+    /// `answer`, or the error the fake fails every call with.
+    fn answer<T>(&self, answer: T) -> io::Result<T> {
+        match self.fails {
+            Some(kind) => Err(io::Error::new(kind, "the counting fake fails every call")),
+            None => Ok(answer),
+        }
+    }
+}
+
+/// **Every number the design fixes** (R-002, design's preamble), one field per use. None of
+/// them is a setting in this version (C69), and every window string that states one is built
+/// from here (R-395).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits {
+    /// Free space under which pressure turns on, in bytes (`Pressure::next`, design §5.4).
+    pub pressure_free: u64,
+    /// The share of the disk, in percent, under which pressure turns on (`Pressure::next`).
+    pub pressure_share: u8,
+    /// The floor, in bytes: pressure's lowest step, and the admission wait (design §5.4, §5.5).
+    pub floor: u64,
+    /// **The 5 GB step**, in bytes: one number with five uses, which move together (H-12):
+    /// pressure turns off at its threshold plus this (`Pressure::next`, design §5.4); clearing
+    /// build outputs stops once free space plus the trash's bytes reaches the threshold plus
+    /// this (design §5.1); the floor clearing before the yes stops at `floor` plus this; a task
+    /// waiting for disk resumes at `floor` plus this (design §5.5); and a dismissed disk notice
+    /// comes back once free space falls a further step (design §5.4).
+    pub hysteresis: u64,
+    /// How long untouched before a folder is dormant (design §6.1).
+    pub dormant_after: Duration,
+    /// How long after its cut a folder is young (`Schedule`, design §3.3).
+    pub grace: Duration,
+    /// How long unused before build outputs may be cleared (design §5.1).
+    pub unused_after: Duration,
+    /// How long a merge settles before the sweep runs (`Schedule`).
+    pub settle: Duration,
+    /// The longest a settle is put off (`Schedule`).
+    pub settle_cap: Duration,
+    /// The timer's period (`Schedule`).
+    pub timer: Duration,
+    /// How long Removed, the hidden refs and a mark are kept (design §3.6).
+    pub keep_for: Duration,
+    /// The merge watch's asks an hour (design §4.3).
+    pub watch_per_hour: u32,
+    /// The hourly cap on `by_head` asks, per forge account (D23.3, ledger C-41).
+    pub merge_by_head_per_hour: u32,
+    /// How long `repos-model-changed` waits to gather changes (design §7.2).
+    pub coalesce: Duration,
+    /// The same, during a measure pass.
+    pub coalesce_measuring: Duration,
+    /// The Poller's prompt floor (design §4.1).
+    pub prompt_floor: Duration,
+    /// How often free space is read (design §5.4).
+    pub free_space_every: Duration,
+    /// The longest a git call inside a mark runs (design §3.4).
+    pub git_timeout: Duration,
+    /// Under pressure the measure queue measures a folder at most this often (design §5.2).
+    pub measure_at_most_every: Duration,
+    /// With the view closed and pressure off, the measure queue measures a folder at most this
+    /// often (design §5.2, C69).
+    pub measure_closed_every: Duration,
+    /// How long a folder is quiet after its last mark before it is measured again (design
+    /// §5.3, C27).
+    pub measure_quiet: Duration,
+    /// How many incremental measures run at once (design §5.2).
+    pub measure_at_once: usize,
+    /// How often the shown timer re-reads working trees (design §3.3).
+    pub working_tree_reread: Duration,
+    /// The most folders read at once: the reading pool and the sweeper's limiter (§3.1, §3.2).
+    pub readers: usize,
+    /// The longest the sweeper waits for the session host to say who is open (H1.1, R-630):
+    /// its answer is a local read it already holds. Past it, who is open is not known.
+    pub host_answer_within: Duration,
+    /// The reserve kept on each volume the records are written to, in bytes: spent to finish
+    /// the mark in hand on a full disk (R-134, design §3.4).
+    pub reserve: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        const GB: u64 = 1_000_000_000;
+        const MINUTE: Duration = Duration::from_secs(60);
+        const HOUR: Duration = Duration::from_secs(60 * 60);
+        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+        Self {
+            pressure_free: 50 * GB,
+            pressure_share: 10,
+            floor: 15 * GB,
+            hysteresis: 5 * GB,
+            dormant_after: DAY.saturating_mul(7),
+            grace: DAY,
+            unused_after: HOUR,
+            settle: Duration::from_secs(10),
+            settle_cap: Duration::from_secs(30),
+            timer: MINUTE.saturating_mul(30),
+            keep_for: DAY.saturating_mul(30),
+            watch_per_hour: 30,
+            merge_by_head_per_hour: 60,
+            coalesce: Duration::from_millis(250),
+            coalesce_measuring: Duration::from_secs(1),
+            prompt_floor: MINUTE,
+            free_space_every: MINUTE,
+            git_timeout: MINUTE.saturating_mul(2),
+            measure_at_most_every: MINUTE.saturating_mul(2),
+            measure_closed_every: MINUTE.saturating_mul(10),
+            measure_quiet: Duration::from_secs(30),
+            measure_at_once: 2,
+            working_tree_reread: MINUTE.saturating_mul(10),
+            readers: 8,
+            host_answer_within: Duration::from_secs(2),
+            reserve: 1 << 20,
+        }
+    }
+}
+
+/// **A trash place's folder** (A3a, design §3.5): `<state>/trash` and
+/// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
+pub const TRASH: &str = "trash";
+
+#[cfg(unix)]
+pub mod intent;
+#[cfg(any(test, feature = "test-support"))]
+mod memory;
+#[cfg(unix)]
+pub mod mounts;
+mod reading;
+#[cfg(unix)]
+pub mod removed;
+mod removing;
+mod schedule;
+#[cfg(unix)]
+pub mod small;
+pub mod sweeper;
+#[cfg(unix)]
+pub mod trash;
+
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::Memory;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+mod volume;
+pub use schedule::{Freshness, Pending, Schedule, Timestamp};
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub use volume::{FullVolume, Syncs};
+
+#[cfg(test)]
+mod tests;

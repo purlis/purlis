@@ -244,10 +244,13 @@ fn a_forge_that_refuses_leaves_the_ask_waiting() {
     let (_, digest) = held.shown(id).unwrap();
     press(&held, &world, id, &digest).unwrap();
     forge.with(|s| s.refuses = Some("the forge said no".into()));
-    assert_eq!(
-        press(&held, &world, id, &digest).unwrap_err(),
-        NotDone::Forge("the forge said no".into())
-    );
+    let refused = press(&held, &world, id, &digest).unwrap_err();
+    assert_eq!(refused, NotDone::Forge("the forge said no".into()));
+    // A tag, release or fork call that timed out may have been done after all (#8254): the
+    // window never claims it was not, and says to look before pressing again.
+    let said = refused.to_string();
+    assert!(!said.contains("Nothing was done"), "{said}");
+    assert!(said.contains("check the forge"), "{said}");
     assert_eq!(held.every().len(), 1, "the ask waits again, as it was");
 }
 
@@ -282,6 +285,7 @@ fn a_chat_is_asked_for_a_tag_once_however_often_it_tries() {
     };
     assert_eq!(a, b);
     assert_eq!(held.every().len(), 1);
-    assert_eq!(held.every()[0].since, 10);
+    // The wait counts from the latest ask of it (#7691).
+    assert_eq!(held.every()[0].since, 20);
     let _ = base("main");
 }

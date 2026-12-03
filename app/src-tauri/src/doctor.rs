@@ -611,6 +611,14 @@ fn report_in(
         .into_iter()
         .chain(config_root.and_then(|config_root| local_project(root, config_root)))
         .chain(forge_route(root))
+        .chain(forge_refusals(root))
+        // A walk of every workspace's clones, so only the full doctor makes it, not the
+        // preflight at project open.
+        .chain(
+            config_root
+                .filter(|_| full)
+                .and_then(|config_root| unconfirmed_clones(root, config_root)),
+        )
         .chain(
             config_root
                 .map(purlis_core::pools::cluster_deletion_notices)
@@ -648,6 +656,57 @@ fn forge_route(root: &std::path::Path) -> Option<DoctorRow> {
 #[cfg(not(feature = "forge-wiring"))]
 fn forge_route(_: &std::path::Path) -> Option<DoctorRow> {
     None
+}
+
+/// `forge blocks`: what the routes of this project's running chats blocked lately, and why
+/// (#7358). The app's own row, as `forge route` is: the audit is the running proxy's, in the
+/// app's memory.
+#[cfg(feature = "forge-wiring")]
+fn forge_refusals(root: &std::path::Path) -> Option<DoctorRow> {
+    let said = crate::forgeroute::routes()?.refusals_row(root);
+    Some(DoctorRow {
+        name: "forge blocks".to_owned(),
+        status: DoctorStatus::Ok,
+        detail: said.detail,
+        hint: said.hint,
+        checked: true,
+        settings: None,
+        fix: None,
+    })
+}
+
+#[cfg(not(feature = "forge-wiring"))]
+fn forge_refusals(_: &std::path::Path) -> Option<DoctorRow> {
+    None
+}
+
+/// `forge confirmation`: clones the person trusted that are not confirmed with the forge, which no
+/// chat's route serves until the person confirms them (Settings › You › Accounts). None when
+/// there is nothing to confirm.
+fn unconfirmed_clones(root: &std::path::Path, config_root: &std::path::Path) -> Option<DoctorRow> {
+    let clones = crate::onelogin::unconfirmed_in(root, config_root);
+    if clones.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = clones.iter().map(|c| c.folder.as_str()).collect();
+    Some(DoctorRow {
+        name: "forge confirmation".to_owned(),
+        status: DoctorStatus::Warn,
+        detail: format!(
+            "{} not confirmed with the forge, so chats cannot use {}: {}",
+            if clones.len() == 1 {
+                "A clone you trusted is"
+            } else {
+                "Clones you trusted are"
+            },
+            if clones.len() == 1 { "it" } else { "them" },
+            purlis_core::personas::one_line(&names.join(", ")),
+        ),
+        hint: "open Settings › You › Accounts and press Confirm on each".to_owned(),
+        checked: true,
+        settings: None,
+        fix: None,
+    })
 }
 
 /// `chat footer`: can the chats this app starts record what a turn cost?
@@ -923,6 +982,9 @@ fn runner_to_be_deleted(pool: &str, said: String) -> DoctorRow {
         fix: None,
     }
 }
+
+#[cfg(test)]
+mod confirmation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1253,6 +1315,19 @@ mod tests {
         }
     }
 
+    /// The effort's one test clock reaches the app crate through `test-support`, which its
+    /// dev-dependency on the core already turns on: the pattern an app test of a timed thing
+    /// copies (spec.md's rule 4).
+    #[test]
+    fn the_app_crate_reaches_the_shared_clock() {
+        use purlis_core::forge::budget::{Clock, VirtualClock};
+        let virtual_clock = std::sync::Arc::new(VirtualClock::new(1_800_000_000_000, 0));
+        let clock: std::sync::Arc<dyn Clock> = virtual_clock.clone();
+        assert_eq!(clock.now(), 1_800_000_000);
+        virtual_clock.advance(30_000);
+        assert_eq!(clock.now(), 1_800_000_030);
+    }
+
     #[test]
     fn the_window_shows_each_forge_accounts_request_budget() {
         use purlis_core::forge::budget::{Meter, SystemClock};
@@ -1272,7 +1347,12 @@ mod tests {
             host: "gitlab.com".into(),
             login: "octocat".into(),
         };
-        Meter::kept_in(config.path(), &account, std::sync::Arc::new(SystemClock)).record(None);
+        Meter::kept_in(
+            config.path(),
+            &account,
+            std::sync::Arc::new(SystemClock::new()),
+        )
+        .record(None);
         assert_eq!(
             budget_rows(&report_in(&root, false, Some(config.path()), None)),
             [

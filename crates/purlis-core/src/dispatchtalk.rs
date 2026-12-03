@@ -132,9 +132,13 @@ pub fn down(sender: u32, to: u32, record: Option<&HandedFrom>) -> Result<&Handed
     crate::dispatched::owned(sender, to, record)
 }
 
-/// What a task that already has a question open is told when it asks another.
+/// What a task that already has a question open is told when it asks another: by design one
+/// question at a time, so the sentence says what closes the open one (#8583).
 pub const ALREADY_ASKING: &str = "this chat already has a question waiting for its asking \
-    chat's answer, and is paused on it. Nothing was sent.";
+    chat's answer, and is paused on it. Nothing was sent. That question closes when its asking \
+    chat answers it, or passes it on to the person, who answers it in the Inbox; the answer is \
+    handed to this chat's next turn, so end this turn. To say more meanwhile, send a progress \
+    note: `purlis dispatch note`.";
 
 /// What a chat no dispatch started is told when it sends a message up.
 pub const NO_ASKING_CHAT: &str = "this chat was not started as a dispatched task, so it has no \
@@ -1817,9 +1821,12 @@ impl Talk {
     /// [`crate::askoutcome::Outcome::line`]'s one line. A host is held to a host's rule, so the
     /// line names nothing but a host; one that is not is not kept. **One word an Ask**: a later
     /// answer to the same Ask takes the place of one the chat has not been handed yet, so it is
-    /// told one line, the last answer.
+    /// told one line, the last answer. An ask lost in a restart is never the same Ask as one of
+    /// this run (#8265): a held act's ask numbers start again at 1 each run, so a lost "Ask 1"
+    /// and a new "Ask 1" of the same act, repo and branch are two words, and neither replaces
+    /// the other.
     pub fn outcome_word(&mut self, chat: u32, outcome: crate::askoutcome::Outcome) {
-        use crate::askoutcome::About;
+        use crate::askoutcome::{About, Answer};
         let outcome = match outcome.about {
             About::Host { host } => {
                 let Some(host) = crate::sandbox::hosts::Host::parse(&host)
@@ -1839,8 +1846,10 @@ impl Talk {
         self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
         let number = NETWORK_NUMBERS + self.network;
         let said = self.person.entry(chat).or_default();
+        let lost = |answer: &Answer| matches!(answer, Answer::LostInRestart);
         said.retain(|one| {
-            !matches!(one, PersonSaid::Asked { outcome: was, .. } if was.about == outcome.about)
+            !matches!(one, PersonSaid::Asked { outcome: was, .. }
+                if was.about == outcome.about && lost(&was.answer) == lost(&outcome.answer))
         });
         said.push(PersonSaid::Asked { number, outcome });
     }

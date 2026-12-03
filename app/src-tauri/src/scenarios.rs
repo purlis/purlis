@@ -170,8 +170,8 @@ fn the_scenario_kit_is_what_the_app_ships() {
     );
 }
 
-/// **The scenario host runs chats in the session host** (T1.1-06): chats run in the host by
-/// default, the window's chats are the host's, the host's own `Confine` started the chat's
+/// **The scenario host runs chats in the session host** (T1.1-06): chats run only in the host
+/// (#2005), the window's chats are the host's, the host's own `Confine` started the chat's
 /// confinement, and the host, not the window, writes the event log in the scenario's data home.
 #[cfg(unix)]
 #[test]
@@ -179,10 +179,6 @@ fn the_scenario_host_runs_chats_in_the_session_host() {
     let Some(homes) = Homes::of_this_scenario() else {
         return;
     };
-    assert!(
-        crate::hostedsessions::chats_run_in_the_host(),
-        "production's default: chats run in the session host"
-    );
     let Some(scenario) = Scenario::new(&homes, Protection::Full, None, Dialect::Codex) else {
         return;
     };

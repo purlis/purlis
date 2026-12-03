@@ -1,0 +1,143 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Whether an open chat holds a folder** (R-026; design §2.1, C44, C50): the one reading
+//! every cleanup asks, over the folder's place and path and the chats open
+//! ([`OpenChats`]). An open chat standing in it, one holding it by its claim, an open chat
+//! with no id, or not yet knowing who is open each keep it.
+
+use std::path::Path;
+
+use crate::dispatchplace::OpenChats;
+use crate::piececlaim::{self, Hold};
+use crate::worktree::Located;
+
+/// **Who holds a folder**, where something does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// An open chat holds it by its claim, or stands in it: `by` names it, by its title where
+    /// the app said one (cleaned, D28.14), else by its number; `why` says it as a clause, as
+    /// prune says it.
+    Chat { by: String, why: String },
+    /// Which chat holds it, or whether one does, cannot be told: who is open is not known yet,
+    /// an open chat has no id, or its claims could not be read. As a clause.
+    NotKnown(String),
+}
+
+/// The most characters of a holding chat's title said: a title is chat-chosen text, so it is
+/// cut, at a word, before it is said (D28.14).
+const A_TITLE_SAYS_AT_MOST: usize = 80;
+
+/// **Who holds the folder `at`, at `path`**, among the chats `open`, or `None` where nothing
+/// does. `me` is the asking chat's id, where a chat asks. `path` is where the folder is; with
+/// none, no chat is read as standing in it.
+///
+/// Not knowing who is open, and an open chat with no id, hold every folder and name no chat.
+/// A chat that stands in it or holds it by its claim is named by its title.
+pub(crate) fn held(
+    plane: &Path,
+    at: &Located,
+    path: Option<&Path>,
+    open: &OpenChats,
+    me: Option<&str>,
+) -> Option<Holder> {
+    // Before anything else of the chats: nothing they say can be judged until they are known.
+    if open.unknown {
+        return Some(Holder::NotKnown(
+            "purlis does not know yet which chats are open".to_owned(),
+        ));
+    }
+    if open.unnamed {
+        return Some(Holder::NotKnown(
+            "a chat with no id is open, so which folders it holds cannot be told".to_owned(),
+        ));
+    }
+    let claim = piececlaim::claim_hold(plane, at, me, open.live.as_deref());
+    // A chat stands in it: said as it always was. A stand carries no chat's identity, so it is
+    // named by the claim's holder where a chat open here holds it by its claim (the usual case:
+    // a chat stands in the folder it claims), else "a chat".
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    if let Some(path) = path {
+        let folder = real(path);
+        if open
+            .stand_at
+            .iter()
+            .any(|cwd| real(cwd).starts_with(&folder))
+        {
+            let by = match &claim {
+                Some(Hold::Chat { number, title, .. }) => said(title.as_deref(), *number),
+                _ => "a chat".to_owned(),
+            };
+            return Some(Holder::Chat {
+                by,
+                why: "an open chat stands in it".to_owned(),
+            });
+        }
+    }
+    match claim {
+        None => None,
+        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown(why)),
+        Some(Hold::Chat { why, number, title }) => Some(Holder::Chat {
+            by: said(title.as_deref(), number),
+            why,
+        }),
+    }
+}
+
+/// **A holding chat, as it is said**: its title as one plain line ([`one_line`]); else its
+/// number. The title is chat-chosen text (D28.14): data, never read for meaning.
+fn said(title: Option<&str>, number: Option<u32>) -> String {
+    match title.and_then(one_line) {
+        Some(title) => title,
+        None => match number {
+            Some(number) => format!("chat {number}"),
+            None => "a chat".to_owned(),
+        },
+    }
+}
+
+/// **Text anyone could write, as one plain line** (D28.14): a chat's title, or the reason git
+/// holds for a lock (C45). Its control characters part words, what draws as nothing or turns
+/// the text around goes, and it is cut at a word to at most [`A_TITLE_SAYS_AT_MOST`]
+/// characters. `None` where nothing is left to say.
+pub(crate) fn one_line(text: &str) -> Option<String> {
+    // A control character (a line end, a tab, a bell) parts words; what draws as nothing, or
+    // turns the text around, goes.
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let words: Vec<String> = purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    let whole = words.join(" ");
+    if whole.chars().count() <= A_TITLE_SAYS_AT_MOST {
+        return Some(whole);
+    }
+    // Cut: one character of the most is the ellipsis's.
+    let room = A_TITLE_SAYS_AT_MOST - 1;
+    let mut out = String::new();
+    for word in &words {
+        let more = usize::from(!out.is_empty()) + word.chars().count();
+        if out.chars().count() + more > room {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if out.is_empty() {
+        // One word longer than the whole: cut inside it, as nothing else can be said.
+        out = words[0].chars().take(room).collect();
+    }
+    out.push('…');
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests;

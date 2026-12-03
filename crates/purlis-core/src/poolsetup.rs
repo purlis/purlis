@@ -38,11 +38,14 @@ pub mod admin;
 pub mod asked;
 pub mod cluster;
 pub mod connecting;
+pub mod declined;
 pub mod doctoring;
 pub mod help;
 pub mod install;
 pub mod pinchange;
+pub mod plugin;
 pub mod signins;
+pub mod timing;
 pub mod trying;
 
 /// The file a person's choices are kept in, in this machine's folder.
@@ -124,7 +127,8 @@ impl StepId {
             StepId::Install => "Install",
             StepId::Pool => "Pool",
             StepId::Signins => "Sign-ins",
-            StepId::Identity => "Agent identity",
+            // Still `identity` by its id, so a setup saved with it skipped loads (#8244).
+            StepId::Identity => "Forge sign-in",
             StepId::Try => "Try it",
         }
     }
@@ -172,6 +176,8 @@ pub enum ActionId {
     UseDocker,
     /// Keeps the cluster, on the context chosen, as where chats run (#4492).
     UseCluster,
+    /// Keeps the folder a kubeconfig's credential plugin is in (#7192).
+    UsePluginFolder,
     /// kubectl isn't on this machine: its own install page.
     GetKubectl,
     /// The install's parts, each on its own button (#4493).
@@ -204,8 +210,8 @@ pub enum ActionId {
     ChooseProfiles,
     SignIn,
     OpenProject,
-    SetUpIdentity,
-    AllowTool,
+    /// Forge sign-in: sign in to the forge the project's repos are on (#8244).
+    SignInToForge,
     StartTestChat,
     /// Where: set up a pool on another machine (ADR 0123 §6).
     UseRemoteDocker,
@@ -266,6 +272,12 @@ pub struct Check {
     pub verdict: Verdict,
     pub title: String,
     pub more: Option<String>,
+    /// **How long the check took**, in whole milliseconds, where it was measured (#7191).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub took_ms: Option<u32>,
+    /// **What a check that took past thirty seconds waited on, and why** (#7191).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<String>,
 }
 
 /// What a line of Try it checks.
@@ -317,6 +329,10 @@ pub struct Step {
     pub parts: Vec<install::Part>,
     /// What undoes the step by hand, where only that does (uninstalling from a cluster, story 56).
     pub undo: Option<See>,
+    /// **The forge host Forge sign-in signs in to** (#8244), where the person is signed out there
+    /// and purlis knows the forge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge: Option<ForgeHost>,
     /// The words for the person's cluster's admin, where doctor shows they can't install
     /// (#4496): Check the cluster's alone, and held free of secrets.
     pub admin: Option<String>,
@@ -342,6 +358,10 @@ pub struct Setup {
     pub others: Vec<String>,
     /// The kubeconfig's contexts, the one recommended and the one chosen, for Where's Options.
     pub contexts: Contexts,
+    /// **The pool's state, where Pool setup keeps one** (#7191): a failed add keeps the pool,
+    /// refused, with its reason. `None` where there is nothing to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool_state: Option<declined::PoolStatus>,
 }
 
 /// **The contexts a cluster can be reached by** (#4492): names only, never what they sign in with.
@@ -363,6 +383,9 @@ pub struct Contexts {
     pub named_now: Option<String>,
     /// The chosen cluster's Pools, by name, where its operator runs (#4494).
     pub pools: Vec<String>,
+    /// The one kubeconfig file the contexts are read from (#7192): the one chosen, else the
+    /// home's `.kube/config` where it exists. Its path, nothing of what is in it.
+    pub kubeconfig: Option<String>,
 }
 
 impl Setup {
@@ -428,30 +451,63 @@ pub enum SignIns {
     NotYours,
 }
 
-/// An agent's forge identity, as this plane's personas declare one.
+/// **How the person is signed in to the forge their repos are on** (#8244, ADR 0128): what the
+/// Forge sign-in step reads, from this machine's forge accounts as Settings › Accounts lists them.
+/// The sign-in replaces an agent identity, so none is set up and none is read: not a
+/// persona's tool line, not an App's key or a token in a vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identity {
-    /// There is no project open to read personas from.
-    NoProject,
-    /// No persona declares a forge tool.
-    None,
-    /// A persona declares `tool`, and this machine hasn't allowed it.
-    NotAllowed { persona: String, tool: String },
-    /// The person allowed it, and the persona's list changed since.
-    Changed { persona: String, tool: String },
-    /// A persona declares `tool`, and a policy or the check of its program keeps it off here.
-    KeptOff { persona: String, tool: String },
-    /// A persona has `tool`, allowed here.
-    Set { persona: String, tool: String },
-    /// No persona declares a forge tool, and the project's repos are on `host`, which purlis
-    /// can't set up by itself yet (story 36 of #4469): only github.com has one-click setup.
-    /// `program` is the forge's CLI there, none where purlis knows no forge at `host`, and
-    /// `persona` the project's first, for the line to name.
-    Elsewhere {
+    /// Signed in on `host` as `login`.
+    SignedIn { host: String, login: String },
+    /// No account is signed in on `host`: the first host the project's repos are on that purlis
+    /// knows a forge at, else the first they are on, else github.com. `forge` is the forge there,
+    /// none where purlis knows none. `browser` is whether there is a browser sign-in on it: purlis's
+    /// own registration of the host, or an application the person pinned there (ADR 0128 D1.3); a
+    /// GitHub Enterprise Server or self-managed GitLab with none takes a token.
+    SignedOut {
         host: String,
-        program: Option<String>,
-        persona: Option<String>,
+        forge: Option<crate::forge::Kind>,
+        browser: bool,
     },
+    /// This machine's forge accounts couldn't be read. Why is left to Settings › Accounts, which
+    /// says it in full: the core's sentence names the file's path, which the step doesn't show.
+    CannotTell,
+}
+
+impl Identity {
+    /// Signed out of github.com: what a machine with no account reads as.
+    #[must_use]
+    pub fn signed_out_of_github() -> Identity {
+        Identity::SignedOut {
+            host: crate::forge::agentidentity::HOST.to_owned(),
+            forge: Some(crate::forge::Kind::GitHub),
+            browser: true,
+        }
+    }
+}
+
+/// **The forge host the Forge sign-in step signs in to** (#8244): its kind (`github`, `gitlab`),
+/// its host, and whether it has a browser sign-in, for the window to open the sign-in Settings ›
+/// Accounts opens there: the browser's where it has one, else a token's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ForgeHost {
+    pub kind: crate::forge::Kind,
+    pub host: String,
+    pub browser: bool,
+}
+
+/// Whether `registration` signs in to `kind` in the browser: GitHub's device flow, GitLab's PKCE,
+/// as the window's two browser sign-ins take them.
+fn signs_in_by_browser(
+    kind: crate::forge::Kind,
+    registration: Option<&crate::forge::registration::Registration>,
+) -> bool {
+    use crate::forge::registration::Flow;
+    let flow = match kind {
+        crate::forge::Kind::GitHub => Flow::Device,
+        crate::forge::Kind::GitLab => Flow::Pkce,
+    };
+    registration.is_some_and(|registration| registration.flow == flow)
 }
 
 /// A pool's facts.
@@ -494,6 +550,13 @@ pub struct Choices {
     /// The kubeconfig context chosen on Where for a cluster (#4492): its name, nothing of what it
     /// signs in with.
     pub context: Option<String>,
+    /// **The one kubeconfig file the context is read from** (#7192): named, never inherited from
+    /// `KUBECONFIG` (#3292), and never several merged. Kept on this machine with the choice, and
+    /// never committed: the file points at credentials.
+    pub kubeconfig: Option<PathBuf>,
+    /// **The one folder a context's credential plugin is in**, named by the person where purlis
+    /// found it in none of the usual install folders (#7192). Only it is added to a run's `PATH`.
+    pub plugin_dir: Option<PathBuf>,
     /// The cluster operator's image, by its digest, named under Install's Options (#4493).
     pub operator_image: Option<String>,
     /// The name typed on the Pool step, for the box to hold.
@@ -514,6 +577,9 @@ pub struct Choices {
     /// **The machine Connect read, and the pin the person trusted there** (#6266), for a pool on
     /// another machine before it is made.
     pub connect: Option<Chosen>,
+    /// **The pool whose add was refused, and why** (#7191): kept, as Refused, until an add of it
+    /// works or the person starts over.
+    pub declined: Option<declined::Declined>,
 }
 
 /// **What Connect keeps** (#6266, `connect` in `pool-setup.json`): the machine, as the person
@@ -966,111 +1032,72 @@ fn open_project() -> Option<Action> {
 }
 
 fn identity_reading(facts: &Facts) -> Reading {
-    let set_up = || {
-        action(
-            ActionId::SetUpIdentity,
-            "Set up an identity",
-            "Gives the agent its own account on your forge. Your own sign-in never reaches a \
-             chat.",
-        )
-    };
-    let allow = || {
-        action(
-            ActionId::AllowTool,
-            "Allow it in Settings › Project",
-            "Opens Settings › Project: allow the persona's tool there, under Sandbox, on \
-             this machine. It never holds your own sign-in. This step is done once it's allowed.",
-        )
-    };
     match &facts.identity {
-        Identity::NoProject => Reading::to_do(
-            "purlis reads the agent's identity from a project, and none is open here.",
-            open_project(),
-        ),
-        Identity::None => Reading::to_do(
-            "The agent has no account of its own, so gh and git push won't work in a chat on \
-             the pool.",
-            set_up(),
-        ),
-        Identity::NotAllowed { persona, tool } => Reading::to_do(
-            format!("The persona {persona} declares {tool}, and this machine hasn't allowed it."),
-            allow(),
-        ),
-        Identity::Changed { persona, tool } => Reading::to_do(
-            format!("The persona {persona} has {tool}, and its list changed since you allowed it."),
-            allow(),
-        ),
-        Identity::KeptOff { persona, tool } => Reading::to_do(
-            format!("The persona {persona} declares {tool}, and this machine keeps it off."),
-            set_up(),
-        ),
-        Identity::Set { persona, tool } => Reading::done(format!("{tool} through {persona}")),
-        Identity::Elsewhere {
+        Identity::SignedIn { host, login } => Reading::done(format!("{login} on {host}")),
+        Identity::SignedOut {
             host,
-            program: Some(_),
-            ..
+            forge: Some(_),
+            browser,
+        } => Reading::to_do(
+            format!("You aren't signed in to {host}."),
+            Some(Action {
+                id: ActionId::SignInToForge,
+                label: format!("Sign in to {host}"),
+                does: if *browser {
+                    format!(
+                        "Signs you in to {host} in your browser, as Settings › Accounts does. Its \
+                         token stays in this machine's keychain."
+                    )
+                } else {
+                    format!(
+                        "Signs you in to {host} with a token you make there, as Settings › \
+                         Accounts does: {host} has no application for a browser sign-in. The \
+                         token stays in this machine's keychain."
+                    )
+                },
+                command: None,
+                url: None,
+            }),
+        ),
+        Identity::SignedOut {
+            host, forge: None, ..
         } => Reading::to_do(
             format!(
-                "purlis can't set up {host} by itself yet: one-click setup works for github.com. \
-                 You can still do this by hand, and it works just as well. Make a token on {host} \
-                 for the agent, never your own, keep it in a vault of its own and add the tool \
-                 line below. Once this machine allows it, this step is done."
+                "Your repos are on {host}, and purlis knows no forge there, so it can't sign you \
+                 in to it. If {host} is a GitHub Enterprise Server or a GitLab, add it in \
+                 Settings › Forges, then check again. Or skip this for now."
             ),
-            check_again(),
+            read_accounts_again(),
         ),
-        Identity::Elsewhere {
-            host,
-            program: None,
-            ..
-        } => Reading::to_do(
-            format!(
-                "Your repos are on {host}, and purlis knows no forge there, so it can't give the \
-                 agent an identity on it. If {host} is a GitHub Enterprise Server or a GitLab, add \
-                 it in Settings › Forges, then check again. Or skip this for now."
-            ),
-            check_again(),
+        Identity::CannotTell => Reading::to_do(
+            "purlis couldn't read this machine's forge accounts. Settings › Accounts says why.",
+            read_accounts_again(),
         ),
     }
 }
 
-fn check_again() -> Option<Action> {
+/// The forge host Forge sign-in signs in to, where the person is signed out of a forge purlis
+/// knows.
+fn sign_in_to(identity: &Identity) -> Option<ForgeHost> {
+    match identity {
+        Identity::SignedOut {
+            host,
+            forge: Some(kind),
+            browser,
+        } => Some(ForgeHost {
+            kind: *kind,
+            host: host.clone(),
+            browser: *browser,
+        }),
+        _ => None,
+    }
+}
+
+fn read_accounts_again() -> Option<Action> {
     action(
         ActionId::CheckAgain,
         "Check again",
-        "Reads the project's settings again. It changes nothing.",
-    )
-}
-
-/// The vault a token kept by hand for the agent goes in: one of its own, never a vault the
-/// person's own forge credential may be in.
-const BY_HAND_VAULT: &str = "agent-forge";
-
-/// **The tool line a person adds by hand for a forge purlis can't set up by itself** (story 36 of
-/// #4469), after the commands that make its vault, in the system keyring, and keep its token
-/// there: what the agent identity step's See what this does shows. The vault is made new, so a
-/// vault of that name already there refuses the command rather than mix the agent's token with
-/// what it holds. gitlab.com needs no `host`; `host` is a host's name ([`crate::forge::host_ok`]),
-/// and the persona's name is written as a TOML key.
-fn by_hand(host: &str, program: &str, persona: Option<&str>) -> String {
-    let var = if program == "glab" {
-        "GITLAB_TOKEN"
-    } else {
-        "GH_ENTERPRISE_TOKEN"
-    };
-    let host = if host == "gitlab.com" {
-        String::new()
-    } else {
-        format!(", host = \"{host}\"")
-    };
-    let persona = persona.map_or_else(
-        || "<persona>".to_owned(),
-        |name| toml_edit::Key::new(name).display_repr().into_owned(),
-    );
-    format!(
-        "purlis vault add {BY_HAND_VAULT} --provider keyring\n\
-         purlis secret set {BY_HAND_VAULT} token --stdin\n\n\
-         [sandbox.personas.{persona}.tools]\n\
-         {program} = {{ vault = \"{BY_HAND_VAULT}\", as = \"{var} env\", key = \"token\"{host} }}"
+        "Reads your forge accounts again. It changes nothing.",
     )
 }
 
@@ -1219,6 +1246,11 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             } else {
                 None
             },
+            forge: if id == StepId::Identity && says {
+                sign_in_to(&facts.identity)
+            } else {
+                None
+            },
             also: if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
                 cluster::also(kind, facts)
             } else if words.is_some() && state == StepState::Waiting {
@@ -1278,7 +1310,27 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
                 _ => None,
             }),
             pools: facts.cluster.pools.clone().unwrap_or_default(),
+            kubeconfig: facts.cluster.kubeconfig.clone(),
         },
+        pool_state: declined::status_of(choices.declined.as_ref(), &place_chosen(choices)),
+    }
+}
+
+/// **Where the add being set up is asked for** (#7191), as a refusal keeps it: the machine
+/// Connect holds, a cluster's `cluster:<context>`, or empty for this machine.
+fn place_chosen(choices: &Choices) -> String {
+    match choices.kind {
+        Some(Kind::RemoteDocker) => choices
+            .connect
+            .as_ref()
+            .map(|chosen| chosen.route.clone())
+            .unwrap_or_default(),
+        Some(Kind::Cluster) => choices
+            .context
+            .as_ref()
+            .map(|context| format!("cluster:{context}"))
+            .unwrap_or_default(),
+        _ => String::new(),
     }
 }
 
@@ -1292,6 +1344,8 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
         verdict,
         title,
         more: more.map(str::to_owned),
+        took_ms: None,
+        waiting_on: None,
     };
     let mut checks = vec![if tried {
         check(
@@ -1331,16 +1385,15 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
             None,
         ),
     });
-    // How the agent identity step stands, and a step not done is never said as passed. What Try
-    // it proves of the identity itself, the window says in this line's place as it ends.
+    // How Forge sign-in stands, and a step not done is never said as passed (#8244).
     checks.push(match state(StepId::Identity) {
         Some(step) if step.state == StepState::Skipped => check(
             CheckOf::Identity,
             Verdict::Skip,
-            "gh and git push weren't checked: agent identity was skipped".to_owned(),
-            Some("In these chats, gh and git push say they have no identity."),
+            "Forge sign-in was skipped".to_owned(),
+            Some("Try it doesn't check gh or git push."),
         ),
-        // C on #4469: with no repo there is nothing to check them against, set up or not.
+        // C on #4469: with no repo there is nothing to check them against, signed in or not.
         _ if !repos => check(
             CheckOf::Identity,
             Verdict::Skip,
@@ -1353,16 +1406,16 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
             CheckOf::Identity,
             Verdict::Ok,
             format!(
-                "The agent's identity is set: {}",
-                step.line.as_deref().unwrap_or("allowed here")
+                "You're signed in to your forge: {}",
+                step.line.as_deref().unwrap_or("signed in")
             ),
-            None,
+            Some(POOL_CHATS_TODAY),
         ),
         _ => check(
             CheckOf::Identity,
             Verdict::Todo,
-            "The agent's identity is set".to_owned(),
-            Some("The agent identity step sets it, for gh and git push in these chats."),
+            "You're signed in to your forge".to_owned(),
+            Some("Forge sign-in signs you in."),
         ),
     });
     checks
@@ -1377,34 +1430,6 @@ fn see_of(kind: Kind, id: StepId, facts: &Facts, choices: &Choices) -> Option<Se
         return Some(see);
     }
     let pool = facts.pool.as_ref();
-    if let (
-        StepId::Identity,
-        Identity::Elsewhere {
-            host,
-            program: Some(program),
-            persona,
-        },
-    ) = (id, &facts.identity)
-    {
-        // A tool line that hands a runner chat a forge token is no longer read (ADR 0128 D9): the
-        // runner uses the desktop's sign-in, or a token connection the operator provisions.
-        if cfg!(feature = "forge-wiring") {
-            return Some(See {
-                note: "A runner chat holds no forge token and needs no tool line. With this \
-                       desktop present its forge calls go through your sign-in; with none, the \
-                       operator gives the runner a token connection."
-                    .to_owned(),
-                text: "Sign in under Settings › Forges".to_owned(),
-            });
-        }
-        return Some(See {
-            note: "These make a vault of the agent's own and keep its token there, then the \
-                   line goes in your project's settings. Never use your own token: a chat would \
-                   act as you."
-                .to_owned(),
-            text: by_hand(host, program, persona.as_deref()),
-        });
-    }
     match (id, pool) {
         (StepId::Connect, _) => Some(connecting::see(&facts.connect.clone().unwrap_or_default())),
         (StepId::Where, _) if kind != Kind::Cluster => Some(See {
@@ -1617,14 +1642,22 @@ pub fn read_pressed(
     // Each clone's remotes, read once: a git process a clone.
     let hosts = here
         .plane
-        .map(crate::forge::agentidentity::hosts_of_the_project)
+        .map(crate::forge::agentidentity::servers_of_the_project)
         .unwrap_or_default();
     // Contexts are read from the kubeconfig alone; the cluster itself only on a cluster's setup.
-    let contexts = cluster::read(
-        here.kubectl.map_err(str::to_owned),
+    let kubectl_named = here
+        .kubectl
+        .map(|kubectl| cluster::pointed(kubectl, &choices));
+    let kubeconfig = cluster::kubeconfig_shown(
+        &choices,
+        crate::envvar::var_os("HOME").map(PathBuf::from).as_deref(),
+    );
+    let mut contexts = cluster::read(
+        kubectl_named.as_ref().map_err(|why| (*why).to_owned()),
         choices.context.as_deref(),
         false,
     );
+    contexts.kubeconfig = kubeconfig.map(|path| path.display().to_string());
     let on_a_cluster = pool.as_ref().map(|pool| pool.cluster.is_some());
     let kind = if remote {
         kind
@@ -1632,14 +1665,48 @@ pub fn read_pressed(
         kind_of(&choices, engine, on_a_cluster, &contexts)
     };
     let cluster = if kind == Kind::Cluster {
-        cluster::read(
-            here.kubectl.map_err(str::to_owned),
-            pool.as_ref()
-                .and_then(|pool| pool.cluster.as_ref())
-                .map(|kept| kept.context.as_str())
-                .or(choices.context.as_deref()),
-            true,
-        )
+        let context = pool
+            .as_ref()
+            .and_then(|pool| pool.cluster.as_ref())
+            .map(|kept| kept.context.as_str())
+            .or(choices.context.as_deref());
+        // The credential plugin the context signs in with (#7192): found, its folder joins the
+        // runs' `PATH`; missing, Check the cluster says so instead of kubectl's own error.
+        let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+        let plugin = match (&kubectl_named, context) {
+            (Ok(kubectl), Some(context)) if contexts.contexts.iter().any(|one| one == context) => {
+                cluster::plugin_facts(
+                    kubectl,
+                    context,
+                    choices.plugin_dir.as_deref(),
+                    home.as_deref(),
+                )
+            }
+            _ => None,
+        };
+        let with_plugin = kubectl_named.as_ref().map(|kubectl| {
+            match plugin.as_ref().and_then(|plugin| plugin.found.as_deref()) {
+                Some(folder) => kubectl.clone().with_plugin_folder(folder),
+                None => kubectl.clone(),
+            }
+        });
+        let mut deep = if plugin.as_ref().is_some_and(|plugin| plugin.found.is_none()) {
+            // Nothing is asked of a cluster that can't be signed in to.
+            cluster::read(
+                with_plugin.as_ref().map_err(|why| (**why).to_owned()),
+                context,
+                false,
+            )
+        } else {
+            cluster::read(
+                with_plugin.as_ref().map_err(|why| (**why).to_owned()),
+                context,
+                true,
+            )
+        };
+        deep.plugin = plugin;
+        deep.kubeconfig.clone_from(&contexts.kubeconfig);
+        deep
     } else {
         contexts
     };
@@ -1662,7 +1729,7 @@ pub fn read_pressed(
         elsewhere,
         connect: remote.then_some(connect),
         pool,
-        identity: identity_in(here.plane, &hosts),
+        identity: identity_in(here.config, &hosts),
         repos: !hosts.is_empty(),
         cluster,
     };
@@ -1831,77 +1898,71 @@ fn sign_ins_of(here: &Here<'_>, docker: &Docker, name: &str) -> SignIns {
     SignIns::Read(read)
 }
 
-/// **The persona and forge tool the agent identity step reads as set**, where it does, in the
-/// project at `root`: what Try it may prove, and only that (#4490). Reads no clone.
-#[must_use]
-pub fn identity_set_in(root: &Path) -> Option<(String, String)> {
-    match identity_in(Some(root), &[]) {
-        Identity::Set { persona, tool } => Some((persona, tool)),
-        _ => None,
+/// **How the person is signed in to the forge the project's repos are on** (#8244), from this
+/// machine's forge accounts as Settings › Accounts lists them: `forge::accounts::list`, which asks
+/// the keychain whether each account's item is still there. `hosts` are the hosts the project's
+/// clones have remotes on; with none, any account signed in counts.
+fn identity_in(config: &Path, hosts: &[HostFound]) -> Identity {
+    let keyring = crate::forge::accounts::keyring_at(config);
+    match crate::forge::accounts::list(config, keyring.as_ref()) {
+        // An application the person pinned on the host gives it a browser sign-in too (ADR 0128
+        // D1.3); one that can't be read gives none, so the token's sign-in is offered.
+        Ok(accounts) => match identity_of(&accounts, hosts) {
+            Identity::SignedOut {
+                host,
+                forge: Some(kind),
+                browser: false,
+            } => Identity::SignedOut {
+                browser: crate::forge::registration::resolve(config, kind, &host)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|registration| signs_in_by_browser(kind, Some(registration))),
+                host,
+                forge: Some(kind),
+            },
+            read => read,
+        },
+        Err(_) => Identity::CannotTell,
     }
 }
 
-fn identity_in(plane: Option<&Path>, hosts: &[HostFound]) -> Identity {
-    use crate::sandbox::persona::{Standing as Allow, looked_at};
-    let Some(root) = plane else {
-        return Identity::NoProject;
+/// [`identity_in`] of `accounts` already read: signed in on one of `hosts`, else signed out of
+/// the first of them purlis knows a forge at (the first of them, where it knows none), else of
+/// github.com.
+fn identity_of(accounts: &[crate::forge::accounts::ForgeAccount], hosts: &[HostFound]) -> Identity {
+    use crate::forge::accounts::State;
+    let signed_in = |on: Option<&str>| {
+        accounts
+            .iter()
+            .find(|account| {
+                account.state == State::SignedIn
+                    // On the same server, host and port, never the host alone (#1850).
+                    && on.is_none_or(|server| account.host == server)
+            })
+            .map(|account| Identity::SignedIn {
+                host: account.host.clone(),
+                login: account.login.clone(),
+            })
     };
-    // A project with no sandbox table has no persona's tools to read.
-    let personas = looked_at(root).unwrap_or_default();
-    let forge = |name: &str| crate::sandbox::tools::FORGE_PROGRAMS.contains(&name);
-    let mut short_of_it = None;
-    for (shown, declared) in personas {
-        let persona = shown.persona.clone();
-        if let Some(tool) = shown.tools.iter().find(|tool| forge(&tool.name)) {
-            let tool = tool.name.clone();
-            match shown.standing {
-                Allow::Allowed => return Identity::Set { persona, tool },
-                Allow::NotAllowed => {
-                    short_of_it.get_or_insert(Identity::NotAllowed { persona, tool });
-                }
-                Allow::Waiting => {
-                    short_of_it.get_or_insert(Identity::Changed { persona, tool });
-                }
-            }
-        } else if let Some(tool) = declared.iter().find(|tool| forge(&tool.name)) {
-            short_of_it.get_or_insert(Identity::KeptOff {
-                persona,
-                tool: tool.name.clone(),
-            });
-        }
+    if hosts.is_empty() {
+        return signed_in(None).unwrap_or_else(Identity::signed_out_of_github);
     }
-    short_of_it.unwrap_or_else(|| elsewhere(root, hosts))
-}
-
-/// **No persona has a forge tool**: one-click setup where the project's repos are on github.com
-/// or on no host at all, and plain words where they are only elsewhere (story 36 of #4469): the
-/// line by hand on a forge purlis knows, first, else what to declare.
-fn elsewhere(root: &Path, hosts: &[HostFound]) -> Identity {
-    use crate::forge::{Kind as Forge, agentidentity};
-    if hosts.iter().any(|found| found.host == agentidentity::HOST) {
-        return Identity::None;
+    if let Some(found) = hosts.iter().find_map(|found| signed_in(Some(&found.host))) {
+        return found;
     }
-    let Some(found) = hosts
+    hosts
         .iter()
         .find(|found| found.kind.is_some())
         .or_else(|| hosts.first())
-    else {
-        return Identity::None;
-    };
-    Identity::Elsewhere {
-        host: found.host.clone(),
-        program: found.kind.map(|kind| {
-            match kind {
-                Forge::GitHub => "gh",
-                Forge::GitLab => "glab",
+        .map_or_else(Identity::signed_out_of_github, |found| {
+            Identity::SignedOut {
+                host: found.host.clone(),
+                forge: found.kind,
+                browser: found.kind.is_some_and(|kind| {
+                    signs_in_by_browser(kind, crate::forge::registration::on(kind, &found.host))
+                }),
             }
-            .to_owned()
-        }),
-        persona: crate::workspaces::Plane::open(root.to_path_buf())
-            .personas()
-            .ok()
-            .and_then(|names| names.into_iter().next()),
-    }
+        })
 }
 
 /// **How a pool stands in the chat picker** (#4484, D on #4469, refining Q47): offered, offered
@@ -1916,26 +1977,28 @@ pub enum InThePicker {
     NotOffered(String),
 }
 
-/// What the picker says of a pool whose chats have no forge identity.
+/// What the picker says of a pool whose Forge sign-in step isn't done (#8244).
 pub const NO_IDENTITY_IN_THE_PICKER: &str =
-    "Setup not finished: chats start there, but gh and git push have no account to act as.";
+    "Setup not finished: chats start there, and you aren't signed in to your forge yet.";
+
+/// **What gh and git push use in a chat on a pool today** (#8244, ADR 0128 D9): the runner's token
+/// connection, until a runner's chat is paired with the desktop's proxy. Try it doesn't run them.
+pub const POOL_CHATS_TODAY: &str = "Try it doesn't check gh or git push. In a chat on a pool \
+     they use the runner's token connection until pools can use your sign-in.";
 
 /// What the picker says of a pool where a chat can't start.
 pub const CANNOT_START_IN_THE_PICKER: &str =
     "Setup not finished: a chat can't start there yet, as it has no runner ready.";
 
-/// **How each of `pools` stands in the chat picker of the project at `plane`**: read from what
-/// this machine keeps, its Pool setup choices and the plane's personas (read once), and nothing
+/// **How each of `pools` stands in the chat picker**: read from what this machine keeps, its Pool
+/// setup choices and its forge accounts file (read once, and the keychain never asked), and nothing
 /// asked of Docker or a runner, since the picker opens often. A pool whose host doctor found
 /// short of the Landlock purlis's sandbox needs isn't offered, with why (#7084). A Docker pool
-/// with no runner that starts chats isn't offered. One whose agent identity step was skipped there is offered as the
-/// person left it. A pool that isn't a Docker pool kept here is offered as it is: Pool setup
+/// with no runner that starts chats isn't offered. One whose Forge sign-in step was skipped there
+/// is offered as the person left it; otherwise one is marked not finished while no forge account
+/// is signed in (#8244). A pool that isn't a Docker pool kept here is offered as it is: Pool setup
 /// reads only Docker pools so far.
-pub fn in_the_picker(
-    config: &Path,
-    plane: Option<&Path>,
-    pools: &[String],
-) -> Vec<(String, InThePicker)> {
+pub fn in_the_picker(config: &Path, pools: &[String]) -> Vec<(String, InThePicker)> {
     let kept = runners::pools(config).unwrap_or_default();
     let skipped = read_choices(config)
         .map(|choices| choices.skipped)
@@ -1958,19 +2021,23 @@ pub fn in_the_picker(
             {
                 InThePicker::Offered
             } else {
-                // No clone's remotes are read: only whether the identity reads as set counts here.
-                in_the_picker_by(identity.get_or_insert_with(|| identity_in(plane, &[])))
+                // No clone's remotes are read: any account signed in counts here.
+                in_the_picker_by(identity.get_or_insert_with(|| {
+                    crate::forge::accounts::listed(config).map_or_else(
+                        |_| Identity::CannotTell,
+                        |accounts| identity_of(&accounts, &[]),
+                    )
+                }))
             };
             (pool.clone(), standing)
         })
         .collect()
 }
 
-/// [`in_the_picker`] for a pool whose runner starts chats, by the plane's forge identity.
+/// [`in_the_picker`] for a pool whose runner starts chats, by the person's forge sign-in.
 fn in_the_picker_by(identity: &Identity) -> InThePicker {
     match identity {
-        // No project open says nothing of its personas.
-        Identity::Set { .. } | Identity::NoProject => InThePicker::Offered,
+        Identity::SignedIn { .. } => InThePicker::Offered,
         _ => InThePicker::NotFinished(NO_IDENTITY_IN_THE_PICKER.to_owned()),
     }
 }
@@ -2003,6 +2070,8 @@ pub fn read_choices(config: &Path) -> Result<Choices, Refused> {
     Ok(Choices {
         kind: held.kind,
         context: held.context,
+        kubeconfig: held.kubeconfig.map(PathBuf::from),
+        plugin_dir: held.plugin_dir.map(PathBuf::from),
         operator_image: held.operator_image,
         name: held.name,
         name_free: held.name_free,
@@ -2011,6 +2080,7 @@ pub fn read_choices(config: &Path) -> Result<Choices, Refused> {
         tried: held.tried,
         admin: held.admin,
         made: held.made,
+        declined: held.declined,
         connect: match held.connect {
             None => None,
             Some(connect) => Some(chosen_from(connect).ok_or_else(unreadable)?),
@@ -2135,6 +2205,10 @@ struct Held {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    kubeconfig: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plugin_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     operator_image: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
@@ -2151,6 +2225,8 @@ struct Held {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     made: Option<MadeKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    declined: Option<declined::Declined>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     connect: Option<HeldConnect>,
 }
 
@@ -2159,6 +2235,8 @@ fn write_choices(config: &Path, choices: Choices) -> Result<(), Refused> {
         version: 1,
         kind: choices.kind,
         context: choices.context,
+        kubeconfig: choices.kubeconfig.map(|path| path.display().to_string()),
+        plugin_dir: choices.plugin_dir.map(|path| path.display().to_string()),
         operator_image: choices.operator_image,
         name: choices.name,
         name_free: choices.name_free,
@@ -2167,6 +2245,7 @@ fn write_choices(config: &Path, choices: Choices) -> Result<(), Refused> {
         tried: choices.tried,
         admin: choices.admin,
         made: choices.made,
+        declined: choices.declined,
         connect: choices.connect.map(|chosen| HeldConnect {
             route: chosen.route,
             tls: chosen.tls.as_ref().map(runners::tls_to_row),
@@ -2309,6 +2388,15 @@ pub fn forget_machine(config: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **Puts the machine Connect read back as it was** (#7191): what `before` held, trust and who
+/// can sign in included, once a press that trusted it on the way to a pool made nothing.
+pub fn restore_machine(config: &Path, before: &Chosen) -> Result<(), Refused> {
+    let _locked = runners::lock(config);
+    let mut choices = read_choices(config)?;
+    choices.connect = Some(before.clone());
+    write_choices(config, choices)
+}
+
 /// **Keeps what the person trusted on Connect** (#6266): the route with its socket, and the pin
 /// the Pool step's pool is made with.
 pub fn trusted(config: &Path, remote: &crate::runners::Remote) -> Result<(), Refused> {
@@ -2441,6 +2529,33 @@ pub fn prefill_of(
 /// `context`** (#4492): its name alone, nothing of what it signs in with. Refused for a name no
 /// context could have.
 pub fn choose_cluster(config: &Path, context: &str) -> Result<(), Refused> {
+    choose_cluster_in(config, None, context)
+}
+
+/// **Keeps the cluster chosen on Where, with the one kubeconfig file its context is read from**
+/// (#7192): `None` is kubectl's own default file. The file is named, never inherited from
+/// `KUBECONFIG` (#3292), and never several merged: an absolute path to a file that exists.
+pub fn choose_cluster_in(
+    config: &Path,
+    kubeconfig: Option<&Path>,
+    context: &str,
+) -> Result<(), Refused> {
+    if let Some(file) = kubeconfig {
+        let text = file.display().to_string();
+        if text.contains(':') || text.contains('\n') || !file.is_absolute() {
+            return Err(Refused::Other(format!(
+                "\"{}\" isn't one kubeconfig file's absolute path. Setup uses one file per pool \
+                 and never merges several.",
+                crate::shown::short(&text)
+            )));
+        }
+        if !file.is_file() {
+            return Err(Refused::Other(format!(
+                "there is no kubeconfig file at {}",
+                crate::shown::short(&text)
+            )));
+        }
+    }
     if !crate::clusterpool::is_context(context) {
         return Err(Refused::Other(format!(
             "\"{}\" isn't a kubeconfig context's name",
@@ -2451,7 +2566,71 @@ pub fn choose_cluster(config: &Path, context: &str) -> Result<(), Refused> {
     let mut choices = read_choices(config)?;
     choices.kind = Some(Kind::Cluster);
     choices.context = Some(context.to_owned());
+    choices.kubeconfig = kubeconfig.map(Path::to_path_buf);
     write_choices(config, choices)
+}
+
+/// **Keeps the folder a context's credential plugin is in** (#7192), named where purlis found it
+/// in none of the usual install folders. Only this folder is added to a run's `PATH`. Refused
+/// unless it is an absolute folder that exists, with no `:` in it, which would add several.
+pub fn choose_plugin_folder(config: &Path, folder: &Path) -> Result<(), Refused> {
+    let text = folder.display().to_string();
+    if text.contains(':') || text.contains('\n') || !folder.is_absolute() || !folder.is_dir() {
+        return Err(Refused::Other(format!(
+            "\"{}\" isn't the absolute path of one folder that exists",
+            crate::shown::short(&text)
+        )));
+    }
+    let _locked = runners::lock(config);
+    let mut choices = read_choices(config)?;
+    choices.plugin_dir = Some(folder.to_path_buf());
+    write_choices(config, choices)
+}
+
+/// **The folder a person typed for a credential plugin** (#7192): `~/` is the home folder, which
+/// the field's own placeholder (`~/google-cloud-sdk/bin`) starts with, and is expanded here, once,
+/// by purlis, never by a shell. A `$` (`$HOME`, `${X}`, `$(…)`), a backtick or a `~user` is an
+/// expansion nobody guards here, and is refused; so is the home folder itself, which holds every
+/// binary of the person's and is no plugin's folder.
+pub fn plugin_folder_typed(typed: &str, home: Option<&Path>) -> Result<PathBuf, Refused> {
+    let text = typed.trim();
+    let shown = crate::shown::short(text);
+    if text.split('/').any(|part| part == "..") {
+        return Err(Refused::Other(format!(
+            "\"{shown}\" goes up through \"..\". Write the folder out in full"
+        )));
+    }
+    if text.contains('$')
+        || text.contains('`')
+        || (text.starts_with('~') && !text.starts_with("~/"))
+    {
+        return Err(Refused::Other(format!(
+            "\"{shown}\" uses a variable or shortcut purlis doesn't expand. Write the folder out in full, or start it with ~/"
+        )));
+    }
+    let folder = match text.strip_prefix("~/") {
+        Some(under) => home
+            .ok_or_else(|| Refused::Other("purlis found no home folder for ~/".to_owned()))?
+            .join(under),
+        None => PathBuf::from(text),
+    };
+    if home.is_some_and(|home| folder == home) {
+        return Err(Refused::Other(
+            "that is your home folder, which holds all of your files. Name the folder the plugin is in"
+                .to_owned(),
+        ));
+    }
+    Ok(folder)
+}
+
+/// **Keeps the folder typed for a context's credential plugin** ([`plugin_folder_typed`], then
+/// [`choose_plugin_folder`]).
+pub fn choose_plugin_folder_typed(
+    config: &Path,
+    typed: &str,
+    home: Option<&Path>,
+) -> Result<(), Refused> {
+    choose_plugin_folder(config, &plugin_folder_typed(typed, home)?)
 }
 
 /// **Applies part `part` of the install to the cluster chosen on Where** (#4493), with the
@@ -2575,7 +2754,14 @@ pub fn create_cluster_pool(
             "nothing was made: choose your team's cluster on Where first".to_owned(),
         ));
     };
-    cluster::create_pool(&kubectl.clone().with_context(context), name, image)
+    // A refused add keeps the pool, as Refused, with its reason (#7191).
+    declined::kept_after(
+        config,
+        name,
+        &format!("cluster:{context}"),
+        cluster::create_pool(&kubectl.clone().with_context(context), name, image),
+        |()| true,
+    )
 }
 
 /// **Keeps the cluster operator's image named under Install's Options** (#4493), or none. Refused
@@ -2765,6 +2951,9 @@ fn forget_the_new_one(config: &Path, choices: Choices) -> Result<(), Refused> {
         && choices.name.is_none()
         && choices.pool.is_none()
         && choices.made.is_none()
+        && choices.declined.is_none()
+        && choices.kubeconfig.is_none()
+        && choices.plugin_dir.is_none()
     {
         return Ok(());
     }
@@ -2773,11 +2962,15 @@ fn forget_the_new_one(config: &Path, choices: Choices) -> Result<(), Refused> {
         Choices {
             kind: None,
             context: None,
+            kubeconfig: None,
+            plugin_dir: None,
             name: None,
             name_free: false,
             pool: None,
             // A key made in this setup confirms nothing in the next one.
             made: None,
+            // A refusal belongs to the setup it was made in.
+            declined: None,
             ..choices
         },
     )

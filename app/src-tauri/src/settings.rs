@@ -209,11 +209,23 @@ pub async fn save_project_settings(
     change: SettingsChange,
 ) -> Result<SettingsSaved, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        save(held.root(), held.hooks(), which, base.as_deref(), change)
+    let saving = std::sync::Arc::clone(&held);
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        save(
+            saving.root(),
+            saving.hooks(),
+            which,
+            base.as_deref(),
+            change,
+        )
     })
     .await
-    .map_err(|err| format!("saving the settings did not finish: {err}"))?
+    .map_err(|err| format!("saving the settings did not finish: {err}"))??;
+    // This machine's file may hold `[chats] hibernate_after`: the gate reads it again at once.
+    if which == SettingsWhich::Local && matches!(saved, SettingsSaved::Saved { .. }) {
+        held.local_settings_written();
+    }
+    Ok(saved)
 }
 
 /// Runs `change`, which may move the project's level, and records the move (`trust.sandbox.level`,
@@ -1438,6 +1450,11 @@ mod tests {
             .collect()
     }
 
+    /// The floor's word, as the Local file and a level event spell it.
+    fn floor() -> &'static str {
+        purlis_core::sandbox::personal::Choice::Floor.word()
+    }
+
     /// A save of `[sandbox] level` in the Local file, as the window's form makes it.
     fn save_level(
         root: &std::path::Path,
@@ -1471,7 +1488,7 @@ mod tests {
         let dir = plane("schema = 1\n");
         let root = dir.path();
         let (hooks, logs) = recording(root);
-        save_level(root, &hooks, "floor").unwrap();
+        save_level(root, &hooks, floor()).unwrap();
         assert!(
             level_events(&logs).is_empty(),
             "the default is Basic already"
@@ -1489,7 +1506,7 @@ mod tests {
         let said = |field: &str| event.body[field].as_str().unwrap_or_default().to_owned();
         assert_eq!(
             (said("from"), said("to")),
-            ("floor".to_owned(), "on".to_owned())
+            (floor().to_owned(), "on".to_owned())
         );
         assert_eq!(
             (said("actor_kind"), said("actor"), said("scope")),
@@ -1564,7 +1581,7 @@ mod tests {
         let (hooks, logs) = recording(root);
         save_level(root, &hooks, "on").unwrap();
         save_raw(root, &hooks, SettingsWhich::Local, "# no level now\n").unwrap();
-        assert_eq!(moves(&logs), words(&[("floor", "on"), ("on", "floor")]));
+        assert_eq!(moves(&logs), words(&[(floor(), "on"), ("on", floor())]));
     }
 
     /// N1, path 2: **a raw save that writes a stricter word** raises the level at once.
@@ -1580,7 +1597,7 @@ mod tests {
             "[sandbox]\nlevel = \"on\"\n",
         )
         .unwrap();
-        assert_eq!(moves(&logs), words(&[("floor", "on")]));
+        assert_eq!(moves(&logs), words(&[(floor(), "on")]));
     }
 
     /// N1, path 3: **turning the project's sandbox on in the shared file** moves the effective
@@ -1597,7 +1614,7 @@ mod tests {
             "schema = 1\n[sandbox]\nmode = \"on\"\n",
         )
         .unwrap();
-        assert_eq!(moves(&logs), words(&[("floor", "on")]));
+        assert_eq!(moves(&logs), words(&[(floor(), "on")]));
     }
 
     /// N1, path 1: **a Confirm that lowers the level** writes one event, and one that confirms
@@ -1615,9 +1632,9 @@ mod tests {
             "[sandbox]\nlevel = \"off\"\n",
         )
         .unwrap();
-        assert_eq!(moves(&logs), words(&[("floor", "on")]));
+        assert_eq!(moves(&logs), words(&[(floor(), "on")]));
         crate::yoursandbox::confirm_recorded(root, &hooks, None, Choice::Off).unwrap();
-        assert_eq!(moves(&logs), words(&[("floor", "on"), ("on", "off")]));
+        assert_eq!(moves(&logs), words(&[(floor(), "on"), ("on", "off")]));
         crate::yoursandbox::confirm_recorded(root, &hooks, None, Choice::Off).unwrap();
         assert_eq!(
             moves(&logs).len(),
@@ -1634,7 +1651,7 @@ mod tests {
         let (hooks, logs) = recording(root);
         save_raw(root, &hooks, SettingsWhich::Local, "# mine\n").unwrap();
         save_raw(root, &hooks, SettingsWhich::Shared, "schema = 1\n# ours\n").unwrap();
-        save_level(root, &hooks, "floor").unwrap();
+        save_level(root, &hooks, floor()).unwrap();
         assert!(moves(&logs).is_empty());
     }
 

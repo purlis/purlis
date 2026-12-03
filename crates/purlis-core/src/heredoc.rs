@@ -1473,6 +1473,30 @@ pub fn gh_body_on_stdin(argv: &[String]) -> bool {
     stdin
 }
 
+/// The purlis commands whose stdin is prose purlis keeps or sends and never runs: a report's
+/// words (`report bug --stdin`) and a dispatch's brief, note or report.
+const OWN_PROSE_COMMANDS: [&str; 2] = ["report", "dispatch"];
+
+/// Whether `argv` is a purlis command in [`OWN_PROSE_COMMANDS`], so a heredoc it opens is PROSE,
+/// which purlis stores or sends and never runs (#8382).
+///
+/// Without this, `purlis report bug --stdin <<'EOF'` had its body read as commands, because
+/// purlis is not a reader: a report naming a vault path beside one apostrophe stopped the body
+/// lexing, and the raw scan refused it as a read. The same body fed to `cat` passed.
+///
+/// **Narrow, and every miss keeps the body visible.** The subcommand is the first word after
+/// the program, redirections taken out first. A purlis command that runs what it is handed
+/// (`secret exec … -- bash`, `bridge`) is not in the list, and the clauses beside this one
+/// still hold: an unquoted heredoc expands, and an executor in the pipeline runs the body.
+fn own_prose_on_stdin(argv: &[String]) -> bool {
+    if argv.is_empty() || !crate::cliname::is_installed(&base_lower(&argv[0])) {
+        return false;
+    }
+    without_redirections(&argv[1..])
+        .first()
+        .is_some_and(|sub| OWN_PROSE_COMMANDS.contains(&sub.as_str()))
+}
+
 /// `argv` with every redirection token AND the token after it removed.
 ///
 /// A target is not an option: `git commit > -F- <<'MSG'` writes to a file named `-F-`, reads no
@@ -1570,7 +1594,8 @@ pub fn heredoc_strip_plan(line: &Line) -> Option<Vec<PlanEntry>> {
             // issue body on stdin is the same, posted and never run.
             let reader = READERS.contains(&base_lower(&prog).as_str())
                 || commit_message_on_stdin(argv)
-                || gh_body_on_stdin(argv);
+                || gh_body_on_stdin(argv)
+                || own_prose_on_stdin(argv);
             for _ in 0..*hc {
                 // In range because the count guard above proved it: the innermost loop runs
                 // `sum(hcounts)` times in total, and that sum is `headers.len()`. Spelled as a
@@ -1988,7 +2013,8 @@ pub struct LayoutLine {
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
 /// layout is a function of the text alone, so the last few are kept, with whether the walk met a
 /// string nested too deep, which a hit reports again as a fresh walk would.
-type Recent = std::collections::VecDeque<(String, Vec<LayoutLine>, bool)>;
+/// Each is kept with whether every `${` was read the old way ([`shellseg::braces_off`]).
+type Recent = std::collections::VecDeque<(String, bool, Vec<LayoutLine>, bool)>;
 
 std::thread_local! {
     static RECENT: std::cell::RefCell<Recent> = const { std::cell::RefCell::new(Recent::new()) };
@@ -2032,12 +2058,13 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
     if cmd.len() < 1024 {
         return layout_of(cmd);
     }
+    let old_way = shellseg::braces_off();
     let hit = RECENT.with(|recent| {
         recent
             .borrow()
             .iter()
-            .find(|(text, ..)| text == cmd)
-            .map(|(_, layout, too_deep)| (layout.clone(), *too_deep))
+            .find(|(text, braces, ..)| text == cmd && *braces == old_way)
+            .map(|(_, _, layout, too_deep)| (layout.clone(), *too_deep))
     });
     if let Some((layout, too_deep)) = hit {
         if too_deep {
@@ -2054,7 +2081,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         if recent.len() == KEPT {
             recent.pop_back();
         }
-        recent.push_front((cmd.to_owned(), layout.clone(), too_deep));
+        recent.push_front((cmd.to_owned(), old_way, layout.clone(), too_deep));
     });
     layout
 }
@@ -2601,6 +2628,25 @@ mod tests {
         line.split_whitespace().map(str::to_owned).collect()
     }
 
+    /// Two heredocs on one purlis report line are judged one by one: the quoted body is prose
+    /// and goes with its delimiter, the unquoted body expands and stays to be read, in either
+    /// order (#8476: generated row 2093 is the first case).
+    #[test]
+    fn purlis_s_prose_drops_only_its_quoted_body_beside_an_unquoted_one() {
+        for (cmd, kept) in [
+            (
+                "# `env`\ncharter report gap  --body-file - <<'A' <<B\n`env`\nA\n`env`\nB\n",
+                "# `env`\ncharter report gap  --body-file - <<'A' <<B\n`env`\nB\n",
+            ),
+            (
+                "purlis report bug --stdin <<A <<'B'\n`env`\nA\n`env`\nB\n",
+                "purlis report bug --stdin <<A <<'B'\n`env`\nA\n",
+            ),
+        ] {
+            assert_eq!(strip_reader_heredocs(cmd), kept, "{cmd:?}");
+        }
+    }
+
     /// A line is `hedge` only where the `"$( … )"` hedge is the one reason it is read as commands:
     /// not after an arithmetic shift, in a substitution closed on its line, or after a body
     /// that was read both ways.
@@ -2749,7 +2795,7 @@ mod tests {
             RECENT.with(|recent| {
                 recent
                     .borrow_mut()
-                    .push_front((text.clone(), layout_of(&text), true));
+                    .push_front((text.clone(), false, layout_of(&text), true));
             });
             let (layout, too_deep) = through_the_memo(&text);
             assert_eq!(layout, layout_of(&text));

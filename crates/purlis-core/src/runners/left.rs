@@ -53,6 +53,11 @@ impl Left {
         self.made.runner.volume()
     }
 
+    /// Its container's id, which no runner made later has, whatever its name (#8581).
+    pub fn container(&self) -> &str {
+        self.made.container.as_str()
+    }
+
     /// The commands that remove it where Docker answers as its engine.
     pub fn how(&self) -> String {
         format!(
@@ -67,10 +72,15 @@ impl Left {
 /// where there is no file; refused where it cannot be read safely or is not as this module
 /// writes it.
 pub fn read(config_root: &Path) -> Result<Vec<Left>, Refused> {
+    Ok(read_if_there(config_root)?.unwrap_or_default())
+}
+
+/// [`read`], with `None` where there is no file: a record nobody wrote, not one that lists none.
+fn read_if_there(config_root: &Path) -> Result<Option<Vec<Left>>, Refused> {
     let path = crate::machine::dir(config_root).join(FILE);
     let text = match purlis_same_user::read_private_file(&path) {
         Ok(text) => text,
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(why) => {
             return Err(Refused::Other(format!(
                 "the runners left on another Docker engine could not be read safely ({}): {why}",
@@ -100,7 +110,23 @@ pub fn read(config_root: &Path) -> Result<Vec<Left>, Refused> {
         .ok_or_else(unreadable)?
         .iter()
         .map(|row| from_row(row).ok_or_else(unreadable))
-        .collect()
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// **Whether `home` is the home volume of a runner left behind** (#8531), and, where a chat's
+/// mark names the `container` it was left in, of that runner (#8581): a name `--remove` freed
+/// can be a new runner's, whose home of the same name holds another conversation. `Some(false)`
+/// once none is, as after `purlis pool left-behind --remove` removed it; `None` where the runners
+/// left behind can't be read, so nothing is known. **A missing file is not read as none** (#8581):
+/// `--remove` writes an empty list rather than deleting it, so no file means a config folder
+/// wiped or swapped, and a chat's mark, dropped on it, would be dropped for good.
+pub fn holds_home(config_root: &Path, home: &str, container: Option<&str>) -> Option<bool> {
+    let left = read_if_there(config_root).ok()??;
+    Some(
+        left.iter()
+            .any(|one| one.volume() == home && container.is_none_or(|id| one.container() == id)),
+    )
 }
 
 /// **Keeps `kept` as left behind on the engine that made it**, under `_locked`, before its row
@@ -214,7 +240,7 @@ fn write(config_root: &Path, left: &[Left]) -> Result<(), Refused> {
 
 fn to_row(left: &Left) -> serde_json::Value {
     let runner = &left.made.runner;
-    serde_json::json!({
+    let mut row = serde_json::json!({
         "name": runner.name(),
         "pool": left.pool,
         "container": left.made.container.as_str(),
@@ -223,7 +249,15 @@ fn to_row(left: &Left) -> serde_json::Value {
         "home": runner.home(),
         "engine": left.engine,
         "since": left.since,
-    })
+    });
+    // The names it was made under, as `runners.json` keeps them (#7192, #8473).
+    if let Some(tag) = runner.tag() {
+        row["desktop"] = tag.into();
+    }
+    if let Some(volume) = runner.home_volume_kept() {
+        row["home_volume"] = volume.into();
+    }
+    row
 }
 
 fn from_row(row: &serde_json::Value) -> Option<Left> {
@@ -238,7 +272,13 @@ fn from_row(row: &serde_json::Value) -> Option<Left> {
         "engine",
         "since",
     ];
-    if fields.len() != known.len() || fields.keys().any(|key| !known.contains(&key.as_str())) {
+    // Written since #8473, and left out where `runners.json` had none: a row of before is read.
+    let noted = ["desktop", "home_volume"];
+    if known.iter().any(|key| !fields.contains_key(*key))
+        || fields
+            .keys()
+            .any(|key| !known.contains(&key.as_str()) && !noted.contains(&key.as_str()))
+    {
         return None;
     }
     let text = |key: &str| fields.get(key).and_then(serde_json::Value::as_str);
@@ -247,13 +287,15 @@ fn from_row(row: &serde_json::Value) -> Option<Left> {
     let engine = text("engine").filter(|engine| usable_noted(engine))?;
     let (uid, gid) = text("user")?.split_once(':')?;
     let user = User::new(uid.parse().ok()?, gid.parse().ok()?).ok()?;
+    let (tag, home_volume) = super::names_as_kept(fields)?;
     let runner = Runner::new(
         text("name")?,
         Image::pinned(text("image")?).ok()?,
         user,
         text("home")?,
     )
-    .ok()?;
+    .ok()?
+    .named_as_kept(tag, home_volume);
     Some(Left {
         made: Made {
             container: ContainerId::new(text("container")?).ok()?,

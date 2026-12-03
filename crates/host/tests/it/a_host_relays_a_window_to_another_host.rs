@@ -689,3 +689,139 @@ async fn host_a_sends_no_start_from_kept_logins_on_to_host_b() {
     assert_eq!(refusal.code, session::NOT_ALLOWED);
     assert_eq!(dials.load(Ordering::SeqCst), 0, "nothing was sent on");
 }
+
+/// What `purlis::step` writes while it is held, as the diagnostic log would hold it.
+#[derive(Clone, Default)]
+struct StepLog(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for StepLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for StepLog {
+    type Writer = StepLog;
+    fn make_writer(&'a self) -> StepLog {
+        self.clone()
+    }
+}
+
+impl StepLog {
+    fn said(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+/// Starts a program through host A on host B, naming `start` as the Start it is for, and
+/// answers what host B's `harness_spawn` line said.
+async fn the_spawn_line_of_a_start_naming(start: &str) -> String {
+    let log = StepLog::default();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+    let window = a_window(over_the_link).await;
+    let project = tempfile::tempdir().unwrap();
+    window
+        .client
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .expect("host B holds the project");
+    let mut asked = StartProgram::of(PROJECT, ProgramKind::Harness);
+    asked.start = Some(start.to_owned());
+    window
+        .client
+        .start_program(asked)
+        .await
+        .expect("host B starts it");
+    let said = log.said();
+    said.lines()
+        .find(|line| line.contains("step harness_spawn "))
+        .unwrap_or_else(|| panic!("no harness_spawn line in {said}"))
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_runners_harness_spawn_names_the_start_the_window_made() {
+    // #7864: the window's lines and the runner's join up by the Start's id, carried over the
+    // link in the start (1.98).
+    let line = the_spawn_line_of_a_start_naming("01JD3Q4M0R8W2ZK7A6F1B9CXYE").await;
+    assert!(line.contains("start: 01JD3Q4M0R8W2ZK7A6F1B9CXYE"), "{line}");
+}
+
+#[tokio::test]
+async fn a_start_id_that_is_not_one_is_written_nowhere() {
+    let line = the_spawn_line_of_a_start_naming("/home/aharon/.ssh/id_ed25519").await;
+    assert!(!line.contains("start"), "{line}");
+    assert!(!line.contains("/home"), "{line}");
+}
+
+/// **The view of a program that ended reaches the window, all of it, and so does its end**
+/// (#8488): host B opens the view's stream, sends its last screen, closes it and says the view
+/// ended, all at once, and host A reads the stream and the end on tasks of their own. On two
+/// workers that end used to be handled first now and then, about one attach in ten, and the
+/// stream was let go of for a view host A no longer kept: the window waited for a view that never
+/// came. A race, so two hundred attaches, each of which must draw its whole last screen and hear
+/// its end. In either order: the relay hands the end on only after the stream's last byte
+/// (`relay::tests` holds that deterministically), but the link carries each stream's frames on a
+/// queue of its own, so the window may read the end first (D-8488-5), as it may from a host that
+/// is not relayed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_view_of_a_program_that_ended_reaches_the_window_whole_with_its_end() {
+    for attach in 0..200 {
+        let mut window = a_window(over_the_link).await;
+        window
+            .client
+            .subscribe(session::Since::new())
+            .await
+            .unwrap();
+        let program = started(&window).await;
+        window.runs.last().writes(b"finished\r\n");
+        window.runs.last().ends(Exit::Code(0));
+
+        let attached = window
+            .client
+            .attach_view(&program, ViewKind::Terminal)
+            .await
+            .expect("host B opens a view");
+        let stream = timeout(PATIENCE, window.views.accept())
+            .await
+            .unwrap_or_else(|_| panic!("attach {attach}: no view reached the window"))
+            .unwrap();
+        let mut reader = Viewer::default().accept(stream).await.unwrap();
+        let (mut drawn, mut last_byte, mut ended) = (Vec::new(), false, false);
+        let by = tokio::time::Instant::now() + PATIENCE;
+        while !(last_byte && ended) {
+            tokio::select! {
+                chunk = reader.next(), if !last_byte => match chunk {
+                    Some(chunk) => {
+                        let (Chunk::Snapshot(bytes) | Chunk::Live(bytes)) = chunk.unwrap();
+                        drawn.extend_from_slice(&bytes);
+                    }
+                    None => last_byte = true,
+                },
+                told = window.events.recv(), if !ended => match told {
+                    Some(Told::Pushed(Pushed::ViewEnded { view, .. })) => {
+                        assert_eq!(view, attached.view, "attach {attach}: the end is its view's");
+                        ended = true;
+                    }
+                    Some(_) => {}
+                    None => panic!("attach {attach}: the window's link ended"),
+                },
+                () = tokio::time::sleep_until(by) => panic!(
+                    "attach {attach}: the whole view and its end reach the window \
+                     (last byte: {last_byte}, end: {ended})"
+                ),
+            }
+        }
+        assert_eq!(drawn, b"finished\r\n", "attach {attach}: its last screen");
+    }
+}

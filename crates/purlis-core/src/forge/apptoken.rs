@@ -168,7 +168,12 @@ fn trust_asked(chat: &For<'_>, only_here: bool) -> Option<String> {
                 1,
             )
         } else {
-            "the person trusts it in the window".to_owned()
+            // Nobody is asked, but the chat is still told which press it waits on (#7840).
+            format!(
+                "the person trusts {them} in the window: \"{}\", with {}",
+                crate::windowonly::TRUST_SO_CHATS_CAN_USE_GITHUB,
+                crate::windowonly::TRUST_THIS_CLONE
+            )
         };
         parts.push(format!(
             "no GitHub App token was minted: purlis has no record of {}, so it did not clone \

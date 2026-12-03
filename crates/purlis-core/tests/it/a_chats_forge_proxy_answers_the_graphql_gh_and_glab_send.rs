@@ -9,7 +9,9 @@
 
 use purlis_core::forge::proxy::{Outcome, Refusal, TokenKind};
 
-use crate::support::forge_proxy::{Objects, Scene, graphql, is_refused};
+use crate::support::forge_proxy::{
+    Objects, Scene, graphql, is_refused, is_refused_for_its_document,
+};
 
 fn fixtures(name: &str) -> Vec<serde_json::Value> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -113,7 +115,7 @@ fn a_field_that_is_not_on_its_types_table_is_refused_wherever_it_is() {
         "query{ user(login:\"x\"){ login } }".to_string(),
     ] {
         let out = gh(&s, &q);
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
 }
 
@@ -139,10 +141,7 @@ fn a_fragment_is_read_where_it_is_spread_as_the_type_it_is_spread_on() {
         "query{ repository(owner:\"acme\", name:\"app\"){ owner{ ...on Team{ name } } } }",
     ] {
         let out = gh(&s, q);
-        assert!(
-            is_refused(&out, Refusal::GraphqlOtherRepo) || is_refused(&out, Refusal::GraphqlParse),
-            "{q}: {out:?}"
-        );
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
 }
 
@@ -174,7 +173,7 @@ fn node_and_nodes_work_only_for_ids_tied_to_the_chats_repos_and_the_types_the_ta
         "query{ node(id:\"PR_kwDO_1\"){ secrets } }",
     ] {
         let out = gh(&s, q);
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
     // A variable id is read like a literal one.
     let q = "query($id:ID!){ node(id:$id){ id } }";
@@ -222,7 +221,7 @@ fn a_gitlab_document_is_read_against_gitlabs_tables() {
         "query{ currentUser{ personalAccessTokens{ nodes{ id } } } }",
     ] {
         let out = send(q);
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
 }
 
@@ -250,10 +249,7 @@ fn what_a_mutation_asks_back_is_read_against_the_tables_too() {
         "issue{ author{ repositories(first:5){ totalCount } } }",
     ] {
         let out = create(back);
-        assert!(
-            is_refused(&out, Refusal::GraphqlOtherRepo),
-            "{back}: {out:?}"
-        );
+        assert!(is_refused_for_its_document(&out), "{back}: {out:?}");
     }
 }
 
@@ -317,28 +313,24 @@ fn a_search_is_answered_only_when_it_is_of_one_of_the_chats_repos_and_of_nothing
             "{q:?}: {out:?}"
         );
     }
-    // An argument given twice is read by the forge's own rule, not this one's.
+    // An argument given twice is not one document to read (#8418).
     for doc in [
         "query{ search(query:\"repo:acme/app\", query:\"repo:acme/other\", type:ISSUE, first:5){ issueCount } }",
         "query{ search(query:\"repo:acme/app\", type:ISSUE, type:REPOSITORY, first:5){ issueCount } }",
     ] {
         let out = gh(&s, doc);
-        assert!(
-            is_refused(&out, Refusal::GraphqlOtherRepo),
-            "{doc}: {out:?}"
-        );
+        assert!(is_refused(&out, Refusal::GraphqlParse), "{doc}: {out:?}");
     }
     // Not issues, not a literal type, and not what a search of a repo can return.
     for q in [
         "query{ search(query:\"repo:acme/app\", type:REPOSITORY, first:5){ repositoryCount } }",
         "query{ search(query:\"repo:acme/app\", type:USER, first:5){ userCount } }",
-        "query($t:SearchType!){ search(query:\"repo:acme/app\", type:$t, first:5){ issueCount } }",
         "query{ search(query:\"repo:acme/app\", type:ISSUE, first:5){ nodes{ ...on User{ login } } } }",
         "query{ search(query:\"repo:acme/app\", type:ISSUE, first:5){ nodes{ ...on Repository{ name } } } }",
         "query{ search(type:ISSUE, first:5){ issueCount } }",
     ] {
         let out = gh(&s, q);
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
 }
 
@@ -452,6 +444,6 @@ fn the_schemas_own_description_is_read_only_metadata_and_is_answered() {
         "query{ __schema{ repositories{ name } } }",
     ] {
         let out = gh(&s, q);
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
 }

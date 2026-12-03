@@ -783,6 +783,7 @@ fn a_tree(piece: &str, removed: Option<Removed>) -> dispatchrecord::Worktree {
         piece: piece.to_owned(),
         branch: Some(piece.to_owned()),
         removed,
+        kept: Vec::new(),
     }
 }
 
@@ -826,6 +827,7 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
                 piece: piece.to_owned(),
                 branch: Some("b".to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
             workspace,
         );
@@ -833,7 +835,13 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
         assert_eq!(standing(&root, &record), Some(Standing::Gone));
         // Nothing is run for it, so nothing is removed and nothing is marked.
         assert_eq!(
-            tidy_recorded(&root, &record, &git::Isolated::default()),
+            tidy_recorded(
+                &root,
+                &record,
+                &OpenChats::nobody(),
+                &git::Isolated::default(),
+                crate::finished::Forges::none()
+            ),
             Tidied::Kept
         );
     }
@@ -860,7 +868,13 @@ fn a_record_names_only_the_worktree_purlis_cut_for_that_dispatch() {
         // Listed as gone: no Discard is offered for it, and nothing is run in it.
         assert_eq!(standing(&root, &another), Some(Standing::Gone), "{piece}");
         assert_eq!(
-            tidy_recorded(&root, &another, &git::Isolated::default()),
+            tidy_recorded(
+                &root,
+                &another,
+                &OpenChats::nobody(),
+                &git::Isolated::default(),
+                crate::finished::Forges::none()
+            ),
             Tidied::Kept
         );
     }
@@ -1527,7 +1541,13 @@ fn a_running_dispatch_s_worktree_is_never_looked_at() {
     std::fs::create_dir_all(root.join("workspaces/alpha/.worktrees/api/check-b5rc0def")).unwrap();
 
     assert_eq!(
-        tidy_recorded(&root, &running, &git::Isolated::default()),
+        tidy_recorded(
+            &root,
+            &running,
+            &OpenChats::nobody(),
+            &git::Isolated::default(),
+            crate::finished::Forges::none()
+        ),
         Tidied::Kept
     );
     assert!(
@@ -1884,4 +1904,37 @@ fn an_entry_that_vanishes_while_it_is_read_is_told_from_one_that_cannot_be_read(
         sealed(&folder.join("not-there"), &[]),
         Err(NotSealed::Unread)
     );
+}
+
+#[test]
+fn a_clone_whose_config_git_cannot_read_is_not_read_as_one_with_no_remote() {
+    // #7870: "no remote" cuts the task from the clone's HEAD, so a git error must never read
+    // as it.
+    let dir = tempfile::tempdir().unwrap();
+    let clone = dir.path();
+    let init = crate::forklock::status(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(clone)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null"),
+    )
+    .unwrap();
+    assert!(init.success());
+    assert_eq!(
+        has_origin(clone),
+        Ok(false),
+        "a clone with no remote has none"
+    );
+
+    let config = clone.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[remote \"origin\"]\n\turl = /somewhere\n");
+    std::fs::write(&config, &text).unwrap();
+    assert_eq!(has_origin(clone), Ok(true));
+
+    text.push_str("[broken\n");
+    std::fs::write(&config, text).unwrap();
+    let why = has_origin(clone).expect_err("an unreadable config is no answer");
+    assert!(why.starts_with("git could not read its config: "), "{why}");
 }
