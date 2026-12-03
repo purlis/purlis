@@ -1676,6 +1676,9 @@ pub struct Limits {
     /// The reserve kept on each volume the records are written to, in bytes: spent to finish
     /// the mark in hand on a full disk (R-134, design §3.4).
     pub reserve: u64,
+    /// The free space a Restore leaves beside the folder it checks out, in bytes: it stops
+    /// when free space is under the folder's size plus this (D28.28, design §3.7).
+    pub restore_headroom: u64,
 }
 
 impl Limits {
@@ -1720,6 +1723,7 @@ impl Default for Limits {
             readers: 8,
             host_answer_within: Duration::from_secs(2),
             reserve: 1 << 20,
+            restore_headroom: 0,
         }
     }
 }

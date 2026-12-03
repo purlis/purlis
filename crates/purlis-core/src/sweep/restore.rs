@@ -102,6 +102,8 @@ pub enum RestoreStop {
     Refused { why: String },
     /// A record could not be read or written: why.
     Unreadable { why: String },
+    /// Restore stopped after it made something it could not take back: what it left.
+    Partway { left: String },
 }
 
 impl RestoreStop {
@@ -155,6 +157,7 @@ impl RestoreStop {
                                        folder. Try again in a moment."
                 .to_owned(),
             Self::Refused { why } => format!("Cannot restore: {}.", why.trim_end_matches('.')),
+            Self::Partway { .. } => String::new(),
             Self::Unreadable { why } => format!(
                 "Cannot restore: purlis could not read what it needs ({why}), so nothing was \
                  changed."

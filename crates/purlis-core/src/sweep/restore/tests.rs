@@ -683,7 +683,7 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
             }),
         ),
         (
-            "Cannot restore: the disk is full (1 GB free; this folder needs about 1.4 GB).",
+            "Cannot restore: the disk is full (2 GB free; this folder needs about 1.4 GB).",
             Box::new(|fx| {
                 let tip = fx.cut("fix-a");
                 let mut marked = fx.marked("fix-a", "fix-a", &tip, BranchFate::Kept);
@@ -693,7 +693,8 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
                 let shown = fx.place("fix-a").display().to_string();
                 assert!(testgit::run(&fx.clone, &["worktree", "remove", "--force", &shown]).ok());
                 fx.line(&marked.removed_line(id, BranchFate::Kept));
-                fx.volume.set_free(1_000_000_000);
+                // D28.28: free space under the folder's size and the headroom stops it.
+                fx.volume.set_free(2_000_000_000);
                 id
             }),
         ),
@@ -1009,4 +1010,123 @@ fn words_purlis_did_not_choose_reach_a_sentence_on_one_line_and_cut() {
         path: super::plain_words("/x/y\nInjected line"),
     };
     assert!(!stop.in_window().contains('\n'));
+}
+
+#[test]
+fn recovery_leaves_a_branch_open_in_another_folder_and_says_what_it_left() {
+    // R-173: a Restore cut short after it made the branch, whose branch is then checked out in
+    // another folder. Recovery deletes nothing that folder is on, and its stop never says
+    // nothing was changed.
+    let fx = a_plane();
+    let (id, _) = fx.removed("fix-a", How::Deleted, 1);
+    let with = Standing::Sweeps;
+    let _ = folder_restore_cut(&fx.with(&with), WS, &id.to_string(), &|at| {
+        at == Point::BranchMade
+    });
+    fx.cut("other");
+    assert!(testgit::run(&fx.place("other"), &["checkout", "-q", "fix-a"]).ok());
+
+    let settled = recover(&fx.with(&with), WS, id).expect("settled");
+
+    assert_eq!(settled, Settled::Stopped);
+    assert!(
+        fx.branches().contains(&"fix-a".to_owned()),
+        "the branch stays"
+    );
+    assert!(fx.commit_of("fix-a").is_some());
+    let Some(RestoreStep::Stopped { why, .. }) = fx.restore_steps(id).last().cloned() else {
+        panic!("a stopped line");
+    };
+    assert_eq!(
+        why,
+        RestoreStop::Partway {
+            left: "the branch `fix-a`".to_owned()
+        }
+        .in_window()
+    );
+    assert!(!why.contains("nothing was changed"), "{why}");
+}
+
+#[test]
+fn a_stop_that_leaves_a_folder_or_a_branch_says_so_and_never_that_nothing_changed() {
+    let said = |left: &str| {
+        RestoreStop::Partway {
+            left: left.to_owned(),
+        }
+        .in_window()
+    };
+    assert_eq!(
+        said("the branch `fix-a`"),
+        "Restore stopped partway and left the branch `fix-a`. Restore the folder again, or \
+         remove what it left."
+    );
+    for left in ["the branch `fix-a`", "the folder `fix-a`"] {
+        let sentence = said(left);
+        assert!(!sentence.contains("nothing was changed"), "{sentence}");
+        assert!(!sentence.contains("Nothing was left behind"), "{sentence}");
+        assert!(without_contractions(&sentence), "{sentence}");
+    }
+}
+
+#[test]
+fn a_branch_name_in_a_sentence_carries_no_hidden_character_and_is_cut() {
+    // D28.14: a name purlis did not choose is said as plain text: no bidi override, no format
+    // character, and cut to a length.
+    let bidi = "fix-\u{202e}a\u{2066}b\u{200b}c";
+    assert!(
+        !crate::worktree::name::plain_branch(bidi),
+        "refused on a line"
+    );
+    for stop in [
+        RestoreStop::BranchTaken {
+            name: bidi.to_owned(),
+        },
+        RestoreStop::OpenElsewhere {
+            branch: bidi.to_owned(),
+            path: "/x/y".to_owned(),
+        },
+        RestoreStop::FolderThere {
+            name: bidi.to_owned(),
+        },
+    ] {
+        let said = stop.in_window();
+        assert!(said.contains("`fix-abc`"), "{said}");
+        assert!(
+            !said
+                .chars()
+                .any(|c| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+            "{said:?}"
+        );
+    }
+    let long = "a".repeat(500);
+    let said = RestoreStop::BranchTaken { name: long.clone() }.in_window();
+    assert!(!said.contains(&long), "cut");
+    assert!(
+        said.chars().count() < 200,
+        "{} characters",
+        said.chars().count()
+    );
+    assert!(said.contains('…'), "{said}");
+}
+
+#[test]
+fn a_branch_git_would_not_make_is_not_said_to_be_taken() {
+    // Only a name that exists now is BranchTaken; git refusing the write is said as git's.
+    let fx = a_plane();
+    let (id, _) = fx.removed("fix-a", How::Deleted, 1);
+    let heads = fx.clone.join(".git/refs/heads");
+    read_only(&heads, true);
+
+    let said = fx.restore(id);
+    read_only(&heads, false);
+
+    let stop = said.expect_err("git could not write the branch");
+    assert!(
+        matches!(stop, RestoreStop::Refused { .. }),
+        "{stop:?}: not taken"
+    );
+    assert!(
+        !fx.branches().contains(&"fix-a".to_owned()),
+        "no branch made"
+    );
 }

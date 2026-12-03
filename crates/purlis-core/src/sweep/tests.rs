@@ -403,6 +403,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             readers: 8,
             host_answer_within: Duration::from_secs(2),
             reserve: 1024 * 1024,
+            restore_headroom: GB,
         }
     );
     assert_eq!(
@@ -611,6 +612,7 @@ fn no_limit_literal_outside_limits() {
         "working_tree_reread",
         "readers",
         "host_answer_within",
+        "restore_headroom",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {
