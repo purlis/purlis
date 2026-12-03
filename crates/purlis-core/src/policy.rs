@@ -787,8 +787,48 @@ fn shipped_reads(text: &str) -> bool {
     read_file(&file).is_ok()
 }
 
-/// One file's rules, in the order they are written, or its problems.
+/// What one file read as, by everything a read depends on: its name, text, place and whether it
+/// is the shipped default.
+type ReadKey = (String, String, Level, bool);
+
+/// What a file read as: its rules, or its problems.
+type Read = Result<Vec<Rule>, Vec<Problem>>;
+
+/// How many files' reads [`read_file`] keeps: a plane's few files at a few versions, each read for
+/// every decision, with room for the versions the floor holds.
+const READS_KEPT: usize = 64;
+
+/// **One file's rules, in the order they are written, or its problems**, kept by the file's
+/// content: a read is a pure function of [`ReadKey`] (Cedar's parse, each rule's annotations and
+/// the strict validation against the schema of this build), and every decision reads the shipped
+/// default and the project's files again, at each version it holds. A changed file is a new key,
+/// so nothing is answered from an older text.
 fn read_file(file: &File<'_>) -> Result<Vec<Rule>, Vec<Problem>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static READ: OnceLock<Mutex<HashMap<ReadKey, Read>>> = OnceLock::new();
+    let key: ReadKey = (
+        file.name.to_owned(),
+        file.text.to_owned(),
+        file.place,
+        file.shipped,
+    );
+    let reads = READ.get_or_init(Default::default);
+    if let Some(found) = reads.lock().ok().and_then(|held| held.get(&key).cloned()) {
+        return found;
+    }
+    let read = parse_file(file);
+    if let Ok(mut held) = reads.lock() {
+        if held.len() >= READS_KEPT {
+            held.clear();
+        }
+        held.insert(key, read.clone());
+    }
+    read
+}
+
+/// [`read_file`], read afresh.
+fn parse_file(file: &File<'_>) -> Result<Vec<Rule>, Vec<Problem>> {
     let problem = |line: usize, rule: Option<&str>, what: String| Problem {
         file: file.name.to_owned(),
         line,

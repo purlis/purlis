@@ -789,17 +789,30 @@ impl Rule {
     /// Whether the rule is, id and text, one of this build's shipped default's: the default is
     /// pinned clean by `the_shipped_default_and_a_plain_policy_have_no_sandbox_problems` and
     /// `the_shipped_default_has_no_path_literal_problems`, so load need not check it again.
+    ///
+    /// The rule's own text is compared first: the same `@id` and the same text is the same policy,
+    /// so its JSON is the same too, and a rule of the shipped file (most rules in force) is told so
+    /// without Cedar writing it out again. Only a rule whose text differs is compared as JSON.
     fn is_the_shipped_defaults(&self) -> bool {
+        use std::collections::HashSet;
         use std::sync::OnceLock;
-        static SHIPPED: OnceLock<std::collections::HashSet<(String, String)>> = OnceLock::new();
-        let shipped = SHIPPED.get_or_init(|| {
-            super::read_file(&super::File::shipped_default())
-                .unwrap_or_default()
-                .iter()
-                .map(Rule::signature)
-                .collect()
+        type Shipped = (HashSet<(String, String)>, HashSet<(String, String)>);
+        static SHIPPED: OnceLock<Shipped> = OnceLock::new();
+        let (texts, signatures) = SHIPPED.get_or_init(|| {
+            let rules = super::read_file(&super::File::shipped_default()).unwrap_or_default();
+            (
+                rules.iter().filter_map(Rule::written).collect(),
+                rules.iter().map(Rule::signature).collect(),
+            )
         });
-        shipped.contains(&self.signature())
+        self.written()
+            .is_some_and(|written| texts.contains(&written))
+            || signatures.contains(&self.signature())
+    }
+
+    /// The rule's id and its policy's text as written, where Cedar holds it.
+    fn written(&self) -> Option<(String, String)> {
+        Some((self.id.clone(), self.policy.to_cedar()?))
     }
 
     /// The rule's id and its policy as JSON: what makes two rules the same rule.
@@ -918,9 +931,10 @@ impl Policy {
             .filter(|rule| rule.applies_to_the_sandbox())
         {
             (&rule.id, &rule.file, rule.line).hash(&mut hasher);
+            // Its text where Cedar holds it (the same text is the same policy), else its JSON.
             rule.policy
-                .to_json()
-                .map_or_else(|_| String::new(), |json| json.to_string())
+                .to_cedar()
+                .unwrap_or_else(|| rule.signature().1)
                 .hash(&mut hasher);
         }
         let key = hasher.finish();
