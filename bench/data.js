@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796337920920,
+  "lastUpdate": 1796341211428,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67872,6 +67872,48 @@ window.BENCHMARK_DATA = {
             "value": 100.957095,
             "unit": "ms",
             "extra": "median of 5 runs: 99.894, 100.917, 100.957, 101.179, 101.697 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2e5726c4fe9322cb0ad1018cc11fd4ef291a6c94",
+          "message": "Forge-live: the live cases read GitHub's fixture as spec §7 provisioned it (Part of #8835) (#8860)\n\nabout expects the visibility the forge holds (api is public on a Free org);\nowned and reachable expect queue beside api; head and milestone_progress\nstop asserting the recordings' literals on the live run. forges.md\ndescribes the fixture as provisioned, and the org approving the token.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRWXV1ZG1YWSVK2F6XHKGD\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T21:34:14Z",
+          "tree_id": "7053b1270d4163301a6decf29d7f542199f26ddf",
+          "url": "https://github.com/purlis/purlis/commit/2e5726c4fe9322cb0ad1018cc11fd4ef291a6c94"
+        },
+        "date": 1796341202293,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5731465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.566, 0.569, 0.573, 0.573, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3790555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.157, 16.225, 16.379, 16.408, 16.500 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.599525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.361, 100.434, 100.600, 101.612, 102.551 ms"
           }
         ]
       }
