@@ -198,7 +198,7 @@ test("the_existing_macos_sandbox_targets_run_on_the_branch_and_fail_on_red", () 
   }
 
   // Nightly on the branch too, through the scheduler's list.
-  assert.match(read(".github/nightly-on-phase-1-proven.txt"), /^existing-macos-sandbox-tests\s+macos-/m);
+  assert.match(read(".github/nightly-on-main.txt"), /^existing-macos-sandbox-tests\s+macos-/m);
 });
 
 test("every scenario run has no retries", () => {
@@ -304,7 +304,7 @@ test("every entry of the nightly list is one the nightly action runs", () => {
   const known = JSON.parse(/fromJSON\('(\[[^']+\])'\)/.exec(read(".github/actions/nightly/action.yml"))[1]);
   const action = code(read(".github/actions/nightly/action.yml"));
   for (const name of known) assert.match(action, new RegExp(`inputs\\.entry == '${name}'`), name);
-  const listed = read(".github/nightly-on-phase-1-proven.txt")
+  const listed = read(".github/nightly-on-main.txt")
     .split("\n")
     .map((line) => line.replace(/#.*/, "").trim().split(/\s+/)[0])
     .filter(Boolean);

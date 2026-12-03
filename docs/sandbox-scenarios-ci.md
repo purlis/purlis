@@ -11,7 +11,7 @@ decisions; this page says what runs when, and what each job is allowed to cost.
 | Pull request into `phase-1-proven` or main | the suite | with `macos-scenarios` | with `production-timings` | when it changes a switch-list entry |
 | `stress-x20` label | the changed batches ×20 under CPU stress | with `macos-scenarios` | | |
 | Merge queue | the suite | the suite | the derived set, less M-NET-25 | |
-| Nightly (main's scheduler, `.github/nightly-on-phase-1-proven.txt`) | the suite ×3, batches shuffled | the suite ×3, shuffled | the whole derived set, M-NET-25 at 15 minutes | every night |
+| Nightly (main's scheduler, `.github/nightly-on-main.txt`) | the suite ×3, batches shuffled | the suite ×3, shuffled | the whole derived set, M-NET-25 at 15 minutes | every night |
 
 - **×3 with shuffled batches.** A batch is a test's module path. Each run orders the batches from
   a seed (the run id and the run's number), never the cells inside one. A cell whose verdict
@@ -125,7 +125,7 @@ A `stress-x20` run is the same suite twenty times over under load, so it has a b
 The nightly's entries run only from main's scheduler, after a merge, so their budgets are the
 pull request runs' above with what the nightly adds: the suite ×3 (Linux 60, macOS 120: a build, the kit, three suites), the
 production-timing run (Linux 75, macOS 120: a build, the kit, and M-NET-25's 15 real minutes), and
-the release profile (50). They are in `.github/nightly-on-phase-1-proven.txt`, and the first
+the release profile (50). They are in `.github/nightly-on-main.txt`, and the first
 nightly's run IDs replace this paragraph's derivation.
 
 **A cargo run after the suite must not rebuild the workspace.** Until run 44301286922 it did: 14

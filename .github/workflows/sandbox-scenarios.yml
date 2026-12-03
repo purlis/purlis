@@ -47,8 +47,8 @@ name: sandbox scenarios
 # each `sandbox-scenarios-macos (<os>)` of the matrix below. Ticket 55 re-points the nightly at
 # main; the pull request trigger already covers main, so that is a settings change.
 #
-# The nightlies on `phase-1-proven` run from main's scheduler (`nightly-branch.yml` on main), which
-# reads `.github/nightly-on-phase-1-proven.txt` and runs each entry through `.github/actions/nightly`.
+# The nightlies run on main from its scheduler (`nightly-branch.yml` on main), which
+# reads `.github/nightly-on-main.txt` and runs each entry through `.github/actions/nightly`.
 
 on:
   pull_request:
