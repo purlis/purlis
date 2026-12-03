@@ -24,6 +24,18 @@
 //! - **git's config:** `git -c` of an alias, `core.hooksPath` or an include, `git config` of
 //!   one, or an assignment of `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_*`;
 //!
+//! **The hook-skip verdict** (#8821 round 3) comes before the grammar, for the commit guard:
+//! a hook skip or a hooks setting found by the line's words alone is refused outright, with no
+//! reading of git's options, the program in front of git or the line's grammar. The words are
+//! the folded line with its quotes taken out, split blind, in order: a git word (basename
+//! `git`, `git.exe` or `git-commit`, through any prefix), later the word `commit`, and later an
+//! `-n` cluster or `--no-v` and anything after it; or a git word, later `-c`, `--config-env` or
+//! `config`, and a key `core.hooksPath`, `include.*` or `includeIf.*`, or an `alias.` key whose
+//! text holds `commit` and, later, an `-n` cluster or `--no-v…`. Each round of review found a
+//! reader that missed a skip; the verdict reads nothing a reader could get wrong. Its cost is
+//! the lines that only mention a skip after `commit` (a message, a search), measured by the
+//! replay.
+//!
 //! `git cherry-pick`, `revert`, `merge`, `rebase` and `am` make commits without a pre-commit
 //! hook, in their plain forms too, so they are no trigger: the allowlist could only refuse their
 //! pipes and heredocs, which skip no hook. The ADR records the gap.
@@ -129,14 +141,22 @@ pub enum Guard {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Triggers {
     fired: [bool; 5],
-    /// A git word stands with the subcommand `commit` after its global options.
+    /// A git word stands with the subcommand `commit` after its global options, or with the
+    /// word `commit` anywhere after it.
     commit_line: bool,
+    /// What tier 1 refuses outright, and where, in the folded line.
+    verdict: Option<(Verdict, usize)>,
 }
 
 impl Triggers {
     /// Whether `trigger` fired.
     pub fn has(&self, trigger: Trigger) -> bool {
         self.fired[trigger as usize]
+    }
+
+    /// What tier 1 refuses outright on the line, if anything.
+    pub fn verdict(&self) -> Option<Verdict> {
+        self.verdict.map(|(v, _)| v)
     }
 
     /// Whether any trigger fired.
@@ -175,6 +195,18 @@ impl Refusal {
     /// The refusal's text. Its first seventy characters name the construct and the trigger, and
     /// never the position, so a tally of their prefix groups by what was refused.
     pub fn message(&self) -> String {
+        if let Some(verdict) = Verdict::ALL.into_iter().find(|v| v.key() == self.construct) {
+            return format!(
+                "purlis refuses `{construct}` on a line that {line_that}: it names {names}, \
+                 at character {at}, and no reading of the line is needed to refuse it. Commit \
+                 with the hooks, and keep git's config out of the line. If a word only \
+                 mentions it (a message, a search), put the text in a file and pass the file.",
+                construct = self.construct,
+                line_that = self.trigger.line_that(),
+                names = verdict.names(),
+                at = self.at,
+            );
+        }
         format!(
             "purlis can't read `{construct}` with confidence on a line that {line_that}, at \
              character {at}. Near one, only plain words, simple quotes, `;` `&&` `||`, plain \
@@ -194,6 +226,15 @@ impl Refusal {
 /// trigger fires or the line is in the grammar.
 pub fn refusal(cmd: &str, guard: Guard) -> Option<Refusal> {
     let fired = triggers(cmd);
+    if guard == Guard::Commit
+        && let Some((verdict, at)) = fired.verdict
+    {
+        return Some(Refusal {
+            trigger: verdict.trigger(),
+            construct: verdict.key(),
+            at: at + 1,
+        });
+    }
     let trigger = fired.first_for(guard)?;
     grammar(cmd, fired.commit_line)
         .err()
@@ -214,6 +255,10 @@ pub fn triggers(cmd: &str) -> Triggers {
             fired.set(trigger);
         }
         fired.commit_line |= more.commit_line;
+        // A position in the spliced line names no character of the line as written.
+        if fired.verdict.is_none() {
+            fired.verdict = more.verdict.map(|(v, _)| (v, 0));
+        }
     }
     fired
 }
@@ -296,11 +341,19 @@ fn triggers_of(cmd: &str) -> Triggers {
     if git_config_env_re().is_match(&bare) {
         fired.set(Trigger::GitConfig);
     }
-    // Two readings of the words, and a trigger either finds fires: split blind at every
+    // Three readings of the words, and a trigger any finds fires: split blind at every
     // separator, quoted or not, and split as the shell splits, so a quoted value of a global
-    // option that holds a blank, `;` or `,` hides no subcommand.
+    // option that holds a blank, `;` or `,` hides no subcommand; and split as the shell splits
+    // with an empty quoted word and a `$(…)` in a word kept whole.
     walk_git(&git_words(cmd), &mut fired);
-    walk_git(&shell_words(cmd), &mut fired);
+    walk_git(&shell_words(cmd, false), &mut fired);
+    walk_git(&shell_words(cmd, true), &mut fired);
+    let (found, commit) = verdict(cmd);
+    fired.commit_line |= commit;
+    if let Some((verdict, _)) = found {
+        fired.set(verdict.trigger());
+        fired.verdict = found;
+    }
     if fired.commit_line && hooks_dir_re().is_match(&bare) {
         fired.set(Trigger::HooksDirectory);
     }
@@ -381,6 +434,194 @@ fn walk_git(words: &[GitWord], fired: &mut Triggers) {
     }
 }
 
+/// What tier 1 refuses outright, with no reading of the line's grammar (#8821 round 3): a
+/// hook skip or a hooks setting found by its words alone, in order, anywhere on the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// A git word, later the word `commit`, and later an `-n` cluster or `--no-v…`.
+    HookSkip,
+    /// A git word, later `-c`, `--config-env` or `config`, then an `alias.` key, and later
+    /// `commit` and an `-n` cluster or `--no-v…`.
+    AliasSkipsHooks,
+    /// A git word, later `-c`, `--config-env` or `config`, then a key that moves the hooks or
+    /// includes a file: `core.hooksPath`, `include.*`, `includeIf.*`.
+    ConfigMovesHooks,
+}
+
+impl Verdict {
+    /// Every verdict.
+    pub const ALL: [Verdict; 3] = [
+        Verdict::HookSkip,
+        Verdict::AliasSkipsHooks,
+        Verdict::ConfigMovesHooks,
+    ];
+
+    /// Its tally key, the refusal's construct.
+    pub fn key(self) -> &'static str {
+        match self {
+            Verdict::HookSkip => "hook-skip",
+            Verdict::AliasSkipsHooks => "alias-skips-hooks",
+            Verdict::ConfigMovesHooks => "config-moves-hooks",
+        }
+    }
+
+    /// The trigger it answers as.
+    pub fn trigger(self) -> Trigger {
+        match self {
+            Verdict::HookSkip => Trigger::CommitHookSkip,
+            Verdict::AliasSkipsHooks | Verdict::ConfigMovesHooks => Trigger::GitConfig,
+        }
+    }
+
+    /// What the line names, as the refusal says it.
+    fn names(self) -> &'static str {
+        match self {
+            Verdict::HookSkip => "git, then `commit`, then `-n` or `--no-v…` (any abbreviation)",
+            Verdict::AliasSkipsHooks => {
+                "git, then a config alias whose text holds `commit` and `-n` or `--no-v…`"
+            }
+            Verdict::ConfigMovesHooks => {
+                "git, then a config key that moves the hooks or includes a file \
+                 (`core.hooksPath`, `include.*`, `includeIf.*`)"
+            }
+        }
+    }
+}
+
+/// A word of the line as the verdict reads it: folded, its quotes taken out (and `$` in front
+/// of a quote), split blind at blanks and the shell's separators, quoted or not; with its
+/// backslashes taken out, and its basename read with a backslash as a `/` too.
+struct VerdictWord {
+    /// 0-based character position of its first character in the folded line.
+    at: usize,
+    text: String,
+    /// `text` with each backslash as a `/`, for a basename.
+    path: String,
+}
+
+/// The line's words as the verdict reads them. Linear in the line.
+fn verdict_words(cmd: &str) -> Vec<VerdictWord> {
+    let folded: Vec<char> = fold(cmd).chars().collect();
+    let mut words = Vec::new();
+    let mut at = 0usize;
+    let mut text = String::new();
+    let mut path = String::new();
+    for (k, &c) in folded.iter().enumerate() {
+        if c.is_whitespace() || ";&|()<>`{},".contains(c) {
+            if !text.is_empty() || !path.is_empty() {
+                words.push(VerdictWord {
+                    at,
+                    text: std::mem::take(&mut text),
+                    path: std::mem::take(&mut path),
+                });
+            }
+            at = k + 1;
+            continue;
+        }
+        match c {
+            '\'' | '"' => {}
+            '$' if matches!(folded.get(k + 1), Some('\'' | '"')) => {}
+            '\\' => path.push('/'),
+            c => {
+                text.push(c);
+                path.push(c);
+            }
+        }
+        if text.is_empty() && path.is_empty() {
+            at = k + 1;
+        }
+    }
+    if !text.is_empty() || !path.is_empty() {
+        words.push(VerdictWord { at, text, path });
+    }
+    words
+}
+
+/// Whether a word is git or `git-commit`, by its basename, read with and without its
+/// backslashes.
+fn verdict_git(word: &VerdictWord) -> Option<bool> {
+    [word.text.as_str(), word.path.as_str()]
+        .into_iter()
+        .find_map(|w| match git_program(w) {
+            Some(None) => Some(false),
+            Some(Some("commit")) => Some(true),
+            _ => None,
+        })
+}
+
+/// Whether a word asks `git commit` to skip its hooks, in any spelling git takes: an `-n`
+/// cluster, or `--no-v` and anything after it.
+fn skips_hooks(word: &str) -> bool {
+    n_cluster(word) || word.starts_with("--no-v")
+}
+
+/// What tier 1 refuses outright on `cmd`, and the 0-based position, in the folded line, of the
+/// word that settled it; and whether a git word has the word `commit` after it. One walk over
+/// the words.
+fn verdict(cmd: &str) -> (Option<(Verdict, usize)>, bool) {
+    let words = verdict_words(cmd);
+    let mut git = false;
+    let mut commit = false;
+    let mut config = false;
+    let mut alias = false;
+    let mut alias_commit = false;
+    let mut found = None;
+    for word in &words {
+        let w = word.text.as_str();
+        if found.is_none() && commit && skips_hooks(w) {
+            found = Some((Verdict::HookSkip, word.at));
+        }
+        if found.is_none() && alias_commit && skips_hooks(w) {
+            found = Some((Verdict::AliasSkipsHooks, word.at));
+        }
+        if let Some(is_commit) = verdict_git(word) {
+            git = true;
+            commit |= is_commit;
+            continue;
+        }
+        if !git {
+            continue;
+        }
+        if w == "commit" {
+            commit = true;
+        }
+        if alias && w.contains("commit") {
+            alias_commit = true;
+        }
+        // `-c` (folded, so `-C` too) or `--config-env`, apart from its key or joined to it, or
+        // `config`; and the key.
+        let key = if let Some(joined) = w.strip_prefix("--config-env") {
+            config = true;
+            joined.strip_prefix('=')
+        } else if let Some(joined) = w.strip_prefix("-c") {
+            config = true;
+            Some(joined)
+        } else if w == "config" {
+            config = true;
+            None
+        } else if config {
+            Some(w)
+        } else {
+            None
+        };
+        let Some(key) = key.filter(|k| !k.is_empty()) else {
+            continue;
+        };
+        let name = key.split('=').next().unwrap_or(key);
+        if ["core.hookspath", "include.", "includeif."]
+            .iter()
+            .any(|k| name.starts_with(k))
+        {
+            found = found.or(Some((Verdict::ConfigMovesHooks, word.at)));
+        }
+        if name.starts_with("alias.") {
+            alias = true;
+            alias_commit |= key.contains("commit");
+        }
+    }
+    (found, commit)
+}
+
 /// Whether a global option of git takes the next word as its value.
 fn takes_a_value(option: &str) -> bool {
     matches!(
@@ -391,6 +632,7 @@ fn takes_a_value(option: &str) -> bool {
             | "--config-env"
             | "--super-prefix"
             | "--attr-source"
+            | "--shallow-file"
             | "--list-cmds"
     )
 }
@@ -427,29 +669,54 @@ fn git_words(cmd: &str) -> Vec<GitWord> {
 /// The words of `cmd` as the shell splits them: a quote holds blanks and separators in its
 /// word, a backslash takes the next character as it is, and a backslash and newline join.
 /// Quotes and backslashes are taken out.
-fn shell_words(cmd: &str) -> Vec<GitWord> {
+///
+/// `whole` reads two more things as the shell does (#8821 round 3): a word of quotes alone
+/// (`''`) is a word, and a `(` inside a word (`$(pwd)`) opens a part of it that blanks and
+/// separators do not end. Without it, the reading is round 2's, and both are walked, so neither
+/// hides what the other finds.
+fn shell_words(cmd: &str, whole: bool) -> Vec<GitWord> {
     let mut words = Vec::new();
     let mut word = String::new();
+    // Whether the word so far holds a quote, read `whole`: `''` is a word.
+    let mut started = false;
     let mut quote: Option<char> = None;
+    // How deep the word is in parentheses it opened (`$(pwd)`): blanks and separators there
+    // are the substitution's, and do not end the word.
+    let mut depth = 0usize;
     let mut chars = cmd.chars();
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some('"') | None, '\\') => match chars.next() {
-                Some('\n') | None => {}
-                Some(next) => word.push(next),
-            },
+            (Some('"') | None, '\\') => {
+                started |= whole;
+                match chars.next() {
+                    Some('\n') | None => {}
+                    Some(next) => word.push(next),
+                }
+            }
             (Some(_), c) => word.push(c),
-            (None, '\'' | '"') => quote = Some(c),
-            (None, c) if c.is_whitespace() || ";&|()<>`".contains(c) => {
-                if !word.is_empty() {
+            (None, '\'' | '"') => {
+                started |= whole;
+                quote = Some(c);
+            }
+            (None, '(') if whole && (started || !word.is_empty()) => {
+                depth += 1;
+                word.push(c);
+            }
+            (None, ')') if depth > 0 => {
+                depth -= 1;
+                word.push(c);
+            }
+            (None, c) if depth == 0 && (c.is_whitespace() || ";&|()<>`".contains(c)) => {
+                if started || !word.is_empty() {
                     words.push(GitWord::of(std::mem::take(&mut word)));
                 }
+                started = false;
             }
             (None, c) => word.push(c),
         }
     }
-    if !word.is_empty() {
+    if started || !word.is_empty() {
         words.push(GitWord::of(word));
     }
     words

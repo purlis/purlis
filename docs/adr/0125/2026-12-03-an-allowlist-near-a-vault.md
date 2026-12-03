@@ -50,6 +50,25 @@ triggers take time in proportion to the line:
 | `hooks-directory` | a `git … commit` line naming `.git/…/hooks`, `.husky` or `hooksPath` |
 | `git-config` | `git -c` (or `--config-env`) of `alias.*`, `core.hooksPath` or an include, or a key hidden behind what the shell decides; `git config` with such a key; an assignment of `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_*` |
 
+**The hook-skip verdict** (#8821 round 3) comes before the grammar, for the commit guard. Three
+rounds of review each found a hook skip that every reader passed: an abbreviated `--no-verify`,
+a global option taking a value that no reader knew, an unquoted substitution as an option's
+value, a program that runs its arguments, an empty quoted word, and git's config (an include, an
+alias). So the trigger is the verdict: a line is refused, with no reading of its grammar, when
+its folded words, quotes taken out and split blind, hold in order
+
+- a git word (basename `git`, `git.exe` or `git-commit`, read with a backslash as a `/` too),
+  later the word `commit`, and later an `-n` cluster or `--no-v` and anything after it
+  (`hook-skip`); or
+- a git word, later `-c`, `--config-env` or `config`, then a key `core.hooksPath`, `include.*` or
+  `includeIf.*` (`config-moves-hooks`), or an `alias.` key whose text holds `commit` and, later,
+  an `-n` cluster or `--no-v…` (`alias-skips-hooks`).
+
+The same walk marks a line with a git word and a later `commit` as a commit line for the
+hooks-directory check. git's words are also read a third way, as the shell splits them with an
+empty quoted word kept and a `$(…)` inside a word kept whole, beside the two readings before it.
+`--shallow-file` and `--attr-source` take a value in every reading of git's global options.
+
 **Tier 2** is the rule before it, unchanged, on its own broader triggers (a bare `vaults`, `-n`
 anywhere on a line with `commit`). It runs behind tier 1 on every line tier 1 lets through, so
 no line it refused before is let through now; its readers stop growing. A finding tier 1 misses
@@ -113,6 +132,14 @@ change.
 Of the 537, the guard before this change refused 50. Of the 418 newly refused, 333 are scripts
 (multi-line, or one line over 400 characters), whose way out is a file. The largest costs are a
 heredoc (200), a pipe (72) and a `$` (61).
+
+**The hook-skip verdict (round 3)**, replayed over 167,057 distinct commands outside guard work
+(the same transcripts, a day later), against round 2 (#8821) on the same list: refused 481 →
+638, so 157 newly refused, none let through that round 2 refused. By kind: `hook-skip` 144,
+`config-moves-hooks` 7, and 6 more by the grammar, where the wider commit line marks a line.
+Nearly every `hook-skip` is a script (a Python heredoc that edits a file, a chain of reads) that
+names git and `commit` and, later and elsewhere, a `head -n` or `grep -n`: the verdict reads
+words in order across the whole line. 17 of the 144 hold the three words on one physical line.
 
 The design's Python estimate was 755 near and 684 refused, with an arm for the other commands
 that make commits; its vault rows (381 near, 323 refused) match the Rust exactly. That arm,

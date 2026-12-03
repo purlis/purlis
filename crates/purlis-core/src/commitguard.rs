@@ -420,8 +420,6 @@ mod tests {
     #[test]
     fn an_ordinary_commit_or_merge_is_not_refused() {
         for cmd in [
-            "git commit -m 'no -n here'",
-            "git commit -m -n",
             "git commit -F msg.txt -a",
             "git merge -n side",
             "git -c user.name=x commit -m y",
@@ -429,9 +427,18 @@ mod tests {
             "git push -n origin main",
             "git push --no-ver origin main",
             "git push --no-verbose origin main",
-            "echo git commit --no-verify",
         ] {
             assert_eq!(refused(cmd), None, "{cmd}");
+        }
+        // Tier 1's hook-skip verdict reads words, not quotes or git's grammar: a message or
+        // text that names a skip after `commit` is refused too (#8821 round 3). A message file
+        // is the way out.
+        for cmd in [
+            "git commit -m 'no -n here'",
+            "git commit -m -n",
+            "echo git commit --no-verify",
+        ] {
+            assert_eq!(refused(cmd), Some("hook-skip"), "{cmd}");
         }
     }
 
@@ -441,13 +448,23 @@ mod tests {
     /// 2026-12-03).
     #[test]
     fn a_heredoc_body_nothing_runs_skips_no_hooks_but_the_allowlist_refuses_it() {
-        for cmd in [
-            "cat >> ledger.md <<'EOF'\n- never `git commit --no-verify`\nEOF",
-            "cat > p.sh <<-\"EOF\"\n\tgit push --no-verify\n\tEOF",
-            "cat > notes.md <<EOF\ngit commit -n by $USER\nEOF",
+        for (cmd, construct) in [
+            (
+                "cat >> ledger.md <<'EOF'\n- never `git commit --no-verify`\nEOF",
+                // Tier 1's hook-skip verdict, which reads no heredoc (#8821 round 3).
+                "hook-skip",
+            ),
+            (
+                "cat > p.sh <<-\"EOF\"\n\tgit push --no-verify\n\tEOF",
+                "heredoc",
+            ),
+            (
+                "cat > notes.md <<EOF\ngit commit -n by $USER\nEOF",
+                "hook-skip",
+            ),
         ] {
             assert_eq!(read_by_the_arms(cmd, ""), None, "{cmd}");
-            assert_eq!(refused(cmd), Some("heredoc"), "{cmd}");
+            assert_eq!(refused(cmd), Some(construct), "{cmd}");
         }
         for cmd in [
             "cat > f <<'EOF'\nnotes\nEOF\ngit commit -n -m x",

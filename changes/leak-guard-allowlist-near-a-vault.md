@@ -16,5 +16,9 @@
   `git-commit` binary); when a `git commit` line names a
   hooks directory (`: > .git/hooks/pre-commit && git commit -m x`); when it sets git's config, an
   alias or its hooks path (`git -c alias.x=…`, `git config alias.…`, `GIT_CONFIG_COUNT=…`).
+  A git command line that names `commit` and then a hook skip (`-n`, or `--no-verify` in any
+  abbreviation), or sets an alias that does, or a config key that moves the hooks or includes
+  another file, is refused outright, wherever the words stand and whatever runs git: no reading
+  of the line decides it.
   `git cherry-pick`, `revert`, `merge`, `rebase` and `am` still make commits without the
   pre-commit hook, in any form: a gap ADR 0125 records.

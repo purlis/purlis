@@ -58,15 +58,21 @@ fn a_line_in_the_grammar_passes_the_allowlist() {
         "ls -la .purlis/vaults; echo 'done: a;b' \"ok\" 2>&1 >/dev/null;",
         "LC_ALL=C sort .charter/vaults/list.txt > out.txt",
         "git merge --ff-only origin/main",
-        "git -C repo commit -m 'fix the -n flag'",
+        "git -C repo commit -m 'fix the flag'",
         "git config --get user.name",
     ] {
         assert_eq!(tier1(line), None, "{line:?}");
     }
     // A here-string is no plain redirection.
     assert_eq!(
-        tier1("git commit -F - <<<x -n").map(|r| r.construct),
+        tier1("cat .charter/vaults/f.json <<<x").map(|r| r.construct),
         Some("heredoc")
+    );
+    // The hook-skip verdict reads words, not quotes: a message that names `-n` after `commit`
+    // is refused too, and its way out is a message file (#8821 round 3).
+    assert_eq!(
+        tier1("git -C repo commit -m 'fix the -n flag'").map(|r| r.construct),
+        Some("hook-skip")
     );
 }
 
@@ -168,7 +174,6 @@ fn a_hooks_directory_changed_before_git_commit_is_refused() {
         "install -m 755 /dev/null .git/hooks/pre-commit && git commit -m x",
         "ln -sf /usr/bin/true .git/worktrees/w/hooks/pre-commit; git commit -m x",
         "rm -rf .husky && git commit -m x",
-        "git -c core.hooksPath=/dev/null commit -m x",
         "rm .git/x/../hooks/pre-commit && git commit -m x",
     ] {
         let fired = triggers(line);
@@ -179,6 +184,10 @@ fn a_hooks_directory_changed_before_git_commit_is_refused() {
             "{line:?}"
         );
     }
+    // A setting that moves the hooks is refused outright (#8821 round 3).
+    let line = "git -c core.hooksPath=/dev/null commit -m x";
+    assert!(triggers(line).has(Trigger::HooksDirectory), "{line:?}");
+    assert_eq!(tier1(line).map(|r| r.construct), Some("config-moves-hooks"));
     // Without a commit on the line the hooks are not held.
     assert!(!triggers("ls .git/hooks").any());
 }
@@ -212,20 +221,22 @@ fn a_hook_skip_is_found_behind_any_prefix_that_hides_git() {
         "git log --oneline | grep -n commit",
         "sed -n 1p commit.txt && git status",
         "git commit -m x",
-        "git show commit -n",
         "grep -n x f",
     ] {
         assert!(!triggers(line).has(Trigger::CommitHookSkip), "{line:?}");
     }
+    // The verdict reads words in order, not git's grammar: `commit` as another command's
+    // operand is enough (#8821 round 3).
+    assert!(triggers("git show commit -n").has(Trigger::CommitHookSkip));
     assert!(triggers("git push --no-verify").has(Trigger::NoVerify));
 }
 
 #[test]
-fn a_hook_skip_on_a_quoted_separator_reaches_the_commit_arm() {
-    // C2: a quoted `;` splits no trigger, and the line, plain, is judged by the commit arm.
+fn a_hook_skip_on_a_quoted_separator_is_refused() {
+    // C2: a quoted `;` splits no trigger; since #8821 round 3 tier 1 refuses the line itself.
     let line = "git commit -m 'a;b' -n";
     assert!(triggers(line).has(Trigger::CommitHookSkip));
-    assert_eq!(tier1(line), None);
+    assert_eq!(tier1(line).map(|r| r.construct), Some("hook-skip"));
     assert!(crate::commitguard::hook_skip_hit(line, "").is_some());
 }
 
@@ -381,12 +392,10 @@ fn every_probe_line_a_trigger_fires_on_is_refused_unless_it_is_plain() {
 }
 
 /// The probe lines a trigger fires on that are in the grammar: the arms judge them.
-const PLAIN_PROBES: [&str; 5] = [
+const PLAIN_PROBES: [&str; 3] = [
     "gh api x -F a=@.charter/vaults/f.json",
     "gh pr create -F .charter/vaults/f.json",
     "gh pr create --body-file=.charter/vaults/f.json",
-    "git commit -m case --no-verify",
-    "env -u case git commit --no-verify -m x",
 ];
 
 /// v2's tier-1 trigger (design v2 §3), for the replay's comparison: a guarded path written out,
@@ -469,7 +478,11 @@ fn replay_counts_what_the_allowlist_refuses() {
     let mut count: BTreeMap<String, usize> = BTreeMap::new();
     let mut add = |key: String| *count.entry(key).or_default() += 1;
     let mut panics = 0usize;
-    for cmd in &cmds {
+    // With `LEAKGUARD_REPLAY_OUT`, each line tier 1 or the guards before it refuse, by its
+    // index in the list: `index<TAB>tier 1's tally key or -<TAB>refused before tier 1 (0/1)`.
+    // Never a command: two builds' files are compared by index.
+    let mut out = String::new();
+    for (index, cmd) in cmds.iter().enumerate() {
         let fired = triggers(cmd);
         let v2_refused = v2_trigger(cmd) && grammar(cmd, fired.commit_line).is_err();
         if v2_refused {
@@ -479,7 +492,10 @@ fn replay_counts_what_the_allowlist_refuses() {
             continue;
         }
         let first = fired.first().expect("one fired").key();
-        let refused = grammar(cmd, fired.commit_line).err();
+        let refused = match fired.verdict() {
+            Some(verdict) => Some((verdict.key(), 0)),
+            None => grammar(cmd, fired.commit_line).err(),
+        };
         let today = std::panic::catch_unwind(|| {
             crate::leakguard::read_by_the_arms(cmd, "", state).is_some()
                 || super::super::unread_near_a_vault(cmd)
@@ -490,6 +506,14 @@ fn replay_counts_what_the_allowlist_refuses() {
             panics += 1;
             true
         });
+        let tier1 = tier1(cmd);
+        if today || tier1.is_some() {
+            out.push_str(&format!(
+                "{index}\t{}\t{}\n",
+                tier1.map_or("-", |r| r.construct),
+                u8::from(today)
+            ));
+        }
         add("near".into());
         add(format!("near by first trigger: {first}"));
         for t in Trigger::ALL.into_iter().filter(|t| fired.has(*t)) {
@@ -533,6 +557,9 @@ fn replay_counts_what_the_allowlist_refuses() {
                 }
             }
         }
+    }
+    if let Ok(path) = std::env::var("LEAKGUARD_REPLAY_OUT") {
+        std::fs::write(path, out).expect("the replay's index file writes");
     }
     println!("commands: {}", cmds.len());
     println!("arms that panicked (counted as refused today): {panics}");
@@ -582,8 +609,11 @@ fn the_commit_message_idiom_is_read_only_as_the_value_of_git_commit_m() {
         ),
     ] {
         assert!(triggers(line).any(), "{line:?}");
+        // The grammar's reading, which a hook-skip verdict comes before (#8821 round 3).
         assert_eq!(
-            tier1(line).map(|r| r.construct),
+            grammar(line, triggers(line).commit_line)
+                .err()
+                .map(|(c, _)| c),
             Some(construct),
             "{line:?}"
         );
@@ -612,17 +642,23 @@ fn the_commit_message_idiom_is_read_only_as_the_value_of_git_commit_m() {
             "double-quote-not-simple",
         ),
     ] {
+        // The grammar's reading, which a hook-skip verdict comes before (#8821 round 3).
         assert_eq!(
-            tier1(line).map(|r| r.construct),
+            grammar(line, triggers(line).commit_line)
+                .err()
+                .map(|(c, _)| c),
             Some(construct),
             "{line:?}"
         );
         assert!(refused_by_the_guards(line), "{line:?}");
     }
-    // As `git commit -m`'s value, a body that only mentions a skip is a message.
+    // As `git commit -m`'s value, a body that only mentions a skip is in the grammar, but the
+    // hook-skip verdict reads words, not quotes, and refuses it (#8821 round 3): its way out is
+    // a message file.
     let message = "git commit -m \"$(cat <<'EOF'\nfix the -n flag\nEOF\n)\"";
     assert!(triggers(message).has(Trigger::CommitHookSkip));
-    assert_eq!(tier1(message), None);
+    assert_eq!(grammar(message, true), Ok(()));
+    assert_eq!(tier1(message).map(|r| r.construct), Some("hook-skip"));
 }
 
 /// #8812 round 2, hole 2: a global option's quoted value that holds a blank, `;` or `,` hides
@@ -720,4 +756,141 @@ fn a_run_of_git_words_as_option_values_is_read_in_linear_time() {
         t_large < t_small * 8 + std::time::Duration::from_millis(50),
         "16 KB took {t_small:?}, 64 KB took {t_large:?}"
     );
+}
+
+/// #8821 round 3: lines that committed past a pre-commit hook on git 2.39, in zsh and bash, and
+/// that every tier let through. Tier 1 now refuses a hook skip or a hooks setting by its words
+/// alone, with no reading of the line's grammar, so no reader of a form can miss one.
+#[test]
+fn a_hook_skip_found_by_its_words_alone_is_refused_whatever_the_reading() {
+    for (line, construct) in [
+        // An abbreviated `--no-verify`.
+        ("git commit --no-veri -m x", "hook-skip"),
+        ("git commit --no-verif -m x", "hook-skip"),
+        // A global option that takes a value, which no reader knew.
+        ("git --shallow-file /dev/null commit -n -m x", "hook-skip"),
+        ("git --attr-source HEAD commit -n -m x", "hook-skip"),
+        // An unquoted substitution as an option's value.
+        ("git -C $(pwd) commit -n -m x", "hook-skip"),
+        ("git --git-dir=$(pwd)/.git commit -n -m x", "hook-skip"),
+        ("git -c user.name=$(whoami) commit -n -m x", "hook-skip"),
+        (
+            "git -C $(pwd) -c core.hooksPath=/dev/null commit -m x",
+            "config-moves-hooks",
+        ),
+        // Programs that run their arguments.
+        ("xcrun git commit -n -m x", "hook-skip"),
+        ("taskpolicy -c utility git commit -n -m x", "hook-skip"),
+        (
+            "find . -maxdepth 0 -exec git commit -n -m x ';'",
+            "hook-skip",
+        ),
+        // git's config: an include, and an alias that skips the hooks.
+        (
+            "git -c include.path=/tmp/x.cfg commit -m x",
+            "config-moves-hooks",
+        ),
+        (
+            "git -c includeIf.gitdir:/.path=/tmp/x commit -m x",
+            "config-moves-hooks",
+        ),
+        ("git -c alias.ci='commit -n' ci", "alias-skips-hooks"),
+        (
+            // The alias's own `git commit -n` is found first.
+            "git -c alias.ci='!git commit -n' ci -m x",
+            "hook-skip",
+        ),
+        ("git -c alias.ci=\"com\"'mit -n' ci", "alias-skips-hooks"),
+        ("git config alias.ci 'commit --no-verify'", "hook-skip"),
+        (
+            "git --config-env=core.hooksPath=X commit -m x",
+            "config-moves-hooks",
+        ),
+        (
+            "git config --global core.hooksPath /dev/null",
+            "config-moves-hooks",
+        ),
+        // Spellings the shell takes apart.
+        ("git $'commit' -n -m x", "hook-skip"),
+        ("git commit -$'n' -m x", "hook-skip"),
+        (
+            "'C:\\Program Files\\Git\\bin\\git.exe' commit -n -m x",
+            "hook-skip",
+        ),
+        ("git-commit -n -m x", "hook-skip"),
+        ("GIT COMMIT --NO-VERIFY -m x", "hook-skip"),
+    ] {
+        assert_eq!(
+            refusal(line, Guard::Commit).map(|r| r.construct),
+            Some(construct),
+            "{line:?}"
+        );
+        assert!(refused_by_the_guards(line), "{line:?}");
+    }
+    // An empty quoted word is a word: a hooks directory changed before it commits is held.
+    let line = "rm .git/hooks/pre-commit; git -C '' commit -m x";
+    assert!(triggers(line).has(Trigger::HooksDirectory), "{line:?}");
+    assert!(refused_by_the_guards(line), "{line:?}");
+    // The verdict names what it found before where.
+    let text = refusal("git commit --no-veri -m x", Guard::Commit)
+        .expect("refused")
+        .message();
+    let prefix: String = text.chars().take(70).collect();
+    assert!(prefix.contains("`hook-skip`"), "{prefix}");
+    assert!(text.contains("at character 12"), "{text}");
+    // A hook skip before `commit`, or on a line with no git word, is no verdict.
+    for line in [
+        "git log --oneline | grep -n commit",
+        "sed -n 1p commit.txt && git status",
+        "git commit -m x",
+        "grep -rn commit .",
+        "git config --get user.name",
+        "git -c alias.st=status st",
+        "git config alias.ci commit",
+    ] {
+        assert_eq!(triggers(line).verdict(), None, "{line:?}");
+    }
+}
+
+/// #8821 round 3: read whole, a `(` inside a word does not split it and an empty quoted word
+/// is a word. The round-2 readings stay as they were, so neither hides what they found.
+#[test]
+fn a_substitution_inside_a_word_stays_in_it() {
+    let raw = |words: Vec<GitWord>| words.into_iter().map(|w| w.raw).collect::<Vec<_>>();
+    assert_eq!(
+        raw(shell_words(
+            "git -C $(dirname x) --git-dir=$(pwd)/.git commit",
+            true
+        )),
+        [
+            "git",
+            "-C",
+            "$(dirname x)",
+            "--git-dir=$(pwd)/.git",
+            "commit"
+        ]
+    );
+    assert_eq!(
+        raw(shell_words("git -C '' commit", true)),
+        ["git", "-C", "", "commit"]
+    );
+    // A `(` that starts a word is a subshell's, and splits.
+    assert_eq!(
+        raw(shell_words("(git commit) && echo $(git x)", true)),
+        ["git", "commit", "echo", "$(git x)"]
+    );
+    // Round 2's readings: `$(…)` split, and `''` no word.
+    assert_eq!(
+        raw(shell_words("git -C $(pwd) '' commit", false)),
+        ["git", "-C", "$", "pwd", "commit"]
+    );
+    assert_eq!(
+        raw(git_words("f(git -C $(pwd) commit")),
+        ["f", "git", "-C", "$", "pwd", "commit"]
+    );
+    // The `-C ''` line, whole, reaches `commit`.
+    let line = "rm .git/hooks/pre-commit; git -C '' commit -m x";
+    let mut fired = Triggers::default();
+    walk_git(&shell_words(line, true), &mut fired);
+    assert!(fired.commit_line, "{line:?}");
 }
