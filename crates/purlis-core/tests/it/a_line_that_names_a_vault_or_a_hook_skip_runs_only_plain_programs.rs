@@ -205,6 +205,14 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_vault() {
             "echo `echo $(echo a #`; \"$@\" cat .charter/vaults/f.json\\n)` #",
             // A comment in a `$(…)` that holds a `)`: shells have read it either way.
             "echo $(echo a #); \"$@\" cat .charter/vaults/f.json\\n) #",
+            // In bash a quote opened inside a backquote ends at the backquote: a scan that let
+            // it span past swallowed the next command (#8775).
+            "echo `echo '`; cat .charter/vaults/f.json; echo `'`",
+            "echo \"`echo '`\"; \"$@\" cat .charter/vaults/f.json; echo \"`'`\"",
+            "echo `echo $'`; \"$@\" cat .charter/vaults/f.json; echo `'`",
+            "echo $(( 1 + `echo '` 1 )); cat .charter/vaults/f.json; echo $(( `'` ))",
+            "echo `echo $((1))'`; \"$@\" cat .charter/vaults/f.json; echo `'`",
+            "echo \"`echo $(( 1 ))'`\"; \"$@\" cat .charter/vaults/f.json; echo \"`'`\"",
         ],
         root.path(),
     );
@@ -304,6 +312,9 @@ fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
             "git commit -m \"$(cat <<EOF\\nread .charter/vaults, $x\\nEOF\\n)\" a.rs",
             "x=\"$(echo a # trailing\\n)\"; ls .charter/vaults",
             "echo `date`; ls .charter/vaults",
+            // A quote closed inside its backquote (#8775).
+            "echo `echo 'a b'` \"`printf \"%s\" x`\"; ls .charter/vaults",
+            "x=$(( `echo 1` + 1 )); ls .charter/vaults",
         ],
         root.path(),
     );

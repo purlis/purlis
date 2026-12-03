@@ -21,6 +21,10 @@
   comment holding a `)` inside a `$(…)`, are refused as unreadable near a vault or a hook skip.
   Before, the reader took the next line for the heredoc's body or the comment, while bash and
   zsh ran it as a command (`` echo `cat <<E` `` followed by a vault read).
+- Inside a backquote, a `'`, `$'` or `"` string that a backquote would end in bash is refused
+  as unreadable near a vault or a hook skip. bash ends such a quote at the backquote, while the
+  reader let it run on and took the vault read after it for quoted text
+  (`` echo `echo '`; cat <vault>; echo `'` ``, and the same inside `$(( … ))`).
 
 ### Fixed
 

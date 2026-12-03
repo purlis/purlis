@@ -517,13 +517,7 @@ impl Scan {
                 '\'' => {
                     plain = false;
                     self.i += 1;
-                    while self.at(0).is_some_and(|c| c != '\'') {
-                        self.i += 1;
-                    }
-                    if self.at(0).is_none() {
-                        return Err(Unread);
-                    }
-                    self.i += 1;
+                    self.single_quoted(false)?;
                 }
                 '"' => {
                     plain = false;
@@ -646,17 +640,7 @@ impl Scan {
             }
             Some('\'') => {
                 self.i += 2;
-                loop {
-                    match self.at(0) {
-                        None => return Err(Unread),
-                        Some('\'') => {
-                            self.i += 1;
-                            return Ok(());
-                        }
-                        Some('\\') => self.i += 2,
-                        Some(_) => self.i += 1,
-                    }
-                }
+                self.single_quoted(true)
             }
             Some('"') => {
                 self.i += 2;
@@ -665,6 +649,31 @@ impl Scan {
             _ => {
                 self.i += 1;
                 Ok(())
+            }
+        }
+    }
+
+    /// A single-quoted string's text, from just past its `'` (or its `$'`, whose backslash
+    /// escapes a character), to just past its close. Inside a backquote bash ends the string
+    /// at the backquote, since it finds the backquote's end before it reads the text, and zsh
+    /// does not: a backquote in the string is not read (#8775). A double-quoted string holds
+    /// the same rule in [`Scan::double_quoted`].
+    fn single_quoted(&mut self, escapes: bool) -> Read<()> {
+        loop {
+            match self.at(0) {
+                None => return Err(Unread),
+                Some('\'') => {
+                    self.i += 1;
+                    return Ok(());
+                }
+                Some('`') if self.backquotes > 0 => return Err(Unread),
+                Some('\\') if escapes => {
+                    if self.at(1) == Some('`') && self.backquotes > 0 {
+                        return Err(Unread);
+                    }
+                    self.i += 2;
+                }
+                Some(_) => self.i += 1,
             }
         }
     }
@@ -1245,6 +1254,12 @@ mod tests {
             "echo `echo $(echo a #`; \"$@\" cat .charter/vaults/f.json\n)` #",
             "echo `echo a # \\` x`; cat .charter/vaults/f.json",
             "echo $(echo a #); \"$@\" cat .charter/vaults/f.json\n) #",
+            // In bash a quote opened in a backquote ends at it (#8775).
+            "echo `echo '`; cat .charter/vaults/f.json; echo `'`",
+            "echo \"`echo '`\"; \"$@\" cat .charter/vaults/f.json; echo \"`'`\"",
+            "echo `echo $'`; cat .charter/vaults/f.json; echo `'`",
+            "echo $(( `echo '` 1 )); cat .charter/vaults/f.json; echo $(( `'` 1 ))",
+            "echo `echo '\\``; cat .charter/vaults/f.json; echo `'`",
         ]
         .into_iter()
         .filter(|line| !unread_near_a_vault(line))
@@ -1255,6 +1270,7 @@ mod tests {
             "x=\"$(echo a # trailing\n)\"; ls .charter/vaults",
             "echo `date # now`; ls .charter/vaults",
             "cat <<E $(date)\nbody\nE\nls .charter/vaults",
+            "echo `echo 'a b' $'c'`; ls .charter/vaults",
         ]
         .into_iter()
         .filter(|line| unread_near_a_vault(line))
