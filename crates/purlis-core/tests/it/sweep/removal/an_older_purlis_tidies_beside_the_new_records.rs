@@ -4,8 +4,8 @@
 //! **An older purlis tidies beside the new records** (A2.4, R-076; design §3.2). An older
 //! purlis holding the same project knows neither the claims lock's marks nor the intent
 //! record. It keeps today's guarded tidy ([`dispatchplace::tidy`], which this build still
-//! carries unchanged and which reads nothing under `<state>/removing/`), and it writes no
-//! Removed line.
+//! carries, and which reads nothing under `<state>/removing/` but a folder's open marker), and
+//! it writes no Removed line.
 //!
 //! The new records are the ones this build writes, through its own writer: a removal that
 //! ended, a mark in flight with its open marker and its lock held, a torn mark file and a
@@ -13,6 +13,10 @@
 //! those records and one holding none. On both it removes only the guarded finished folders
 //! and keeps the rest for what they hold, so nothing errors. The records are left byte for byte
 //! as they were, and no Removed line is added.
+//!
+//! One difference is this build's own: since A2.3 its tidy keeps a folder another removal's
+//! open marker holds (R-131), so beside the records it keeps `marked`. An older purlis, which
+//! reads no marker, removes it as the tidy does on the plane without the records.
 
 use purlis_core::dispatchplace::{self, OpenChats, Tidied, Tree};
 use purlis_core::finished::Forges;
@@ -136,11 +140,21 @@ fn older_tidy(with_records: bool) -> Vec<(String, Tidied, bool)> {
 #[test]
 fn an_older_purlis_tidies_beside_the_new_records() {
     purlis_core::unsteered!();
-    let want = vec![
-        ("merged".to_owned(), Tidied::Removed, false),
-        ("dirty".to_owned(), Tidied::Kept, true),
-        ("marked".to_owned(), Tidied::Removed, false),
-    ];
-    assert_eq!(older_tidy(false), want, "without the new records");
-    assert_eq!(older_tidy(true), want, "beside the new records");
+    let want = |marked: (Tidied, bool)| {
+        vec![
+            ("merged".to_owned(), Tidied::Removed, false),
+            ("dirty".to_owned(), Tidied::Kept, true),
+            ("marked".to_owned(), marked.0, marked.1),
+        ]
+    };
+    assert_eq!(
+        older_tidy(false),
+        want((Tidied::Removed, false)),
+        "without the new records"
+    );
+    assert_eq!(
+        older_tidy(true),
+        want((Tidied::Kept, true)),
+        "beside the new records, the folder another removal holds kept (A2.3)"
+    );
 }

@@ -6,14 +6,15 @@
 //! as the app's sweeper reads it, the live chats' claims and where each open chat stands, and
 //! reads it again before each folder's mark and at each check after it. A chat standing in a
 //! finished folder with no claim on it keeps that folder. A chat that claims a folder while
-//! the prune takes others keeps that one, and so does one that opens and claims it after its
-//! mark: the prune's own claim on it is judged by who is open read just before the claims lock,
-//! a claim logged since that read counted live. Where the app cannot tell who is open, every
+//! the prune takes others keeps that one, and so does one that opens and claims it while the
+//! prune reads who is open before its mark: a claim logged since the prune first read who is
+//! open in that workspace is counted live, whatever a read said. A chat cannot claim a folder
+//! once it is marked (A2.3). Where the app cannot tell who is open, every
 //! folder is kept.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::gitbroker::{self, Asker, Open};
@@ -176,13 +177,6 @@ fn a_chat_that_claims_a_folder_while_a_brokered_prune_takes_another_keeps_it() {
     );
 }
 
-/// Whether the prune has marked a folder of `plane`'s.
-fn marked(plane: &Path) -> bool {
-    purlis_core::appstate::dir(plane).is_some_and(|state| {
-        std::fs::read_dir(state.join("removing")).is_ok_and(|mut marks| marks.next().is_some())
-    })
-}
-
 /// Chat 7, 01LATER, claiming `f`'s folder `done`, as it opens.
 fn claims_done_later(f: &Fixture) -> impl Fn() + Send + Sync + 'static {
     let (plane, ws, repo) = (f.plane.clone(), f.ws.clone(), f.repo.clone());
@@ -206,60 +200,40 @@ fn claims_done_later(f: &Fixture) -> impl Fn() + Send + Sync + 'static {
     }
 }
 
-#[test]
-fn a_chat_that_opens_and_claims_a_folder_after_a_brokered_prune_marked_it_keeps_it() {
-    purlis_core::unsteered!();
-    let f = support::plane_with_clone("api");
-    let done = cut(&f, "done");
-    let claim = claims_done_later(&f);
-    let plane = f.plane.clone();
-    // Chat 7 opens and claims the folder while the prune reads who is open in place after
-    // its mark, which answered before it opened; every read after that one has it open.
-    let opened = AtomicBool::new(false);
-    let open = Open::Reading(Arc::new(Reading(move || {
-        if !marked(&plane) {
-            return OpenChats::nobody();
-        }
-        if opened.swap(true, Ordering::SeqCst) {
-            return OpenChats {
-                live: Some(vec![purlis_core::piececlaim::Live {
-                    id: "01LATER".to_owned(),
-                    chat: Some(7),
-                    back: true,
-                    title: None,
-                }]),
-                ..OpenChats::nobody()
-            };
-        }
-        claim();
-        OpenChats::nobody()
-    })));
-
-    let said = pruned(&f, open);
-
-    assert!(kept_whole(&f, "done", &done), "{said:?}");
+/// Whether the prune has marked a folder of `plane`'s.
+fn marked(plane: &Path) -> bool {
+    purlis_core::appstate::dir(plane).is_some_and(|state| {
+        std::fs::read_dir(state.join("removing")).is_ok_and(|mut marks| marks.next().is_some())
+    })
 }
 
 #[test]
-fn a_chat_that_claims_a_folder_while_the_prune_reads_who_is_open_for_its_own_claim_keeps_it() {
+fn a_chat_that_claims_a_folder_while_a_brokered_prune_reads_who_is_open_before_its_mark_keeps_it()
+{
     purlis_core::unsteered!();
-    let f = support::plane_with_clone("api");
-    let done = cut(&f, "done");
-    let claim = claims_done_later(&f);
-    let plane = f.plane.clone();
-    // After the mark, the check in place reads who is open first, then the prune's own claim
-    // reads it again just before the claims lock. Chat 7 opens and claims the folder while that
-    // second read is made, which answers nobody, and so does every read after it: only the
-    // claim logged since that read began says chat 7 is open.
-    let reads = AtomicUsize::new(0);
-    let open = Open::Reading(Arc::new(Reading(move || {
-        if marked(&plane) && reads.fetch_add(1, Ordering::SeqCst) == 1 {
-            claim();
-        }
-        OpenChats::nobody()
-    })));
+    // The prune reads who is open for the folder twice before its mark: as it judges it, then
+    // again before the claims lock. Chat 7 opens and claims the folder while one of those reads
+    // is made, which answers nobody, and so does every read after it: only the claim logged
+    // since the folder was first read says chat 7 is open. After the mark, no claim is taken.
+    for claimed_at in [0, 1] {
+        let f = support::plane_with_clone("api");
+        let done = cut(&f, "done");
+        let claim = claims_done_later(&f);
+        let plane = f.plane.clone();
+        let reads = AtomicUsize::new(0);
+        let open = Open::Reading(Arc::new(Reading(move || {
+            if reads.fetch_add(1, Ordering::SeqCst) == claimed_at {
+                assert!(!marked(&plane), "read {claimed_at} is made before the mark");
+                claim();
+            }
+            OpenChats::nobody()
+        })));
 
-    let said = pruned(&f, open);
+        let said = pruned(&f, open);
 
-    assert!(kept_whole(&f, "done", &done), "{said:?}");
+        assert!(
+            kept_whole(&f, "done", &done),
+            "claimed at read {claimed_at}: {said:?}"
+        );
+    }
 }
