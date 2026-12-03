@@ -16,7 +16,7 @@ use purlis_core::heldact::{
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
 
-use super::{HeldActState, HeldPress};
+use super::{HeldActState, HeldPress, Protecting};
 
 fn sha(c: char) -> HeadSha {
     HeadSha::try_from(c.to_string().repeat(40)).unwrap()
@@ -432,4 +432,47 @@ fn an_ask_that_expires_at_a_press_leaves_the_record_though_the_press_goes_no_fur
     now.fetch_add(purlis_core::heldact::MOST_WAIT, Ordering::Relaxed);
     assert!(state.press(1, &digest, None).is_err(), "nothing waits");
     assert!(crate::heldlost::take(dir.path()).is_empty());
+}
+
+/// A context that offers `m75-policy` for every held push, and records each press it is asked to
+/// make (#8747).
+#[derive(Default)]
+struct Protector {
+    pressed: std::sync::Mutex<Vec<(u32, String)>>,
+}
+
+impl Protecting for Protector {
+    fn offer(&self, _: u32, _: &Repo) -> Option<String> {
+        Some("m75-policy".to_owned())
+    }
+    fn protect(&self, session: u32, repo: &Repo) -> Result<String, String> {
+        self.pressed
+            .lock()
+            .unwrap()
+            .push((session, repo.as_str().to_owned()));
+        Ok("m75-policy".to_owned())
+    }
+}
+
+#[test]
+fn protect_this_branch_is_no_press_of_an_ask_that_is_no_ci_file_push() {
+    let (state, forge) = state();
+    let protector = Arc::new(Protector::default());
+    state.set_protecting(protector.clone());
+    ask_for_a_tag(&state);
+    // A tag's row offers nothing to protect, and its press protects nothing.
+    assert_eq!(state.waiting()[0].protect, None);
+    assert!(state.protect(1).is_err());
+    assert!(protector.pressed.lock().unwrap().is_empty());
+    assert_eq!(state.waiting().len(), 1, "the ask still waits");
+    assert!(forge.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn protect_this_branch_names_an_ask_that_does_not_wait_and_protects_nothing() {
+    let (state, _) = state();
+    let protector = Arc::new(Protector::default());
+    state.set_protecting(protector.clone());
+    assert!(state.protect(9).is_err());
+    assert!(protector.pressed.lock().unwrap().is_empty());
 }

@@ -436,6 +436,12 @@ pub const WINDOW_ONLY: &[&str] = &[
     "held_acts_waiting",
     "press_held_act",
     "dont_held_act",
+    // Protect this branch on a held CI-file push, and the protected branches Settings lists and
+    // removes (#8747): a ruleset lets a push past the CI-file hold, so no chat makes, removes or
+    // reads one here.
+    "protect_held_branch",
+    "protected_branches",
+    "unprotect_branch",
     // What a chat's browser may reach, on its first browser call's Ask (#2013): the person's
     // answer alone. No chat answers its own Ask.
     "allow_chat_browser",

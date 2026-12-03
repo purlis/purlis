@@ -66,6 +66,7 @@ pub mod pin;
 pub mod pkce;
 pub mod poll;
 pub mod pr;
+pub mod protect;
 pub mod provision;
 pub mod proxy;
 pub mod readiness;

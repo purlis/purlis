@@ -299,6 +299,26 @@ impl BaseObjects for LocalForge {
         out.map(|_| ())
     }
 
+    fn advertised_heads(&self, _: &std::path::Path) -> Option<Vec<(String, String)>> {
+        let out = git_in(
+            &self.0,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short) %(objectname)",
+                "refs/heads",
+            ],
+        )
+        .ok()?;
+        Some(
+            String::from_utf8(out)
+                .ok()?
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .map(|(name, id)| (name.to_owned(), id.to_owned()))
+                .collect(),
+        )
+    }
+
     fn advertised(&self, _: &std::path::Path) -> Option<Vec<String>> {
         let out = git_in(
             &self.0,
@@ -908,3 +928,157 @@ fn every_reason_a_ci_file_push_is_not_had_reaches_its_chat_whole_when_withdrawn(
 }
 
 mod follows_a_published_push;
+
+// ---- the branch a held merge offers to protect (#8747) ----
+
+/// A forge where `m75-policy` has a workflow of its own and `main` has moved on, and the chat's
+/// merge of `main` into it, pushed as the new branch `sync`.
+struct IntegrationMerge {
+    _dir: tempfile::TempDir,
+    forge: PathBuf,
+    main: HeadSha,
+    tip: HeadSha,
+    pack: Vec<u8>,
+}
+
+fn integration_merge() -> IntegrationMerge {
+    let dir = tempfile::tempdir().unwrap();
+    let forge = std::fs::canonicalize(dir.path()).unwrap();
+    git_in(&forge, &["init", "-q", "-b", "main", "."]).unwrap();
+    commit_with(&forge, &[(CI, b"v1\n")], "m0");
+    git_in(&forge, &["checkout", "-q", "-b", "m75-policy"]).unwrap();
+    let integration = commit_with(
+        &forge,
+        &[(".github/workflows/policy.yml", b"own\n")],
+        "its own workflow",
+    );
+    git_in(&forge, &["checkout", "-q", "main"]).unwrap();
+    let main = commit_with(&forge, &[("README", b"main moved\n")], "m1");
+    git_in(&forge, &["checkout", "-q", "-b", "sync", "m75-policy"]).unwrap();
+    git_in(&forge, &["merge", "-q", "--no-edit", "main"]).unwrap();
+    let head = git_in(&forge, &["rev-parse", "HEAD"]).unwrap();
+    let tip = HeadSha::try_from(String::from_utf8(head).unwrap().trim().to_owned()).unwrap();
+    git_in(&forge, &["checkout", "-q", "main"]).unwrap();
+    // The forge has no `sync` yet: the push makes it.
+    git_in(&forge, &["branch", "-q", "-D", "sync"]).unwrap();
+    let pack = thin_pack(&forge, &tip, &[&main, &integration]);
+    IntegrationMerge {
+        _dir: dir,
+        forge,
+        main,
+        tip,
+        pack,
+    }
+}
+
+/// What the held push of `scene` offers to protect, with `config_root` holding the record of the
+/// branches chats made.
+fn offered(scene: &IntegrationMerge, config_root: &std::path::Path) -> Option<String> {
+    let parent = tempfile::tempdir().unwrap();
+    let from = LocalForge(scene.forge.clone());
+    let quarantine = Quarantine::open(parent.path(), &scene.main, &from).unwrap();
+    quarantine
+        .take_in_known(&scene.pack, &scene.tip, &scene.main, &from)
+        .unwrap();
+    let forge = TwoTips {
+        default_tip: scene.main.clone(),
+        branch_tip: scene.main.clone(),
+    };
+    protect_offer(
+        config_root,
+        &forge,
+        &Repo::try_from("acme/app").unwrap(),
+        &Merged {
+            quarantine: &quarantine,
+            from: &from,
+            against: &scene.main,
+            tip: &scene.tip,
+            pushed: "sync",
+        },
+        "github.com",
+        42,
+    )
+}
+
+#[test]
+fn a_held_merge_of_main_offers_to_protect_the_integration_branch_it_merged() {
+    let scene = integration_merge();
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(offered(&scene, home.path()), Some("m75-policy".to_owned()));
+}
+
+#[test]
+fn a_branch_a_chat_made_through_the_route_is_never_offered_for_protecting() {
+    let scene = integration_merge();
+    let home = tempfile::tempdir().unwrap();
+    let tip = git_in(&scene.forge, &["rev-parse", "m75-policy"]).unwrap();
+    purlis_core::forge::createdbranches::record(
+        home.path(),
+        "01PROJECT",
+        "chat",
+        &[purlis_core::forge::createdbranches::CreatedBranch {
+            host: "github.com".to_owned(),
+            repo: "acme/app".to_owned(),
+            repo_id: Some(42),
+            branch: "m75-policy".to_owned(),
+            tip: String::from_utf8(tip).unwrap().trim().to_owned(),
+            fast_forward_only: false,
+        }],
+    )
+    .unwrap();
+    assert_eq!(offered(&scene, home.path()), None);
+}
+
+fn main_at() -> Result<(Base, HeadSha), String> {
+    Ok((
+        Base::try_from("main").unwrap(),
+        HeadSha::try_from("1".repeat(40)).unwrap(),
+    ))
+}
+
+#[test]
+fn protect_this_branch_protects_a_branch_the_forge_has_that_is_not_the_default() {
+    let there = |_: &Base| Ok(Some(HeadSha::try_from("2".repeat(40)).unwrap()));
+    assert_eq!(
+        protectable("m75-policy", "acme/app", main_at, there),
+        Ok(())
+    );
+}
+
+#[test]
+fn protect_this_branch_never_protects_the_default_branch() {
+    for name in ["main", "Main"] {
+        let there = |_: &Base| Ok(Some(HeadSha::try_from("1".repeat(40)).unwrap()));
+        let refused = protectable(name, "acme/app", main_at, there).unwrap_err();
+        assert!(
+            refused.contains("is the default branch of acme/app"),
+            "{refused}"
+        );
+        assert!(refused.contains("nothing was protected"), "{refused}");
+    }
+}
+
+#[test]
+fn protect_this_branch_refuses_a_branch_the_forge_does_not_have_or_could_not_say() {
+    let refused = protectable("m75-policy", "acme/app", main_at, |_| Ok(None)).unwrap_err();
+    assert_eq!(
+        refused,
+        "m75-policy is not on acme/app now, so nothing was protected."
+    );
+    let refused = protectable("m75-policy", "acme/app", main_at, |_| {
+        Err("HTTP 502".to_owned())
+    })
+    .unwrap_err();
+    assert!(refused.contains("could not read m75-policy"), "{refused}");
+    let refused = protectable(
+        "m75-policy",
+        "acme/app",
+        || Err("HTTP 401".to_owned()),
+        |_| Ok(None),
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("could not read the default branch"),
+        "{refused}"
+    );
+}

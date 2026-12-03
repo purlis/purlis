@@ -54,6 +54,7 @@ pub struct HeldActState {
     acts: Arc<HeldActs>,
     context: Mutex<Option<Arc<dyn HeldContext>>>,
     sign_in: Mutex<Option<SignInCheck>>,
+    protecting: Mutex<Option<Arc<dyn Protecting>>>,
     /// The project's record of the asks that wait, for a restart to tell their chats (#8265).
     record: Mutex<Option<Arc<crate::heldlost::Record>>>,
 }
@@ -97,6 +98,19 @@ pub struct HeldActShown {
     /// afresh each time the asks are listed, and never part of `digest`: making the sign-in
     /// changes nothing the press makes.
     pub ci_sign_in: Option<HeldCiSignIn>,
+    /// **The integration branch a held CI-file push merged, which the row offers to protect**
+    /// (#8747): the app read it when it held the push, and its rules do not vouch for the files
+    /// the merge carries. Never part of `digest`: protecting it pushes nothing.
+    pub protect: Option<String>,
+}
+
+/// **Protect this branch, as the project's context does it** (#8747): the branch a held push's ask
+/// offers, and the press that makes its ruleset with the person's own sign-in.
+pub trait Protecting: Send + Sync {
+    /// The branch the held push of chat `session` to `repo` offers to protect.
+    fn offer(&self, session: u32, repo: &purlis_core::mergehold::Repo) -> Option<String>;
+    /// Protects that branch: answers its name.
+    fn protect(&self, session: u32, repo: &purlis_core::mergehold::Repo) -> Result<String, String>;
 }
 
 /// **The second sign-in a held CI-file push waits on** (#8265).
@@ -148,6 +162,7 @@ fn shown_of(ask: u64, session: u32, shown: &Shown, digest: String) -> Option<Hel
         }),
         digest,
         ci_sign_in: None,
+        protect: None,
     })
 }
 
@@ -254,6 +269,26 @@ impl HeldActState {
         *self.sign_in.lock().unwrap_or_else(PoisonError::into_inner) = Some(check);
     }
 
+    /// What offers and makes Protect this branch (#8747), set with the context.
+    pub fn set_protecting(&self, protecting: Arc<dyn Protecting>) {
+        *self
+            .protecting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(protecting);
+    }
+
+    fn protecting(&self) -> Option<Arc<dyn Protecting>> {
+        self.protecting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The branch a held CI-file push of chat `session` to `repo` offers to protect (#8747).
+    fn protect_of(&self, session: u32, repo: &purlis_core::mergehold::Repo) -> Option<String> {
+        self.protecting()?.offer(session, repo)
+    }
+
     fn context(&self) -> Option<Arc<dyn HeldContext>> {
         self.context
             .lock()
@@ -316,6 +351,7 @@ impl HeldActState {
                 let mut drawn = shown_of(one.id, one.session, &shown, digest)?;
                 if let Act::CiPush { repo, .. } = &one.prepared.act {
                     drawn.ci_sign_in = self.sign_in_of(repo);
+                    drawn.protect = self.protect_of(one.session, repo);
                 }
                 Some((drawn, one.since))
             })
@@ -371,6 +407,7 @@ impl HeldActState {
                     .ok_or_else(|| "the ask's number is out of range".to_owned())?;
                 if session.2 {
                     shown.ci_sign_in = self.sign_in_of(&session.1);
+                    shown.protect = self.protect_of(session.0, &session.1);
                 }
                 Ok(HeldPress::AsksOnceMore {
                     shown: Box::new(shown),
@@ -389,6 +426,37 @@ impl HeldActState {
                 Ok(HeldPress::Done { said })
             }
         }
+    }
+
+    /// **Protect this branch** (#8747), on held CI-file push `ask`: the integration branch the
+    /// app read the push to have merged is protected with the person's own sign-in, the ask is
+    /// put away with nothing pushed, and its chat is told to push again. The press names the ask
+    /// alone, never a branch: which branch is the app's own reading. Answers what was done.
+    pub fn protect(&self, ask: u32) -> Result<String, String> {
+        let by = the_window()?;
+        let id = u64::from(ask);
+        let (session, repo) = self
+            .acts
+            .every()
+            .iter()
+            .find(|one| one.id == id)
+            .and_then(|one| match &one.prepared.act {
+                Act::CiPush { repo, .. } => Some((one.session, repo.clone())),
+                _ => None,
+            })
+            .ok_or_else(|| NotDone::NotHeld.to_string())?;
+        let protecting = self.protecting().ok_or_else(|| {
+            "held acts are not turned on for this project, so nothing was done".to_owned()
+        })?;
+        let branch = protecting.protect(session, &repo)?;
+        self.acts
+            .protected(id, by, &branch)
+            .map_err(|why| why.to_string())?;
+        self.keep_record();
+        Ok(format!(
+            "Protected {branch} of {}. Its chat was told to push again.",
+            repo.as_str()
+        ))
     }
 
     /// **Don't**: the ask is put away and nothing is done. Whether it was waiting.
@@ -475,6 +543,27 @@ pub async fn press_held_act(
     // The ask moved either way: done, refused, or read again.
     moved.chats().asks_may_have_moved();
     pressed
+}
+
+/// **Protect this branch**, on a held CI-file push (#8747): the integration branch it merged is
+/// protected with the person's own sign-in, so the chat's next push of the merge goes through.
+/// The window's alone (`WINDOW_ONLY`): no chat protects a branch to let its own push by.
+#[tauri::command]
+#[specta::specta]
+pub async fn protect_held_branch(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    ask: u32,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    let moved = held.clone();
+    // On a blocking thread: it reads the forge and writes this machine's record.
+    let done = crate::answer("protect_held_branch", "protecting the branch", move || {
+        held.held_acts().protect(ask)
+    })
+    .await;
+    moved.chats().asks_may_have_moved();
+    done
 }
 
 /// **Don't**, on a held act: the ask is put away and nothing is done.

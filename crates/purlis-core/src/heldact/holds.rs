@@ -568,13 +568,29 @@ impl HeldActs {
     /// **The person's Don't**: the ask waits no more and nothing is done. Answers whether it was
     /// waiting.
     pub fn dont(&self, id: u64, by: Answerer) -> Result<bool, NotDone> {
+        self.put_away(id, by, Answer::KeptBlocked { reason: None })
+    }
+
+    /// **The person protected `branch` in place of pressing** (#8747): the ask waits no more,
+    /// nothing is pushed, and its chat is told to push again. Answers whether it was waiting.
+    pub fn protected(&self, id: u64, by: Answerer, branch: &str) -> Result<bool, NotDone> {
+        self.put_away(
+            id,
+            by,
+            Answer::Protected {
+                branch: branch.to_owned(),
+            },
+        )
+    }
+
+    fn put_away(&self, id: u64, by: Answerer, answer: Answer) -> Result<bool, NotDone> {
         if scope_of(by) != HumanScope::LocalUi {
             return Err(NotDone::NotTheWindow);
         }
         let Some(one) = self.drop_ask(id) else {
             return Ok(false);
         };
-        self.end(&one, Answer::KeptBlocked { reason: None });
+        self.end(&one, answer);
         Ok(true)
     }
 

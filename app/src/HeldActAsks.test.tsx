@@ -10,6 +10,7 @@ import { asksMoved } from "./asks";
 import type { HeldActShown } from "./bindings";
 import {
   CI_PUSH,
+  CI_PUSH_MERGED,
   CI_PUSH_NEEDS_SIGN_IN,
   EVERY_KIND,
   FORK,
@@ -330,5 +331,53 @@ describe("the two presses", () => {
     const { container } = render(<HeldActAsks plane={PLANE} />);
     await waitFor(() => expect(container.querySelector("li")).toBeNull());
     expect(screen.queryByRole("list", { name: "Held forge acts" })).toBeNull();
+  });
+});
+
+describe("a merge of an integration branch no rule protects (#8747)", () => {
+  it("offers Protect this branch, which sends the ask's number alone and says what was done", async () => {
+    const user = userEvent.setup();
+    const said = "Protected m75-policy of acme/app. Its chat was told to push again.";
+    let listed: readonly HeldActShown[] = [CI_PUSH_MERGED];
+    const log: { cmd: string; args: Record<string, unknown> }[] = [];
+    mockIPC((cmd, args) => {
+      log.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+      if (cmd === "held_acts_waiting") return listed;
+      if (cmd === "protect_held_branch") {
+        listed = [];
+        return said;
+      }
+      return undefined;
+    });
+    render(<HeldActAsks plane={PLANE} />);
+    expect(await screen.findByText(/This push merges m75-policy, and no GitHub rule/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Protect this branch" }));
+    expect(await screen.findByText(said)).toBeTruthy();
+    const sent = log.find((one) => one.cmd === "protect_held_branch")?.args;
+    expect(sent).toEqual({ plane: PLANE, ask: 6 });
+    expect(log.some((one) => one.cmd === "press_held_act")).toBe(false);
+  });
+
+  it("keeps the ask and says why where protecting it did not work", async () => {
+    const user = userEvent.setup();
+    const refused = "the forge did not do it: Resource not accessible by integration (HTTP 403)";
+    mockIPC((cmd) => {
+      if (cmd === "held_acts_waiting") return [CI_PUSH_MERGED];
+      if (cmd === "protect_held_branch") throw refused;
+      return undefined;
+    });
+    render(<HeldActAsks plane={PLANE} />);
+    await user.click(await screen.findByRole("button", { name: "Protect this branch" }));
+    expect(await screen.findByText(refused)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Push the branch" })).toBeTruthy();
+  });
+
+  it("offers nothing to protect on a push that merged no such branch", () => {
+    render(
+      <ul>
+        <HeldActRow act={CI_PUSH} onPress={noop} onCancel={noop} onDont={noop} onProtect={noop} />
+      </ul>,
+    );
+    expect(screen.queryByRole("button", { name: "Protect this branch" })).toBeNull();
   });
 });

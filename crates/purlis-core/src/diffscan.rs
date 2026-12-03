@@ -680,6 +680,27 @@ pub(crate) fn tips(asked: git::Run) -> Option<Vec<String>> {
     )
 }
 
+/// **The branches `git ls-remote --heads` advertised**, each its name and full id, at most
+/// [`KNOWN_AT_MOST`]: `None` where git did not answer. A line that is no branch is skipped.
+pub(crate) fn heads(asked: git::Run) -> Option<Vec<(String, String)>> {
+    if !asked.ok() {
+        return None;
+    }
+    let full = |id: &str| matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit());
+    Some(
+        asked
+            .out
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter_map(|(id, name)| {
+                let name = name.strip_prefix("refs/heads/")?;
+                (full(id) && !name.is_empty()).then(|| (name.to_owned(), id.to_ascii_lowercase()))
+            })
+            .take(KNOWN_AT_MOST)
+            .collect(),
+    )
+}
+
 /// Whether `url` names the same repository from any folder: a URL with a scheme, or an absolute
 /// path. A relative path, or an SSH address written `host:path`, is neither: the first means
 /// another folder from elsewhere, and the second is read the same everywhere but is SSH, which

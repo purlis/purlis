@@ -238,6 +238,7 @@ mod prerequisites;
 mod projectready;
 mod projectsettings;
 mod proposals;
+mod protectedbranches;
 mod readiness;
 mod readonly;
 mod rebrief;

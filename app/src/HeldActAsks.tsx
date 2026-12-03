@@ -29,6 +29,10 @@ import { ForgeCiPermission } from "./ForgeCiPermission";
  * - **Never a rule.** Nothing here is remembered: the next ask is asked afresh.
  * - **A CI-file push that waits on the second sign-in** (`ci_sign_in`, #8265) says why, and
  *   offers **Allow CI files** on its row; its push waits until the sign-in is made.
+ * - **A merge of an integration branch no rule protects** (`protect`, #8747) offers **Protect
+ *   this branch**: the app protects the branch the push merged with the person's own sign-in,
+ *   puts the ask away with nothing pushed, and tells the chat to push again. The press names the
+ *   ask alone; which branch is the app's own reading.
  */
 
 /** The verb of a kind's press, and what the sentence asked once more says it makes. */
@@ -56,6 +60,12 @@ export const signInSaid = (act: HeldActShown) =>
     ? undefined
     : `This push waits on the sign-in that allows CI files for ${act.ci_sign_in.login} on ${act.ci_sign_in.host}: ${act.ci_sign_in.said}.`;
 
+/** What a push that merged an integration branch no rule protects says on its row (#8747). */
+export const protectSaid = (act: HeldActShown) =>
+  act.protect === null
+    ? undefined
+    : `This push merges ${act.protect}, and no GitHub rule protects ${act.protect}, so its CI files count as this push's. Protect this branch makes ${act.protect} take changes through pull requests only, and its merges then push with no ask. Nothing is pushed now: the chat is told to push again.`;
+
 /** Where the first press has been made: the nonce the second names. */
 export type FirstPress = { nonce: string; digest: string };
 
@@ -72,6 +82,7 @@ export function HeldActRow({
   onCancel,
   onDont,
   onSignedIn,
+  onProtect,
 }: {
   act: HeldActShown;
   first?: FirstPress;
@@ -82,6 +93,8 @@ export function HeldActRow({
   onDont: () => void;
   /** The second sign-in this row offered was made or left: the asks are read again. */
   onSignedIn?: () => void;
+  /** Protect this branch, where the row offers it (#8747). */
+  onProtect?: () => void;
 }) {
   const verb = verbsOf(act.kind);
   const asking = first !== undefined;
@@ -99,6 +112,7 @@ export function HeldActRow({
       </Facts>
       {act.body !== null && <CodeBlock label={act.body.label} text={act.body.text} />}
       {needs !== null && <p role="status">{signInSaid(act)}</p>}
+      {act.protect !== null && !asking && <p role="status">{protectSaid(act)}</p>}
       {asking && <p role="status">{onceMoreSaid(act)}</p>}
       {refused !== undefined && <p role="status">{refused}</p>}
       <ButtonRow size="sm">
@@ -114,6 +128,11 @@ export function HeldActRow({
         >
           {asking ? `Yes, ${verb.press.toLowerCase()}` : verb.press}
         </Button>
+        {act.protect !== null && !asking && onProtect !== undefined && (
+          <Button isDisabled={busy} onPress={onProtect}>
+            Protect this branch
+          </Button>
+        )}
         {asking && (
           <Button isDisabled={busy} onPress={onCancel}>
             Cancel
@@ -258,6 +277,29 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
       });
   };
 
+  const protect = (act: HeldActShown) => {
+    if (busy !== undefined) return;
+    setBusy(act.ask);
+    setRefusals((was) => without(was, act.ask));
+    void commands
+      .protectHeldBranch(plane, act.ask)
+      .then((answer) => {
+        if (answer.status === "error") {
+          setRefusals((was) => ({ ...was, [act.ask]: answer.error }));
+        } else {
+          setFirsts((was) => without(was, act.ask));
+          setMade(answer.data);
+        }
+      })
+      .catch((err: unknown) =>
+        setRefusals((was) => ({ ...was, [act.ask]: `purlis could not send it: ${String(err)}` })),
+      )
+      .finally(() => {
+        setBusy(undefined);
+        asksMoved(plane);
+      });
+  };
+
   const endedSaid = Object.entries(ended);
   const drawn = listed === undefined ? acts : acts.filter((act) => listed.includes(act.ask));
   if (drawn.length === 0 && made === undefined && endedSaid.length === 0) return null;
@@ -286,6 +328,7 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
             onCancel={() => setFirsts((was) => without(was, act.ask))}
             onDont={() => dont(act)}
             onSignedIn={read}
+            onProtect={() => protect(act)}
           />
         ))}
       </ul>

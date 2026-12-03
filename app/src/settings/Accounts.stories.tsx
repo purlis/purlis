@@ -13,6 +13,7 @@ import { expect, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type {
   ForgeAccountRow,
+  ProtectedBranchRow,
   UnconfirmedClone,
   ForgeApplicationRow,
   ProjectAccountRow,
@@ -151,6 +152,17 @@ const UNCONFIRMED: UnconfirmedClone[] = [
   { folder: "workspaces/ws/web", place: "github.com/acme/web" },
 ];
 
+/** A branch Protect this branch protected (#8747). */
+const PROTECTED: ProtectedBranchRow[] = [
+  {
+    account: "01ACCOUNT",
+    host: "github.com",
+    repo: "acme/api",
+    branch: "m75-policy",
+    ruleset: "4242",
+  },
+];
+
 /** The core, faked: these accounts, signing on with these keys, and no gh or glab to import. */
 function theCore(accounts: ForgeAccountRow[]) {
   mockIPC(
@@ -161,6 +173,7 @@ function theCore(accounts: ForgeAccountRow[]) {
       if (cmd === "signing_key_shown")
         return { fingerprint: "SHA256:q3VbT1sMk2pQ1", public_key: "ssh-ed25519 AAAA example" };
       if (cmd === "forge_cli_logins") return [];
+      if (cmd === "protected_branches") return accounts.length > 0 ? PROTECTED : [];
       if (cmd === "forge_applications") return accounts.length > 0 ? APPLICATIONS : [];
       if (cmd === "forge_unconfirmed_clones") return UNCONFIRMED;
       if (cmd === "forge_project_accounts") return accounts.length > 0 ? PROJECT_ACCOUNTS : [];

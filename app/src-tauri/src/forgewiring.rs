@@ -66,6 +66,8 @@ pub struct Quarantines {
     kept: Mutex<Vec<(Key, Arc<Quarantine>)>>,
     /// Whose push each kept quarantine was read from, by the same key (#8273).
     pushers: Mutex<Vec<(Key, Arc<Pusher>)>>,
+    /// The integration branch each kept push merged, which its ask offers to protect (#8747).
+    offers: Mutex<Vec<(Key, String)>>,
     fetching: AtomicUsize,
 }
 
@@ -108,7 +110,14 @@ impl Quarantines {
             .map(|_| Fetching(&self.fetching))
     }
 
-    fn keep(&self, session: u32, repo: &str, quarantine: Quarantine, pusher: Pusher) {
+    fn keep(
+        &self,
+        session: u32,
+        repo: &str,
+        quarantine: Quarantine,
+        pusher: Pusher,
+        offer: Option<String>,
+    ) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (session, repo.to_ascii_lowercase());
         kept.retain(|(of, _)| *of != key);
@@ -119,7 +128,24 @@ impl Quarantines {
         kept.push((key.clone(), Arc::new(quarantine)));
         let mut pushers = self.pushers.lock().unwrap_or_else(PoisonError::into_inner);
         pushers.retain(|(of, _)| kept.iter().any(|(still, _)| still == of) && *of != key);
-        pushers.push((key, Arc::new(pusher)));
+        pushers.push((key.clone(), Arc::new(pusher)));
+        let mut offers = self.offers.lock().unwrap_or_else(PoisonError::into_inner);
+        offers.retain(|(of, _)| kept.iter().any(|(still, _)| still == of) && *of != key);
+        if let Some(branch) = offer {
+            offers.push((key, branch));
+        }
+    }
+
+    /// **The branch chat `session`'s held push to `repo` offers to protect** (#8747): the
+    /// integration branch it merged, read by the app when it held the push, never a chat's word.
+    fn offer(&self, session: u32, repo: &str) -> Option<String> {
+        let key = (session, repo.to_ascii_lowercase());
+        self.offers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(of, _)| *of == key)
+            .map(|(_, branch)| branch.clone())
     }
 
     /// The quarantine of chat `session`'s push to `repo`, and whose push it was.
@@ -157,6 +183,10 @@ impl Quarantines {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(of, _)| *of != key);
+        self.offers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(of, _)| *of != key);
     }
 
     /// A chat's session closed: none of its pushes waits.
@@ -166,6 +196,10 @@ impl Quarantines {
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|((of, _), _)| *of != session);
         self.pushers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|((of, _), _)| *of != session);
+        self.offers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|((of, _), _)| *of != session);
@@ -450,22 +484,7 @@ impl ProjectContext {
         quarantine: Option<&Quarantine>,
     ) -> Result<(Box<dyn purlis_core::heldact::HeldForge>, ForgeAccount), String> {
         let account = served.account.clone();
-        let scope = HostScope::claim()
-            .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
-        let signed_in = SignedIn::new(&scope, &self.config_root);
-        let forge = Forge {
-            kind: account.kind,
-            host: account.host.clone(),
-        };
-        let tokens = Arc::new(CredentialTokens::new(
-            &account.host,
-            Arc::new(AccountSource {
-                signed_in,
-                account: account.id.clone(),
-            }),
-        ));
-        let person = crate::forgeaccounts::token_check(&forge, tokens)
-            .map_err(|why| format!("purlis could not reach {}: {why}", account.host))?;
+        let (forge, person) = as_the_person(&self.config_root, &account)?;
         let files: Arc<dyn TipFiles> = match quarantine {
             Some(quarantine) => Arc::new(quarantine.trees()),
             None => Arc::new(NoClone),
@@ -476,6 +495,153 @@ impl ProjectContext {
         });
         Ok((held_forge(forge, person, files, workflow), account))
     }
+}
+
+/// **The forge of `account`, and a transport that carries its sign-in**: the person's own, made
+/// only by the app itself ([`HostScope::claim`]), never a chat's.
+pub(crate) fn as_the_person(
+    config_root: &Path,
+    account: &ForgeAccount,
+) -> Result<(Forge, Arc<dyn purlis_core::forge::transport::Transport>), String> {
+    let scope =
+        HostScope::claim().ok_or_else(|| "only the app itself acts as the person".to_owned())?;
+    let signed_in = SignedIn::new(&scope, config_root);
+    let forge = Forge {
+        kind: account.kind,
+        host: account.host.clone(),
+    };
+    let tokens = Arc::new(CredentialTokens::new(
+        &account.host,
+        Arc::new(AccountSource {
+            signed_in,
+            account: account.id.clone(),
+        }),
+    ));
+    let person = crate::forgeaccounts::token_check(&forge, tokens)
+        .map_err(|why| format!("purlis could not reach {}: {why}", account.host))?;
+    Ok((forge, person))
+}
+
+impl crate::heldacts::Protecting for ProjectContext {
+    fn offer(&self, session: u32, repo: &Repo) -> Option<String> {
+        self.quarantines.offer(session, repo.as_str())
+    }
+
+    /// **Protect this branch** (#8747): the ruleset of `purlis_core::forge::protect` made for the
+    /// branch the app offered, with the sign-in of the account the person chose for the repo, and
+    /// kept in the record Settings › Accounts lists.
+    fn protect(&self, session: u32, repo: &Repo) -> Result<String, String> {
+        if !self.sessions.is_open(session) {
+            return Err("this chat is not open".to_owned());
+        }
+        let branch = self
+            .quarantines
+            .offer(session, repo.as_str())
+            .ok_or_else(|| "this ask offers no branch to protect".to_owned())?;
+        let served = self.served(repo)?;
+        // Read as the person right before the POST: the branch must be on the forge, and never
+        // the default branch.
+        let (held, _) = self.forge_of(&served, None)?;
+        protectable(
+            &branch,
+            repo.as_str(),
+            || held.default_branch(repo),
+            |base| held.branch_tip(repo, base),
+        )?;
+        let (forge, person) = as_the_person(&self.config_root, &served.account)?;
+        let ruleset =
+            purlis_core::forge::protect::make(person.as_ref(), &forge, &served.repo.path, &branch)?;
+        purlis_core::forge::protect::keep(
+            &self.config_root,
+            purlis_core::forge::protect::Protected {
+                account: served.account.id.clone(),
+                host: served.account.host.clone(),
+                repo: served.repo.path.clone(),
+                branch: branch.clone(),
+                ruleset,
+            },
+        )
+        .map_err(|why| format!("{branch} is protected, but purlis could not list it: {why}"))?;
+        Ok(branch)
+    }
+}
+
+/// **Whether Protect this branch may protect `branch` of `repo`** (#8747), read from the forge
+/// as the person right before the ruleset is made: never the default branch, which this press
+/// does not protect, and only a branch the forge has now. Each refusal says why.
+fn protectable(
+    branch: &str,
+    repo: &str,
+    default: impl FnOnce() -> Result<(Base, HeadSha), String>,
+    tip_of: impl FnOnce(&Base) -> Result<Option<HeadSha>, String>,
+) -> Result<(), String> {
+    let base = Base::try_from(branch).map_err(|_| {
+        format!("{branch} is not a branch name purlis can send, so nothing was protected.")
+    })?;
+    let (main, _) = default().map_err(|why| {
+        format!(
+            "purlis could not read the default branch of {repo} ({why}), so nothing was protected."
+        )
+    })?;
+    if main.as_str().eq_ignore_ascii_case(branch) {
+        return Err(format!(
+            "{branch} is the default branch of {repo}. Protect this branch protects an integration \
+             branch only, so nothing was protected."
+        ));
+    }
+    match tip_of(&base) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(format!(
+            "{branch} is not on {repo} now, so nothing was protected."
+        )),
+        Err(why) => Err(format!(
+            "purlis could not read {branch} of {repo} ({why}), so nothing was protected."
+        )),
+    }
+}
+
+/// A held push, as [`protect_offer`] reads what it merged.
+struct Merged<'a> {
+    quarantine: &'a Quarantine,
+    from: &'a dyn purlis_core::heldact::BaseObjects,
+    /// The default branch's tip now.
+    against: &'a HeadSha,
+    tip: &'a HeadSha,
+    /// The branch the push updates.
+    pushed: &'a str,
+}
+
+/// **The branch a held push's ask offers to protect** (#8747): the integration branch the push
+/// merged ([`Quarantine::integration_branch`]), on GitHub alone so far, where its rules do not
+/// vouch now. Never a branch a chat made or last pushed through the route, nor one whose record
+/// cannot be read: protecting a chat's own branch would let its CI files vouch for the chat's next
+/// merge. `None` offers nothing.
+fn protect_offer(
+    config_root: &Path,
+    forge: &dyn purlis_core::heldact::HeldForge,
+    repo: &Repo,
+    merged: &Merged<'_>,
+    host: &str,
+    repo_id: u64,
+) -> Option<String> {
+    if forge.kind() != purlis_core::forge::Kind::GitHub {
+        return None;
+    }
+    let branch = merged.quarantine.integration_branch(
+        merged.from,
+        merged.against,
+        merged.tip,
+        merged.pushed,
+    )?;
+    if !purlis_core::heldact::valid_rev(&branch) {
+        return None;
+    }
+    let owned =
+        purlis_core::forge::createdbranches::owner_read(config_root, host, repo_id, &branch);
+    if !matches!(owned, Ok(None)) {
+        return None;
+    }
+    (!forge.vouches(repo, &branch)).then_some(branch)
 }
 
 /// Nobody's session: for a read made outside a chat's run.
@@ -1028,8 +1194,22 @@ impl CiPushGate {
                         fast_forward_only: *fast_forward_only,
                     },
                 };
+                let offer = protect_offer(
+                    &self.context.config_root,
+                    forge,
+                    repo,
+                    &Merged {
+                        quarantine: &quarantine,
+                        from,
+                        against: &default_tip,
+                        tip,
+                        pushed: branch.as_str(),
+                    },
+                    host,
+                    at.repo_id,
+                );
                 self.quarantines
-                    .keep(session, repo.as_str(), quarantine, pusher);
+                    .keep(session, repo.as_str(), quarantine, pusher, offer);
                 let asked = Requested::CiPush {
                     repo: repo.clone(),
                     branch: branch.clone(),
@@ -1178,6 +1358,7 @@ impl AppHeldSinks {
         let reads = context.clone();
         held.held_acts()
             .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
+        held.held_acts().set_protecting(context.clone());
         Some((held, context))
     }
 }

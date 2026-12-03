@@ -27,6 +27,7 @@ export const TAG: HeldActShown = {
   body: null,
   digest: "digest-tag",
   ci_sign_in: null,
+  protect: null,
 };
 
 export const RELEASE: HeldActShown = {
@@ -46,6 +47,7 @@ export const RELEASE: HeldActShown = {
   body: { label: "Notes", text: "Faster startup.\nFixes the crash on first launch." },
   digest: "digest-release",
   ci_sign_in: null,
+  protect: null,
 };
 
 export const CI_PUSH: HeldActShown = {
@@ -72,6 +74,7 @@ export const CI_PUSH: HeldActShown = {
   },
   digest: "digest-ci",
   ci_sign_in: null,
+  protect: null,
 };
 
 export const FORK: HeldActShown = {
@@ -87,6 +90,7 @@ export const FORK: HeldActShown = {
   body: null,
   digest: "digest-fork",
   ci_sign_in: null,
+  protect: null,
 };
 
 /** A CI-file push that waits on the second sign-in, which the person has not made (#8265). */
@@ -104,3 +108,19 @@ export const CI_PUSH_NEEDS_SIGN_IN: HeldActShown = {
 
 /** Every kind, in the order Asks lists them. */
 export const EVERY_KIND = [TAG, RELEASE, CI_PUSH, FORK] as const;
+
+/** A merge of `main` into `m75-policy`, pushed as a new branch, where no rule protects `m75-policy`
+ * (#8747): its row offers Protect this branch. */
+export const CI_PUSH_MERGED: HeldActShown = {
+  ...CI_PUSH,
+  ask: 6,
+  rows: [
+    { label: "Repo", value: "acme/app" },
+    { label: "Branch", value: "m75-policy-main-merge" },
+    { label: "New tip", value: sha("8") },
+    { label: "Compared with", value: `the default branch main (${sha("1")})` },
+    { label: "CI files", value: ".github/workflows/policy-nightly.yml" },
+  ],
+  digest: "digest-ci-merged",
+  protect: "m75-policy",
+};
