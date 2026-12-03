@@ -166,6 +166,19 @@ pub fn emit_repos_model_changed<R: Runtime>(
             sent += 1;
         }
     }
+    // An act's result for a window that let the view go has nowhere to be drawn: said in the
+    // log, never dropped unseen (R-303).
+    for (window, result) in acts
+        .iter()
+        .filter(|(window, _)| !set.contains(window) || !viewers.is_holding(window, plane))
+    {
+        tracing::warn!(
+            plane = plane.as_str(),
+            window = window.as_str(),
+            act = result.id.as_str(),
+            "an act's result found no window holding the Repos view"
+        );
+    }
     // The others are told the disks' pressure and notices, only when they change (R-258).
     let glance = purlis_core::reposmodel::changed::glance(plane.as_str().to_owned(), &event.head);
     if viewers.glance_changed(plane, &glance) {

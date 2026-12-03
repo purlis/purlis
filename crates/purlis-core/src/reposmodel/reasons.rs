@@ -16,6 +16,8 @@
 
 pub use super::words::Now;
 use super::{Act, Facts, FolderState, Reason, ReasonKind, one_line};
+use jiff::Timestamp;
+
 use crate::dispatchplace::HostUnknown;
 use crate::finished::{NotFinished, Unasked};
 use crate::sweep::{Because, Kept, Limits, Removal, SetAsideWhy, said as sweep_said};
@@ -174,11 +176,16 @@ fn named(paths: &[String], limits: &Limits) -> String {
         .take(limits.reason_names_at_most)
         .map(|path| format!("`{path}`"))
         .collect();
-    if let Some(more) = paths
-        .len()
-        .checked_sub(limits.reason_names_at_most)
-        .filter(|more| *more > 0)
-    {
+    // A path that is nothing once one line is counted, never left out.
+    let more = paths.len().saturating_sub(named.len());
+    if named.is_empty() {
+        return if more == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{more} files")
+        };
+    }
+    if more > 0 {
         named.push(format!("and {more} more"));
     }
     named.join(", ")
@@ -195,7 +202,8 @@ fn ahead_unasked(why: &Unasked) -> Reason {
     };
     let said = match why {
         Unasked::NotAskedYet(_) => "purlis has not checked its pull request yet.".to_owned(),
-        Unasked::Offline(_) => could_not("you are offline"),
+        // The forge's transport: no network, no CLI or a deadline (`forge::Failure::Transport`).
+        Unasked::Offline(_) => could_not("the forge could not be reached"),
         Unasked::NoForge(_) => could_not("no forge is set up for this clone"),
         Unasked::Other(why) => could_not(
             one_line(why)
@@ -214,10 +222,7 @@ fn unread(why: &str) -> Reason {
     // The core's clauses end on the command that clears them ("…: `purlis worktree remove …`
     // clears it"), which stays in the terminal: the cause is said up to the clause that names
     // one, and git's "worktree" never reaches the window (`CONTEXT.md`).
-    let cause = match why.find("worktree").or_else(|| why.find("Worktree")) {
-        Some(at) => why[..at].rfind([':', ',']).map_or("", |end| &why[..end]),
-        None => why,
-    };
+    let cause = without_commands(why);
     let cause =
         one_line(cause.trim_end_matches('.')).unwrap_or_else(|| "git would not say why".to_owned());
     // EACCES, EPERM and an owner that is not this user's (D28.31): the system's own words.
@@ -243,6 +248,28 @@ fn unread(why: &str) -> Reason {
     )
 }
 
+/// **`why` without the clauses that name a `purlis` command**: each from the `:` or `,` before
+/// its backticked command to the command's end, and its " clears it"; what follows is kept. A
+/// name or a path that says "worktree" is the folder's own, and stays.
+fn without_commands(why: &str) -> String {
+    const COMMAND: &str = "`purlis ";
+    const CLEARS: &str = " clears it";
+    let mut said = why.to_owned();
+    while let Some(at) = said.find(COMMAND) {
+        let start = said[..at].rfind([':', ',']).unwrap_or(at);
+        let closed = said[at + 1..]
+            .find('`')
+            .map_or(said.len(), |close| at + 1 + close + 1);
+        let end = if said[closed..].starts_with(CLEARS) {
+            closed + CLEARS.len()
+        } else {
+            closed
+        };
+        said.replace_range(start..end, "");
+    }
+    said
+}
+
 /// **Other folders use files from it** (design §7.1's `LinkedInto` row, D28.31): each named by
 /// its folder, the piece of the core's `<repo> · <piece>`, so no git runs to name its branch.
 fn linked_into(by: &[String]) -> Reason {
@@ -251,12 +278,12 @@ fn linked_into(by: &[String]) -> Reason {
         .filter_map(|one| one_line(one.rsplit_once(" · ").map_or(one, |(_, piece)| piece)))
         .map(|one| format!("`{one}`"))
         .collect();
-    let verb = if names.len() == 1 { "uses" } else { "use" };
-    reason(
-        ReasonKind::LinkedInto,
-        format!("{} {verb} files from it.", names.join(" and ")),
-        None,
-    )
+    let in_window = match names.len() {
+        0 => "Other folders use files from it.".to_owned(),
+        1 => format!("{} uses files from it.", names[0]),
+        _ => format!("{} use files from it.", names.join(" and ")),
+    };
+    reason(ReasonKind::LinkedInto, in_window, None)
 }
 
 /// git's lock in its record (A3b.1): a fresh one is busy; one left behind says how to free it,
@@ -274,9 +301,14 @@ fn git_busy(said: &str) -> Reason {
 /// and what frees it. Its short form, used only in Stays, is `RowWords::short`.
 pub fn held(by: &str) -> Reason {
     // A hold that names no chat is not quoted: "a chat" is no chat's title.
-    let in_window = match one_line(by).filter(|by| by != A_CHAT) {
-        Some(by) => format!("“{by}” holds it."),
-        None => "An open chat holds it.".to_owned(),
+    // Nor is a chat with no title, named by its number (`finished::held`'s "chat N").
+    let numbered = by
+        .strip_prefix("chat ")
+        .and_then(|number| number.parse::<u32>().ok());
+    let in_window = match (numbered, one_line(by).filter(|by| by != A_CHAT)) {
+        (Some(number), _) => format!("Chat {number} holds it."),
+        (None, Some(by)) => format!("“{by}” holds it."),
+        (None, None) => "An open chat holds it.".to_owned(),
     };
     reason(
         ReasonKind::Held,
@@ -343,17 +375,9 @@ fn of_removal(removal: &Removal, facts: &Facts, limits: &Limits, now: &Now) -> O
             Some("Remove it yourself when you like."),
         ),
         Removal::Young {
-            restored: false, ..
-        } => reason(
-            ReasonKind::Young,
-            format!(
-                "Made today. purlis removes it after {} hours, or once its work merges.",
-                jiff::SignedDuration::try_from(limits.grace)
-                    .unwrap_or(jiff::SignedDuration::MAX)
-                    .as_hours()
-            ),
-            None,
-        ),
+            until,
+            restored: false,
+        } => young(*until, limits, now),
         Removal::NotWorkedIn { restored: true } | Removal::Young { restored: true, .. } => {
             restored(facts, now)
         }
@@ -365,6 +389,42 @@ fn of_removal(removal: &Removal, facts: &Facts, limits: &Limits, now: &Now) -> O
         Removal::Failed(why) => failed(&fail_said(why)),
         Removal::SetAside { why, path } => set_aside_said(why, path),
     })
+}
+
+/// **A folder cut within the grace** (design §3.3): the day it was cut, its grace's end less the
+/// grace, and the grace from [`Limits`].
+fn young(until: Timestamp, limits: &Limits, now: &Now) -> Reason {
+    let grace = jiff::SignedDuration::try_from(limits.grace).unwrap_or(jiff::SignedDuration::MAX);
+    let cut = until.checked_sub(grace).unwrap_or(until);
+    let day_of = |at: Timestamp| at.to_zoned(now.zone.clone()).date();
+    let made = if day_of(cut) == day_of(now.at) {
+        "Made today.".to_owned()
+    } else {
+        format!("Made on {}.", super::day_said_in(cut, now.at, &now.zone))
+    };
+    reason(
+        ReasonKind::Young,
+        format!(
+            "{made} purlis removes it after {}, or once its work merges.",
+            grace_said(grace)
+        ),
+        None,
+    )
+}
+
+/// The grace as the window says it: in hours where it is whole hours, else in minutes.
+fn grace_said(grace: jiff::SignedDuration) -> String {
+    let minutes = grace.as_mins();
+    let (count, unit) = if grace.as_secs() % jiff::SignedDuration::from_hours(1).as_secs() == 0 {
+        (grace.as_hours(), "hour")
+    } else {
+        (minutes, "minute")
+    };
+    if count == 1 {
+        format!("1 {unit}")
+    } else {
+        format!("{count} {unit}s")
+    }
 }
 
 /// **A restored folder in its grace** (D14.3): the day of its Restore, where its record says

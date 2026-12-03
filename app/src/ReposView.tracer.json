@@ -73,7 +73,7 @@
                 "reasons": [
                   {
                     "kind": "held",
-                    "in_window": "“chat 1” holds it.",
+                    "in_window": "Chat 1 holds it.",
                     "next_step": "Close that chat, or mark the branch done.",
                     "act": null
                   }
@@ -93,7 +93,7 @@
                 "words": {
                   "name": "Held",
                   "short": "Held by “chat 1”",
-                  "second": "“chat 1” holds it. Close that chat, or mark the branch done.",
+                  "second": "Chat 1 holds it. Close that chat, or mark the branch done.",
                   "clamp": 2,
                   "trail": null,
                   "act": null,
@@ -433,7 +433,7 @@
             "reasons": [
               {
                 "kind": "held",
-                "in_window": "“chat 1” holds it.",
+                "in_window": "Chat 1 holds it.",
                 "next_step": "Close that chat, or mark the branch done.",
                 "act": null
               }
@@ -453,7 +453,7 @@
             "words": {
               "name": "Held",
               "short": "Held by “chat 1”",
-              "second": "“chat 1” holds it. Close that chat, or mark the branch done.",
+              "second": "Chat 1 holds it. Close that chat, or mark the branch done.",
               "clamp": 2,
               "trail": null,
               "act": null,

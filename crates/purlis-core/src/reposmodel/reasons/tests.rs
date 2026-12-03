@@ -4,7 +4,6 @@
 //! F2.1 (#8152): every kept reason in window words, with its next step (R-297, R-630, R-435),
 //! word for word from spec.md's Window copy rows whose owner is F2.1 (design §7.1's table).
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::*;
@@ -99,7 +98,7 @@ fn table() -> Vec<Row> {
                 "error connecting to api.github.com".to_owned(),
             ))),
             says: "Has commits that are not merged, and purlis could not ask about a pull \
-                   request: you are offline.",
+                   request: the forge could not be reached.",
         },
         Row {
             what: "AheadUnasked, no forge",
@@ -260,7 +259,8 @@ fn table() -> Vec<Row> {
             facts: Facts {
                 young: Some(Young {
                     worked_in: true,
-                    until: now().at,
+                    // Cut an hour ago, with the default 24-hour grace.
+                    until: "2026-12-04T14:30:00Z".parse().expect("a time"),
                     restored: false,
                 }),
                 ..finished(Removal::Due)
@@ -491,7 +491,7 @@ fn the_cut_sentence_states_the_grace_from_limits() {
     let facts = Facts {
         young: Some(Young {
             worked_in: true,
-            until: Timestamp::UNIX_EPOCH,
+            until: "2026-12-05T14:30:00Z".parse().expect("a time"),
             restored: false,
         }),
         ..finished(Removal::Due)
@@ -520,5 +520,109 @@ fn a_hold_that_names_no_chat_is_said_without_a_title() {
     assert_eq!(
         held("Fix the login form").sentence(),
         "“Fix the login form” holds it. Close that chat, or mark the branch done."
+    );
+}
+
+fn said_with(facts: &Facts, limits: &Limits, now: &Now) -> Vec<String> {
+    said(facts, limits, now)
+        .iter()
+        .map(Reason::sentence)
+        .collect()
+}
+
+#[test]
+fn an_unread_cause_keeps_its_words_and_loses_only_the_command_that_clears_it() {
+    // A piece or a path naming "worktree" is the folder's own name, not a command: the cause
+    // keeps it, and only the backticked `purlis …` clause goes, with what follows it kept.
+    let read = |why: &str| {
+        said_with(
+            &not(NotFinished::Unread(why.to_owned())),
+            &Limits::default(),
+            &now(),
+        )
+    };
+    assert_eq!(
+        read("git would not say what app · worktree-tools ignores"),
+        [
+            "purlis could not read this folder: git would not say what app · worktree-tools \
+          ignores. Run `git status` in it to see."
+        ]
+    );
+    assert_eq!(
+        read("only git's record is left: `purlis worktree remove a b` clears it, and it is ahead"),
+        [
+            "purlis could not read this folder: only git's record is left, and it is ahead. Run \
+          `git status` in it to see."
+        ]
+    );
+}
+
+#[test]
+fn a_young_folder_names_the_day_it_was_cut() {
+    // Cut at 23:00 on 2 Dec with a 24-hour grace: on 3 Dec it was not made today.
+    let young = |until: &str| Facts {
+        young: Some(Young {
+            worked_in: true,
+            until: until.parse().expect("a time"),
+            restored: false,
+        }),
+        ..finished(Removal::Due)
+    };
+    assert_eq!(
+        said_with(&young("2026-12-03T23:00:00Z"), &Limits::default(), &now()),
+        ["Made on 2 Dec. purlis removes it after 24 hours, or once its work merges."]
+    );
+    assert_eq!(
+        said_with(&young("2026-12-04T10:00:00Z"), &Limits::default(), &now()),
+        ["Made today. purlis removes it after 24 hours, or once its work merges."]
+    );
+    let grace = |minutes: u64| Limits {
+        grace: std::time::Duration::from_secs(minutes * 60),
+        ..Limits::default()
+    };
+    assert_eq!(
+        said_with(&young("2026-12-03T16:00:00Z"), &grace(60), &now()),
+        ["Made today. purlis removes it after 1 hour, or once its work merges."]
+    );
+    assert_eq!(
+        said_with(&young("2026-12-03T16:00:00Z"), &grace(90), &now()),
+        ["Made today. purlis removes it after 90 minutes, or once its work merges."]
+    );
+}
+
+#[test]
+fn names_that_are_nothing_once_one_line_are_still_counted() {
+    let uncommitted = |paths: &[&str]| {
+        said_with(
+            &not(NotFinished::Uncommitted(
+                paths.iter().map(|p| (*p).to_owned()).collect(),
+            )),
+            &Limits::default(),
+            &now(),
+        )
+    };
+    assert_eq!(
+        uncommitted(&["\u{200B}"]),
+        ["Has uncommitted changes (1 file). Commit or discard them."]
+    );
+    assert_eq!(
+        uncommitted(&["a.md", "\u{200B}", "b.md"]),
+        ["Has uncommitted changes (`a.md`, `b.md`, and 1 more). Commit or discard them."]
+    );
+    assert_eq!(
+        said_with(
+            &kept(vec![Kept::Linked(vec!["repo · \u{2066}".to_owned()])]),
+            &Limits::default(),
+            &now()
+        ),
+        ["Other folders use files from it."]
+    );
+}
+
+#[test]
+fn a_chat_with_no_title_is_named_by_its_number_unquoted() {
+    assert_eq!(
+        held("chat 12").sentence(),
+        "Chat 12 holds it. Close that chat, or mark the branch done."
     );
 }
