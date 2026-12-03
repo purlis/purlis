@@ -55,6 +55,64 @@ pub fn branch_name_ok(name: &str) -> Result<(), BadBranch> {
     Ok(())
 }
 
+/// **Whether `c` is drawn as nothing, or turns the direction of the text around it** (D28.14):
+/// every character of Unicode's general categories Cf (format: the bidirectional controls, the
+/// zero-width characters, the byte-order mark, the tag characters and the rest) and Cc
+/// (control), the line and paragraph separators, and the few characters of other categories
+/// that are drawn as nothing: the grapheme joiner, the Hangul fillers, Khmer's inherent vowels
+/// and the variation selectors. A sentence never carries one from a name purlis did not choose.
+pub fn unseen(c: char) -> bool {
+    use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
+    matches!(
+        c.general_category(),
+        GeneralCategory::Format
+            | GeneralCategory::Control
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+    ) || matches!(
+        c,
+        '\u{034f}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{ffa0}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
+}
+
+/// **Whether `name` is a plain branch name** (R-172), for a name purlis did not choose itself (a
+/// Removed line's): a cut's rule
+/// ([`branch_name_ok`]), and none of what makes a ref name mean something else to git: no
+/// space, control character or `~^:?*[\\`, so no refspec or pattern; no `..`, `@{`, `//` or
+/// part beginning with `.`; not `@`, not ending in `/`, `.` or `.lock`; not beginning with `/`
+/// or `refs/`; not a name git keeps for itself ([`reserved`]); and no character that is drawn
+/// as nothing or turns the text around it ([`unseen`]), so a name reads as what it is (D28.14).
+/// Stricter than git's own grammar, never looser, so a name it refuses is one git might also
+/// refuse.
+pub fn plain_branch(name: &str) -> bool {
+    branch_name_ok(name).is_ok()
+        && !name
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || unseen(c) || "~^:?*[\\".contains(c))
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains("//")
+        && name != "@"
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && !name.ends_with('.')
+        && !name.ends_with(".lock")
+        && !name.split('/').any(|part| part.starts_with('.'))
+        && !name
+            .get(..5)
+            .is_some_and(|start| start.eq_ignore_ascii_case("refs/"))
+        && !reserved(name)
+}
+
 /// Every ref charter names to git, fully qualified.
 ///
 /// `@` is a legal branch name, and `git merge --ff-only @` resolves HEAD rather than the

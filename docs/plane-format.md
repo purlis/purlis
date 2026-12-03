@@ -9702,6 +9702,26 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Written by:** the app's measure worker alone (`measure::sizes`). No chat reads or writes it.
 - **Git:** outside every project, in the data home.
 
+### `<data>/folder-readings/<clone key>.json` — each branch folder's last reading, for the Repos view
+- **Format:** one JSON object per project clone (#8150, design §3.2 of map #7990), `{"v": 1,
+  "workspaces": [...]}`, one entry per workspace the project's sweeper reads: `{"ws", "at",
+  "repos", "folders"}`, where `at` is when git listed it and `folders` is that listing, in git's
+  order, each `{"ws", "repo", "piece", "branch", "path", "gone"}` and, where its last reading
+  ended, `"said"` (`{"finished": <how it stands>}` or `{"kept": <why>}`, as the sweep says it) and
+  `"said_at"`. `<clone key>` is `plane::CloneKey`. Read on the sweeper's thread as a project
+  opens, so `repos_model` answers each row at once in its kept state, marked `stale`, before any
+  git, while the open sweep reads behind it; written there after each run. **Bounded to the
+  folders git lists**: a workspace's entries are its last listing's, and a folder that listing
+  no longer names loses its entry and its answer (`sweep::kept::Readings::listed`). The folder is
+  `0700` and the file `0600`, written through `purlis-same-user`'s checked directory and replaced
+  whole, and read to at most 4 MiB; one that is not this user's alone, is longer, is of another
+  `v`, or does not read, is read as none and logged. Not kept on Windows yet (phase 4's G1).
+  Phase 3's B5 adds each folder's stamps with its base tip.
+- **Status:** **purlis only**.
+- **Tier:** Machine, device-bound, rebuildable — the open sweep reads every folder again.
+- **Written by:** the app's sweeper alone (`sweep::kept`). No chat reads or writes it.
+- **Git:** outside every project, in the data home.
+
 ### `<data>/app-state/<clone key>/` — the app's own state of a project
 - **Format:** one folder per project clone (#3718; ADR 0067 as amended 2026-10-28), named by its
   clone key (`plane::CloneKey`), in the data home `<data>`, `0700`, as `<data>/app-state` is. It holds
@@ -10174,7 +10194,19 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `{"v":1,"mark":<id>,"step":<kind>, …}`. A2.2 reads it and writes none: a line whose `step`
     is `restoring` or `restored` ends the mark's `pending` delete as `kept`, a line of another
     `step` is passed over, a torn tail is dropped, and a whole line that does not parse makes
-    it unreadable, so the delete stays owed. Its writer is Restore's.
+    it unreadable, so the delete stays owed. Its writer is Restore's (R2.1,
+    `sweep::restore`), under the newline rule and synced as a mark's file is: `restoring`
+    (`ts`, `makes_branch`: whether Restore recreates the branch, false where the branch was there
+    before) once Restore's checks pass, then `restored` (`ts`), or `stopped` (`ts`, `why`, the
+    window's sentence). A `restoring` with no `restored` or `stopped` after it is a Restore cut
+    short, which `restore::recover` settles: it finishes one whose folder git lists at its place
+    and writes `restored`; where nothing is at the place it deletes the branch only where
+    `makes_branch` and the branch is still at the line's commit, and writes `stopped`; anything
+    else it leaves alone, with `stopped`. A line of these three that does not read stops Restore,
+    and nothing is decided on it.
+  - `<mark>.restore.lock`, an empty file whose `flock` a Restore of the mark, or its recovery,
+    holds while it acts: Restore never takes the mark's own lock, so a deletion in flight and a
+    Restore do not wait on each other.
   - `<mark>.lock`, an empty file whose `flock` whichever process acts on the mark holds for as
     long as it acts. Liveness is this lock alone: `writer.pid` is for `purlis doctor` only, and no
     clock is read.
@@ -10198,7 +10230,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
   `settle_marker`) and `sweep::intent::recover`: only the person's processes. The restore
-  record is Restore's to write.
+  record and its lock are Restore's (`sweep::restore::folder_restore` and `recover`, through
+  `StateRecords::restore_step` and `lock_restore`).
 - **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
   with their `<mark>.lock`, is R1.2's.
 - **Git:** outside every project, in the data home.
