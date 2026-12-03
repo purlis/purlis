@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796332277597,
+  "lastUpdate": 1796337920920,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67830,6 +67830,48 @@ window.BENCHMARK_DATA = {
             "value": 101.89831,
             "unit": "ms",
             "extra": "median of 5 runs: 101.487, 101.764, 101.898, 102.021, 103.496 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1574a95a6254f887e025bdd19ad5ac36e70543b0",
+          "message": "Forge verdict census: the proxy's verdict on every GitHub repo route and Repository field, and schema.rs checked against GitHub's schema (#8827) (#8854)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YMSDVEH5DZSJSTVC9WJBMZ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T20:44:10Z",
+          "tree_id": "d4f383f862ac90702fc77369265091d940b44dc7",
+          "url": "https://github.com/purlis/purlis/commit/1574a95a6254f887e025bdd19ad5ac36e70543b0"
+        },
+        "date": 1796337909951,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.556837,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.547, 0.551, 0.557, 0.557, 0.563 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.283208,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.125, 16.225, 16.283, 16.411, 16.448 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.957095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.894, 100.917, 100.957, 101.179, 101.697 ms"
           }
         ]
       }
