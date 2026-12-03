@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796292253378,
+  "lastUpdate": 1796294337495,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -7458,6 +7458,78 @@ window.BENCHMARK_DATA = {
             "value": 42.5,
             "unit": "ms",
             "extra": "median of 10 switches: 59, 42, 38, 42, 43, 43, 39, 44, 44, 41 ms; worst 59 ms; commit 54b072c80925056b8b3d969e37c4746e3deac2d0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e45d7285e99fda6598487ad2eca888be540fffaf",
+          "message": "CI: the app's e2e-feature tests get sixty minutes, not forty-five (#8786)\n\nThe job builds the app twice before a test runs and runs the whole suite in\none part, and on main it now takes 32 to 43 minutes. A five-minute stall in\nthe fetch (job 144068643261) and a slow runner (job 144071203763) cut it at\nits limit near the end of the suite. No test hung: the browser take-over\ntest passed in 65 s in both, as it has taken about 60 s on main since at\nleast 2026-11-30, and nextest's ci profile ends any test at five minutes.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8XE3K53RCBFHKW3WG97JFY0\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T09:34:34Z",
+          "tree_id": "ee7761aced67f6be6743322918cf73a991442175",
+          "url": "https://github.com/purlis/purlis/commit/e45d7285e99fda6598487ad2eca888be540fffaf"
+        },
+        "date": 1796294330641,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 45, 39, 39, 41, 45, 39, 39, 46 ms; worst 49 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 71, 44, 43, 42, 45, 44, 43, 41, 44, 45 ms; worst 71 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 48, 51, 51, 50, 51, 51, 53, 50, 52 ms; worst 53 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 48, 47, 47, 48, 52, 45, 53, 47, 51 ms; worst 53 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 38, 56, 41, 42, 39, 40, 38 ms; worst 56 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 39, 37, 39, 39, 41, 39, 39, 39 ms; worst 41 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 44, 43, 41, 45, 46, 42, 43, 44 ms; worst 47 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 35, 40, 43, 37, 44, 39, 43, 50, 41 ms; worst 55 ms; commit e45d7285e99fda6598487ad2eca888be540fffaf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
