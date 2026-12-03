@@ -3992,7 +3992,7 @@ fn following_a_programs_end_over_a_host_with_no_link_open_dials_nothing() {
     );
 }
 
-/// **A program's end the link let go of before anyone followed it is still told to its follower**
+/// **A program's end the link let go of before it was followed is still told to its follower**
 /// (#8805): past [`MOST_UNCLAIMED_ENDS`] the oldest end kept for nobody goes, and a browser's
 /// follower that asked later waited for ever, its link held until the window quit. The host
 /// still lists the browser as ended, and the follower is told so.
@@ -4011,8 +4011,12 @@ fn a_programs_end_the_link_let_go_of_before_it_was_followed_is_still_told() {
     until("the link keeps the end for nobody", || {
         lock(&link.shared.unclaimed_ends).holds(&program)
     });
-    // As MOST_UNCLAIMED_ENDS later ends would let it go.
-    lock(&link.shared.unclaimed_ends).take(&program);
+    // As many more ends heard for nobody, as a window that comes back hears them: the oldest,
+    // the browser's, is let go of.
+    for other in 0..MOST_UNCLAIMED_ENDS {
+        link.ended_before(&format!("another-{other}"), Exit::Code(0));
+    }
+    assert!(!lock(&link.shared.unclaimed_ends).holds(&program));
     let told = Arc::new(AtomicBool::new(false));
 
     host.when_a_program_ends(
@@ -4028,9 +4032,42 @@ fn a_programs_end_the_link_let_go_of_before_it_was_followed_is_still_told() {
     });
 }
 
+/// The project at `root`'s link to pool `builds`'s runner ends from the host's side, as a host
+/// that let it go: the window did not end it, and keeps it until it is asked for again.
+fn the_host_lets_the_link_go(window: &Arc<Connection>, root: &Path) {
+    let link = window
+        .to_a_pool("builds")
+        .held_link_of(root)
+        .expect("the link is open");
+    link.client.end_link();
+    until("the link has ended", || link.has_ended());
+}
+
+/// A routing of the project at `root` on `window` whose browser, left for want of a driver on
+/// pool `builds`, is put back and has its end followed; then its host lets the link go.
+fn a_driverless_browser_whose_link_drops(
+    pool: &Pool,
+    window: &Arc<Connection>,
+    root: &Path,
+) -> crate::routedsessions::RoutedSessions {
+    let sessions = routed_until_moved_off(pool, window, root, Arc::default());
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    sessions.browsers_put_back(&left);
+    sessions.follow_the_ends_of(&left);
+    sessions.let_go_has_run();
+    the_host_lets_the_link_go(window, root);
+    until(
+        "the end is followed again, waiting for the next link",
+        || window.to_a_pool("builds").waits_for_a_link(root),
+    );
+    sessions
+}
+
 /// **A link down for a moment is no end of a driverless browser** (#8805, D-8733-3): the link the
 /// routing follows its end over ends from the host's side, and the routing still counts the
-/// browser as going on over it. Its end, once it comes over the link made next, is heard.
+/// browser as going on over it. A fetch then asks for the link, which is made again in its
+/// place, and the browser's end, once it comes over that link, is heard.
 #[test]
 fn a_driverless_browsers_link_that_drops_is_no_end_and_its_end_is_heard_over_the_next() {
     let runtime = a_runtime();
@@ -4038,23 +4075,7 @@ fn a_driverless_browsers_link_that_drops_is_no_end_and_its_end_is_heard_over_the
     let (_dir, root) = a_project();
     a_runner_browser(&pool.connection, &root);
     let window = pool.window_restarts(&runtime);
-    let sessions = routed_until_moved_off(&pool, &window, &root, Arc::default());
-    sessions.close_what_was_not_reattached();
-    let left = sessions.browsers_left();
-    sessions.browsers_put_back(&left);
-    sessions.follow_the_ends_of(&left);
-    sessions.let_go_has_run();
-    let to_builds = window.to_a_pool("builds");
-    let link = to_builds.held_link_of(&root).expect("the link is open");
-
-    // Its host lets the link go, as a host that went does; the window forgets it.
-    link.client.end_link();
-    until("the link has ended", || link.has_ended());
-    until(
-        "the end is followed again, waiting for the next link",
-        || to_builds.waits_for_a_link(&root),
-    );
-    to_builds.lets_go_of(&root);
+    let sessions = a_driverless_browser_whose_link_drops(&pool, &window, &root);
     sessions.let_go_has_run();
     assert!(
         sessions.a_browser_goes_over("builds"),
@@ -4070,19 +4091,43 @@ fn a_driverless_browsers_link_that_drops_is_no_end_and_its_end_is_heard_over_the
     });
 }
 
-/// **A link that ends for good ends the programs it was followed for** (#8805, D-8733-3): its
-/// runner went, so the follower is told, and is not left waiting for a link that will never
-/// reach that runner again.
+/// **A driverless browser that ends while its link is down is heard ended once the link is made
+/// again** (#8805): the host tells no link of an end it heard while none was open, so the
+/// routing asks it, once the project is held on the new link, whether it lists the browser as
+/// ended.
 #[test]
-fn a_link_that_ends_with_its_runner_tells_the_follower_of_its_programs_end() {
+fn a_driverless_browser_that_ends_while_its_link_is_down_is_heard_once_the_link_is_made_again() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = a_driverless_browser_whose_link_drops(&pool, &window, &root);
+
+    pool.old_browsers.started()[0].ends(Exit::Code(0));
+    let _ = sessions.fetches_back_from("builds", "w");
+
+    until(
+        "the browser's end is heard once the link is made again",
+        || {
+            sessions.let_go_has_run();
+            !sessions.a_browser_goes_over("builds")
+        },
+    );
+}
+
+/// **A link that ends for good ends the programs followed over it, where a link its host let go
+/// of did not** (#8805, D-8733-3): the end is followed over the link made again, and once that
+/// link ends with its runner, which no link reaches again, the follower is told.
+#[test]
+fn a_link_that_ends_with_its_runner_tells_the_follower_a_link_its_host_let_go_of_did_not() {
     let runtime = a_runtime();
     let pool = Pool::on(&runtime);
     let (_dir, root) = a_project();
     let program = a_runner_browser(&pool.connection, &root);
     let window = pool.window_restarts(&runtime);
     let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
-    let (link, _) = host
-        .link()
+    host.link()
         .expect("the project is held on the pool's runner");
     let told = Arc::new(AtomicBool::new(false));
     host.when_a_program_ends(
@@ -4092,6 +4137,18 @@ fn a_link_that_ends_with_its_runner_tells_the_follower_of_its_programs_end() {
             move || told.store(true, Ordering::SeqCst)
         }),
     );
+    the_host_lets_the_link_go(&window, &root);
+    until(
+        "the end is followed again, waiting for the next link",
+        || window.to_a_pool("builds").waits_for_a_link(&root),
+    );
+    assert!(
+        !told.load(Ordering::SeqCst),
+        "a link its host let go of is no end"
+    );
+    let (link, _) = host
+        .link()
+        .expect("the project is held on a link made again");
 
     link.end_with_its_runner();
 
@@ -4129,37 +4186,34 @@ fn an_end_followed_while_no_link_is_open_is_told_as_the_pool_is_removed() {
     assert!(!window.to_a_pool("builds").waits_for_a_link(&root));
 }
 
-/// **A program its host lists no more is told ended to its follower** (#8805): a browser closed
-/// while no link heard it, or whose end the link let go of, is not waited for for ever.
+/// **An end followed while no link to a draining runner is open is told once that runner goes**
+/// (#8805): no link to it is opened again, so the follower is not left waiting for one.
 #[test]
-fn a_program_its_host_lists_no_more_is_told_ended_to_its_follower() {
+fn an_end_followed_while_no_link_is_open_is_told_as_its_draining_runner_goes() {
     let runtime = a_runtime();
     let pool = Pool::on(&runtime);
     let (_dir, root) = a_project();
-    let program = a_runner_browser(&pool.connection, &root);
+    pool.follows();
     let window = pool.window_restarts(&runtime);
-    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
-    let (link, _) = host
-        .link()
-        .expect("the project is held on the pool's runner");
-    link.send(Command::Close {
-        program: program.clone(),
-    });
-    until("the link keeps the end for nobody", || {
-        lock(&link.shared.unclaimed_ends).holds(&program)
-    });
-    lock(&link.shared.unclaimed_ends).take(&program);
+    let to_it = window.to_a_pool("builds/builds");
+    let host = HostedSessions::on_a_pools_runner(Arc::clone(&to_it), &root);
     let told = Arc::new(AtomicBool::new(false));
-
     host.when_a_program_ends(
-        &program,
+        "a-browser",
         Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)
         }),
     );
+    window.links_to_gone_runners_end(pool.config.path());
+    assert!(
+        !told.load(Ordering::SeqCst),
+        "not told while the runner is kept"
+    );
 
-    until("the follower is told the browser ended", || {
-        told.load(Ordering::SeqCst)
-    });
+    the_runner_leaves_the_list(&pool, OLD);
+    window.links_to_gone_runners_end(pool.config.path());
+
+    assert!(told.load(Ordering::SeqCst), "told as the runner goes");
+    assert!(!to_it.waits_for_a_link(&root));
 }

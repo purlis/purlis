@@ -12,18 +12,24 @@ over it.
    It waits for the next link that something else opens for the project
    (`Connection::once_linked`) and follows the end over that one. A link that has ended is not
    open. A follower that asks over a link that has just ended is told at once, as for every
-   program on that link, and never waits on a link that is gone. When the pool is removed, no
-   link to it is opened again, so a follower still waiting for one is told the program ended.
-   *D-8805-1, decided in implementation.*
+   program on that link, and never waits on a link that is gone. A link its host let go of is
+   no longer handed out: the next ask for the project's link dials a new one in its place
+   (`Connection::of_project`), where before every ask got the link that had ended. When the pool
+   is removed, or the runner a connection reaches goes, no link to it is opened again, so a
+   follower still waiting for one is told the program ended. *D-8805-1, decided in
+   implementation.*
 
 2. **A follower is told an end the link heard before it asked, even one the link no longer keeps**
    (#8805). Past `MOST_UNCLAIMED_ENDS` the link lets go of the oldest end it kept for nobody
    (D-8733-2). The follower of that program then waited forever. As it follows the end, it also
-   asks the host for the project's programs (`ProgramsOf`). It is told the program ended if the
-   host lists it as ended or no longer lists it at all, since a host stops listing a program
-   once it is closed. That also covers an end the link never heard, such as a browser closed
-   while no link was open. A host that does not answer, or that lists the program as still
-   running, tells nothing then. *D-8805-2, decided in implementation.*
+   asks the host for the project's programs (`ProgramsOf`), once the project is held on that
+   link (`HostLink::once_held`), since a host answers nothing of a project it does not hold. It
+   is told the program ended if the host lists it with an exit. That also covers a browser that
+   ended while no link was open: the host tells no new link of an end it heard before, but
+   still lists it. A program the host does not list is not known to have ended, and nothing is
+   told: a host lists nothing to a link it does not know the window of, and no browser to an
+   older window, so a browser it leaves out may still run, and counting it ended would let its
+   link go under it. *D-8805-2, decided in implementation.*
 
 3. **A link down for a moment is not the program's end; a link that ends for good is**
    (#8805). This makes D-8733-3's words true and narrows D-8680-1's "the link's own end, with
