@@ -644,10 +644,10 @@ native transport (ADR 0070 §7, the live run). The cases ask about a scene (`tes
 scene.rs`), not literal names, and the live run reads the scene's numbers and commits from the
 fixture when it starts. It never gates a pull request; a red night keeps one issue open.
 
-Four cases do not run live, each listed with its reason in `NOT_LIVE`: `request_auto_merge`,
-`merge_at` and `enqueue_at` would land or queue the fixture's one open request, and `read` needs
-a fixture issue with a type, a parent, a child, a blocker, a closing request and a board, which
-FW-15 (#742) provisions. A forge with no
+The cases that do not run live are listed, each with its reason and the ticket that will run
+it, in `NOT_LIVE` (14 of them since A5, #8835): most would land, queue or comment on the
+fixture's one open request and need a request opened per run (A7b), and `read` and `search`
+need fixture issues and a board (A8). A forge with no
 token or owner set says so in the run's summary and stops, green, and a night that tested
 nothing leaves the nightly's issue as it is: only a night that tested both forges and passed
 closes it.
@@ -717,6 +717,8 @@ And `api` holds these branches and requests, made in this order:
    into `--body-file`, or `--description` for `glab`).
 3. **`charter/open`**: one commit off `main` that changes `src/lib.rs` only, with **no**
    request. The first live night opens one (`open_or_update`), and every later night updates it.
+4. **`charter/red`**, GitHub only: one commit off `main` whose workflow, run on push, fails with
+   exactly one `::error file=src/lib.rs,line=1::` annotation, for the `annotations` case.
 
 After that, nothing is pushed to the fixture. The nightly writes only three things there: it
 sets the open request's body to the text above, opens or updates the `charter/open` request, and
@@ -724,6 +726,71 @@ opens an issue labelled `alpha` titled `Port the picker`. Before and after that 
 every open issue with that label and title, by the forge's own listing, so an issue a failed run
 left open is closed by the next one. CI on the fixture runs only when
 the operator pushes to it, never nightly.
+
+Every fixture commit is made locally with the person's `noreply` address and pushed, never by
+`gh pr merge` or `gh repo create --add-readme`, which commit on GitHub's side under their primary
+e-mail. Every fixture workflow declares `permissions: {}` at the top; the one job that reads the
+tree (`queue`'s `check`) gets `contents: read` and nothing more.
+
+#### GitHub's `queue`
+
+`queue`'s `main` holds a workflow `check`, run on `pull_request` and on `merge_group`, that
+passes, except in a merge group whose tree holds a file `QUEUE_FAIL`: there it fails, so a
+scenario can make the queue drop an entry on purpose (spec-verified-forge §4.1).
+
+#### GitHub's rulesets, and why the token is bounded
+
+The token can write: Contents, Pull requests and Issues read and write on `api` and `queue`.
+What bounds it is the account's reach (Write on those two repos, nothing else of the org's, and
+org role `member`, never owner) and these rulesets, each **active**, each with a bypass list of
+**Organization admin** alone:
+
+| Ruleset | On | Target | What it does |
+|---|---|---|---|
+| `protect-main` | `api` | branch `main` | requires the check `check`; the live `ruleset_protects` case reads it |
+| `merge-queue` | `queue` | branch `main` | requires a merge queue and the check `check` |
+| `only-live` | `api`, `queue` | every branch but `live/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**`, which the queue makes) | restricts creations, updates and deletions |
+| `tags-locked` | `api`, `queue` | every tag | restricts creations, updates and deletions |
+
+So the token can make, move and delete only `live/**` branches, never a tag, never `api`'s
+`main`, and nothing outside the two repos. Each other permission is bounded by what it is: Merge
+queues read and write can queue a request only through the checks the rulesets still require;
+Commit statuses and Actions are read only; the org's Projects and Members are read only.
+Fine-grained tokens have no Checks permission; a public repo's check runs are read without one.
+
+The wizard (`work-handoff/wizard-forge-live-github.sh`) reads each ruleset back in detail
+(`repos/<org>/<repo>/rulesets/<id>`, not only the list's names) before it hands over a token:
+`enforcement: active`; the target; the include and exclude patterns; the rule types; and the
+bypass list. It also checks that the machine account's org role is `member`: an owner is an org
+admin and bypasses every ruleset.
+
+**The nightly proves it each night, not only once.** `forge-live.yml` opens every GitHub night
+with an enforcement probe (`tools/forge-live-probe.mjs`): the token pushes the branch
+`probe/<run_id>` and the tag `probe-<run_id>` to `api` and to `queue`, and a rule must refuse all
+four. A push that is accepted turns the night red, and the nightly's issue names the ref for the
+person to delete by hand (`only-live` refuses the token's deletions too). A push refused for
+another reason (an expired or unapproved token) proves nothing, and is red as well. A probe that
+cannot reach GitHub is **`forge-unavailable`**: no case runs, the night claims nothing, and the
+issue is left as it is, as for an unprovisioned forge.
+
+#### Renewal every 90 days
+
+The token expires at 90 days. `wizard-forge-live-github.sh --rotate` runs the plan check, the
+ruleset and membership read-back and the `main`-only check again, then the token stage. The probe
+reads GitHub's `github-authentication-token-expiration` header and, from 14 days before expiry,
+writes "renew by …" in the run's summary and keeps the nightly's issue open with the same line,
+even on a night that passed. An expired token turns the night red.
+
+#### Strangers' issues and requests
+
+`web`, `api` and `queue` are public on GitHub, so anyone with an account can open an issue or a
+request on them. No live case assumes a count or an order over a repo's whole list: each selects
+what the run made or what the fixture holds by a fixed name (the per-run branch prefix, the
+fixture's fixed titles, an author among the machine account and the person) and compares that
+set. A sweep closes only requests whose head repo is the fixture repo and whose head starts with
+`live/`, so a stranger's fork is never touched. A stranger's item that breaks a case is a bug in
+the case, not a flake. GitHub's interaction limit (`collaborators_only`) is a convenience the
+cases never depend on.
 
 A self-managed GitLab is FW-15's (#742): another row of the matrix with its own environment,
 its host in `FORGE_LIVE_GITLAB_HOST`, which `tests/forge_contract/live.rs` already reads.

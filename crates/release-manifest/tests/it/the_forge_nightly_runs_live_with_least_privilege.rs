@@ -219,20 +219,34 @@ fn only_the_live_job_names_a_secret_and_only_its_own_environments_token() {
     );
 }
 
+/// The token reaches two steps: the enforcement probe, which runs before anything is built and
+/// runs only the probe's own script, and the live cases, after the build.
 #[test]
-fn the_token_reaches_only_the_test_step_after_the_build() {
+fn the_token_reaches_only_the_probe_and_the_test_step_after_the_build() {
     let (_, jobs) = nightly();
     let live = job_named(&jobs, "live", FILE);
     let steps = live.steps();
     let handed: Vec<usize> = (0..steps.len())
         .filter(|&i| !secret_lines(steps[i].iter()).is_empty())
         .collect();
-    assert_eq!(handed.len(), 1, "the token reaches one step: {handed:?}");
-    let run = &steps[handed[0]];
     assert_eq!(
-        step_value(run, "env", "TOKEN"),
-        Some("${{ secrets.FORGE_LIVE_TOKEN }}")
+        handed.len(),
+        2,
+        "the token reaches the probe and the test step: {handed:?}"
     );
+    for &i in &handed {
+        assert_eq!(
+            step_value(&steps[i], "env", "TOKEN"),
+            Some("${{ secrets.FORGE_LIVE_TOKEN }}")
+        );
+    }
+    let probe = &steps[handed[0]];
+    assert_eq!(
+        run_lines(probe),
+        ["node tools/forge-live-probe.mjs"],
+        "the first step handed the token runs the probe and nothing else"
+    );
+    let run = &steps[handed[1]];
     let commands = run_lines(run).join("\n");
     assert!(
         commands.contains("--ignored") && commands.contains("_live::"),
@@ -243,8 +257,8 @@ fn the_token_reaches_only_the_test_step_after_the_build() {
         .position(|s| run_lines(s).join(" ").contains("--no-run"))
         .expect("a build step");
     assert!(
-        build < handed[0],
-        "the build runs before the token is handed over"
+        handed[0] < build && build < handed[1],
+        "the probe runs before the build, and the build before the cases get the token"
     );
     for step in &steps {
         let action = step_uses(step).unwrap_or_default();
@@ -285,9 +299,10 @@ fn an_unprovisioned_forge_says_so_and_runs_nothing() {
     // Everything that checks out, builds or runs code is gated; only the record of what was
     // tested, which the notice job reads, is kept either way.
     for step in &steps[1..] {
-        let gated = step
-            .iter()
-            .any(|l| l.trim() == "if: steps.provisioned.outputs.ready == 'true'");
+        let gated = step.iter().any(|l| {
+            l.trim()
+                .starts_with("if: steps.provisioned.outputs.ready == 'true'")
+        });
         let record = step_uses(step).is_some_and(|u| u.starts_with("actions/upload-artifact@"));
         assert!(
             gated || record,
@@ -309,4 +324,76 @@ fn an_unprovisioned_forge_says_so_and_runs_nothing() {
             .any(|s| step_uses(s).is_some_and(|u| u.starts_with("actions/upload-artifact@"))),
         "the record of what was tested, which the notice job reads"
     );
+}
+
+/// The probe opens the night (A5, #8835): no case runs on GitHub until four probe pushes were
+/// refused by a rule. It stops a night it found red, and says `go=false` when it could not reach
+/// the forge, so the toolchain, the build and the cases each wait on it.
+#[test]
+fn the_enforcement_probe_runs_before_any_case_and_gates_them() {
+    let (_, jobs) = nightly();
+    let live = job_named(&jobs, "live", FILE);
+    let steps = live.steps();
+    let probe = steps
+        .iter()
+        .position(|s| s.iter().any(|l| l.trim() == "id: probe"))
+        .expect("a probe step");
+    assert_eq!(
+        step_value(&steps[probe], "env", "RUN_ID"),
+        Some("${{ github.run_id }}"),
+        "the probe names its refs by the run"
+    );
+    let toolchain = steps
+        .iter()
+        .position(|s| step_uses(s) == Some("./.github/actions/rust-toolchain"))
+        .expect("the toolchain step");
+    assert!(probe < toolchain, "the probe is the night's first step");
+    for step in &steps[probe + 1..] {
+        if step_uses(step).is_some_and(|u| u.starts_with("actions/upload-artifact@")) {
+            continue;
+        }
+        assert!(
+            step.iter().any(|l| l.trim()
+                == "if: steps.provisioned.outputs.ready == 'true' && steps.probe.outputs.go != 'false'"),
+            "a step after the probe runs whatever it found: {step:#?}"
+        );
+    }
+}
+
+/// Only `forge-live.yml` may run in a `forge-live-*` environment (spec-verified-forge §7): a
+/// workflow another event can start, such as `pull_request_target`, would hand a fixture's token
+/// to code nobody reviewed. Any mention of such an environment outside comments counts, however
+/// the name is written (`environment: forge-live-github`, `name: forge-live-${{ … }}`), and so
+/// does an `environment` that names a forge at all.
+#[test]
+fn no_other_workflow_names_a_forge_live_environment() {
+    for path in workflow::workflow_files() {
+        if path.file_name().and_then(|n| n.to_str()) == Some(FILE) {
+            continue;
+        }
+        let text = read(&path);
+        let mut in_environment = false;
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            let code = line.split(" #").next().unwrap_or(line);
+            let environment = trimmed.starts_with("environment:");
+            if environment {
+                in_environment = true;
+            } else if in_environment
+                && !trimmed.starts_with("name:")
+                && !trimmed.starts_with("url:")
+            {
+                in_environment = false;
+            }
+            assert!(
+                !code.contains("forge-live-")
+                    && !((environment || in_environment) && code.to_lowercase().contains("forge")),
+                "{} names a forge-live environment, which only {FILE} may: {line}",
+                path.display()
+            );
+        }
+    }
 }
