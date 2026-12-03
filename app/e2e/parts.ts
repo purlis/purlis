@@ -1,6 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 /**
  * **Which scenario specs a part of a split run runs** (#3615), for `wdio.conf.ts`.
  *
@@ -18,6 +22,15 @@
  * No spec needs a cut of its own: the Skill studio's draft specs once passed only after the
  * specs from `projects` on, which approved the profile their chats start on, and now approve it
  * themselves (#3562).
+ *
+ * **macOS's four parts are weighed, not cut** (#8823). The cuts of 2026-10-28 had drifted to
+ * 19.4, 14.0, 10.5 and 10.2 minutes of specs by 2026-12-03, and the first part held main's
+ * critical path. So the four parts are dealt from `spec-times.json`, each spec's median time on
+ * macOS: longest first, each into the part with the least time so far, and a part then runs its
+ * specs in name order. A part is no longer a run of neighbours, so a spec may meet predecessors
+ * it has never run after; every session still starts from an empty plane and a drawn window
+ * (`wdio.conf.ts`), which is what a spec may rely on. `node tools/spec-times.mjs` writes the file
+ * again from main's green runs, and the cut follows it in a reviewed commit.
  */
 const CUTS: Record<number, readonly string[]> = {
   // WebdriverIO's halves, as they cut 100 specs (Linux's two parts until 2026-11-11).
@@ -28,15 +41,47 @@ const CUTS: Record<number, readonly string[]> = {
   // Each part starts at a spec already known to pass first in a fresh app: `pane-crumbs` did
   // not (its breadcrumb measured wide before any spec had drawn the window).
   3: ["pane-notices", "projects"],
-  // 7.7, 7.7, 6.9 and 7.6 minutes of specs on macOS, the mean of five runs on 2026-10-28.
-  4: ["pane-notices", "projects", "tab-chip"],
 };
+
+/** Each spec's median seconds on macOS (`tools/spec-times.mjs`), which the four parts are dealt by. */
+export const SPEC_TIMES: Readonly<Record<string, number>> = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "spec-times.json"), "utf8"),
+);
+
+/** The splits dealt by time rather than cut by name: macOS's. */
+const WEIGHED = new Set([4]);
+
+/**
+ * `ordered` dealt into `n` parts by `times`: the longest spec first (the earlier name first
+ * between equals), each into the part with the least time so far (the earlier part between
+ * equals). A spec `times` has not measured weighs the middle one of those it has, so a new spec
+ * counts as a typical one until the file is written again. The same files and times always give
+ * the same parts.
+ */
+function dealt(ordered: readonly string[], n: number, times: Readonly<Record<string, number>>) {
+  const known = Object.values(times).sort((a, b) => a - b);
+  const typical = known.length ? known[Math.floor((known.length - 1) / 2)] : 1;
+  const weight = (name: string) => times[name] ?? typical;
+  const longestFirst = [...ordered].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : 1));
+  const parts = Array.from({ length: n }, () => ({ seconds: 0, specs: [] as string[] }));
+  for (const name of longestFirst) {
+    const lightest = parts.reduce((least, part) => (part.seconds < least.seconds ? part : least));
+    lightest.seconds += weight(name);
+    lightest.specs.push(name);
+  }
+  return parts.map((part) => part.specs.sort());
+}
 
 /**
  * The spec files part `part` ("k/n") runs, in the order the app runs them; every file when
- * `part` is not given.
+ * `part` is not given. `times` weighs the four macOS parts, `spec-times.json` unless a test
+ * gives its own.
  */
-export function specsOfPart(files: readonly string[], part: string | undefined): string[] {
+export function specsOfPart(
+  files: readonly string[],
+  part: string | undefined,
+  times: Readonly<Record<string, number>> = SPEC_TIMES,
+): string[] {
   // By UTF-16 code unit, as WebdriverIO's list came: `skill-studio-drafts` before `skill-studio`.
   const ordered = [...files].sort();
   if (part === undefined) return ordered;
@@ -45,8 +90,9 @@ export function specsOfPart(files: readonly string[], part: string | undefined):
   const k = Number(asked[1]);
   const n = Number(asked[2]);
   const cuts = CUTS[n];
-  if (!cuts) throw new Error(`no cuts for ${n} parts: add them to e2e/parts.ts`);
+  if (!cuts && !WEIGHED.has(n)) throw new Error(`no cuts for ${n} parts: add them to e2e/parts.ts`);
   if (k < 1 || k > n) throw new Error(`there is no part ${k} of ${n}`);
+  if (!cuts) return dealt(ordered, n, times)[k - 1];
   const from = k === 1 ? undefined : cuts[k - 2];
   const until = k === n ? undefined : cuts[k - 1];
   return ordered.filter(
