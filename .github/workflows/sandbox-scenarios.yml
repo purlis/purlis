@@ -124,6 +124,13 @@ jobs:
       # Reads the marks' issues. It never writes: a flaky scenario's issue is opened by the
       # nightly's own step, so no test process on a pull request holds a token that can.
       issues: read
+    env:
+      # `ci.yml`'s `rust-build`'s, mold and all (#7496): this job restores the Rust cache that job
+      # saves (`shared-key: rust`), and rust-cache keys on `RUSTFLAGS`. With plain `-D warnings`
+      # the restore found nothing, and the whole workspace built cold: on #8801 the test build
+      # took 21.9 minutes and the kit 14.2, against 15.9 and 12.8 on a run that restored it, and
+      # the job ran out of its budget in the suite. The action installs mold on Linux.
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - name: What this run runs, and why
         env:

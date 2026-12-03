@@ -67,7 +67,7 @@ runs:
       uses: ./.github/actions/linux-packages
       with:
         tauri: true
-        packages: bubblewrap socat${{ inputs.stress == 'true' && ' stress-ng' || '' }}
+        packages: bubblewrap socat mold${{ inputs.stress == 'true' && ' stress-ng' || '' }}
     # bubblewrap makes the chat's user namespace, which Ubuntu 24.04's AppArmor refuses an
     # unprivileged program by default: purlis's own Linux wrap needs it, as on a person's machine
     # that allows it (the `rust` job does the same).
@@ -81,7 +81,9 @@ runs:
       run: brew install stress-ng
     - uses: ./.github/actions/rust-toolchain
     # Only `main` saves a Rust cache: restore what its `rust-build` job (Linux, `shared-key: rust`)
-    # or `app` job (macOS) saved.
+    # or `app` job (macOS) saved. rust-cache keys on `RUSTFLAGS`, so a Linux caller restores it
+    # only with `rust-build`'s (`-fuse-ld=mold`, as `sandbox-scenarios-linux` sets them); mold is
+    # installed with the packages above, so a caller with plain `-D warnings` still builds.
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ runner.os == 'macOS' && 'app' || 'rust' }}
