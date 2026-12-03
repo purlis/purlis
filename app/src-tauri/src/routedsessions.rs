@@ -184,6 +184,31 @@ struct Left {
     host: Arc<dyn SessionHost>,
 }
 
+/// **How many let-go passes run** ([`Shared::letting_go`]), and word as each ends.
+#[derive(Default)]
+struct LettingGo {
+    running: Mutex<usize>,
+    ended: std::sync::Condvar,
+}
+
+impl LettingGo {
+    /// A pass begins: counted from before its thread is spawned, so a wait that begins then
+    /// waits for it too. Counted down by the [`PassEnds`] it hands its thread.
+    fn begins(&self) {
+        *lock(&self.running) += 1;
+    }
+}
+
+/// **A let-go pass ends as this is dropped**: as its thread ends, or as it never started.
+struct PassEnds<'a>(&'a LettingGo);
+
+impl Drop for PassEnds<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.running) -= 1;
+        self.0.ended.notify_all();
+    }
+}
+
 /// What a test waits on for the let-go pass ([`RoutedSessions::let_go_waits`]) once the routing
 /// is handed to a project's chats, where the test no longer holds the routing itself (#8630).
 #[cfg(test)]
@@ -193,15 +218,13 @@ pub(crate) struct LetGoWaits(Arc<Shared>);
 impl LetGoWaits {
     /// Waits for every let-go pass begun to have run, one begun meanwhile too.
     pub(crate) fn have_run(&self) {
-        loop {
-            let letting_go = std::mem::take(&mut *lock(&self.0.letting_go));
-            if letting_go.is_empty() {
-                return;
-            }
-            for one in letting_go {
-                one.join().expect("the let-go pass ends");
-            }
-        }
+        let running = lock(&self.0.letting_go.running);
+        let _none = self
+            .0
+            .letting_go
+            .ended
+            .wait_while(running, |running| *running > 0)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 }
 
@@ -335,12 +358,10 @@ struct Shared {
     /// whose browsers it read then** (#8630), `None` for the pool's runner now: none is read
     /// again for the put back, though a fetch reached it since. Until the put back is over.
     read_at_the_ask: Mutex<BTreeMap<String, BTreeSet<Option<String>>>>,
-    /// **The let-go passes a test waits for** ([`LetGoWaits`]), each on a thread of its own so
-    /// opening a project never waits on a fetch (#8533): every one not known to have finished,
-    /// since the put back's and a browser's end's may run at once (#8680). The app keeps none:
-    /// nothing of it waits for a pass (#8805).
-    #[cfg(test)]
-    letting_go: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// **How many let-go passes run**, each on a thread of its own so opening a project never
+    /// waits on a fetch (#8533), and the put back's and a browser's end's may run at once
+    /// (#8680). A count, not their handles, which only a test waited on (#8805).
+    letting_go: LettingGo,
     /// How many moves are under way to each pool's runner (#8533): a link a move calls over is
     /// never let go of.
     moving: Mutex<BTreeMap<String, usize>>,
@@ -2789,12 +2810,14 @@ fn let_go_of(shared: &Arc<Shared>, chats_kept: &ChatsKept, hosts: Vec<MovedOffHo
     if hosts.is_empty() {
         return;
     }
+    shared.letting_go.begins();
     let spawned = {
         let shared = Arc::clone(shared);
         let chats_kept = chats_kept.clone();
         std::thread::Builder::new()
             .name(thread.into())
             .spawn(move || {
+                let _ends = PassEnds(&shared.letting_go);
                 for one in hosts {
                     let_go_unless_used(&shared, &chats_kept, &one.link, || {
                         one.let_go(&shared);
@@ -2802,19 +2825,12 @@ fn let_go_of(shared: &Arc<Shared>, chats_kept: &ChatsKept, hosts: Vec<MovedOffHo
                 }
             })
     };
-    match spawned {
-        #[cfg(test)]
-        Ok(letting_go) => {
-            let mut passes = lock(&shared.letting_go);
-            passes.retain(|pass| !pass.is_finished());
-            passes.push(letting_go);
-        }
-        // Detached: the pass runs to its end whoever holds the routing.
-        #[cfg(not(test))]
-        Ok(_) => {}
-        Err(why) => tracing::warn!(
+    // Detached: the pass runs to its end whoever holds the routing.
+    if let Err(why) = spawned {
+        drop(PassEnds(&shared.letting_go));
+        tracing::warn!(
             "purlis: the runners nothing of the window's runs on now were not let go of: {why}"
-        ),
+        );
     }
 }
 
