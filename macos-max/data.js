@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796264699942,
+  "lastUpdate": 1796265179570,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6884,6 +6884,76 @@ window.BENCHMARK_DATA = {
             "value": 41.5,
             "unit": "ms",
             "extra": "median of 10 switches: 38, 34, 39, 44, 40, 48, 42, 44, 41, 43 ms; worst 48 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide",
+            "email": "aaron.yor@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "5d5709316b840deb26a71427f4681d4ed967da82",
+          "message": "The guards refuse a line whose defaults they cannot read, and see a read behind a word cut at a substitution (#7752, #7849) (#8739)\n\n* The guards read a parameter expansion's default as bash expands it (#7752, #7849)\n\nA file the default, assignment or alternate word of a ${…} names is opened as far as the leak guard is concerned, in every spelling the line can give it: cat ${x:-.charter}/vaults/f.json reads the vault while its text names none. A word that holds a default and has too many spellings to read is refused as too big to check; one with no default is read as written, as before.\n\nThe lexer reads a ${…} across lines, as bash, dash and zsh do, so a # line in it no longer hides a quote, and with it the commands after it, from every guard. The newline makes the line read the old way too, so a ${ a heredoc body leaves open still hides nothing after its delimiter.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8SEYF41XA9M0A3S9Z0TZ8ZZ\nPurlis-Persona: steward\n\n* The guards read every form of a ${…}, its source and its default (#8598 round 2, #7752, #7849)\n\nA ${…} that holds a substitution and spans lines is no longer read line by line where a\ncomment would hide what the shell runs: the call is refused as unreadable. The leak guard\nreads a path's expansions from its source (a quoted brace is no brace), reads array,\nreplacement and substring forms, refuses zsh's forms, reads $name, $@ and $(…) as empty,\nand spells the cd and env -C directory too. Every arm and the merge hold also read the line\nwith each default taken, so a program, verb or flag a default writes is seen.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TWSDW9WS05GK683XSHC27Z\nPurlis-Persona: steward\n\n* A word the lexer cuts at a substitution is read whole, and a case subject keeps its default (#8598 round 2)\n\nThe leak guard reads a ${…} that holds a substitution as the whole shell word it begins\n(paramword::word_end), so ${x:-.charter$(true)}/vaults/f.json is one path, and a ${\nwith no } after it is a bad substitution read as written, as before (no recorded row\nmoves). The line with each default taken leaves a case's subject as written, so\ncase ${1:-a b} in … is no unreadable header.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8TWSDW9WS05GK683XSHC27Z\nPurlis-Persona: steward\n\n* A line the defaults-taken rewrite cannot read is refused, and paths are read in linear time (#8657 round 3)\n\nFIX A: with_defaults_taken returns LineUnread where it cannot find a\n${…} or $(…)'s end for certain; the gate refuses with a sentence of its\nown and the merge hold holds the line on its own. FIX F: the leak guard\nindexes word sources once per line, caches spellings and spells cd moves\nlazily. FIX B-E: only a real case header keeps its subject's default,\nalternates are taken on a line of their own, a ' in a double-quoted\n${…} is a character, and cd/pushd/env -C directories, function bodies\nand part-word operands are read from their quotes.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VB5CG1HDG1CS8ZMZ5MB2PK\nPurlis-Persona: steward\n\n* A word cut at a substitution in front of the program places no program (#8693 round 4)\n\nThe lexer cuts env -C .charter$(true), --chdir=…$(true) and\nx=$(case …) at the $, and the substitution's words follow in the\nsegment, so the leak guard named true as the program and never saw the\ncat. Where an assignment or a wrapper's value ends at such a cut, every\nword after it is now read as a file the command may open, from the\ndirectory -C names. A backtick-only line's words are read from their\nsources, and a path opened through zsh's $name:h modifier is refused\nas unreadable. Generated corpus rows 1112, 1550 and 2216 move lr from\nnull to the read refusal: each is a line no shell runs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VZRCN0WK1384NXGBK0XJSA\nPurlis-Persona: steward\n\n* An ordinary default's row quotes its split word; the split hold is #8686's (#8720 round 2)\n\nAfter main brought in merge guard round 4 (#8686), the row\nVERSION=${VERSION:-$(git describe --tags)} ... make VERSION=$VERSION was held.\nThe default reader plays no part: the same line with no ${...} is held too,\nbecause #8686's floor holds an unquoted word split from a value the line sets\nfrom a substitution, for any program that may run its words (make may).\n\nThe row now quotes the word, as the ordinary use does, and keeps the default\nitself in the line. A new test pins the unquoted form as held with and\nwithout its default, so the hold is seen to be #8686's.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WK4DBA01FBNFJ93VXB78KX\nPurlis-Persona: steward\n\n* The split-hold test opens unsteered (#8720 round 2)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WK4DBA01FBNFJ93VXB78KX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T01:18:56Z",
+          "url": "https://github.com/purlis/purlis/commit/5d5709316b840deb26a71427f4681d4ed967da82"
+        },
+        "date": 1796265170857,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 42, 43, 41, 41, 39, 38, 42, 41, 39 ms; worst 49 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 45, 43, 46, 44, 43, 44, 43, 43, 45 ms; worst 58 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 51, 52, 50, 51, 59, 49, 51, 51, 47 ms; worst 59 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 53, 55, 44, 51, 65, 49, 44, 50, 50 ms; worst 65 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 42, 39, 41, 41, 39, 43, 43, 41 ms; worst 45 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 39, 39, 39, 39, 38, 38, 38, 38 ms; worst 39 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 43, 40, 42, 38, 43, 44, 44, 45, 42 ms; worst 65 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 43, 41, 43, 43, 40, 43, 45, 41 ms; worst 45 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
