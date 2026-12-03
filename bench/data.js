@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796329080347,
+  "lastUpdate": 1796332277597,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67788,6 +67788,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9412055,
             "unit": "ms",
             "extra": "median of 5 runs: 100.326, 101.758, 101.941, 102.110, 102.848 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "50c7bd4a49afcd6825eea12ec264c1d59d0474ce",
+          "message": "CI: remote parity builds once, then runs its routes and its faults side by side (#8822) (#8849)\n\nThe one ~50 min job (a 19.6 min build, then ~27 min of serial steps) becomes\nremote-parity-build, which hands nextest archives and purlis to two halves on\nrunners of their own: remote-parity-routes (SSH, TLS, contexts, doctor, Podman,\ninstall, host) and remote-parity-faults (fault and behaviour suites). Every\nother machine is a container on its job's own runner, so the halves share\nnothing; the fault suite installs its own purlis per case, so it never needed\nthe host test's state. remote-parity keeps the required check's name and its\nif:, and reads the build and both halves. tools/remote-parity.test.mjs holds\nthat the halves' filters are the nine the one job ran.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YMK44E5WSETGZRATG9S7SR\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T20:09:34Z",
+          "tree_id": "d13d9a8d5455a8f1bdf35e75d0f02774b650079d",
+          "url": "https://github.com/purlis/purlis/commit/50c7bd4a49afcd6825eea12ec264c1d59d0474ce"
+        },
+        "date": 1796332267500,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.692165,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.685, 0.690, 0.692, 0.705, 0.726 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.425385,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.242, 16.270, 16.425, 16.722, 16.759 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.89831,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.487, 101.764, 101.898, 102.021, 103.496 ms"
           }
         ]
       }
