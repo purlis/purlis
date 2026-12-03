@@ -168,6 +168,12 @@ impl MergeWatches {
         )
     }
 
+    /// The RequestCache of the project at `plane`, where it is still held; none once it is let
+    /// go of. Never made here.
+    pub(crate) fn held_cache(&self, plane: &Path) -> Option<Arc<RequestCache>> {
+        lock(&self.inner).caches.get(plane).cloned()
+    }
+
     /// **A workspace's listing** (R-210): each of its clones with a branch folder is watched,
     /// and each with none is not. A clone newly watched is read at once: a project opening, or
     /// its first folder cut.

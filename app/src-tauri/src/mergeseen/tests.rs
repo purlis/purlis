@@ -196,6 +196,9 @@ fn only_a_new_own_entry_makes_its_folder_due() {
         "the positive control: a new own entry makes its folder due"
     );
 
+    // Its fresh run answered it, so it is no longer due.
+    bench.keep("first");
+
     // An entry not newer than the watermark, a fork's entry with a folder's branch as its head
     // ref, a prefix of a folder's branch, and one new own entry.
     bench.hear(vec![
@@ -218,7 +221,7 @@ fn only_a_new_own_entry_makes_its_folder_due() {
             "{kept}'s cache entry is not touched"
         );
     }
-    for branch in ["first", "new", "la", "lane"] {
+    for branch in ["new", "la", "lane"] {
         assert_eq!(
             bench.answer(branch),
             None,
@@ -226,7 +229,8 @@ fn only_a_new_own_entry_makes_its_folder_due() {
         );
     }
 
-    // The same page heard again makes nothing due.
+    // The same page heard again, once a fresh run answered `new`, makes nothing due.
+    bench.keep("new");
     bench.hear(vec![closed(5, "new", true, "2026-12-01T11:00:00Z")]);
     assert_eq!(bench.handed().len(), 2, "{:?}", bench.handed());
 }
@@ -273,4 +277,60 @@ fn one_match_or_three_fetch_the_base_once() {
     assert_eq!(failing.fetches(), 2, "the next read fetches again");
     assert_eq!(failing.seen.fetch_failures(), 2);
     assert_eq!(failing.seen.due().len(), 3, "and they stay due");
+}
+
+#[test]
+fn a_folder_handed_on_stays_due_until_a_fresh_run_keeps_an_answer() {
+    // Design §4.2 step 5's retry, as far as C3.1 goes: a `PrMergeSeen` merged into a cache-only
+    // run (the schedule's "cache only wins") asks the forge nothing, so the folder it named is
+    // handed on again at the repo's next read, unfetched, until its branch has an answer.
+    let bench = Bench::over(&["lane", "other"], true);
+    bench.hear(vec![closed(7, "lane", true, "2026-12-01T10:00:00Z")]);
+    assert_eq!(bench.fetches(), 1);
+    assert_eq!(
+        bench.handed(),
+        [(Trigger::PrMergeSeen(7), vec![folder("lane")])]
+    );
+
+    // No fresh run answered it: the next read, unchanged, hands it on again, fetching nothing.
+    bench.seen.heard(&octocat_api(), &Ok(Polled::Unchanged));
+    assert_eq!(bench.fetches(), 1, "it was fetched already");
+    assert_eq!(
+        bench.handed()[1..],
+        [(Trigger::PrMergeSeen(7), vec![folder("lane")])],
+        "handed on again"
+    );
+
+    // A fresh run kept an answer: it is no longer due, and nothing more is handed.
+    bench.keep("lane");
+    bench.seen.heard(&octocat_api(), &Ok(Polled::Unchanged));
+    assert_eq!(bench.handed().len(), 2, "{:?}", bench.handed());
+    // A failed read says nothing, and hands nothing.
+    bench
+        .seen
+        .heard(&octocat_api(), &Err(ForgeError::new("offline".to_owned())));
+    assert_eq!(bench.handed().len(), 2);
+}
+
+#[test]
+fn a_project_held_again_keeps_its_sweeper_when_the_old_one_lets_go() {
+    // A project closed and held again: its old sweeper's end lets go of its own registration
+    // only, and the new sweeper is still handed its merges.
+    let bench = Bench::over(&["lane"], true);
+    let old = bench.seen.handing(Path::new(PLANE), Arc::new(|_, _| {}));
+    let again = Handed::default();
+    {
+        let again = Arc::clone(&again);
+        bench.seen.handing(
+            Path::new(PLANE),
+            Arc::new(move |trigger, scope| again.lock().unwrap().push((trigger, scope))),
+        );
+    }
+    bench.seen.let_go(Path::new(PLANE), old);
+    bench.hear(vec![closed(7, "lane", true, "2026-12-01T10:00:00Z")]);
+    assert_eq!(
+        again.lock().unwrap().len(),
+        1,
+        "the new sweeper is handed the merge"
+    );
 }

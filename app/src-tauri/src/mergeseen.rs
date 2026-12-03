@@ -66,16 +66,27 @@ pub(crate) struct MergesSeen {
     state: Mutex<State>,
 }
 
+/// A due folder: the request it was matched to, and its branch.
+type Due = BTreeMap<Folder, (u64, String)>;
+
 #[derive(Default)]
 struct State {
     /// Each repo's watermark, in memory until C3.2 stores it.
     marks: BTreeMap<WatchKey, Watermark>,
-    /// Each clone's due folders, and the request each was matched to, until its fetch is made.
-    due: BTreeMap<CloneAt, BTreeMap<Folder, u64>>,
+    /// Each clone's due folders, until its fetch is made.
+    due: BTreeMap<CloneAt, Due>,
+    /// **Each clone's folders handed on**, due still until a fresh run kept a forge answer for
+    /// the branch: a `PrMergeSeen` merged into a cache-only run asks nothing, so the next read
+    /// of the repo hands them on again (design §4.2 step 5's retry, at the Poller's pace).
+    asking: BTreeMap<CloneAt, Due>,
     /// Fetches that failed, counted in the merge watch (R-217).
     fetch_failures: u64,
-    /// Each held project's sweeper, by its plane.
-    hands: BTreeMap<PathBuf, Hand>,
+    /// The clones whose last fetch failed: each is warned of once until one is made.
+    failing: std::collections::BTreeSet<CloneAt>,
+    /// Each held project's sweeper, by its plane, with the token it was registered under.
+    hands: BTreeMap<PathBuf, (u64, Hand)>,
+    /// The token the next registration gets.
+    tokens: u64,
     /// Every trigger handed, for a test: to which project, and what.
     #[cfg(test)]
     handed: Vec<(PathBuf, Trigger, Scope)>,
@@ -115,17 +126,28 @@ impl MergesSeen {
         let _ = self.watches.set(Arc::downgrade(watches));
     }
 
-    /// The project at `plane`'s sweeper is handed its triggers through `hand`.
-    pub(crate) fn handing(&self, plane: &Path, hand: Hand) {
-        lock(&self.state).hands.insert(plane.to_path_buf(), hand);
+    /// The project at `plane`'s sweeper is handed its triggers through `hand`: answers the
+    /// token [`MergesSeen::let_go`] names this registration by.
+    pub(crate) fn handing(&self, plane: &Path, hand: Hand) -> u64 {
+        let mut state = lock(&self.state);
+        state.tokens = state.tokens.wrapping_add(1);
+        let token = state.tokens;
+        state.hands.insert(plane.to_path_buf(), (token, hand));
+        token
     }
 
-    /// The project at `plane` is let go of: nothing more is handed to it, and none of its
-    /// folders is due.
-    pub(crate) fn let_go(&self, plane: &Path) {
+    /// The project at `plane`, registered under `token`, is let go of: nothing more is handed
+    /// to it, and none of its folders is due. A later registration of the same plane, a project
+    /// held again before this one's sweeper ended, is not touched.
+    pub(crate) fn let_go(&self, plane: &Path, token: u64) {
         let mut state = lock(&self.state);
+        if state.hands.get(plane).is_none_or(|(own, _)| *own != token) {
+            return;
+        }
         state.hands.remove(plane);
         state.due.retain(|at, _| at.plane != plane);
+        state.asking.retain(|at, _| at.plane != plane);
+        state.failing.retain(|at| at.plane != plane);
     }
 
     /// How many fetches failed (R-217): the merge watch's count, which `purlis doctor`'s
@@ -160,7 +182,8 @@ impl MergesSeen {
     /// **What `key`'s repo's read says** (design §4.2 steps 1-4). An error says nothing, and
     /// makes nothing due. A changed list makes due each folder whose branch is a new own
     /// entry's head ref; then, changed or not, each clone with a folder due is fetched once,
-    /// and each project's due folders whose clone fetched are handed on as one trigger.
+    /// and each project's due folders whose clone fetched, with those handed on before that no
+    /// fresh run has answered yet, are handed on as one trigger.
     pub(crate) fn heard(&self, key: &WatchKey, read: &Read) {
         let Ok(polled) = read else {
             return;
@@ -169,37 +192,66 @@ impl MergesSeen {
             return;
         };
         let clones = watches.clones_of(key);
-        if let Polled::Changed(list) = polled {
+        let mut handing: BTreeMap<PathBuf, Vec<(Folder, u64)>> = BTreeMap::new();
+        {
             let mut state = lock(&self.state);
-            let new = state.marks.entry(key.clone()).or_default().new_in(list);
-            for (at, folders) in &clones {
-                let matched = purlis_core::sweep::merges::matched(&new, folders);
-                if matched.is_empty() {
+            // Handed on before: still due where no fresh run has kept an answer for the branch.
+            for (at, _) in &clones {
+                let Some(asking) = state.asking.remove(at) else {
+                    continue;
+                };
+                let Some(cache) = watches.held_cache(&at.plane) else {
+                    continue;
+                };
+                let unanswered: Due = asking
+                    .into_iter()
+                    .filter(|(_, (_, branch))| {
+                        cache
+                            .key_of(&at.ws, &at.repo, branch)
+                            .is_some_and(|cached| cache.answer(&cached).is_none())
+                    })
+                    .collect();
+                if unanswered.is_empty() {
                     continue;
                 }
-                let cache = watches.cache(&at.plane);
-                for (folder, number) in matched {
-                    let branch = folders
-                        .iter()
-                        .find(|one| one.folder == folder)
-                        .and_then(|one| one.branch.as_deref())
-                        .unwrap_or_default();
-                    tracing::info!(
-                        "purlis: request {number} of {} closed on {}; its folder is due",
-                        purlis_core::shown::one_line(&key.path, 120),
-                        purlis_core::shown::one_line(branch, 120),
-                    );
-                    // The list's word is no answer: the branch's is dropped, and the fresh
-                    // sweep asks `by_head` again (D6.4, C22).
-                    if let Some(cached) = cache.key_of(&at.ws, &at.repo, branch) {
-                        cache.forget(&cached);
+                handing
+                    .entry(at.plane.clone())
+                    .or_default()
+                    .extend(unanswered.iter().map(|(f, (n, _))| (f.clone(), *n)));
+                state.asking.insert(at.clone(), unanswered);
+            }
+            if let Polled::Changed(list) = polled {
+                let new = state.marks.entry(key.clone()).or_default().new_in(list);
+                for (at, folders) in &clones {
+                    let matched = purlis_core::sweep::merges::matched(&new, folders);
+                    let Some(cache) = watches.held_cache(&at.plane) else {
+                        continue;
+                    };
+                    for (folder, number) in matched {
+                        let branch = folders
+                            .iter()
+                            .find(|one| one.folder == folder)
+                            .and_then(|one| one.branch.clone())
+                            .unwrap_or_default();
+                        tracing::info!(
+                            "purlis: request {number} of {} closed on {}; its folder is due",
+                            purlis_core::shown::one_line(&key.path, 120),
+                            purlis_core::shown::one_line(&branch, 120),
+                        );
+                        // The list's word is no answer: the branch's is dropped, and the fresh
+                        // sweep asks `by_head` again (D6.4, C22).
+                        if let Some(cached) = cache.key_of(&at.ws, &at.repo, &branch) {
+                            cache.forget(&cached);
+                        }
+                        if let Some(asking) = state.asking.get_mut(at) {
+                            asking.remove(&folder);
+                        }
+                        state
+                            .due
+                            .entry(at.clone())
+                            .or_default()
+                            .insert(folder, (number, branch));
                     }
-                    state
-                        .due
-                        .entry(at.clone())
-                        .or_default()
-                        .entry(folder)
-                        .or_insert(number);
                 }
             }
         }
@@ -213,23 +265,31 @@ impl MergesSeen {
                 .cloned()
                 .collect()
         };
-        let mut handing: BTreeMap<PathBuf, Vec<(Folder, u64)>> = BTreeMap::new();
         for at in due {
             let fetched = (self.fetches)(&at);
             let mut state = lock(&self.state);
             match fetched {
                 Ok(()) => {
+                    state.failing.remove(&at);
                     let folders = state.due.remove(&at).unwrap_or_default();
-                    handing.entry(at.plane.clone()).or_default().extend(folders);
+                    let handed = handing.entry(at.plane.clone()).or_default();
+                    for (folder, (number, _)) in &folders {
+                        if !handed.iter().any(|(one, _)| one == folder) {
+                            handed.push((folder.clone(), *number));
+                        }
+                    }
+                    state.asking.entry(at).or_default().extend(folders);
                 }
                 Err(why) => {
                     // Its folders stay due: the next read of the repo fetches for them again.
                     state.fetch_failures = state.fetch_failures.saturating_add(1);
-                    tracing::warn!(
-                        "purlis: a merged request's base was not fetched, so its folders wait \
-                         for the next read: {}",
-                        purlis_core::shown::one_line(&why, 200)
-                    );
+                    if state.failing.insert(at) {
+                        tracing::warn!(
+                            "purlis: a merged request's base was not fetched, so its folders \
+                             wait for a read of the repo that fetches it: {}",
+                            purlis_core::shown::one_line(&why, 200)
+                        );
+                    }
                 }
             }
         }
@@ -243,7 +303,10 @@ impl MergesSeen {
             lock(&self.state)
                 .handed
                 .push((plane.clone(), trigger, scope.clone()));
-            let hand = lock(&self.state).hands.get(&plane).cloned();
+            let hand = lock(&self.state)
+                .hands
+                .get(&plane)
+                .map(|(_, hand)| Arc::clone(hand));
             // Handed outside the lock: the sweeper's own takes it at once.
             if let Some(hand) = hand {
                 hand(trigger, scope);

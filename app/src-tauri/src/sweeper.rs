@@ -354,17 +354,18 @@ fn starting(
         );
         // A fresh run asks the forge through what a changed list makes due (C3.1), which hands
         // this project's sweeper its merges; with none, it asks nothing.
+        let mut handing = None;
         let ask: crate::mergeseen::Asks = match &hands.seen {
             Some(seen) => {
                 let held = Arc::downgrade(held);
-                seen.handing(
+                handing = Some(seen.handing(
                     &root,
                     Arc::new(move |trigger, scope| {
                         if let Some(held) = held.upgrade() {
                             held.hand_to_sweeper(trigger, scope);
                         }
                     }),
-                );
+                ));
                 seen.asks(root.clone())
             }
             None => Arc::new(|ws: &str, repo: &str, branch: &str| {
@@ -374,7 +375,7 @@ fn starting(
         let listed = hands.watches.as_ref().map(|watches| {
             let told = TellsTheWatches {
                 watches: Arc::clone(watches),
-                seen: hands.seen.clone(),
+                seen: hands.seen.clone().zip(handing),
                 plane: root.clone(),
             };
             Arc::new(
@@ -472,15 +473,16 @@ impl Status for TellingStatus {
 /// its project is let go of, and none of its clones is watched.
 struct TellsTheWatches {
     watches: Arc<crate::mergewatch::MergeWatches>,
-    seen: Option<Arc<crate::mergeseen::MergesSeen>>,
+    /// What a changed list makes due, and the token its sweeper was registered under there.
+    seen: Option<(Arc<crate::mergeseen::MergesSeen>, u64)>,
     plane: std::path::PathBuf,
 }
 
 impl Drop for TellsTheWatches {
     fn drop(&mut self) {
         self.watches.let_go(&self.plane);
-        if let Some(seen) = &self.seen {
-            seen.let_go(&self.plane);
+        if let Some((seen, token)) = &self.seen {
+            seen.let_go(&self.plane, *token);
         }
     }
 }
