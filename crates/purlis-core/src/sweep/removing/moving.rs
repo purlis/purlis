@@ -243,7 +243,16 @@ pub(super) fn through_the_trash(
     match finished {
         Ok(line) => {
             super::say_kept_branch(r.asked, r.one, r.marked, say);
-            delete_entry(r.asked, r.trash, r.mark, r.now);
+            // The folder is removed: a delete that waits is the next run's roll-forward's, and
+            // counted there.
+            if let Some(Rolled::Stopped(stopped)) =
+                delete_entry(r.asked, r.trash, r.mark, r.now, false)
+            {
+                tracing::warn!(
+                    "purlis: a trash entry waits for the next run: {}",
+                    stopped.said
+                );
+            }
             Went::Removed(Box::new(line))
         }
         Err(Stopped { step, why, said }) => {
@@ -294,34 +303,67 @@ fn step_ten(r: &Removing<'_>, path: &Path) -> Result<Landed, FailWhy> {
                 }
                 return Err(fail);
             }
-            Err(trash::Refused::Trash { why, .. }) => return Err(FailWhy::NoPermission(why)),
-            // What stands at the folder's place is not the folder judged: no move is made.
-            Err(
-                trash::Refused::Source { .. }
-                | trash::Refused::Swapped { .. }
-                | trash::Refused::Outside(_),
-            ) => return Err(FailWhy::NameTaken),
+            Err(refused) => return Err(refused_why(&refused)),
         }
     }
 }
 
+/// **Why a move into the trash was refused**, as the window says it (R-197).
+fn refused_why(refused: &trash::Refused) -> FailWhy {
+    match refused {
+        trash::Refused::Move { why, .. } => FailWhy::of_io(why),
+        // The system's own error says what it was; a trash place that is not purlis's own is
+        // no git refusal, so what `of_io` leaves to git is the place refused.
+        trash::Refused::Trash { why, .. } => match FailWhy::of_io(why) {
+            FailWhy::Git(_) => FailWhy::NoPermission(why.to_string()),
+            fail => fail,
+        },
+        // What stands at the folder's place is not the folder judged: no move is made.
+        trash::Refused::Source { .. }
+        | trash::Refused::Swapped { .. }
+        | trash::Refused::Outside(_) => FailWhy::NameTaken,
+    }
+}
+
+/// The most of `<record>/locked` read: a lock reason is one short line.
+const LOCK_READ_AT_MOST: u64 = 4 * 1024;
+
 /// Whether git's lock on the registration whose record is `record` is still mark `mark`'s:
-/// `<record>/locked` read without following a link. Another's reason keeps the folder as
-/// locked by it; none, or one that cannot be read, keeps it as not known.
+/// `<record>/locked` opened without following a link and without waiting (`O_NONBLOCK`), a
+/// regular file by its own descriptor, read to at most [`LOCK_READ_AT_MOST`]. Another's reason,
+/// a FIFO, a device or a file past that keeps the folder as locked by another; none, or one that
+/// cannot be read, keeps it as not known.
 fn still_locked_by(record: &Path, mark: ulid::Ulid) -> Result<(), Stop> {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
-    let mut reason = String::new();
-    let read = std::fs::OpenOptions::new()
+    let locked_by_another =
+        |reason: Option<String>| Err(Stop::Kept(super::PruneKept::Locked(reason)));
+    let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(nix::libc::O_NOFOLLOW)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
         .open(record.join("locked"))
-        .and_then(|mut file| file.read_to_string(&mut reason));
-    match read {
+        .and_then(|file| Ok((file.metadata()?, file)));
+    let (found, file) = match file {
+        Ok(opened) => opened,
+        Err(why) => {
+            return Err(unread_stop(format!(
+                "git's lock on its record is no longer this removal's ({why})"
+            )));
+        }
+    };
+    if !found.is_file() || found.len() > LOCK_READ_AT_MOST {
+        return locked_by_another(None);
+    }
+    let mut reason = String::new();
+    match file
+        .take(LOCK_READ_AT_MOST.saturating_add(1))
+        .read_to_string(&mut reason)
+    {
+        Ok(read) if u64::try_from(read).unwrap_or(u64::MAX) > LOCK_READ_AT_MOST => {
+            locked_by_another(None)
+        }
         Ok(_) if reason.trim_end() == super::super::lock_reason(mark) => Ok(()),
-        Ok(_) => Err(Stop::Kept(super::PruneKept::Locked(Some(
-            reason.trim_end().to_owned(),
-        )))),
+        Ok(_) => locked_by_another(Some(reason.trim_end().to_owned())),
         Err(why) => Err(unread_stop(format!(
             "git's lock on its record is no longer this removal's ({why})"
         ))),
@@ -405,7 +447,7 @@ fn set_aside(
 }
 
 /// **A folder on another disk** (R-138, R-518, design §3.5 *Where* 3): both places answered
-/// `EXDEV`, and nothing moved. `Mode::Auto` leaves it for the person, released, standing
+/// `EXDEV`, and nothing moved. `Mode::Auto` and `Mode::Prune` leave it for the person, released, standing
 /// [`Removal::OtherDisk`]. The person's Remove appends `in_place` with the root's device and
 /// inode and M0, and deletes it where it stands through the `Deleter` seam: `deleting` before its
 /// first unlink, `emptied` when it is gone, then steps 12 to 15 and `deleted`. A difference from
@@ -416,7 +458,9 @@ fn other_disk(
     took: piececlaim::Took,
     say: &mut dyn FnMut(Say),
 ) -> Went {
-    if r.asked.mode == Mode::Auto {
+    // Only the person's act deletes a folder where it stands: an automatic run or a prune, the
+    // brokered prune included, leaves it for the person.
+    if !matches!(r.asked.mode, Mode::You { .. }) {
         say(Say::Info(
             format!("{}: {}", r.named(), said::OTHER_DISK).into(),
         ));
@@ -457,6 +501,7 @@ fn other_disk(
         r.mark,
         r.marked,
         r.asked.who,
+        false,
         r.now,
         say,
     ) {
@@ -507,8 +552,15 @@ fn deletable(
             in_place: false,
         }),
         Step::InPlace(in_place) => {
-            let path = worktree::path_for(plane, &marked.ws, &marked.repo, &marked.piece).ok()?;
-            let below = path.strip_prefix(places.plane).ok()?.to_str()?.to_owned();
+            // Below the run's plane, which must be the trash places' plane however either is
+            // spelled: compared as canonical paths, never as written.
+            let named = worktree::path_for(plane, &marked.ws, &marked.repo, &marked.piece).ok()?;
+            let below = named.strip_prefix(plane).ok()?;
+            if std::fs::canonicalize(plane).ok()? != std::fs::canonicalize(places.plane).ok()? {
+                return None;
+            }
+            let path = places.plane.join(below);
+            let below = below.to_str()?.to_owned();
             Some(Deletable {
                 place: Place {
                     at: PlaceRoot::Plane,
@@ -537,7 +589,8 @@ enum Rolled {
 /// **Rolls `mark` forward from where its steps stand** (R-118, R-138): an `in_place` folder
 /// deleted where it stands (`deleting`, `emptied`); then steps 12 to 15 where `removed` is not
 /// written; then a trash entry deleted, or an `in_place` mark's `deleted` written. Each reads
-/// what is there first, so it repeats safely. `who` is whose act the piece-log line names.
+/// what is there first, so it repeats safely. `who` is whose act the piece-log line names;
+/// `finishing`, the person's Finish removing, deletes an entry set aside.
 #[allow(clippy::too_many_arguments)]
 fn roll_forward(
     plane: &Path,
@@ -546,6 +599,7 @@ fn roll_forward(
     mark: &Mark,
     marked: &Marked,
     who: &crate::pieces::Who,
+    finishing: bool,
     now: jiff::Timestamp,
     say: &mut dyn FnMut(Say),
 ) -> Rolled {
@@ -630,8 +684,9 @@ fn roll_forward(
             }
         }
         None => {
-            if let Some(went) = delete_entry(asked, trash, mark, now) {
-                return Rolled::Aside(went);
+            // A delete that waits stops the roll-forward, so it is counted (R-119).
+            if let Some(rolled) = delete_entry(asked, trash, mark, now, finishing) {
+                return rolled;
             }
         }
     }
@@ -734,15 +789,17 @@ fn delete(
 }
 
 /// **After `removed`, the trash entry deleted** (design §3.5 *Deletion*): only an entry whose
-/// mark has `removed`, no `deleted`, and is not set aside; `deleted` appended with the bytes it
-/// freed, and its empty mark folder taken away. What the run answers where it was set aside
-/// instead; nothing where it went, or waits for the next run.
+/// mark has `removed`, no `deleted`, and is not set aside, or is and `finishing` (the person's
+/// Finish removing); `deleted` appended with the bytes it freed, and its empty mark folder taken
+/// away. [`Rolled::Aside`] where it was set aside instead, [`Rolled::Stopped`] where it waits for
+/// the next run; nothing where it went or is not this one's to delete.
 fn delete_entry(
     asked: &Asked<'_>,
     trash: &TrashPath<'_>,
     mark: &Mark,
     now: jiff::Timestamp,
-) -> Option<Went> {
+    finishing: bool,
+) -> Option<Rolled> {
     let records = asked.records;
     let steps = match records.steps_of(mark.id) {
         Ok(Some(steps)) => steps,
@@ -756,7 +813,7 @@ fn delete_entry(
         return None;
     };
     let has = |kind: StepKind| steps.iter().any(|step| step.kind() == kind);
-    if !has(StepKind::Removed) || has(StepKind::Deleted) || set_aside_now(&steps) {
+    if !has(StepKind::Removed) || has(StepKind::Deleted) || (set_aside_now(&steps) && !finishing) {
         return None;
     }
     let there = deletable(trash.places.plane, marked, &steps, &trash.places)?;
@@ -782,7 +839,7 @@ fn delete_entry(
             }
             None
         }
-        Err(Deleted::Aside(why)) => Some(set_aside(
+        Err(Deleted::Aside(why)) => Some(Rolled::Aside(set_aside(
             asked,
             mark,
             now,
@@ -790,14 +847,8 @@ fn delete_entry(
             why,
             &trash.places,
             &mut |_| {},
-        )),
-        Err(Deleted::Later(stopped)) => {
-            tracing::warn!(
-                "purlis: a trash entry waits for the next run: {}",
-                stopped.said
-            );
-            None
-        }
+        ))),
+        Err(Deleted::Later(stopped)) => Some(Rolled::Stopped(stopped)),
     }
 }
 
@@ -823,7 +874,12 @@ pub(super) fn through_trash(steps: &[Step]) -> bool {
 
 /// **Whether a failed roll-forward counts** (R-119): never for a full disk, nor for a lock that
 /// could not be had.
-pub(super) fn counts(why: &FailWhy) -> bool {
+///
+/// `GitBusy` is git's own lock held past the mark's clock (step 12's `worktree remove` and
+/// branch delete wait for it, D25.2): another git is at work in the clone, which says nothing
+/// about the entry, and ends by itself. Counted, three busy runs would set aside a removal that
+/// was never failing, so it is retried each run, as a full disk is.
+fn counts(why: &FailWhy) -> bool {
     !matches!(why, FailWhy::DiskFull | FailWhy::GitBusy)
 }
 
@@ -858,7 +914,8 @@ pub(super) fn roll_forward_counted(
         return;
     }
     let own = super::purlis_s_own(asked.who);
-    let Rolled::Stopped(stopped) = roll_forward(plane, asked, trash, mark, marked, &own, now, say)
+    let Rolled::Stopped(stopped) =
+        roll_forward(plane, asked, trash, mark, marked, &own, false, now, say)
     else {
         return;
     };
@@ -897,6 +954,31 @@ pub(super) fn roll_forward_counted(
     );
 }
 
+/// **Why Finish removing did not finish** ([`finish_removing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unfinished {
+    /// A step failed, or the act was refused, for this why.
+    Failed(FailWhy),
+    /// The entry is set aside again, for this why, standing at `path`.
+    SetAside { why: SetAsideWhy, path: String },
+}
+
+impl Unfinished {
+    /// What the window says: the failure's words, or the set-aside sentence with where it is.
+    pub fn in_window(&self) -> String {
+        match self {
+            Self::Failed(why) => why.in_window(),
+            Self::SetAside { why, path } => said::set_aside(why, path),
+        }
+    }
+}
+
+impl From<FailWhy> for Unfinished {
+    fn from(why: FailWhy) -> Self {
+        Self::Failed(why)
+    }
+}
+
 /// **Finish removing** (R-123, D-11, design §3.4 *Set aside*): the person's act on a
 /// `CouldNotFinish` mark, the one thing that may touch a set-aside entry. It rolls the mark
 /// forward from the step that failed, as the person's act, and the count starts again from the
@@ -909,43 +991,44 @@ pub fn finish_removing(
     mark: &Mark,
     now: jiff::Timestamp,
     say: &mut dyn FnMut(Say),
-) -> Result<super::super::RemovedLine, FailWhy> {
+) -> Result<super::super::RemovedLine, Unfinished> {
     let records = asked.records;
     let Some(trash) = asked.trash else {
-        return Err(FailWhy::Git(
-            "purlis removes no folder through its trash here".to_owned(),
-        ));
+        return Err(
+            FailWhy::Git("purlis removes no folder through its trash here".to_owned()).into(),
+        );
     };
     let _held = match records.lock_mark(mark) {
         Ok(Some(held)) => held,
-        Ok(None) => return Err(FailWhy::InUse),
-        Err(why) => return Err(FailWhy::of_io(&why)),
+        Ok(None) => return Err(FailWhy::InUse.into()),
+        Err(why) => return Err(FailWhy::of_io(&why).into()),
     };
     let steps = records
         .steps_of(mark.id)
         .map_err(|why| FailWhy::of_io(&why))?
         .ok_or_else(|| FailWhy::Git("its record cannot be found".to_owned()))?;
     let Some(Step::Marked(marked)) = steps.first() else {
-        return Err(FailWhy::Git(
-            "its record does not begin with its mark".to_owned(),
-        ));
+        return Err(FailWhy::Git("its record does not begin with its mark".to_owned()).into());
     };
     let could_not_finish = steps.iter().rev().find_map(|step| match step {
         Step::SetAside { why, .. } => Some(matches!(why, SetAsideWhy::CouldNotFinish(_))),
         _ => None,
     });
     if !set_aside_now(&steps) || could_not_finish != Some(true) {
-        return Err(FailWhy::Git(
-            "purlis finishes only a removal it could not finish".to_owned(),
-        ));
+        return Err(
+            FailWhy::Git("purlis finishes only a removal it could not finish".to_owned()).into(),
+        );
     }
-    match roll_forward(plane, asked, trash, mark, marked, asked.who, now, say) {
+    match roll_forward(plane, asked, trash, mark, marked, asked.who, true, now, say) {
         Rolled::Removed(line) => Ok(*line),
-        Rolled::Aside(Went::Stays(Removal::SetAside { why, .. })) => Err(match why {
-            SetAsideWhy::CouldNotDelete(fail) | SetAsideWhy::CouldNotFinish(fail) => fail,
-            _ => FailWhy::Git(CHANGED_WHILE_REMOVING.to_owned()),
-        }),
-        Rolled::Aside(_) => Err(FailWhy::Git(CHANGED_WHILE_REMOVING.to_owned())),
-        Rolled::Stopped(stopped) => Err(stopped.why),
+        // Set aside again: the window says why and where it is, as for any entry set aside.
+        Rolled::Aside(Went::Stays(Removal::SetAside { why, path })) => {
+            Err(Unfinished::SetAside { why, path })
+        }
+        Rolled::Aside(_) => Err(FailWhy::Git(CHANGED_WHILE_REMOVING.to_owned()).into()),
+        Rolled::Stopped(stopped) => Err(stopped.why.into()),
     }
 }
+
+#[cfg(test)]
+mod tests;

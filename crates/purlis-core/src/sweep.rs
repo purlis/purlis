@@ -389,38 +389,13 @@ impl FailWhy {
     /// word from spec.md's Window copy row owned by A3b.2, its first producer. `Because::DiskFull`
     /// says [`FailWhy::DiskFull`]'s words through here, never a copy.
     pub fn in_window(&self) -> String {
-        match self {
-            Self::InUse => {
-                "Something has files open in this folder. Close it there, then try again."
-                    .to_owned()
-            }
-            Self::NoPermission(why) => {
-                format!("purlis may not change this folder: {why}. Check who owns it.")
-            }
-            Self::DiskFull => said::DISK_FULL.to_owned(),
-            Self::NameTaken => "purlis could not move this folder out of the way: something else \
-                                took its place. Try again."
-                .to_owned(),
-            Self::PlaceTaken(path) => format!(
-                "Something else is now where this folder was (`{path}`). Move it, then try again."
-            ),
-            Self::GitBusy => "Git is busy in this folder. Try again in a moment.".to_owned(),
-            Self::Git(said) => format!("Git refused: {said}."),
-        }
+        said::fail_in_window(self)
     }
 
     /// **The after-act form** (R-197, D21.2's drafts): the reason in lower case with no next
     /// step, for "N stays: {short}." and the Explorer's "purlis could not remove it: {why}.".
     pub fn short(&self) -> String {
-        match self {
-            Self::InUse => "something has files open in it".to_owned(),
-            Self::NoPermission(why) => format!("purlis may not change it: {why}"),
-            Self::DiskFull => "the disk is too full to record it".to_owned(),
-            Self::NameTaken => "something else took its place".to_owned(),
-            Self::PlaceTaken(_) => "something else is where it was".to_owned(),
-            Self::GitBusy => "git is busy in it".to_owned(),
-            Self::Git(said) => format!("git refused: {said}"),
-        }
+        said::fail_short(self)
     }
 
     /// **The failure a system error of a move or a delete is** (R-197): `EACCES` and `EPERM`
@@ -1648,6 +1623,55 @@ pub mod said {
         }
     }
 
+    /// [`super::FailWhy::in_window`]: a step's failure in the window, with the next step.
+    pub fn fail_in_window(why: &super::FailWhy) -> String {
+        use super::FailWhy as F;
+        match why {
+            F::InUse => "Something has files open in this folder. Close it there, then try again."
+                .to_owned(),
+            F::NoPermission(why) => {
+                format!("purlis may not change this folder: {why}. Check who owns it.")
+            }
+            F::DiskFull => DISK_FULL.to_owned(),
+            F::NameTaken => "purlis could not move this folder out of the way: something else \
+                             took its place. Try again."
+                .to_owned(),
+            F::PlaceTaken(path) => format!(
+                "Something else is now where this folder was (`{path}`). Move it, then try again."
+            ),
+            F::GitBusy => "Git is busy in this folder. Try again in a moment.".to_owned(),
+            F::Git(said) => format!("Git refused: {}.", without_a_full_stop(said)),
+        }
+    }
+
+    /// [`super::FailWhy::short`]: a step's failure after the act, in lower case, with no next
+    /// step and no full stop of its own.
+    pub fn fail_short(why: &super::FailWhy) -> String {
+        use super::FailWhy as F;
+        match why {
+            F::InUse => "something has files open in it".to_owned(),
+            F::NoPermission(why) => {
+                format!("purlis may not change it: {}", without_a_full_stop(why))
+            }
+            F::DiskFull => "the disk is too full to record it".to_owned(),
+            F::NameTaken => "something else took its place".to_owned(),
+            F::PlaceTaken(_) => "something else is where it was".to_owned(),
+            F::GitBusy => "git is busy in it".to_owned(),
+            F::Git(said) => format!("git refused: {}", without_a_full_stop(said)),
+        }
+    }
+
+    /// The Explorer's line where step 10 through the trash failed (J-2), with
+    /// [`super::FailWhy::short`]'s reason.
+    pub fn could_not_remove(short: &str) -> String {
+        format!("purlis could not remove it: {short}.")
+    }
+
+    /// `said` without the full stops it ends with, so a sentence that adds its own has one.
+    fn without_a_full_stop(said: &str) -> &str {
+        said.trim_end().trim_end_matches('.')
+    }
+
     /// [`super::Because::StateUnwritable`] (design §3.8), with why.
     pub fn state_unwritable(why: &str) -> String {
         format!("purlis could not write its own records: {why}.")
@@ -2082,7 +2106,7 @@ pub mod trash;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
 #[cfg(unix)]
-pub use removing::moving::{failures, finish_removing};
+pub use removing::moving::{Unfinished, failures, finish_removing};
 #[cfg(all(unix, any(test, feature = "test-support")))]
 mod volume;
 pub use schedule::{Freshness, Pending, Schedule, Timestamp};

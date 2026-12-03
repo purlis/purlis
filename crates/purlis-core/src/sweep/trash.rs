@@ -65,7 +65,8 @@ pub trait Rename: Send + Sync {
     ) -> io::Result<()>;
 
     /// **The move back** (step 11, A3b.2): `name` in the mark folder `from` holds, renamed back
-    /// into the folder `into` holds as `to`; a test makes it fail. On the disk, one `renameat`.
+    /// into the folder `into` holds as `to`; a test makes it fail. On the disk, one rename that
+    /// never replaces what stands at `to`.
     fn rename_back(
         &self,
         from: &PrivateDirectory,
@@ -151,9 +152,10 @@ pub enum Refused {
     /// The folder is no folder purlis moves: not there, not a directory, or a link.
     #[error("purlis did not move {path}: {why}")]
     Source { path: String, why: String },
-    /// A trash place is not a plain folder of purlis's own, or could not be made.
+    /// A trash place is not a plain folder of purlis's own, or could not be made, with the
+    /// system's own error: a full disk is told from a permission's by it (R-197).
     #[error("purlis did not use the trash {path}: {why}")]
-    Trash { path: String, why: String },
+    Trash { path: String, why: io::Error },
     /// What the rename moved is not the folder whose identity was read: it was put back.
     #[error("purlis did not move {path}: {why}")]
     Swapped { path: String, why: String },
@@ -211,7 +213,7 @@ pub fn move_in(
         }
         .map_err(|why| Refused::Trash {
             path: trash.path().join(&mark).display().to_string(),
-            why: why.to_string(),
+            why,
         })?;
         // The mark folder holds the renamed folder and nothing else.
         match entry.is_empty() {
@@ -219,13 +221,16 @@ pub fn move_in(
             Ok(false) => {
                 return Err(Refused::Trash {
                     path: entry.path().display().to_string(),
-                    why: "it already holds something".to_owned(),
+                    why: io::Error::new(
+                        io::ErrorKind::DirectoryNotEmpty,
+                        "it already holds something",
+                    ),
                 });
             }
             Err(why) => {
                 return Err(Refused::Trash {
                     path: entry.path().display().to_string(),
-                    why: why.to_string(),
+                    why,
                 });
             }
         }
@@ -249,7 +254,7 @@ pub fn move_in(
                 // Nothing of this mark is left in a place it did not go to.
                 trash.remove_dir(&mark).map_err(|also| Refused::Trash {
                     path: entry.path().display().to_string(),
-                    why: format!("the folder is on another disk, and its empty mark folder could not be taken away: {also}"),
+                    why: io::Error::new(also.kind(), format!("the folder is on another disk, and its empty mark folder could not be taken away: {also}")),
                 })?;
             }
             Err(why) => {
@@ -301,11 +306,6 @@ pub fn move_back(
         .strip_prefix(&anchor)
         .map_err(|_| failed(io::Error::other("it is not below its workspace")))?;
     let into = HeldDirectory::open_below(&anchor, below).map_err(failed)?;
-    match into.stat(piece) {
-        Ok(_) => return Err(PutBack::PlaceTaken(folder.display().to_string())),
-        Err(why) if why.kind() == io::ErrorKind::NotFound => {}
-        Err(why) => return Err(failed(why)),
-    }
     let (root, mark) = match place.at {
         PlaceRoot::State => (places.state, place_mark(place)?),
         PlaceRoot::Project => (places.project_state, place_mark(place)?),
@@ -325,9 +325,16 @@ pub fn move_back(
     .map_err(failed)?;
     let entry = trash.open_dir(&mark, false).map_err(failed)?;
     the_same(&entry, piece, (dev, ino)).map_err(|why| failed(io::Error::other(why)))?;
+    // One rename that never replaces: something at the folder's place, made at any moment
+    // before it, is found by the rename itself, never by a look first.
     rename
         .rename_back(&entry, piece, &into, piece)
-        .map_err(failed)?;
+        .map_err(|why| match why.kind() {
+            io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty => {
+                PutBack::PlaceTaken(folder.display().to_string())
+            }
+            _ => failed(why),
+        })?;
     // The folder is back: an empty mark folder left behind is only said in the log.
     if let Err(why) = trash.remove_dir(&mark) {
         tracing::warn!("purlis: a put-back folder's empty mark folder stays: {why}");
@@ -516,37 +523,43 @@ fn trash_folder(
     place: &Path,
 ) -> Result<PrivateDirectory, Refused> {
     let path = place.join(DIR);
-    let refused = |why: String| Refused::Trash {
+    let refused = |why: io::Error| Refused::Trash {
         path: path.display().to_string(),
         why,
     };
     let trash = match root {
         // The app state is purlis's own folder, made this user's alone where it is made.
         PlaceRoot::State => {
-            crate::contain::no_link_on_the_way(place, &path)
-                .map_err(|why| refused(why.to_string()))?;
+            crate::contain::no_link_on_the_way(place, &path).map_err(refused)?;
             PrivateDirectory::open_existing(place)
                 .and_then(|state| state.open_dir(DIR, true))
-                .map_err(|why| refused(why.to_string()))?
+                .map_err(refused)?
         }
         // The project's state folder is reached from the plane, a part at a time; its own mode
         // is the project's and is left as it is.
         PlaceRoot::Project => {
-            crate::contain::no_link_on_the_way(places.plane, &path)
-                .map_err(|why| refused(why.to_string()))?;
-            let below = place
-                .strip_prefix(places.plane)
-                .map_err(|_| refused("it is not in the project".to_owned()))?;
+            crate::contain::no_link_on_the_way(places.plane, &path).map_err(refused)?;
+            let below = place.strip_prefix(places.plane).map_err(|_| {
+                refused(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "it is not in the project",
+                ))
+            })?;
             let held = HeldDirectory::open_below(places.plane, below)
                 .and_then(|state| state.private_dir(DIR, true))
-                .map_err(|why| refused(why.to_string()))?;
+                .map_err(refused)?;
             // One reserve per volume written to: this place's, at its first use.
             reserve_at(place);
             held
         }
-        PlaceRoot::Plane => return Err(refused("the project's root holds no trash".to_owned())),
+        PlaceRoot::Plane => {
+            return Err(refused(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the project's root holds no trash",
+            )));
+        }
     };
-    never_indexed(&trash).map_err(|why| refused(why.to_string()))?;
+    never_indexed(&trash).map_err(refused)?;
     Ok(trash)
 }
 

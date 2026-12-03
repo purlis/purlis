@@ -48,6 +48,8 @@ struct Kept {
     manifests: Vec<(ulid::Ulid, Vec<u8>)>,
     /// Whether keeping a manifest fails, as an unwritable trash does.
     manifest_unwritable: bool,
+    /// Whether reading a kept manifest back fails, as one damaged on the disk does.
+    manifest_unreadable: bool,
     /// The error every Removed line is refused with, where one is set: a roll-forward that
     /// fails at step 14 while the intent record still takes its lines (R-119).
     removed_fails: Option<io::ErrorKind>,
@@ -121,6 +123,12 @@ impl Memory {
     /// From now on a tree manifest cannot be kept, as where its place cannot be written (R-110).
     pub fn manifest_unwritable(&self) {
         self.kept().manifest_unwritable = true;
+    }
+
+    /// From now on a kept tree manifest cannot be read back, or, with `false`, is read again:
+    /// a delete that waits for the next run while every line is still written (R-119).
+    pub fn manifest_unreadable(&self, unreadable: bool) {
+        self.kept().manifest_unreadable = unreadable;
     }
 
     /// From now on every Removed line is refused with `kind`, or, with `None`, taken again: the
@@ -375,6 +383,12 @@ impl Records for Memory {
 
     fn kept_manifest(&self, mark: &Mark, tree: &str) -> io::Result<Vec<u8>> {
         let kept = self.read()?;
+        if kept.manifest_unreadable {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the fake's kept manifest cannot be read",
+            ));
+        }
         let lines = kept
             .manifests
             .iter()

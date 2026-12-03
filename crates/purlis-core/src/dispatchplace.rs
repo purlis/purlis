@@ -1522,10 +1522,7 @@ fn the_window_says(
     // Step 10 refused through the trash (J-2): the folder is where it was, and the failure's
     // short form says why. Production's own failures at `Moved` keep their sentence below.
     if through_trash && failure.step == sweep::StepKind::Moved && stands(folder) == Some(true) {
-        return Err(format!(
-            "purlis could not remove it: {}.",
-            failure.why.short()
-        ));
+        return Err(sweep::said::could_not_remove(&failure.why.short()));
     }
     let why = why.unwrap_or_else(|| "the removal stopped".to_owned());
     // Only a stop at the branch or removed line, written once the folder went, says it is gone.

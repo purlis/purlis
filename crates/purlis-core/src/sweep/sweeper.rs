@@ -451,7 +451,8 @@ pub fn run_once_through(
             jiff::Timestamp::from_millisecond(i64::try_from(trash.time().wall()).ok()?).ok()
         })
         .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-    if asked.trash.is_some() {
+    // Rolled forward here only where the run itself does not: never twice a run.
+    if asked.trash.is_some() && !super::reading::settles_owned(&asked) {
         for ws in asked.scope.workspaces() {
             super::removing::settle_owned(
                 with.plane,
