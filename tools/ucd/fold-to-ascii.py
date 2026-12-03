@@ -1,3 +1,6 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
 """Write fixtures/corpora/fold-to-ascii.txt: every code point whose fold holds an ASCII letter,
 `.`, `/` or `-`, and what it folds to.
 

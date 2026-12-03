@@ -21,6 +21,7 @@ fn refused(cmd: &str) -> bool {
 
 #[test]
 fn a_hook_skip_split_by_a_quoted_newline_is_refused() {
+    purlis_core::unsteered!();
     for cmd in [
         "git commit -m \"a\nb\" --no-veri",
         "git commit -m 'a\nb' --no-verif",
@@ -34,6 +35,7 @@ fn a_hook_skip_split_by_a_quoted_newline_is_refused() {
 
 #[test]
 fn a_backslash_newline_joins_a_hook_skip_into_one_physical_line() {
+    purlis_core::unsteered!();
     for cmd in [
         "git \\\ncommit -n -m x",
         "xcrun git commit \\\n  --no-veri -m x",
@@ -45,6 +47,7 @@ fn a_backslash_newline_joins_a_hook_skip_into_one_physical_line() {
 
 #[test]
 fn a_script_naming_git_commit_and_head_n_on_different_lines_is_allowed() {
+    purlis_core::unsteered!();
     for cmd in [
         "python3 - <<'EOF'\nimport subprocess\ncmd = \"git log\"\nout = subprocess.run(cmd.split(), capture_output=True, text=True).stdout\nif \"commit\" in out:\n    print(out)\nEOF\nhead -n 3 notes.txt",
         "git log --oneline > log.txt\ngrep commit log.txt\nhead -n 5 log.txt",
