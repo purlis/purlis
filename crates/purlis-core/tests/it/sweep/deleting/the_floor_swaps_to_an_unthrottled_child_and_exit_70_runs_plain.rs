@@ -8,7 +8,7 @@
 use std::sync::atomic::Ordering;
 
 use purlis_core::background::Platform;
-use purlis_core::forge::budget::{Time as _, VirtualClock};
+use purlis_core::forge::budget::VirtualClock;
 use purlis_core::sweep::FullVolume;
 use purlis_core::sweep::Limits;
 use purlis_core::sweep::queue::{Later as _, Queue};
@@ -38,7 +38,9 @@ fn the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain() {
     let limits = Limits::default();
 
     // The floor reached while a throttled child runs: it is stopped, an unthrottled one ends it.
-    let spy = Spy::scripted(&[(usize::MAX, Some(0)), (0, Some(0))]);
+    // The throttled child would end by itself after a few polls, so a queue that never swaps
+    // fails the asserts below rather than waiting for ever.
+    let spy = Spy::scripted(&[(3, Some(0)), (0, Some(0))]);
     let room = FullVolume::new();
     let clock = VirtualClock::new(1_764_000_000_000, 0);
     let q = queue(&spy, &room, &clock, &limits);
@@ -49,6 +51,16 @@ fn the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain() {
         clock.until_waiting(1);
         room.set_free(Some(limits.floor - 1));
         clock.advance(limits.deleter_poll.as_millis() as u64);
+        // Each later wait of the pass's moved on, a bounded number of times.
+        let mut advances = 0;
+        while !pass.is_finished() {
+            if !clock.waiting_for().is_empty() {
+                assert!(advances < 10, "the pass ended within ten polls");
+                advances += 1;
+                clock.advance(limits.deleter_poll.as_millis() as u64);
+            }
+            std::thread::yield_now();
+        }
         pass.join().unwrap()
     });
     assert_eq!(spy.stopped.load(Ordering::SeqCst), 1, "{passed:?}");
@@ -59,7 +71,6 @@ fn the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain() {
     assert_eq!(started[1].0.last(), Some(&mark.to_string().into()));
     assert_eq!(passed.done, [mark]);
     assert_eq!(passed.swapped, 1);
-    let _ = clock.monotonic();
 
     // The wrapper exits 70: plain, and the fact kept.
     let spy = Spy::scripted(&[(0, Some(70)), (0, Some(0))]);

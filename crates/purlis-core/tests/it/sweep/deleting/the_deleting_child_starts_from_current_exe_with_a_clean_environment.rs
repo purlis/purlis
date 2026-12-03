@@ -25,7 +25,15 @@ fn the_deleting_child_starts_from_current_exe_with_a_clean_environment() {
     let room = FullVolume::new();
     let clock = VirtualClock::new(1_764_000_000_000, 0);
     let mark = super::fresh();
-    let q = Queue::here(&room, &clock, &limits).unwrap();
+    // A run whose data home is not the one the child finds hands nothing on.
+    let elsewhere = tempfile::tempdir().unwrap();
+    assert!(
+        Queue::here(elsewhere.path(), &room, &clock, &limits)
+            .unwrap()
+            .is_none()
+    );
+    let data = child::os_data_home().expect("this account's data home");
+    let q = Queue::here(&data, &room, &clock, &limits).unwrap().unwrap();
     let exe = std::env::current_exe().unwrap();
     let plain = q.command(mark, false);
     assert_eq!(

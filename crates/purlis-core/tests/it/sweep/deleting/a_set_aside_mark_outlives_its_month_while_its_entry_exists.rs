@@ -3,7 +3,8 @@
 
 //! **R-121: a set-aside mark never expires while its entry exists** (design §3.4, §3.6), on T1's
 //! clock: 40 days on, a set-aside mark with its entry there, and its kept manifest, survive the
-//! expiry rule; with the entry gone it expires; a mark not set aside expires at its age.
+//! expiry rule; with the entry gone it expires; a mark that ended expires at its age, and one
+//! still under way never does.
 
 use purlis_core::forge::budget::{Time as _, VirtualClock};
 use purlis_core::sweep::intent::mark_expires;
@@ -45,4 +46,12 @@ fn a_set_aside_mark_outlives_its_month_while_its_entry_exists() {
         bytes: 0,
     }];
     assert!(mark_expires(mark, &deleted, true, now(&clock), keep_for));
+    // A mark still under way, its delete waiting, never expires: the child needs its record.
+    let waiting = vec![Step::Deleting {
+        ts: "2025-11-24T16:00:00Z".to_owned(),
+    }];
+    assert!(
+        !mark_expires(mark, &waiting, true, now(&clock), keep_for),
+        "a delete under way"
+    );
 }
