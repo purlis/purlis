@@ -81,8 +81,9 @@ pub fn records_for(
     #[cfg(unix)]
     {
         let state = crate::appstate::made(root)?;
-        let records =
-            crate::sweep::intent::StateRecords::at(&state).with_project(&crate::names::state(root));
+        let records = crate::sweep::intent::StateRecords::at(&state)
+            .with_project(&crate::names::state(root))
+            .with_plane(root);
         let full = |why: &std::io::Error| why.kind() == std::io::ErrorKind::StorageFull;
         match records.ready() {
             Err(why) if !full(&why) => return Err(why.to_string()),
@@ -400,6 +401,7 @@ pub fn prune(
             trigger: crate::sweep::Trigger::Prune,
             sizes: sizes.as_ref(),
             mounts: None,
+            trash: None,
         },
         now,
         &mut said,

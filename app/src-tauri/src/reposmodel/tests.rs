@@ -626,3 +626,68 @@ pub(crate) async fn answer(
 pub(crate) mod kept;
 #[path = "tests/status.rs"]
 mod status;
+
+/// **A row's words state the sweeper's own limits** (M1, R-003): the assembly takes the limits
+/// the project's sweeper was built with, never a copy of the defaults.
+#[test]
+fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
+    use purlis_core::reposmodel::WorkingKind;
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, Limits, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "quiet".to_owned(),
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![ListedFolder {
+                    folder: folder.clone(),
+                    branch: Some("quiet".to_owned()),
+                    path: PathBuf::from("/plane/.worktrees/api/quiet"),
+                    gone: false,
+                }],
+            },
+        )]
+        .into(),
+        answers: [(
+            folder,
+            Answer {
+                answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+                at,
+                stale: false,
+            },
+        )]
+        .into(),
+        ..Seen::default()
+    };
+    let working = |limits: Limits| {
+        let measured = super::Measured {
+            limits,
+            ..super::Measured::default()
+        };
+        super::assembled_with(Some(&seen), &measured).workspaces[0].repos[0].folders[0]
+            .working
+            .clone()
+    };
+
+    // Untouched for a time not known: idle for the whole of the sweeper's limit.
+    let five_days = Limits {
+        dormant_after: std::time::Duration::from_secs(5 * 24 * 60 * 60),
+        ..Limits::default()
+    };
+    assert_eq!(
+        working(five_days),
+        Some(WorkingKind::Idle { dormant_in_days: 5 })
+    );
+    assert_eq!(
+        working(Limits::default()),
+        Some(WorkingKind::Idle { dormant_in_days: 7 })
+    );
+}

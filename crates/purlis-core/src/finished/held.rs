@@ -99,13 +99,15 @@ fn said(title: Option<&str>, number: Option<u32>) -> String {
 /// **Text anyone could write, as one plain line** (D28.14): a chat's title, or the reason git
 /// holds for a lock (C45). Its control characters part words, what draws as nothing or turns
 /// the text around goes, and it is cut at a word to at most [`A_TITLE_SAYS_AT_MOST`]
-/// characters. `None` where nothing is left to say.
-pub(crate) fn one_line(text: &str) -> Option<String> {
+/// characters. `None` where nothing is left to say. What goes is every character
+/// [`crate::worktree::name::unseen`] names, the one test of D28.14's characters.
+pub fn one_line(text: &str) -> Option<String> {
     // A control character (a line end, a tab, a bell) parts words; what draws as nothing, or
     // turns the text around, goes.
     let spaced: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !crate::worktree::name::unseen(*c))
         .collect();
     let words: Vec<String> = purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
         .split_whitespace()
