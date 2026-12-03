@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796314345093,
+  "lastUpdate": 1796319325348,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67662,6 +67662,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2213035,
             "unit": "ms",
             "extra": "median of 5 runs: 100.575, 100.851, 101.221, 101.873, 103.239 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7afc7e4fa3a975d47e6f51c4f7320ba8467c82d4",
+          "message": "Window bench: L2 layout cases find a split tab by its name, and wait for the artifact's page (fixes main's budget run, #8795) (#8815)\n\n* Window bench: the L2 layout cases find a split tab by its name, and open the away tab after the artifact's page (#8795)\n\nMain's budget run (macos-max) failed from 842bd2d2da on: three L2 rows not recorded.\n\n- Three panes: the second move beside looked the heavy tab up by its whole text, which a split\n  tab's picture adds ', split, 2 panes' to, so it found no 'shell 8'. tabButton now reads the\n  tab's label part.\n- Artifact: the away tab was opened as soon as the artifact's frame was laid out, while its\n  page's first open was in flight, and the shell started in it reached no pane in 30 s (1 attempt\n  of 4 passed). A new 'layout shown' job waits, pressing nothing, until the tab is shown whole,\n  its page open, and the case waits for it first. 'next pane' now says which tab was in front\n  when no pane opened.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y7Y85EPXEQMX194PRQ2ANJ\nPurlis-Persona: steward\n\n* Window bench: the name of the tab in front is read as a tab is found, by its label (#8795)\n\nReview follow-up: selectedTab answered a split tab's whole text, which tabButton no longer finds,\nand an empty one as ''. Both now read the label part, and empty is undefined.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Y7Y85EPXEQMX194PRQ2ANJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T16:50:07Z",
+          "tree_id": "ea01ed5c239ce1226013476939d933bec56a549e",
+          "url": "https://github.com/purlis/purlis/commit/7afc7e4fa3a975d47e6f51c4f7320ba8467c82d4"
+        },
+        "date": 1796319314311,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5708070000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.566, 0.568, 0.571, 0.580, 0.599 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.359721,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.311, 16.334, 16.360, 16.414, 16.451 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.967938,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.177, 100.926, 100.968, 101.170, 102.331 ms"
           }
         ]
       }
