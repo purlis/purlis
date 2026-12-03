@@ -8,6 +8,7 @@ import { SettingActions } from "./settings/components";
 import { Button } from "./ui/button/Button";
 import { Card } from "./ui/card/Card";
 import { Dialog } from "./ui/dialog/Dialog";
+import { forgeAccountsChanged } from "./ForgeSignInEnded";
 
 type Step =
   | { at: "asking" }
@@ -64,6 +65,9 @@ export function ForgeCiPermission({
           .catch(refused)
           .then((ended) => {
             flow = undefined;
+            // Whatever it ended in, the account may have changed: every list of accounts in this
+            // window reads again, so Settings shows "CI files allowed" without being reopened.
+            forgeAccountsChanged();
             if (left) return;
             if (ended.status === "ok") setStep({ at: "done", answer: ended.data });
             else setStep({ at: "ended", why: ended.error });

@@ -94,6 +94,10 @@ enum Val {
     Obj(Vec<(String, Val)>),
     /// `null`, given or written.
     Null,
+    /// `true` or `false`, given or written.
+    Bool,
+    /// An enum value written in the document (`CLOSED`); given in variables, an enum is a string.
+    Enum(String),
     Other,
 }
 
@@ -103,6 +107,7 @@ fn from_json(json: &Json) -> Val {
         Json::Array(items) => Val::List(items.iter().map(from_json).collect()),
         Json::Object(map) => Val::Obj(map.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()),
         Json::Null => Val::Null,
+        Json::Bool(_) => Val::Bool,
         _ => Val::Other,
     }
 }
@@ -137,6 +142,8 @@ impl Vars<'_> {
                     .collect::<Result<_, ()>>()?,
             ),
             Value::Null => Val::Null,
+            Value::Boolean(_) => Val::Bool,
+            Value::Enum(name) => Val::Enum(name.clone()),
             _ => Val::Other,
         })
     }
@@ -219,6 +226,67 @@ pub(super) fn merge_act(kind: Kind, name: &str) -> Option<crate::mergehold::Land
     }
 }
 
+/// **Whether a commit id reads as one**: hex digits, at least seven and at most a SHA-256's 64.
+/// `HEAD` or a branch name is no pin: the forge would read it as whatever it names then.
+pub(super) fn is_commit_id(text: &str) -> bool {
+    (7..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// **Whether a document merges a pull request without naming the head it merges** (#8712): any
+/// of its merge-now mutations ([`merge_act`] is [`LandAs::Merge`](crate::mergehold::LandAs)) with
+/// no `expectedHeadOid` (GitHub) or `sha` (GitLab) that [`is_commit_id`], or with more than one.
+/// A document that does not read counts as one. The merge routes carry only a pinned merge: the
+/// forge merges it only while the head is the commit named, so what is merged is what was asked.
+pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
+    use crate::mergehold::LandAs;
+    let pin = match kind {
+        Kind::GitHub => "expectedHeadOid",
+        Kind::GitLab => "sha",
+    };
+    let Ok(json) = serde_json::from_slice::<Json>(body) else {
+        return true;
+    };
+    let Some(Json::String(query)) = json.get("query") else {
+        return true;
+    };
+    let empty = serde_json::Map::new();
+    let given = match json.get("variables") {
+        None | Some(Json::Null) => &empty,
+        Some(Json::Object(map)) => map,
+        Some(_) => return true,
+    };
+    let Some(parsed) = parse(query) else {
+        return true;
+    };
+    parsed.definitions.iter().any(|definition| {
+        let Definition::Operation(OperationDefinition::Mutation(mutation)) = definition else {
+            return false;
+        };
+        let vars = Vars {
+            given,
+            defaults: defaults(&mutation.variable_definitions),
+        };
+        mutation.selection_set.items.iter().any(|selection| {
+            // A mutation reads only fields ([`Context::check_mutation`]): anything else is not
+            // known to pin.
+            let Selection::Field(field) = selection else {
+                return true;
+            };
+            if merge_act(kind, &field.name) != Some(LandAs::Merge) {
+                return false;
+            }
+            let mut pins = Vec::new();
+            for (_, value) in &field.arguments {
+                let Ok(val) = vars.resolve(value) else {
+                    return true;
+                };
+                collect_named(pin, &val, &mut pins);
+            }
+            !matches!(pins.as_slice(), [one] if is_commit_id(one))
+        })
+    })
+}
+
 /// What a chat is told when it asks for auto-merge, which is refused and never held: it pins the
 /// head only when it is turned on, so the forge would merge any head pushed later, unseen.
 pub(super) fn unheld_merge_said(kind: Kind, name: &str) -> Option<&'static str> {
@@ -248,6 +316,54 @@ pub(super) fn strategy_said(kind: Kind, body: &[u8]) -> Option<&'static str> {
     let (name, arguments) = mutation_arguments(body)?;
     (name == "mergeRequestAccept" && has_key(&arguments, &["strategy", "autoMergeStrategy"]))
         .then_some(STRATEGY_SAID)
+}
+
+/// **What `updatePullRequest` may say** (#8677): what REST's `PATCH pulls/{n}` takes (`title`,
+/// `body`, `base`, `state` open or closed, `maintainer_can_modify`), the milestone #8360 carries
+/// (placed in the same repo by [`Context::check_milestones`]), and one `pullRequestId`, which
+/// [`Context::check_scoped`] ties to an allowed repo. `labelIds` is read with every mutation's
+/// (`LabelById` unless it names nothing); `assigneeIds` and `projectIds`, which gh sends empty
+/// beside other metadata, only where they name nothing. Its one argument is `input`, an object.
+/// Anything else is [`Refusal::GraphqlEditNotCarried`]: a key the proxy was not told of (a merge
+/// or auto-merge one included) is refused, never forwarded unread.
+fn check_pull_request_edit(
+    arguments: &[(String, Value<'_, String>)],
+    vars: &Vars<'_>,
+) -> Result<(), Refusal> {
+    let [(name, value)] = arguments else {
+        return Err(Refusal::GraphqlEditNotCarried);
+    };
+    let input = match vars.resolve(value) {
+        Ok(Val::Obj(fields)) if name == "input" => fields,
+        _ => return Err(Refusal::GraphqlEditNotCarried),
+    };
+    let text = |v: &Val| matches!(v, Val::Str(_) | Val::Null);
+    let mut names_a_pull = false;
+    for (key, val) in &input {
+        let carried = match key.as_str() {
+            "pullRequestId" => {
+                names_a_pull = matches!(val, Val::Str(_));
+                names_a_pull
+            }
+            "title" | "body" | "baseRefName" | "clientMutationId" | MILESTONE_KEY => text(val),
+            "state" => match val {
+                Val::Str(s) | Val::Enum(s) => s == "OPEN" || s == "CLOSED",
+                v => matches!(v, Val::Null),
+            },
+            "maintainerCanModify" => matches!(val, Val::Bool | Val::Null),
+            "labelIds" => true,
+            "assigneeIds" | "projectIds" => names_nothing(val),
+            _ => false,
+        };
+        if !carried {
+            return Err(Refusal::GraphqlEditNotCarried);
+        }
+    }
+    if names_a_pull {
+        Ok(())
+    } else {
+        Err(Refusal::GraphqlEditNotCarried)
+    }
 }
 
 /// Whether `val` holds any of `keys` as a field, at any depth.
@@ -360,6 +476,17 @@ pub(super) fn merge_target(
 fn named_mutation_refusal(name: &str) -> Refusal {
     let n = name.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    // `gh pr edit --add-label` and `--add-assignee` (#8677): labels go by id, which REST names
+    // by name; assignees go by id, and no route of a chat's sets them.
+    if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
+        return Refusal::LabelById;
+    }
+    if n == "addassigneestoassignable"
+        || n == "removeassigneesfromassignable"
+        || n == "replaceactorsforassignable"
+    {
+        return Refusal::GraphqlEditNotCarried;
+    }
     if has(&["automerge", "auto_merge"])
         || n == "mergepullrequest"
         || n == "enqueuepullrequest"
@@ -1182,6 +1309,9 @@ impl<'d> Context<'_, 'd> {
             {
                 return Err(named_mutation_refusal(&field.name));
             }
+            if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
+                check_pull_request_edit(&field.arguments, vars)?;
+            }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
                 let val = vars
@@ -1205,10 +1335,16 @@ impl<'d> Context<'_, 'd> {
                 // `updatePullRequestBranch`'s `updateMethod` is an enum (`MERGE` or `REBASE`) that
                 // says how the base is brought into the branch, not a command a bot reads: gh
                 // sends it for `gh pr update-branch`, and `MERGE` would read as a merge label.
-                let texts = if field.name == "updatePullRequestBranch" {
-                    strings(&without_update_method(&val))
-                } else {
-                    strings(&val)
+                // A merge's `mergeMethod` is an enum too (`MERGE`, `SQUASH` or `REBASE`), which
+                // gh's pull request merge sends, and `MERGE` would read as a merge label (#8712).
+                let texts = match field.name.as_str() {
+                    "updatePullRequestBranch" => {
+                        strings(&without_enum(&val, "updateMethod", &["MERGE", "REBASE"]))
+                    }
+                    name if self.merging && merge_mutation(self.kind, name) => strings(
+                        &without_enum(&val, "mergeMethod", &["MERGE", "SQUASH", "REBASE"]),
+                    ),
+                    _ => strings(&val),
                 };
                 if texts.iter().any(|text| commands::has_merge_command(text)) {
                     return Err(Refusal::MergeCommand);
@@ -1551,18 +1687,17 @@ fn names_nothing(val: &Val) -> bool {
 /// The key a milestone is named by in a mutation's input, on both forges.
 const MILESTONE_KEY: &str = "milestoneId";
 
-/// `val` without an `updateMethod` that is one of the two enum values the forge takes. Any other
-/// value under that key stays, and is read as text like the rest.
-fn without_update_method(val: &Val) -> Val {
+/// `val` without a `key` whose value is one of the enum values `words` the forge takes for it.
+/// Any other value under that key stays, and is read as text like the rest.
+fn without_enum(val: &Val, key: &str, words: &[&str]) -> Val {
     match val {
         Val::Obj(fields) => Val::Obj(
             fields
                 .iter()
                 .filter(|(k, v)| {
-                    !(k == "updateMethod"
-                        && matches!(v, Val::Str(s) if s == "MERGE" || s == "REBASE"))
+                    !(k == key && matches!(v, Val::Str(s) if words.contains(&s.as_str())))
                 })
-                .map(|(k, v)| (k.clone(), without_update_method(v)))
+                .map(|(k, v)| (k.clone(), without_enum(v, key, words)))
                 .collect(),
         ),
         other => other.clone(),
@@ -1590,7 +1725,7 @@ fn strings(val: &Val) -> Vec<String> {
         Val::Str(s) => vec![s.clone()],
         Val::List(items) => items.iter().flat_map(strings).collect(),
         Val::Obj(fields) => fields.iter().flat_map(|(_, v)| strings(v)).collect(),
-        Val::Null | Val::Other => Vec::new(),
+        Val::Null | Val::Bool | Val::Enum(_) | Val::Other => Vec::new(),
     }
 }
 

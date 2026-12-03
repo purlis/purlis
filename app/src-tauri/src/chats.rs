@@ -928,6 +928,16 @@ pub struct Chats {
     /// The runs ended so that the same chat starts again at once (ADR 0067 as amended
     /// 2026-10-16): their program's end is no end of the chat, and is taken as none.
     replacing: Mutex<std::collections::HashSet<u32>>,
+    /// The chats, by id, whose start under way is a restart owed solely to hand a chat put back
+    /// a forge route (#7962): held to the route its earlier run still has, or not started
+    /// (#8673). Marked by [`Self::restart`] for that one start alone.
+    #[cfg(feature = "forge-wiring")]
+    held_to_its_route: Mutex<std::collections::HashSet<String>>,
+    /// The chats, by id, a grant was taken back from ([`Self::revoke`], Keep blocked) or whose
+    /// restart the person asked for ([`Self::ask_restart`]) since they last restarted: their
+    /// next restart may narrow them, so nothing holds it back (#8673, #8704).
+    #[cfg(feature = "forge-wiring")]
+    narrowed_since: Mutex<std::collections::HashSet<String>>,
     late_notes: Mutex<HashMap<u32, Vec<String>>>,
     /// The chats told what their settings left out on the way to a runner, by session, so a chat
     /// started again says it once (#3867).
@@ -1705,6 +1715,24 @@ pub const A_NEW_FORGE_ROUTE: &str = "⬢ purlis: started again on this conversat
     because purlis restarted, and the forge route this chat's git and gh used went with it. It \
     has a new route now, so git push and gh reach the forge again.";
 
+/// Whether a restart owed `told` is owed solely to hand a chat put back a forge route (#7962,
+/// [`A_NEW_FORGE_ROUTE`]): the one restart held to the route its earlier run still has (#8673).
+/// One the person asked for, with nothing to tell, or one owed anything besides, is not.
+#[cfg(feature = "forge-wiring")]
+fn owed_only_a_new_route(told: &[String]) -> bool {
+    !told.is_empty() && told.iter().all(|one| one == A_NEW_FORGE_ROUTE)
+}
+
+/// What [`Chats::take_route_hold`] took for one restart (#8673, #8704): the chat's id where the
+/// restart is held to its earlier run's route, and where it had been narrowed since it last
+/// restarted, which a restart that does not start puts back.
+#[cfg(feature = "forge-wiring")]
+#[derive(Debug, PartialEq, Eq)]
+struct RouteHold {
+    held: Option<String>,
+    narrowed: Option<String>,
+}
+
 /// **A grant reserved for one chat and not kept yet** ([`Chats::reserve_grant`], #2454): it
 /// is held by nothing but this, so no start, no Granted list, no live ask and no later Allow
 /// sees it until [`Chats::commit_grant`] keeps it, once its audit is written. Dropped, it was
@@ -1942,6 +1970,10 @@ impl Chats {
             project_settings: crate::projectsettings::Watch::new(),
             sizes: Mutex::new(HashMap::new()),
             replacing: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(feature = "forge-wiring")]
+            held_to_its_route: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(feature = "forge-wiring")]
+            narrowed_since: Mutex::new(std::collections::HashSet::new()),
             floorless: Mutex::new(HashMap::new()),
             untaken: Mutex::new(HashMap::new()),
             one_jobs: Mutex::new(std::collections::HashSet::new()),
@@ -3466,6 +3498,9 @@ impl Chats {
             }
         };
         let size = self.last_size(session);
+        // **Never held to its earlier run's route** (#8673): that run ends below, before this
+        // one starts, so a start refused for want of a route would leave the chat with no
+        // program at all. Only [`Self::restart`] marks a start held.
         lock(&self.replacing).insert(session);
         // Said while its program still runs, so its end is written `superseded` (ADR 0076
         // §2) wherever the event log is written, before its close is heard there.
@@ -3685,6 +3720,14 @@ impl Chats {
             return Err(format!(
                 "purlis did not restart chat {session}: it is not open."
             ));
+        }
+        // **An asked restart is never held to its route** (#8704): it is how a tightening of
+        // the project's settings (a host or folder revoked for every chat, a pin or policy
+        // changed) reaches a running chat. Marked even while a restart is under way: should that
+        // one fail, its retry is not held either.
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = self.id_of(session) {
+            lock(&self.narrowed_since).insert(id);
         }
         // Read on its own: a lock is never taken while another of these is held.
         let restarting = lock(&self.restarting).contains(&session);
@@ -4013,6 +4056,12 @@ impl Chats {
         if ended {
             self.took_back(id);
         }
+        drop(grants);
+        // Narrowed, as a Revoke is: its next restart is never held to its route (#8704).
+        #[cfg(feature = "forge-wiring")]
+        if ended {
+            lock(&self.narrowed_since).insert(id.to_owned());
+        }
         ended
     }
 
@@ -4220,6 +4269,11 @@ impl Chats {
         if revoked {
             self.took_back(id);
         }
+        drop(grants);
+        #[cfg(feature = "forge-wiring")]
+        if revoked {
+            lock(&self.narrowed_since).insert(id.to_owned());
+        }
         revoked
     }
 
@@ -4246,6 +4300,18 @@ impl Chats {
                 "purlis did not restart chat {session}: it is owed no restart."
             ));
         };
+        // **Held to its route only where the restart hands one back and nothing else** (#8673):
+        // a restart owed for anything besides, a tightening above all (a grant revoked or taken
+        // back, a pin narrowed), always starts, with no route if none can be made, as it did
+        // before; the old program never keeps what was taken back from it.
+        // The mark is taken now, before this start compiles what the chat holds, so a revoke
+        // while it starts marks the next restart.
+        #[cfg(feature = "forge-wiring")]
+        let RouteHold { held, narrowed } = self.take_route_hold(session, &told);
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = &held {
+            lock(&self.held_to_its_route).insert(id.clone());
+        }
         let started = self.again_on_its_conversation(session).and_then(|again| {
             if again.resume.is_none() {
                 let reaches = if told.is_empty() {
@@ -4281,6 +4347,17 @@ impl Chats {
             }
             Ok((started, woke))
         });
+        #[cfg(feature = "forge-wiring")]
+        if let Some(id) = &held {
+            lock(&self.held_to_its_route).remove(id);
+        }
+        // A restart that did not start narrowed nothing: its next one still does.
+        #[cfg(feature = "forge-wiring")]
+        if started.is_err()
+            && let Some(id) = narrowed
+        {
+            lock(&self.narrowed_since).insert(id);
+        }
         match started {
             Ok((started, woke)) => {
                 // Told once: the work it was told of is the old program's, gone with it.
@@ -4303,6 +4380,24 @@ impl Chats {
                 Err(why)
             }
         }
+    }
+
+    /// **Takes chat `session`'s narrowed mark, and whether its restart, owed `told`, is held to
+    /// its earlier run's route** (#8673): only one owed solely to hand it a route back
+    /// ([`A_NEW_FORGE_ROUTE`]), with no grant of it taken back and no restart asked for since it
+    /// last restarted. Never a restart for its project settings
+    /// ([`Self::restart_for_project_settings`]), which ends the old run first.
+    ///
+    /// The mark is taken in one hold and `held` read from what it took (#8704): a revoke landing
+    /// between a look and a take would otherwise be taken unread, and the restart held.
+    #[cfg(feature = "forge-wiring")]
+    fn take_route_hold(&self, session: u32, told: &[String]) -> RouteHold {
+        let id = self.id_of(session);
+        let narrowed = id
+            .clone()
+            .filter(|id| lock(&self.narrowed_since).remove(id));
+        let held = id.filter(|_| narrowed.is_none() && owed_only_a_new_route(told));
+        RouteHold { held, narrowed }
     }
 
     /// Wakes hibernated chat `session` (SC-4a, #7630): the same chat on its conversation, in
@@ -5579,18 +5674,28 @@ impl Chats {
                             crate::forgeroute::guard_reattached(chat_id, run, project, chain)
                                 .map(Ok)
                         }
-                        // A chat another chat started has a route wherever that chat has one, or
-                        // is not started (#7870).
-                        Some(from) => {
-                            let handed = crate::forgeroute::Handed {
+                        // A restart owed solely to hand a chat put back a route (#7962), which
+                        // keeps the old run open until this one starts, gets one where its
+                        // earlier run has one, or is not started again (#8673); no other start
+                        // is held to its earlier run. A chat another chat started has a route
+                        // wherever that chat has one, or is not started (#7870).
+                        from => {
+                            let put_back = lock(&self.held_to_its_route).contains(chat_id);
+                            let handed = from.as_ref().map(|from| crate::forgeroute::Handed {
                                 parent: from.id.clone(),
                                 lane: chat.cwd.as_deref().and_then(crate::forgeroute::lane_of),
                                 // No id until this start minted one: never started before.
                                 first_start: chat.identity.id.is_none(),
-                            };
-                            crate::forgeroute::guard_handed(chat_id, run, project, chain, &handed)
+                            });
+                            crate::forgeroute::guard_again(
+                                chat_id,
+                                run,
+                                project,
+                                chain,
+                                handed.as_ref(),
+                                put_back,
+                            )
                         }
-                        None => crate::forgeroute::guard(chat_id, run, project, chain).map(Ok),
                     }
                 })
                 .transpose()
@@ -9746,6 +9851,12 @@ impl Chats {
     /// a link held only for what it ended is let go of.
     pub(crate) fn browsers_put_back(&self, kept: &[crate::host::LeftBrowser]) {
         self.sessions.browsers_put_back(kept);
+    }
+
+    /// **Browser `program`'s engine ended, as the window heard it** (#8630): a link the put back
+    /// kept only for it is let go of.
+    pub(crate) fn a_browser_ended(&self, program: &str) {
+        self.sessions.a_browser_ended(program);
     }
 
     /// The second half of putting a record back: **starts** what

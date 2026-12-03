@@ -116,6 +116,17 @@ pub fn too_deep_refusal() -> String {
     )
 }
 
+/// The sentence a command is refused with where a part of it has no end purlis can find for
+/// certain, so what follows it cannot be read (#8657 round 3).
+pub fn unreadable_refusal() -> String {
+    format!(
+        "purlis cannot tell for certain where a `${{…}}` or a `$(…)` in this command ends (a \
+         `case` inside `$(…)`, a comment the shells read differently, or `${{…}}` nested past \
+         {MAX_NESTING} levels), so it cannot check what runs after it. Put that part in a \
+         command of its own, or write the script to a file and run the file."
+    )
+}
+
 /// Why `cmd` is too big for the guards to read in time, or `None` when it is inside every cap.
 pub fn refusal(cmd: &str) -> Option<String> {
     if cmd.len() > MAX_COMMAND_BYTES {

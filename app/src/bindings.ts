@@ -2537,8 +2537,8 @@ export const commands = {
 	 */
 	forgeCiPermissionWait: (flow: number) => typedError<CiPermissionAnswer, string>(__TAURI_INVOKE("forge_ci_permission_wait", { flow })),
 	/**
-	 *  Stop waiting on a CI-permission `flow`: the polling ends within a moment, and nothing of it
-	 *  is kept.
+	 *  Stop waiting on a CI-permission `flow`: the polling ends within a moment, and no token is
+	 *  kept. The code stays live on GitHub until it lapses, so the next press shows it again.
 	 */
 	forgeCiPermissionCancel: (flow: number) => __TAURI_INVOKE<void>("forge_ci_permission_cancel", { flow }),
 	/**
@@ -15220,6 +15220,11 @@ export type PolicyPrerequisite = {
 	 *  keep the shipped `watch` until the press, and the window says so.
 	 */
 	nothing_kept: boolean,
+	/**
+	 *  Under Broken, what the keyring said where it did not take the acceptance's seal (#8684),
+	 *  with no secret: purlis keeps it again on its own once the keyring answers.
+	 */
+	seal_not_kept: string | null,
 	/**  The project's policy as it stands, from the same read: the waiting rows among it. */
 	policy: PolicyState,
 };

@@ -57,6 +57,12 @@ pub enum Refusal {
     /// A milestone (`milestoneId`) the forge does not place in the repo of the issue or pull
     /// request the mutation writes: one it cannot place, or another repo's (#8360).
     MilestoneNotCarried,
+    /// A pull request or issue edit by GraphQL that asks for more than the REST write does
+    /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
+    /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
+    /// `CLOSED`, or no one pull request; or a mutation that sets assignees, which no route of a
+    /// chat's carries.
+    GraphqlEditNotCarried,
     /// Approving or reviewing in a way that counts toward a merge.
     Approval,
     /// A release, or a tag.
@@ -167,6 +173,9 @@ impl Refusal {
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
+            ),
+            Self::GraphqlEditNotCarried => Some(
+                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; assignees and projects are not set from a chat, so ask the person",
             ),
             // A chat put back after a restart keeps the credential of a route that went with the
             // old app (ADR 0128 D3a); the app's own git has one for it (#7694, #7878).
@@ -870,13 +879,24 @@ impl ChatPolicy {
     /// and GraphQL merges, auto-merge and the merge queue of [`graphql::merge_mutation`] and
     /// [`rest::merge_class`], each still tied to a recorded repo of the chat by the same checks
     /// as any write. A request that is anything else is decided exactly as [`Self::decide`] does.
+    ///
+    /// **A merge is carried only pinned to its head** (#8712): a REST merge names its `sha`, and a
+    /// GraphQL merge its `expectedHeadOid` (GitLab: `sha`) ([`graphql::merges_unpinned`]). One
+    /// that does not is [`Refusal::Merge`], and falls back to the hold.
     pub fn decide_merging(
         &self,
         head: &RequestHead,
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Decision {
-        self.decide_as(head, body, objects, true)
+        let decided = self.decide_as(head, body, objects, true);
+        if let Decision::Allow(allowed) = &decided
+            && matches!(allowed.class, Class::GraphqlMutation(_))
+            && graphql::merges_unpinned(allowed.kind, body)
+        {
+            return Decision::Refuse(Refusal::Merge);
+        }
+        decided
     }
 
     /// **The merge a GraphQL merge mutation asks for, to be held for the person** (#7543): what
@@ -898,7 +918,9 @@ impl ChatPolicy {
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Option<Result<crate::heldact::Requested, &'static str>> {
-        let Decision::Allow(allowed) = self.decide_merging(head, body, objects) else {
+        // The merge routes as they open, before the pin [`Self::decide_merging`] asks of a merge
+        // it carries: the person's press merges the head it showed them, pinned or not.
+        let Decision::Allow(allowed) = self.decide_as(head, body, objects, true) else {
             return None;
         };
         let Class::GraphqlMutation(name) = &allowed.class else {

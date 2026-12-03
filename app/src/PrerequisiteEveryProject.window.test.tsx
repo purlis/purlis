@@ -88,6 +88,7 @@ const listOf = (plane: string, open: boolean): Prerequisites => ({
             needs_new_key: false,
             after_new_key: false,
             nothing_kept: false,
+            seal_not_kept: null,
             policy: BROKEN,
           },
         ]
