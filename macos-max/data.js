@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796265179570,
+  "lastUpdate": 1796268535511,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -6954,6 +6954,78 @@ window.BENCHMARK_DATA = {
             "value": 42,
             "unit": "ms",
             "extra": "median of 10 switches: 40, 40, 43, 41, 43, 43, 40, 43, 45, 41 ms; worst 45 ms; commit 5d5709316b840deb26a71427f4681d4ed967da82, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "beb08c1b5b2d24a32dcb3889e4bf8cb020991514",
+          "message": "Repos view A2.3: a folder being removed is held (#8145) (#8674)\n\n* A2.3 tests: a folder being removed is held (red)\n\nRed tests, before the code, for #8145: R-126 every claim act on a marked\nfolder is refused, and a chat claiming after step 6; R-127 and R-512 every\norder of a start and a mark; R-128/R-523 the guard's ask answered\nBEING_REMOVED over every spelling of the path, a silent app lets it through,\nand an unseen write before the judge releases the mark; R-129 the person's\nremove exits 0; R-130 each reader's sentence; R-131/R-519 gone paths skip a\nmarked folder and recovery unlocks an ended mark's lock; and A2.2's review\ncases (a re-cut's claim survives a roll-forward, a roll-forward records the\nmark's own actor, a re-cut at a git_removing mark is refused).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3 tests: the new test files (red)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: a folder being removed is held (#8145)\n\nThe open marker holds a folder from its mark until its removal ends:\n\n- piececlaim: every claim act (take, take_telling, a chat's removing) reads\n  the marker under the claims lock and is refused with Refusal::BeingRemoved\n  in the chat's sentence; an unreadable marker is held (fail closed).\n  starting() orders a chat's start against a mark (R-127).\n- gitbroker answers a WorktreeClaim on a marked folder with BEING_REMOVED (4),\n  and the plain-git guard and gitask refuse on it as on CLAIM_HELD; an app that\n  does not answer still lets the git run (ADR 0027 amendment).\n- worktree: a re-cut at a marked place, and the gone-folder paths (remove,\n  clear_gone), are refused unless the mark is this thread's own removal's.\n- sweep: a gone folder another removal holds is kept, its branch left to its\n  mark; recovery unlocks a registration whose lock names an ended mark; a\n  roll-forward's piece-log line is purlis's own, not the settling chat's.\n- The person's own remove of a marked folder says \"purlis is already removing\n  this folder.\" and exits 0.\n- The app refuses a start in a marked folder, before opening and again once\n  registered, closing the session, with the window's sentence.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3 review: every chat start is checked, and plainer refusals\n\n- The start check moves into open_it, so a chat on no profile is refused in a\n  marked folder as one on a profile is; the person's own shell is not held.\n- R-523's test carries its ticket name.\n- A start that cannot read the marker, or hold the claims lock, says which;\n  a prune's kept line says apart a folder being removed and one it could not\n  read; the window's sentence is one constant.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: tests for checking the mark for every caller (red)\n\nRed against the current behaviour:\n- a removal judged as the terminal's that names no mark of its own, and\n  worktree::remove of a present folder, each meet another mark's folder;\n- the CLI's remove with a chat id and no session, and no app;\n- an app start whose session opens while a mark is written, and a start in a\n  path that names a branch folder but cannot be read.\nThreads the caller's own mark id through piececlaim::removing (unused yet),\nand gives the test host a hook that runs while a session opens.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: check the mark for every caller\n\n- piececlaim::removing reads the folder's open marker under the claims lock\n  for every caller; only the caller's own mark id passes. The terminal passes\n  its marking's id, the broker and an unrecorded sweep none.\n- worktree::remove and remove_keeping_branch check the marker for a present\n  folder too, so a dispatch's tidying and discard meet another mark's folder;\n  the removal's own work runs under its mark and passes.\n- The app reads the marker again once a session is registered, and closes it\n  where a mark appeared; a path that names a branch folder but cannot be read\n  is held.\n- An open mark whose record does not begin with its mark holds every branch\n  from a prune's gone-folder pass. git's registration unlock uses a write\n  limit. not_marked says why it is safe outside the claims lock.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: tests for the follow-ups to checking the mark (red)\n\nRed against the current behaviour:\n- an open mark listed with no steps to read is skipped by prune's pass over\n  branches whose folder is gone, rather than keeping every branch;\n- an app start in a gone branch folder is said to be unreadable rather than\n  gone, and one spelled through a link to the project starts;\n- a dispatch's tidy keeps a folder another removal holds as unread.\nAdds the being_removed kept reason (record, window, plane format, bindings)\nand branch_a_mark_holds with the current behaviour.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n* A2.3: follow-ups to checking the mark\n\n- An open mark whose steps cannot be found keeps every branch from prune's\n  pass over branches whose folder is gone, as one that does not begin with\n  its mark does.\n- The app reads a chat's path, and the project's, with their links resolved\n  as far as they are there, so a branch folder named through a link is held.\n  A gone one is said to be gone.\n- A dispatch's tidy keeps a folder another removal holds as being_removed,\n  not unread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V7C320CE902FFG90TCX51T\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T02:36:22Z",
+          "tree_id": "b964e318907869dcd822290b0dd56c7ba96d62f1",
+          "url": "https://github.com/purlis/purlis/commit/beb08c1b5b2d24a32dcb3889e4bf8cb020991514"
+        },
+        "date": 1796268526481,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 38, 38, 41, 41, 39, 41, 43, 41 ms; worst 45 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 44, 44, 46, 45, 43, 43, 44, 42, 42 ms; worst 55 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 68, 51, 51, 51, 52, 51, 51, 50, 52 ms; worst 68 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 61, 50, 55, 50, 46, 50, 48, 50, 46, 51 ms; worst 61 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 40, 40, 40, 43, 40, 39, 41, 43 ms; worst 46 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 41, 38, 39, 39, 39, 40, 36, 54 ms; worst 54 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 42, 43, 42, 43, 41, 45, 42, 44 ms; worst 45 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 34, 38, 40, 40, 45, 39, 44, 38, 43 ms; worst 45 ms; commit beb08c1b5b2d24a32dcb3889e4bf8cb020991514, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
