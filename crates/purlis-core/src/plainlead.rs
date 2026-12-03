@@ -526,11 +526,7 @@ impl Scan {
                 }
                 '\\' => {
                     plain = false;
-                    if next == Some('`') && self.backquotes > 0 {
-                        // A backquote inside a backquoted substitution: one nested in it.
-                        return Err(Unread);
-                    }
-                    self.i += 2;
+                    self.escaped()?;
                 }
                 '$' => {
                     plain = false;
@@ -599,12 +595,7 @@ impl Scan {
                     self.i += 1;
                     return Ok(());
                 }
-                Some('\\') => {
-                    if self.at(1) == Some('`') && self.backquotes > 0 {
-                        return Err(Unread);
-                    }
-                    self.i += 2;
-                }
+                Some('\\') => self.escaped()?,
                 // Inside double quotes `$'` and `$"` open nothing: the `$` is a letter.
                 Some('$') if matches!(self.at(1), Some('\'' | '"')) => self.i += 1,
                 Some('$') => self.dollar(depth + 1)?,
@@ -667,15 +658,22 @@ impl Scan {
                     return Ok(());
                 }
                 Some('`') if self.backquotes > 0 => return Err(Unread),
-                Some('\\') if escapes => {
-                    if self.at(1) == Some('`') && self.backquotes > 0 {
-                        return Err(Unread);
-                    }
-                    self.i += 2;
-                }
+                Some('\\') if escapes => self.escaped()?,
                 Some(_) => self.i += 1,
             }
         }
+    }
+
+    /// A backslash and the character it escapes, from the backslash. Inside a backquote the
+    /// shell first turns `\\`, `\$` and `` \` `` into the character alone (and `\"` too, in a
+    /// double-quoted backquote), and parses the text after: there `\\'` is an escaped quote,
+    /// not a backslash and a quote. Such a pair is not read (#8783).
+    fn escaped(&mut self) -> Read<()> {
+        if self.backquotes > 0 && matches!(self.at(1), Some('\\' | '$' | '`' | '"')) {
+            return Err(Unread);
+        }
+        self.i += 2;
+        Ok(())
     }
 
     /// A `${…}` or a `$[…]`, from just past its opening: its substitutions are commands. A
@@ -697,12 +695,7 @@ impl Scan {
                     self.i += 1;
                     nested += 1;
                 }
-                Some('\\') => {
-                    if self.at(1) == Some('`') && self.backquotes > 0 {
-                        return Err(Unread);
-                    }
-                    self.i += 2;
-                }
+                Some('\\') => self.escaped()?,
                 Some('"') => {
                     self.i += 1;
                     self.double_quoted(depth + 1)?;
@@ -740,7 +733,7 @@ impl Scan {
                     self.i += 2;
                     return Ok(());
                 }
-                Some('\\') => self.i += 2,
+                Some('\\') => self.escaped()?,
                 Some('$') => self.dollar(depth + 1)?,
                 Some('`') if self.backquotes > 0 => return Err(Unread),
                 Some('`') => self.backquoted(depth + 1)?,
@@ -1260,6 +1253,14 @@ mod tests {
             "echo `echo $'`; cat .charter/vaults/f.json; echo `'`",
             "echo $(( `echo '` 1 )); cat .charter/vaults/f.json; echo $(( `'` 1 ))",
             "echo `echo '\\``; cat .charter/vaults/f.json; echo `'`",
+            // Inside a backquote `\\` is a backslash first, so `\\'` escapes the quote (#8783).
+            "echo `: \\\\'; cat .charter/vaults/f.json; : \\\\'`",
+            "echo `: \\\\\"; cat .charter/vaults/f.json; : \\\\\"`",
+            "echo \"`: \\\\'; cat .charter/vaults/f.json; : \\\\'`\"",
+            "echo \"`: \\\"'\\\"; cat .charter/vaults/f.json; : \\\"'\\\"`\"",
+            "echo `: $'\\\\\\'; cat .charter/vaults/f.json; : '`",
+            "echo `: ${x:-\\\\'}; cat .charter/vaults/f.json; : ${x:-\\\\'}`",
+            "echo `: $((1))\\\\'; cat .charter/vaults/f.json; : \\\\'`",
         ]
         .into_iter()
         .filter(|line| !unread_near_a_vault(line))
@@ -1271,6 +1272,8 @@ mod tests {
             "echo `date # now`; ls .charter/vaults",
             "cat <<E $(date)\nbody\nE\nls .charter/vaults",
             "echo `echo 'a b' $'c'`; ls .charter/vaults",
+            "echo `printf '%s\\\\n' a`; ls .charter/vaults",
+            "echo `echo \\'a`; ls .charter/vaults",
         ]
         .into_iter()
         .filter(|line| unread_near_a_vault(line))

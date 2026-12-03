@@ -25,6 +25,11 @@
   as unreadable near a vault or a hook skip. bash ends such a quote at the backquote, while the
   reader let it run on and took the vault read after it for quoted text
   (`` echo `echo '`; cat <vault>; echo `'` ``, and the same inside `$(( … ))`).
+- Inside a backquote, a backslash before `\`, `$`, `` ` `` or `"` is refused as unreadable near
+  a vault or a hook skip. The shell first turns `\\` into `\` there, so `\\'` is an escaped
+  quote, while the reader took it for a backslash and an opening quote that hid the vault read
+  after it (`` echo `: \\'; cat <vault>; : \\'` ``). A `\\` inside single quotes is read as
+  before.
 
 ### Fixed
 

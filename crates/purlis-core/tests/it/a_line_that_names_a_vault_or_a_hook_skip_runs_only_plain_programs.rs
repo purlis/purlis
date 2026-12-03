@@ -213,6 +213,12 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_vault() {
             "echo $(( 1 + `echo '` 1 )); cat .charter/vaults/f.json; echo $(( `'` ))",
             "echo `echo $((1))'`; \"$@\" cat .charter/vaults/f.json; echo `'`",
             "echo \"`echo $(( 1 ))'`\"; \"$@\" cat .charter/vaults/f.json; echo \"`'`\"",
+            // Inside a backquote the shell turns `\\` into `\` before it parses the text, so
+            // `\\'` is an escaped quote there: a scan that skipped `\\` as a pair opened a quote
+            // that swallowed the read (#8783).
+            "echo `: \\\\'; \"$@\" cat .charter/vaults/f.json; : \\\\'`",
+            "echo `: \\\\\"; \"$@\" cat .charter/vaults/f.json; : \\\\\"`",
+            "echo \"`: \\\\'; \"$@\" cat .charter/vaults/f.json; : \\\\'`\"",
         ],
         root.path(),
     );
@@ -253,6 +259,10 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_hook_skip() 
             "echo $(cat <<E)\\n\"$@\" git commit --no-verify -m x\\nE",
             "echo `echo a #`; \"$@\" git commit --no-verify -m x\\n` #",
             "echo $(echo a #); \"$@\" git commit --no-verify -m x\\n) #",
+            // `\\'` is an escaped quote inside a backquote (#8783).
+            "echo `: \\\\'; \"$@\" git commit --no-verify -m x; : \\\\'`",
+            "echo `: \\\\\"; \"$@\" git commit --no-verify -m x; : \\\\\"`",
+            "echo \"`: \\\\'; \"$@\" git commit --no-verify -m x; : \\\\'`\"",
         ],
         root.path(),
     );
@@ -315,6 +325,10 @@ fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
             // A quote closed inside its backquote (#8775).
             "echo `echo 'a b'` \"`printf \"%s\" x`\"; ls .charter/vaults",
             "x=$(( `echo 1` + 1 )); ls .charter/vaults",
+            // A `\\` inside a backquote, in a quote that keeps it (#8783).
+            "x=`echo 'a'`; ls .charter/vaults",
+            "echo \"`git log -1 --format='%h'`\"; ls .charter/vaults",
+            "echo `printf '%s\\\\n' a`; ls .charter/vaults",
         ],
         root.path(),
     );
