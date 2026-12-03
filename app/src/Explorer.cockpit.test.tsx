@@ -6,7 +6,9 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { Explorer } from "./Explorer";
+import { Explorer, fileFold } from "./Explorer";
+import { keepTreeFolds } from "./explorerFolds";
+import { forgetProjectViews } from "./projectViews";
 import { ChatsHere, fixedChats, nothingKnown } from "./chatState";
 import type {
   AheadBehind,
@@ -31,6 +33,7 @@ import { tipOf } from "./ui/tooltip/tooltip.testkit";
 afterEach(() => {
   cleanup();
   clearMocks();
+  forgetProjectViews();
 });
 
 const PLANE = "/plane" as unknown as PlaneId;
@@ -88,7 +91,7 @@ const WORKING = chat(3, "steward 3", "/plane/workspaces/alpha/.worktrees/svc/one
 const ELSEWHERE = chat(4, "steward 4", "/plane/workspaces/alpha/svc");
 
 /** The core, answering how far the branch is with `apart`, or refusing with a string. */
-function core(apart: AheadBehind | string) {
+function core(apart: AheadBehind | string, status: unknown = STATUS) {
   mockIPC(
     (cmd, args) => {
       // The branch's own folder holds src/ and README.md; src/ holds main.rs.
@@ -102,7 +105,7 @@ function core(apart: AheadBehind | string) {
               ],
               more: 0,
             };
-      if (cmd === "branch_status") return STATUS;
+      if (cmd === "branch_status") return status;
       if (cmd === "branch_ahead_behind") {
         if (typeof apart === "string") throw apart;
         return apart;
@@ -210,6 +213,28 @@ describe("the branch cockpit", () => {
     // No breadcrumb: the head names the place once (D8.13).
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     expect(within(header()).getByRole("button", { name: "Whole workspace" })).toBeTruthy();
+  });
+
+  it("opens the narrowed folder whatever fold was kept for its row before (#8810)", async () => {
+    // A branch row closed in an earlier cockpit, which drew it as its Files row: the narrowed
+    // view draws no row for it, so nothing could open it again.
+    keepTreeFolds(PLANE, {
+      shut: new Set([fileFold("alpha", { repo: "svc", piece: "one", folder: "" })]),
+    });
+    core({ ahead: 0, behind: 0, base: "main" });
+    draw();
+
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
+    await within(tree).findByRole("row", { name: /README\.md/ });
+    expect(screen.queryByText(/^Reading the files of/)).toBeNull();
+  });
+
+  it("reads a status the core answers with null as no changes read yet, and draws on (#8810)", async () => {
+    core({ ahead: 2, behind: 1, base: "main" }, null);
+    draw();
+
+    await waitFor(() => expect(facts()).toHaveTextContent(/^svc · ↑2 ↓1$/));
+    expect(screen.getByRole("treegrid", { name: "Files of fix/one in svc" })).toBeInTheDocument();
   });
 
   it("says a branch with no base recorded has none, rather than a count", async () => {
@@ -504,6 +529,19 @@ describe("a repo's own folder's cockpit (#1152)", () => {
         />
       </ChatsHere.Provider>,
     );
+
+  it("opens the repo's own folder when its row was closed in the one-repo workspace (#8810)", async () => {
+    // The repo's row in a workspace of one repo, closed there: the same fold as the narrowed top.
+    keepTreeFolds(PLANE, {
+      shut: new Set([fileFold("alpha", { repo: "svc", piece: null, folder: "" })]),
+    });
+    core({ ahead: 1, behind: 0, base: "origin/main" });
+    drawRepo(REPO_STATE);
+
+    const tree = screen.getByRole("treegrid", { name: "Files of svc" });
+    await within(tree).findByRole("row", { name: /README\.md/ });
+    expect(screen.queryByText(/^Reading the files of/)).toBeNull();
+  });
 
   it("narrows the explorer to the clone: its branch, its files, and no Merge or Done", async () => {
     core({ ahead: 1, behind: 0, base: "origin/main" });
