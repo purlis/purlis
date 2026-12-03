@@ -140,10 +140,15 @@ pub fn peer_reached(config: &Path, reached: &str) -> Option<RunnerPeer> {
 /// made for at its start. None where it has none, or the store cannot be read.
 pub fn fresh_runner_of(config: &Path, chat: &str) -> Option<RunnerPeer> {
     let (_, kept) = purlis_core::runners::fresh_runner_of(config, chat).ok()??;
-    Some(RunnerPeer {
-        device: kept.pinned.device.clone(),
-        key: *kept.pinned.key.as_bytes(),
-    })
+    Some(peer_of(&kept.pinned))
+}
+
+/// Who a runner the store pins is on a link.
+fn peer_of(pinned: &purlis_session_protocol::hostlink::Pinned) -> RunnerPeer {
+    RunnerPeer {
+        device: pinned.device.clone(),
+        key: *pinned.key.as_bytes(),
+    }
 }
 
 impl Pairing {

@@ -21,7 +21,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use purlis_session_protocol::forge::{Door, Forwarded, Header, Repo, RepoKind};
+use purlis_session_protocol::forge::{Door, Forwarded, Header, Repo};
 
 use super::{ForgeRoutes, RouteParams, RunnerPeer};
 
@@ -62,7 +62,6 @@ pub enum NotServed {
 /// the route serves and the repos recorded for its run. The runner opens its doors from it, and
 /// carries each connection to them back here on a forge stream.
 pub fn start_of(params: &RouteParams) -> std::io::Result<Forwarded> {
-    use purlis_core::forgewire::ForgeKind;
     let inputs = &params.inputs;
     Ok(Forwarded {
         sentinel: params.sentinel.clone(),
@@ -75,10 +74,7 @@ pub fn start_of(params: &RouteParams) -> std::io::Result<Forwarded> {
                 host: repo.host().to_owned(),
                 owner: repo.owner().to_owned(),
                 name: repo.name().to_owned(),
-                kind: match repo.kind() {
-                    ForgeKind::GitHub => RepoKind::GitHub,
-                    ForgeKind::GitLab => RepoKind::GitLab,
-                },
+                kind: repo.kind().into(),
             })
             .collect(),
     })

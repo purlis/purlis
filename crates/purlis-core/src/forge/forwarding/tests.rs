@@ -62,15 +62,20 @@ fn head_of(stream: &mut UnixStream) -> String {
 /// A client of the `CONNECT` door, served on a thread of its own; the test holds the client's end.
 fn connected(served: Served, opens: Opens) -> UnixStream {
     let (client, door) = UnixStream::pair().unwrap();
-    std::thread::spawn(move || serve_connect(door, &served, &opens));
+    std::thread::spawn(move || serve_connect(door, &served, &opens, &a_place()));
     client
+}
+
+/// A place of doors of its own.
+fn a_place() -> Slot {
+    Slots::default().take().expect("a place")
 }
 
 #[test]
 fn a_connection_to_gh_s_socket_is_carried_on_a_plain_stream_both_ways() {
     let (opens, told) = window();
     let (mut client, door) = UnixStream::pair().unwrap();
-    std::thread::spawn(move || serve_plain(door, &opens));
+    std::thread::spawn(move || serve_plain(door, &opens, &a_place()));
     client
         .write_all(b"GET /user HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
         .unwrap();
@@ -95,7 +100,7 @@ fn a_connection_to_gh_s_socket_is_carried_on_a_plain_stream_both_ways() {
 #[test]
 fn a_connection_to_gh_s_socket_with_no_window_to_reach_is_answered_502() {
     let (client, door) = UnixStream::pair().unwrap();
-    std::thread::spawn(move || serve_plain(door, &no_window()));
+    std::thread::spawn(move || serve_plain(door, &no_window(), &a_place()));
     let mut client = client;
     client
         .write_all(b"GET /user HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
@@ -282,4 +287,74 @@ fn the_repos_a_start_carries_are_the_wirings_and_one_it_cannot_name_refuses_the_
     ] {
         assert!(repos_of(std::slice::from_ref(&bad)).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn a_request_that_is_not_one_or_not_a_connect_is_answered_400_or_405_and_reaches_no_window() {
+    for (sent, status) in [
+        ("nonsense\r\n\r\n", "400 "),
+        ("GET /user HTTP/1.1\r\nHost: github.com\r\n\r\n", "405 "),
+    ] {
+        let (opens, told) = window();
+        let mut client = connected(served(), opens);
+        client.write_all(sent.as_bytes()).unwrap();
+        let answer = all_of(client);
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {status}")),
+            "{sent:?}: {answer}"
+        );
+        assert!(
+            handoff::header_of(&answer, handoff::REPLY_HEADER).is_none(),
+            "nothing proves the door to a connection that proved nothing: {answer}"
+        );
+        assert!(told.try_recv().is_err(), "no stream opened for {sent:?}");
+    }
+}
+
+#[test]
+fn a_head_sent_a_byte_at_a_time_is_given_up_on_at_one_deadline_for_the_whole_head() {
+    let (mut door, mut client) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || {
+        for _ in 0..40 {
+            if client.write_all(b"C").is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let began = std::time::Instant::now();
+
+    let head = read_head_within(&mut door, Duration::from_millis(300));
+
+    assert_eq!(head, None);
+    assert!(
+        began.elapsed() < Duration::from_millis(1500),
+        "given up at its deadline, not once the sender stopped: {:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn doors_that_go_end_the_connections_they_still_carry() {
+    let (opens, told) = window();
+    let slots = Slots::default();
+    let (client, door) = UnixStream::pair().unwrap();
+    let slot = slots.take().expect("a place");
+    std::thread::spawn(move || serve_plain(door, &opens, &slot));
+    let (_, far) = told
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a stream to the window");
+
+    slots.end_all();
+
+    // Neither the chat nor the window is left holding the connection.
+    assert!(ended(client), "the chat's side ends");
+    assert!(ended(far), "the window's side ends");
+}
+
+/// Whether `stream`'s peer ended it within a few seconds: an end read, not a wait that ran out.
+fn ended(mut stream: UnixStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).is_ok()
 }

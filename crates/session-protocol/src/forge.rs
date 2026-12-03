@@ -26,6 +26,13 @@ use crate::link::LinkError;
 /// stream's with [`crate::code::CODE`].
 pub const FORGE: u8 = 0x03;
 
+/// **What a runner answers a chat's forge connection its link could not carry** (#8734): both
+/// doors start with an HTTP request, so the chat's program reads why rather than an end with no
+/// answer.
+pub const NOT_CARRIED: &str = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n\
+    Content-Length: 78\r\nConnection: close\r\n\r\n\
+    {\"message\":\"purlis could not reach the desktop that started this chat's run.\"}";
+
 /// The door of the chat's forge route a connection came in by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Door {

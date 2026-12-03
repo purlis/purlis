@@ -286,6 +286,27 @@ pub enum ForgeKind {
     GitLab,
 }
 
+/// The kind a runner chat's start names (#8734), as the wiring names it.
+impl From<purlis_session_protocol::forge::RepoKind> for ForgeKind {
+    fn from(kind: purlis_session_protocol::forge::RepoKind) -> Self {
+        use purlis_session_protocol::forge::RepoKind;
+        match kind {
+            RepoKind::GitHub => Self::GitHub,
+            RepoKind::GitLab => Self::GitLab,
+        }
+    }
+}
+
+/// The kind the wiring names, as a runner chat's start carries it (#8734).
+impl From<ForgeKind> for purlis_session_protocol::forge::RepoKind {
+    fn from(kind: ForgeKind) -> Self {
+        match kind {
+            ForgeKind::GitHub => Self::GitHub,
+            ForgeKind::GitLab => Self::GitLab,
+        }
+    }
+}
+
 /// Why a repo is not one the wiring can name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadRepo(pub String);
@@ -355,6 +376,7 @@ impl Repo {
         &self.owner
     }
 
+    /// Its name, under its owner.
     pub fn name(&self) -> &str {
         &self.name
     }
