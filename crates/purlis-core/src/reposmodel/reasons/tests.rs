@@ -505,3 +505,20 @@ fn the_cut_sentence_states_the_grace_from_limits() {
         ["Made today. purlis removes it after 48 hours, or once its work merges."]
     );
 }
+
+#[test]
+fn a_hold_that_names_no_chat_is_said_without_a_title() {
+    // A stand with no claim, or a title that is nothing once made one line, names no chat:
+    // quoting "a chat" would read as a chat's title.
+    for by in ["a chat", "\u{202e}\n"] {
+        assert_eq!(
+            held(by).sentence(),
+            "An open chat holds it. Close that chat, or mark the branch done.",
+            "{by:?}"
+        );
+    }
+    assert_eq!(
+        held("Fix the login form").sentence(),
+        "“Fix the login form” holds it. Close that chat, or mark the branch done."
+    );
+}

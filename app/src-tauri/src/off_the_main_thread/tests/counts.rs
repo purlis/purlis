@@ -252,6 +252,16 @@ const MEASURED: &[(&str, Ask)] = &[
             plane,
         ))
     }),
+    // Why a folder was kept (F2.1), of a row of the model of nothing heard: no row, so nothing
+    // is read again. A row's, with a sweeper, is [`the_repos_reads_start_no_process`]'s.
+    ("folder_why_kept", |app, plane| {
+        counted(crate::reposmodel::folder_why_kept(
+            app.state(),
+            plane.clone(),
+            "alpha".to_owned(),
+            "no-such-row".to_owned(),
+        ))
+    }),
     // The window's focus, told to the merge watches (C2): it reads nothing of the project.
     ("merge_watch_focus", |app, _| {
         counted(crate::mergewatch::merge_watch_focus(

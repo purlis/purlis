@@ -70,7 +70,14 @@
                     }
                   }
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "held",
+                    "in_window": "“chat 1” holds it.",
+                    "next_step": "Close that chat, or mark the branch done.",
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -114,7 +121,14 @@
                     }
                   }
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "proposed",
+                    "in_window": "Finished. purlis is waiting for your answer above.",
+                    "next_step": null,
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -158,7 +172,14 @@
                     }
                   }
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "proposed",
+                    "in_window": "Finished. purlis is waiting for your answer above.",
+                    "next_step": null,
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -218,7 +239,14 @@
                 "state": {
                   "kind": "unfinished"
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "uncommitted",
+                    "in_window": "Has uncommitted changes (`notes.txt`).",
+                    "next_step": "Commit or discard them.",
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -234,7 +262,7 @@
                 "words": {
                   "name": "Dirty",
                   "short": null,
-                  "second": null,
+                  "second": "Has uncommitted changes (`notes.txt`).",
                   "clamp": 1,
                   "trail": null,
                   "act": null,
@@ -402,7 +430,14 @@
                 }
               }
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "held",
+                "in_window": "“chat 1” holds it.",
+                "next_step": "Close that chat, or mark the branch done.",
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -449,7 +484,14 @@
                 }
               }
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "proposed",
+                "in_window": "Finished. purlis is waiting for your answer above.",
+                "next_step": null,
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -496,7 +538,14 @@
                 }
               }
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "proposed",
+                "in_window": "Finished. purlis is waiting for your answer above.",
+                "next_step": null,
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -537,7 +586,14 @@
             "state": {
               "kind": "unfinished"
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "uncommitted",
+                "in_window": "Has uncommitted changes (`notes.txt`).",
+                "next_step": "Commit or discard them.",
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -553,7 +609,7 @@
             "words": {
               "name": "Dirty",
               "short": null,
-              "second": null,
+              "second": "Has uncommitted changes (`notes.txt`).",
               "clamp": 1,
               "trail": null,
               "act": null,

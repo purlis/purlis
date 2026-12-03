@@ -149,14 +149,20 @@ pub fn emit_repos_model_changed<R: Runtime>(
             .filter(|(window, _)| window == label)
             .map(|(_, result)| result.clone())
             .collect();
-        let emitted = if asked.is_empty() {
-            app.emit_to(label.as_str(), REPOS_MODEL_CHANGED, event)
+        let theirs;
+        let payload = if asked.is_empty() {
+            event
         } else {
-            let mut theirs = event.clone();
-            theirs.acts = asked;
-            app.emit_to(label.as_str(), REPOS_MODEL_CHANGED, &theirs)
+            theirs = purlis_core::reposmodel::changed::ReposModelChanged {
+                acts: asked,
+                ..event.clone()
+            };
+            &theirs
         };
-        if emitted.is_ok() {
+        if app
+            .emit_to(label.as_str(), REPOS_MODEL_CHANGED, payload)
+            .is_ok()
+        {
             sent += 1;
         }
     }

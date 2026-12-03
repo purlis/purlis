@@ -2045,6 +2045,9 @@ pub struct Limits {
     /// How many failed roll-forwards set an entry aside as `CouldNotFinish` (design §3.4, *A
     /// roll-forward that keeps failing*, R-119).
     pub set_aside_after: usize,
+    /// The most paths a kept reason names in the window; the rest are counted, "and N more"
+    /// (F2.1, R-297).
+    pub reason_names_at_most: usize,
 }
 
 impl Limits {
@@ -2095,6 +2098,7 @@ impl Default for Limits {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            reason_names_at_most: 5,
         }
     }
 }

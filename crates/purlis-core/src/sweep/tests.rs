@@ -441,6 +441,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            reason_names_at_most: 5,
         }
     );
     assert_eq!(
@@ -566,11 +567,12 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 4] = [
+const LIMITED: [&str; 5] = [
     "src/sweep.rs",
     "src/measure/queue.rs",
     "src/measure/disks.rs",
     "src/reposmodel.rs",
+    "src/reposmodel/reasons.rs",
 ];
 
 /// The files that read or declare a settings key.
@@ -653,6 +655,7 @@ fn no_limit_literal_outside_limits() {
         "rename_retries",
         "rename_retry_over",
         "set_aside_after",
+        "reason_names_at_most",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {

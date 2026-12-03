@@ -71,7 +71,7 @@ pub fn said(facts: &Facts, limits: &Limits, now: &Now) -> Vec<Reason> {
                 add(held(by));
             }
             for kept in reading.into_iter().flat_map(|reading| &reading.kept) {
-                for one in of_kept(kept, facts.open_request) {
+                for one in of_kept(kept, facts.open_request, limits) {
                     add(one);
                 }
             }
@@ -82,7 +82,7 @@ pub fn said(facts: &Facts, limits: &Limits, now: &Now) -> Vec<Reason> {
 }
 
 /// The reasons of one thing the sweep keeps a folder for.
-fn of_kept(kept: &Kept, open_request: Option<u64>) -> Vec<Reason> {
+fn of_kept(kept: &Kept, open_request: Option<u64>, limits: &Limits) -> Vec<Reason> {
     match kept {
         Kept::Task(_) => vec![reason(
             ReasonKind::TaskRunning,
@@ -101,7 +101,7 @@ fn of_kept(kept: &Kept, open_request: Option<u64>) -> Vec<Reason> {
         )],
         Kept::GitLock(said) => vec![git_busy(said)],
         Kept::Mounted(said) => vec![reason(ReasonKind::Mount, said.clone(), None)],
-        Kept::Not(not) => not.in_window(open_request),
+        Kept::Not(not) => not.in_window(open_request, limits),
     }
 }
 
@@ -113,7 +113,7 @@ impl NotFinished {
     /// step: [`NotFinished::Several`] says each. Commits ahead with a pull request open are that
     /// request's: the person waits on it, not on the commits (UI.3). The clause prune prints
     /// is [`NotFinished::why`].
-    pub fn in_window(&self, open_request: Option<u64>) -> Vec<Reason> {
+    pub fn in_window(&self, open_request: Option<u64>, limits: &Limits) -> Vec<Reason> {
         match self {
             Self::Ahead | Self::AheadUnasked(_) if open_request.is_some() => {
                 let number = open_request.unwrap_or_default();
@@ -132,7 +132,7 @@ impl NotFinished {
             Self::Unread(why) => vec![unread(why)],
             Self::Uncommitted(paths) => vec![reason(
                 ReasonKind::Uncommitted,
-                format!("Has uncommitted changes ({}).", named(paths)),
+                format!("Has uncommitted changes ({}).", named(paths, limits)),
                 Some("Commit or discard them."),
             )],
             Self::ClosedNotOnOrigin(number) => vec![reason(
@@ -147,7 +147,7 @@ impl NotFinished {
                 ReasonKind::Ignored,
                 format!(
                     "Has files git ignores that a build did not make ({}).",
-                    named(paths)
+                    named(paths, limits)
                 ),
                 None,
             )],
@@ -159,26 +159,27 @@ impl NotFinished {
             )],
             Self::Several(each) => each
                 .iter()
-                .flat_map(|one| one.in_window(open_request))
+                .flat_map(|one| one.in_window(open_request, limits))
                 .collect(),
         }
     }
 }
 
-/// The most paths a reason names; the rest are counted.
-const NAMED_AT_MOST: usize = 5;
-
 /// Paths as a reason names them: each as one plain line, in backticks, the first few, then how
 /// many more.
-fn named(paths: &[String]) -> String {
+fn named(paths: &[String], limits: &Limits) -> String {
     let mut named: Vec<String> = paths
         .iter()
         .filter_map(|path| one_line(path))
-        .take(NAMED_AT_MOST)
+        .take(limits.reason_names_at_most)
         .map(|path| format!("`{path}`"))
         .collect();
-    if paths.len() > NAMED_AT_MOST {
-        named.push(format!("and {} more", paths.len() - NAMED_AT_MOST));
+    if let Some(more) = paths
+        .len()
+        .checked_sub(limits.reason_names_at_most)
+        .filter(|more| *more > 0)
+    {
+        named.push(format!("and {more} more"));
     }
     named.join(", ")
 }
@@ -272,10 +273,14 @@ fn git_busy(said: &str) -> Reason {
 /// **The hold, in window words** (C93, `CONTEXT.md`): the chat, its title as one plain line,
 /// and what frees it. Its short form, used only in Stays, is `RowWords::short`.
 pub fn held(by: &str) -> Reason {
-    let by = one_line(by).unwrap_or_else(|| A_CHAT.to_owned());
+    // A hold that names no chat is not quoted: "a chat" is no chat's title.
+    let in_window = match one_line(by).filter(|by| by != A_CHAT) {
+        Some(by) => format!("“{by}” holds it."),
+        None => "An open chat holds it.".to_owned(),
+    };
     reason(
         ReasonKind::Held,
-        format!("“{by}” holds it."),
+        in_window,
         Some("Close that chat, or mark the branch done."),
     )
 }
@@ -343,7 +348,9 @@ fn of_removal(removal: &Removal, facts: &Facts, limits: &Limits, now: &Now) -> O
             ReasonKind::Young,
             format!(
                 "Made today. purlis removes it after {} hours, or once its work merges.",
-                limits.grace.as_secs() / SECONDS_AN_HOUR
+                jiff::SignedDuration::try_from(limits.grace)
+                    .unwrap_or(jiff::SignedDuration::MAX)
+                    .as_hours()
             ),
             None,
         ),
@@ -359,8 +366,6 @@ fn of_removal(removal: &Removal, facts: &Facts, limits: &Limits, now: &Now) -> O
         Removal::SetAside { why, path } => set_aside_said(why, path),
     })
 }
-
-const SECONDS_AN_HOUR: u64 = 60 * 60;
 
 /// **A restored folder in its grace** (D14.3): the day of its Restore, where its record says
 /// it (D28.31), never worked out from the grace, which may have changed since.
