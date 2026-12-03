@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796312305846,
+  "lastUpdate": 1796314345093,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67620,6 +67620,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0249905,
             "unit": "ms",
             "extra": "median of 5 runs: 101.127, 101.894, 102.025, 102.105, 102.161 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4a718d46578d04dc6aaf08db9cf2afe0f6645910",
+          "message": "A runner's chat forwards its forge calls on a stream of the link: the stream and the desktop's side (#8734, A) (#8760)\n\n* A runner's chat forwards its forge calls on a stream of the link: the stream and the desktop's side, checks switched off (#8734)\n\nDeliberately red: the desktop's refusals and the per-runner cap are switched off,\nso CI's forgeroute job shows their tests fail for the right reason. The next\ncommit switches them on.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the desktop's refusals and the per-runner cap on (#8734)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* A forwarded run is its runner's by device and key, and every refusal is answered (#8734)\n\nFrom the review of #8760: a route keeps its runner's whole peer, so one paired\nagain under the same device with another key is another runner; the runner\nstore is read off the async runtime; an app with no routes answers the stream\n403 as any refusal does; the relay's two stream joins share one helper; the\namendment says that the desktop's own start makes the route from PR B.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* A runner's forge stream is looked up through the app's background door (#8734)\n\nserve's spawn_blocking was a raw hand-off past the ceiling the off-the-main-thread\ncosts hold; it goes through off_the_window_background, as other unasked work does.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Each refusal of a runner's forge stream has a test of its own (#8734)\n\nFrom the review of #8760: the removed pairing, the same device under another\nkey and the app with no routes are each their own test, so each can be seen to\nfail alone; a failed look and no routes are told apart from a missing door;\nthe docs say serve answers the 403 and the route lock is let go before carrying;\nthe forge stream's limits sit beside the code stream's.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch three refusals off, to see each test fail in CI (#8734)\n\nCompares a route's runner by device alone, skips the re-read of the pairing,\nand drops a stream to an app with no routes unanswered. Reverted by the next\ncommit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the three refusals back on (#8734)\n\nReverts the commit before it, whose forge route tests failed on each.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T15:20:11Z",
+          "tree_id": "093857bb862653e9a05f4b0ec3ee1306684d9cd3",
+          "url": "https://github.com/purlis/purlis/commit/4a718d46578d04dc6aaf08db9cf2afe0f6645910"
+        },
+        "date": 1796314335176,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5831735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.576, 0.582, 0.583, 0.590, 0.615 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.384363,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.209, 16.311, 16.384, 16.391, 16.392 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2213035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.575, 100.851, 101.221, 101.873, 103.239 ms"
           }
         ]
       }
