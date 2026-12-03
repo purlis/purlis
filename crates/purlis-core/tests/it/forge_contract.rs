@@ -694,9 +694,16 @@ mod cases {
             .unwrap()
             .expect("a request");
         assert_eq!(
-            (found.number, found.state, found.head.as_str()),
+            (found.number, found.state.clone(), found.head.as_str()),
             (scene.open, State::Open, scene.head.as_str())
         );
+        // How it merges, from what the same answer carries (M2, R-287, D28.32): GitLab's list
+        // says it; GitHub's does not, so it is not known, and no further request asks.
+        let said = match kind {
+            "gitlab" => purlis_core::forge::pr::Mergeable::Clean,
+            _ => purlis_core::forge::pr::Mergeable::Unknown,
+        };
+        assert_eq!(found.mergeable, said);
         let _: Request = found;
         spent(&over);
     }

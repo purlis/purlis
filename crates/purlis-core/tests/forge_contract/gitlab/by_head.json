@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "[{\"iid\": 12, \"web_url\": \"https://gitlab.com/acme/api/-/merge_requests/12\", \"state\": \"opened\", \"sha\": \"6dcb09b5b57875f334f61aebed695e2e4193db5e\", \"source_project_id\": 3, \"target_project_id\": 3}]",
+        "out": "[{\"iid\": 12, \"web_url\": \"https://gitlab.com/acme/api/-/merge_requests/12\", \"state\": \"opened\", \"sha\": \"6dcb09b5b57875f334f61aebed695e2e4193db5e\", \"source_project_id\": 3, \"target_project_id\": 3, \"has_conflicts\": false, \"detailed_merge_status\": \"mergeable\"}]",
         "err": ""
       }
     }

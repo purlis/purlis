@@ -512,6 +512,7 @@ fn request_of(record: &Value, doing: &str) -> Result<Request, ForgeError> {
         state: state_of(record, doing)?,
         head: head.to_string(),
         base: record["target_branch"].as_str().map(str::to_owned),
+        mergeable: super::pr::Mergeable::Unknown,
     })
 }
 

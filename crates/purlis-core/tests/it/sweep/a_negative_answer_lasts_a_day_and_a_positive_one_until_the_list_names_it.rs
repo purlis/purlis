@@ -33,9 +33,9 @@ fn merged() -> Request {
 fn a_negative_answer_lasts_a_day_and_a_positive_one_until_the_list_names_it() {
     let clock = Arc::new(VirtualClock::new(1_800_000_000_000, 0));
     let cache = RequestCache::new(clock.clone());
-    cache.keep(key("open"), Request::Open { number: 3 });
+    cache.keep(key("open"), open(3));
     cache.keep(key("none"), Request::None);
-    cache.keep(key("named"), Request::Open { number: 4 });
+    cache.keep(key("named"), open(4));
     cache.keep(key("merged"), merged());
     cache.keep(key("unasked"), Request::Unasked("offline".into()));
     assert_eq!(cache.answer(&key("unasked")), None, "Unasked is no answer");
@@ -47,7 +47,7 @@ fn a_negative_answer_lasts_a_day_and_a_positive_one_until_the_list_names_it() {
     clock.advance(24 * HOUR - 1);
     assert_eq!(
         cache.answer(&key("open")),
-        Some(Request::Open { number: 3 }),
+        Some(open(3)),
         "a negative answer holds for just under a day"
     );
     assert_eq!(cache.answer(&key("none")), Some(Request::None));
@@ -115,4 +115,13 @@ fn a_fresh_sweeps_forge_asks_on_a_miss_once_and_a_cache_only_one_never() {
         matches!(only.ask("alpha", "api", "lane"), Request::Unasked(_)),
         "a day on, the negative answer is no answer"
     );
+}
+
+/// An open request, as `by_head` answers one.
+fn open(number: u64) -> Request {
+    Request::Open {
+        number,
+        mergeable: purlis_core::forge::pr::Mergeable::Unknown,
+        checks: purlis_core::reposmodel::Checks::None,
+    }
 }
