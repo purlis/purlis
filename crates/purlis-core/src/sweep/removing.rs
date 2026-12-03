@@ -120,6 +120,7 @@ pub(super) fn settle(
                     .proposed
                     .push((one.folder, Removal::Proposed(because))),
                 Went::Kept(why) => settled.kept.push((one.folder, why)),
+                Went::Stays(removal) => settled.proposed.push((one.folder, removal)),
             }
         }
     }
@@ -151,6 +152,9 @@ enum Went {
     /// Kept at step 2 or 6, and why: its mark, where it had one, ended `released`, and the
     /// folder is where it was.
     Kept(PruneKept),
+    /// Not removed, standing as said (A3b.2): set aside, or on another disk, which the sweep
+    /// leaves for the person.
+    Stays(Removal),
 }
 
 /// The removal of `failed` refused or failed by why its records could not be written: a full
@@ -338,11 +342,34 @@ fn remove_one(
         }
     };
 
+    // Steps 7 to 11 through the trash (A3b.2), where the run is given the trash path: every
+    // production caller passes none until A4.2's switch (B-12).
+    #[cfg(unix)]
+    if let (Some(trash), false) = (asked.trash, one.gone) {
+        let went = moving::through_the_trash(
+            &moving::Removing {
+                plane,
+                asked,
+                now,
+                one,
+                mark: &mark,
+                marked: &marked,
+                broker,
+                trash,
+                at: &at,
+            },
+            took,
+            say,
+        );
+        drop(held);
+        return went;
+    }
+
     // Steps 7 to 9 (A3b.1), before anything moves, while git's registration is whole: git's
     // lock on it, manifest M0 kept, and the full judge in place. Anything that keeps the folder
     // unlocks the registration and ends the mark `released`, the folder and every file in it
     // where they were. A folder already gone has nothing in place to judge.
-    if let Err(stop) = before_the_move(plane, asked, now, one, &mark, &marked, broker) {
+    if let Err(stop) = before_the_move(plane, asked, now, one, &mark, &marked, broker, false) {
         let why = stop.why();
         release(asked.records, &mark, now, why.clone());
         piececlaim::let_go(plane, &at, who, took, false, now);
@@ -543,8 +570,8 @@ fn links_into(
 }
 
 /// What step 9 says of a folder that moved since it was judged: its branch's commit, or the
-/// branch its folder is on.
-pub(crate) const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
+/// branch its folder is on; and step 11 of one that changed in the trash.
+pub(crate) const CHANGED_WHILE_REMOVING: &str = super::said::CHANGED_WHILE_REMOVING;
 
 /// Kept, for `why` it could not be read as finished.
 fn unread(why: String) -> Option<PruneKept> {
@@ -675,6 +702,7 @@ fn mark_clock(limits: &super::Limits) -> worktree::git::mark::Within {
 /// and the folder walked again and compared with M0, with no git (R-100). `Err` with what stops
 /// it, the registration unlocked where this locked it; anything that cannot be read stops it
 /// (fail closed). A folder already gone has nothing to judge.
+#[allow(clippy::too_many_arguments)]
 fn before_the_move(
     plane: &Path,
     asked: &Asked<'_>,
@@ -683,11 +711,12 @@ fn before_the_move(
     mark: &Mark,
     marked: &Marked,
     broker: &dyn Broker,
-) -> Result<(), Stop> {
+    moves: bool,
+) -> Result<Option<Taken>, Stop> {
     if one.gone {
-        return Ok(());
+        return Ok(None);
     }
-    let mut answer: Option<Result<(), Stop>> = None;
+    let mut answer: Option<Result<Option<Taken>, Stop>> = None;
     let checked = broker.in_folder(plane, &one.folder, asked.isolation, &mut || {
         let (judged, timed_out) = worktree::git::mark::within(mark_clock(asked.limits), || {
             in_place_steps(plane, asked, now, one, mark, marked)
@@ -696,6 +725,12 @@ fn before_the_move(
             _ if timed_out => Err(Stop::Failed(FailWhy::GitBusy)),
             judged => judged,
         };
+        // Judged finished, with the move to come (A3b.2): git's registration stays locked
+        // through it, until step 12 clears it, and step 11's walk stands for the one below.
+        if moves && judged.is_ok() {
+            answer = Some(judged.map(Some));
+            return;
+        }
         // Every way out before the move unlocks: a lock that is not this mark's is never taken
         // off, so this is safe where step 7 did not lock it.
         let unlocked = worktree::git::mark::within(mark_clock(asked.limits), || {
@@ -713,7 +748,7 @@ fn before_the_move(
             (_, (Ok(Some(reason)), _)) => Err(Stop::Kept(PruneKept::Locked(Some(reason)))),
             (Err(stop), _) => Err(stop),
             (Ok(_), (Ok(None), true)) => Err(Stop::Failed(FailWhy::GitBusy)),
-            (Ok(taken), (Ok(None), false)) => unchanged_since_judged(taken),
+            (Ok(taken), (Ok(None), false)) => unchanged_since_judged(taken).map(|()| None),
         });
     });
     match (checked, answer) {
@@ -727,14 +762,14 @@ fn before_the_move(
 
 /// What steps 7 to 9 took, for the comparison after them: the folder, its git record and M0.
 #[cfg(unix)]
-type Taken = (
+pub(super) type Taken = (
     std::path::PathBuf,
     std::path::PathBuf,
     super::manifest::Manifest,
 );
 /// Off unix, nothing: A2.4's judge alone stands before the move (R-622).
 #[cfg(not(unix))]
-type Taken = ();
+pub(super) type Taken = ();
 
 #[cfg(test)]
 thread_local! {
@@ -1217,6 +1252,18 @@ pub(super) fn settle_owned(
         let Some(Step::Marked(marked)) = steps.first() else {
             continue;
         };
+        // A mark that went through the trash rolls forward there (A3b.2), counted, and only
+        // where this run has the trash path; a set-aside one is never touched.
+        #[cfg(unix)]
+        if moving::through_trash(&steps) {
+            if let Some(trash) = asked.trash {
+                moving::roll_forward_counted(plane, asked, trash, &mark, marked, &steps, now, say);
+                if last_branch(&steps) == Some(BranchOutcome::Pending) {
+                    retry_pending_in_place(plane, asked, &mark, marked, now, patience, say);
+                }
+            }
+            continue;
+        }
         let has = |kind: StepKind| steps.iter().any(|step| step.kind() == kind);
         // One whose `removed` is written is not finished again, so a newer removal of a
         // folder of the same name is never touched; only its own marker is let go of, where
@@ -1261,23 +1308,35 @@ pub(super) fn settle_owned(
             continue;
         }
         if outcome == Some(BranchOutcome::Pending) {
-            let mut wait = patience();
-            let mut retry = || retry_pending(plane, records, &mark, marked, now, &mut *wait, say);
-            // In the checked clone where the run is brokered, as steps 12 to 15 are.
-            if asked.asker.brokered {
-                if let Err(why) = crate::gitbroker::in_a_checked_clone(
-                    plane,
-                    &marked.ws,
-                    &marked.repo,
-                    asked.isolation,
-                    retry,
-                ) {
-                    tracing::warn!("purlis: a pending branch delete waits: {why}");
-                }
-            } else {
-                retry();
-            }
+            retry_pending_in_place(plane, asked, &mark, marked, now, patience, say);
         }
+    }
+}
+
+/// [`retry_pending`] in the checked clone where the run is brokered, as steps 12 to 15 are.
+fn retry_pending_in_place(
+    plane: &Path,
+    asked: &Asked<'_>,
+    mark: &Mark,
+    marked: &Marked,
+    now: jiff::Timestamp,
+    patience: &dyn Fn() -> Box<dyn FnMut() -> bool>,
+    say: &mut dyn FnMut(Say),
+) {
+    let mut wait = patience();
+    let mut retry = || retry_pending(plane, asked.records, mark, marked, now, &mut *wait, say);
+    if asked.asker.brokered {
+        if let Err(why) = crate::gitbroker::in_a_checked_clone(
+            plane,
+            &marked.ws,
+            &marked.repo,
+            asked.isolation,
+            retry,
+        ) {
+            tracing::warn!("purlis: a pending branch delete waits: {why}");
+        }
+    } else {
+        retry();
     }
 }
 
@@ -1726,5 +1785,7 @@ pub(super) fn gone_branches(
     }
 }
 
+#[cfg(unix)]
+pub(in crate::sweep) mod moving;
 #[cfg(test)]
 mod tests;

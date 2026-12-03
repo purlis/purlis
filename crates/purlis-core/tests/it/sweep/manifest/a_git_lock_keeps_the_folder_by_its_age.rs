@@ -35,6 +35,7 @@ fn with_a_lock(age: Duration) -> (Vec<StepKind>, purlis_core::sweep::Swept, Stri
     let how = How {
         trigger: purlis_core::sweep::Trigger::You,
         mounts: None,
+        trash: None,
     };
     let scope = Scope::Folders(vec![folder(&f, "done")]);
     let (swept, said) = swept_as(

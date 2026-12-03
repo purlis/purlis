@@ -60,6 +60,44 @@ pub struct Asked<'a> {
     /// machine's (Linux's mount table; elsewhere the manifest walk's device comparison). A test
     /// passes a fake.
     pub mounts: Option<&'a (dyn mounts::Mounts + Sync)>,
+    /// **The trash path** (A3b.2, design §3.4 steps 10 and 11, §3.5): where it is given, a
+    /// folder is moved into a trash place, checked there against M0, and deleted through the
+    /// `Deleter` seam. `None` keeps today's guarded removal (`remove_as`): every caller in
+    /// production passes `None` until A4.2's switch, so nothing fills a trash that nothing
+    /// empties (B-12, D24.7); the trash path runs in tests.
+    pub trash: Option<&'a TrashPath<'a>>,
+}
+
+/// **What the trash path moves and deletes with** (A3b.2): the two trash places, the rename
+/// (a seam a test makes answer `EXDEV` or refuse with an open handle), the deleter of entries
+/// (A4.1's child; a fake in tests), and T1's clock, which times the open-handle retries.
+#[cfg(unix)]
+pub struct TrashPath<'a> {
+    pub places: trash::Places<'a>,
+    pub rename: &'a dyn trash::Rename,
+    pub deleter: &'a dyn deleter::Deleter,
+    pub time: &'a dyn Time,
+}
+
+/// Off unix there is no trash path (R-622): nothing can name one.
+#[cfg(not(unix))]
+pub enum TrashPath<'a> {
+    #[doc(hidden)]
+    Never(std::convert::Infallible, std::marker::PhantomData<&'a ()>),
+}
+
+impl TrashPath<'_> {
+    /// T1's clock, which the trash path's waits and its run's time are read from.
+    pub fn time(&self) -> &dyn Time {
+        #[cfg(unix)]
+        {
+            self.time
+        }
+        #[cfg(not(unix))]
+        match *self {
+            Self::Never(never, _) => match never {},
+        }
+    }
 }
 
 /// **Who asks a prune or a sweep**, as an open chat's hold on a folder is judged. It moved here
@@ -346,20 +384,32 @@ pub enum FailWhy {
     Git(String),
 }
 
-// F2.1's stand-in until A3b.2 (#8817) lands with `FailWhy::short` and its words (R-197): the
-// same words, dropped for A3b.2's on merge.
 impl FailWhy {
-    /// The after-act form of a failure, for a `{why}` slot.
+    /// **The failure in the window** (R-197, D24.8, D24.11): a failed row's `{why}`, word for
+    /// word from spec.md's Window copy row owned by A3b.2, its first producer. `Because::DiskFull`
+    /// says [`FailWhy::DiskFull`]'s words through here, never a copy.
+    pub fn in_window(&self) -> String {
+        said::fail_in_window(self)
+    }
+
+    /// **The after-act form** (R-197, D21.2's drafts): the reason in lower case with no next
+    /// step, for "N stays: {short}." and the Explorer's "purlis could not remove it: {why}.".
     pub fn short(&self) -> String {
-        let bare = |said: &str| said.trim_end().trim_end_matches('.').to_owned();
-        match self {
-            Self::InUse => "something has files open in it".to_owned(),
-            Self::NoPermission(why) => format!("purlis may not change it: {}", bare(why)),
-            Self::DiskFull => "the disk is too full to record it".to_owned(),
-            Self::NameTaken => "something else took its place".to_owned(),
-            Self::PlaceTaken(_) => "something else is where it was".to_owned(),
-            Self::GitBusy => "git is busy in it".to_owned(),
-            Self::Git(said) => format!("git refused: {}", bare(said)),
+        said::fail_short(self)
+    }
+
+    /// **The failure a system error of a move or a delete is** (R-197): `EACCES` and `EPERM`
+    /// both [`FailWhy::NoPermission`], `ENOSPC` [`FailWhy::DiskFull`], a folder busy with an
+    /// open handle [`FailWhy::InUse`], a name already there [`FailWhy::NameTaken`]. Anything
+    /// else is said in the system's own words, as git's refusals are.
+    pub fn of_io(why: &io::Error) -> Self {
+        use io::ErrorKind as K;
+        match why.kind() {
+            K::PermissionDenied => Self::NoPermission(why.to_string()),
+            K::StorageFull => Self::DiskFull,
+            K::ResourceBusy | K::ExecutableFileBusy => Self::InUse,
+            K::AlreadyExists | K::DirectoryNotEmpty => Self::NameTaken,
+            _ => Self::Git(why.to_string()),
         }
     }
 }
@@ -765,8 +815,9 @@ pub enum Step {
         at: Place,
         why: SetAsideWhy,
     },
-    /// The person's Remove on another disk deletes it where it stands.
-    InPlace { ts: String },
+    /// The person's Remove on another disk deletes it where it stands (A3b.2, design §3.5
+    /// *Where* 3): the root's device and inode, and M0's two digests and count.
+    InPlace(Box<InPlace>),
     /// The deleter's walk agreed, before its first unlink.
     Deleting { ts: String },
     /// An `in_place` folder is gone.
@@ -800,7 +851,7 @@ impl Step {
             Self::Deleted { .. } => StepKind::Deleted,
             Self::Released { .. } => StepKind::Released,
             Self::SetAside { .. } => StepKind::SetAside,
-            Self::InPlace { .. } => StepKind::InPlace,
+            Self::InPlace(_) => StepKind::InPlace,
             Self::Deleting { .. } => StepKind::Deleting,
             Self::Emptied { .. } => StepKind::Emptied,
             Self::ForwardFailed { .. } => StepKind::ForwardFailed,
@@ -967,6 +1018,17 @@ pub struct Moved {
     pub entries: u64,
 }
 
+/// **`in_place`** (A3b.2, R-138): the folder's root by device and inode, and M0, which the
+/// deleting child compares it with where it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InPlace {
+    pub ts: String,
+    pub dev: u64,
+    pub ino: u64,
+    pub manifest: Digests,
+    pub entries: u64,
+}
+
 /// A place on disk, never an absolute path: which root, and a path relative to it, so a moved
 /// project's marks still point at their entries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -981,6 +1043,9 @@ impl Place {
     /// `Project` its state folder in use, so a mark written before the project or its data home
     /// moved still finds its entry ([`Place::resolve_in`]). `None` where there is no data home.
     pub fn resolve(&self, plane: &std::path::Path) -> Option<std::path::PathBuf> {
+        if self.at == PlaceRoot::Plane {
+            return self.below(plane);
+        }
         self.resolve_in(
             &crate::appstate::dir(plane)?,
             crate::names::STATE_DIR.dir_in(plane).path(),
@@ -989,24 +1054,63 @@ impl Place {
 
     /// **This place below `state` or `project_state`**, the roots as they are now. `None` where
     /// the path is not a plain relative one (empty, absolute, or climbing out with `..`): a
-    /// place is never read outside its root.
+    /// place is never read outside its root. A [`PlaceRoot::Plane`] place is below neither:
+    /// `None` ([`Place::resolve`] reads it against the project's root).
     pub fn resolve_in(
         &self,
         state: &std::path::Path,
         project_state: &std::path::Path,
     ) -> Option<std::path::PathBuf> {
+        match self.at {
+            PlaceRoot::State => self.below(state),
+            PlaceRoot::Project => self.below(project_state),
+            PlaceRoot::Plane => None,
+        }
+    }
+
+    /// This place's path below `root`, where it is a plain relative one.
+    fn below(&self, root: &std::path::Path) -> Option<std::path::PathBuf> {
         let below = std::path::Path::new(&self.path);
         let plain = below.components().next().is_some()
             && below
                 .components()
                 .all(|part| matches!(part, std::path::Component::Normal(_)));
-        if !plain {
-            return None;
+        plain.then(|| root.join(below))
+    }
+
+    /// **This place's folder, opened below `root` by a held walk** (A3b.2): its path a plain
+    /// relative one, each part opened `O_NOFOLLOW` through the descriptor of the one above it,
+    /// so a `..`, an absolute or empty path, or a link anywhere on the way is refused, never
+    /// followed, though it would lead to the same folder.
+    #[cfg(unix)]
+    pub fn open_held(
+        &self,
+        root: &std::path::Path,
+    ) -> std::io::Result<purlis_same_user::HeldDirectory> {
+        let refused = || {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} is not a plain path below its root", self.path),
+            )
+        };
+        let below = self.below(root).ok_or_else(refused)?;
+        let below = below.strip_prefix(root).map_err(|_| refused())?;
+        let (Some(parent), Some(last)) =
+            (below.parent(), below.file_name().and_then(|n| n.to_str()))
+        else {
+            return Err(refused());
+        };
+        purlis_same_user::HeldDirectory::open_below(root, parent)?.open_dir(last)
+    }
+
+    /// **This place among `places`**, the roots a trash path moves between (A3b.2).
+    #[cfg(unix)]
+    pub fn in_places(&self, places: &trash::Places<'_>) -> Option<std::path::PathBuf> {
+        match self.at {
+            PlaceRoot::State => self.below(places.state),
+            PlaceRoot::Project => self.below(places.project_state),
+            PlaceRoot::Plane => self.below(places.plane),
         }
-        Some(match self.at {
-            PlaceRoot::State => state.join(below),
-            PlaceRoot::Project => project_state.join(below),
-        })
     }
 }
 
@@ -1017,6 +1121,9 @@ pub enum PlaceRoot {
     State,
     /// The project's own state folder.
     Project,
+    /// The project's root, which its branch folders are below: a folder on another disk set
+    /// aside where it stands (A3b.2, design §3.5 *Where* 3).
+    Plane,
 }
 
 /// The two digests of a manifest: the checkout's and git's record's.
@@ -1298,6 +1405,11 @@ pub trait Records: Sync {
     /// moved: nothing is left to compare it with. One never kept is nothing to do. Otherwise it
     /// goes with its mark.
     fn forget_manifest(&self, mark: &Mark) -> io::Result<()>;
+    /// **`mark`'s kept tree manifest, read back** (A3b.2): checked against the `tree` digest its
+    /// `moved` or `in_place` line names, so the deleter compares the entry with what step 8
+    /// walked. `Err` where it is missing, cannot be read, or fails its digest: nothing is then
+    /// deleted by it.
+    fn kept_manifest(&self, mark: &Mark, tree: &str) -> io::Result<Vec<u8>>;
 }
 
 /// A mark whose intent record cannot be read (R-102), with the folder it names where its first
@@ -1413,6 +1525,10 @@ impl Records for NotRecorded {
     fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
         Ok(())
     }
+
+    fn kept_manifest(&self, _: &Mark, _: &str) -> io::Result<Vec<u8>> {
+        Err(Self::refused())
+    }
 }
 
 /// The `"v"` of the stores this build writes and reads: the intent record and Removed.
@@ -1488,6 +1604,95 @@ pub mod said {
     /// step 9 (A3b.1, R-115), at `path`: the folder is kept, and the person told how to free it.
     pub fn git_lock_left(path: &str) -> String {
         format!("A git lock is left in this folder. If no git is running, delete `{path}`.")
+    }
+
+    /// [`super::FailWhy::DiskFull`] and [`super::Because::DiskFull`] (R-197, R-134): one
+    /// sentence, said by both.
+    pub const DISK_FULL: &str =
+        "The disk is too full for purlis to record a removal. Free about 1 MB, then try again.";
+
+    /// [`super::Removal::OtherDisk`] (R-138, design §3.5 *Where* 3): a folder on neither trash
+    /// place's disk, which the sweep leaves for the person.
+    pub const OTHER_DISK: &str = "It is on another disk, so purlis does not remove it by itself.";
+
+    /// What a mark ends `released` with where its folder changed while it was in the trash, and
+    /// was put back (R-116, step 11).
+    pub const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
+
+    /// **The set-aside sentence** (design §7.1, spec.md's rows; B-2): an entry purlis stopped
+    /// working on, `why`, standing at `path`. F2.1 later gives the same strings as the set-aside
+    /// kept reason; until then this is their source.
+    pub fn set_aside(why: &super::SetAsideWhy, path: &str) -> String {
+        use super::SetAsideWhy as W;
+        match why {
+            W::ChangedAfterRemoval => format!(
+                "purlis kept this folder aside: files changed while it was being removed. It is \
+                 at `{path}`."
+            ),
+            W::CouldNotPutBack(fail) | W::CouldNotDelete(fail) | W::CouldNotFinish(fail) => {
+                format!(
+                    "purlis moved this folder aside and could not finish: {}. It is at `{path}`.",
+                    fail.short()
+                )
+            }
+            W::Unreadable => format!(
+                "purlis kept this folder aside: it could not read its own record of the removal. \
+                 It is at `{path}`."
+            ),
+            W::Unexpected => format!(
+                "purlis kept this folder aside: it found it where it did not expect it. It is at \
+                 `{path}`."
+            ),
+        }
+    }
+
+    /// [`super::FailWhy::in_window`]: a step's failure in the window, with the next step.
+    pub fn fail_in_window(why: &super::FailWhy) -> String {
+        use super::FailWhy as F;
+        match why {
+            F::InUse => "Something has files open in this folder. Close it there, then try again."
+                .to_owned(),
+            F::NoPermission(why) => {
+                format!("purlis may not change this folder: {why}. Check who owns it.")
+            }
+            F::DiskFull => DISK_FULL.to_owned(),
+            F::NameTaken => "purlis could not move this folder out of the way: something else \
+                             took its place. Try again."
+                .to_owned(),
+            F::PlaceTaken(path) => format!(
+                "Something else is now where this folder was (`{path}`). Move it, then try again."
+            ),
+            F::GitBusy => "Git is busy in this folder. Try again in a moment.".to_owned(),
+            F::Git(said) => format!("Git refused: {}.", without_a_full_stop(said)),
+        }
+    }
+
+    /// [`super::FailWhy::short`]: a step's failure after the act, in lower case, with no next
+    /// step and no full stop of its own.
+    pub fn fail_short(why: &super::FailWhy) -> String {
+        use super::FailWhy as F;
+        match why {
+            F::InUse => "something has files open in it".to_owned(),
+            F::NoPermission(why) => {
+                format!("purlis may not change it: {}", without_a_full_stop(why))
+            }
+            F::DiskFull => "the disk is too full to record it".to_owned(),
+            F::NameTaken => "something else took its place".to_owned(),
+            F::PlaceTaken(_) => "something else is where it was".to_owned(),
+            F::GitBusy => "git is busy in it".to_owned(),
+            F::Git(said) => format!("git refused: {}", without_a_full_stop(said)),
+        }
+    }
+
+    /// The Explorer's line where step 10 through the trash failed (J-2), with
+    /// [`super::FailWhy::short`]'s reason.
+    pub fn could_not_remove(short: &str) -> String {
+        format!("purlis could not remove it: {short}.")
+    }
+
+    /// `said` without the full stops it ends with, so a sentence that adds its own has one.
+    fn without_a_full_stop(said: &str) -> &str {
+        said.trim_end().trim_end_matches('.')
     }
 
     /// [`super::Because::StateUnwritable`] (design §3.8), with why.
@@ -1738,6 +1943,10 @@ impl Records for Counting {
     fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
         self.answer(())
     }
+
+    fn kept_manifest(&self, _: &Mark, _: &str) -> io::Result<Vec<u8>> {
+        self.answer(Vec::new())
+    }
 }
 
 impl Counting {
@@ -1827,6 +2036,15 @@ pub struct Limits {
     /// The free space a Restore leaves beside the folder it checks out, in bytes: it stops
     /// when free space is under the folder's size plus this (D28.28, design §3.7).
     pub restore_headroom: u64,
+    /// How many times step 10 tries a rename again that an open handle refused (design §3.4,
+    /// review2 J12): the try after the last of them that is refused fails `InUse`.
+    pub rename_retries: usize,
+    /// The time those retries are spread over, on T1's clock: each waits this divided by
+    /// [`Limits::rename_retries`] before it tries.
+    pub rename_retry_over: Duration,
+    /// How many failed roll-forwards set an entry aside as `CouldNotFinish` (design §3.4, *A
+    /// roll-forward that keeps failing*, R-119).
+    pub set_aside_after: usize,
 }
 
 impl Limits {
@@ -1874,6 +2092,9 @@ impl Default for Limits {
             index_lock_left_after: MINUTE.saturating_mul(10),
             manifest_depth: 64,
             restore_headroom: GB,
+            rename_retries: 3,
+            rename_retry_over: Duration::from_secs(1),
+            set_aside_after: 3,
         }
     }
 }
@@ -1882,6 +2103,8 @@ impl Default for Limits {
 /// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
 pub const TRASH: &str = "trash";
 
+#[cfg(unix)]
+pub mod deleter;
 #[cfg(unix)]
 pub mod intent;
 pub mod kept;
@@ -1905,6 +2128,8 @@ pub mod trash;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
+#[cfg(unix)]
+pub use removing::moving::{Unfinished, failures, finish_removing};
 #[cfg(all(unix, any(test, feature = "test-support")))]
 mod volume;
 pub use schedule::{Freshness, Pending, Schedule, Timestamp};

@@ -152,6 +152,21 @@ pub(super) enum AfterReading {
     Remove,
 }
 
+/// **Whether a run settles the marks it can take before it reads** (R-117, R-119): one that
+/// removes ([`AfterReading::Remove`]) with an intent record. A caller that settles them itself
+/// asks this first, so no mark is rolled forward, or its failure counted, twice a run.
+pub(super) fn settles_owned(asked: &Asked<'_>) -> bool {
+    asked.records.unrecorded().is_none()
+        && matches!(
+            asked.mode,
+            Mode::Auto
+                | Mode::You {
+                    judge: super::Judge::Finished
+                }
+                | Mode::Prune { dry_run: false, .. }
+        )
+}
+
 /// **[`super::run`], through `broker`.**
 pub(crate) fn run_through(
     plane: &Path,
@@ -204,7 +219,7 @@ pub(crate) fn run_through(
     for ws in asked.scope.workspaces() {
         // Before it reads: the marks this run can take that stopped after their folder went are
         // finished, and a `pending` branch delete retried (R-117, R-583).
-        if matches!(act, AfterReading::Remove) && asked.records.unrecorded().is_none() {
+        if settles_owned(asked) {
             // purlis's leftover registration locks of marks that have ended (R-131).
             super::removing::unlock_ended(plane, ws, asked.records);
             super::removing::settle_owned(

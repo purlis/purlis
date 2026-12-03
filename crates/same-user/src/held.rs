@@ -169,12 +169,33 @@ impl PrivateDirectory {
         Ok(true)
     }
 
-    /// **Moves `name` out of this directory back into `to` as `to_name`**, by one `renameat`
-    /// between the two held descriptors: what undoes [`PrivateDirectory::rename_from`].
+    /// **Moves `name` out of this directory back into `to` as `to_name`**, by one rename between
+    /// the two held descriptors that never replaces what stands at `to_name` (`RENAME_NOREPLACE`;
+    /// `RENAME_EXCL` on macOS): what undoes [`PrivateDirectory::rename_from`]. Something there,
+    /// even an empty folder made after any look at the name, answers `AlreadyExists` and nothing
+    /// moves. A system without such a rename answers `Unsupported`, and nothing moves.
     pub fn rename_back(&self, name: &str, to: &HeldDirectory, to_name: &str) -> io::Result<()> {
         plain_name(name)?;
         plain_name(to_name)?;
-        nix::fcntl::renameat(&self.opened, name, to.fd(), to_name).map_err(io::Error::from)
+        #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+        {
+            rustix::fs::renameat_with(
+                &self.opened,
+                name,
+                to.fd(),
+                to_name,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )
+            .map_err(io::Error::from)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+        {
+            let _ = to;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this system has no rename that never replaces",
+            ))
+        }
     }
 
     /// **What `name` in this directory is**, read through the held descriptor and never through
@@ -280,5 +301,30 @@ mod tests {
         assert!(HeldDirectory::open_below(&root, Path::new("l/b")).is_err());
         assert!(HeldDirectory::open_below(&root, Path::new("a/../a")).is_err());
         assert!(HeldDirectory::open_below(&root.join("l"), Path::new("b")).is_err());
+    }
+
+    #[test]
+    fn a_rename_back_never_replaces_what_stands_at_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let from = crate::PrivateDirectory::open(&root.join("trash/held")).unwrap();
+        std::fs::create_dir_all(root.join("trash/held/piece")).unwrap();
+        std::fs::write(root.join("trash/held/piece/notes.md"), "work\n").unwrap();
+        // An empty folder made at the name after any look at it: a plain `renameat` replaces it.
+        std::fs::create_dir_all(root.join("ws/piece")).unwrap();
+        let into = HeldDirectory::open_below(&root, Path::new("ws")).unwrap();
+
+        let refused = from.rename_back("piece", &into, "piece");
+
+        assert_eq!(
+            refused.as_ref().map_err(io::Error::kind),
+            Err(io::ErrorKind::AlreadyExists),
+            "{refused:?}"
+        );
+        assert!(
+            root.join("trash/held/piece/notes.md").is_file(),
+            "not moved"
+        );
+        assert!(root.join("ws/piece").is_dir(), "what stood there stands");
     }
 }

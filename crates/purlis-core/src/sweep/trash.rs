@@ -63,6 +63,19 @@ pub trait Rename: Send + Sync {
         into: &PrivateDirectory,
         to: &str,
     ) -> io::Result<()>;
+
+    /// **The move back** (step 11, A3b.2): `name` in the mark folder `from` holds, renamed back
+    /// into the folder `into` holds as `to`; a test makes it fail. On the disk, one rename that
+    /// never replaces what stands at `to`.
+    fn rename_back(
+        &self,
+        from: &PrivateDirectory,
+        name: &str,
+        into: &HeldDirectory,
+        to: &str,
+    ) -> io::Result<()> {
+        from.rename_back(name, into, to)
+    }
 }
 
 /// The rename on the disk: one `renameat` between two held descriptors.
@@ -78,6 +91,45 @@ impl Rename for OnDisk {
         to: &str,
     ) -> io::Result<()> {
         into.rename_from(from, name, to)
+    }
+}
+
+/// **A rename on the disk that runs `midway` once the folder has moved** (test support,
+/// A3b.2): the point between step 10 and step 12 where another process may act on it.
+#[cfg(any(test, feature = "test-support"))]
+pub struct Midway<'a> {
+    midway: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a> Midway<'a> {
+    /// A rename whose first move runs `midway` after it.
+    pub fn new(midway: impl FnOnce() + Send + 'a) -> Self {
+        Self {
+            midway: std::sync::Mutex::new(Some(Box::new(midway))),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Rename for Midway<'_> {
+    fn rename(
+        &self,
+        from: &HeldDirectory,
+        name: &str,
+        into: &PrivateDirectory,
+        to: &str,
+    ) -> io::Result<()> {
+        OnDisk.rename(from, name, into, to)?;
+        let midway = self
+            .midway
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(midway) = midway {
+            midway();
+        }
+        Ok(())
     }
 }
 
@@ -100,15 +152,17 @@ pub enum Refused {
     /// The folder is no folder purlis moves: not there, not a directory, or a link.
     #[error("purlis did not move {path}: {why}")]
     Source { path: String, why: String },
-    /// A trash place is not a plain folder of purlis's own, or could not be made.
+    /// A trash place is not a plain folder of purlis's own, or could not be made, with the
+    /// system's own error: a full disk is told from a permission's by it (R-197).
     #[error("purlis did not use the trash {path}: {why}")]
-    Trash { path: String, why: String },
+    Trash { path: String, why: io::Error },
     /// What the rename moved is not the folder whose identity was read: it was put back.
     #[error("purlis did not move {path}: {why}")]
     Swapped { path: String, why: String },
-    /// The rename failed for another reason than another disk.
+    /// The rename failed for another reason than another disk, with the system's own error:
+    /// an open handle's refusal is told from a permission's by it (R-197).
     #[error("purlis could not move {path} to the trash: {why}")]
-    Move { path: String, why: String },
+    Move { path: String, why: io::Error },
 }
 
 /// **Moves the branch folder `folder` of workspace `ws` into a trash place**, as
@@ -149,9 +203,17 @@ pub fn move_in(
         (PlaceRoot::Project, places.project_state),
     ] {
         let trash = trash_folder(root, places, place)?;
-        let entry = trash.open_dir(&mark, true).map_err(|why| Refused::Trash {
+        let entry = match trash.open_dir(&mark, true) {
+            // A full disk spends this volume's reserve, and the mark folder is made once more
+            // (design §3.4, *A full disk*).
+            Err(why) if why.kind() == io::ErrorKind::StorageFull && spend_reserve(place) => {
+                trash.open_dir(&mark, true)
+            }
+            made => made,
+        }
+        .map_err(|why| Refused::Trash {
             path: trash.path().join(&mark).display().to_string(),
-            why: why.to_string(),
+            why,
         })?;
         // The mark folder holds the renamed folder and nothing else.
         match entry.is_empty() {
@@ -159,13 +221,16 @@ pub fn move_in(
             Ok(false) => {
                 return Err(Refused::Trash {
                     path: entry.path().display().to_string(),
-                    why: "it already holds something".to_owned(),
+                    why: io::Error::new(
+                        io::ErrorKind::DirectoryNotEmpty,
+                        "it already holds something",
+                    ),
                 });
             }
             Err(why) => {
                 return Err(Refused::Trash {
                     path: entry.path().display().to_string(),
-                    why: why.to_string(),
+                    why,
                 });
             }
         }
@@ -189,7 +254,7 @@ pub fn move_in(
                 // Nothing of this mark is left in a place it did not go to.
                 trash.remove_dir(&mark).map_err(|also| Refused::Trash {
                     path: entry.path().display().to_string(),
-                    why: format!("the folder is on another disk, and its empty mark folder could not be taken away: {also}"),
+                    why: io::Error::new(also.kind(), format!("the folder is on another disk, and its empty mark folder could not be taken away: {also}")),
                 })?;
             }
             Err(why) => {
@@ -197,12 +262,146 @@ pub fn move_in(
                 let _ = trash.remove_dir(&mark);
                 return Err(Refused::Move {
                     path: folder.display().to_string(),
-                    why: why.to_string(),
+                    why,
                 });
             }
         }
     }
     Ok(Landed::OtherDisk)
+}
+
+/// **Puts the folder `folder` of workspace `ws` back from its trash entry `place`** (step 11,
+/// A3b.2): the entry renamed back to where it stood through `rename`, then its empty mark
+/// folder taken away. A place where something now stands is not renamed onto:
+/// [`PutBack::PlaceTaken`]. The entry is checked to be the directory `(dev, ino)` first, read
+/// without following a link.
+pub fn move_back(
+    places: &Places<'_>,
+    ws: &str,
+    folder: &Path,
+    place: &Place,
+    (dev, ino): (u64, u64),
+    rename: &dyn Rename,
+) -> Result<(), PutBack> {
+    let failed = |why: io::Error| PutBack::Failed(why);
+    let folder = confine::within_workspace(places.plane, ws, folder).map_err(|why| {
+        failed(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            why.to_string(),
+        ))
+    })?;
+    let anchor = confine::workspace_dir(places.plane, ws).map_err(|why| {
+        failed(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            why.to_string(),
+        ))
+    })?;
+    let (Some(parent), Some(piece)) = (
+        folder.parent(),
+        folder.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Err(failed(io::Error::other("it names no folder")));
+    };
+    let below = parent
+        .strip_prefix(&anchor)
+        .map_err(|_| failed(io::Error::other("it is not below its workspace")))?;
+    let into = HeldDirectory::open_below(&anchor, below).map_err(failed)?;
+    let (root, mark) = match place.at {
+        PlaceRoot::State => (places.state, place_mark(place)?),
+        PlaceRoot::Project => (places.project_state, place_mark(place)?),
+        PlaceRoot::Plane => return Err(failed(io::Error::other("it is not in a trash place"))),
+    };
+    let trash = match place.at {
+        PlaceRoot::State => {
+            PrivateDirectory::open_existing(root).and_then(|at| at.open_dir(DIR, false))
+        }
+        _ => {
+            let below = root
+                .strip_prefix(places.plane)
+                .map_err(|_| failed(io::Error::other("its trash is not in the project")))?;
+            HeldDirectory::open_below(places.plane, below).and_then(|at| at.private_dir(DIR, false))
+        }
+    }
+    .map_err(failed)?;
+    let entry = trash.open_dir(&mark, false).map_err(failed)?;
+    the_same(&entry, piece, (dev, ino)).map_err(|why| failed(io::Error::other(why)))?;
+    // One rename that never replaces: something at the folder's place, made at any moment
+    // before it, is found by the rename itself, never by a look first.
+    rename
+        .rename_back(&entry, piece, &into, piece)
+        .map_err(|why| match why.kind() {
+            io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty => {
+                PutBack::PlaceTaken(folder.display().to_string())
+            }
+            _ => failed(why),
+        })?;
+    // The folder is back: an empty mark folder left behind is only said in the log.
+    if let Err(why) = trash.remove_dir(&mark) {
+        tracing::warn!("purlis: a put-back folder's empty mark folder stays: {why}");
+    }
+    Ok(())
+}
+
+/// The mark folder's name a trash place `trash/<mark>/<piece>` holds.
+fn place_mark(place: &Place) -> Result<String, PutBack> {
+    let mut parts = place.path.split('/');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(DIR), Some(mark), Some(_), None) if !mark.is_empty() => Ok(mark.to_owned()),
+        _ => Err(PutBack::Failed(io::Error::other(format!(
+            "{} is not a trash entry",
+            place.path
+        )))),
+    }
+}
+
+/// **Why a folder was not put back** ([`move_back`]).
+#[derive(Debug)]
+pub enum PutBack {
+    /// Something stands where the folder was, at this path.
+    PlaceTaken(String),
+    /// The move back failed, as the system said.
+    Failed(io::Error),
+}
+
+/// **The reserve of a trash place's volume** (R-134, design §3.4 *A full disk*):
+/// `<place>/reserve`, [`super::Limits::reserve`] bytes, made at the place's first use where it
+/// is not there. Only the project's place keeps one here: the app state's is the intent
+/// record's ([`super::intent::RESERVE`]). Best-effort: a reserve that cannot be made leaves the
+/// move to fail as it will.
+fn reserve_at(place: &Path) {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(place.join(super::intent::RESERVE))
+        .and_then(|mut file| {
+            let size =
+                usize::try_from(super::Limits::default().reserve).map_err(io::Error::other)?;
+            file.write_all(&vec![0; size])?;
+            file.sync_all()
+        });
+    match made {
+        Err(why) if why.kind() != io::ErrorKind::AlreadyExists => {
+            tracing::warn!(
+                "purlis: the reserve of {} was not made: {why}",
+                place.display()
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Deletes `<place>/reserve` on a full disk, so the write in hand can be made: whether one was
+/// there to spend.
+fn spend_reserve(place: &Path) -> bool {
+    let reserve = place.join(super::intent::RESERVE);
+    match reserve.symlink_metadata() {
+        Ok(found) if found.is_file() => std::fs::remove_file(&reserve).is_ok(),
+        _ => false,
+    }
 }
 
 /// Whether `piece` in `entry` is the directory `(dev, ino)` names, read `AT_SYMLINK_NOFOLLOW`:
@@ -324,33 +523,43 @@ fn trash_folder(
     place: &Path,
 ) -> Result<PrivateDirectory, Refused> {
     let path = place.join(DIR);
-    let refused = |why: String| Refused::Trash {
+    let refused = |why: io::Error| Refused::Trash {
         path: path.display().to_string(),
         why,
     };
     let trash = match root {
         // The app state is purlis's own folder, made this user's alone where it is made.
         PlaceRoot::State => {
-            crate::contain::no_link_on_the_way(place, &path)
-                .map_err(|why| refused(why.to_string()))?;
+            crate::contain::no_link_on_the_way(place, &path).map_err(refused)?;
             PrivateDirectory::open_existing(place)
                 .and_then(|state| state.open_dir(DIR, true))
-                .map_err(|why| refused(why.to_string()))?
+                .map_err(refused)?
         }
         // The project's state folder is reached from the plane, a part at a time; its own mode
         // is the project's and is left as it is.
         PlaceRoot::Project => {
-            crate::contain::no_link_on_the_way(places.plane, &path)
-                .map_err(|why| refused(why.to_string()))?;
-            let below = place
-                .strip_prefix(places.plane)
-                .map_err(|_| refused("it is not in the project".to_owned()))?;
-            HeldDirectory::open_below(places.plane, below)
+            crate::contain::no_link_on_the_way(places.plane, &path).map_err(refused)?;
+            let below = place.strip_prefix(places.plane).map_err(|_| {
+                refused(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "it is not in the project",
+                ))
+            })?;
+            let held = HeldDirectory::open_below(places.plane, below)
                 .and_then(|state| state.private_dir(DIR, true))
-                .map_err(|why| refused(why.to_string()))?
+                .map_err(refused)?;
+            // One reserve per volume written to: this place's, at its first use.
+            reserve_at(place);
+            held
+        }
+        PlaceRoot::Plane => {
+            return Err(refused(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the project's root holds no trash",
+            )));
         }
     };
-    never_indexed(&trash).map_err(|why| refused(why.to_string()))?;
+    never_indexed(&trash).map_err(refused)?;
     Ok(trash)
 }
 

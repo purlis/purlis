@@ -170,17 +170,43 @@ fn both(one: OpenChats, other: OpenChats) -> OpenChats {
 /// A host, with the number that names it.
 type NumberedHost = (u64, Arc<dyn SessionHost>);
 
-/// A host kept with chats that stayed on a draining runner ([`Left`]): its pool, the runner it
-/// was made for where a restart asked it, and its number and itself.
-type StayedHost = (String, Option<String>, NumberedHost);
+/// A host kept with chats that stayed on a draining runner ([`Left`]): the link it reaches that
+/// runner over, and its number and itself.
+type StayedHost = (RunnerLink, NumberedHost);
 
 /// A host left with chats that stayed on a draining runner.
 struct Left {
-    pool: String,
-    /// The `<pool>/<runner>` it was made for, where a restart took its chats back (#4271).
-    runner: Option<String>,
+    /// The link it reaches that runner over (#8805): by the `<pool>/<runner>` it was made for,
+    /// where a restart took its chats back (#4271), else by the pool's name, as the pool's host
+    /// was made before its runner began to drain.
+    link: RunnerLink,
     made: u64,
     host: Arc<dyn SessionHost>,
+}
+
+/// **How many let-go passes run** ([`Shared::letting_go`]), and word as each ends.
+#[derive(Default)]
+struct LettingGo {
+    running: Mutex<usize>,
+    ended: std::sync::Condvar,
+}
+
+impl LettingGo {
+    /// A pass begins: counted from before its thread is spawned, so a wait that begins then
+    /// waits for it too. Counted down by the [`PassEnds`] it hands its thread.
+    fn begins(&self) {
+        *lock(&self.running) += 1;
+    }
+}
+
+/// **A let-go pass ends as this is dropped**: as its thread ends, or as it never started.
+struct PassEnds<'a>(&'a LettingGo);
+
+impl Drop for PassEnds<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.running) -= 1;
+        self.0.ended.notify_all();
+    }
 }
 
 /// What a test waits on for the let-go pass ([`RoutedSessions::let_go_waits`]) once the routing
@@ -192,15 +218,13 @@ pub(crate) struct LetGoWaits(Arc<Shared>);
 impl LetGoWaits {
     /// Waits for every let-go pass begun to have run, one begun meanwhile too.
     pub(crate) fn have_run(&self) {
-        loop {
-            let letting_go = std::mem::take(&mut *lock(&self.0.letting_go));
-            if letting_go.is_empty() {
-                return;
-            }
-            for one in letting_go {
-                one.join().expect("the let-go pass ends");
-            }
-        }
+        let running = lock(&self.0.letting_go.running);
+        let _none = self
+            .0
+            .letting_go
+            .ended
+            .wait_while(running, |running| *running > 0)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 }
 
@@ -216,13 +240,16 @@ struct MovedOffHost {
     the_routing_holds_it: bool,
 }
 
-/// **The link to a runner of a pool, as the routing reaches it** (#8680): the pool, and the name
-/// its runner is reached as, a draining runner's own `<pool>/<runner>`, else the pool's. One link
-/// of the project to that runner, owned by what holds it (#8733).
+/// **The link to a runner of a pool, as the routing reaches it** (#8680): the pool, and the
+/// draining runner it is reached by the name of, where it is one's. One link of the project to
+/// that runner, owned by what holds it (#8733).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RunnerLink {
     pool: String,
-    named: String,
+    /// **The draining runner, as `<pool>/<runner>`, that the link is reached by the name of**
+    /// (#8805): said, never inferred from the name. None where it is reached by the pool's own
+    /// name, which reaches the pool's runner now.
+    runner: Option<String>,
 }
 
 impl RunnerLink {
@@ -230,7 +257,7 @@ impl RunnerLink {
     fn to(pool: &str, runner: Option<&str>) -> Self {
         RunnerLink {
             pool: pool.to_owned(),
-            named: runner.unwrap_or(pool).to_owned(),
+            runner: runner.map(str::to_owned),
         }
     }
 
@@ -239,19 +266,19 @@ impl RunnerLink {
         RunnerLink::to(pool, None)
     }
 
-    /// The draining runner it reaches, as `<pool>/<runner>`: none for the pool's runner now, which
-    /// is reached by the pool's own name.
+    /// The draining runner it reaches, as `<pool>/<runner>`: none where it is reached by the
+    /// pool's own name.
     fn runner(&self) -> Option<&str> {
-        (self.named != self.pool).then_some(self.named.as_str())
+        self.runner.as_deref()
+    }
+
+    /// The name its runner is reached as: the draining runner's own, else the pool's.
+    fn named(&self) -> &str {
+        self.runner().unwrap_or(&self.pool)
     }
 }
 
 impl MovedOffHost {
-    /// The link it reaches its runner over: the draining runner's own, else the pool's.
-    fn link(&self) -> &RunnerLink {
-        &self.link
-    }
-
     /// **Whether `other` is this same host**, the one key every list of held hosts is kept
     /// without doubles by: one host is of one pool and reached by one name.
     fn is(&self, other: &MovedOffHost) -> bool {
@@ -331,10 +358,10 @@ struct Shared {
     /// whose browsers it read then** (#8630), `None` for the pool's runner now: none is read
     /// again for the put back, though a fetch reached it since. Until the put back is over.
     read_at_the_ask: Mutex<BTreeMap<String, BTreeSet<Option<String>>>>,
-    /// **The let-go passes**, each on a thread of its own so opening a project never waits on a
-    /// fetch (#8533): every one not known to have finished, since the put back's and a browser's
-    /// end's may run at once (#8680).
-    letting_go: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// **How many let-go passes run**, each on a thread of its own so opening a project never
+    /// waits on a fetch (#8533), and the put back's and a browser's end's may run at once
+    /// (#8680). A count, not their handles, which only a test waited on (#8805).
+    letting_go: LettingGo,
     /// How many moves are under way to each pool's runner (#8533): a link a move calls over is
     /// never let go of.
     moving: Mutex<BTreeMap<String, usize>>,
@@ -621,6 +648,16 @@ impl RoutedSessions {
         }
     }
 
+    /// Whether the routing counts a browser as going on over a link to `pool`'s runner now
+    /// ([`Shared::browsers_over`]).
+    #[cfg(test)]
+    pub(crate) fn a_browser_goes_over(&self, pool: &str) -> bool {
+        let link = RunnerLink::of_the_pool(pool);
+        lock(&self.shared.browsers_over)
+            .iter()
+            .any(|over| over.goes_over(&link))
+    }
+
     /// Waits for the put back's let-go pass ([`SessionHost::browsers_put_back`]) to have run.
     #[cfg(test)]
     pub(crate) fn let_go_has_run(&self) {
@@ -754,8 +791,7 @@ impl RoutedSessions {
         }
         lock(&shared.pools).remove(pool);
         lock(&shared.left).push(Left {
-            pool: pool.to_owned(),
-            runner: None,
+            link: RunnerLink::of_the_pool(pool),
             made,
             host,
         });
@@ -773,7 +809,7 @@ impl RoutedSessions {
         }
         if lock(&self.shared.left)
             .iter()
-            .any(|left| left.pool == pool && left.runner.is_none())
+            .any(|left| left.link == RunnerLink::of_the_pool(pool))
         {
             return None;
         }
@@ -1052,8 +1088,7 @@ impl RoutedSessions {
             let mut left = lock(&self.shared.left);
             if !left.iter().any(|left| left.made == made) {
                 left.push(Left {
-                    pool: pool.clone(),
-                    runner: Some(runner.to_owned()),
+                    link: RunnerLink::to(&pool, Some(runner)),
                     made,
                     host,
                 });
@@ -1118,7 +1153,7 @@ impl RoutedSessions {
 /// pool's `replacing` lock, under which a start on a pool ([`RoutedSessions::on_a_pool`]) makes
 /// its host and knows its chat as the pool's, and a move counts itself.
 fn a_chat_may_run_over(shared: &Shared, chats_kept: &ChatsKept, link: &RunnerLink) -> bool {
-    let (pool, named) = (link.pool.as_str(), link.named.as_str());
+    let (pool, named) = (link.pool.as_str(), link.named());
     // The put back's browsers run over the link they were found on (#8549's review).
     if shared.putting_back.load(Ordering::SeqCst)
         || lock(&shared.browsers_over)
@@ -1157,7 +1192,7 @@ fn a_chat_may_run_over(shared: &Shared, chats_kept: &ChatsKept, link: &RunnerLin
         lock(&shared.left)
             .iter()
             .find(|left| Arc::ptr_eq(&left.host, &host))
-            .is_none_or(|left| left.runner.as_deref().unwrap_or(pool) == named)
+            .is_none_or(|left| left.link.named() == named)
     })
 }
 
@@ -1272,7 +1307,7 @@ fn made_for(
     link: &RunnerLink,
 ) -> Result<NumberedHost, String> {
     let pool = link.pool.as_str();
-    let mut made = to_a_pool(&link.named)?;
+    let mut made = to_a_pool(link.named())?;
     let number = shared.made.fetch_add(1, Ordering::Relaxed);
     if let Some(switch) = lock(&shared.switch).clone() {
         made.stopped_by(switch);
@@ -1302,11 +1337,11 @@ fn asked_through(
     to_a_pool: &ToAPool,
     link: &RunnerLink,
 ) -> Result<NumberedHost, String> {
-    if let Some((made, host)) = lock(&shared.asked).get(&link.named) {
+    if let Some((made, host)) = lock(&shared.asked).get(link.named()) {
         return Ok((*made, Arc::clone(host)));
     }
     let (made, host) = made_for(shared, to_a_pool, link)?;
-    lock(&shared.asked).insert(link.named.clone(), (made, Arc::clone(&host)));
+    lock(&shared.asked).insert(link.named().to_owned(), (made, Arc::clone(&host)));
     Ok((made, host))
 }
 
@@ -1324,7 +1359,7 @@ fn every_host(shared: &Shared) -> Vec<(String, u64, Arc<dyn SessionHost>)> {
     hosts.extend(
         lock(&shared.left)
             .iter()
-            .map(|left| (left.pool.clone(), left.made, Arc::clone(&left.host))),
+            .map(|left| (left.link.pool.clone(), left.made, Arc::clone(&left.host))),
     );
     hosts
 }
@@ -1471,7 +1506,7 @@ fn let_go_of_what_the_fetch_made(
             continue;
         };
         if let Some(made) = unless_a_browser_goes_over_it(shared, made) {
-            let_go_unless_used_fetching(shared, chats_kept, made.link(), || {
+            let_go_unless_used_fetching(shared, chats_kept, &made.link, || {
                 made.let_go(shared);
             });
         }
@@ -1484,7 +1519,7 @@ fn let_go_of_what_the_fetch_made(
 /// lock of the browsers over a link, so no end comes between.
 fn unless_a_browser_goes_over_it(shared: &Shared, made: MovedOffHost) -> Option<MovedOffHost> {
     let over = lock(&shared.browsers_over);
-    if !over.iter().any(|over| over.goes_over(made.link())) {
+    if !over.iter().any(|over| over.goes_over(&made.link)) {
         return Some(made);
     }
     let mut held = lock(&shared.held_for_browsers);
@@ -1558,7 +1593,7 @@ fn fetch_back_pool(
     // each is closed (#8472): a live one's end comes after, with its runner.
     let gone: Vec<NumberedHost> = lock(&shared.left)
         .iter()
-        .filter(|left| left.pool == pool)
+        .filter(|left| left.link.pool == pool)
         .map(|left| (left.made, Arc::clone(&left.host)))
         .collect::<Vec<_>>()
         .into_iter()
@@ -1583,7 +1618,7 @@ fn fetch_back_pool(
     let mut still_asked: Vec<Arc<dyn SessionHost>> = Vec::new();
     let mut draining: Vec<Arc<dyn SessionHost>> = lock(&shared.left)
         .iter()
-        .filter(|left| left.pool == pool)
+        .filter(|left| left.link.pool == pool)
         .map(|left| Arc::clone(&left.host))
         .collect();
     // A restart keeps no host of a draining runner it found no chat on, and a chat may have ended
@@ -1605,7 +1640,7 @@ fn fetch_back_pool(
             .any(|host| host.reaches_runner(runner))
             || lock(&shared.left)
                 .iter()
-                .any(|left| left.runner.as_deref() == Some(named.as_str()));
+                .any(|left| left.link.runner() == Some(named.as_str()));
         if reached {
             // Its link is still on this runner: it is the pool's host only by name.
             still_asked.extend(
@@ -2189,7 +2224,7 @@ impl SessionHost for RoutedSessions {
     ) -> Result<crate::host::CameBack, String> {
         let left: Vec<Arc<dyn SessionHost>> = lock(&self.shared.left)
             .iter()
-            .filter(|left| left.pool == pool)
+            .filter(|left| left.link.pool == pool)
             .map(|left| Arc::clone(&left.host))
             .collect();
         let current = self.pool(pool)?;
@@ -2532,7 +2567,7 @@ impl SessionHost for RoutedSessions {
         self.chats_kept.mark_all_recorded();
         self.settle_what_was_kept();
         let routed = self.routed_pools();
-        lock(&self.shared.put_back_made).retain(|one| !routed.contains(&one.link().pool));
+        lock(&self.shared.put_back_made).retain(|one| !routed.contains(&one.link.pool));
         self.shared.putting_back.store(true, Ordering::SeqCst);
         self.ask_every_runner_of(&routed);
         for (pool, host) in self.named_pools() {
@@ -2595,18 +2630,16 @@ impl SessionHost for RoutedSessions {
         }
         let stayed: Vec<StayedHost> = lock(&self.shared.left)
             .iter()
-            .map(|left| {
-                (
-                    left.pool.clone(),
-                    left.runner.clone(),
-                    (left.made, Arc::clone(&left.host)),
-                )
-            })
+            .map(|left| (left.link.clone(), (left.made, Arc::clone(&left.host))))
             .collect();
-        for (pool, runner, (_, host)) in &stayed {
+        for (link, (_, host)) in &stayed {
+            let pool = &link.pool;
             // Moved off a runner that began to drain during this put back (#8506): named by the
             // runner its link reached, and reached over that link, which holds the pool's name.
-            let runner = runner.clone().or_else(|| host.stayed_on());
+            let runner = link
+                .runner()
+                .map(str::to_owned)
+                .or_else(|| host.stayed_on());
             let browsers = named(pool, runner.as_deref(), host);
             if runner.is_none() && !browsers.is_empty() {
                 tracing::warn!(
@@ -2629,7 +2662,7 @@ impl SessionHost for RoutedSessions {
         };
         for (runner, (made, host)) in asked {
             let pool = pool_named(&runner);
-            if !stayed.iter().any(|(_, _, (kept, _))| *kept == made)
+            if !stayed.iter().any(|(_, (kept, _))| *kept == made)
                 && !read_already(pool, Some(&runner))
             {
                 left.extend(named(pool, Some(&runner), &host));
@@ -2673,7 +2706,7 @@ impl SessionHost for RoutedSessions {
             let (for_browsers, let_go): (Vec<_>, Vec<_>) = held
                 .into_iter()
                 .chain(put_back_made)
-                .partition(|one| over.iter().any(|over| over.goes_over(one.link())));
+                .partition(|one| over.iter().any(|over| over.goes_over(&one.link)));
             lock(&self.shared.held_for_browsers).extend(for_browsers);
             let_go
         };
@@ -2731,7 +2764,7 @@ impl SessionHost for RoutedSessions {
 fn host_over(shared: &Shared, link: &RunnerLink) -> Option<Arc<dyn SessionHost>> {
     if let Some(held) = lock(&shared.held_for_browsers)
         .iter()
-        .find(|held| held.link() == link)
+        .find(|held| held.link == *link)
     {
         return Some(Arc::clone(&held.host));
     }
@@ -2743,7 +2776,7 @@ fn host_over(shared: &Shared, link: &RunnerLink) -> Option<Arc<dyn SessionHost>>
     }
     lock(&shared.left)
         .iter()
-        .find(|left| left.pool == link.pool && left.runner.as_deref() == Some(runner))
+        .find(|left| left.link == *link)
         .map(|left| Arc::clone(&left.host))
 }
 
@@ -2759,8 +2792,8 @@ fn hear_a_browser_end(shared: &Arc<Shared>, chats_kept: &ChatsKept, program: &st
             .partition(|over| over.program == program);
         *over = still;
         let freed = |one: &MovedOffHost| {
-            ended.iter().any(|ended| ended.goes_over(one.link()))
-                && !over.iter().any(|over| over.goes_over(one.link()))
+            ended.iter().any(|ended| ended.goes_over(&one.link))
+                && !over.iter().any(|over| over.goes_over(&one.link))
         };
         let mut held = lock(&shared.held_for_browsers);
         let (let_go, kept): (Vec<_>, Vec<_>) =
@@ -2777,28 +2810,27 @@ fn let_go_of(shared: &Arc<Shared>, chats_kept: &ChatsKept, hosts: Vec<MovedOffHo
     if hosts.is_empty() {
         return;
     }
+    shared.letting_go.begins();
     let spawned = {
         let shared = Arc::clone(shared);
         let chats_kept = chats_kept.clone();
         std::thread::Builder::new()
             .name(thread.into())
             .spawn(move || {
+                let _ends = PassEnds(&shared.letting_go);
                 for one in hosts {
-                    let_go_unless_used(&shared, &chats_kept, one.link(), || {
+                    let_go_unless_used(&shared, &chats_kept, &one.link, || {
                         one.let_go(&shared);
                     });
                 }
             })
     };
-    match spawned {
-        Ok(letting_go) => {
-            let mut passes = lock(&shared.letting_go);
-            passes.retain(|pass| !pass.is_finished());
-            passes.push(letting_go);
-        }
-        Err(why) => tracing::warn!(
+    // Detached: the pass runs to its end whoever holds the routing.
+    if let Err(why) = spawned {
+        drop(PassEnds(&shared.letting_go));
+        tracing::warn!(
             "purlis: the runners nothing of the window's runs on now were not let go of: {why}"
-        ),
+        );
     }
 }
 
