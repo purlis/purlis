@@ -244,10 +244,22 @@ fn hook_skip_hit_once(cmd: &str, cwd: &str) -> Option<(&'static str, String)> {
                 ),
             ));
         }
-        if base != "git" {
+        // git by its basename, `git.exe` too; or git's own binary for a subcommand
+        // (`libexec/git-core/git-commit`), which takes no global options.
+        let base = base.strip_suffix(".exe").unwrap_or(&base);
+        let (globals, rest) = if base == "git" {
+            shellwrap::git_globals(&argv)
+        } else if let Some(sub) = base.strip_prefix("git-").filter(|s| !s.is_empty()) {
+            let args = argv.get(1..).unwrap_or(&[]);
+            (
+                Vec::new(),
+                std::iter::once(sub.to_owned())
+                    .chain(args.iter().cloned())
+                    .collect(),
+            )
+        } else {
             continue;
-        }
-        let (globals, rest) = shellwrap::git_globals(&argv);
+        };
         // Where this git runs: the chat's directory, moved by each `-C` in front of the
         // subcommand, as git reads them.
         let mut dir = std::path::PathBuf::from(cwd);

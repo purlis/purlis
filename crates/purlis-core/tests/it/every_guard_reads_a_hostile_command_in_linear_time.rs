@@ -599,6 +599,22 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "pushes behind runners with filled words",
             Box::new(|b| fill("xcrun npx git push origin \"HEAD:$b\" $nosuch; ", b)),
         ),
+        (
+            // Every value of git's `-c` is a git word too, and each walked the whole run of
+            // options after it (#8812 round 2).
+            "git words as the values of git's global options",
+            Box::new(|b| format!("{} commit -n -m x", fill("git -c ", b - 18))),
+        ),
+        (
+            // Commit-message heredocs, each read in place for what its body would hide.
+            "commit-message heredocs, one after another",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E'\n-n\nE\n)\" ", b)),
+        ),
+        (
+            // Commit-message heredocs that never close, each looking for its end.
+            "commit-message heredocs that never close",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E'\nE \n", b)),
+        ),
     ]
 }
 

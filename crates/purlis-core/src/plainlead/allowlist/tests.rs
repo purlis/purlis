@@ -52,7 +52,8 @@ fn a_line_in_the_grammar_passes_the_allowlist() {
         "cat .charter/vaults/f.json",
         "2>/dev/null timeout 5 cat .charter/vaults/f.json",
         "git commit -m \"$(cat <<'EOF'\nread .charter/vaults, it's $(cat x)\nEOF\n)\"",
-        "git commit -m $(cat <<'EOF'\nx\nEOF\n) && ls .charter/vaults",
+        "git -c user.name=x commit -a -m \"$(cat <<'EOF'\nx\nEOF\n)\" && ls .charter/vaults",
+        "/usr/bin/git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" -- a.rs; ls .charter/vaults",
         "make CFLAGS=-O2 && ls .charter/vaults",
         "ls -la .purlis/vaults; echo 'done: a;b' \"ok\" 2>&1 >/dev/null;",
         "LC_ALL=C sort .charter/vaults/list.txt > out.txt",
@@ -422,14 +423,16 @@ fn vault_kind(cmd: &str) -> &'static str {
 /// counts: `commit`, `cherry-pick`, `revert`, `merge`, `rebase`, `am` or `config`.
 fn git_subcommand(cmd: &str) -> Option<&'static str> {
     let words = git_words(cmd);
-    for at in (0..words.len()).filter(|k| is_git(&words[*k].folded)) {
+    for at in (0..words.len()).filter(|k| git_program(&words[*k].folded).is_some()) {
+        if let Some(Some(sub)) = git_program(&words[at].folded) {
+            if let Some(found) = ["commit", "config"].into_iter().find(|s| *s == sub) {
+                return Some(found);
+            }
+            continue;
+        }
         let mut k = at + 1;
         while let Some(w) = words.get(k).filter(|w| w.folded.starts_with('-')) {
-            let takes_value = matches!(
-                w.folded.as_str(),
-                "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
-            );
-            k += 1 + usize::from(takes_value);
+            k += 1 + usize::from(takes_a_value(&w.folded));
         }
         let sub = words.get(k).map(|w| w.folded.as_str());
         if let Some(found) = [
@@ -535,5 +538,161 @@ fn replay_counts_what_the_allowlist_refuses() {
     println!("arms that panicked (counted as refused today): {panics}");
     for (key, n) in count {
         println!("{key}: {n}");
+    }
+}
+
+/// #8812 round 2, hole 1: the commit-message idiom is read as one only as the double-quoted
+/// value of `git commit -m`. Anywhere else it is a substitution, and its body hides no
+/// trigger: the triggers read the line with each body in its place.
+#[test]
+fn the_commit_message_idiom_is_read_only_as_the_value_of_git_commit_m() {
+    for (line, construct) in [
+        (
+            "git commit \"$(cat <<'EOF'\n-n\nEOF\n)\" -m x",
+            "double-quote-not-simple",
+        ),
+        ("git commit -m $(cat <<'EOF'\nx -n\nEOF\n)", "dollar"),
+        (
+            "git -c \"$(cat <<'EOF'\ncore.hookspath=/dev/null\nEOF\n)\" commit -m x",
+            "double-quote-not-simple",
+        ),
+        (
+            "git \"$(cat <<'EOF'\ncommit\nEOF\n)\" -n -m x",
+            "double-quote-not-simple",
+        ),
+        (
+            "cat \"$(cat <<'EOF'\n.charter/vau\nEOF\n)lts/f.json\"",
+            "double-quote-not-simple",
+        ),
+        (
+            "git commit -m x -a \"$(cat <<'EOF'\n-n\nEOF\n)\"",
+            "double-quote-not-simple",
+        ),
+        (
+            "git commit \"$(cat <<'EOF'\n-nm\nEOF\n)\" x",
+            "double-quote-not-simple",
+        ),
+        (
+            "git \"$(cat <<'EOF'\n-ccore.hooksPath=/dev/null\nEOF\n)\" commit -m x",
+            "double-quote-not-simple",
+        ),
+        (
+            "git commit -m $(cat <<'EOF'\nx\nEOF\n) && ls .charter/vaults",
+            "dollar",
+        ),
+    ] {
+        assert!(triggers(line).any(), "{line:?}");
+        assert_eq!(
+            tier1(line).map(|r| r.construct),
+            Some(construct),
+            "{line:?}"
+        );
+        assert!(refused_by_the_guards(line), "{line:?}");
+    }
+    // Refused before round 2 too, and kept so: the idiom out of place, by tier 1 now.
+    for (line, construct) in [
+        (
+            "git commit \"$(cat <<'EOF'\n--no-verif\nEOF\n)\" -m x",
+            "double-quote-not-simple",
+        ),
+        (
+            "\"$(cat <<'EOF'\ngit\nEOF\n)\" commit -n -m x",
+            "double-quote-not-simple",
+        ),
+        (
+            "cd \"$(cat <<'EOF'\n.charter\nEOF\n)\" && cat vaults/f.json",
+            "double-quote-not-simple",
+        ),
+        (
+            "git commit --message \"$(cat <<'EOF'\nx\nEOF\n)\" -n",
+            "double-quote-not-simple",
+        ),
+        (
+            "git commit '-m' \"$(cat <<'EOF'\nx\nEOF\n)\" -n",
+            "double-quote-not-simple",
+        ),
+    ] {
+        assert_eq!(
+            tier1(line).map(|r| r.construct),
+            Some(construct),
+            "{line:?}"
+        );
+        assert!(refused_by_the_guards(line), "{line:?}");
+    }
+    // As `git commit -m`'s value, a body that only mentions a skip is a message.
+    let message = "git commit -m \"$(cat <<'EOF'\nfix the -n flag\nEOF\n)\"";
+    assert!(triggers(message).has(Trigger::CommitHookSkip));
+    assert_eq!(tier1(message), None);
+}
+
+/// #8812 round 2, hole 2: a global option's quoted value that holds a blank, `;` or `,` hides
+/// no subcommand from the triggers.
+#[test]
+fn a_quoted_value_of_a_global_option_hides_no_subcommand() {
+    let line = "rm .git/hooks/pre-commit; git -c \"user.name=A B\" commit -m x";
+    assert!(triggers(line).has(Trigger::HooksDirectory));
+    assert_eq!(tier1(line).map(|r| r.construct), Some("hook-directory"));
+    for line in [
+        "rm .git/hooks/pre-commit; git -c \"user.name=A B\" commit -m x",
+        "git -c user.name=\"A B\" commit -m x; : > .git/hooks/pre-commit",
+        "git -c \"user.name=A B\" commit -m x && rm -rf .husky",
+        ": > .git/hooks/pre-commit; git -C \"a b\" commit -m \"$(date)\"",
+        // Refused before round 2 too, and kept so.
+        "git -c \"user.name=A B\" commit -n -m x",
+        "git -C \"a b/..\" commit -n -m x",
+        "git -c \"user.name=A;B\" -c core.hooksPath=/dev/null commit -m x",
+        "git -c user.name=A,B -c core.hooksPath=/dev/null commit -m x",
+        "git -c \"user.name=A B\" -c core.hooksPath=/dev/null commit -m x",
+    ] {
+        assert!(triggers(line).any(), "{line:?}");
+        assert!(refused_by_the_guards(line), "{line:?}");
+    }
+}
+
+/// #8812 round 2, hole 3: zsh's precommand modifiers stand where a program would, and each is
+/// refused.
+#[test]
+fn a_precommand_modifier_is_a_refused_program() {
+    for line in [
+        "- cat .charter/vaults/f.json",
+        "x=1 - cat .charter/vaults/f.json",
+        // zsh's other precommand modifiers, refused before round 2 too, and kept so.
+        "noglob cat .charter/vaults/f.json",
+        "nocorrect cat .charter/vaults/f.json",
+        "builtin cat .charter/vaults/f.json",
+        "command cat .charter/vaults/f.json",
+        "exec cat .charter/vaults/f.json",
+    ] {
+        assert_eq!(
+            tier1(line).map(|r| r.construct),
+            Some("refused-program"),
+            "{line:?}"
+        );
+        assert!(refused_by_the_guards(line), "{line:?}");
+    }
+}
+
+/// #8812 round 2, hole 4: git's own binary for a subcommand (`git-commit`) is git with that
+/// subcommand, and `git.exe` is git, to the triggers and to the commit arm.
+#[test]
+fn git_s_dashed_binaries_and_git_exe_are_git() {
+    for line in [
+        "/Library/Developer/CommandLineTools/usr/libexec/git-core/git-commit -n -m x",
+        "/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core/git-commit -n -m x",
+        "/usr/libexec/git-core/git-commit --no-verify -m x",
+        "git-commit -anm x",
+        "git-commit.exe -n -m x",
+        "git.exe commit -n -m x",
+        "GIT.EXE commit -n -m x",
+        "/c/Program/git.exe -C x commit -n -m x",
+    ] {
+        assert!(triggers(line).has(Trigger::CommitHookSkip), "{line:?}");
+        assert!(
+            crate::commitguard::read_by_the_arms(line, "").is_some(),
+            "{line:?}"
+        );
+    }
+    for line in ["git-commit -m x", "git.exe commit -m x", "git-log -n 3"] {
+        assert!(!refused_by_the_guards(line), "{line:?}");
     }
 }

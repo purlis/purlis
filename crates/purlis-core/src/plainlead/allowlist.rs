@@ -5,18 +5,20 @@
 //!
 //! A line a tier-1 trigger fires on is refused as unreadable unless the whole of it is in one
 //! small grammar: plain words, simple quotes, `;` `&&` `||`, plain redirections and the quoted
-//! commit-message heredoc. A line that passes is still judged by the leak and commit arms, and
+//! commit-message heredoc, as `git commit -m`'s value and nowhere else. A line that passes is still judged by the leak and commit arms, and
 //! by tier 2: the allowlist decides only whether their reading of it can be trusted.
 //!
 //! The triggers are text predicates on the [`fold`]ed line with its quotes ignored, blind to
-//! separators, so a quoted `;` cannot split them:
+//! separators, so a quoted `;` cannot split them. Each also reads the line with every
+//! commit-message heredoc's body in its place, so a body cannot hide one, and git's words are
+//! read twice, split blind and split as the shell splits, so a quoted blank cannot either:
 //!
 //! - **a vault path:** `naming()` finds one, written out or hidden (`.charter/v*`,
 //!   `.charter/$d`), or a state folder's name stands somewhere before a guarded name (the
 //!   space-split rule: `".charter/workspaces/a b/../../vaults/f.json"`);
 //! - **a hook skip:** a git word anywhere (its basename `git` or `git.exe`, after a `/`, a
 //!   backslash or quotes), git's global options, the subcommand `commit`, and after it an `-n`
-//!   cluster or `--no-v…`; or `-no-v` anywhere on the line;
+//!   cluster or `--no-v…`; or git's own binary `git-commit`; or `-no-v` anywhere on the line;
 //! - **a hooks directory:** a `git … commit` line that names `.git/…/hooks`, `.husky` or
 //!   `hooksPath`;
 //! - **git's config:** `git -c` of an alias, `core.hooksPath` or an include, `git config` of
@@ -26,7 +28,8 @@
 //! hook, in their plain forms too, so they are no trigger: the allowlist could only refuse their
 //! pipes and heredocs, which skip no hook. The ADR records the gap.
 //!
-//! The grammar is read once, in time in proportion to the line.
+//! The grammar is read once, and the triggers walk each run of git's words once, in time in
+//! proportion to the line.
 
 use std::sync::OnceLock;
 
@@ -201,8 +204,83 @@ pub fn refusal(cmd: &str, guard: Guard) -> Option<Refusal> {
         })
 }
 
-/// Which tier-1 triggers fire on `cmd`.
+/// Which tier-1 triggers fire on `cmd`: on the line as written, and on the line with each
+/// commit-message idiom's body in its place, so a body cannot hide one.
 pub fn triggers(cmd: &str) -> Triggers {
+    let mut fired = triggers_of(cmd);
+    if let Some(spliced) = idiom_bodies_in_place(cmd) {
+        let more = triggers_of(&spliced);
+        for trigger in Trigger::ALL.into_iter().filter(|t| more.has(*t)) {
+            fired.set(trigger);
+        }
+        fired.commit_line |= more.commit_line;
+    }
+    fired
+}
+
+/// The text an idiom opens with.
+const IDIOM_OPENER: &str = "$(cat <<'";
+
+/// `cmd` with each `$(cat <<'ID'` … `ID` … `)` replaced by its body, or `None` where it holds
+/// none. A body is literal text, so it is copied as it stands, and an opener in it is text too.
+fn idiom_bodies_in_place(cmd: &str) -> Option<String> {
+    if !cmd.contains(IDIOM_OPENER) {
+        return None;
+    }
+    // Where each line that could close a body starts, by its text, in order: a body's end is
+    // found by one search, so the line is read once.
+    let mut closers: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+    let mut start = 0usize;
+    for line in cmd.split('\n') {
+        if is_name(line) {
+            closers.entry(line).or_default().push(start);
+        }
+        start += line.len() + 1;
+    }
+    let mut out = String::with_capacity(cmd.len());
+    let mut copied = 0usize;
+    let mut search = 0usize;
+    while let Some(found) = cmd[search..].find(IDIOM_OPENER) {
+        let open = search + found;
+        let id_from = open + IDIOM_OPENER.len();
+        search = id_from;
+        let id_len = cmd[id_from..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(cmd.len() - id_from);
+        let id = &cmd[id_from..id_from + id_len];
+        if !is_name(id) || !cmd[id_from + id_len..].starts_with("'\n") {
+            continue;
+        }
+        let body_from = id_from + id_len + 2;
+        let Some(close) = closers.get(id).and_then(|starts| {
+            starts
+                .get(starts.partition_point(|s| *s < body_from))
+                .copied()
+        }) else {
+            continue;
+        };
+        let after = close + id.len();
+        if !cmd[after..].starts_with("\n)") {
+            continue;
+        }
+        let body_to = close.saturating_sub(1).max(body_from);
+        out.push_str(&cmd[copied..open]);
+        out.push_str(&cmd[body_from..body_to]);
+        copied = after + 2;
+        search = copied;
+    }
+    out.push_str(&cmd[copied..]);
+    Some(out)
+}
+
+/// Whether `text` is a shell name: a letter or `_`, then letters, digits and `_`.
+fn is_name(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// [`triggers`] on one reading of the line.
+fn triggers_of(cmd: &str) -> Triggers {
     let mut fired = Triggers::default();
     let folded = fold(cmd);
     let bare: String = folded
@@ -218,11 +296,26 @@ pub fn triggers(cmd: &str) -> Triggers {
     if git_config_env_re().is_match(&bare) {
         fired.set(Trigger::GitConfig);
     }
-    let words = git_words(cmd);
+    // Two readings of the words, and a trigger either finds fires: split blind at every
+    // separator, quoted or not, and split as the shell splits, so a quoted value of a global
+    // option that holds a blank, `;` or `,` hides no subcommand.
+    walk_git(&git_words(cmd), &mut fired);
+    walk_git(&shell_words(cmd), &mut fired);
+    if fired.commit_line && hooks_dir_re().is_match(&bare) {
+        fired.set(Trigger::HooksDirectory);
+    }
+    fired
+}
+
+/// The commit and config triggers over one reading of a line's words: each git word, its
+/// global options, and its subcommand. Linear in the words.
+fn walk_git(words: &[GitWord], fired: &mut Triggers) {
     // Whether an `-n` cluster or `--no-v…` stands at a word or after it; whether a word names
-    // a config key that moves the hooks or makes an alias, or hides what it names.
+    // a config key that moves the hooks or makes an alias; and the first word at or after it
+    // that is no option.
     let mut skip_after = vec![false; words.len() + 1];
     let mut config_after = vec![false; words.len() + 1];
+    let mut key_at = vec![None; words.len() + 1];
     for k in (0..words.len()).rev() {
         let w = &words[k].folded;
         skip_after[k] = skip_after[k + 1] || n_cluster(w) || w.starts_with("--no-v");
@@ -230,53 +323,76 @@ pub fn triggers(cmd: &str) -> Triggers {
             || ["alias.", "hookspath", "include.", "includeif."]
                 .iter()
                 .any(|key| w.contains(key));
+        key_at[k] = if w.starts_with('-') {
+            key_at[k + 1]
+        } else {
+            Some(k)
+        };
     }
-    for at in (0..words.len()).filter(|k| is_git(&words[*k].folded)) {
-        let mut k = at + 1;
-        while let Some(w) = words.get(k).filter(|w| w.folded.starts_with('-')) {
-            let value = words.get(k + 1).map(|v| v.folded.as_str());
-            let takes_value = matches!(
-                w.folded.as_str(),
-                "-c" | "--git-dir"
-                    | "--work-tree"
-                    | "--namespace"
-                    | "--config-env"
-                    | "--super-prefix"
-                    | "--attr-source"
-                    | "--list-cmds"
-            );
-            // `-c` (and not `-C`, a directory) sets a config key.
-            let key = match (w.raw.as_str(), w.folded.as_str()) {
-                ("-c", _) | (_, "--config-env") => value,
-                (_, long) => long.strip_prefix("--config-env="),
-            };
-            if key.is_some_and(moves_the_hooks) {
-                fired.set(Trigger::GitConfig);
+    // A `git` word among another's global options reads on from where that one does, so it is
+    // not walked again: a run of `git -c git -c …` is walked once.
+    let mut walked_to = 0usize;
+    for at in 0..words.len() {
+        let (sub, args) = match git_program(&words[at].folded) {
+            None => continue,
+            Some(None) if at < walked_to => continue,
+            // `git-commit`, git's own binary for a subcommand, takes no global options.
+            Some(Some(sub)) => (sub, at + 1),
+            Some(None) => {
+                let mut k = at + 1;
+                while let Some(w) = words.get(k).filter(|w| w.folded.starts_with('-')) {
+                    let value = words.get(k + 1).map(|v| v.folded.as_str());
+                    // `-c` (and not `-C`, a directory) sets a config key, its value apart or
+                    // joined.
+                    let key = match (w.raw.as_str(), w.folded.as_str()) {
+                        ("-c", _) | (_, "--config-env") => value,
+                        (raw, folded) if raw.starts_with("-c") => folded.strip_prefix("-c"),
+                        (_, long) => long.strip_prefix("--config-env="),
+                    };
+                    if key.is_some_and(moves_the_hooks) {
+                        fired.set(Trigger::GitConfig);
+                    }
+                    k += 1 + usize::from(takes_a_value(&w.folded));
+                }
+                walked_to = k;
+                match words.get(k) {
+                    Some(w) => (w.folded.as_str(), k + 1),
+                    None => continue,
+                }
             }
-            k += 1 + usize::from(takes_value);
-        }
-        match words.get(k).map(|w| w.folded.as_str()) {
-            Some("commit") => {
+        };
+        match sub {
+            "commit" => {
                 fired.commit_line = true;
-                if skip_after[k + 1] {
+                if skip_after[args] {
                     fired.set(Trigger::CommitHookSkip);
                 }
             }
-            Some("config") => {
+            "config" => {
                 // The key, the first word after the options, hidden behind what the shell
                 // decides; or a key that makes an alias, moves the hooks or includes a file.
-                let key = words[k + 1..].iter().find(|w| !w.folded.starts_with('-'));
-                if config_after[k + 1] || key.is_some_and(|w| hides(&w.folded)) {
+                let key = key_at[args].map(|k| &words[k]);
+                if config_after[args] || key.is_some_and(|w| hides(&w.folded)) {
                     fired.set(Trigger::GitConfig);
                 }
             }
             _ => {}
         }
     }
-    if fired.commit_line && hooks_dir_re().is_match(&bare) {
-        fired.set(Trigger::HooksDirectory);
-    }
-    fired
+}
+
+/// Whether a global option of git takes the next word as its value.
+fn takes_a_value(option: &str) -> bool {
+    matches!(
+        option,
+        "-c" | "--git-dir"
+            | "--work-tree"
+            | "--namespace"
+            | "--config-env"
+            | "--super-prefix"
+            | "--attr-source"
+            | "--list-cmds"
+    )
 }
 
 /// A word of a line as the triggers read it: quotes and backslashes taken out.
@@ -285,8 +401,17 @@ struct GitWord {
     folded: String,
 }
 
+impl GitWord {
+    fn of(raw: String) -> GitWord {
+        GitWord {
+            folded: fold(&raw),
+            raw,
+        }
+    }
+}
+
 /// The words of `cmd` with quotes and backslashes taken out, split at blanks and at every
-/// character the shell or a brace splits on.
+/// character the shell or a brace splits on, inside quotes too.
 fn git_words(cmd: &str) -> Vec<GitWord> {
     cmd.split(|c: char| c.is_whitespace() || ";&|()<>`{},".contains(c))
         .map(|w| {
@@ -295,17 +420,52 @@ fn git_words(cmd: &str) -> Vec<GitWord> {
                 .collect::<String>()
         })
         .filter(|w| !w.is_empty())
-        .map(|raw| GitWord {
-            folded: fold(&raw),
-            raw,
-        })
+        .map(GitWord::of)
         .collect()
 }
 
-/// Whether a word is git, by its basename.
-fn is_git(word: &str) -> bool {
+/// The words of `cmd` as the shell splits them: a quote holds blanks and separators in its
+/// word, a backslash takes the next character as it is, and a backslash and newline join.
+/// Quotes and backslashes are taken out.
+fn shell_words(cmd: &str) -> Vec<GitWord> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"') | None, '\\') => match chars.next() {
+                Some('\n') | None => {}
+                Some(next) => word.push(next),
+            },
+            (Some(_), c) => word.push(c),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, c) if c.is_whitespace() || ";&|()<>`".contains(c) => {
+                if !word.is_empty() {
+                    words.push(GitWord::of(std::mem::take(&mut word)));
+                }
+            }
+            (None, c) => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(GitWord::of(word));
+    }
+    words
+}
+
+/// Whether a word is git, by its basename (`git`, `git.exe`): `Some(None)`; or git's own
+/// binary for a subcommand (`git-commit`, `git-commit.exe`): `Some(Some(subcommand))`.
+fn git_program(word: &str) -> Option<Option<&str>> {
     let base = word.rsplit('/').next().unwrap_or(word);
-    base == "git" || base == "git.exe"
+    let base = base.strip_suffix(".exe").unwrap_or(base);
+    if base == "git" {
+        return Some(None);
+    }
+    base.strip_prefix("git-")
+        .filter(|sub| !sub.is_empty())
+        .map(Some)
 }
 
 /// Whether a word is a cluster of short options holding `n` (`-n`, `-anm`).
@@ -464,6 +624,8 @@ const REFUSED_PROGRAMS: &[&str] = &[
     "bind",
     "noglob",
     "nocorrect",
+    // zsh's precommand modifier that runs a command as a login shell would.
+    "-",
     // Attribute setters.
     "declare",
     "typeset",
@@ -586,6 +748,7 @@ impl Grammar {
     /// `line = ws* [ list ] ws* [ ";" ws* ] EOF`.
     fn line(&mut self) -> Result<(), Refused> {
         let mut words: Vec<Word> = Vec::new();
+        let mut reading = Reading::Front;
         let mut items = 0usize;
         let mut sep = Sep::Start;
         let mut sep_at = 0usize;
@@ -612,6 +775,7 @@ impl Grammar {
                     }
                     self.command(&words)?;
                     words.clear();
+                    reading = Reading::Front;
                     items = 0;
                     sep_at = self.i;
                     if c == ';' {
@@ -634,7 +798,8 @@ impl Grammar {
                 }
                 ';' | '&' | '|' | '\n' => return Err((construct_of(c), self.i)),
                 _ => {
-                    let word = self.word(true)?;
+                    let word = self.word(reading == Reading::Commit(true))?;
+                    reading = reading.after(&word);
                     if matches!(self.at(0), Some('<' | '>'))
                         && word.raw.len() > 1
                         && word.raw.chars().all(|c| c.is_ascii_digit())
@@ -691,11 +856,11 @@ impl Grammar {
         Ok(())
     }
 
-    /// One word: the commit-message idiom, where `idiom` allows it, or plain characters and
-    /// simple quotes. It does not begin with `=`.
-    fn word(&mut self, idiom: bool) -> Result<Word, Refused> {
+    /// One word: the commit-message idiom, where `message` says the word is `git commit -m`'s
+    /// value, or plain characters and simple quotes. It does not begin with `=`.
+    fn word(&mut self, message: bool) -> Result<Word, Refused> {
         let at = self.i;
-        if idiom && (self.rest_starts_with("\"$(cat <<'") || self.rest_starts_with("$(cat <<'")) {
+        if message && self.rest_starts_with("\"$(cat <<'") {
             return self.idiom();
         }
         if self.at(0) == Some('=') {
@@ -750,13 +915,12 @@ impl Grammar {
         })
     }
 
-    /// `idiom = Q "$(cat <<'" ID "'" NL { body-line NL } ID NL ")" Q`, Q a `"` on both sides
-    /// or on neither, from its first character.
+    /// `idiom = '"$(cat <<'' ID "'" NL { body-line NL } ID NL ')"'`, from its first character.
+    /// Only `git commit -m`'s value is read as one: anywhere else it is a substitution.
     fn idiom(&mut self) -> Result<Word, Refused> {
         let at = self.i;
         let malformed = Err(("idiom-malformed", at));
-        let quoted = self.at(0) == Some('"');
-        self.i += if quoted { 10 } else { 9 };
+        self.i += "\"$(cat <<'".chars().count();
         let id_start = self.i;
         while self
             .at(0)
@@ -787,7 +951,7 @@ impl Grammar {
             }
             self.i += 1;
         }
-        let close = if quoted { "\n)\"" } else { "\n)" };
+        let close = "\n)\"";
         if !self.rest_starts_with(close) {
             return malformed;
         }
@@ -847,6 +1011,42 @@ impl Grammar {
             return Err(("hook-directory", word.at));
         }
         Ok(())
+    }
+}
+
+/// Where a command's words have got to, as far as the commit-message idiom needs: only the
+/// word after `git commit … -m` may be one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    /// In front of the program: assignments only so far.
+    Front,
+    /// After git, in its global options; `true` where the next word is an option's value.
+    Globals(bool),
+    /// After `git commit`; `true` where the last word was `-m`, written plainly.
+    Commit(bool),
+    /// Any other command.
+    Other,
+}
+
+impl Reading {
+    /// Where the command has got to with `word` read.
+    fn after(self, word: &Word) -> Reading {
+        let folded = fold(&word.value);
+        match self {
+            Reading::Front if !word.idiom && assignment(&word.raw).is_some() => Reading::Front,
+            Reading::Front => match git_program(&folded) {
+                Some(None) => Reading::Globals(false),
+                Some(Some("commit")) => Reading::Commit(false),
+                _ => Reading::Other,
+            },
+            Reading::Globals(true) => Reading::Globals(false),
+            Reading::Globals(false) if folded.starts_with('-') => {
+                Reading::Globals(takes_a_value(&folded))
+            }
+            Reading::Globals(false) if folded == "commit" => Reading::Commit(false),
+            Reading::Commit(_) => Reading::Commit(word.raw == "-m"),
+            Reading::Globals(false) | Reading::Other => Reading::Other,
+        }
     }
 }
 
