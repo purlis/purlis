@@ -167,8 +167,26 @@ fn skips_verify(arg: &str) -> bool {
 /// files for everyone in it (#1288).
 pub fn hook_skip_hit(cmd: &str, cwd: &str) -> Option<(&'static str, String)> {
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
-    shellseg::on_either_reading(|| hook_skip_hit_once(cmd, cwd))
+    shellseg::on_either_reading(|| hook_skip_hit_once(cmd, cwd)).or_else(|| {
+        // Behind every reader of a form: a line that names a hook skip and runs a command
+        // whose program, or a word in front of it, is not plain text (#8738 round 3).
+        crate::plainlead::unread_near_a_hook_skip(cmd).then(|| {
+            (
+                UNREAD,
+                format!(
+                    "this line names a hook skip and runs a command whose program, or a word in \
+                     front of it, is not plain text (an expansion, a quote, a brace or a glob), \
+                     so purlis cannot tell whether it skips the hooks. Write the program and \
+                     the words in front of it out plainly. {FIX}"
+                ),
+            )
+        })
+    })
 }
+
+/// The spelling a refusal of a line [`crate::plainlead::unread_near_a_hook_skip`] cannot read
+/// is tallied under.
+const UNREAD: &str = "unreadable";
 
 /// [`hook_skip_hit`], on one reading of the line.
 fn hook_skip_hit_once(cmd: &str, cwd: &str) -> Option<(&'static str, String)> {

@@ -216,6 +216,7 @@ pub mod piececlaim;
 pub mod piececmd;
 pub mod pieces;
 pub mod pieceupdate;
+pub mod plainlead;
 pub mod plane;
 pub mod planechange;
 pub mod planegit;
