@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796258317133,
+  "lastUpdate": 1796258818009,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66612,6 +66612,48 @@ window.BENCHMARK_DATA = {
             "value": 100.56091649999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.801, 100.138, 100.561, 101.411, 102.732 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "858d5085026761c814e6e147bfec93a27b0c3853",
+          "message": "Main fix: Dependabot alerts (cross-spawn, minimatch, glob) (#8725)\n\n* Main fix: Dependabot alerts 43, 44, 45, 47, 49 (cross-spawn 7.1.2, minimatch 11.0.10, glob 14.0.7, cookie 0.18.3)\n\ncross-spawn moves within its parents' ranges; the minimatch and glob\noverrides from #5757 have their floors raised to the fixed versions,\nsame major. cookie is updated in the CI-only artifact-isolation probe.\nAll of it is dev, build or CI tooling: nothing ships, so no changelog\nfragment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8W6CB212RJJ13SNM13WSH5Y\nPurlis-Persona: steward\n\n* Leave the isolation probe's cookie as main has it: its Windows run is investigated apart\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:27:39Z",
+          "tree_id": "c77f68466935d70d95d4f2016ae3ea3a5ef9fcdd",
+          "url": "https://github.com/purlis/purlis/commit/858d5085026761c814e6e147bfec93a27b0c3853"
+        },
+        "date": 1796258807293,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5642530000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.560, 0.564, 0.573, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3722965,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.289, 16.362, 16.372, 16.383, 16.418 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.494189,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.904, 102.068, 102.494, 102.547, 102.731 ms"
           }
         ]
       }
