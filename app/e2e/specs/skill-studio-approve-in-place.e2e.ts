@@ -53,8 +53,13 @@ function drafted(state: string): void {
   );
 }
 
-/** `local`, with a profile `PROFILE` that runs what its `scenario` profile runs. */
+/**
+ * `local`, with a profile `PROFILE` that runs what its `scenario` profile runs. Once only: a
+ * retry after an `after` that never put the file back found the profile there, and a second
+ * table of the same name left a Local file no spec after it could start a chat in (#8823).
+ */
 function withTheProfile(local: string): string {
+  if (local.includes(`[harness.${PROFILE}]`)) return local;
   const scenario = /\[harness\.scenario\]\n((?:[^[\n][^\n]*\n|\n)*)/.exec(local);
   if (scenario === null) throw new Error("the project's Local file declares no scenario profile");
   return `${local.endsWith("\n") ? local : `${local}\n`}\n[harness.${PROFILE}]\n${scenario[1].trimEnd()}\n`;
@@ -88,6 +93,15 @@ describeHere("a Skill studio start refused for its profile's approval", function
   });
 
   after(async () => {
+    // A dialog a failure left up is over the title bar's ⌄, and a hook that fails here skips
+    // the ones that put the draft and the Local file back (#8823).
+    for (let left = 0; left < 3; left++) {
+      const up = await $('[role="dialog"], [role="alertdialog"]')
+        .isExisting()
+        .catch(() => false);
+      if (!up) break;
+      await browser.keys(["Escape"]);
+    }
     await endTheSessionsStartedSince(wereRunning);
     await focusWorkspace("alpha");
   });
@@ -130,10 +144,12 @@ describeHere("a Skill studio start refused for its profile's approval", function
     // from the status bar's Notices item (#3653), on its card; the Notices centre lists it too,
     // earlier in the page's order, where its copy can stand out of its list's sight.
     // No card pops by itself (#6004): the refusal waits behind the Notices item's dot, whose
-    // press shows its card, as a person opens it.
+    // press shows its card, as a person opens it. The card lists every refusal still standing,
+    // so the offer is this start's, by its cause: a Skill studio start's (`skillChatRefused`).
+    // A curation action's refusal an earlier spec left stands above it (#8823).
     await openTheStatusCard();
     const offer = await $(
-      '//*[@data-chip="status/bar/notices"]//button[contains(., "Approve and start…")]',
+      '//*[@data-chip="status/bar/notices"]//*[starts-with(@data-cause, "result:skill-chat:")]//button[contains(., "Approve and start…")]',
     );
     await offer.waitForClickable({
       timeout: 30_000,

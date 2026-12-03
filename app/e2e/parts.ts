@@ -28,8 +28,12 @@ import { fileURLToPath } from "node:url";
  * critical path. So the four parts are dealt from `spec-times.json`, each spec's median time on
  * macOS: longest first, each into the part with the least time so far, and a part then runs its
  * specs in name order. A part is no longer a run of neighbours, so a spec may meet predecessors
- * it has never run after; every session still starts from an empty plane and a drawn window
- * (`wdio.conf.ts`), which is what a spec may rely on. `node tools/spec-times.mjs` writes the file
+ * it has never run after, and a new spec or a new time deals them again. Every session starts
+ * from a plane with no record in it and a drawn window of the default size (`wdio.conf.ts`), and
+ * that is all a spec may rely on: one app process serves the whole part, so the sides, the
+ * project in front and this machine's own project are what the spec before left. A spec sets
+ * up what it needs of them itself, as `status-line`, `pane-crumbs` and `make-it-a-project` do
+ * since the first dealt run met them otherwise. `node tools/spec-times.mjs` writes the file
  * again from main's green runs, and the cut follows it in a reviewed commit.
  */
 const CUTS: Record<number, readonly string[]> = {
