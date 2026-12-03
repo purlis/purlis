@@ -6,4 +6,6 @@
   with your own sign-in: a pull request required, creations restricted, and no one allowed past
   it. The ask goes, nothing is pushed, and the chat is told to push again, which now goes through
   with no ask. Settings › You › Accounts › Protected branches lists the branches you protected,
-  and Remove deletes a branch's ruleset. No chat can make, list or remove one (#8747).
+  and Remove deletes a branch's ruleset. Where GitHub refuses that, the branch stays listed and
+  *Forget it here* takes it off the list without touching GitHub. No chat can make, list or
+  remove one (#8747).

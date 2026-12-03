@@ -335,7 +335,7 @@ describe("the two presses", () => {
 });
 
 describe("a merge of an integration branch no rule protects (#8747)", () => {
-  it("offers Protect this branch, which sends the ask's number alone and says what was done", async () => {
+  it("offers Protect this branch, which sends the ask's number and the branch the row shows, and says what was done", async () => {
     const user = userEvent.setup();
     const said = "Protected m75-policy of acme/app. Its chat was told to push again.";
     let listed: readonly HeldActShown[] = [CI_PUSH_MERGED];
@@ -354,7 +354,7 @@ describe("a merge of an integration branch no rule protects (#8747)", () => {
     await user.click(screen.getByRole("button", { name: "Protect this branch" }));
     expect(await screen.findByText(said)).toBeTruthy();
     const sent = log.find((one) => one.cmd === "protect_held_branch")?.args;
-    expect(sent).toEqual({ plane: PLANE, ask: 6 });
+    expect(sent).toEqual({ plane: PLANE, ask: 6, branch: "m75-policy" });
     expect(log.some((one) => one.cmd === "press_held_act")).toBe(false);
   });
 

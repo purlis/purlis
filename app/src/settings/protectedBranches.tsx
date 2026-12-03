@@ -12,7 +12,10 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
  * each from a held push's ask in Asks, and Remove. A protected branch takes changes through pull
  * requests only, and nobody can make it again once it is deleted, so a push that merges it is not
  * charged with the CI files it holds. Remove deletes that GitHub ruleset with the sign-in of the
- * account that made it. Both commands are the window's alone: no chat lists or removes one.
+ * account that made it. Where the forge refuses, a 404 included (which GitHub also answers a
+ * sign-in that may not administer the repo), the branch stays listed, the refusal is said, and
+ * the row offers **Forget it here**, which takes it off the list and sends nothing to the forge.
+ * Every command is the window's alone: no chat lists, removes or forgets one.
  */
 
 type Read =
@@ -30,7 +33,8 @@ export const protectedBranches: LiveSetting = {
   writes: "this machine",
   useControl: function useProtectedBranches() {
     const [read, setRead] = useState<Read>({ state: "reading" });
-    const [refused, setRefused] = useState<string>();
+    /** Why the last Remove or Forget it here was refused, and of which row. */
+    const [refused, setRefused] = useState<{ key: string; said: string }>();
     const [removing, setRemoving] = useState<string>();
     const reread = useCallback(() => {
       void commands
@@ -47,22 +51,38 @@ export const protectedBranches: LiveSetting = {
         .catch((err: unknown) => setRead({ state: "trouble", trouble: String(err) }));
     }, []);
     useEffect(reread, [reread]);
-    const remove = (one: ProtectedBranchRow) => {
+    const send = (
+      one: ProtectedBranchRow,
+      sent: (
+        host: string,
+        repo: string,
+        ruleset: string,
+      ) => Promise<{ status: "ok" } | { status: "error"; error: string }>,
+    ) => {
+      const key = keyOf(one);
       setRefused(undefined);
-      setRemoving(keyOf(one));
-      void commands
-        .unprotectBranch(one.host, one.repo, one.ruleset)
+      setRemoving(key);
+      void sent(one.host, one.repo, one.ruleset)
         .then((done) => {
-          if (done.status === "error") setRefused(done.error);
+          if (done.status === "error") setRefused({ key, said: done.error });
         })
-        .catch((err: unknown) => setRefused(`purlis could not send it: ${String(err)}`))
+        .catch((err: unknown) =>
+          setRefused({ key, said: `purlis could not send it: ${String(err)}` }),
+        )
         .finally(() => {
           setRemoving(undefined);
           reread();
         });
     };
+    /** Remove: the ruleset is deleted on the forge, then leaves the list. */
+    const remove = (one: ProtectedBranchRow) => send(one, commands.unprotectBranch);
+    /**
+     * Forget it here, offered only on a row whose Remove was refused: the branch leaves the list,
+     * and nothing is sent to the forge.
+     */
+    const forget = (one: ProtectedBranchRow) => send(one, commands.forgetProtectedBranch);
     return {
-      error: refused === undefined ? undefined : [refused],
+      error: refused === undefined ? undefined : [refused.said],
       control: (ids) => (
         <div role="group" aria-labelledby={ids.labelledBy} aria-describedby={ids.describedBy}>
           {read.state === "reading" && (
@@ -113,6 +133,16 @@ export const protectedBranches: LiveSetting = {
                         >
                           Remove
                         </Button>
+                        {refused?.key === keyOf(one) && (
+                          <Button
+                            size="sm"
+                            isDisabled={removing !== undefined}
+                            aria-label={`Forget the protection of ${one.branch} in ${one.repo} here`}
+                            onPress={() => forget(one)}
+                          >
+                            Forget it here
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}

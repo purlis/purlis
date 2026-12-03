@@ -1103,17 +1103,25 @@ export const commands = {
 	/**
 	 *  **Protect this branch**, on a held CI-file push (#8747): the integration branch it merged is
 	 *  protected with the person's own sign-in, so the chat's next push of the merge goes through.
+	 *  `branch` is the one the window shows, which must be the ask's own.
 	 *  The window's alone (`WINDOW_ONLY`): no chat protects a branch to let its own push by.
 	 */
-	protectHeldBranch: (plane: PlaneId, ask: number) => typedError<string, string>(__TAURI_INVOKE("protect_held_branch", { plane, ask })),
+	protectHeldBranch: (plane: PlaneId, ask: number, branch: string) => typedError<string, string>(__TAURI_INVOKE("protect_held_branch", { plane, ask, branch })),
 	/**  **The branches the press protected**, oldest first. */
 	protectedBranches: () => typedError<ProtectedBranchRow[], string>(__TAURI_INVOKE("protected_branches")),
 	/**
 	 *  **Remove**: the ruleset `ruleset` of `repo` on `host` is deleted on the forge, with the sign-in
-	 *  of the account that made it, and leaves the list. One the forge no longer has leaves the list
-	 *  too.
+	 *  of the account that made it, and leaves the list. Where the forge refuses, a 404 included
+	 *  (which GitHub also answers a sign-in that may not administer the repo), it stays listed and
+	 *  the refusal is said: [`forget_protected_branch`] is the person's own step.
 	 */
 	unprotectBranch: (host: string, repo: string, ruleset: string) => typedError<null, string>(__TAURI_INVOKE("unprotect_branch", { host, repo, ruleset })),
+	/**
+	 *  **Forget it here**: the record of ruleset `ruleset` of `repo` on `host` leaves the list, and
+	 *  nothing is sent to the forge. The person's own step, after Remove was refused: where the
+	 *  ruleset is still on the forge, it stays there.
+	 */
+	forgetProtectedBranch: (host: string, repo: string, ruleset: string) => typedError<null, string>(__TAURI_INVOKE("forget_protected_branch", { host, repo, ruleset })),
 	/**
 	 *  **This project's sites, or also the open web**, on chat `session`'s browser Ask (#2013): its
 	 *  browser starts at its next browser call, reaching that; the chat is told on its next turn.

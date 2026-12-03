@@ -55,6 +55,8 @@ pub struct HeldActState {
     context: Mutex<Option<Arc<dyn HeldContext>>>,
     sign_in: Mutex<Option<SignInCheck>>,
     protecting: Mutex<Option<Arc<dyn Protecting>>>,
+    /// The branch each held CI-file push's ask offers to protect (#8747).
+    offers: Mutex<Offers>,
     /// The project's record of the asks that wait, for a restart to tell their chats (#8265).
     record: Mutex<Option<Arc<crate::heldlost::Record>>>,
 }
@@ -104,13 +106,48 @@ pub struct HeldActShown {
     pub protect: Option<String>,
 }
 
-/// **Protect this branch, as the project's context does it** (#8747): the branch a held push's ask
-/// offers, and the press that makes its ruleset with the person's own sign-in.
+/// **Protect this branch, as the project's context does it** (#8747): the press that makes a
+/// branch's ruleset with the person's own sign-in.
 pub trait Protecting: Send + Sync {
-    /// The branch the held push of chat `session` to `repo` offers to protect.
-    fn offer(&self, session: u32, repo: &purlis_core::mergehold::Repo) -> Option<String>;
-    /// Protects that branch: answers its name.
-    fn protect(&self, session: u32, repo: &purlis_core::mergehold::Repo) -> Result<String, String>;
+    /// Protects `branch` of `repo`, the branch chat `session`'s ask offered, reading again first
+    /// what made it offered.
+    fn protect(
+        &self,
+        session: u32,
+        repo: &purlis_core::mergehold::Repo,
+        branch: &str,
+    ) -> Result<(), String>;
+}
+
+/// The push a held CI-file push's ask is of: chat, repo (lower-case), branch and tip.
+type PushKey = (u32, String, String, String);
+
+fn push_key(
+    session: u32,
+    repo: &purlis_core::mergehold::Repo,
+    branch: &purlis_core::mergehold::Base,
+    tip: &purlis_core::mergehold::HeadSha,
+) -> PushKey {
+    (
+        session,
+        repo.as_str().to_ascii_lowercase(),
+        branch.as_str().to_owned(),
+        tip.as_str().to_owned(),
+    )
+}
+
+/// The most offers kept for asks not yet listed.
+const MOST_PENDING: usize = 64;
+
+/// **The branches held pushes' asks offer to protect** (#8747). The app reads the offer when it
+/// holds a push, before the ask has an id (`pending`, by the push itself); the first time the ask
+/// is read it is **bound to the ask's id** (`bound`) and never changes after: a later push of the
+/// same chat and repo makes another ask, with its own offer, and never rewrites a row the person
+/// sees.
+#[derive(Default)]
+struct Offers {
+    pending: Vec<(PushKey, String)>,
+    bound: Vec<(u64, String)>,
 }
 
 /// **The second sign-in a held CI-file push waits on** (#8265).
@@ -284,9 +321,60 @@ impl HeldActState {
             .clone()
     }
 
-    /// The branch a held CI-file push of chat `session` to `repo` offers to protect (#8747).
-    fn protect_of(&self, session: u32, repo: &purlis_core::mergehold::Repo) -> Option<String> {
-        self.protecting()?.offer(session, repo)
+    /// **Chat `session`'s held push of `tip` to `branch` of `repo` offers `offer` to protect**
+    /// (#8747), read by the app as it held the push: kept for the ask the push raises.
+    pub fn offer_for(
+        &self,
+        session: u32,
+        repo: &purlis_core::mergehold::Repo,
+        branch: &purlis_core::mergehold::Base,
+        tip: &purlis_core::mergehold::HeadSha,
+        offer: Option<String>,
+    ) {
+        let key = push_key(session, repo, branch, tip);
+        let mut offers = self.offers.lock().unwrap_or_else(PoisonError::into_inner);
+        offers.pending.retain(|(of, _)| *of != key);
+        if let Some(branch) = offer {
+            if offers.pending.len() >= MOST_PENDING {
+                offers.pending.remove(0);
+            }
+            offers.pending.push((key, branch));
+        }
+    }
+
+    /// **The branch each waiting ask offers to protect, by its id** (#8747): an offer kept for a
+    /// push is bound to its ask's id the first time the ask is read, and stays the ask's; an ask
+    /// that waits no more takes its offer with it.
+    fn offers(&self) -> Vec<(u64, String)> {
+        let asks = self.acts.every();
+        let mut offers = self.offers.lock().unwrap_or_else(PoisonError::into_inner);
+        offers
+            .bound
+            .retain(|(id, _)| asks.iter().any(|one| one.id == *id));
+        for one in &asks {
+            let Act::CiPush {
+                repo, branch, tip, ..
+            } = &one.prepared.act
+            else {
+                continue;
+            };
+            let key = push_key(one.session, repo, branch, tip);
+            let pending = offers.pending.iter().position(|(of, _)| *of == key);
+            let Some(at) = pending else { continue };
+            let (_, offer) = offers.pending.remove(at);
+            if !offers.bound.iter().any(|(id, _)| *id == one.id) {
+                offers.bound.push((one.id, offer));
+            }
+        }
+        offers.bound.clone()
+    }
+
+    /// The branch ask `id` offers to protect (#8747).
+    fn protect_of(&self, id: u64) -> Option<String> {
+        self.offers()
+            .into_iter()
+            .find(|(of, _)| *of == id)
+            .map(|(_, branch)| branch)
     }
 
     fn context(&self) -> Option<Arc<dyn HeldContext>> {
@@ -305,6 +393,11 @@ impl HeldActState {
     /// Chat `session` has closed: none of its held acts waits.
     pub fn forget(&self, session: u32) {
         self.acts.forget(session);
+        self.offers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending
+            .retain(|((of, ..), _)| *of != session);
         self.keep_record();
     }
 
@@ -343,6 +436,7 @@ impl HeldActState {
             self.acts.expire(context.now());
         }
         self.keep_record();
+        let offers = self.offers();
         self.acts
             .every()
             .iter()
@@ -351,7 +445,10 @@ impl HeldActState {
                 let mut drawn = shown_of(one.id, one.session, &shown, digest)?;
                 if let Act::CiPush { repo, .. } = &one.prepared.act {
                     drawn.ci_sign_in = self.sign_in_of(repo);
-                    drawn.protect = self.protect_of(one.session, repo);
+                    drawn.protect = offers
+                        .iter()
+                        .find(|(id, _)| *id == one.id)
+                        .map(|(_, branch)| branch.clone());
                 }
                 Some((drawn, one.since))
             })
@@ -407,7 +504,7 @@ impl HeldActState {
                     .ok_or_else(|| "the ask's number is out of range".to_owned())?;
                 if session.2 {
                     shown.ci_sign_in = self.sign_in_of(&session.1);
-                    shown.protect = self.protect_of(session.0, &session.1);
+                    shown.protect = self.protect_of(id);
                 }
                 Ok(HeldPress::AsksOnceMore {
                     shown: Box::new(shown),
@@ -429,10 +526,11 @@ impl HeldActState {
     }
 
     /// **Protect this branch** (#8747), on held CI-file push `ask`: the integration branch the
-    /// app read the push to have merged is protected with the person's own sign-in, the ask is
-    /// put away with nothing pushed, and its chat is told to push again. The press names the ask
-    /// alone, never a branch: which branch is the app's own reading. Answers what was done.
-    pub fn protect(&self, ask: u32) -> Result<String, String> {
+    /// app read the push to have merged, bound to the ask, is protected with the person's own
+    /// sign-in, the ask is put away with nothing pushed, and its chat is told to push again.
+    /// Which branch is the app's own reading; `shown` is the branch the window's row names, and
+    /// only a check: where it is not the ask's, nothing is done. Answers what was done.
+    pub fn protect(&self, ask: u32, shown: &str) -> Result<String, String> {
         let by = the_window()?;
         let id = u64::from(ask);
         let (session, repo) = self
@@ -448,7 +546,16 @@ impl HeldActState {
         let protecting = self.protecting().ok_or_else(|| {
             "held acts are not turned on for this project, so nothing was done".to_owned()
         })?;
-        let branch = protecting.protect(session, &repo)?;
+        let branch = self.protect_of(id).ok_or_else(|| {
+            "this ask offers no branch to protect, so nothing was done".to_owned()
+        })?;
+        if branch != shown {
+            return Err(format!(
+                "This ask offers {branch}, not {shown}, so nothing was protected. Read the ask \
+                 again."
+            ));
+        }
+        protecting.protect(session, &repo, &branch)?;
         self.acts
             .protected(id, by, &branch)
             .map_err(|why| why.to_string())?;
@@ -547,6 +654,7 @@ pub async fn press_held_act(
 
 /// **Protect this branch**, on a held CI-file push (#8747): the integration branch it merged is
 /// protected with the person's own sign-in, so the chat's next push of the merge goes through.
+/// `branch` is the one the window shows, which must be the ask's own.
 /// The window's alone (`WINDOW_ONLY`): no chat protects a branch to let its own push by.
 #[tauri::command]
 #[specta::specta]
@@ -554,12 +662,13 @@ pub async fn protect_held_branch(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     ask: u32,
+    branch: String,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
     let moved = held.clone();
     // On a blocking thread: it reads the forge and writes this machine's record.
     let done = crate::answer("protect_held_branch", "protecting the branch", move || {
-        held.held_acts().protect(ask)
+        held.held_acts().protect(ask, &branch)
     })
     .await;
     moved.chats().asks_may_have_moved();

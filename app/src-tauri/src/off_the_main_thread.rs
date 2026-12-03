@@ -388,6 +388,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "follow_project_chats_run_on",
             "forget_docker_pool",
             "forget_project",
+            "forget_protected_branch",
             "give_back_dispatch",
             "go_browser",
             "hand_back_browser",

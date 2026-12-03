@@ -183,6 +183,7 @@ macro_rules! app_commands {
                 heldacts::protect_held_branch,
                 protectedbranches::protected_branches,
                 protectedbranches::unprotect_branch,
+                protectedbranches::forget_protected_branch,
                 chatbrowsers::allow_chat_browser,
                 chatbrowsers::keep_chat_browser_off,
                 chatbrowsers::answer_pool_login,

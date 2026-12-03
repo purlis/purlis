@@ -995,9 +995,23 @@ fn offered(scene: &IntegrationMerge, config_root: &std::path::Path) -> Option<St
             tip: &scene.tip,
             pushed: "sync",
         },
-        "github.com",
-        42,
+        &AT,
     )
+}
+
+/// acme/app on github.com, the forge's repo 42.
+const AT: Placed<'static> = Placed {
+    host: "github.com",
+    repo_id: 42,
+    path: "acme/app",
+};
+
+/// `lines` written as the record of the branches chats made, under the config home `root`.
+fn recorded(root: &std::path::Path, lines: &[serde_json::Value]) {
+    let file = purlis_core::forge::createdbranches::file_in(root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(file, text).unwrap();
 }
 
 #[test]
@@ -1027,6 +1041,101 @@ fn a_branch_a_chat_made_through_the_route_is_never_offered_for_protecting() {
     )
     .unwrap();
     assert_eq!(offered(&scene, home.path()), None);
+}
+
+#[test]
+fn a_branch_the_record_cannot_place_is_never_offered_for_protecting() {
+    let scene = integration_merge();
+    let tip = "a".repeat(40);
+    let mut offers = Vec::new();
+    for (case, line) in [
+        (
+            "a line from before the project id was a key",
+            serde_json::json!({"chat": "c", "host": "github.com", "repo": "acme/app",
+                "repo_id": 42, "branch": "m75-policy", "tip": tip}),
+        ),
+        (
+            "a line from before the repo id was a key",
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "acme/app", "branch": "m75-policy", "tip": tip}),
+        ),
+        (
+            "a gone line",
+            serde_json::json!({"chat": "", "host": "github.com", "repo": "acme/app",
+                "repo_id": 42, "branch": "m75-policy", "tip": "", "gone": true}),
+        ),
+        (
+            "a push to the repo made again at its path, with another id",
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "acme/app", "repo_id": 41, "branch": "m75-policy", "tip": tip}),
+        ),
+        (
+            "a line that does not parse",
+            serde_json::json!("{\"branch\":\"m75-policy\""),
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let line = match &line {
+            serde_json::Value::String(raw) => {
+                let file = purlis_core::forge::createdbranches::file_in(home.path());
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, format!("{raw}\n")).unwrap();
+                None
+            }
+            other => Some(other.clone()),
+        };
+        if let Some(line) = line {
+            recorded(home.path(), &[line]);
+        }
+        offers.push((case, offered(&scene, home.path())));
+    }
+    // Every case is read before any is judged, so a run shows each one that offers.
+    let offering: Vec<_> = offers.iter().filter(|(_, offer)| offer.is_some()).collect();
+    assert!(offering.is_empty(), "offered for: {offering:?}");
+}
+
+#[test]
+fn a_branch_the_route_never_saw_is_offered_beside_a_record_of_other_branches() {
+    let scene = integration_merge();
+    let home = tempfile::tempdir().unwrap();
+    recorded(
+        home.path(),
+        &[
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "acme/app", "repo_id": 42, "branch": "sync", "tip": "a".repeat(40)}),
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+                "repo": "other/app", "repo_id": 7, "branch": "m75-policy", "tip": "a".repeat(40)}),
+        ],
+    );
+    assert_eq!(offered(&scene, home.path()), Some("m75-policy".to_owned()));
+}
+
+#[test]
+fn the_press_refuses_a_branch_whose_rules_vouch_now() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(
+        still_offered(home.path(), &AT, "m75-policy", || false),
+        Ok(())
+    );
+    let refused = still_offered(home.path(), &AT, "m75-policy", || true).unwrap_err();
+    assert!(
+        refused.contains("m75-policy is protected already"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn the_press_refuses_a_branch_a_chat_pushed_since_the_ask() {
+    let home = tempfile::tempdir().unwrap();
+    recorded(
+        home.path(),
+        &[
+            serde_json::json!({"project_id": "01P", "chat": "c", "host": "github.com",
+            "repo": "acme/app", "repo_id": 42, "branch": "m75-policy", "tip": "a".repeat(40)}),
+        ],
+    );
+    let refused = still_offered(home.path(), &AT, "m75-policy", || false).unwrap_err();
+    assert!(refused.contains("seen a chat push m75-policy"), "{refused}");
 }
 
 fn main_at() -> Result<(Base, HeadSha), String> {

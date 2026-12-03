@@ -39,6 +39,10 @@ beforeEach(() => {
       listed = listed.filter((one) => one.ruleset !== (args as { ruleset: string }).ruleset);
       return null;
     }
+    if (cmd === "forget_protected_branch") {
+      listed = listed.filter((one) => one.ruleset !== (args as { ruleset: string }).ruleset);
+      return null;
+    }
     return null;
   });
 });
@@ -119,5 +123,54 @@ describe("You › Accounts › Protected branches", () => {
     );
     expect((await screen.findByRole("alert")).textContent).toBe(refusal);
     expect(within(table).getAllByRole("rowheader")).toHaveLength(2);
+  });
+
+  it("keeps a branch whose Remove the forge answered 404, and offers Forget it here on its row alone", async () => {
+    const user = userEvent.setup();
+    refusal =
+      "the forge did not do it: Not Found (HTTP 404). GitHub says this where the ruleset is gone and also where your sign-in may not change the repo's settings, so purlis still lists it. Forget it here only if it is gone.";
+    function WithError() {
+      const used = protectedBranches.useControl();
+      return (
+        <>
+          {used.error?.map((said) => (
+            <p key={said} role="alert">
+              {said}
+            </p>
+          ))}
+          {used.control({ id: "protected", labelledBy: "protected-label" })}
+        </>
+      );
+    }
+    render(<WithError />);
+    const table = await findGrid(screen, "Protected branches");
+    expect(within(table).queryByRole("button", { name: /^Forget/ })).toBeNull();
+    await user.click(
+      within(table).getByRole("button", {
+        name: "Remove the protection of m75-policy in acme/api",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+    expect(within(table).getAllByRole("rowheader")).toHaveLength(2);
+    expect(sent.some((one) => one.cmd === "forget_protected_branch")).toBe(false);
+    const forget = await within(table).findByRole("button", {
+      name: "Forget the protection of m75-policy in acme/api here",
+    });
+    expect(within(table).getAllByRole("button", { name: /^Forget/ })).toHaveLength(1);
+    await user.click(forget);
+    await waitFor(() =>
+      expect(sent.find((one) => one.cmd === "forget_protected_branch")?.args).toEqual({
+        host: "github.com",
+        repo: "acme/api",
+        ruleset: "7",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        within(table)
+          .getAllByRole("rowheader")
+          .map((one) => one.textContent),
+      ).toEqual(["phase-1-proven"]),
+    );
   });
 });

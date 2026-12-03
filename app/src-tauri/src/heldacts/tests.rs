@@ -434,23 +434,19 @@ fn an_ask_that_expires_at_a_press_leaves_the_record_though_the_press_goes_no_fur
     assert!(crate::heldlost::take(dir.path()).is_empty());
 }
 
-/// A context that offers `m75-policy` for every held push, and records each press it is asked to
-/// make (#8747).
+/// A context that records each Protect this branch it is asked to make (#8747).
 #[derive(Default)]
 struct Protector {
-    pressed: std::sync::Mutex<Vec<(u32, String)>>,
+    pressed: std::sync::Mutex<Vec<(u32, String, String)>>,
 }
 
 impl Protecting for Protector {
-    fn offer(&self, _: u32, _: &Repo) -> Option<String> {
-        Some("m75-policy".to_owned())
-    }
-    fn protect(&self, session: u32, repo: &Repo) -> Result<String, String> {
+    fn protect(&self, session: u32, repo: &Repo, branch: &str) -> Result<(), String> {
         self.pressed
             .lock()
             .unwrap()
-            .push((session, repo.as_str().to_owned()));
-        Ok("m75-policy".to_owned())
+            .push((session, repo.as_str().to_owned(), branch.to_owned()));
+        Ok(())
     }
 }
 
@@ -462,7 +458,7 @@ fn protect_this_branch_is_no_press_of_an_ask_that_is_no_ci_file_push() {
     ask_for_a_tag(&state);
     // A tag's row offers nothing to protect, and its press protects nothing.
     assert_eq!(state.waiting()[0].protect, None);
-    assert!(state.protect(1).is_err());
+    assert!(state.protect(1, "m75-policy").is_err());
     assert!(protector.pressed.lock().unwrap().is_empty());
     assert_eq!(state.waiting().len(), 1, "the ask still waits");
     assert!(forge.log.lock().unwrap().is_empty());
@@ -473,6 +469,139 @@ fn protect_this_branch_names_an_ask_that_does_not_wait_and_protects_nothing() {
     let (state, _) = state();
     let protector = Arc::new(Protector::default());
     state.set_protecting(protector.clone());
-    assert!(state.protect(9).is_err());
+    assert!(state.protect(9, "m75-policy").is_err());
     assert!(protector.pressed.lock().unwrap().is_empty());
+}
+
+const WORKFLOW: &str = ".github/workflows/ci.yml";
+
+/// A push's objects whose tip changes the workflow, on its base.
+struct CiTrees;
+
+impl Trees for CiTrees {
+    fn changed(&self, _: &HeadSha, _: &HeadSha) -> Result<Vec<String>, String> {
+        Ok(vec![WORKFLOW.to_owned()])
+    }
+    fn patch(&self, _: &HeadSha, _: &HeadSha, _: &[String]) -> Result<String, String> {
+        Ok(format!(
+            "--- a/{WORKFLOW}\n+++ b/{WORKFLOW}\n@@ -1 +1 @@\n-name: ci\n+name: ci2\n"
+        ))
+    }
+    fn message(&self, _: &HeadSha) -> Result<String, String> {
+        Ok("Merge main".to_owned())
+    }
+    fn missing(&self, _: &HeadSha, _: &HeadSha) -> Result<usize, String> {
+        Ok(0)
+    }
+}
+
+/// The person's second sign-in, with the workflow permission.
+struct Second;
+
+impl WorkflowCredential for Second {
+    fn available(&self, _: &str) -> Result<(), Unavailable> {
+        Ok(())
+    }
+    fn secret(&self, _: &str) -> Result<Secret, Unavailable> {
+        Ok(Secret::new("workflow-token".to_owned()))
+    }
+}
+
+/// [`Context`], for CI-file pushes.
+struct CiContext(Arc<Forge>);
+
+impl HeldContext for CiContext {
+    fn session(&self, _: &ChatId) -> Option<u32> {
+        Some(4)
+    }
+    fn attended(&self) -> bool {
+        true
+    }
+    fn now(&self) -> u64 {
+        50
+    }
+    fn world(&self, _: u32, _: &Repo) -> Result<OwnedWorld, String> {
+        Ok(OwnedWorld {
+            forge: self.0.clone(),
+            trees: Arc::new(CiTrees),
+            workflow: Arc::new(Second),
+            recorded: Arc::new(Rec),
+        })
+    }
+    fn merge(&self, _: &ChatId, _: &Request) -> String {
+        String::new()
+    }
+}
+
+/// Chat 4's held push of `tip` to `branch` of acme/app, which the app read to offer `offer`: the
+/// offer kept as the route keeps it, then the ask raised. Answers the ask's id.
+fn held_push(state: &HeldActState, branch: &str, tip: char, offer: &str) -> u32 {
+    use purlis_core::forge::proxy::HeldSink;
+    let repo = Repo::try_from("acme/app").unwrap();
+    let branch = Base::try_from(branch).unwrap();
+    state.offer_for(4, &repo, &branch, &sha(tip), Some(offer.to_owned()));
+    let said = state.handoff(Arc::new(Shown)).unwrap().ask(
+        &ChatId::new("chat-4"),
+        &Requested::CiPush {
+            repo,
+            branch: branch.clone(),
+            tip: sha(tip),
+        },
+    );
+    let ask = state
+        .waiting()
+        .into_iter()
+        .find(|one| one.rows.iter().any(|row| row.value == branch.as_str()))
+        .unwrap_or_else(|| panic!("no ask for {}: {said}", branch.as_str()));
+    ask.ask
+}
+
+fn ci_state() -> (HeldActState, Arc<Protector>) {
+    let state = HeldActState::default();
+    state.set_context(Arc::new(CiContext(Arc::new(Forge::default()))));
+    let protector = Arc::new(Protector::default());
+    state.set_protecting(protector.clone());
+    (state, protector)
+}
+
+fn offered(state: &HeldActState, ask: u32) -> Option<String> {
+    state
+        .waiting()
+        .into_iter()
+        .find(|one| one.ask == ask)
+        .and_then(|one| one.protect)
+}
+
+#[test]
+fn a_second_held_push_of_the_same_chat_and_repo_leaves_the_first_rows_branch_as_it_was() {
+    let (state, protector) = ci_state();
+    let first = held_push(&state, "sync-m75", '3', "m75-policy");
+    assert_eq!(offered(&state, first).as_deref(), Some("m75-policy"));
+    let second = held_push(&state, "sync-phase-1", '4', "phase-1-proven");
+    assert_ne!(first, second, "two asks");
+    assert_eq!(offered(&state, first).as_deref(), Some("m75-policy"));
+    assert_eq!(offered(&state, second).as_deref(), Some("phase-1-proven"));
+    // The press of the first row protects the first row's branch.
+    state.protect(first, "m75-policy").unwrap();
+    assert_eq!(
+        *protector.pressed.lock().unwrap(),
+        vec![(4, "acme/app".to_owned(), "m75-policy".to_owned())]
+    );
+}
+
+#[test]
+fn protect_this_branch_refuses_a_branch_the_window_names_that_is_not_the_asks() {
+    let (state, protector) = ci_state();
+    let ask = held_push(&state, "sync-m75", '3', "m75-policy");
+    let refused = state.protect(ask, "phase-1-proven").unwrap_err();
+    assert!(
+        refused.contains("offers m75-policy, not phase-1-proven"),
+        "{refused}"
+    );
+    assert!(protector.pressed.lock().unwrap().is_empty());
+    assert_eq!(
+        offered(&state, ask).as_deref(),
+        Some("m75-policy"),
+        "it waits"
+    );
 }

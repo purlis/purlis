@@ -546,6 +546,7 @@ export const commands = {
 	protectHeldBranch: __WINDOW_ONLY_RESULT,
 	protectedBranches: __WINDOW_ONLY_RESULT,
 	unprotectBranch: __WINDOW_ONLY_RESULT,
+	forgetProtectedBranch: __WINDOW_ONLY_RESULT,
 	allowChatBrowser: __WINDOW_ONLY_RESULT,
 	keepChatBrowserOff: __WINDOW_ONLY_RESULT,
 	answerPoolLogin: __WINDOW_ONLY_RESULT,

@@ -22,7 +22,7 @@ fn the_ruleset_the_press_makes_is_one_the_vouch_takes() {
 }
 
 #[test]
-fn the_ruleset_the_press_makes_targets_the_exact_branch_requires_a_pull_request_restricts_creation_and_lets_nobody_by()
+fn the_ruleset_the_press_makes_targets_the_exact_branch_requires_a_pull_request_with_each_parameter_sent_restricts_creation_and_lets_nobody_by()
  {
     let body = sent("m75-policy");
     assert_eq!(
@@ -32,7 +32,16 @@ fn the_ruleset_the_press_makes_targets_the_exact_branch_requires_a_pull_request_
             "target": "branch",
             "enforcement": "active",
             "conditions": {"ref_name": {"include": ["refs/heads/m75-policy"]}},
-            "rules": [{"type": "pull_request"}, {"type": "creation"}],
+            "rules": [
+                {"type": "pull_request", "parameters": {
+                    "required_approving_review_count": 0,
+                    "dismiss_stale_reviews_on_push": false,
+                    "require_code_owner_review": false,
+                    "require_last_push_approval": false,
+                    "required_review_thread_resolution": false,
+                }},
+                {"type": "creation"},
+            ],
         })
     );
     assert!(body.get("bypass_actors").is_none());
@@ -114,4 +123,46 @@ fn the_record_lists_what_the_press_kept_and_forgets_what_is_removed() {
     );
     assert_eq!(forget(root, "github.com", "acme/app", 9).unwrap(), None);
     assert_eq!(list(root).unwrap(), vec![one(7, "m75-policy")]);
+}
+
+/// A forge that answers every call with `status`.
+struct Answers(u16);
+
+impl crate::forge::transport::Transport for Answers {
+    fn send(
+        &self,
+        _: &Forge,
+        _: &crate::forge::transport::Call,
+    ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+        Ok(crate::forge::transport::Reply {
+            code: if self.0 < 300 { 0 } else { 1 },
+            out: if self.0 < 300 {
+                String::new()
+            } else {
+                r#"{"message":"Not Found"}"#.to_owned()
+            },
+            err: String::new(),
+            status: Some(self.0),
+            headers: Vec::new(),
+        })
+    }
+
+    fn check_auth(&self, _: &Forge) -> Result<(), crate::forge::ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn remove_says_a_404_and_never_takes_it_for_a_ruleset_gone() {
+    let forge = Forge {
+        kind: Kind::GitHub,
+        host: "github.com".to_owned(),
+    };
+    assert_eq!(remove(&Answers(204), &forge, "acme/app", 7), Ok(()));
+    let refused = remove(&Answers(404), &forge, "acme/app", 7).unwrap_err();
+    assert!(refused.contains("Not Found"), "{refused}");
+    assert!(
+        refused.contains("may not change the repo's settings"),
+        "{refused}"
+    );
 }

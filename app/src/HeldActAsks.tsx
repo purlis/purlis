@@ -31,8 +31,9 @@ import { ForgeCiPermission } from "./ForgeCiPermission";
  *   offers **Allow CI files** on its row; its push waits until the sign-in is made.
  * - **A merge of an integration branch no rule protects** (`protect`, #8747) offers **Protect
  *   this branch**: the app protects the branch the push merged with the person's own sign-in,
- *   puts the ask away with nothing pushed, and tells the chat to push again. The press names the
- *   ask alone; which branch is the app's own reading.
+ *   puts the ask away with nothing pushed, and tells the chat to push again. Which branch is the
+ *   app's own reading, bound to the ask; the press also names the branch the row shows, and the
+ *   app refuses it where that is not the ask's.
  */
 
 /** The verb of a kind's press, and what the sentence asked once more says it makes. */
@@ -93,11 +94,12 @@ export function HeldActRow({
   onDont: () => void;
   /** The second sign-in this row offered was made or left: the asks are read again. */
   onSignedIn?: () => void;
-  /** Protect this branch, where the row offers it (#8747). */
-  onProtect?: () => void;
+  /** Protect this branch, where the row offers it (#8747): named as the row shows it. */
+  onProtect?: (branch: string) => void;
 }) {
   const verb = verbsOf(act.kind);
   const asking = first !== undefined;
+  const offer = act.protect;
   const needs = act.ci_sign_in;
   const [allowing, setAllowing] = useState(false);
   return (
@@ -128,8 +130,8 @@ export function HeldActRow({
         >
           {asking ? `Yes, ${verb.press.toLowerCase()}` : verb.press}
         </Button>
-        {act.protect !== null && !asking && onProtect !== undefined && (
-          <Button isDisabled={busy} onPress={onProtect}>
+        {offer !== null && !asking && onProtect !== undefined && (
+          <Button isDisabled={busy} onPress={() => onProtect(offer)}>
             Protect this branch
           </Button>
         )}
@@ -277,12 +279,13 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
       });
   };
 
-  const protect = (act: HeldActShown) => {
+  /** Protect this branch on `act`, naming `branch`, the branch its row shows. */
+  const protect = (act: HeldActShown, branch: string) => {
     if (busy !== undefined) return;
     setBusy(act.ask);
     setRefusals((was) => without(was, act.ask));
     void commands
-      .protectHeldBranch(plane, act.ask)
+      .protectHeldBranch(plane, act.ask, branch)
       .then((answer) => {
         if (answer.status === "error") {
           setRefusals((was) => ({ ...was, [act.ask]: answer.error }));
@@ -328,7 +331,7 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
             onCancel={() => setFirsts((was) => without(was, act.ask))}
             onDont={() => dont(act)}
             onSignedIn={read}
-            onProtect={() => protect(act)}
+            onProtect={(branch) => protect(act, branch)}
           />
         ))}
       </ul>

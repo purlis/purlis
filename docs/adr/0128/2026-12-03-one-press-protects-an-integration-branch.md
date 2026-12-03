@@ -20,20 +20,41 @@ one, the one whose tip the push merged and the default branch lacks, and that no
 branch's tip has in its history (`git merge-base --independent`). Where there is none, more than
 one, or two names at one tip, nothing is offered. GitHub only; GitLab is a follow-up (#8794).
 
+**The offer is the ask's, bound to its id.** The app reads it as it holds the push, and binds it to
+the ask that push raises the first time the ask is read; it never changes after. A later push of
+the same chat and repo makes its own ask, with its own offer, and never rewrites a row the person
+sees. The window's press names the ask **and the branch its row shows**; the app protects the
+branch bound to the ask, and refuses, doing nothing, where the two differ.
+
+**Only a branch the route never saw is offered** (`createdbranches::ever_recorded`). A branch with
+any line in the record of the branches chats made, of the repo's id or its path, is not: a chat's
+push, a `gone` line, a line written before the project or repo id was a key, or one of a repo
+made again at the path. A record that cannot be read offers nothing. A branch with no record at
+all is the person's: m75-policy's case. The press reads both the record and the branch's rules
+again, and refuses where a line has appeared since or the rules vouch now.
+
 **The press makes the ruleset the vouch checks for.** `purlis_core::forge::protect` holds both
 sides: `github_rules_vouch` (what `HeldForge::protected_tips` reads of each branch) and
 `github_ruleset`, the ruleset the press sends to `POST repos/<o>/<r>/rulesets`: active, on
 branches, the exact ref `refs/heads/<branch>` as its one target, a `pull_request` rule and a
-`creation` rule, and **no bypass list**. A test holds that the body sent is one the vouch takes.
+`creation` rule, and **no bypass list**. The `pull_request` rule's parameters are each sent, none
+left to GitHub's defaults: no approval (`required_approving_review_count` 0), no stale-review
+dismissal, no code-owner review, no last-push approval and no thread resolution required. A test
+holds that the body sent is one the vouch takes.
 
 **Only the person's press makes one, with their own sign-in.** A ruleset is what lets a chat's
 push skip the CI-file hold, so a chat that could write one could grant itself the exemption. The
-press (`protect_held_branch`) and Settings' list and Remove (`protected_branches`,
-`unprotect_branch`) are the window's alone (`WINDOW_ONLY`); the press names the ask, never a
-branch. The forge proxy still refuses every ruleset write a chat sends (`RULESET`), the press's
+press (`protect_held_branch`) and Settings' list, Remove and Forget it here
+(`protected_branches`, `unprotect_branch`, `forget_protected_branch`) are the window's alone
+(`WINDOW_ONLY`); which branch the press protects is the app's reading, never the window's. The forge proxy still refuses every ruleset write a chat sends (`RULESET`), the press's
 own requests byte for byte included, and a test holds that.
 
 **The ask then ends, telling the chat to push again** (`Answer::Protected`): nothing is pushed,
 and the same push, sent again, is vouched for. The record of what the press made
 (`forge-protected-branches.json`, Machine, device-bound) serves only Settings: the gate reads the
 forge's rules at every push.
+
+**Remove never takes a 404 for a ruleset gone.** GitHub answers 404 for a ruleset it no longer
+has and also for a sign-in that may not administer the repo, so a refused Remove, a 404 included,
+keeps the entry and says why. **Forget it here**, offered on that row, is the person's separate
+step: it removes the entry and sends nothing to the forge.

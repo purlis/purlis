@@ -70,7 +70,9 @@ pub fn ruleset_name(branch: &str) -> String {
 /// **The ruleset the press makes for `branch`**, as the fields of `POST repos/<o>/<r>/rulesets`:
 /// active, on branches, its one target the exact ref `refs/heads/<branch>` (never a pattern),
 /// a pull request required and creations restricted, and **no bypass list**, so nobody, the
-/// person included, pushes to it or makes it again directly.
+/// person included, pushes to it or makes it again directly. The pull request rule's parameters
+/// are each sent, never left to the forge's defaults: no approval, review or thread resolution is
+/// required, so the branch takes merges as it did, through a pull request.
 pub fn github_ruleset(branch: &str) -> Vec<Field> {
     vec![
         Field::text("name", &ruleset_name(branch)),
@@ -81,6 +83,17 @@ pub fn github_ruleset(branch: &str) -> Vec<Field> {
             &format!("refs/heads/{branch}"),
         ),
         Field::text("rules[][type]", PRESS_STOPS_A_PUSH),
+        Field::typed("rules[][parameters][required_approving_review_count]", "0"),
+        Field::typed(
+            "rules[][parameters][dismiss_stale_reviews_on_push]",
+            "false",
+        ),
+        Field::typed("rules[][parameters][require_code_owner_review]", "false"),
+        Field::typed("rules[][parameters][require_last_push_approval]", "false"),
+        Field::typed(
+            "rules[][parameters][required_review_thread_resolution]",
+            "false",
+        ),
         Field::text("rules[][type]", STOP_A_CREATION),
     ]
 }
@@ -133,8 +146,10 @@ pub fn make(
         .ok_or_else(|| "the forge gave the ruleset no id".to_owned())
 }
 
-/// **Removes ruleset `ruleset` of `repo` over `person`**: one the forge no longer has is removed
-/// already.
+/// **Removes ruleset `ruleset` of `repo` over `person`.** A 404 is a refusal like any other:
+/// GitHub answers it for a ruleset it no longer has, and also where the sign-in may not
+/// administer the repo, so it never means the ruleset is gone. The record stays, and the person
+/// may forget it here as a step of its own ([`forget`]).
 pub fn remove(
     person: &dyn Transport,
     forge: &Forge,
@@ -144,10 +159,18 @@ pub fn remove(
     let reply = person
         .send(forge, &remove_call(repo, ruleset))
         .map_err(|why| why.said().to_owned())?;
-    if reply.ok() || reply.status == Some(404) {
+    if reply.ok() {
         return Ok(());
     }
-    Err(reply.said(forge.kind))
+    let said = reply.said(forge.kind);
+    if reply.status == Some(404) {
+        return Err(format!(
+            "{said}. GitHub says this where the ruleset is gone and also where your sign-in may \
+             not change the repo's settings, so purlis still lists it. Forget it here only if it \
+             is gone."
+        ));
+    }
+    Err(said)
 }
 
 /// The record, in purlis's directory of the machine config root.
