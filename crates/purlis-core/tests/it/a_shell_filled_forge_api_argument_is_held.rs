@@ -362,6 +362,9 @@ fn the_allowed_forms_pass() {
 /// 3,000 references and 3,000 words on one line: each is read once, and a reference is a name
 /// compared to the one the line binds, not a scan of the line (#7423). The hook's budget is
 /// ten seconds, and a hook that times out may let the command through.
+/// The debug bound is 8 s (ruling of 2026-12-03, #8774): #8686's re-read of filled-in
+/// substitutions put a debug run at 4–6 s on CI runners. Release keeps 1 s, so a real slowdown
+/// still fails, and both stay under the hook's 10 s budget.
 #[test]
 fn a_line_padded_with_thousands_of_words_and_references_is_read_in_time() {
     purlis_core::unsteered!();
@@ -375,7 +378,7 @@ fn a_line_padded_with_thousands_of_words_and_references_is_read_in_time() {
     assert_eq!(merge_reason(&cmd), None);
     assert_eq!(release_floor_reason(&cmd, true), None);
     let took = start.elapsed();
-    let bound = if cfg!(debug_assertions) { 4 } else { 1 };
+    let bound = if cfg!(debug_assertions) { 8 } else { 1 };
     assert!(
         took < std::time::Duration::from_secs(bound),
         "a padded line took {took:?}"
