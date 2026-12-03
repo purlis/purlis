@@ -38,7 +38,8 @@ The 2026-12-01 refusals `NotListed`, `DefaultBranch`, `Protected` and `NotOwned`
 act. The ones that say a request is not well formed stay refusals, because the Ask could not show
 what would run: a numeric workflow id (`ById`), no `ref`, a ref that is not a branch (a tag, any
 other `refs/…`, a commit SHA), a fork's branch, a body key outside `ref` and `inputs`, and a
-query. A held dispatch is still sent as `refs/heads/<branch>`.
+query. A held dispatch is still sent as `refs/heads/<branch>`. The steward accepted this reading,
+malformed dispatches refused rather than held, on 2026-12-04.
 
 ### 2. GitLab job `play` and pipeline create are held acts
 
@@ -71,9 +72,22 @@ when it arrives by `gh` (or `glab`) and not by `purlis forge`:
   each operation, and expects **the same verdict until an intent is retired**. After that, the
   `gh` side expects the retirement refusal and the `purlis forge` side keeps the verdict.
 
-### 4. Deployments are on the fixed forge floor
+### 4. Deployments are on the fixed forge floor, reads and writes
 
-A deployment and its status have no action and never will (#7808). They join the floor (§6).
+The person ruled: "Floor: never: chats can't read OR write deployments". A deployment and its
+status have no action and never will (#7808). Reading them joins the floor (§6) beside writing
+them:
+
+- **GitHub:** `repos/{o}/{r}/deployments` and everything under it (`deployments/{id}`,
+  `deployments/{id}/statuses`, `deployments/{id}/statuses/{status_id}`), and an environment's
+  deployment views (`environments/{name}/deployment-branch-policies` and
+  `environments/{name}/deployment_protection_rules`, and their `apps`), with any method.
+- **GitLab:** `projects/:id/deployments` and everything under it (`deployments/:deployment_id`,
+  its `merge_requests` and `approval`), with any method.
+
+GitHub's deployment reads are already refused today, as `NotOnList` ("not on the list": no row
+maps them, verdict census #8854). The floor makes that permanent: it is a fixed refusal that no
+permit, template or mode can lift, where `NotOnList` would give way to a row added later.
 
 ## §6 as amended
 
@@ -89,14 +103,14 @@ The floor's list changes in four lines:
 - "`repository_dispatch`, and GitLab's pipeline triggers, which carry a payload of the caller's
   choosing" stays, and now names the trigger routes: `trigger/pipeline` and
   `ref/{ref}/trigger/pipeline`.
-- A new entry: **deployments and their statuses, as writes**: GitHub's `deployments` and
-  `deployments/{id}/statuses`, and GitLab's `deployments` and `deployments/{id}`, created,
-  updated or deleted (ruling 4).
+- A new entry: **deployments and their statuses, read or written**: GitHub's
+  `repos/{o}/{r}/deployments*` (deployments, their statuses) and an environment's deployment
+  views, and GitLab's `projects/:id/deployments*`, with any method, a `GET` included (ruling 4).
 
 `dispatches` still belongs to `repository_dispatch`'s entry; `workflow_dispatch` leaves it by the
 2026-12-01 row and the held act of ruling 1. The floor's proof (every floor request refused under
-the most permissive policy, Cedar never asked) now covers deployments, and no longer covers `play`
-or pipeline create, which are proved held under that policy instead.
+the most permissive policy, Cedar never asked) now covers deployments, their reads included, and no
+longer covers `play` or pipeline create, which are proved held under that policy instead.
 
 ## §10 as amended: a new kind of refusal
 
@@ -123,7 +137,8 @@ A held act of rulings 1 and 2 is not a refusal: it raises an Ask, as the held ac
 - The 2026-12-01 rule, its list of workflows, and the person's acceptance of that list.
 - `repository_dispatch` and the pipeline triggers, on the floor.
 - Every other floor entry, and every other held act.
-- Reads have no action, and a request no row maps is still `NotOnList`.
+- Reads have no action, and a request no row maps is still `NotOnList`, except a deployment
+  read, which the floor now refuses (ruling 4).
 
 ## Rejected
 
@@ -134,4 +149,6 @@ A held act of rulings 1 and 2 is not a refusal: it raises an Ask, as the held ac
   Ask shows the person every variable before anything runs.
 - **Deployments as permit-required actions:** a deployment can start a workflow with an
   environment's secrets, and a status can mark one live; neither is a chat's to do.
+- **Deployments on the floor as writes only**, leaving reads to `NotOnList`: the person ruled
+  that a chat neither reads nor writes deployments, and `NotOnList` is not permanent.
 - **Retiring a `gh` intent by a Cedar rule:** reads have no action, and a policy could loosen it.
