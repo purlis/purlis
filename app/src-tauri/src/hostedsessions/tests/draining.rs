@@ -4475,6 +4475,64 @@ fn a_runner_that_goes_ends_a_browser_waiting_after_a_link_to_it_the_window_forgo
     assert!(!to_it.waits_for_a_link(&root));
 }
 
+/// **A link its host let go of is no longer answered as the project's link open now** (#8851):
+/// nothing is dialled for a look at the link open now, and the one that ended leads nowhere.
+#[test]
+fn a_link_its_host_let_go_of_is_not_the_link_open_now() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let to_it = window.to_a_pool("builds");
+    HostedSessions::on_a_pools_runner(Arc::clone(&to_it), &root)
+        .link()
+        .expect("held");
+
+    the_host_lets_the_link_go(&window, &root);
+
+    assert!(to_it.held_link_of(&root).is_none());
+}
+
+/// **A start after the host let the project's link go runs over a link dialled anew** (#8814,
+/// #8851), as a hold does.
+#[test]
+fn a_start_after_its_host_let_the_link_go_runs_over_a_link_dialled_anew() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
+    let (first, _) = host.link().expect("held");
+    the_host_lets_the_link_go(&window, &root);
+
+    started(&host).expect("it starts over a link dialled anew");
+
+    let (again, _) = host.link().expect("held on the new link");
+    assert_ne!(again.id, first.id);
+    assert!(!again.has_ended());
+}
+
+/// **A fetch after the host let the project's link go fetches over a link dialled anew**
+/// (#8814, #8851), as a hold does.
+#[test]
+fn a_fetch_after_its_host_let_the_link_go_fetches_over_a_link_dialled_anew() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
+    let (first, _) = host.link().expect("held");
+    the_host_lets_the_link_go(&window, &root);
+
+    let _ = host.fetch_back("w", "builds");
+
+    let again = window
+        .to_a_pool("builds")
+        .held_link_of(&root)
+        .expect("a link dialled anew");
+    assert_ne!(again.id, first.id);
+}
+
 /// **A link its host let go of is dialled anew as the project is held again** (#8814): before,
 /// every ask got the link that had ended, and failed on it.
 #[test]

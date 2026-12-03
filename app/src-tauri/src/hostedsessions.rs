@@ -1170,9 +1170,10 @@ impl Connection {
     }
 
     /// **The link open for the project at `root` now**, where one is: never waited for, dialled
-    /// or opened (H1.1).
+    /// or opened (H1.1). One that has ended is forgotten, and is none (#8851), as
+    /// [`Self::open_link_of`] forgets it for an ask that dials.
     pub(crate) fn held_link_of(&self, root: &Path) -> Option<Arc<HostLink>> {
-        lock(&self.projects).get(root).cloned()
+        self.open_link_of(root)
     }
 
     /// **The link open for the project at `root`**, forgotten where it has ended (#8805): a link
@@ -4965,11 +4966,13 @@ impl HostedSessions {
     }
 
     /// **The project's own link open now**, where one is: never waited for, held or dialled
-    /// (#8733), as [`Connection::held_link_of`].
+    /// (#8733), as [`Connection::held_link_of`]. A link stayed on that has ended is none
+    /// (#8851): no other link reaches that runner.
     fn link_open_now(&self) -> Option<Arc<HostLink>> {
-        lock(&self.stays_on)
-            .clone()
-            .or_else(|| self.connection.held_link_of(&self.root))
+        match lock(&self.stays_on).clone() {
+            Some(stays) => (!stays.has_ended()).then_some(stays),
+            None => self.connection.held_link_of(&self.root),
+        }
     }
 
     /// The link, with this project held on it.
