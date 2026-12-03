@@ -2677,7 +2677,12 @@ impl SessionHost for RoutedSessions {
             lock(&self.shared.held_for_browsers).extend(for_browsers);
             let_go
         };
-        self.let_go_of(let_go, "purlis-put-back-let-go");
+        let_go_of(
+            &self.shared,
+            &self.chats_kept,
+            let_go,
+            "purlis-put-back-let-go",
+        );
     }
 
     /// **The link a browser went on over is let go of once the last browser over it ends**
@@ -2764,13 +2769,6 @@ fn hear_a_browser_end(shared: &Arc<Shared>, chats_kept: &ChatsKept, program: &st
         let_go
     };
     let_go_of(shared, chats_kept, let_go, "purlis-browser-end-let-go");
-}
-
-impl RoutedSessions {
-    /// [`let_go_of`] for the routing.
-    fn let_go_of(&self, hosts: Vec<MovedOffHost>, thread: &str) {
-        let_go_of(&self.shared, &self.chats_kept, hosts, thread);
-    }
 }
 
 /// **Each of `hosts` is let go of unless a chat may run over its link**
