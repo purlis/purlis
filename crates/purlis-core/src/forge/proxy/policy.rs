@@ -1951,6 +1951,7 @@ mod tests {
             fast_forward_only: Vec::new(),
             surface: Surface::Api,
             touched: Vec::new(),
+            acts: Vec::new(),
         })
     }
 

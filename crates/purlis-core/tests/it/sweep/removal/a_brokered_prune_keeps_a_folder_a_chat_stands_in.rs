@@ -55,6 +55,14 @@ fn pruned(f: &Fixture, open: Open) -> Vec<String> {
             config: None,
             id: None,
             live: Some(Vec::new()),
+            decided_as: purlis_core::policy::decide::ChatFacts {
+                workspace: None,
+                persona: None,
+                sandboxed: false,
+                level: None,
+                attended: true,
+                harness_mode: None,
+            },
         },
         &GitAsk {
             chat: 4,
