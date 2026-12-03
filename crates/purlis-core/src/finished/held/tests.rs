@@ -86,14 +86,14 @@ fn held_is_true_for_a_claim_a_stand_an_unnamed_chat_and_unknown_openness() {
     assert!(
         matches!(
             held(&root, &at(), Some(&folder), &unnamed, None),
-            Some(Holder::NotKnown(_))
+            Some(Holder::NotKnown { .. })
         ),
         "an unnamed chat"
     );
     assert!(
         matches!(
             held(&root, &at(), Some(&folder), &unknown, None),
-            Some(Holder::NotKnown(_))
+            Some(Holder::NotKnown { .. })
         ),
         "unknown openness"
     );
@@ -106,7 +106,7 @@ fn held_is_true_for_a_claim_a_stand_an_unnamed_chat_and_unknown_openness() {
     assert_eq!(
         held(&root, &at(), Some(&folder), &holding, None).map(|h| match h {
             Holder::Chat { by, .. } => by,
-            Holder::NotKnown(why) => format!("not known: {why}"),
+            Holder::NotKnown { why, .. } => format!("not known: {why}"),
         }),
         Some("Fix the login form".to_owned()),
         "a live claim, by its chat's title"

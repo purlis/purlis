@@ -23,7 +23,9 @@ use crate::worktree::{self, git, standing};
 
 pub(crate) mod held;
 pub mod merged;
-pub use merged::{CacheKey, Forge, Forges, Found, NEGATIVE_LASTS, Request, RequestCache, repo_of};
+pub use merged::{
+    CacheKey, Forge, Forges, Found, NEGATIVE_LASTS, Request, RequestCache, Unasked, repo_of,
+};
 
 /// How a finished folder's commits stand against its base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +98,7 @@ pub enum NotFinished {
     Ahead,
     /// A commit its base does not have, and whether a merged request holds it could not be
     /// told, and why: offline, or no forge for the clone (#5439).
-    AheadUnasked(String),
+    AheadUnasked(Unasked),
     /// A commit its base does not have, inside the head of the request by this number, which
     /// closed without merging, on no branch of origin (#4500).
     ClosedNotOnOrigin(u64),
@@ -204,7 +206,7 @@ impl Read {
 
 /// **How a branch neither on its base nor carried stands by its request** ([`merged::holding`]):
 /// one reading for a folder and for a branch whose folder is gone, so the two cannot differ.
-pub fn by_its_request(found: Result<Found, String>) -> Result<Commits, NotFinished> {
+pub fn by_its_request(found: Result<Found, Unasked>) -> Result<Commits, NotFinished> {
     match found {
         Ok(Found::Merged(number)) => Ok(Commits::InMergedRequest(number)),
         Ok(Found::MergedElsewhere(number)) => Ok(Commits::InRequestMergedElsewhere(number)),

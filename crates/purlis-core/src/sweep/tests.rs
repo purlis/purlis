@@ -289,6 +289,22 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             "a chat that has not said it is done holds it".to_owned(),
         ),
         (
+            PruneKept::HeldBy {
+                by: "Fix it".to_owned(),
+                why: "an open chat stands in it".to_owned(),
+            },
+            "HeldBy",
+            "an open chat stands in it".to_owned(),
+        ),
+        (
+            PruneKept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(crate::dispatchplace::HostUnknown::LinkLost),
+            },
+            "HeldNotKnown",
+            "purlis does not know yet which chats are open".to_owned(),
+        ),
+        (
             PruneKept::StandsIn,
             "Held",
             "this chat stands in it".to_owned(),
@@ -362,6 +378,8 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
         let named = match &kept {
             Kept::Task(_) => "Task",
             Kept::Held(_) => "Held",
+            Kept::HeldBy { .. } => "HeldBy",
+            Kept::HeldNotKnown { .. } => "HeldNotKnown",
             Kept::Not(_) => "Not",
             Kept::Linked(_) => "Linked",
             Kept::Locked(_) => "Locked",

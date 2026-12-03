@@ -863,11 +863,11 @@ fn judged(
         None => None,
         // Who holds it cannot be told: kept, and nothing else of it is judged (D28.14). Its
         // `--ignored` paths alone are read after, for the measure (D28.17, amended).
-        Some(finished::held::Holder::NotKnown(why)) => {
-            return Judged::Stays(PruneKept::HeldOpen(why));
+        Some(not @ finished::held::Holder::NotKnown { .. }) => {
+            return Judged::Stays(not.kept());
         }
-        Some(finished::held::Holder::Chat { why, .. }) if prune => {
-            return Judged::Stays(PruneKept::HeldOpen(why));
+        Some(chat @ finished::held::Holder::Chat { .. }) if prune => {
+            return Judged::Stays(chat.kept());
         }
         Some(finished::held::Holder::Chat { by, why }) => Some((by, why)),
     };
@@ -901,7 +901,7 @@ fn judged(
         (Ok(commits), None) => Judged::Goes(commits),
         (Ok(_), Some((by, why))) => Judged::Held { by, why },
         // Held and not finished: the chat is what keeps it (Working, rule 4).
-        (Err(_), Some((_, why))) => Judged::Stays(PruneKept::HeldOpen(why)),
+        (Err(_), Some((by, why))) => Judged::Stays(PruneKept::HeldBy { by, why }),
         (Err(why), None) => Judged::Stays(why),
     }
 }

@@ -344,7 +344,7 @@ fn working_kind_places_each_row_in_its_sub_group() {
         })
     );
     let mut open = facts(None, vec![Kept::Not(NotFinished::Ahead)]);
-    open.open_request = true;
+    open.open_request = Some(8015);
     assert_eq!(kind(&open), Some(WorkingKind::WaitingOnRequest));
     for cause in [
         NotFinished::Ahead,

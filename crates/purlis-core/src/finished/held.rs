@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::dispatchplace::OpenChats;
+use crate::dispatchplace::{HostUnknown, OpenChats};
 use crate::piececlaim::{self, Hold};
 use crate::worktree::Located;
 
@@ -20,8 +20,23 @@ pub(crate) enum Holder {
     /// prune says it.
     Chat { by: String, why: String },
     /// Which chat holds it, or whether one does, cannot be told: who is open is not known yet,
-    /// an open chat has no id, or its claims could not be read. As a clause.
-    NotKnown(String),
+    /// an open chat has no id, or its claims could not be read. `why` as a clause; `host`, where
+    /// it is who is open that is not known, why (H1.1, R-630): `None` where nothing said.
+    NotKnown {
+        why: String,
+        host: Option<HostUnknown>,
+    },
+}
+
+impl Holder {
+    /// **The hold, as a kept reason** (F2.1, R-297): a named chat keeps its name, and a hold
+    /// not known its cause, so the window can say each.
+    pub(crate) fn kept(self) -> crate::sweep::PruneKept {
+        match self {
+            Self::Chat { by, why } => crate::sweep::PruneKept::HeldBy { by, why },
+            Self::NotKnown { why, host } => crate::sweep::PruneKept::HeldNotKnown { why, host },
+        }
+    }
 }
 
 /// The most characters of a holding chat's title said: a title is chat-chosen text, so it is
@@ -43,14 +58,17 @@ pub(crate) fn held(
 ) -> Option<Holder> {
     // Before anything else of the chats: nothing they say can be judged until they are known.
     if open.unknown {
-        return Some(Holder::NotKnown(
-            "purlis does not know yet which chats are open".to_owned(),
-        ));
+        return Some(Holder::NotKnown {
+            why: "purlis does not know yet which chats are open".to_owned(),
+            // Where the window has not heard from any host yet, it is the first cause (R-630).
+            host: Some(open.unknown_why.unwrap_or(HostUnknown::NotAnswered)),
+        });
     }
     if open.unnamed {
-        return Some(Holder::NotKnown(
-            "a chat with no id is open, so which folders it holds cannot be told".to_owned(),
-        ));
+        return Some(Holder::NotKnown {
+            why: "a chat with no id is open, so which folders it holds cannot be told".to_owned(),
+            host: None,
+        });
     }
     let claim = piececlaim::claim_hold(plane, at, me, open.live.as_deref());
     // A chat stands in it: said as it always was. A stand carries no chat's identity, so it is
@@ -76,7 +94,7 @@ pub(crate) fn held(
     }
     match claim {
         None => None,
-        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown(why)),
+        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown { why, host: None }),
         Some(Hold::Chat { why, number, title }) => Some(Holder::Chat {
             by: said(title.as_deref(), number),
             why,
