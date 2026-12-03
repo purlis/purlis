@@ -54,7 +54,8 @@ export function expectCutAtWords(inside: HTMLElement, step: string): void {
     const kept = drawn.slice(0, -ELLIPSIS.length);
     // A first word wider than its box, cut by characters (D28.30); clipped at the edge only when
     // even its first character and "…" do not fit.
-    if (kept !== words[0] && words[0].startsWith(kept)) {
+    // ("Runners…" from "Runners:" is the first word whole, its punctuation trimmed: a word cut.)
+    if (kept !== words[0].replace(TRAILING_PUNCTUATION, "") && words[0].startsWith(kept)) {
       if (shown !== null && penFor(shown).measureText(words[0]).width <= name.clientWidth + 0.5)
         faults.push(`"${drawn}" cuts "${words[0]}", which fits its box, by characters`);
       continue;
