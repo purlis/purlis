@@ -452,8 +452,8 @@ export const Explorer = memo(function Explorer({
     filesTop === undefined || filesWorkspace === undefined
       ? undefined
       : fileFold(filesWorkspace, filesTop);
-  // The top of the files drawn is always open: the section's heading, or the cockpit's *Files*
-  // row until the operator closes it, is what stands for it.
+  // The top of the files drawn is always open: the section's heading stands for it, or the
+  // narrowed head, which no fold closes.
   /** The folds open until the person closes them: the top of the files drawn, and in a
    *  workspace of one repo that repo's row and `repos/`, which holds it in the layout of
    *  structure version 6, so its files show with no click (#3343, #5375). */
@@ -469,7 +469,13 @@ export const Explorer = memo(function Explorer({
               ]
             : []),
         ];
-  const opening = startOpen.filter((key) => !shut.has(key) && !expanded.has(key));
+  // The narrowed folder draws no row of its own (R-382), so none can open it again: a fold kept
+  // shut for it before, as a one-repo workspace's repo row or an earlier cockpit's Files row,
+  // never keeps it closed here (#8810).
+  const narrowedTop = cockpit !== undefined ? topFold : undefined;
+  const opening = startOpen.filter(
+    (key) => (key === narrowedTop || !shut.has(key)) && !expanded.has(key),
+  );
   const expandedNow = opening.length > 0 ? new Set([...expanded, ...opening]) : expanded;
   const tops: BranchFolderRef[] = !has("files")
     ? // No files drawn, so none read: the Repos view asks git nothing of a folder.
@@ -3283,8 +3289,10 @@ export function fileTreeRows(workspace: string, top: BranchFolderRef, files: Fil
 
 /** How many files the narrowed branch changed, once read (N2.1, line two). */
 function changesOf(read: StatusRead | undefined): number | undefined {
-  if (read?.status === undefined) return undefined;
-  return read.status.folders.find((one) => one.folder === "")?.count ?? 0;
+  // The core answers a status it could not read with null, which no count is read from.
+  const status = read?.status ?? undefined;
+  if (status === undefined) return undefined;
+  return status.folders.find((one) => one.folder === "")?.count ?? 0;
 }
 
 /** **The chats working in the narrowed place** (N2.1, R-439): each whose folder is it or is
