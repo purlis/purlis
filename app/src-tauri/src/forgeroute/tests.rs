@@ -2344,7 +2344,7 @@ fn a_runner_whose_every_repo_is_pinned_is_refused_and_does_not_keep_its_token_co
     lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
     assert!(matches!(
         scene.routes.for_runner(&runner(), "chat-9", "job-1"),
-        RunnerForward::Refused
+        RunnerForward::Pinned
     ));
 }
 
@@ -3455,6 +3455,7 @@ fn a_runner_chats_start_holds_a_route_made_for_its_runner_until_its_session_take
     let guard = scene
         .routes
         .guard_runner(&runner(), "chat-9", "job-1")
+        .expect("not refused")
         .expect("a route for its runner");
     assert!(guard.params().is_some());
     // Its runner's streams reach it; a desktop chat's route would refuse them.
@@ -3482,13 +3483,13 @@ fn a_runner_chat_whose_runner_is_not_paired_or_names_no_project_starts_with_no_r
         scene
             .routes
             .guard_runner(&peer("runner-9", 1), "chat-9", "job-1")
-            .is_none()
+            .is_ok_and(|route| route.is_none())
     );
     assert!(
         scene
             .routes
             .guard_runner(&runner(), "chat-9", "job-404")
-            .is_none()
+            .is_ok_and(|route| route.is_none())
     );
     assert!(!scene.routes.is_live("job-1"));
     assert!(!scene.routes.is_live("job-404"));
@@ -3554,5 +3555,51 @@ fn a_links_runner_is_looked_up_once_and_a_link_that_reached_none_is_looked_up_ag
         asked.load(Ordering::SeqCst),
         3,
         "found once, kept for the link"
+    );
+}
+
+#[test]
+fn a_runner_chat_whose_projects_every_repo_is_pinned_is_refused_not_left_to_its_tokens() {
+    let scene = Scene::pinning(&["github.com", "gitlab.com"]);
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    let refused = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1")
+        .err()
+        .expect("refused, not started with its tokens");
+
+    assert_eq!(refused, RUNNER_CHAT_PINNED);
+    assert!(!scene.routes.is_live("job-1"));
+}
+
+#[test]
+fn a_runner_chat_put_back_is_owed_a_route_its_program_holds_and_one_still_live_is_kept_as_it_is() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    // The app that started it is gone, and its route with it: one is made anew, which the running
+    // program holds no sentinel of, so the chat is owed a restart that hands it one.
+    let anew = scene
+        .routes
+        .guard_runner_reattached(&runner(), "chat-9", "job-1")
+        .expect("a route for its runner");
+    assert!(
+        anew.params().is_none(),
+        "nothing is handed to a running program"
+    );
+    assert!(anew.leaves_its_program_without_a_route());
+    anew.commit(4);
+
+    // This app still holds its route: it is kept as it is, and nothing is owed.
+    let kept = scene
+        .routes
+        .guard_runner_reattached(&runner(), "chat-9", "job-1")
+        .expect("its route");
+    assert!(!kept.leaves_its_program_without_a_route());
+    drop(kept);
+    assert!(
+        scene.routes.is_live("job-1"),
+        "a kept route is not stopped by its guard"
     );
 }

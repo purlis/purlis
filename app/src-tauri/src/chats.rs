@@ -5749,8 +5749,22 @@ impl Chats {
         #[cfg(feature = "forge-wiring")]
         let route = purlis_core::opening::phase("route", || {
             // **A chat started on a runner gets its runner's route** (#8734), made below once
-            // its runner is known, never one of this desktop's own.
-            if (reattaching && on_a_runner()) || on_the_runner {
+            // its runner is known, never one of this desktop's own. **One put back** is held to
+            // its fresh runner's route: kept where this app still holds it, or made anew where
+            // the app that started it took it with it, and then its program, which holds that
+            // app's sentinel, is owed a restart that hands it one (as a desktop chat's is).
+            if reattaching && on_a_runner() {
+                return Ok(identity
+                    .id
+                    .as_deref()
+                    .zip(identity.run.as_deref())
+                    .zip(self.pools_in.as_ref())
+                    .and_then(|((chat_id, run), config)| {
+                        let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
+                        crate::forgeroute::guard_runner_reattached(&peer, chat_id, run)
+                    }));
+            }
+            if on_the_runner {
                 return Ok(None);
             }
             identity
@@ -5825,21 +5839,31 @@ impl Chats {
             }
             _ => None,
         };
+        // A person's own opt-out of a chat the runner composes (#2446).
+        let runner_without_sandbox = unsandboxed.is_some_and(|lifted| {
+            matches!(
+                lifted.by,
+                purlis_core::sandbox::By::Person | purlis_core::sandbox::By::YourLevel(_)
+            )
+        });
         // **Its route on this desktop, made for the runner it starts on** (#8734; ADR 0128 D9 as
         // amended 2026-12-03): only a chat's fresh runner names the project and the chat it serves
-        // ([`crate::forgeroute::pairings`]), so only one started there gets one. Its start
-        // carries it to the runner, which opens doors for its chat from it; a pool's own runner,
-        // or a route that cannot be made, leaves the chat the token connections it had.
+        // ([`crate::forgeroute::pairings`]), and its pairing names this checkout, written at its
+        // making, so only one started there gets one. Its start carries it to the runner, which
+        // opens doors for its chat from it. A pool's own runner, a chat the runner runs without
+        // its sandbox (nothing there is wired to a route), or a route that cannot be made, leaves
+        // the chat the token connections it had; a project whose every repo is pinned is refused.
         #[cfg(feature = "forge-wiring")]
         let route = match (route, own_runner.as_ref(), &self.pools_in) {
-            (None, Some(_), Some(config)) => identity
+            (None, Some(_), Some(config)) if !runner_without_sandbox => identity
                 .id
                 .as_deref()
                 .zip(identity.run.as_deref())
                 .and_then(|(chat_id, run)| {
                     let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
-                    crate::forgeroute::guard_runner(&peer, chat_id, run)
-                }),
+                    crate::forgeroute::guard_runner(&peer, chat_id, run).transpose()
+                })
+                .transpose()?,
             (route, ..) => route,
         };
         // A restart there sends none of this machine's branches over what the chat did (#4569).
@@ -6751,13 +6775,6 @@ impl Chats {
                 );
             }
         };
-        // A person's own opt-out of a chat the runner composes (#2446).
-        let runner_without_sandbox = unsandboxed.is_some_and(|lifted| {
-            matches!(
-                lifted.by,
-                purlis_core::sandbox::By::Person | purlis_core::sandbox::By::YourLevel(_)
-            )
-        });
         // **Its prompt key** (#3369): the one its host kept, for a chat reattached; the one the
         // runner mints, for a chat it composes (answered below); a fresh one for a harness chat
         // this window composes. Never on its line and never in a record.

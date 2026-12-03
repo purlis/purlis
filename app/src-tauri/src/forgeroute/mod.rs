@@ -567,6 +567,9 @@ pub enum RunnerForward {
     TokenConnections,
     /// The caller is not a runner paired with this desktop, or names no run of its own.
     Refused,
+    /// Every repo of its project is on a forge the administrator pinned (D3g): its chat is
+    /// refused, never left to reach them with the runner's own tokens.
+    Pinned,
 }
 
 // ---- the credential lookup ----------------------------------------------------------------
@@ -1459,7 +1462,7 @@ impl ForgeRoutes {
         if !self.seams.recorded.repos(&project).is_empty()
             && self.unpinned(&project, pin.as_ref()).is_empty()
         {
-            return RunnerForward::Refused;
+            return RunnerForward::Pinned;
         }
         match self.start_for(
             chat,
@@ -1479,9 +1482,15 @@ impl ForgeRoutes {
     /// `chat` on `peer`, held as [`Self::guard`] holds a desktop chat's, so a start that returns
     /// before the chat is open stops it and an open chat's session takes it. `None` where it gets
     /// none ([`RunnerForward::TokenConnections`] or [`RunnerForward::Refused`]): the chat keeps
-    /// the token connections it had.
-    pub fn guard_runner(&self, peer: &RunnerPeer, chat: &str, run: &str) -> Option<RouteGuard<'_>> {
-        match self.for_runner(peer, chat, run) {
+    /// the token connections it had. **A project whose every repo is pinned is refused**
+    /// ([`RUNNER_CHAT_PINNED`]): the chat is not started, as the pin is the administrator's.
+    pub fn guard_runner(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+    ) -> Result<Option<RouteGuard<'_>>, String> {
+        Ok(match self.for_runner(peer, chat, run) {
             RunnerForward::Desktop(params) => Some(RouteGuard {
                 routes: self,
                 run: run.to_owned(),
@@ -1490,7 +1499,35 @@ impl ForgeRoutes {
                 unhanded: false,
             }),
             RunnerForward::TokenConnections | RunnerForward::Refused => None,
+            RunnerForward::Pinned => return Err(RUNNER_CHAT_PINNED.to_owned()),
+        })
+    }
+
+    /// **A runner chat put back from the session host** (#8734), as [`Self::guard_reattached`]
+    /// holds a desktop chat's: a route this app still holds for the run is kept as it is;
+    /// otherwise one is made for its runner ([`Self::guard_runner`]) and handed to nothing, since
+    /// its program holds the sentinel of the app that started it, so the guard says the chat is
+    /// owed a restart ([`RouteGuard::leaves_its_program_without_a_route`]). `None` where no route
+    /// can be made for it: a chat that runs already is never refused here.
+    pub fn guard_runner_reattached(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+    ) -> Option<RouteGuard<'_>> {
+        if self.is_live(run) {
+            return Some(RouteGuard {
+                routes: self,
+                run: run.to_owned(),
+                params: None,
+                armed: false,
+                unhanded: false,
+            });
         }
+        let mut guard = self.guard_runner(peer, chat, run).ok()??;
+        guard.params = None;
+        guard.unhanded = true;
+        Some(guard)
     }
 
     /// **The route the app's own git takes for chat `session`** (one login, slice K): what `purlis
@@ -2277,8 +2314,30 @@ pub fn guard_reattached(
 
 /// A chat started on its fresh runner `peer` (`chats.rs`, #8734): its runner's route
 /// ([`ForgeRoutes::guard_runner`]).
-pub fn guard_runner(peer: &RunnerPeer, chat: &str, run: &str) -> Option<RouteGuard<'static>> {
-    routes()?.guard_runner(peer, chat, run)
+pub fn guard_runner(
+    peer: &RunnerPeer,
+    chat: &str,
+    run: &str,
+) -> Result<Option<RouteGuard<'static>>, String> {
+    routes().map_or(Ok(None), |routes| routes.guard_runner(peer, chat, run))
+}
+
+/// What a chat on a runner is told when every repo of its project is on a forge the
+/// administrator pinned (#8734): it was not started, since its runner would reach them with
+/// tokens of its own.
+pub const RUNNER_CHAT_PINNED: &str = "purlis did not start this chat on its runner: your \
+    administrator does not allow purlis to reach the forges this project's repos are on, and on \
+    the runner the chat would reach them with the runner's own tokens. Start it on this machine, \
+    or ask your administrator to allow those forges.";
+
+/// A runner chat put back from the session host (`chats.rs`, #8734): its runner's route
+/// ([`ForgeRoutes::guard_runner_reattached`]).
+pub fn guard_runner_reattached(
+    peer: &RunnerPeer,
+    chat: &str,
+    run: &str,
+) -> Option<RouteGuard<'static>> {
+    routes()?.guard_runner_reattached(peer, chat, run)
 }
 
 /// The route the app's own git takes for chat `session` ([`ForgeRoutes::git_route`]).
