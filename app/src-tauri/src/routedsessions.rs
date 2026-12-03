@@ -216,13 +216,16 @@ struct MovedOffHost {
     the_routing_holds_it: bool,
 }
 
-/// **The link to a runner of a pool, as the routing reaches it** (#8680): the pool, and the name
-/// its runner is reached as, a draining runner's own `<pool>/<runner>`, else the pool's. One link
-/// of the project to that runner, owned by what holds it (#8733).
+/// **The link to a runner of a pool, as the routing reaches it** (#8680): the pool, and the
+/// draining runner it is reached by the name of, where it is one's. One link of the project to
+/// that runner, owned by what holds it (#8733).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RunnerLink {
     pool: String,
-    named: String,
+    /// **The draining runner, as `<pool>/<runner>`, that the link is reached by the name of**
+    /// (#8805): said, never inferred from the name. None where it is reached by the pool's own
+    /// name, which reaches the pool's runner now.
+    runner: Option<String>,
 }
 
 impl RunnerLink {
@@ -230,7 +233,7 @@ impl RunnerLink {
     fn to(pool: &str, runner: Option<&str>) -> Self {
         RunnerLink {
             pool: pool.to_owned(),
-            named: runner.unwrap_or(pool).to_owned(),
+            runner: runner.map(str::to_owned),
         }
     }
 
@@ -239,10 +242,15 @@ impl RunnerLink {
         RunnerLink::to(pool, None)
     }
 
-    /// The draining runner it reaches, as `<pool>/<runner>`: none for the pool's runner now, which
-    /// is reached by the pool's own name.
+    /// The draining runner it reaches, as `<pool>/<runner>`: none where it is reached by the
+    /// pool's own name.
     fn runner(&self) -> Option<&str> {
-        (self.named != self.pool).then_some(self.named.as_str())
+        self.runner.as_deref()
+    }
+
+    /// The name its runner is reached as: the draining runner's own, else the pool's.
+    fn named(&self) -> &str {
+        self.runner().unwrap_or(&self.pool)
     }
 }
 
@@ -1130,7 +1138,7 @@ impl RoutedSessions {
 /// pool's `replacing` lock, under which a start on a pool ([`RoutedSessions::on_a_pool`]) makes
 /// its host and knows its chat as the pool's, and a move counts itself.
 fn a_chat_may_run_over(shared: &Shared, chats_kept: &ChatsKept, link: &RunnerLink) -> bool {
-    let (pool, named) = (link.pool.as_str(), link.named.as_str());
+    let (pool, named) = (link.pool.as_str(), link.named());
     // The put back's browsers run over the link they were found on (#8549's review).
     if shared.putting_back.load(Ordering::SeqCst)
         || lock(&shared.browsers_over)
@@ -1284,7 +1292,7 @@ fn made_for(
     link: &RunnerLink,
 ) -> Result<NumberedHost, String> {
     let pool = link.pool.as_str();
-    let mut made = to_a_pool(&link.named)?;
+    let mut made = to_a_pool(link.named())?;
     let number = shared.made.fetch_add(1, Ordering::Relaxed);
     if let Some(switch) = lock(&shared.switch).clone() {
         made.stopped_by(switch);
@@ -1314,11 +1322,11 @@ fn asked_through(
     to_a_pool: &ToAPool,
     link: &RunnerLink,
 ) -> Result<NumberedHost, String> {
-    if let Some((made, host)) = lock(&shared.asked).get(&link.named) {
+    if let Some((made, host)) = lock(&shared.asked).get(link.named()) {
         return Ok((*made, Arc::clone(host)));
     }
     let (made, host) = made_for(shared, to_a_pool, link)?;
-    lock(&shared.asked).insert(link.named.clone(), (made, Arc::clone(&host)));
+    lock(&shared.asked).insert(link.named().to_owned(), (made, Arc::clone(&host)));
     Ok((made, host))
 }
 
