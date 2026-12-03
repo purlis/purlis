@@ -43,6 +43,7 @@
 //! may write: this keeps two chats from writing one folder by accident, which is what happened,
 //! and is not a wall against a chat set on going through it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -816,19 +817,41 @@ pub(crate) fn take_for_removal(
     }
 }
 
-/// **What `ws`'s piece logs held when taken**: where [`live_with_claims_since`] starts.
+/// **The `claimed` lines `ws`'s piece logs held when taken**, each counted by its whole text:
+/// where [`live_with_claims_since`] starts. A set of lines, not a position in the merged log:
+/// the logs of every device are merged and sorted by a time to the second, so a line another
+/// device logged earlier may sort after a claim taken since.
 #[derive(Debug, Clone)]
-pub(crate) struct ClaimsLogged(usize);
+pub(crate) struct ClaimsLogged(Option<HashMap<String, usize>>);
 
-/// [`ClaimsLogged`] for `ws`, now.
+/// [`ClaimsLogged`] for `ws`, now; where a log cannot be read, nothing a later read finds can be
+/// told apart from it, and [`live_with_claims_since`] keeps every claimed folder.
 pub(crate) fn claims_logged(plane: &Path, ws: &str) -> ClaimsLogged {
-    ClaimsLogged(pieces::events(plane, ws).len())
+    ClaimsLogged(claimed_lines(plane, ws))
 }
 
-/// **`live`, with every chat that claimed a folder in `ws` since** the piece log held `since`
-/// lines ([`claims_logged`]): a chat that claims after who is open was read is open, whatever
-/// that read said. `None` stays `None`, and every claimed folder is kept; so does a log shorter
-/// than `since`, since what came after cannot be told.
+/// Every `claimed` line of `ws`'s piece logs, by its text, with how many times it is logged;
+/// `None` where a log could not be read.
+fn claimed_lines(plane: &Path, ws: &str) -> Option<HashMap<String, usize>> {
+    let (events, unread) = pieces::events_read(plane, ws);
+    if !unread.is_empty() {
+        return None;
+    }
+    let mut lines = HashMap::new();
+    for e in events
+        .iter()
+        .filter(|e| e.get("event").and_then(Value::as_str) == Some("claimed"))
+    {
+        *lines.entry(e.to_string()).or_insert(0) += 1;
+    }
+    Some(lines)
+}
+
+/// **`live`, with every chat whose `claimed` line in `ws` was not logged when `since` was
+/// taken** ([`claims_logged`]): a chat that claims after who is open was read is open, whatever
+/// that read said. `None` stays `None`, and every claimed folder is kept; so does a log that
+/// cannot be read, then or now, and one that lost a claimed line it held, since what came
+/// after cannot be told.
 pub(crate) fn live_with_claims_since(
     plane: &Path,
     ws: &str,
@@ -836,29 +859,36 @@ pub(crate) fn live_with_claims_since(
     since: &ClaimsLogged,
 ) -> Option<Vec<Live>> {
     let mut live = live?;
-    let events = pieces::events(plane, ws);
-    let after = events.get(since.0..)?;
+    let mut seen = since.0.clone()?;
+    let (events, unread) = pieces::events_read(plane, ws);
+    if !unread.is_empty() {
+        return None;
+    }
     let text = |e: &Value, key: &str| {
         e.get(key)
             .and_then(Value::as_str)
             .filter(|v| !v.is_empty())
             .map(str::to_owned)
     };
-    for e in after {
-        if text(e, "event").as_deref() != Some("claimed") {
+    for e in events {
+        if text(&e, "event").as_deref() != Some("claimed") {
             continue;
         }
-        let Some(id) = text(e, "chat") else { continue };
+        if let Some(left) = seen.get_mut(&e.to_string()).filter(|left| **left > 0) {
+            *left -= 1;
+            continue;
+        }
+        let Some(id) = text(&e, "chat") else { continue };
         if !live.iter().any(|one| one.id == id) {
             live.push(Live {
                 id,
-                chat: text(e, "session").and_then(|n| n.parse().ok()),
+                chat: text(&e, "session").and_then(|n| n.parse().ok()),
                 back: true,
                 title: None,
             });
         }
     }
-    Some(live)
+    seen.values().all(|left| *left == 0).then_some(live)
 }
 
 /// **Lets go of what [`take_for_removal`] took**, where [`Took::releases`] says so, with a

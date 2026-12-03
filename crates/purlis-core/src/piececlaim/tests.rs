@@ -806,11 +806,15 @@ fn a_claim_that_sorts_before_another_device_s_line_logged_earlier_still_counts_a
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_piece_log_that_cannot_be_read_after_who_is_open_was_read_counts_every_claim_as_live() {
+    use std::os::unix::fs::PermissionsExt;
     let (_dir, root) = a_plane();
     let since = claims_logged(&root, "alpha");
-    std::fs::create_dir(dir_for(&root, "alpha").join("desk.jsonl")).unwrap();
+    let desk = dir_for(&root, "alpha").join("desk.jsonl");
+    std::fs::write(&desk, "").unwrap();
+    std::fs::set_permissions(&desk, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     assert_eq!(
         live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
