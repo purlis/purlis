@@ -6,6 +6,11 @@
 // `--partition hash:<part>/<count>`. A part that is dropped from the matrix, or a count that
 // does not match the matrix, runs a share of the tests and passes: nothing turns red. So every
 // job that runs an archive is read here against the job that built it.
+//
+// One archive is run otherwise: remote parity's (#8822) goes to two named halves, each running
+// the tests it names with `-E`, not a hash partition. Which halves those are, and that between
+// them they run every test the one job ran, is `tools/remote-parity.test.mjs`'s to say; here it
+// is named, so that no other archive can be run by anything but parts, and no half partitions.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -29,17 +34,39 @@ const archiveUploaded = (it) =>
 const archiveDownloaded = (it) => /actions\/download-artifact@[\s\S]*?\n\s+name: (\S+)/.exec(it.text)?.[1];
 const matrixParts = (it) => /\n\s+part: \[([\d, ]+)\]/.exec(it.text)?.[1].split(",").map(Number);
 
-const BUILDS = JOBS.filter(archiveUploaded);
-const RUNS = JOBS.filter((it) => BUILDS.some((build) => archiveUploaded(build) === archiveDownloaded(it)));
+/** The archives run by named halves, not parts, and the halves, in the order ci.yml has them. */
+const NAMED_HALVES = new Map([["remote-parity-build", ["remote-parity-routes", "remote-parity-faults"]]]);
 
-test("each archive the workflow builds is run by a job of parts", () => {
+const BUILDS = JOBS.filter(archiveUploaded);
+const runsOf = (build) => JOBS.filter((it) => archiveDownloaded(it) === archiveUploaded(build));
+const HALVES = BUILDS.filter((it) => NAMED_HALVES.has(it.id)).flatMap(runsOf);
+const RUNS = BUILDS.filter((it) => !NAMED_HALVES.has(it.id)).flatMap(runsOf);
+
+test("each archive the workflow builds is run by a job of parts, or by its named halves", () => {
   assert.deepEqual(
     BUILDS.map((it) => it.id),
-    ["rust-build", "rust-build-app", "rust-build-app-e2e"],
+    ["rust-build", "rust-build-app", "rust-build-app-e2e", "remote-parity-build"],
   );
   for (const build of BUILDS) {
-    const runs = RUNS.filter((it) => archiveDownloaded(it) === archiveUploaded(build));
-    assert.equal(runs.length, 1, `\`${build.id}\`'s archive is run by one job of parts`);
+    const runs = runsOf(build).map((it) => it.id);
+    if (NAMED_HALVES.has(build.id)) {
+      assert.deepEqual(runs, NAMED_HALVES.get(build.id), `\`${build.id}\`'s archive is run by its named halves`);
+    } else {
+      assert.equal(runs.length, 1, `\`${build.id}\`'s archive is run by one job of parts`);
+    }
+  }
+});
+
+test("a named half waits for its build, and names its tests rather than taking a partition of them", () => {
+  assert.ok(HALVES.length > 0, "ci.yml has the named halves");
+  for (const half of HALVES) {
+    const build = BUILDS.find((it) => archiveUploaded(it) === archiveDownloaded(half));
+    assert.ok(half.needs.includes(build.id), `\`${half.id}\` needs \`${build.id}\``);
+    assert.equal(matrixParts(half), undefined, `\`${half.id}\` is not a matrix of parts`);
+    assert.doesNotMatch(half.text, /--partition /, `\`${half.id}\` runs no share of a partition`);
+    const runs = [...half.text.matchAll(/cargo nextest run (?:[^\n]*\\\n)*[^\n]*/g)].map((it) => it[0]);
+    assert.ok(runs.length > 0, `\`${half.id}\` runs its archive`);
+    for (const run of runs) assert.match(run, / -E '/, `\`${half.id}\`: ${run}`);
   }
 });
 
