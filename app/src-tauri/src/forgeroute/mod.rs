@@ -879,7 +879,7 @@ impl ForgeRoutes {
             }
             // **At most `MOST_ROUTES_PER_RUNNER` live routes a runner** (#8734), under the same
             // lock, so two starts cannot both pass it; its own run starting again is not counted.
-            if false && self.routes_of(device, run) >= forwarded::MOST_ROUTES_PER_RUNNER {
+            if self.routes_of(device, run) >= forwarded::MOST_ROUTES_PER_RUNNER {
                 return Ok(Started::Taken);
             }
         }

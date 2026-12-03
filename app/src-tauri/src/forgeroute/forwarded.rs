@@ -62,14 +62,13 @@ impl ForgeRoutes {
         run: &str,
         door: Door,
     ) -> Result<Carried, NotServed> {
-        // RED (#8734): the checks are off, to see the tests refuse nothing.
-        if false && !self.seams.runner_link.paired(peer) {
+        if !self.seams.runner_link.paired(peer) {
             return Err(NotServed::NotPaired);
         }
         let live = self.live();
         let live = live
             .get(run)
-            .filter(|_| true)
+            .filter(|live| live.peer.as_deref() == Some(peer.device.as_str()))
             .ok_or(NotServed::NotItsRun)?;
         match door {
             Door::Plain => live
