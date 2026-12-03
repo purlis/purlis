@@ -194,6 +194,17 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_vault() {
             // A quote in a heredoc's body, which is data, does not hide what follows it.
             "cat <<E\\n'\\nE\\ncat .charter/$d/f.json #'",
             "cat <<E\\n\"\\nE\\ncat .charter/$d/f.json #\"",
+            // A heredoc opened in a substitution has no body there: bash 3.2 and zsh run the
+            // next line, not read it as a body (#8759).
+            "echo `cat <<E`\\n\"$@\" cat .charter/vaults/f.json\\nE",
+            "echo $(cat <<E)\\n\"$@\" cat .charter/vaults/f.json\\nE",
+            "echo <(cat <<E)\\n\"$@\" cat .charter/vaults/f.json\\nE",
+            "echo `cat <<E\\nx\\nE\\n`; \"$@\" cat .charter/vaults/f.json",
+            // Inside a backquote a comment ends at the closing backquote (#8759).
+            "echo `echo a #`; \"$@\" cat .charter/vaults/f.json\\n` #",
+            "echo `echo $(echo a #`; \"$@\" cat .charter/vaults/f.json\\n)` #",
+            // A comment in a `$(…)` that holds a `)`: shells have read it either way.
+            "echo $(echo a #); \"$@\" cat .charter/vaults/f.json\\n) #",
         ],
         root.path(),
     );
@@ -229,6 +240,11 @@ fn a_word_in_front_of_a_program_that_is_not_plain_is_refused_near_a_hook_skip() 
             "echo \"$\"; \"$@\" git commit --no-verify -m x; echo \"$\"",
             "cat <<E; x=(\\n'\\nE\\n)\\n\"$@\" git commit --no-verify -m x #'",
             "\"$@\" git commit --no-verify -m x; echo \"unclosed",
+            // A heredoc opened in a substitution, or a comment in one (#8759).
+            "echo `cat <<E`\\n\"$@\" git commit --no-verify -m x\\nE",
+            "echo $(cat <<E)\\n\"$@\" git commit --no-verify -m x\\nE",
+            "echo `echo a #`; \"$@\" git commit --no-verify -m x\\n` #",
+            "echo $(echo a #); \"$@\" git commit --no-verify -m x\\n) #",
         ],
         root.path(),
     );
@@ -283,6 +299,11 @@ fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
             "x=( a\\nb ); cat .charter/config.toml",
             "rg --glob '!!!/.charter//' TOKEN .",
             "cat .charter/./config.toml .charter/x/../config.toml",
+            // A heredoc read whole inside its `$(…)`, and a comment in one (#8759).
+            "git commit -m \"$(cat <<'EOF'\\nread .charter/vaults plainly\\nEOF\\n)\"",
+            "git commit -m \"$(cat <<EOF\\nread .charter/vaults, $x\\nEOF\\n)\" a.rs",
+            "x=\"$(echo a # trailing\\n)\"; ls .charter/vaults",
+            "echo `date`; ls .charter/vaults",
         ],
         root.path(),
     );

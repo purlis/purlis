@@ -253,6 +253,9 @@ struct Scan {
     /// How many backquoted substitutions the scan stands in.
     backquotes: usize,
     pending: Vec<Pending>,
+    /// How many of the heredocs pending were opened outside the substitution the scan stands
+    /// in: their bodies are not read inside it.
+    floor: usize,
 }
 
 impl Scan {
@@ -266,6 +269,7 @@ impl Scan {
             near,
             backquotes: 0,
             pending: Vec::new(),
+            floor: 0,
         };
         // Text that ends inside a quote, a substitution or a redirection is not read either: bash
         // runs the lines before a syntax error, and a scan out of step with the shell ends open
@@ -301,11 +305,7 @@ impl Scan {
                     self.i += 1;
                     self.bodies(depth)?;
                 }
-                '#' => {
-                    while self.at(0).is_some_and(|c| c != '\n') {
-                        self.i += 1;
-                    }
-                }
+                '#' => self.comment(close)?,
                 '&' if next == Some('>') => self.redirection(&mut cmd, depth)?,
                 ';' | '&' | '|' => {
                     cmd.finish()?;
@@ -385,6 +385,11 @@ impl Scan {
         self.i += op.chars().count();
         cmd.operator(op)?;
         if *op == "<<" {
+            if self.backquotes > 0 {
+                // The shell reads a backquote's text before its heredocs, so where a body
+                // stands is not read here (#8759).
+                return Err(Unread);
+            }
             let tabs = self.at(0) == Some('-');
             if tabs {
                 self.i += 1;
@@ -415,6 +420,11 @@ impl Scan {
 
     /// The bodies of the heredocs pending, from the scan, which stands just past a newline.
     fn bodies(&mut self, depth: usize) -> Read<()> {
+        if self.floor > 0 {
+            // A newline in a substitution, with a heredoc opened before it pending: shells do
+            // not agree on whether its body begins here (#8759).
+            return Err(Unread);
+        }
         for doc in std::mem::take(&mut self.pending) {
             let start = self.i;
             // The body runs to the line that is its delimiter, or to the end of the text.
@@ -486,14 +496,14 @@ impl Scan {
                 '<' | '>' if first && next == Some('(') => {
                     plain = false;
                     self.i += 2;
-                    self.list(Close::Paren, depth + 1)?;
+                    self.substitution(Close::Paren, depth + 1)?;
                 }
                 '<' | '>' => break,
                 '=' if first && next == Some('(') => {
                     // zsh's `=(…)`, a file holding what the command writes.
                     plain = false;
                     self.i += 2;
-                    self.list(Close::Paren, depth + 1)?;
+                    self.substitution(Close::Paren, depth + 1)?;
                 }
                 // A function's name ends at its `()`, which the list reads.
                 '(' if next == Some(')') => break,
@@ -624,7 +634,7 @@ impl Scan {
             }
             Some('(') => {
                 self.i += 2;
-                self.list(Close::Paren, depth + 1)
+                self.substitution(Close::Paren, depth + 1)
             }
             Some('{') => {
                 self.i += 2;
@@ -730,11 +740,42 @@ impl Scan {
         }
     }
 
+    /// A comment, from its `#`, to the end of its line. Inside a backquote the shell ends it at
+    /// the backquote, since it finds the backquote's end before it reads the text. A `)` in a
+    /// comment in a parenthesised list is not read: shells have read it as the list's end (#8759).
+    fn comment(&mut self, close: Close) -> Read<()> {
+        while let Some(c) = self.at(0) {
+            match c {
+                '\n' => break,
+                '`' if self.backquotes > 0 => break,
+                '\\' if self.backquotes > 0 && self.at(1) == Some('`') => return Err(Unread),
+                ')' if close == Close::Paren => return Err(Unread),
+                _ => self.i += 1,
+            }
+        }
+        Ok(())
+    }
+
+    /// A command substitution's or a process substitution's list, up to what closes it. A
+    /// heredoc opened in it has its body in it, or it is not read: bash 3.2 and zsh run the line
+    /// after `$(cat <<E)` as a command, not as the body (#8759).
+    fn substitution(&mut self, close: Close, depth: usize) -> Read<()> {
+        let outer = std::mem::replace(&mut self.floor, self.pending.len());
+        let read = self.list(close, depth);
+        let opened_here = self.pending.len() > self.floor;
+        self.floor = outer;
+        read?;
+        if opened_here {
+            return Err(Unread);
+        }
+        Ok(())
+    }
+
     /// A backquoted substitution, from its opening backquote.
     fn backquoted(&mut self, depth: usize) -> Read<()> {
         self.i += 1;
         self.backquotes += 1;
-        let read = self.list(Close::Backquote, depth + 1);
+        let read = self.substitution(Close::Backquote, depth + 1);
         self.backquotes -= 1;
         read
     }
@@ -1188,6 +1229,37 @@ mod tests {
         ] {
             assert!(unread_near_a_vault(line), "{line:?}");
         }
+    }
+
+    #[test]
+    fn a_substitution_whose_end_the_scan_cannot_place_is_unread_near_a_vault() {
+        // bash 3.2 and zsh run the line after `cat <<E)`: a heredoc opened in a substitution
+        // has no body outside it, and inside a backquote a comment ends at the backquote (#8759).
+        let read = [
+            "echo `cat <<E`\n\"$@\" cat .charter/vaults/f.json\nE",
+            "echo $(cat <<E)\n\"$@\" cat .charter/vaults/f.json\nE",
+            "echo <(cat <<E)\n\"$@\" cat .charter/vaults/f.json\nE",
+            "echo `cat <<E\nx\nE\n`; cat .charter/vaults/f.json",
+            "cat <<E $(echo\n\"$@\" cat .charter/vaults/f.json\n)\nE",
+            "echo `echo a #`; \"$@\" cat .charter/vaults/f.json\n` #",
+            "echo `echo $(echo a #`; \"$@\" cat .charter/vaults/f.json\n)` #",
+            "echo `echo a # \\` x`; cat .charter/vaults/f.json",
+            "echo $(echo a #); \"$@\" cat .charter/vaults/f.json\n) #",
+        ]
+        .into_iter()
+        .filter(|line| !unread_near_a_vault(line))
+        .collect::<Vec<_>>();
+        assert!(read.is_empty(), "read: {read:#?}");
+        let unread = [
+            "git commit -m \"$(cat <<'EOF'\nread .charter/vaults\nEOF\n)\"",
+            "x=\"$(echo a # trailing\n)\"; ls .charter/vaults",
+            "echo `date # now`; ls .charter/vaults",
+            "cat <<E $(date)\nbody\nE\nls .charter/vaults",
+        ]
+        .into_iter()
+        .filter(|line| unread_near_a_vault(line))
+        .collect::<Vec<_>>();
+        assert!(unread.is_empty(), "unread: {unread:#?}");
     }
 
     #[test]

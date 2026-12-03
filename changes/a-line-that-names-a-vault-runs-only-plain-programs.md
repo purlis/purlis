@@ -16,6 +16,11 @@
   body that starts among an array's values is read as its body. Before, either could make the reader skip a command
   the shell runs. A line that ends inside a quote or a substitution is no longer let through
   as one the shell cannot run, because bash runs the lines before such an error.
+- Inside a backquote, a `#` comment now ends at the closing backquote, as it does in the shell.
+  A heredoc opened inside a backquote, or inside a `$(…)` that closes before its body, and a
+  comment holding a `)` inside a `$(…)`, are refused as unreadable near a vault or a hook skip.
+  Before, the reader took the next line for the heredoc's body or the comment, while bash and
+  zsh ran it as a command (`` echo `cat <<E` `` followed by a vault read).
 
 ### Fixed
 

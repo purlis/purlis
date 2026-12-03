@@ -432,6 +432,16 @@ opens the vault file: rows 239, 1976, 2202 and 2389 (`gh api -F body=@ $(echo .c
 after a redirection operator with no target. Rows 483, 560, 1174 and 1197 end inside a `$(` or
 a `(` whose `)` stands in a comment (`# note\ )`).
 
+**And a heredoc opened in a `$(…)` that closes before its body (#8759).** The plain-words
+backstop read the lines after `x=$(cat <<'A')` as the heredoc's body. bash 3.2 and zsh 5.9 do
+not: the substitution ends with no body, and the next lines run as commands. So a heredoc
+opened in a substitution must have its body inside it, or the line is unreadable, which is
+refused near a vault. One key moved, `lr`, from `null` to the backstop's refusal, on thirteen
+rows, each of that shape. Oracle row 98 (`x=$(cat <<'A')⏎.charter/vaults/x.json⏎A`) runs the
+vault path as a command. So do generated rows 1823 and 2001 (`x=$( bash <<-EOF <<- 'EOF' > out
+)⏎.charter/vaults/x.json⏎…`). Generated rows 500, 622, 876, 1102, 1104, 1239, 1555, 1633, 1640
+and 2155 put a line naming a vault after such a substitution. No verdict loosened.
+
 ## The session recording
 
 Re-record with:
