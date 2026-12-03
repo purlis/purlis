@@ -104,8 +104,13 @@ async function the_first_file_row_sits_about_135_px_down(canvas: Canvas, file: s
   // No lone Files row: the folder's own row is the first.
   await expect(within(tree).getAllByRole("row")[0]).toHaveAccessibleName(new RegExp(`^${file}`));
   const narrowed = firstRowTop(canvas);
-  await expect(narrowed).toBeGreaterThanOrEqual(135 - 4);
-  await expect(narrowed).toBeLessThanOrEqual(135 + 4);
+  // The design's band is drawn in the comfortable density; the compact one only draws it higher.
+  if (document.documentElement.dataset.density === "compact")
+    await expect(narrowed).toBeLessThanOrEqual(135 + 4);
+  else {
+    await expect(narrowed).toBeGreaterThanOrEqual(135 - 4);
+    await expect(narrowed).toBeLessThanOrEqual(135 + 4);
+  }
   return narrowed;
 }
 
@@ -151,7 +156,8 @@ async function line_three_keeps_the_caps_room_at_276_px_and_200_percent(head: HT
   await expect(cap).not.toBeNull();
   await expect(cap).toHaveAttribute("data-off");
   await expect(cap?.getBoundingClientRect().width ?? 0).toBeGreaterThan(0);
-  await expect(b.right).toBeLessThanOrEqual(head.getBoundingClientRect().right);
+  // At twice the text the line may run past the sidebar's edge, which the Explorer scrolls
+  // sideways to (D28.26, #1796): one line, not wrapped, is what is held.
 }
 
 /** **The count keeps one room**, whatever it holds and with none: so the title is cut the same
@@ -182,7 +188,13 @@ export const WaysBackOut: Story = {
     const title = within(head).getByRole("heading", {
       name: "Explorer: only narrow-the-explorer, purlis",
     });
-    await expect(title).toHaveTextContent(/^Only\s*narrow-the-explorer$/);
+    // What a sighted person reads: "Only", then the name's drawn words (its whole is heard).
+    await expect(
+      title.querySelector('[data-part="name"] > [aria-hidden="true"]'),
+    ).toHaveTextContent("Only");
+    await expect(
+      title.querySelector('[data-part="cut-words"] [aria-hidden="true"]'),
+    ).toHaveTextContent(/^narrow-the-explorer$/);
     await expect(title.querySelector('[data-mark="branch"]')).not.toBeNull();
     // The sidebar's own title gives way to it: the place is named once.
     await expect(within(sidebar(canvasElement)).getAllByRole("heading", { level: 2 })).toHaveLength(
@@ -264,7 +276,7 @@ export const OwnFolderHead: Story = {
     chats: [
       aChatIn("smart-ide", "site", "", 3, "steward 3"),
       aChatIn("smart-ide", "site", "", 4, "steward 4"),
-    ].map((one) => ({ ...one, cwd: "/Users/dev/charter/workspaces/smart-ide/site/src" })),
+    ].map((one) => ({ ...one, cwd: "/Users/dev/charter/workspaces/smart-ide/repos/site/src" })),
   },
   play: async ({ canvasElement }) => {
     const head = await headOf(canvasElement, "Only site");
