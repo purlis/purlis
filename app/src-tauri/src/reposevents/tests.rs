@@ -495,7 +495,7 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
         },
     );
     showing.tab_window_made(tab, &ours, 1);
-    app.state::<Viewers>().holds(MAIN, &ours);
+    app.state::<Viewers>().holds(MAIN, &ours, || {});
     let glances: Vec<Arc<Mutex<Vec<serde_json::Value>>>> = [MAIN, tab]
         .iter()
         .map(|label| {

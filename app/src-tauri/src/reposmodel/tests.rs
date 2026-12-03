@@ -537,6 +537,7 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
         at,
+        stale: false,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned(), "beta".to_owned()],
