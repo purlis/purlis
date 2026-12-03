@@ -132,6 +132,11 @@ pub const NETWORK: Duration = Duration::from_secs(120);
 /// two minutes, as a save's own writes ([`crate::planegit`]'s `WRITE`), still ends.
 pub const WRITES_INDEX: Duration = Duration::from_secs(120);
 
+/// The deadline for a call that writes git's own record of a branch folder (its registration's
+/// lock, taken or taken off): a write, not a read, so it is held to a write's limit, as a
+/// save's own writes are ([`crate::planegit`]'s `WRITE`), and a slow disk is not called stuck.
+pub const WRITES_RECORD: Duration = Duration::from_secs(120);
+
 /// Where to look for git when the inherited `PATH` is not to be trusted.
 ///
 /// Charter runs from a hook, so `PATH` is attacker-settable and `Command::new("git")` would

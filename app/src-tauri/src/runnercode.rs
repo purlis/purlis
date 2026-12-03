@@ -148,7 +148,8 @@ pub(crate) fn send(
         // The host's own words, kept as its refusal where it was one: that alone decides a send
         // made again whole. Its cause and a Cancel are said already, on the step's line
         // (`send_in_its_step`) and in its words, so nothing here carries them (#8498), but
-        // whether it had all gone to the runner, which may have taken it (#8527, #8550).
+        // whether it had all gone to the runner, which may have taken it (#8527, #8550): that is
+        // said once, by [`not_sent`].
         sent.map_err(|why| {
             let host = not_sent.take();
             NotSent {
@@ -173,10 +174,7 @@ pub(crate) fn send(
     }
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
-        if why.reached {
-            return format!("the code of {} went to the runner whole: {why}", shown(rel));
-        }
-        format!("the code of {} did not reach the runner: {why}", shown(rel))
+        not_sent(rel, &why)
     })?;
     // Named where the person looks: Changes, under the clone (`panels::left_out_of_send`).
     if !left_out.is_empty() {
@@ -258,32 +256,28 @@ pub(crate) fn send_ahead(
             }
             Err(why) => {
                 lock(sent).remove(&rel);
-                return Err(not_sent_ahead(&rel, &why));
+                return Err(not_sent(&rel, &why));
             }
         }
     }
     Ok(())
 }
 
-/// What a send ahead of clone `rel` that did not land says, `why`.
-/// One the runner may have taken, its link ending once all of it had gone (#8550), is never said
-/// as one that did not reach it.
-pub(crate) fn not_sent_ahead(rel: &str, why: &NotSent) -> String {
-    if why.reached {
-        return format!("the code of {} went to the runner whole: {why}", shown(rel));
-    }
-    format!("the code of {} did not reach the runner: {why}", shown(rel))
+/// What a send of the repository at `rel` that did not land says, `why`, a start's or one ahead
+/// of a move: one the runner may have taken (#8550) never says it did not reach it.
+pub(crate) fn not_sent(rel: &str, why: &NotSent) -> String {
+    why.said_of(
+        &format!("the code of {}", shown(rel)),
+        "did not reach the runner",
+    )
 }
 
 /// What a move of clone `rel`'s work tree that did not land says, `why`. One the runner may have
 /// taken (#8550) is never said as one that did not move: the move stops there all the same.
 pub(crate) fn not_moved(rel: &str, why: &NotSent) -> String {
-    if why.reached {
-        return format!("the work in {} went to the runner whole: {why}", shown(rel));
-    }
-    format!(
-        "the work in {} did not move to the runner: {why}",
-        shown(rel)
+    why.said_of(
+        &format!("the work in {}", shown(rel)),
+        "did not move to the runner",
     )
 }
 

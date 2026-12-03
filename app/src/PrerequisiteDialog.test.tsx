@@ -27,6 +27,7 @@ import {
   KEPT_WHY,
   KEYCHAIN_REFUSED,
   PrerequisiteDialog,
+  SEAL_NOT_KEPT_WHY,
   SHIPPED_WHY,
   INERT_CAP,
   acceptedSaid,
@@ -79,6 +80,7 @@ function entry(over: Partial<PolicyPrerequisite> = {}): Prerequisites["list"][nu
     needs_new_key: false,
     after_new_key: false,
     nothing_kept: false,
+    seal_not_kept: null,
     policy: LOOSER,
     ...over,
   };
@@ -184,6 +186,23 @@ describe("the prerequisite modal", () => {
     const alert = await opened("Work in strict mode");
     expect(alert).toHaveAccessibleDescription(BROKEN_WHY);
     expect(alert).not.toHaveTextContent(AFTER_NEW_KEY_WHY);
+    expect(alert).not.toHaveTextContent(SEAL_NOT_KEPT_WHY);
+  });
+
+  it("says under Broken that the keychain did not keep the acceptance and purlis tries again", async () => {
+    // #8684: a seal the keyring did not take is Broken, which is strict, with its reason said.
+    core(() =>
+      listOf(
+        entry({
+          reasons: ["broken"],
+          seal_not_kept: "purlis could not keep the acceptance's seal in the keyring",
+        }),
+      ),
+    );
+    render(<PrerequisiteDialog plane={PLANE} canAccept />);
+    expect(await opened("Work in strict mode")).toHaveAccessibleDescription(
+      `${SEAL_NOT_KEPT_WHY} ${BROKEN_WHY}`,
+    );
   });
 
   it("chooses the answer that grants nothing on Esc, and does not raise it again for the same digest", async () => {

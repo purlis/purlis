@@ -2538,8 +2538,8 @@ export const commands = {
 	 */
 	forgeCiPermissionWait: (flow: number) => typedError<CiPermissionAnswer, string>(__TAURI_INVOKE("forge_ci_permission_wait", { flow })),
 	/**
-	 *  Stop waiting on a CI-permission `flow`: the polling ends within a moment, and nothing of it
-	 *  is kept.
+	 *  Stop waiting on a CI-permission `flow`: the polling ends within a moment, and no token is
+	 *  kept. The code stays live on GitHub until it lapses, so the next press shows it again.
 	 */
 	forgeCiPermissionCancel: (flow: number) => __TAURI_INVOKE<void>("forge_ci_permission_cancel", { flow }),
 	/**
@@ -12374,7 +12374,7 @@ export type Kept =
  *  Why purlis's last look kept a task's folder ([`purlis_core::dispatchrecord::Kept`],
  *  mirrored for the bindings). The window says each in its words.
  */
-export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread";
+export type KeptBecause = "chat_open" | "uncommitted" | "ahead" | "unasked" | "closed_not_on_origin" | "ignored" | "linked_into" | "own_git_state" | "other_branch" | "unread" | "being_removed";
 
 /**
  *  One **Keep blocked** a person answered here (#1700): what the Inbox's look back lists beside
@@ -15226,6 +15226,11 @@ export type PolicyPrerequisite = {
 	 *  keep the shipped `watch` until the press, and the window says so.
 	 */
 	nothing_kept: boolean,
+	/**
+	 *  Under Broken, what the keyring said where it did not take the acceptance's seal (#8684),
+	 *  with no secret: purlis keeps it again on its own once the keyring answers.
+	 */
+	seal_not_kept: string | null,
 	/**  The project's policy as it stands, from the same read: the waiting rows among it. */
 	policy: PolicyState,
 };

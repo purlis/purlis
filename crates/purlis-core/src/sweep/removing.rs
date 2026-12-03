@@ -354,8 +354,10 @@ fn remove_one(
         return not_recorded_at(StepKind::GitRemoving, &why, &named, &tip, say);
     }
     let mut gone: Option<Result<(), String>> = None;
+    // As this mark's own work: a gone folder's record is cleared by it, never held by its own
+    // open marker (R-131).
     let checked = broker.in_folder(plane, folder, asked.isolation, &mut || {
-        gone = Some(take_away(plane, one));
+        gone = Some(standing::under_mark(mark.id, || take_away(plane, one)));
     });
     let gone = match (checked, gone) {
         (Err(why), _) | (Ok(()), Some(Err(why))) => Err(why),
@@ -386,6 +388,7 @@ fn remove_one(
         asked,
         &mark,
         &marked,
+        asked.who,
         now,
         &mut standing::patiently(),
         say,
@@ -543,29 +546,20 @@ impl Stopped {
     }
 }
 
-/// [`finish`] with the run's `who`, its git inside the checked clone with the run's isolation
-/// where a chat's run is brokered, as a gone folder's branch delete is ([`gone_branches`]).
+/// [`finish`] as `who`, its git inside the checked clone with the run's isolation where a
+/// chat's run is brokered, as a gone folder's branch delete is ([`gone_branches`]).
+#[allow(clippy::too_many_arguments)]
 fn finish_checked(
     plane: &Path,
     asked: &Asked<'_>,
     mark: &Mark,
     marked: &Marked,
+    who: &Who,
     now: jiff::Timestamp,
     wait: &mut dyn FnMut() -> bool,
     say: &mut dyn FnMut(Say),
 ) -> Result<RemovedLine, Stopped> {
-    let mut run = || {
-        finish(
-            plane,
-            asked.records,
-            mark,
-            marked,
-            asked.who,
-            now,
-            wait,
-            say,
-        )
-    };
+    let mut run = || finish(plane, asked.records, mark, marked, who, now, wait, say);
     if asked.asker.brokered {
         crate::gitbroker::in_a_checked_clone(plane, &marked.ws, &marked.repo, asked.isolation, run)
             .map_err(|why| Stopped::git(StepKind::Branch, why))?
@@ -838,7 +832,10 @@ pub(super) fn settle_owned(
             records.settle_marker(&mark).map_err(|why| why.to_string())
         } else {
             let mut wait = patience();
-            finish_checked(plane, asked, &mark, marked, now, &mut *wait, say)
+            // The removal is the mark's, not this run's: its piece-log line is purlis's own,
+            // never put on the chat whose run happened to finish it (A2.2's review).
+            let own = purlis_s_own(asked.who);
+            finish_checked(plane, asked, &mark, marked, &own, now, &mut *wait, say)
                 .map(|_| ())
                 .map_err(|stopped| stopped.said)
         };
@@ -866,6 +863,116 @@ pub(super) fn settle_owned(
                 retry();
             }
         }
+    }
+}
+
+/// **`who`, speaking for no chat, session or persona**: purlis's own word on this machine, as
+/// a line the window writes is, for what a run finishes of another's mark.
+fn purlis_s_own(who: &Who) -> Who {
+    Who {
+        session: None,
+        persona: None,
+        chat: None,
+        ..who.clone()
+    }
+}
+
+/// **Takes off each lock of git's on a registration of `ws` that names a mark that has ended**
+/// (A2.3, R-131, design §3.4): purlis's leftover, by a removal that stopped between locking
+/// and unlocking. Only a lock whose reason is purlis's ([`super::purlis_locked`]), whose mark's
+/// record reads ended (`removed`, or its last step `released` or `deleted`) and whose mark's
+/// lock this run can take; a lock naming an open mark, one whose mark cannot be read, and one
+/// anyone else wrote, each stay. Best-effort: what cannot be read is left, and said in the log.
+pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
+    let repos = match crate::repos::clones(plane, ws) {
+        Ok(clones) => clones.repos.into_iter().map(|repo| repo.name),
+        Err(why) => {
+            tracing::warn!("purlis: a leftover registration lock was not looked for: {why}");
+            return;
+        }
+    };
+    for repo in repos {
+        let Ok(pieces) = worktree::list(plane, ws, &repo) else {
+            continue;
+        };
+        for piece in pieces {
+            let Some(id) = piece.locked.as_deref().and_then(super::purlis_locked) else {
+                continue;
+            };
+            let mark = Mark {
+                id,
+                folder: Folder {
+                    ws: ws.to_owned(),
+                    repo: repo.clone(),
+                    piece: piece.piece.clone(),
+                },
+            };
+            let Ok(Some(_held)) = records.lock_mark(&mark) else {
+                continue;
+            };
+            let Ok(Some(steps)) = records.steps_of(id) else {
+                continue;
+            };
+            if !has_ended(&steps) {
+                continue;
+            }
+            if let Err(why) = worktree::unlock_registration(plane, ws, &repo, &piece.piece, id) {
+                tracing::warn!(
+                    "purlis: a leftover lock on {repo} · {} stays: {why}",
+                    piece.piece
+                );
+            }
+        }
+    }
+}
+
+/// Whether a mark's `steps` say it has ended: `removed` written, or its last step (a
+/// `forward_failed` aside) `released` or `deleted`.
+fn has_ended(steps: &[Step]) -> bool {
+    steps.iter().any(|step| step.kind() == StepKind::Removed)
+        || matches!(
+            steps
+                .iter()
+                .rev()
+                .find(|step| step.kind() != StepKind::ForwardFailed)
+                .map(Step::kind),
+            Some(StepKind::Released | StepKind::Deleted)
+        )
+}
+
+/// **The branches of `ws` an open mark owes its step 13** (A2.3, R-131), each as `(repo,
+/// branch)`: prune's pass over branches whose folder is gone leaves each to its mark. `Err`
+/// where the marks cannot be read, and every branch is left (fail closed).
+fn branches_marks_hold(records: &dyn Records, ws: &str) -> Result<Vec<(String, String)>, String> {
+    let marks = records.open_marks(ws).map_err(|why| why.to_string())?;
+    let mut held = Vec::new();
+    for mark in marks {
+        held.extend(branch_a_mark_holds(&mark, records.steps_of(mark.id))?);
+    }
+    Ok(held)
+}
+
+/// **The `(repo, branch)` open mark `mark` holds**, from its `steps` as read: none where it
+/// marked a folder on no branch. `Err` where its branch cannot be read, as its steps cannot be,
+/// are not there, or begin with no mark: an open mark whose branch is not known may hold any
+/// of them.
+fn branch_a_mark_holds(
+    mark: &Mark,
+    steps: std::io::Result<Option<Vec<Step>>>,
+) -> Result<Option<(String, String)>, String> {
+    match steps {
+        Ok(Some(steps)) => {
+            match steps.first() {
+                Some(Step::Marked(marked)) => Ok((!marked.branch.is_empty())
+                    .then(|| (marked.repo.clone(), marked.branch.clone()))),
+                _ => Err(format!(
+                    "the record of removal {} does not begin with its mark",
+                    mark.id
+                )),
+            }
+        }
+        Ok(None) => Err(format!("the record of removal {} cannot be found", mark.id)),
+        Err(why) => Err(why.to_string()),
     }
 }
 
@@ -1011,6 +1118,8 @@ fn remove_unrecorded(
         &at,
         asked.asker.who,
         asked.asker.judged(),
+        // A run that records nothing takes no mark: none is its own.
+        None,
         now,
         || {
             let checked = broker.in_folder(plane, folder, asked.isolation, &mut || {
@@ -1071,9 +1180,26 @@ pub(super) fn gone_branches(
     let (mut went, mut stayed) = (0, 0);
     let ask = |repo: &str, branch: &str| asked.forge.ask(ws, repo, branch);
     let forge = finished::Forge::asking(&ask);
+    // A branch an open mark owes its step 13 is that removal's to delete or keep (R-131).
+    let held = match branches_marks_hold(asked.records, ws) {
+        Ok(held) => held,
+        Err(why) => {
+            say(Say::Fail(
+                format!(
+                    "Kept every branch whose folder is gone: purlis could not read which of \
+                     them it is removing ({why})"
+                )
+                .into(),
+            ));
+            return;
+        }
+    };
     for repo in repos {
         let found = match finished::branches_without_a_folder(plane, ws, repo) {
-            Ok(found) => found,
+            Ok(found) => found
+                .into_iter()
+                .filter(|branch| !held.iter().any(|(r, b)| r == repo && b == branch))
+                .collect::<Vec<_>>(),
             Err(why) => {
                 say(Say::Fail(format!("{repo}: {why}").into()));
                 continue;

@@ -166,6 +166,14 @@ pub fn being_removed(state: &Path, folder: &Folder) -> io::Result<bool> {
     being_removed_with(state, folder, &|path| std::fs::symlink_metadata(path))
 }
 
+/// **The mark id `folder`'s open marker under `state` holds**, read through its folders' held
+/// descriptors, following no link: `None` where there is no marker, and `Err` where it cannot
+/// be read, which a caller takes as held (fail closed). What it holds is said as written: one
+/// that does not read as a mark id is still a marker.
+pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String>> {
+    StateRecords::at(state).marker_of(folder)
+}
+
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].
 #[derive(Clone)]
 pub struct StateRecords {
