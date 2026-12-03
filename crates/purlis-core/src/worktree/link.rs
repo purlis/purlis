@@ -269,6 +269,34 @@ fn temp_folders() -> Vec<PathBuf> {
     real
 }
 
+/// **The repository `dir` belongs to, where it is one a repository keeps for it** (#8635): what
+/// [`of`] reads, and only a clone whose `.git` is a folder of its own (no link to one), a
+/// worktree entry its clone keeps (`<clone>/.git/worktrees/<name>`, checked by [`of`] to name
+/// the folder back), or a submodule's git directory below the enclosing repository's `modules`.
+/// A `.git` link that names any other git directory, which [`of`] follows outside a workspace
+/// as git does (`git clone --separate-git-dir`), is the error: nothing there names the folder
+/// back, so a link a chat wrote to a git directory it prepared reads the same. What decides a
+/// project's committed policy reads only this.
+pub fn of_own(dir: &Path) -> Result<Link, &'static str> {
+    of_own_in(dir, &crate::plane::is_plane)
+}
+
+/// [`of_own`], where `is_project` says which folders are a project's top.
+fn of_own_in(dir: &Path, is_project: IsProject<'_>) -> Result<Link, &'static str> {
+    let link = of_in(dir, Check::Whole, is_project)?;
+    let kept = match &link {
+        Link::None => true,
+        Link::Clone { top } => {
+            std::fs::symlink_metadata(top.join(".git")).is_ok_and(|found| found.is_dir())
+        }
+        Link::Linked { top, git_dir } => {
+            worktree_of(git_dir).is_some()
+                || a_module_of_the_enclosing_repository(top, git_dir, is_project)
+        }
+    };
+    if kept { Ok(link) } else { Err(CHANGED) }
+}
+
 /// Whether `git_dir` is a submodule's git directory of the repository that encloses `top`:
 /// below the `modules` folder of that repository's git directory, which is read by this same
 /// check, never taken from the path's shape.

@@ -134,8 +134,13 @@ fn sets_gitoxide_keys(repo: &gix::Repository) -> bool {
 /// Whether `repo`'s configuration sets no `extensions.*` key but [`KNOWN_EXTENSIONS`], each
 /// with its value.
 fn only_known_extensions(repo: &gix::Repository) -> bool {
-    let config = repo.config_snapshot();
-    let Some(sections) = config.plumbing().sections_by_name("extensions") else {
+    known_extensions_only(repo.config_snapshot().plumbing())
+}
+
+/// Whether the configuration `config` sets no `extensions.*` key but [`KNOWN_EXTENSIONS`], each
+/// with its value: one git reads the repository's refs and objects in as gitoxide does.
+pub(crate) fn known_extensions_only(config: &gix::config::File) -> bool {
+    let Some(sections) = config.sections_by_name("extensions") else {
         return true;
     };
     for section in sections {

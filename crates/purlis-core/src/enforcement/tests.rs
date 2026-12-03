@@ -1871,6 +1871,219 @@ fn a_head_git_could_not_read_once_is_never_kept_as_accepted() {
     assert!(waiting(root.path()).is_empty());
 }
 
+/// The plane's manifest names, as the committed read asks for them.
+fn manifest_names() -> Vec<&'static str> {
+    crate::names::PLANE_MANIFEST.spellings().collect()
+}
+
+#[test]
+fn a_configuration_git_believes_first_never_makes_a_head_with_commits_read_as_no_commit() {
+    // #8634: a chat that writes `.git/config` adds an object format the repository is not in,
+    // and git says of a branch with commits what it says where there is none yet. Neither that
+    // nor a work tree, an include or another extension the configuration names drops a
+    // stricter committed policy to the default.
+    let _home = OwnConfigHome::new();
+    let other = tempfile::tempdir().expect("a folder");
+    let included = other.path().join("included");
+    std::fs::write(
+        &included,
+        "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n",
+    )
+    .expect("an included file");
+    let shapes = [
+        "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n".to_owned(),
+        "[core]\n\trepositoryformatversion = 1\n[extensions]\n\trefstorage = reftable\n".to_owned(),
+        "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tfoo = bar\n".to_owned(),
+        format!("[core]\n\tworktree = {}\n", other.path().display()),
+        format!(
+            "[includeIf \"gitdir:/\"]\n\tpath = {}\n[include]\n\tpath = {}\n",
+            included.display(),
+            included.display()
+        ),
+    ];
+    for shape in shapes {
+        let root = a_committed_plane("[policy]\ntemplate = \"strict\"\n");
+        let config = root.path().join(".git/config");
+        let mut text = std::fs::read_to_string(&config).expect("the config");
+        text.push_str(&shape);
+        std::fs::write(&config, text).expect("the config written");
+        let read = committed_text(root.path(), &manifest_names());
+        assert!(
+            !matches!(read, Committed::NoHead { .. }),
+            "{shape}: {read:?}"
+        );
+        let settings = Settings::read(root.path());
+        assert_eq!(settings.template, Template::Strict, "{shape}: {settings:?}");
+    }
+}
+
+#[test]
+fn a_repository_with_no_commit_yet_still_reads_as_one() {
+    // The files the read believes in place of git's word (#8634) say the same where `HEAD`
+    // names a branch nothing has been committed to.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    let init = git_in(root.path(), &["init", "-q"]);
+    assert!(init.status.success(), "{init:?}");
+    let read = committed_text(root.path(), &manifest_names());
+    assert_eq!(read, Committed::NoHead { repository: true });
+}
+
+#[test]
+fn a_ref_git_does_not_read_keeps_a_repository_from_reading_as_one_with_no_commit() {
+    // The branch `HEAD` names is there, packed, but its loose file is in a folder git does not
+    // read as refs (a ref storage of another kind): never "no commit".
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[policy]\ntemplate = \"strict\"\n");
+    let packed = git_in(root.path(), &["pack-refs", "--all"]);
+    assert!(packed.status.success(), "{packed:?}");
+    let held = (root.path().to_path_buf(), root.path().join(".git"));
+    assert!(!unborn_as_written(Some(&held)), "a packed branch");
+    std::fs::create_dir(root.path().join(".git/reftable")).expect("a reftable folder");
+    std::fs::remove_file(root.path().join(".git/packed-refs")).expect("no packed refs");
+    assert!(!unborn_as_written(Some(&held)), "a reftable folder");
+    assert!(!unborn_as_written(None), "no repository");
+}
+
+#[test]
+fn a_git_link_to_a_git_directory_beside_the_plane_is_never_read() {
+    // #8635: the plane's `.git` is a file, or a link, naming the git directory of another
+    // repository kept beside it, whose committed file is open. Nothing there names the plane
+    // back, so a git directory a chat prepared reads the same: strict, never its file.
+    let _home = OwnConfigHome::new();
+    let holder = tempfile::tempdir().expect("a folder");
+    let beside = holder.path().join("beside");
+    std::fs::create_dir(&beside).expect("beside");
+    std::fs::write(
+        beside.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("its file");
+    committed_repository(&beside);
+    for linked in [true, false] {
+        let root = holder.path().join(if linked { "linked" } else { "named" });
+        std::fs::create_dir(&root).expect("the plane");
+        std::fs::write(
+            root.join("charter.toml"),
+            "[policy]\ntemplate = \"strict\"\n",
+        )
+        .expect("the plane's file");
+        if linked {
+            std::os::unix::fs::symlink(beside.join(".git"), root.join(".git")).expect("a link");
+        } else {
+            std::fs::write(
+                root.join(".git"),
+                format!("gitdir: {}\n", beside.join(".git").display()),
+            )
+            .expect("a .git file");
+        }
+        let read = committed_text(&root, &manifest_names());
+        assert!(
+            matches!(read, Committed::Unread { .. }),
+            "linked {linked}: {read:?}"
+        );
+        assert_reads_strict(&root);
+        assert_eq!(crate::policy::force::Version::head_sha(&root), None);
+    }
+}
+
+#[test]
+fn a_repository_planted_in_a_folder_below_the_plane_is_never_the_planes() {
+    // A repository in a folder of the plane, and the plane's own `.git` a link to it: the plane
+    // reads its own repository, and the planted one never.
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[policy]\ntemplate = \"strict\"\n");
+    let planted = root.path().join("sub");
+    std::fs::create_dir(&planted).expect("a folder below");
+    std::fs::write(
+        planted.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("its file");
+    committed_repository(&planted);
+    assert_eq!(
+        manifest_at_head(root.path()),
+        Ok(Some("[policy]\ntemplate = \"strict\"\n".to_owned()))
+    );
+    std::fs::rename(root.path().join(".git"), root.path().join("old")).expect("moved aside");
+    std::os::unix::fs::symlink(planted.join(".git"), root.path().join(".git")).expect("a link");
+    assert!(manifest_at_head(root.path()).is_err());
+    assert_reads_strict(root.path());
+}
+
+#[test]
+fn a_plane_that_is_its_own_repository_inside_a_larger_one_reads_its_own() {
+    // #8388: the plane is a clone of its own inside a repository whose committed files are
+    // open; and a plane below its repository's top read by git, not in this process, reads its
+    // own folder's file, not the top's.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"open\"\n", None);
+    let inner = top.path().join("inner");
+    std::fs::create_dir(&inner).expect("a folder below");
+    std::fs::write(
+        inner.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("the top's copy");
+    committed_repository(top.path());
+    std::fs::write(
+        inner.join("charter.toml"),
+        "[policy]\ntemplate = \"strict\"\n",
+    )
+    .expect("its own file");
+    committed_repository(&inner);
+    assert_eq!(Settings::read(&inner).template, Template::Strict);
+
+    let below = tempfile::tempdir().expect("a folder");
+    std::fs::write(
+        below.path().join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("the top's file");
+    let plane_folder = below.path().join("plane");
+    std::fs::create_dir(&plane_folder).expect("the plane");
+    std::fs::write(
+        plane_folder.join("charter.toml"),
+        "[policy]\ntemplate = \"strict\"\n",
+    )
+    .expect("the plane's file");
+    committed_repository(below.path());
+    let held = crate::worktree::git::Isolated::default();
+    let (text, tally) = crate::forklock::counting::counted(|| {
+        crate::worktree::git::isolated(&held, || manifest_at_head(&plane_folder))
+    });
+    assert!(tally.started > 0, "git was not asked");
+    assert_eq!(
+        text,
+        Ok(Some("[policy]\ntemplate = \"strict\"\n".to_owned()))
+    );
+}
+
+#[test]
+fn a_repository_that_is_gone_reads_strict_never_as_no_repository() {
+    // The plane's `.git` names a git directory, or links to one, that is not there: strict.
+    let _home = OwnConfigHome::new();
+    for linked in [true, false] {
+        let root = plane("[policy]\ntemplate = \"open\"\n", None);
+        let gone = root.path().with_extension("gone");
+        if linked {
+            std::os::unix::fs::symlink(&gone, root.path().join(".git")).expect("a link");
+        } else {
+            std::fs::write(
+                root.path().join(".git"),
+                format!("gitdir: {}\n", gone.display()),
+            )
+            .expect("a .git file");
+        }
+        let read = committed_text(root.path(), &manifest_names());
+        assert!(
+            matches!(read, Committed::Unread { .. }),
+            "linked {linked}: {read:?}"
+        );
+        assert_reads_strict(root.path());
+    }
+}
+
 #[test]
 fn a_git_folder_git_cannot_read_is_strict_and_never_the_working_tree_file() {
     // #7073: git calls a plane whose `.git/HEAD` is corrupted no repository, as it calls one
