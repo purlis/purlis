@@ -710,6 +710,7 @@ import {
   useNarrowings,
   useNarrowingsSaid,
 } from "./narrowing";
+import { focusStands } from "./Cockpit";
 import {
   landing,
   linkToGroup,
@@ -3483,6 +3484,8 @@ export const PlaneView = memo(function PlaneView({
    * folder is gone is forgotten here (`useNarrowed`).
    */
   const { place: cockpit, spot } = useNarrowed(held, ofWorkspace, workspaceState);
+  /** Whether the Explorer draws its narrowed head, which holds the sidebar's title (N2.1). */
+  const narrowedHere = cockpit !== undefined && focusStands(workspaceState, cockpit) !== undefined;
   useNarrowingsSaid(plane, ofWorkspace, narrowings, viewsHeard);
 
   // Where a chat starts: **the spot the explorer picked**, and the focused workspace's own
@@ -12495,6 +12498,8 @@ export const PlaneView = memo(function PlaneView({
                           onSearchKey={keepExplorerSearchKey}
                           // Files dropped from the file manager on the workspace's own (#5378).
                           onDropFiles={workspaceWrites.drop}
+                          // A chat chosen from the narrowed head's count comes forward (N2.1).
+                          onOpenChat={showChat}
                         />
                       )}
                     />
@@ -12764,8 +12769,12 @@ export const PlaneView = memo(function PlaneView({
                 }}
                 keys={SIDE_KEYS_SAID}
                 onPick={pickSideView}
-                // The side panel's header (R123): Chats draws its own; Explorer names the workspace.
-                heads={{ chats: null, explorer: ofWorkspace ?? OUTSIDE_TITLE }}
+                // The side panel's header (R123): Chats draws its own; Explorer names the workspace,
+                // and while it is narrowed its head draws the title row, "Only <name>" (N2.1).
+                heads={{
+                  chats: null,
+                  explorer: narrowedHere ? null : (ofWorkspace ?? OUTSIDE_TITLE),
+                }}
                 // Right-click on a view's icon (#1740): its move, the catalogue's fourth reader.
                 menu={(view, to, tab) => (
                   <Menued on={{ on: "view", view, to }} offers={found} onPress={press}>

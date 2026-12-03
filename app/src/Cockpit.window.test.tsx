@@ -138,6 +138,14 @@ describe("the branch cockpit in the window (FM-5)", () => {
       expect(head.querySelector('[data-part-of="facts"]')).toHaveTextContent(/^svc · ↑3 ↓0/),
     );
     await waitFor(() => expect(said(asked).at(-1)).toEqual(ONE));
+    // The sidebar's title is the head's, "Only one", named with its repo (N2.1, R-438): the
+    // region's own title, the workspace, gives way to it, so the place is named once.
+    const sidebarTitles = () =>
+      screen.getAllByRole("heading", { level: 2 }).filter((one) => one.closest(".side-head"));
+    expect(screen.getByRole("heading", { name: "Explorer: only one, svc" })).toHaveTextContent(
+      "Only one",
+    );
+    expect(sidebarTitles().map((one) => one.textContent)).not.toContain("alpha");
 
     // Esc is the cockpit's from a row of its tree. The row is waited for (the branch's files are
     // read after the cockpit opens), and the key is given to the row drawn NOW: a tree can be drawn
