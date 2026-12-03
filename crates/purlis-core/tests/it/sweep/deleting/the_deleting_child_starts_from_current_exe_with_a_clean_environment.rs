@@ -75,7 +75,7 @@ fn the_deleting_child_starts_from_current_exe_with_a_clean_environment() {
         &clock,
         &limits,
     );
-    let out = q.command(mark, false).output().unwrap();
+    let out = purlis_core::forklock::output(&mut q.command(mark, false)).unwrap();
     let mut seen: Vec<String> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()

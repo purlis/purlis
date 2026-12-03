@@ -33,6 +33,7 @@ mod a_child_that_outlives_its_app_still_finishes;
 mod a_second_deleter_on_one_mark_exits_at_once;
 mod a_set_aside_mark_outlives_its_month_while_its_entry_exists;
 mod a_swapped_in_entry_is_set_aside_not_deleted;
+mod an_in_place_mark_left_without_emptied_is_finished_by_the_child;
 mod bytes_freed_is_the_child_s_count;
 mod the_background_wrapper_runs_and_exit_70_runs_plain;
 mod the_deleter_chmods_once_stays_on_its_device_and_records_what_it_freed;
@@ -45,6 +46,7 @@ mod the_deleting_child_takes_no_path_from_its_caller;
 mod the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain;
 mod the_trash_deletes_only_its_own;
 mod the_trash_keeps_only_what_retention_allows;
+mod the_window_between_the_core_and_the_child_keeps_the_files;
 
 /// **What the core handed on** (the queue's `Later`): each mark's id, in order.
 #[derive(Debug, Default)]

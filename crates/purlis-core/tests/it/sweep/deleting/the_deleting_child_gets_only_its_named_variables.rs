@@ -94,7 +94,7 @@ fn the_planted_parent_passes_none_of_its_own() {
     set.sort();
     assert_eq!(set, ["LC_ALL=C".to_owned(), format!("PATH={CHILD_PATH}")]);
     let mut command = command;
-    let out = command.output().unwrap();
+    let out = purlis_core::forklock::output(&mut command).unwrap();
     let printed = String::from_utf8(out.stdout).unwrap();
     for (name, _) in PLANTED {
         assert!(

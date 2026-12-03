@@ -40,7 +40,7 @@ fn the_deleting_child_takes_no_path_from_its_caller() {
         assert_eq!(out.code, child::USAGE, "{args:?}: {}", out.said);
         assert!(bench.entry(mark, "done").is_dir(), "{args:?}");
     }
-    assert!(matches!(child::mark_of(&[id.clone()]), Ok(m) if m == mark));
+    assert!(matches!(child::mark_of(std::slice::from_ref(&id)), Ok(m) if m == mark));
 
     let found = child::find(&bench.data, mark).unwrap();
     assert_eq!(found.state, bench.state);
@@ -55,7 +55,7 @@ fn the_deleting_child_takes_no_path_from_its_caller() {
         child::find(&bench.data, mark),
         Err(Refused::NotThisProject { .. })
     ));
-    assert_eq!(run(&[id.clone()]).code, child::REFUSED);
+    assert_eq!(run(std::slice::from_ref(&id)).code, child::REFUSED);
     assert!(bench.entry(mark, "done").is_dir());
     std::fs::write(&root, was).unwrap();
 

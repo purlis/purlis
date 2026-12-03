@@ -48,11 +48,8 @@ fn the_background_wrapper_runs_and_exit_70_runs_plain() {
     assert_eq!(passed.done, [mark], "{passed:?}");
     if passed.plain > 0 {
         assert!(q.ran_plain().is_some(), "a plain run keeps its fact");
-        assert!(
-            cfg!(target_os = "macos"),
-            "on Linux ionice -t never refuses: {:?}",
-            q.ran_plain()
-        );
+        #[cfg(not(target_os = "macos"))]
+        panic!("on Linux ionice -t never refuses: {:?}", q.ran_plain());
     } else {
         assert!(q.ran_plain().is_none());
     }
