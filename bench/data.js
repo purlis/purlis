@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796303561236,
+  "lastUpdate": 1796306305354,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67494,6 +67494,48 @@ window.BENCHMARK_DATA = {
             "value": 99.980717,
             "unit": "ms",
             "extra": "median of 5 runs: 99.255, 99.956, 99.981, 100.583, 101.749 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d5ee3bfaf731a7180a5223b94ef74c2080c6a889",
+          "message": "Runners: a driverless browser's link on a pool still routed, and the #8729 review's follow-ups (#8733) (#8782)\n\n* Routing: a driverless browser on a pool still routed has its end followed over the pool's own host (#8733)\n\nOn a pool a workspace still runs on, the routing holds no host for a\nbrowser left running for want of a driver, so follow_the_ends_of skipped\nit and its BrowserOver outlived it: once the workspace moved off, a host a\nfetch made over that link was held until the window quit. The routing now\nfollows the end over a host of the link (host_over): the one held for the\nbrowser, else its own pool's, asked or left host.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X6SZTNBBJD00BQJ7E5ED8P\nPurlis-Persona: steward\n\n* Link: past MOST_UNCLAIMED_ENDS only the oldest unclaimed end is let go of (#8733)\n\nThe link cleared every end it kept for nobody at once, so an end heard a\nmoment before its follower asked was lost with the rest, and the link a\ndriverless browser ran over stayed held (D-8680-1's \"kept for it\"). The\nends are kept in UnclaimedEnds, which lets the oldest go past the bound;\nthe ends a window hears as it comes back (ended_before) are bounded too.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X6SZTNBBJD00BQJ7E5ED8P\nPurlis-Persona: steward\n\n* Routing: a runner's link is an owned RunnerLink, held whole by MovedOffHost and BrowserOver (#8733)\n\nmade_for and asked_through took the pool and the name loose, in opposite\norders, and MovedOffHost and BrowserOver kept two Strings and rebuilt a\nRunnerLink each time. Each now takes or holds one owned RunnerLink, which\nsays the draining runner it reaches (RunnerLink::runner), so a pool can no\nlonger be paired with another link's name anywhere.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X6SZTNBBJD00BQJ7E5ED8P\nPurlis-Persona: steward\n\n* Link: following a program's end holds and dials nothing (#8733)\n\nHostedSessions::when_a_program_ends took the link through held_on, which\nholds the project and may dial the runner: the routing asks it of a host\nit may have let go of, which would open a link to a runner it meant to\nleave. It now takes the link open now (link_open_now, as ask_who_is_open\nalready read it), and with none open tells its follower at once, since the\nlink the program ran over has ended.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X6SZTNBBJD00BQJ7E5ED8P\nPurlis-Persona: steward\n\n* Routing: let_go_of is one free function, not a forwarding method beside it (#8733)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X6SZTNBBJD00BQJ7E5ED8P\nPurlis-Persona: steward\n\n* ADR 0068 amended for #8733 (D-8733-1/2/3), changelog fragment\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X6SZTNBBJD00BQJ7E5ED8P\nPurlis-Persona: steward\n\n* Review of #8733: with no link open, a program's end is not followed rather than told at once\n\nSince the routing follows a driverless browser's end over a routed pool's\nown host, a host whose link is down for a moment would have counted the\nbrowser as ended and let its link go while it still ran. With no link\nopen, nothing is followed, as before #8680 (D-8733-3 says so). The test's\nrouting helper shares moved_off_routing's body through moved_off_routing_on.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8X6SZTNBBJD00BQJ7E5ED8P\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T13:08:11Z",
+          "tree_id": "129cc141ae13ef83d239022c2ba2b43133975c2b",
+          "url": "https://github.com/purlis/purlis/commit/d5ee3bfaf731a7180a5223b94ef74c2080c6a889"
+        },
+        "date": 1796306293383,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.45905799999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.442, 0.448, 0.459, 0.479, 0.485 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.783569,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.589, 16.589, 16.784, 16.804, 16.880 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.68951799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.132, 101.874, 102.690, 102.714, 103.046 ms"
           }
         ]
       }
