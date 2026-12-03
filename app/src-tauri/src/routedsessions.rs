@@ -170,15 +170,16 @@ fn both(one: OpenChats, other: OpenChats) -> OpenChats {
 /// A host, with the number that names it.
 type NumberedHost = (u64, Arc<dyn SessionHost>);
 
-/// A host kept with chats that stayed on a draining runner ([`Left`]): its pool, the runner it
-/// was made for where a restart asked it, and its number and itself.
-type StayedHost = (String, Option<String>, NumberedHost);
+/// A host kept with chats that stayed on a draining runner ([`Left`]): the link it reaches that
+/// runner over, and its number and itself.
+type StayedHost = (RunnerLink, NumberedHost);
 
 /// A host left with chats that stayed on a draining runner.
 struct Left {
-    pool: String,
-    /// The `<pool>/<runner>` it was made for, where a restart took its chats back (#4271).
-    runner: Option<String>,
+    /// The link it reaches that runner over (#8805): by the `<pool>/<runner>` it was made for,
+    /// where a restart took its chats back (#4271), else by the pool's name, as the pool's host
+    /// was made before its runner began to drain.
+    link: RunnerLink,
     made: u64,
     host: Arc<dyn SessionHost>,
 }
@@ -774,8 +775,7 @@ impl RoutedSessions {
         }
         lock(&shared.pools).remove(pool);
         lock(&shared.left).push(Left {
-            pool: pool.to_owned(),
-            runner: None,
+            link: RunnerLink::of_the_pool(pool),
             made,
             host,
         });
@@ -793,7 +793,7 @@ impl RoutedSessions {
         }
         if lock(&self.shared.left)
             .iter()
-            .any(|left| left.pool == pool && left.runner.is_none())
+            .any(|left| left.link == RunnerLink::of_the_pool(pool))
         {
             return None;
         }
@@ -1072,8 +1072,7 @@ impl RoutedSessions {
             let mut left = lock(&self.shared.left);
             if !left.iter().any(|left| left.made == made) {
                 left.push(Left {
-                    pool: pool.clone(),
-                    runner: Some(runner.to_owned()),
+                    link: RunnerLink::to(&pool, Some(runner)),
                     made,
                     host,
                 });
@@ -1177,7 +1176,7 @@ fn a_chat_may_run_over(shared: &Shared, chats_kept: &ChatsKept, link: &RunnerLin
         lock(&shared.left)
             .iter()
             .find(|left| Arc::ptr_eq(&left.host, &host))
-            .is_none_or(|left| left.runner.as_deref().unwrap_or(pool) == named)
+            .is_none_or(|left| left.link.named() == named)
     })
 }
 
@@ -1344,7 +1343,7 @@ fn every_host(shared: &Shared) -> Vec<(String, u64, Arc<dyn SessionHost>)> {
     hosts.extend(
         lock(&shared.left)
             .iter()
-            .map(|left| (left.pool.clone(), left.made, Arc::clone(&left.host))),
+            .map(|left| (left.link.pool.clone(), left.made, Arc::clone(&left.host))),
     );
     hosts
 }
@@ -1578,7 +1577,7 @@ fn fetch_back_pool(
     // each is closed (#8472): a live one's end comes after, with its runner.
     let gone: Vec<NumberedHost> = lock(&shared.left)
         .iter()
-        .filter(|left| left.pool == pool)
+        .filter(|left| left.link.pool == pool)
         .map(|left| (left.made, Arc::clone(&left.host)))
         .collect::<Vec<_>>()
         .into_iter()
@@ -1603,7 +1602,7 @@ fn fetch_back_pool(
     let mut still_asked: Vec<Arc<dyn SessionHost>> = Vec::new();
     let mut draining: Vec<Arc<dyn SessionHost>> = lock(&shared.left)
         .iter()
-        .filter(|left| left.pool == pool)
+        .filter(|left| left.link.pool == pool)
         .map(|left| Arc::clone(&left.host))
         .collect();
     // A restart keeps no host of a draining runner it found no chat on, and a chat may have ended
@@ -1625,7 +1624,7 @@ fn fetch_back_pool(
             .any(|host| host.reaches_runner(runner))
             || lock(&shared.left)
                 .iter()
-                .any(|left| left.runner.as_deref() == Some(named.as_str()));
+                .any(|left| left.link.runner() == Some(named.as_str()));
         if reached {
             // Its link is still on this runner: it is the pool's host only by name.
             still_asked.extend(
@@ -2209,7 +2208,7 @@ impl SessionHost for RoutedSessions {
     ) -> Result<crate::host::CameBack, String> {
         let left: Vec<Arc<dyn SessionHost>> = lock(&self.shared.left)
             .iter()
-            .filter(|left| left.pool == pool)
+            .filter(|left| left.link.pool == pool)
             .map(|left| Arc::clone(&left.host))
             .collect();
         let current = self.pool(pool)?;
@@ -2615,18 +2614,16 @@ impl SessionHost for RoutedSessions {
         }
         let stayed: Vec<StayedHost> = lock(&self.shared.left)
             .iter()
-            .map(|left| {
-                (
-                    left.pool.clone(),
-                    left.runner.clone(),
-                    (left.made, Arc::clone(&left.host)),
-                )
-            })
+            .map(|left| (left.link.clone(), (left.made, Arc::clone(&left.host))))
             .collect();
-        for (pool, runner, (_, host)) in &stayed {
+        for (link, (_, host)) in &stayed {
+            let pool = &link.pool;
             // Moved off a runner that began to drain during this put back (#8506): named by the
             // runner its link reached, and reached over that link, which holds the pool's name.
-            let runner = runner.clone().or_else(|| host.stayed_on());
+            let runner = link
+                .runner()
+                .map(str::to_owned)
+                .or_else(|| host.stayed_on());
             let browsers = named(pool, runner.as_deref(), host);
             if runner.is_none() && !browsers.is_empty() {
                 tracing::warn!(
@@ -2649,7 +2646,7 @@ impl SessionHost for RoutedSessions {
         };
         for (runner, (made, host)) in asked {
             let pool = pool_named(&runner);
-            if !stayed.iter().any(|(_, _, (kept, _))| *kept == made)
+            if !stayed.iter().any(|(_, (kept, _))| *kept == made)
                 && !read_already(pool, Some(&runner))
             {
                 left.extend(named(pool, Some(&runner), &host));
@@ -2763,7 +2760,7 @@ fn host_over(shared: &Shared, link: &RunnerLink) -> Option<Arc<dyn SessionHost>>
     }
     lock(&shared.left)
         .iter()
-        .find(|left| left.pool == link.pool && left.runner.as_deref() == Some(runner))
+        .find(|left| left.link == *link)
         .map(|left| Arc::clone(&left.host))
 }
 
