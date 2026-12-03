@@ -753,6 +753,7 @@ fn the_ordinary_uses_of_a_default_still_pass() {
 /// changes nothing.
 #[test]
 fn a_split_substitution_is_held_whatever_its_default() {
+    purlis_core::unsteered!();
     for cmd in [
         "VERSION=$(git describe --tags)\nmake VERSION=$VERSION",
         "VERSION=${VERSION:-$(git describe --tags)}\n# build it\nmake VERSION=$VERSION",
