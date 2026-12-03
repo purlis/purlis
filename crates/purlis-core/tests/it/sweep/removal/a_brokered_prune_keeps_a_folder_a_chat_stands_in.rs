@@ -208,8 +208,7 @@ fn marked(plane: &Path) -> bool {
 }
 
 #[test]
-fn a_chat_that_claims_a_folder_while_a_brokered_prune_reads_who_is_open_before_its_mark_keeps_it()
-{
+fn a_chat_that_claims_a_folder_while_a_brokered_prune_reads_who_is_open_before_its_mark_keeps_it() {
     purlis_core::unsteered!();
     // The prune reads who is open for the folder twice before its mark: as it judges it, then
     // again before the claims lock. Chat 7 opens and claims the folder while one of those reads
@@ -234,6 +233,10 @@ fn a_chat_that_claims_a_folder_while_a_brokered_prune_reads_who_is_open_before_i
         assert!(
             kept_whole(&f, "done", &done),
             "claimed at read {claimed_at}: {said:?}"
+        );
+        assert!(
+            !marked(&f.plane),
+            "kept before its mark, at step 2 (claimed at read {claimed_at})"
         );
     }
 }
