@@ -144,3 +144,32 @@ fn an_unwritable_manifest_releases_the_mark_in_place() {
     // Nothing moved: no trash entry anywhere.
     assert!(std::fs::read(state.join("trash")).is_ok_and(|b| b == b"not a folder\n"));
 }
+
+#[test]
+fn a_mark_released_before_the_move_lets_its_manifest_go() {
+    // Kept at step 8, then a fresh `index.lock` in its git record keeps the folder at step 9:
+    // its mark is released with the folder in place, and its manifest goes with it, since
+    // nothing moved for it to stand for.
+    purlis_core::unsteered!();
+    let (f, done) = plane_and_folder("done");
+    let (state, records) = state_of(&f);
+    std::fs::write(super::record_of(&f, "done").join("index.lock"), "").unwrap();
+    let scope = Scope::Folders(vec![folder(&f, "done")]);
+    let (swept, said) = swept(&f.plane, scope, super::super::removal::you(), &records);
+    let said = format!("{said:?}\n{swept:?}");
+    assert!(done.join("README.md").is_file(), "{said}");
+    let ids = super::super::removal::marks_in(&records, "done");
+    assert_eq!(ids.len(), 1, "{said}");
+    assert_eq!(
+        super::super::removal::kinds_in(&records, ids[0]),
+        [StepKind::Marked, StepKind::Released],
+        "{said}"
+    );
+    // It was kept (the trash folder was made for it), and is gone.
+    assert!(state.join("trash").is_dir(), "{said}");
+    let left: Vec<String> = names(&state.join("trash"))
+        .into_iter()
+        .filter(|name| name.ends_with(".manifest"))
+        .collect();
+    assert!(left.is_empty(), "{left:?} {said}");
+}

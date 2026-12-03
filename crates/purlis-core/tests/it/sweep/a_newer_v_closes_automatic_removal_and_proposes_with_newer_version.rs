@@ -65,6 +65,10 @@ impl Records for Stores {
     fn restoring(&self, _: &Mark) -> std::io::Result<bool> {
         Ok(false)
     }
+    fn forget_manifest(&self, _: &Mark) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn keep_manifest(&self, _: &Mark, _: &[u8]) -> std::io::Result<()> {
         Ok(())
     }

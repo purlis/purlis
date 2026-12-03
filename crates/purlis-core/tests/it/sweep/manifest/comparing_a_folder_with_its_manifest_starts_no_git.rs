@@ -16,10 +16,12 @@ fn comparing_a_folder_with_its_manifest_starts_no_git() {
     let (f, done) = plane_and_folder("done");
     std::fs::create_dir_all(done.join("target/debug")).unwrap();
     std::fs::write(done.join("target/debug/app"), "built\n").unwrap();
+    // `target/` is a build output beside the manifest of the build that writes it.
+    std::fs::write(done.join("Cargo.toml"), "[package]\n").unwrap();
     let record = record_of(&f, "done");
 
     let ((m0, m1), tally) = counting::counted(|| {
-        let m0 = manifest::take(&done, &record, vec!["target/".to_owned()]).expect("M0");
+        let m0 = manifest::take(&done, &record, vec!["target/".to_owned()], 64).expect("M0");
         let m1 = manifest::again(&done, &record, &m0).expect("M1");
         (m0, m1)
     });

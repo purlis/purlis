@@ -132,6 +132,15 @@ fn a_change_found_at_steps_seven_to_nine_releases_the_mark() {
         if !swept.failed.is_empty() {
             wrong.push(format!("counted as a failure: {said}"));
         }
+        // Another's lock is never purlis's to take off: it keeps the folder, for its reason.
+        if cause == Cause::LockRefused
+            && !swept
+                .kept
+                .iter()
+                .any(|(_, kept)| *kept == Kept::Locked(Some("for my own reasons".to_owned())))
+        {
+            wrong.push(format!("not kept as locked by another: {said}"));
+        }
         if cause == Cause::Mounted
             && !swept.kept.iter().any(|(_, kept)| {
                 *kept
@@ -146,32 +155,37 @@ fn a_change_found_at_steps_seven_to_nine_releases_the_mark() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// What is mounted: nothing, but asking it touches `README.md`'s modification time, as a
-/// change landing after M0 and the judge, which `git status` reads as no change at all.
-struct TouchesWhenAsked(PathBuf);
+/// What is mounted: another disk at `<folder>/mnt`, and whether, when it was asked, any
+/// manifest had been taken.
+struct MountedBeforeAnyWalk<'a> {
+    records: &'a Memory,
+    walked_first: std::sync::atomic::AtomicBool,
+}
 
-impl mounts::Mounts for TouchesWhenAsked {
-    fn below(&self, _folder: &Path) -> std::io::Result<Option<PathBuf>> {
-        let file = std::fs::File::options()
-            .write(true)
-            .open(self.0.join("README.md"))?;
-        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))?;
-        Ok(None)
+impl mounts::Mounts for MountedBeforeAnyWalk<'_> {
+    fn below(&self, folder: &Path) -> std::io::Result<Option<PathBuf>> {
+        if !self.records.manifests().is_empty() {
+            self.walked_first
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(Some(folder.join("mnt")))
     }
 }
 
 #[test]
-fn a_change_after_the_judge_is_found_by_the_walk_alone() {
-    // Step 9 asks the `Mounts` seam after M0 is taken; the touch it makes leaves the content
-    // as committed, so the judge (git's reading) finds nothing, and only the walk compared
-    // with M0 before the move can keep the folder.
+fn what_is_mounted_is_asked_before_the_folder_is_walked() {
+    // A bind mount inside the folder is found before M0 is taken, so it is never walked: the
+    // seam is asked first, and nothing is kept for a folder it keeps.
     purlis_core::unsteered!();
     let (f, done) = plane_and_folder("done");
     let records = Memory::new().unwrap();
-    let touches = TouchesWhenAsked(done.clone());
+    let seam = MountedBeforeAnyWalk {
+        records: &records,
+        walked_first: std::sync::atomic::AtomicBool::new(false),
+    };
     let how = How {
         trigger: purlis_core::sweep::Trigger::You,
-        mounts: Some(&touches),
+        mounts: Some(&seam),
     };
     let scope = Scope::Folders(vec![folder(&f, "done")]);
     let (swept, said) = swept_as(
@@ -182,17 +196,15 @@ fn a_change_after_the_judge_is_found_by_the_walk_alone() {
         &OpenChats::nobody,
         &how,
     );
+    assert!(done.join("README.md").is_file(), "{said:?}");
     assert_eq!(
         kinds_of(&records, "done"),
         [StepKind::Marked, StepKind::Released],
-        "{said:?}\n{swept:?}"
-    );
-    assert!(done.join("README.md").is_file(), "{said:?}");
-    assert!(!locked_by_purlis(&f, "done"), "{said:?}");
-    assert!(swept.failed.is_empty(), "{swept:?}");
-    assert_eq!(
-        swept.kept.iter().map(|(_, k)| k.why()).collect::<Vec<_>>(),
-        ["it changed while purlis was removing it"],
         "{swept:?}"
     );
+    assert!(
+        !seam.walked_first.load(std::sync::atomic::Ordering::SeqCst),
+        "the folder was walked before what is mounted in it was asked"
+    );
+    assert!(records.manifests().is_empty(), "{swept:?}");
 }

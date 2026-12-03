@@ -1000,3 +1000,74 @@ fn a_hung_git_inside_a_mark_fails_git_busy_at_two_minutes() {
     let piece = listed.iter().find(|p| p.piece == "done").unwrap();
     assert_eq!(piece.locked, None, "{piece:?}");
 }
+
+/// The person's Remove of `done`, with `arrive` run after the judge and the unlock, before the
+/// walk compared with M0: what the run swept, and the mark's steps.
+fn removed_with_arrival_after_the_judge(
+    plane: &Path,
+    arrive: impl FnOnce() + 'static,
+) -> (crate::sweep::Swept, Vec<StepKind>) {
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let asked = Asked {
+        mode: Mode::You {
+            judge: crate::sweep::Judge::Finished,
+        },
+        trigger: Trigger::You,
+        ..auto(&who, &records, &isolation, &limits, false)
+    };
+    super::AFTER_THE_JUDGE.with(|held| *held.borrow_mut() = Some(Box::new(arrive)));
+    let swept = crate::sweep::run(plane, &asked, at(), &mut |_| {});
+    let left = super::AFTER_THE_JUDGE.with(|held| held.borrow_mut().take());
+    assert!(left.is_none(), "it never arrived: {swept:?}");
+    let steps = records.steps().iter().map(|(_, s)| s.kind()).collect();
+    (swept, steps)
+}
+
+#[test]
+fn a_change_after_the_judge_is_found_by_the_walk_alone() {
+    // R-114, R-109: a file touched after the judge, its bytes as committed, which git's
+    // reading sees as no change; only the walk compared with M0 before the move keeps it.
+    let (_dir, plane, _clone) = a_plane();
+    let done = plain(&plane, "done");
+    let readme = done.join("README.md");
+    let (swept, steps) = removed_with_arrival_after_the_judge(&plane, move || {
+        let file = std::fs::File::options().write(true).open(&readme).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+            .unwrap();
+    });
+    assert!(done.join("README.md").is_file(), "{swept:?}");
+    assert_eq!(steps, [StepKind::Marked, StepKind::Released], "{swept:?}");
+    assert_eq!(
+        swept.kept.iter().map(|(_, k)| k.why()).collect::<Vec<_>>(),
+        [super::CHANGED_WHILE_REMOVING],
+        "{swept:?}"
+    );
+}
+
+#[test]
+fn a_repository_made_in_a_build_output_after_the_judge_keeps_the_folder() {
+    // A `__pycache__/` is read by its identity alone while it is a build output; a `.git`
+    // made in it after the judge makes it one no more, which the walk before the move asks
+    // again with no git, and keeps the folder whose repository would otherwise go with it.
+    let (_dir, plane, clone) = a_plane();
+    std::fs::write(clone.join(".gitignore"), "__pycache__/\n").unwrap();
+    assert!(testgit::run(&clone, &["add", ".gitignore"]).ok());
+    assert!(testgit::run(&clone, &["commit", "-q", "-m", "ignore"]).ok());
+    let done = plain(&plane, "done");
+    std::fs::create_dir_all(done.join("__pycache__")).unwrap();
+    std::fs::write(done.join("__pycache__/a.pyc"), "built\n").unwrap();
+    let inner = done.join("__pycache__/inner/.git");
+    let (swept, steps) = removed_with_arrival_after_the_judge(&plane, move || {
+        std::fs::create_dir_all(&inner).unwrap();
+    });
+    assert!(done.join("__pycache__/inner/.git").is_dir(), "{swept:?}");
+    assert_eq!(steps, [StepKind::Marked, StepKind::Released], "{swept:?}");
+    assert_eq!(
+        swept.kept.iter().map(|(_, k)| k.why()).collect::<Vec<_>>(),
+        [super::CHANGED_WHILE_REMOVING],
+        "{swept:?}"
+    );
+}

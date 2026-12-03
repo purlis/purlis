@@ -418,6 +418,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             host_answer_within: Duration::from_secs(2),
             reserve: 1024 * 1024,
             index_lock_left_after: 10 * minute,
+            manifest_depth: 64,
         }
     );
     assert_eq!(

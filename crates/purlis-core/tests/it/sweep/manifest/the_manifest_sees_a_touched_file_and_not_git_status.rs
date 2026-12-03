@@ -17,12 +17,15 @@ fn the_manifest_sees_a_touched_file_and_not_git_status() {
     let (f, done) = plane_and_folder("done");
     std::fs::create_dir_all(done.join("target/debug")).unwrap();
     std::fs::write(done.join("target/debug/app"), "built\n").unwrap();
+    // `target/` is a build output beside the manifest of the build that writes it.
+    std::fs::write(done.join("Cargo.toml"), "[package]\n").unwrap();
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("far.txt"), "far away\n").unwrap();
     std::fs::create_dir_all(outside.path().join("deep/er")).unwrap();
     std::os::unix::fs::symlink(outside.path(), done.join("link")).unwrap();
     let record = record_of(&f, "done");
-    let take = || manifest::take(&done, &record, vec!["target/".to_owned()]).expect("a manifest");
+    let take =
+        || manifest::take(&done, &record, vec!["target/".to_owned()], 64).expect("a manifest");
 
     let m0 = take();
     let lines = String::from_utf8(m0.tree_lines.clone()).unwrap();
@@ -90,7 +93,82 @@ fn a_folder_that_is_itself_a_mount_point_is_named_mounted() {
         panic!("no mount point to read on this machine");
     };
     let record = tempfile::tempdir().unwrap();
-    let m = manifest::take(mounted, record.path(), Vec::new()).expect("named, never walked into");
+    let m =
+        manifest::take(mounted, record.path(), Vec::new(), 64).expect("named, never walked into");
     assert_eq!(m.mounted.as_deref(), Some(mounted), "{}", mounted.display());
     assert_eq!(m.entries, 0, "nothing below a mount point is read");
+}
+
+#[test]
+fn a_build_output_that_stops_being_one_is_read_whole_again() {
+    // A folder counts as a build output only by what it holds and what is beside it, and with
+    // no repository inside: a later walk asks that again, with no git, so a notes file
+    // written in `logs/`, or a `.git` made under `__pycache__/`, changes the manifest.
+    purlis_core::unsteered!();
+    let (f, done) = plane_and_folder("done");
+    let record = record_of(&f, "done");
+    std::fs::create_dir_all(done.join("__pycache__")).unwrap();
+    std::fs::write(done.join("__pycache__/a.pyc"), "built\n").unwrap();
+    std::fs::write(done.join("package.json"), "{}\n").unwrap();
+    std::fs::create_dir_all(done.join("logs")).unwrap();
+    std::fs::write(done.join("logs/run.log"), "ran\n").unwrap();
+    let outputs = vec!["__pycache__/".to_owned(), "logs/".to_owned()];
+    let m0 = manifest::take(&done, &record, outputs, 64).expect("M0");
+    let lines = String::from_utf8(m0.tree_lines.clone()).unwrap();
+    assert!(lines.contains("\"p\":\"__pycache__\",\"out\""), "{lines}");
+    assert!(lines.contains("\"p\":\"logs\",\"out\""), "{lines}");
+    // A log more is still only logs.
+    std::fs::write(done.join("logs/again.log"), "ran again\n").unwrap();
+    assert!(manifest::again(&done, &record, &m0).unwrap().same(&m0));
+
+    std::fs::write(done.join("logs/notes.md"), "mine\n").unwrap();
+    let m1 = manifest::again(&done, &record, &m0).unwrap();
+    assert!(!m1.same(&m0), "a notes file in logs/ was not seen");
+    assert!(
+        String::from_utf8(m1.tree_lines)
+            .unwrap()
+            .contains("logs/notes.md")
+    );
+    std::fs::remove_file(done.join("logs/notes.md")).unwrap();
+
+    std::fs::create_dir_all(done.join("__pycache__/inner/.git")).unwrap();
+    let m2 = manifest::again(&done, &record, &m0).unwrap();
+    assert!(
+        !m2.same(&m0),
+        "a repository under __pycache__/ was not seen"
+    );
+    assert!(
+        String::from_utf8(m2.tree_lines)
+            .unwrap()
+            .contains("__pycache__/inner/.git")
+    );
+}
+
+#[test]
+fn a_tree_deeper_than_the_walk_reads_is_an_error_with_its_handles_bounded() {
+    // The walk keeps one open folder per level and reads no deeper than its limit: a deeper
+    // tree is an error (the folder is kept as not read), never a stack overflow or a run out
+    // of handles. Here deeper than macOS's default limit of 256 open files.
+    purlis_core::unsteered!();
+    let (f, done) = plane_and_folder("done");
+    let record = record_of(&f, "done");
+    let mut at = done.clone();
+    // Within the limit, a tree is read whole.
+    for _ in 0..20 {
+        at.push("d");
+        std::fs::create_dir(&at).unwrap();
+    }
+    let whole = manifest::take(&done, &record, Vec::new(), 64).expect("20 deep is read");
+    assert!(
+        String::from_utf8(whole.tree_lines)
+            .unwrap()
+            .contains(&"d/".repeat(19))
+    );
+    // Short names, so the path stays well within what the system names.
+    for _ in 20..300 {
+        at.push("d");
+        std::fs::create_dir(&at).unwrap();
+    }
+    let why = manifest::take(&done, &record, Vec::new(), 64).expect_err("too deep to read");
+    assert!(why.to_string().contains("more than 64 deep"), "{why}");
 }
