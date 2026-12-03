@@ -180,7 +180,9 @@ export function ProjectPolicyNotice({
   const [busy, setBusy] = useState(false);
   const onDisk = usePlaneChanged([plane], SETTINGS);
   const [again, setAgain] = useState(0);
-  // The press hidden by Not now, by the digest it was shown with: a different press shows.
+  // The press hidden by Not now or Dismiss, keyed by the digest it was shown with and whether its
+  // Accept was offered: a different press shows, and so does one whose Accept is now offered (the
+  // dialog's Accept changes neither half of the digest).
   const [pressHiddenAt, setPressHiddenAt] = useState<string>();
   const [refusedHidden, setRefusedHidden] = useState(false);
   const [orphanedHidden, setOrphanedHidden] = useState(false);
@@ -370,9 +372,11 @@ export function ProjectPolicyNotice({
         {said !== undefined && ` ${said}`}
       </p>
     );
-  const hidePress = () => setPressHiddenAt(state.digest);
+  const offered = canAccept && !first;
+  const pressKey = `${state.digest}\n${offered ? "offered" : "withheld"}`;
+  const hidePress = () => setPressHiddenAt(pressKey);
   const pressed =
-    press === null || pressHiddenAt === state.digest ? null : canAccept && !first ? (
+    press === null || pressHiddenAt === pressKey ? null : offered ? (
       <Notice
         cause="policy-press"
         label="The project's policy"

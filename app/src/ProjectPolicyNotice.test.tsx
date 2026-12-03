@@ -414,6 +414,26 @@ describe("the project's policy (Q308a)", () => {
     expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();
   });
 
+  it("a press dismissed while its Accept was withheld shows again, with its Accept, once nothing waits", async () => {
+    // The dialog's Accept changes neither half of the digest, so the hide is keyed on whether
+    // the press's Accept is offered too: the move from withheld to offered shows it again.
+    let state: PolicyState = { ...LOOSENED, press: PRESS, digest: "d1+p1" };
+    mockIPC((cmd) => (cmd === "project_policy_state" ? state : null), {
+      shouldMockEvents: true,
+    });
+    const { container } = render(<ProjectPolicyNotice plane={PLANE} canAccept />);
+    await waitFor(() =>
+      expect(screen.getByText(/waits for you in its own dialog first/)).toBeTruthy(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(container.querySelector('[data-cause="policy-press"]')).toBeNull());
+    // The dialog's Accept: nothing waits now, and the digest is the same.
+    state = { ...QUIET, press: PRESS, digest: "d1+p1" };
+    await act(() => emit(PREREQUISITES_CHANGED, { plane: PLANE, list: [] }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy());
+    expect(container.querySelector('[data-cause="policy-press"]')).not.toBeNull();
+  });
+
   it("never offers the press's Accept to a page that is not the window", async () => {
     core({ ...QUIET, press: { ...PRESS, reason: "past-the-cap" } });
     render(<ProjectPolicyNotice plane={PLANE} canAccept={false} />);
