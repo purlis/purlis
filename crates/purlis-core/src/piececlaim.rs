@@ -816,24 +816,28 @@ pub(crate) fn take_for_removal(
     }
 }
 
-/// How many lines `ws`'s piece log holds now: where [`live_with_claims_since`] starts.
-pub(crate) fn lines_logged(plane: &Path, ws: &str) -> usize {
-    pieces::events(plane, ws).len()
+/// **What `ws`'s piece logs held when taken**: where [`live_with_claims_since`] starts.
+#[derive(Debug, Clone)]
+pub(crate) struct ClaimsLogged(usize);
+
+/// [`ClaimsLogged`] for `ws`, now.
+pub(crate) fn claims_logged(plane: &Path, ws: &str) -> ClaimsLogged {
+    ClaimsLogged(pieces::events(plane, ws).len())
 }
 
 /// **`live`, with every chat that claimed a folder in `ws` since** the piece log held `since`
-/// lines ([`lines_logged`]): a chat that claims after who is open was read is open, whatever
+/// lines ([`claims_logged`]): a chat that claims after who is open was read is open, whatever
 /// that read said. `None` stays `None`, and every claimed folder is kept; so does a log shorter
 /// than `since`, since what came after cannot be told.
 pub(crate) fn live_with_claims_since(
     plane: &Path,
     ws: &str,
     live: Option<Vec<Live>>,
-    since: usize,
+    since: &ClaimsLogged,
 ) -> Option<Vec<Live>> {
     let mut live = live?;
     let events = pieces::events(plane, ws);
-    let after = events.get(since..)?;
+    let after = events.get(since.0..)?;
     let text = |e: &Value, key: &str| {
         e.get(key)
             .and_then(Value::as_str)

@@ -436,11 +436,11 @@ fn claim_for_a_chat(
     if !matches!(asked.asker.judged(), piececlaim::Judged::ByAChat(_)) {
         return Ok(piececlaim::Took::Nothing);
     }
-    let since = piececlaim::lines_logged(plane, &at.workspace);
+    let since = piececlaim::claims_logged(plane, &at.workspace);
     let mut open = super::who_is_open(asked);
     let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
         .map_err(PruneKept::HeldOpen)?;
-    open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, since);
+    open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, &since);
     if let Some(kept) = holder(plane, asked, at, path, &open) {
         return Err(kept);
     }
