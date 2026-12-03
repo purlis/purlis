@@ -21,6 +21,7 @@ use purlis_core::worktree::git::Isolated;
 use super::support::{self, git};
 
 mod a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch;
+mod a_cached_merged_answer_off_the_local_tip_finishes_nothing;
 mod a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title;
 mod a_held_finished_folder_is_heard_as_held;
 mod a_negative_answer_lasts_a_day_and_a_positive_one_until_the_list_names_it;
@@ -33,6 +34,7 @@ mod an_old_reader_reads_an_unknown_removed_variant_without_error;
 mod as_poll_secs_is_the_one_conversion_to_the_poller;
 mod each_open_and_timer_trigger_yields_its_scope_delay_and_forge;
 mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the_first_trigger;
+mod forge_data_cannot_finish_a_folder;
 #[cfg(unix)]
 mod intent;
 #[cfg(unix)]

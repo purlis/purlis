@@ -65,6 +65,7 @@ pub(crate) fn every_held_project(
     time: Arc<dyn Time>,
     sends: crate::reposevents::Sends,
     watches: Arc<crate::mergewatch::MergeWatches>,
+    seen: Arc<crate::mergeseen::MergesSeen>,
 ) -> Starts {
     starting(
         time,
@@ -77,6 +78,7 @@ pub(crate) fn every_held_project(
             sends: Some(sends),
             measuring: Some(Measuring::real()),
             watches: Some(watches),
+            seen: Some(seen),
             ..Hands::default()
         },
     )
@@ -138,6 +140,9 @@ pub(crate) struct Hands {
     pub(crate) measuring: Option<Measuring>,
     /// The merge watches its listings tell and its RequestCache comes from (C2).
     pub(crate) watches: Option<Arc<crate::mergewatch::MergeWatches>>,
+    /// What a changed list makes due (C3.1): it hands this sweeper its `PrMergeSeen`, and its
+    /// fresh runs ask the forge through it. `None` asks no forge.
+    pub(crate) seen: Option<Arc<crate::mergeseen::MergesSeen>>,
 }
 
 /// **A test's**: on `time`, counting its work in `counts`, with its app state in `state`, and
@@ -347,9 +352,29 @@ fn starting(
             || Arc::new(purlis_core::finished::RequestCache::new(Arc::clone(&time))),
             |watches| watches.cache(&root),
         );
+        // A fresh run asks the forge through what a changed list makes due (C3.1), which hands
+        // this project's sweeper its merges; with none, it asks nothing.
+        let ask: crate::mergeseen::Asks = match &hands.seen {
+            Some(seen) => {
+                let held = Arc::downgrade(held);
+                seen.handing(
+                    &root,
+                    Arc::new(move |trigger, scope| {
+                        if let Some(held) = held.upgrade() {
+                            held.hand_to_sweeper(trigger, scope);
+                        }
+                    }),
+                );
+                seen.asks(root.clone())
+            }
+            None => Arc::new(|ws: &str, repo: &str, branch: &str| {
+                purlis_core::finished::Forges::unasked()(ws, repo, branch)
+            }),
+        };
         let listed = hands.watches.as_ref().map(|watches| {
             let told = TellsTheWatches {
                 watches: Arc::clone(watches),
+                seen: hands.seen.clone(),
                 plane: root.clone(),
             };
             Arc::new(
@@ -374,6 +399,7 @@ fn starting(
                     state,
                     measure: real_measure.clone(),
                     cache: Arc::clone(&cache),
+                    ask: Arc::clone(&ask),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),
@@ -446,12 +472,16 @@ impl Status for TellingStatus {
 /// its project is let go of, and none of its clones is watched.
 struct TellsTheWatches {
     watches: Arc<crate::mergewatch::MergeWatches>,
+    seen: Option<Arc<crate::mergeseen::MergesSeen>>,
     plane: std::path::PathBuf,
 }
 
 impl Drop for TellsTheWatches {
     fn drop(&mut self) {
         self.watches.let_go(&self.plane);
+        if let Some(seen) = &self.seen {
+            seen.let_go(&self.plane);
+        }
     }
 }
 

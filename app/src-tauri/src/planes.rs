@@ -3350,9 +3350,7 @@ impl Held {
     }
 
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
-    /// has none.
-    // V2.4 reads it in the window; until then its tests do.
-    #[cfg(test)]
+    /// has none. A merge the watch saw hands it its `PrMergeSeen` (C3.1).
     pub fn hand_to_sweeper(
         &self,
         trigger: purlis_core::sweep::Trigger,

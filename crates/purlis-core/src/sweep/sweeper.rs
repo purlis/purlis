@@ -386,6 +386,9 @@ pub struct Run<'a> {
     pub stopped: &'a (dyn Fn() -> bool + Sync),
     /// The RequestCache it answers from (R-087, R-222).
     pub cache: &'a crate::finished::RequestCache,
+    /// **How a fresh run asks the forge on a cache miss** (C3.1, R-218): `by_head` of a
+    /// workspace's repo's branch. A cache-only run never asks it.
+    pub ask: &'a (dyn Fn(&str, &str, &str) -> crate::finished::Request + Sync),
 }
 
 /// **Who is open, not known** (R-069): every folder is kept, and no claim is judged.
@@ -398,7 +401,7 @@ pub fn not_known() -> OpenChats {
 }
 
 /// **One step of the sweeper** (R-627): `pending` run as `sweep::run` in `Mode::Propose`, with a
-/// forge that answers only from the cache. Every per-run count is taken here, in the caller's
+/// forge that answers from the cache, and, for a fresh run, asks [`Run::ask`] on a miss. Every per-run count is taken here, in the caller's
 /// scope: the sweeper's thread enters its handed scope around it.
 pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
     run_once_heard(pending, with, &|_| {})
@@ -429,10 +432,9 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
         },
         who: &who,
         isolation: with.isolation,
-        // A fresh run answers from the cache and asks no forge on a miss until C3.1 brings the
-        // one it asks; a cache-only run answers from the cache alone, which the merge watches
-        // fill (C2).
-        forge: pending.forges(crate::finished::Forges::unasked(), with.cache),
+        // A fresh run answers from the cache and asks `with.ask` on a miss, keeping what it
+        // heard (C3.1); a cache-only run answers from the cache alone (C2).
+        forge: pending.forges(with.ask, with.cache),
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
@@ -553,6 +555,8 @@ pub struct Real {
     pub state: PathBuf,
     /// The RequestCache its runs answer from (R-222, R-087): the app's merge watches fill it.
     pub cache: Arc<crate::finished::RequestCache>,
+    /// How its fresh runs ask the forge on a cache miss (C3.1): [`Run::ask`].
+    pub ask: Arc<dyn Fn(&str, &str, &str) -> crate::finished::Request + Send + Sync>,
     /// The project's measure worker (D2); none where it did not start.
     pub measure: Option<Arc<crate::measure::worker::Worker>>,
 }
@@ -581,6 +585,7 @@ impl Steps for Real {
                 limits: &limits,
                 stopped,
                 cache: &self.cache,
+                ask: &*self.ask,
             },
             heard,
         )

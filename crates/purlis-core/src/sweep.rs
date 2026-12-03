@@ -1848,6 +1848,7 @@ pub mod kept;
 pub mod manifest;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
+pub mod merges;
 pub mod mounts;
 mod reading;
 #[cfg(unix)]

@@ -204,6 +204,7 @@ mod loginitems;
 mod mcpfailed;
 mod measure;
 mod memories;
+mod mergeseen;
 mod mergewatch;
 pub mod nativecrash;
 mod nativewindow;
@@ -5007,14 +5008,17 @@ pub fn run() {
                 });
             app.manage(batches.clone());
             // The merge watches (C2): one per forge account, on the one clock every project's
-            // sweeper waits on, hidden until a window says what it shows. What a changed list
-            // makes due is C3.1's; until then each answer is handed on unread.
+            // sweeper waits on, hidden until a window says what it shows. Each answer is heard
+            // by what a changed list makes due (C3.1), which hands each project's sweeper its
+            // merges and asks the forge for its fresh runs.
             let app_clock: std::sync::Arc<dyn purlis_core::forge::budget::Time> =
                 std::sync::Arc::new(purlis_core::forge::budget::SystemClock::new());
+            let merges_seen = mergeseen::MergesSeen::for_the_app();
             let merge_watches = mergewatch::MergeWatches::for_the_app(
                 std::sync::Arc::clone(&app_clock),
-                std::sync::Arc::new(|_, _| {}),
+                merges_seen.hears(),
             );
+            merges_seen.attach(&merge_watches);
             mergewatch::hold_for_the_app(&merge_watches);
             app.manage(sweeper::AppClock(std::sync::Arc::clone(&app_clock)));
             app.manage(std::sync::Arc::clone(&merge_watches));
@@ -5415,6 +5419,7 @@ pub fn run() {
                         )
                     },
                     merge_watches,
+                    merges_seen,
                 ))
                 .telling_activity({
                     let window = app.handle().clone();

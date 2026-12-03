@@ -42,6 +42,7 @@ use purlis_core::forge::poll::{self, Focus, Poller, WatchKey};
 use purlis_core::forge::pr::{Asking, Closed, Polled};
 use purlis_core::forge::{Account, Caller, ForgeError};
 use purlis_core::forklock::counting::Carried;
+use purlis_core::sweep::ListedFolder;
 use purlis_core::sweep::sweeper::Listing;
 
 /// What one read of a closed list answered.
@@ -125,6 +126,9 @@ struct Inner {
     clones: BTreeMap<CloneAt, Option<WatchKey>>,
     watches: BTreeMap<Account, MergeWatch>,
     caches: BTreeMap<PathBuf, Arc<RequestCache>>,
+    /// Each watched clone's folders, as its project's last listing named them: what a changed
+    /// list is matched against (C3.1).
+    folders: BTreeMap<CloneAt, Vec<ListedFolder>>,
 }
 
 fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -181,6 +185,13 @@ impl MergeWatches {
                 repo: repo.clone(),
             };
             if with_folders.contains(repo.as_str()) {
+                let folders: Vec<ListedFolder> = listing
+                    .folders
+                    .iter()
+                    .filter(|one| !one.gone && one.folder.repo == *repo)
+                    .cloned()
+                    .collect();
+                lock(&self.inner).folders.insert(at.clone(), folders);
                 self.watch_clone(at);
             } else {
                 self.unwatch_clone(&at);
@@ -229,6 +240,7 @@ impl MergeWatches {
     /// Watch clone `at` no more. Its repo stays watched while another clone reads it.
     pub(crate) fn unwatch_clone(&self, at: &CloneAt) {
         let mut inner = lock(&self.inner);
+        inner.folders.remove(at);
         let Some(Some(key)) = inner.clones.remove(at) else {
             return;
         };
@@ -266,6 +278,29 @@ impl MergeWatches {
         for at in clones {
             self.unwatch_clone(&at);
         }
+    }
+
+    /// **The repo clone `at` is read as** on its forge; `None` where it is not watched, or has
+    /// no forge or sign-in.
+    pub(crate) fn key_of(&self, at: &CloneAt) -> Option<WatchKey> {
+        lock(&self.inner).clones.get(at).cloned().flatten()
+    }
+
+    /// **Every watched clone that reads as `key`**, with its folders as its project's last
+    /// listing named them (C3.1): what a changed list of `key`'s repo is matched against.
+    pub(crate) fn clones_of(&self, key: &WatchKey) -> Vec<(CloneAt, Vec<ListedFolder>)> {
+        let inner = lock(&self.inner);
+        inner
+            .clones
+            .iter()
+            .filter(|(_, read_as)| read_as.as_ref() == Some(key))
+            .map(|(at, _)| {
+                (
+                    at.clone(),
+                    inner.folders.get(at).cloned().unwrap_or_default(),
+                )
+            })
+            .collect()
     }
 
     /// **The window's focus** (R-228): takes effect at once. Showing a window after a hidden
