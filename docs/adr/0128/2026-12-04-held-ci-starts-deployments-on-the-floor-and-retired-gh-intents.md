@@ -1,8 +1,11 @@
 # Amendment 2026-12-04: held CI starts, deployments on the floor, and retired `gh` intents
 
-Amends the amendment of 2026-11-27, "forge operations under policy", §6 (the fixed forge floor)
-and §10 (refusal text), and the amendment of 2026-12-01, "the route carries a workflow dispatch on
-a chat's own branch" (#8381). It records the person's four rulings of 2026-12-04 on the forge
+Amends [ADR 0128](../0128-your-sign-in-brokered-one-approach-for-every-forge.md), D8 (held acts);
+the amendment of 2026-11-22, "the route carries GitLab CI and land reads", which refuses GitLab's
+`play` as `Refusal::Approval`; the amendment of 2026-11-27, "forge operations under policy", §6
+(the fixed forge floor), §10 (refusal text) and its Phasing line "deployments: a deployment's and
+its status's creation, or a floor entry"; and the amendment of 2026-12-01, "the route carries a
+workflow dispatch on a chat's own branch" (#8381). It records the person's four rulings of 2026-12-04 on the forge
 questions left open by #7784, #7777, #7808 and the `purlis forge` epic (#8825). Docs only.
 
 ## What was open
@@ -35,23 +38,25 @@ The person's rulings of 2026-12-04.
   row is decided by no policy, as a fork is (§2's "held, no action").
 
 The 2026-12-01 refusals `NotListed`, `DefaultBranch`, `Protected` and `NotOwned` become the held
-act. The ones that say a request is not well formed stay refusals, because the Ask could not show
-what would run: a numeric workflow id (`ById`), no `ref`, a ref that is not a branch (a tag, any
-other `refs/…`, a commit SHA), a fork's branch, a body key outside `ref` and `inputs`, and a
-query. A held dispatch is still sent as `refs/heads/<branch>`. The steward accepted this reading,
-malformed dispatches refused rather than held, on 2026-12-04.
+act. Malformed and non-branch dispatch targets stay refused, not held: a numeric workflow id
+(`ById`), a workflow name with a `/`, an encoded `/` (`%2F`, or `%252F` once decoded), a `\` or a
+`..`, no `ref`, a ref that is not a branch (a tag, any other `refs/…`, a commit SHA), a fork's
+branch, a body key outside `ref` and `inputs`, and a query. This is the steward's reading,
+accepted on 2026-12-04, and stricter than the ruling's words: the person ruled on dispatches of
+another workflow or ref, and a malformed request is not one to ask about. A held dispatch is
+still sent as `refs/heads/<branch>`.
 
 ### 2. GitLab job `play` and pipeline create are held acts
 
 They leave the floor (§6) and join the held acts (D8). The Ask shows the job, or the pipeline's
-ref, and **every variable** with its value, and the person presses Allow each time. No answer
+ref, and **every variable and every input** with its value, and the person presses Allow each time. No answer
 stands, and no policy makes either unheld.
 
 - **`play`:** `POST projects/{id}/jobs/{job_id}/play`, with its `job_variables_attributes`. This
   amends the 2026-11-22 amendment, "the route carries GitLab CI and land reads", which refused it
   as `Refusal::Approval`.
-- **Pipeline create:** `POST projects/{id}/pipeline`, with or without `variables` (and `inputs`).
-  This answers the 2026-12-01 amendment's `DispatchRef::GitLab`, "a separate question", for this
+- **Pipeline create:** `POST projects/{id}/pipeline`, held whether or not it carries `variables`
+  or `inputs`: a chat starting a pipeline is the act the person presses for. This answers the 2026-12-01 amendment's `DispatchRef::GitLab`, "a separate question", for this
   route.
 - **Still on the floor:** pipeline schedules, and the pipeline triggers (`trigger/pipeline`,
   `ref/{ref}/trigger/pipeline`), which carry a trigger token. A job's retry and every cancel stay
@@ -82,8 +87,14 @@ them:
   `deployments/{id}/statuses`, `deployments/{id}/statuses/{status_id}`), and an environment's
   deployment views (`environments/{name}/deployment-branch-policies` and
   `environments/{name}/deployment_protection_rules`, and their `apps`), with any method.
-- **GitLab:** `projects/:id/deployments` and everything under it (`deployments/:deployment_id`,
+- **GitLab:** `projects/{id}/deployments` and everything under it (`deployments/{deployment_id}`,
   its `merge_requests` and `approval`), with any method.
+- **GraphQL, on either forge:** a deployment field read and a deployment mutation, as the REST
+  routes are: GitHub's `deployments` and `latestDeployment` connections, a `Deployment` or
+  `DeploymentStatus` reached by `node` or `nodes`, and the `createDeployment`,
+  `createDeploymentStatus` and `deleteDeployment` mutations; GitLab's `deployment` and
+  `deployments` fields and its deployment mutations. A document that names one, in a query or a
+  mutation, with its aliases and fragments resolved, is refused whole.
 
 GitHub's deployment reads are already refused today, as `NotOnList` ("not on the list": no row
 maps them, verdict census #8854). The floor makes that permanent: it is a fixed refusal that no
@@ -105,11 +116,12 @@ The floor's list changes in four lines:
   `ref/{ref}/trigger/pipeline`.
 - A new entry: **deployments and their statuses, read or written**: GitHub's
   `repos/{o}/{r}/deployments*` (deployments, their statuses) and an environment's deployment
-  views, and GitLab's `projects/:id/deployments*`, with any method, a `GET` included (ruling 4).
+  views, and GitLab's `projects/{id}/deployments*`, with any method, a `GET` included, and their
+  GraphQL fields and mutations (ruling 4).
 
 `dispatches` still belongs to `repository_dispatch`'s entry; `workflow_dispatch` leaves it by the
 2026-12-01 row and the held act of ruling 1. The floor's proof (every floor request refused under
-the most permissive policy, Cedar never asked) now covers deployments, their reads included, and no
+the most permissive policy, Cedar never asked) now covers deployments, their reads and GraphQL fields included, and no
 longer covers `play` or pipeline create, which are proved held under that policy instead.
 
 ## §10 as amended: a new kind of refusal
