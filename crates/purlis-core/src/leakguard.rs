@@ -986,7 +986,7 @@ fn flag_values<'a>(flag: &str, rest: &'a [String]) -> Vec<&'a str> {
             let Some(at) = cluster.find(letter) else {
                 continue;
             };
-            let tail = &cluster[at + 1..];
+            let tail = &cluster[at + letter.len_utf8()..];
             if tail.is_empty() {
                 out.extend(next());
             } else {
@@ -2160,8 +2160,13 @@ impl Sources {
     /// begins, its quotes still open there, or `None` where that place cannot be found in it.
     fn add_tails(&mut self, text: &str, whole: Option<&str>) {
         let mut at: Vec<usize> = Vec::new();
-        if text.starts_with('-') && !text.starts_with("--") && text.len() > 2 {
-            at.push(2);
+        // A one-letter flag's value starts after the letter, which may be wider than a byte
+        // (`-¡x`): cut on the letter's edge, never at byte 2 (#8771).
+        if let Some(flag) = text.strip_prefix('-').and_then(|rest| rest.chars().next())
+            && flag != '-'
+            && 1 + flag.len_utf8() < text.len()
+        {
+            at.push(1 + flag.len_utf8());
         }
         if let Some(eq) = text.find('=') {
             at.push(eq + 1);
@@ -3070,6 +3075,52 @@ mod tests {
         assert!(reason(&format!("ag -f TOKEN {vault}")).is_some());
         assert!(reason(&format!("ag --follow TOKEN {vault}")).is_some());
         assert_eq!(file_operands("ag", &words("ag -f TOKEN a.txt")), ["a.txt"]);
+    }
+
+    /// The guard answers `cmd`, a one-letter flag spelled with `flag` beside a substitution, in
+    /// both shapes the proptest found (#8771), without a panic.
+    fn a_wide_flag_letter_gets_an_answer(flag: char) {
+        let state = std::path::Path::new("/nonexistent-plane-state");
+        for cmd in [
+            format!("A{flag}``-{flag}`# "),
+            format!("-{flag}\"\"'`'"),
+            format!("cat -{flag}$x"),
+        ] {
+            let _ = leak_reason(&cmd, "", state);
+        }
+    }
+
+    #[test]
+    fn a_flag_letter_two_bytes_wide_inverted_exclamation_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('¡');
+    }
+
+    #[test]
+    fn a_flag_letter_two_bytes_wide_cent_sign_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('¢');
+    }
+
+    #[test]
+    fn a_flag_letter_two_bytes_wide_currency_sign_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('¤');
+    }
+
+    #[test]
+    fn a_flag_letter_three_bytes_wide_ligature_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('\u{fb0a}');
+    }
+
+    #[test]
+    fn a_flag_letter_four_bytes_wide_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('🕴');
+    }
+
+    /// A wide flag letter's value is indexed from after the whole letter: `-¡$x`'s tail is `$x`.
+    #[test]
+    fn a_wide_flag_letters_value_is_indexed_after_the_letter() {
+        let mut sources = Sources::default();
+        sources.add_tails("-¡$x", Some("-¡$x"));
+        assert!(sources.by_tail.contains_key("$x"), "{:?}", sources.by_tail);
     }
 
     proptest! {
