@@ -3980,6 +3980,30 @@ mod tests {
         assert!(release_floor_reason(&case, true).is_some(), "{case}");
     }
 
+    /// **A reference filled in from a number is not a reason to read the line again** (#8686's
+    /// padded line): `"repos/o/r/pulls/$(echo 5)"` past the program is one word of digits
+    /// however the shell fills it in, so a line of thousands of them is read once, with each
+    /// substitution's body, and not a second time with every number written out. Counted, not
+    /// timed: the second reading doubled what the floor read.
+    #[test]
+    fn a_line_of_references_filled_in_with_numbers_is_read_once() {
+        let mut cmd = String::from("gh api repos/o/r/pulls/5");
+        for i in 0..3000 {
+            cmd.push_str(&format!(
+                " -H \"X-k{i}: a$N$M\" \"repos/o/r/pulls/${{N}}/$(echo {i})\" w{i}"
+            ));
+        }
+        let (said, read) = metered(&cmd, true);
+        assert_eq!(said, None);
+        // The line, and each `echo {i}` body as a line of its own.
+        let bodies: usize = (0..3000).map(|i| format!("echo {i}").len()).sum();
+        assert!(
+            read <= cmd.len() + bodies,
+            "read {read} of a line of {} and bodies of {bodies}",
+            cmd.len()
+        );
+    }
+
     /// What a run really sends — a long pull request body in a substitution, a long script fed
     /// to a shell — is read whole, inside the budget, and not refused for its length.
     #[test]
