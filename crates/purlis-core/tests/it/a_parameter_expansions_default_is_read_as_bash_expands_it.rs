@@ -706,7 +706,10 @@ fn the_ordinary_uses_of_a_default_still_pass() {
         "echo \"${x:-line1\nline2}\"",
         "echo ${x:-$(date)}",
         "echo \"${x:-$(date)}\" # stamp",
-        "VERSION=${VERSION:-$(git describe --tags)}\n# build it\nmake VERSION=$VERSION",
+        // Quoted: unquoted, `$VERSION` is a word split from a value the line sets from a
+        // substitution, which the merge floor holds for a program that may run its words, as
+        // `make` may (#8686, `a_split_substitution_is_held_whatever_its_default`).
+        "VERSION=${VERSION:-$(git describe --tags)}\n# build it\nmake VERSION=\"$VERSION\"",
         "BASE=${BASE:-$(git merge-base origin/main HEAD)} # the base\ngit diff $BASE",
         ": ${x:-$(true)}\n# a comment\necho hi",
         "cat \"$HOME/notes.txt\" $1 \"$@\"",
@@ -742,6 +745,19 @@ fn the_ordinary_uses_of_a_default_still_pass() {
         if !cmd.contains("# trailing") {
             assert!(mergehold::held(cmd).is_none(), "held: {cmd:?}");
         }
+    }
+}
+
+/// The merge floor holds a word the shell splits from a value the line sets from a substitution
+/// (#8686), whether or not a default gives it: the default is not what holds it, and taking it
+/// changes nothing.
+#[test]
+fn a_split_substitution_is_held_whatever_its_default() {
+    for cmd in [
+        "VERSION=$(git describe --tags)\nmake VERSION=$VERSION",
+        "VERSION=${VERSION:-$(git describe --tags)}\n# build it\nmake VERSION=$VERSION",
+    ] {
+        assert!(mergehold::held(cmd).is_some(), "not held: {cmd:?}");
     }
 }
 
