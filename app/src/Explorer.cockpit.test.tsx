@@ -105,7 +105,10 @@ function core(apart: AheadBehind | string, status: unknown = STATUS) {
               ],
               more: 0,
             };
-      if (cmd === "branch_status") return status;
+      if (cmd === "branch_status") {
+        if (typeof status === "string") throw status;
+        return status;
+      }
       if (cmd === "branch_ahead_behind") {
         if (typeof apart === "string") throw apart;
         return apart;
@@ -134,13 +137,15 @@ function draw({
   onPress = () => {},
   onFocus = () => {},
   plane = PLANE,
+  state = STATE,
 }: {
   offers?: Catalogued;
   onPress?: (offer: Offer) => void;
   onFocus?: (focus: Place | undefined) => void;
   plane?: PlaneId;
+  state?: WorkspaceState;
 } = {}) {
-  return render(cockpit({ offers, onPress, onFocus, plane }));
+  return render(cockpit({ offers, onPress, onFocus, plane, state }));
 }
 
 /** The cockpit as `draw` draws it, for drawing it again with other props. */
@@ -149,18 +154,20 @@ function cockpit({
   onPress = () => {},
   onFocus = () => {},
   plane,
+  state = STATE,
 }: {
   offers?: Catalogued;
   onPress?: (offer: Offer) => void;
   onFocus?: (focus: Place | undefined) => void;
   plane: PlaneId | undefined;
+  state?: WorkspaceState;
 }) {
   return (
     <ChatsHere.Provider value={fixedChats(nothingKnown)}>
       <Explorer
         plane={plane}
         workspace="alpha"
-        state={STATE}
+        state={state}
         chats={[WORKING, ELSEWHERE]}
         spot={undefined}
         onPick={() => {}}
@@ -176,7 +183,7 @@ function cockpit({
 }
 
 /** The narrowed head (N2.1, R-380): its surface, named for the place. */
-const header = () => screen.getByRole("region", { name: "Only fix/one, svc" });
+const header = () => screen.getByRole("region", { name: "Explorer: only fix/one, svc" });
 /** Line two's facts (R-381, R-440's later part). */
 const facts = () => header().querySelector('[data-part-of="facts"]');
 
@@ -227,6 +234,38 @@ describe("the branch cockpit", () => {
     const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     await within(tree).findByRole("row", { name: /README\.md/ });
     expect(screen.queryByText(/^Reading the files of/)).toBeNull();
+  });
+
+  it("copies git's branch from the head (R-381)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    core({ ahead: 0, behind: 0, base: "main" });
+    draw();
+
+    await userEvent.click(within(header()).getByRole("button", { name: "Copy branch name" }));
+    expect(writeText).toHaveBeenCalledWith("fix/one");
+  });
+
+  it("copies nothing on a detached HEAD, never the folder's name (#8810)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    core({ ahead: 0, behind: 0, base: "main" });
+    draw({ state: { ...STATE, pieces: { svc: [{ ...ONE, branch: null }] } } });
+
+    const head = screen.getByRole("region", { name: "Explorer: only one, svc" });
+    const copy = within(head).getByRole("button", { name: "Copy branch name" });
+    expect(copy).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(copy);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("says both troubles when how far it is and what it changed both fail to read (#8810)", async () => {
+    core("git could not count the branch", "git could not read the status");
+    draw();
+
+    const said = await within(header()).findByRole("alert");
+    expect(said).toHaveTextContent("git could not count the branch");
+    expect(said).toHaveTextContent("git could not read the status");
   });
 
   it("reads a status the core answers with null as no changes read yet, and draws on (#8810)", async () => {
@@ -457,7 +496,7 @@ describe("the branch cockpit", () => {
           />
         </ChatsHere.Provider>,
       );
-    const cockpitDrawn = () => screen.queryByRole("region", { name: /^Only / }) !== null;
+    const cockpitDrawn = () => screen.queryByRole("region", { name: /^Explorer: only / }) !== null;
 
     drawWith({ ...STATE, pieces: {}, piecesRefused: { svc: "git refused" } });
     expect(cockpitDrawn()).toBe(false);
@@ -548,7 +587,7 @@ describe("a repo's own folder's cockpit (#1152)", () => {
     const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc");
     drawRepo(REPO_STATE, new Map([[merge.id, merge]]));
 
-    const head = screen.getByRole("region", { name: "Only svc" });
+    const head = screen.getByRole("region", { name: "Explorer: only svc" });
     expect(within(head).getByRole("heading", { name: "Explorer: only svc" })).toBeTruthy();
     // A repo's own folder reads "on main", with none of Merge, Done and Copy branch name (R-381).
     await waitFor(() =>
@@ -566,11 +605,11 @@ describe("a repo's own folder's cockpit (#1152)", () => {
   it("stands while the workspace holds the repo, and not once it is gone", () => {
     core({ ahead: 0, behind: 0, base: null });
     drawRepo(REPO_STATE);
-    expect(screen.queryByRole("region", { name: "Only svc" })).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Explorer: only svc" })).not.toBeNull();
     cleanup();
 
     drawRepo({ ...REPO_STATE, panels: { ...PANELS, repos: [] } });
-    expect(screen.queryByRole("region", { name: "Only svc" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Explorer: only svc" })).toBeNull();
   });
 });
 
@@ -604,7 +643,7 @@ describe("the cockpit beside the Repos view (#1737)", () => {
       </ChatsHere.Provider>,
     );
     // The cockpit is Explorer's; the Repos view keeps its tree, and the trouble with it.
-    expect(screen.getByRole("region", { name: "Only fix/one, svc" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Explorer: only fix/one, svc" })).toBeTruthy();
     expect(screen.getByRole("treegrid", { name: "Repos and branches" })).toBeTruthy();
     expect(said()).toBe(1);
     expect(

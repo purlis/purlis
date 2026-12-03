@@ -134,7 +134,9 @@ function contrastOf(a: string, b: string): number {
  *  matrix (R-382, R-470's stand-in, D28.29). */
 async function hovering_each_head_button_shows_its_hover_step(head: HTMLElement) {
   const role = getComputedStyle(head).backgroundColor;
-  for (const button of pressables(head).filter((one) => !one.hasAttribute("disabled"))) {
+  for (const button of pressables(head).filter(
+    (one) => one.getAttribute("aria-disabled") !== "true",
+  )) {
     await userEvent.hover(button);
     await waitFor(() => expect(button).toHaveAttribute("data-hovered"));
     const edge = getComputedStyle(button);
@@ -183,7 +185,7 @@ async function atRest() {
  *  cap's room (`ways_back_out_shows_only_the_name_after_its_mark`, R-380, R-438, R-440). */
 export const WaysBackOut: Story = {
   play: async ({ canvasElement }) => {
-    const head = await headOf(canvasElement, "Only narrow-the-explorer, purlis");
+    const head = await headOf(canvasElement, "Explorer: only narrow-the-explorer, purlis");
     // ways_back_out_shows_only_the_name_after_its_mark
     const title = within(head).getByRole("heading", {
       name: "Explorer: only narrow-the-explorer, purlis",
@@ -232,7 +234,7 @@ export const WaysBackOut: Story = {
 export const NarrowedToY: Story = {
   parameters: { narrowedTo: Y },
   play: async ({ canvasElement }) => {
-    const head = await headOf(canvasElement, "Only repos-view-rows, purlis");
+    const head = await headOf(canvasElement, "Explorer: only repos-view-rows, purlis");
     // No chat works in Y: no count is drawn, and its room is kept (R-439).
     await expect(within(head).queryByRole("button", { name: /chats? in this/ })).toBeNull();
     await the_title_is_cut_the_same_with_one_and_two_chats(head);
@@ -246,7 +248,7 @@ export const NarrowedToY: Story = {
  *  (`the_keyboard_reaches_every_head_control_in_reading_order`, R-381). */
 export const KeyboardOnly: Story = {
   play: async ({ canvasElement }) => {
-    const head = await headOf(canvasElement, "Only narrow-the-explorer, purlis");
+    const head = await headOf(canvasElement, "Explorer: only narrow-the-explorer, purlis");
     const order = [
       "1 chat in this branch",
       "Collapse all folders",
@@ -279,7 +281,7 @@ export const OwnFolderHead: Story = {
     ].map((one) => ({ ...one, cwd: "/Users/dev/charter/workspaces/smart-ide/repos/site/src" })),
   },
   play: async ({ canvasElement }) => {
-    const head = await headOf(canvasElement, "Only site");
+    const head = await headOf(canvasElement, "Explorer: only site");
     await expect(within(head).getByRole("heading", { name: "Explorer: only site" })).toBeVisible();
     await expect(head.querySelector('[data-part-of="facts"]')).toHaveTextContent(/^site · on main/);
     await expect(
@@ -308,7 +310,7 @@ export const TheLongNameInTheHead: Story = {
     ],
   },
   play: async ({ canvasElement }) => {
-    const head = await headOf(canvasElement, `Only ${A_VERY_LONG_BRANCH_NAME}, purlis`);
+    const head = await headOf(canvasElement, `Explorer: only ${A_VERY_LONG_BRANCH_NAME}, purlis`);
     const name = head.querySelector<HTMLElement>('[data-scope="explorer-head"][data-part="name"]');
     await expect(name).not.toBeNull();
     await untilFitted(name as HTMLElement);
@@ -333,7 +335,7 @@ export const HeadAtTwiceTheText: Story = {
   decorators: [atTwiceTheText],
   play: async ({ canvasElement }) => {
     await expect(getComputedStyle(document.documentElement).fontSize).toBe("28px");
-    const head = await headOf(canvasElement, "Only narrow-the-explorer, purlis");
+    const head = await headOf(canvasElement, "Explorer: only narrow-the-explorer, purlis");
     const faults: string[] = [];
     const page = document.scrollingElement ?? document.documentElement;
     if (page.scrollWidth > page.clientWidth)
