@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796341211428,
+  "lastUpdate": 1796341911860,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -67914,6 +67914,48 @@ window.BENCHMARK_DATA = {
             "value": 100.599525,
             "unit": "ms",
             "extra": "median of 5 runs: 100.361, 100.434, 100.600, 101.612, 102.551 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9150ff7d031ae487b0778778f0cb4b8a8ee78918",
+          "message": "ADR 0128, amended 2026-12-04: held CI starts, deployments on the floor, retired gh intents (#8865)\n\n* ADR 0128, amended 2026-12-04: held CI starts, deployments on the floor, retired gh intents\n\nRecords the person's four forge rulings of 2026-12-04: the 2026-12-01\nworkflow_dispatch rule stands and any other dispatch is held (#7784's\npermit path dropped); GitLab job play and pipeline create leave the floor\nfor held acts; a gh intent purlis forge covers is retired by a refusal in\ncode keyed on context.via, a new kind in §10; deployments join the floor.\nDocs only.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YTZ4E4BJH509W57H7V29A8\nPurlis-Persona: steward\n\n* ADR 0128, 2026-12-04: deployments on the floor as reads and writes, per the person's ruling\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YVEZENXFCA33CAVC624D54\nPurlis-Persona: steward\n\n* ADR 0128, 2026-12-04: the Fable review's fixes (header names all it amends, every input shown, stricter dispatch reading, GraphQL deployments, {id} notation)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YVVT3GZE042FNKDCVE813M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T21:42:00Z",
+          "tree_id": "5dd6e6e2bda08282ee9ec8946dc5e712b080f3fc",
+          "url": "https://github.com/purlis/purlis/commit/9150ff7d031ae487b0778778f0cb4b8a8ee78918"
+        },
+        "date": 1796341901166,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.684225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.670, 0.677, 0.684, 0.692, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.344972,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.175, 16.233, 16.345, 16.496, 16.720 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.56066150000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.943, 101.502, 101.561, 102.048, 103.042 ms"
           }
         ]
       }
