@@ -148,6 +148,7 @@ fn asker(cwd: Option<&Path>) -> Asker {
         persona: Some("steward".to_owned()),
         harnessed: true,
         unsandboxed: false,
+        open: crate::gitbroker::Open::FromAsker,
         roots_git_held: false,
         policy: None,
         unreadable: Vec::new(),

@@ -277,7 +277,11 @@ fn remove_one(
                 return Went::Failed(failure(StepKind::Marked, FailWhy::InUse));
             }
         };
-        // Step 2: a chat that holds or stands in it keeps it.
+        // Step 2: a chat that holds or stands in it keeps it, and one that claimed it since its
+        // workspace was first read holds it, whatever the reads said.
+        let mut before = before;
+        before.live =
+            piececlaim::live_with_claims_since(plane, &folder.ws, before.live, &one.claims);
         if let Some(kept) = holder(plane, asked, &at, path.as_deref(), &before) {
             drop(claims);
             return Went::Kept(kept);
@@ -326,7 +330,7 @@ fn remove_one(
     // there while it goes (#3901, #8024): its holder judged and its claim appended in one
     // window of the claims lock, as steps 2 to 5 are, with no process and no host. The
     // person's own takes nothing.
-    let took = match claim_for_a_chat(plane, asked, &at, now) {
+    let took = match claim_for_a_chat(plane, asked, &at, path.as_deref(), &one.claims, now) {
         Ok(took) => took,
         Err(kept) => {
             release(asked.records, &mark, now, Kept::from(kept.clone()).why());
@@ -334,8 +338,17 @@ fn remove_one(
         }
     };
 
-    // Steps 7 to 11 are A3b's: git's registration lock, the manifests, the full judge and the
-    // move to the trash. Until then the folder goes by today's guarded removal, in its checked
+    // Step 9, judged again in place before anything moves (A2.4, #8020): what is not finished
+    // now, or a tip that moved since it was judged, ends the mark `released`, and the folder
+    // and every file in it stay. A3b.1 completes it with git's lock and the manifests.
+    if let Some(kept) = judged_in_place(plane, asked, one, &marked, broker) {
+        release(asked.records, &mark, now, Kept::from(kept.clone()).why());
+        piececlaim::let_go(plane, &at, who, took, false, now);
+        return Went::Kept(kept);
+    }
+
+    // Steps 7, 8, 10 and 11 are A3b's: git's registration lock, the manifests and the move to
+    // the trash. Until then the folder goes by today's guarded removal, in its checked
     // folder, its branch kept through it, after its `git_removing` line: a mark past that line
     // is never released while its folder may be gone (design §3.4, *A full disk*).
     if let Err(why) = asked.records.step(
@@ -411,20 +424,39 @@ fn remove_one(
 }
 
 /// **A chat's claim on `at` for its removal** ([`piececlaim::take_for_removal`]), under the
-/// claims lock, where a chat asks; [`piececlaim::Took::Nothing`] for the person's own. Why it
-/// is kept where another live chat holds it, or the claim cannot be had or written.
+/// claims lock, where a chat asks; [`piececlaim::Took::Nothing`] for the person's own, and for
+/// a chat with no id, judged all the same. Why it
+/// is kept where another live chat holds or stands in it, who is open is not known, or the claim
+/// cannot be had or written.
+///
+/// It is judged by who is open read again just before the lock, with no lock held (R-070), not
+/// by who was open when the chat asked. A claim logged since `since`, taken before the run first
+/// read who is open in the workspace, is a chat's that opened since, so it is counted live
+/// whatever the read said ([`piececlaim::live_with_claims_since`]). No chat claims the folder
+/// once it is marked (A2.3), so what this read adds is a chat that opened before the mark.
 fn claim_for_a_chat(
     plane: &Path,
     asked: &Asked<'_>,
     at: &Located,
+    path: Option<&Path>,
+    since: &piececlaim::ClaimsLogged,
     now: jiff::Timestamp,
 ) -> Result<piececlaim::Took, PruneKept> {
-    let judged = asked.asker.judged();
-    if asked.asker.who.chat.is_none() || !matches!(judged, piececlaim::Judged::ByAChat(_)) {
+    if !matches!(asked.asker.judged(), piececlaim::Judged::ByAChat(_)) {
         return Ok(piececlaim::Took::Nothing);
     }
+    let mut open = super::who_is_open(asked);
     let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
         .map_err(PruneKept::HeldOpen)?;
+    open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, since);
+    if let Some(kept) = holder(plane, asked, at, path, &open) {
+        return Err(kept);
+    }
+    // A chat with no id judges as any chat does, and takes no claim, having none to log.
+    if asked.asker.who.chat.is_none() {
+        return Ok(piececlaim::Took::Nothing);
+    }
+    let judged = piececlaim::Judged::ByAChat(open.live.as_deref());
     piececlaim::take_for_removal(plane, at, asked.asker.who, judged, now).map_err(|not| match not {
         piececlaim::NotTaken::Held(why) | piececlaim::NotTaken::Unrecorded(why) => {
             PruneKept::HeldOpen(why)
@@ -500,6 +532,91 @@ fn links_into(
     finished::linked(there, &mut unread)
         .map(|links| finished::linking_into(&links, &plain(folder)))
         .map_err(|unread| finished::unread_links(&unread))
+}
+
+/// What step 9 says of a folder that moved since it was judged: its branch's commit, or the
+/// branch its folder is on.
+pub(crate) const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
+
+/// **Step 9, a first in-place judge** (A2.4, #8020, design §3.4): `one`, whose `marked` line
+/// is written, read again inside its checked folder, by the reading every cleanup takes
+/// ([`finished::own_read`]: its status with ignored files, minus purlis's own layer, its
+/// commits and its own git state); and its branch still the one judged, at `judged_tip`. What
+/// keeps it, where anything does; anything that cannot be read keeps it (fail closed). A
+/// folder already gone has nothing in place to judge: only git's record of it goes.
+fn judged_in_place(
+    plane: &Path,
+    asked: &Asked<'_>,
+    one: &Candidate,
+    marked: &Marked,
+    broker: &dyn Broker,
+) -> Option<PruneKept> {
+    if one.gone {
+        return None;
+    }
+    let mut judged = None;
+    let checked = broker.in_folder(plane, &one.folder, asked.isolation, &mut || {
+        judged = Some(in_place(plane, asked, &one.folder, marked));
+    });
+    match (checked, judged) {
+        (Ok(()), Some(judged)) => judged,
+        (Err(why), _) => unread(why),
+        (Ok(()), None) => unread("it could not be judged again before it was removed".to_owned()),
+    }
+}
+
+/// Kept, for `why` it could not be read as finished.
+fn unread(why: String) -> Option<PruneKept> {
+    Some(PruneKept::NotFinished(finished::NotFinished::Unread(why)))
+}
+
+/// [`judged_in_place`]'s reading, inside the checked folder.
+fn in_place(
+    plane: &Path,
+    asked: &Asked<'_>,
+    folder: &Folder,
+    marked: &Marked,
+) -> Option<PruneKept> {
+    let Folder { ws, repo, piece } = folder;
+    let changed = || unread(CHANGED_WHILE_REMOVING.to_owned());
+    let listed = worktree::list(plane, ws, repo).map_err(|why| why.to_string());
+    // On the branch it was judged on: a folder switched to another is not the one judged.
+    let on = listed
+        .as_ref()
+        .ok()
+        .and_then(|pieces| pieces.iter().find(|p| p.piece == *piece))
+        .map(|p| p.branch.clone().unwrap_or_default());
+    match on {
+        Some(branch) if branch == marked.branch => {}
+        Some(_) => return changed(),
+        None => {
+            return unread(format!("git no longer lists {repo} · {piece}"));
+        }
+    }
+    if !marked.branch.is_empty() {
+        match standing::tip(plane, ws, repo, &marked.branch) {
+            Some(tip) if !tip.is_empty() && tip == marked.judged_tip => {}
+            Some(_) => return changed(),
+            None => {
+                return unread(format!(
+                    "the commit of branch {} could not be read",
+                    marked.branch
+                ));
+            }
+        }
+    }
+    let ask = |repo: &str, branch: &str| asked.forge.ask(ws, repo, branch);
+    finished::own_read(
+        plane,
+        ws,
+        repo,
+        piece,
+        listed.as_deref().map_err(String::as_str),
+        finished::Forge::asking(&ask),
+    )
+    .folded()
+    .err()
+    .map(PruneKept::NotFinished)
 }
 
 /// **Takes `one`'s folder away by today's guarded removal**, its branch kept: the branch goes
