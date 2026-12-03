@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796269717549,
+  "lastUpdate": 1796275687320,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -66990,6 +66990,48 @@ window.BENCHMARK_DATA = {
             "value": 102.029368,
             "unit": "ms",
             "extra": "median of 5 runs: 100.144, 101.747, 102.029, 102.214, 102.611 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "88ec0ef288dde05e2a6508d39327a8e9fdbe6b79",
+          "message": "The window always shows when the project's policy isn't accepted on this machine (#7720) (#8756)\n\n* The window always shows when the project's policy isn't accepted on this machine (#7720)\n\nThe policy prerequisite's Notice replaces ProjectPolicyNotice's for Broken and\nWaiting: it stands with no Dismiss while the entry is in the core's list, and\nReview policy… raises the alert again. The answer that grants nothing is told\nto the core (defer_project_prerequisite). A project behind shows a dot on its\nrail tab named by the core's words. The pane mark is held from the event, and\nthe window no longer reads project_policy_state on focus.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8VRHEK8JQY10NSZ49QGAF7D\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n* stories: put the PrerequisiteDialog and Rail pictures back to 918fafd4's, to draw them again in a person's commit\n\nThe bot's baselines commit (7c6b0cc) leaves CI at action_required; the next commit pulls the same pictures with blpull.mjs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WX4N295YR7MQ30JMYX5760\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image (#7720)\n\nPulled with blpull from stories run 46961012381 of 918fafd4, the same pictures as github-actions[bot]'s 7c6b0cc.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WX4N295YR7MQ30JMYX5760\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-03T04:40:49Z",
+          "tree_id": "e56807206b22317b132dab1a88d95fe952eab47e",
+          "url": "https://github.com/purlis/purlis/commit/88ec0ef288dde05e2a6508d39327a8e9fdbe6b79"
+        },
+        "date": 1796275680648,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.571702,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.570, 0.572, 0.596, 0.601 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2610355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.208, 16.249, 16.261, 16.346, 16.373 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.565749,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.850, 101.229, 101.566, 103.010, 103.200 ms"
           }
         ]
       }
