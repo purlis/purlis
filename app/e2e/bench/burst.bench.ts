@@ -359,6 +359,9 @@ describe("bursts and switches", () => {
       await focusWorkspace("alpha");
       await (await iconFor(ARTIFACT)).click();
       page = await tabInFrontHolding('[data-testid="artifact-frame"]', ARTIFACT);
+      // Its page open before another tab is: the away tab opened while the page's first open was
+      // in flight never showed the shell started in it (main's budget run, job 144264854885).
+      await job({ kind: "layout shown", tabId: page });
       const away = await awayTab("AWAY-PAGE");
       results["tab switch to an artifact's tab"] = summary(
         await switchesTo({ tabId: page }, { tabId: away, sentinels: ["AWAY-PAGE"] }),
