@@ -1724,3 +1724,34 @@ fn a_head_that_was_not_read_stably_purges_no_grant() {
     let _ = retire_lost_grants(&root, &sources(&root), &answers::standing(&root), None);
     assert!(!holds(), "a grant of a rule in no side is lost");
 }
+
+/// Review of #7471, round 2: **the cool-off the app reads** (`asking::cool_off_in`, which is
+/// `CoolOff::from_limits` over [`limit`] in the plane) **takes an unaccepted loosening nowhere**:
+/// a cool-off cut short in the committed project waits for the press, the accepted copy's (the
+/// shipped one) still holds, and a longer one holds at once. Here, not in the app, because the
+/// accepted copy needs the sealed store's test seam.
+#[test]
+fn an_unaccepted_shorter_cool_off_does_not_take_effect() {
+    use crate::askrules::CoolOff;
+    let cool_off = |root: &Path, standing: &Standing| {
+        CoolOff::from_limits(&|key| limit(&sources(root), standing, key))
+    };
+    let m = machine();
+    let shorter = "[policy.limits.asks]\ncool-off-for-minutes = 5\ncool-off-within-minutes = 5\n";
+    let root = plane(&m, &[("purlis.toml", shorter)]);
+    let said = cool_off(&root, &holding(vec![]));
+    assert_eq!(
+        said,
+        CoolOff::shipped(),
+        "nothing accepted: the shipped cool-off holds"
+    );
+    assert_eq!(said.for_secs, 60 * 60);
+    // Once that version is the accepted copy, it is in force.
+    let accepted_short = cool_off(&root, &holding(vec![accepted(&limits(shorter))]));
+    assert_eq!(accepted_short.for_secs, 5 * 60);
+
+    // A longer cool-off tightens: in force before any press.
+    let longer = "[policy.limits.asks]\ncool-off-for-minutes = 240\n";
+    let root = plane(&m, &[("purlis.toml", longer)]);
+    assert_eq!(cool_off(&root, &holding(vec![])).for_secs, 240 * 60);
+}

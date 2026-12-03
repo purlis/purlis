@@ -942,6 +942,15 @@ pub(super) fn with_sources<R>(
     })
 }
 
+/// **The value in force for the limit `key` in the plane at `root`** ([`force::limit`]), read
+/// from the sources a decision reads and the sealed store as it stands: what an enforcement point
+/// outside a decision (the cool-off, needs-you's caps) holds itself to. `None` is no cap, or a key
+/// the limits table doesn't name.
+pub fn limit_in_plane(root: &std::path::Path, key: &str) -> Option<i64> {
+    let sealed = Sealed::of(root);
+    with_sources(root, |sources| force::limit(sources, &sealed.standing, key))
+}
+
 /// **The policy in force's decision, then `settle`, then the person's answers** (M75-20): `settle`
 /// makes every change that can turn the answer into an ask (a floor put back, the shipped hold),
 /// so a Once grant is spent only on the decision that stands, never before a later step undoes it
