@@ -323,6 +323,9 @@ fn a_restore_re_cuts_the_folder_and_names_its_row() {
     );
 }
 
+/// What a case does to a Removed line.
+type Forge = Box<dyn Fn(&mut RemovedLine)>;
+
 /// A Removed line of `id` like `marked`'s, changed by `forge`.
 fn forged(id: ulid::Ulid, marked: &Marked, forge: impl Fn(&mut RemovedLine)) -> RemovedLine {
     let mut line = marked.removed_line(id, BranchFate::Deleted);
@@ -335,7 +338,7 @@ fn a_forged_removed_line_is_refused_before_any_git_runs() {
     // R-172: one case per field, each refused with no git process started.
     let fx = a_plane();
     let (_, marked) = fx.removed("fix-a", How::Deleted, 1);
-    let cases: Vec<(&str, Box<dyn Fn(&mut RemovedLine)>)> = vec![
+    let cases: Vec<(&str, Forge)> = vec![
         ("branch -rf", Box::new(|l| l.branch_name = "-rf".to_owned())),
         ("base ../x", Box::new(|l| l.base = "../x".to_owned())),
         (
@@ -450,8 +453,8 @@ fn a_restore_into_a_repository_that_names_a_program_runs_none() {
             assert!(testgit::run(&fx.clone, &["config", key, value]).ok());
         }
         let refused = crate::gitbroker::checked_repo(&fx.clone)
-            .err()
-            .expect("the broker refuses this clone");
+            .map(|_| ())
+            .expect_err("the broker refuses this clone");
 
         let said = fx.restore(id);
 
@@ -630,6 +633,15 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
             }),
         ),
         (
+            "Cannot restore yet: purlis is still removing this folder. Try again in a moment.",
+            Box::new(|fx| {
+                // Its own mark ended, but another removal has the place open (A2.3).
+                let (id, marked) = fx.removed("fix-a", How::Kept, 1);
+                fx.mark(ulid::Ulid::from_parts(1_779_999_999_900, 2), &marked, false);
+                id
+            }),
+        ),
+        (
             "Finish removing it first.",
             Box::new(|fx| set_aside(fx, SetAsideWhy::CouldNotFinish(FailWhy::InUse))),
         ),
@@ -671,7 +683,7 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
             }),
         ),
         (
-            "Cannot restore: the disk is full (2 GB free; this folder needs about 1.4 GB).",
+            "Cannot restore: the disk is full (1 GB free; this folder needs about 1.4 GB).",
             Box::new(|fx| {
                 let tip = fx.cut("fix-a");
                 let mut marked = fx.marked("fix-a", "fix-a", &tip, BranchFate::Kept);
@@ -681,7 +693,7 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
                 let shown = fx.place("fix-a").display().to_string();
                 assert!(testgit::run(&fx.clone, &["worktree", "remove", "--force", &shown]).ok());
                 fx.line(&marked.removed_line(id, BranchFate::Kept));
-                fx.volume.set_free(2_000_000_000);
+                fx.volume.set_free(1_000_000_000);
                 id
             }),
         ),
@@ -689,7 +701,7 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
             "Could not restore: git could not check it out: GIT. Nothing was left behind.",
             Box::new(|fx| {
                 let (id, _) = fx.removed("fix-a", How::Deleted, 1);
-                read_only(&fx.place("fix-a").parent().unwrap().to_path_buf(), true);
+                read_only(fx.place("fix-a").parent().unwrap(), true);
                 id
             }),
         ),
@@ -702,13 +714,14 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
 
         let said = fx.restore(id).expect_err(want);
         let sentence = said.in_window();
-        read_only(&fx.place("fix-a").parent().unwrap().to_path_buf(), false);
+        read_only(fx.place("fix-a").parent().unwrap(), false);
 
         let want = want.replace("OTHER", &fx.place("other").display().to_string());
         let want = match &said {
             RestoreStop::CommitsGone { sha } => want.replace("SHA", sha),
             RestoreStop::CouldNotCheckOut { git } => {
                 assert!(!git.trim().is_empty(), "git's own words");
+                assert!(!git.contains('\n') && !git.starts_with("fatal"), "{git}");
                 want.replace("GIT", git.trim().trim_end_matches('.'))
             }
             _ => want,
@@ -717,10 +730,33 @@ fn each_restore_stop_says_its_sentence_and_cuts_nothing() {
         if let RestoreStop::CommitsGone { sha } = &said {
             assert_eq!(sha.len(), 40, "the whole id to copy");
         }
-        assert!(without_contractions(&sentence), "{sentence}");
+        // git's own words are git's: the sentence around them spells no contraction.
+        let ours = match &said {
+            RestoreStop::CouldNotCheckOut { git } => sentence.replace(git.as_str(), ""),
+            _ => sentence.clone(),
+        };
+        assert!(without_contractions(&ours), "{sentence}");
         assert_eq!(fx.listed(), folders, "{want}: no folder was cut");
         assert_eq!(fx.branches(), branches, "{want}: no branch was made");
     }
+}
+
+#[test]
+fn the_full_disk_stop_says_its_sizes_as_the_spec_does() {
+    // R-174's example sentence, word for word: free space rounded down, the need rounded up.
+    let full = |free, needs| RestoreStop::DiskFull { free, needs }.in_window();
+    assert_eq!(
+        full(2_000_000_000, 1_400_000_000),
+        "Cannot restore: the disk is full (2 GB free; this folder needs about 1.4 GB)."
+    );
+    assert_eq!(
+        full(2_099_999_999, 1_300_000_001),
+        "Cannot restore: the disk is full (2 GB free; this folder needs about 1.4 GB)."
+    );
+    assert_eq!(
+        full(350_000_000, 412_000_000),
+        "Cannot restore: the disk is full (350 MB free; this folder needs about 412 MB)."
+    );
 }
 
 /// A removal of `fix-a` whose mark was set aside for `why` after its folder went.
@@ -905,7 +941,7 @@ fn a_removed_line_is_never_read_from_a_chat() {
     // R-521's forged-line cases: each refused, no git run, no branch made.
     let fx = a_plane();
     let (_, marked) = fx.removed("fix-a", How::Deleted, 1);
-    let cases: Vec<(&str, Box<dyn Fn(&mut RemovedLine)>)> = vec![
+    let cases: Vec<(&str, Forge)> = vec![
         (
             "an option-like branch",
             Box::new(|l| l.branch_name = "--upload-pack=x".to_owned()),
@@ -927,8 +963,8 @@ fn a_removed_line_is_never_read_from_a_chat() {
         let id = ulid::Ulid::from_parts(1_779_999_999_500, 50 + n as u128);
         fx.mark(id, &marked, true);
         fx.line(&forged(id, &marked, forge));
-        let before = fx.spawned("fix-a");
         let branches = fx.branches();
+        let before = fx.spawned("fix-a");
         assert!(
             matches!(fx.restore(id), Err(RestoreStop::Untrusted { .. })),
             "{case}"
