@@ -4050,9 +4050,11 @@ fn a_driverless_browsers_link_that_drops_is_no_end_and_its_end_is_heard_over_the
     // Its host lets the link go, as a host that went does; the window forgets it.
     link.client.end_link();
     until("the link has ended", || link.has_ended());
+    until(
+        "the end is followed again, waiting for the next link",
+        || to_builds.waits_for_a_link(&root),
+    );
     to_builds.lets_go_of(&root);
-    // Time for a word of its end to reach the routing, had one been sent.
-    std::thread::sleep(Duration::from_millis(300));
     sessions.let_go_has_run();
     assert!(
         sessions.a_browser_goes_over("builds"),
@@ -4092,6 +4094,70 @@ fn a_link_that_ends_with_its_runner_tells_the_follower_of_its_programs_end() {
     );
 
     link.end_with_its_runner();
+
+    until("the follower is told the browser ended", || {
+        told.load(Ordering::SeqCst)
+    });
+}
+
+/// **An end followed while no link is open is told once the pool is removed** (#8805): no link
+/// of the pool will be opened again, so the follower is not left waiting for one.
+#[test]
+fn an_end_followed_while_no_link_is_open_is_told_as_the_pool_is_removed() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let window = pool.window_restarts(&runtime);
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
+    let told = Arc::new(AtomicBool::new(false));
+    host.when_a_program_ends(
+        "a-browser",
+        Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        }),
+    );
+    assert!(window.to_a_pool("builds").waits_for_a_link(&root));
+    assert!(
+        !told.load(Ordering::SeqCst),
+        "not told while the pool is kept"
+    );
+
+    window.pool_removed("builds", false);
+
+    assert!(told.load(Ordering::SeqCst), "told as the pool goes");
+    assert!(!window.to_a_pool("builds").waits_for_a_link(&root));
+}
+
+/// **A program its host lists no more is told ended to its follower** (#8805): a browser closed
+/// while no link heard it, or whose end the link let go of, is not waited for for ever.
+#[test]
+fn a_program_its_host_lists_no_more_is_told_ended_to_its_follower() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let program = a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let host = HostedSessions::on_a_pools_runner(window.to_a_pool("builds"), &root);
+    let (link, _) = host
+        .link()
+        .expect("the project is held on the pool's runner");
+    link.send(Command::Close {
+        program: program.clone(),
+    });
+    until("the link keeps the end for nobody", || {
+        lock(&link.shared.unclaimed_ends).holds(&program)
+    });
+    lock(&link.shared.unclaimed_ends).take(&program);
+    let told = Arc::new(AtomicBool::new(false));
+
+    host.when_a_program_ends(
+        &program,
+        Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        }),
+    );
 
     until("the follower is told the browser ended", || {
         told.load(Ordering::SeqCst)
