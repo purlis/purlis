@@ -1,0 +1,257 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use purlis_session_protocol::forge::{Door, Opens};
+
+use super::*;
+use crate::sandbox::egress::handoff::{self, Secret};
+
+/// An [`Opens`] whose far ends the test holds, as the window would: each stream opened is told
+/// with its door.
+fn window() -> (Opens, mpsc::Receiver<(Door, UnixStream)>) {
+    let (tell, told) = mpsc::channel();
+    let opens: Opens = std::sync::Arc::new(move |door| {
+        let (near, far) = UnixStream::pair()?;
+        let _ = tell.send((door, far));
+        Ok(near)
+    });
+    (opens, told)
+}
+
+/// An [`Opens`] that opens nothing, as a host whose link has gone.
+fn no_window() -> Opens {
+    std::sync::Arc::new(|_| Err(std::io::Error::other("the link has ended")))
+}
+
+fn served() -> Served {
+    Served {
+        handoff: Secret::random().unwrap(),
+        hosts: vec!["github.com".to_owned()],
+    }
+}
+
+/// What a peer sends until it ends its side.
+fn all_of(mut stream: UnixStream) -> String {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut read = String::new();
+    let _ = stream.read_to_string(&mut read);
+    read
+}
+
+/// A head read whole off `stream`, up to its blank line.
+fn head_of(stream: &mut UnixStream) -> String {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        assert_eq!(
+            stream.read(&mut byte).unwrap(),
+            1,
+            "the head ended early: {head:?}"
+        );
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).unwrap()
+}
+
+/// A client of the `CONNECT` door, served on a thread of its own; the test holds the client's end.
+fn connected(served: Served, opens: Opens) -> UnixStream {
+    let (client, door) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || serve_connect(door, &served, &opens));
+    client
+}
+
+#[test]
+fn a_connection_to_gh_s_socket_is_carried_on_a_plain_stream_both_ways() {
+    let (opens, told) = window();
+    let (mut client, door) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || serve_plain(door, &opens));
+    client
+        .write_all(b"GET /user HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
+        .unwrap();
+
+    let (door, mut far) = told.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(door, Door::Plain);
+    let mut request = [0u8; 44];
+    far.read_exact(&mut request).unwrap();
+    assert_eq!(
+        &request[..],
+        b"GET /user HTTP/1.1\r\nHost: api.github.com\r\n\r\n"
+    );
+    far.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    drop(far);
+    assert_eq!(
+        all_of(client),
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+    );
+}
+
+#[test]
+fn a_connection_to_gh_s_socket_with_no_window_to_reach_is_answered_502() {
+    let (client, door) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || serve_plain(door, &no_window()));
+    let mut client = client;
+    client
+        .write_all(b"GET /user HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
+        .unwrap();
+    let answer = all_of(client);
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+}
+
+#[test]
+fn a_proven_connect_to_a_served_host_reaches_the_window_as_a_plain_connect_and_its_answer_is_proved()
+ {
+    let served = served();
+    let handoff = served.handoff.clone();
+    let (opens, told) = window();
+    let mut client = connected(served, opens);
+    let (proof, nonce) = handoff.ask("github.com", 443).unwrap();
+    write!(
+        client,
+        "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n{}: {proof}\r\n\r\n",
+        handoff::HEADER
+    )
+    .unwrap();
+
+    let (door, mut far) = told.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(door, Door::Connect);
+    // The window is sent the CONNECT alone: no proof of the runner's secret crosses the link.
+    assert_eq!(
+        head_of(&mut far),
+        "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n"
+    );
+    far.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        .unwrap();
+
+    let answer = head_of(&mut client);
+    assert!(
+        answer.starts_with("HTTP/1.1 200 Connection Established\r\n"),
+        "{answer}"
+    );
+    let said = handoff::header_of(&answer, handoff::REPLY_HEADER).expect("the door proves itself");
+    assert!(handoff.answers(&nonce, said));
+
+    client.write_all(b"\x16\x03\x01tls").unwrap();
+    let mut hello = [0u8; 6];
+    far.read_exact(&mut hello).unwrap();
+    assert_eq!(&hello, b"\x16\x03\x01tls");
+    far.write_all(b"back").unwrap();
+    drop(far);
+    assert_eq!(all_of(client), "back");
+}
+
+#[test]
+fn a_connect_without_the_runs_proof_is_refused_407_and_reaches_no_window() {
+    let served = served();
+    let handoff = served.handoff.clone();
+    let (opens, told) = window();
+    // No proof, then a proof made for another target.
+    let (other, _) = handoff.ask("gitlab.com", 443).unwrap();
+    for proof_line in [String::new(), format!("{}: {other}\r\n", handoff::HEADER)] {
+        let mut client = connected(served.clone(), opens.clone());
+        write!(
+            client,
+            "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n{proof_line}\r\n"
+        )
+        .unwrap();
+        let answer = all_of(client);
+        assert!(answer.starts_with("HTTP/1.1 407 "), "{answer}");
+        assert!(
+            handoff::header_of(&answer, handoff::REPLY_HEADER).is_none(),
+            "{answer}"
+        );
+    }
+    assert!(
+        told.recv_timeout(Duration::from_millis(200)).is_err(),
+        "no stream was opened"
+    );
+}
+
+#[test]
+fn a_proven_connect_to_a_host_the_route_does_not_serve_is_refused_403_and_reaches_no_window() {
+    let served = served();
+    let handoff = served.handoff.clone();
+    let (opens, told) = window();
+    let mut client = connected(served, opens);
+    let (proof, nonce) = handoff.ask("example.com", 443).unwrap();
+    write!(
+        client,
+        "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n{}: {proof}\r\n\r\n",
+        handoff::HEADER
+    )
+    .unwrap();
+    let answer = all_of(client);
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    let said = handoff::header_of(&answer, handoff::REPLY_HEADER).expect("the door proves itself");
+    assert!(handoff.answers(&nonce, said));
+    assert!(
+        told.recv_timeout(Duration::from_millis(200)).is_err(),
+        "no stream was opened"
+    );
+}
+
+#[test]
+fn the_windows_refusal_of_a_connect_reaches_the_chat_whole_and_proved() {
+    let served = served();
+    let handoff = served.handoff.clone();
+    let (opens, told) = window();
+    let mut client = connected(served, opens);
+    let (proof, nonce) = handoff.ask("github.com", 443).unwrap();
+    write!(
+        client,
+        "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n{}: {proof}\r\n\r\n",
+        handoff::HEADER
+    )
+    .unwrap();
+    let (_, mut far) = told.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = head_of(&mut far);
+    let body = r#"{"message":"purlis on the desktop does not route this run's forge calls."}"#;
+    write!(
+        far,
+        "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    drop(far);
+    let answer = all_of(client);
+    assert!(answer.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{answer}");
+    assert!(answer.ends_with(body), "{answer}");
+    let said = handoff::header_of(&answer, handoff::REPLY_HEADER).expect("the door proves itself");
+    assert!(handoff.answers(&nonce, said));
+}
+
+#[test]
+fn a_proven_connect_with_no_window_to_reach_is_answered_502_and_proved() {
+    let served = served();
+    let handoff = served.handoff.clone();
+    let mut client = connected(served, no_window());
+    let (proof, nonce) = handoff.ask("github.com", 443).unwrap();
+    write!(
+        client,
+        "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n{}: {proof}\r\n\r\n",
+        handoff::HEADER
+    )
+    .unwrap();
+    let answer = all_of(client);
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+    let said = handoff::header_of(&answer, handoff::REPLY_HEADER).expect("the door proves itself");
+    assert!(handoff.answers(&nonce, said));
+}
+
+#[test]
+fn the_doors_hold_at_most_their_cap_of_connections_and_a_connection_that_ends_gives_its_place_back()
+{
+    let slots = Slots::default();
+    let held: Vec<_> = (0..MOST_CONNECTIONS)
+        .map(|_| slots.take().expect("a place"))
+        .collect();
+    assert!(slots.take().is_none(), "one over the cap");
+    drop(held);
+    assert!(slots.take().is_some(), "places come back");
+}

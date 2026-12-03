@@ -1,0 +1,414 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A runner's doors for a chat's forge route on the desktop** (#8734; ADR 0128 D9 as amended
+//! 2026-12-03). A chat started on a runner is wired to its forge route as a desktop chat is: its
+//! `gh` reaches a unix socket, and its egress proxy hands a forge `CONNECT` to a loopback door,
+//! proving the run's hand-off. On a runner neither door holds a proxy. **Each connection is
+//! carried to the window that started the chat**, on a forge stream of the chat's run
+//! ([`purlis_session_protocol::forge`]), and the desktop serves it through the route it made for
+//! that run, or refuses it. So the runner holds no credential, no sign-in and no route of its own.
+//!
+//! - **The `CONNECT` door takes the chat's own egress proxy alone**: a `CONNECT` without the
+//!   run's hand-off proof for its target is answered `407` and carried nowhere, and a host the
+//!   route does not serve is answered `403`. Every other answer carries the door's proof back,
+//!   as the desktop's door's does, so the proxy splices only once it has met this door.
+//! - **No proof crosses the link.** The window is sent the `CONNECT` line alone; the hand-off
+//!   secret is the runner's, minted for the run, and the desktop's door is proved by the desktop.
+//! - **At most [`MOST_CONNECTIONS`] at once**, for both doors together.
+//!
+//! **Tier** (ADR 0069): nothing is stored. The doors' folder is made private in the forge route's
+//! root ([`crate::forgewire::route_root`]), which every chat is held out of, and goes with them.
+
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use purlis_session_protocol::forge::{Door, Opens};
+
+use crate::sandbox::egress::handoff::{self, Secret};
+
+/// **The most connections a chat's doors hold at once** (#8734): each is a thread here and a
+/// stream on the link, so a chat can make this machine and the desktop hold no more than this
+/// many. A security limit: never raised to fit a chat.
+pub const MOST_CONNECTIONS: usize = 64;
+
+/// The most of a request's or an answer's head read.
+const MOST_HEAD: usize = 8 * 1024;
+/// How long a head may take to arrive.
+const HEAD_WITHIN: Duration = Duration::from_secs(10);
+/// The name of `gh`'s socket in the doors' folder.
+const SOCKET_NAME: &str = "gh.sock";
+
+/// What the `CONNECT` door serves: the run's hand-off secret and the hosts of its route.
+#[derive(Clone)]
+pub struct Served {
+    pub handoff: Secret,
+    pub hosts: Vec<String>,
+}
+
+impl Served {
+    fn serves(&self, host: &str) -> bool {
+        self.hosts
+            .iter()
+            .any(|served| served.eq_ignore_ascii_case(host))
+    }
+}
+
+/// **A chat's two doors on a runner**, open until dropped: `gh`'s socket and the `CONNECT` door
+/// its egress proxy hands forge connections to.
+pub struct RunnerDoors {
+    dir: PathBuf,
+    socket: PathBuf,
+    door: SocketAddr,
+    handoff: Secret,
+    stop: Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl RunnerDoors {
+    /// Opens the doors of a chat in a new private folder of `root`, the forge route's root, for
+    /// the route's `hosts`; each connection is carried on a stream `opens` opens.
+    pub fn open(root: &Path, hosts: Vec<String>, opens: Opens) -> io::Result<Self> {
+        purlis_same_user::private_directory(root)?;
+        let dir = private_run_dir(root)?;
+        match Self::open_in(dir.clone(), hosts, opens) {
+            Ok(doors) => Ok(doors),
+            Err(refused) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(refused)
+            }
+        }
+    }
+
+    fn open_in(dir: PathBuf, hosts: Vec<String>, opens: Opens) -> io::Result<Self> {
+        let socket = dir.join(SOCKET_NAME);
+        let plain = UnixListener::bind(&socket)?;
+        let connect = TcpListener::bind("127.0.0.1:0")?;
+        let door = connect.local_addr()?;
+        let served = Served {
+            handoff: Secret::random()?,
+            hosts,
+        };
+        let handoff = served.handoff.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let slots = Slots::default();
+        let plain_thread = {
+            let (stop, slots, opens) = (Arc::clone(&stop), slots.clone(), Arc::clone(&opens));
+            std::thread::Builder::new()
+                .name("forge-runner-plain".into())
+                .spawn(move || {
+                    for client in plain.incoming() {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let (Ok(client), Some(slot)) = (client, slots.take()) else {
+                            continue;
+                        };
+                        let opens = Arc::clone(&opens);
+                        let _ = std::thread::Builder::new()
+                            .name("forge-runner-plain-conn".into())
+                            .spawn(move || {
+                                serve_plain(client, &opens);
+                                drop(slot);
+                            });
+                    }
+                })?
+        };
+        let connect_thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::Builder::new()
+                .name("forge-runner-connect".into())
+                .spawn(move || {
+                    for client in connect.incoming() {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let (Ok(client), Some(slot)) = (client, slots.take()) else {
+                            continue;
+                        };
+                        let (served, opens) = (served.clone(), Arc::clone(&opens));
+                        let _ = std::thread::Builder::new()
+                            .name("forge-runner-connect-conn".into())
+                            .spawn(move || {
+                                serve_connect(client, &served, &opens);
+                                drop(slot);
+                            });
+                    }
+                })?
+        };
+        Ok(Self {
+            dir,
+            socket,
+            door,
+            handoff,
+            stop,
+            threads: vec![plain_thread, connect_thread],
+        })
+    }
+
+    /// `gh`'s socket.
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// The `CONNECT` door, on this machine's loopback.
+    pub fn door(&self) -> SocketAddr {
+        self.door
+    }
+
+    /// The run's hand-off secret, which the chat's egress proxy proves to the door.
+    pub fn handoff(&self) -> &Secret {
+        &self.handoff
+    }
+
+    /// The doors' private folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for RunnerDoors {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // Wake both accepts.
+        let _ = UnixStream::connect(&self.socket);
+        let _ = TcpStream::connect_timeout(&self.door, Duration::from_secs(1));
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A new private folder for a chat's doors in `root`, named as the desktop names a run's,
+/// `<pid>-<random>`.
+fn private_run_dir(root: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut bytes = [0u8; 4];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    let dir = root.join(format!(
+        "{}-{}",
+        std::process::id(),
+        data_encoding::HEXLOWER.encode(&bytes)
+    ));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    Ok(dir)
+}
+
+/// The places [`MOST_CONNECTIONS`] counts, shared by both doors.
+#[derive(Clone, Default)]
+pub(crate) struct Slots(Arc<AtomicUsize>);
+
+/// One place, given back when dropped.
+pub(crate) struct Slot(Arc<AtomicUsize>);
+
+impl Slots {
+    /// A place, or `None` where every one is held.
+    pub(crate) fn take(&self) -> Option<Slot> {
+        self.0
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
+                (held < MOST_CONNECTIONS).then_some(held + 1)
+            })
+            .ok()
+            .map(|_| Slot(Arc::clone(&self.0)))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A connection either door takes: a socket that can be read and written from two threads.
+pub trait Duplex: Read + Write + Send + Sized + 'static {
+    fn try_clone(&self) -> io::Result<Self>;
+    fn shutdown(&self, how: Shutdown) -> io::Result<()>;
+    fn set_read_timeout(&self, within: Option<Duration>) -> io::Result<()>;
+}
+
+impl Duplex for TcpStream {
+    fn try_clone(&self) -> io::Result<Self> {
+        TcpStream::try_clone(self)
+    }
+    fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        TcpStream::shutdown(self, how)
+    }
+    fn set_read_timeout(&self, within: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_read_timeout(self, within)
+    }
+}
+
+impl Duplex for UnixStream {
+    fn try_clone(&self) -> io::Result<Self> {
+        UnixStream::try_clone(self)
+    }
+    fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        UnixStream::shutdown(self, how)
+    }
+    fn set_read_timeout(&self, within: Option<Duration>) -> io::Result<()> {
+        UnixStream::set_read_timeout(self, within)
+    }
+}
+
+/// **One connection to `gh`'s socket**: carried on a plain forge stream, both ways, or answered
+/// `502` where no stream opens.
+pub fn serve_plain<C: Duplex>(mut client: C, opens: &Opens) {
+    match opens(Door::Plain) {
+        Ok(window) => pipe(client, window),
+        Err(_) => answer(&mut client, "502 Bad Gateway", NO_WINDOW, None),
+    }
+}
+
+/// **One connection to the `CONNECT` door**: proved, served and carried, or answered.
+pub fn serve_connect<C: Duplex>(mut client: C, served: &Served, opens: &Opens) {
+    let Some(head) = read_head(&mut client) else {
+        let _ = client.shutdown(Shutdown::Both);
+        return;
+    };
+    let mut line = head.lines().next().unwrap_or_default().split_whitespace();
+    let (Some(method), Some(target)) = (line.next(), line.next()) else {
+        return answer(
+            &mut client,
+            "400 Bad Request",
+            "not a request purlis reads",
+            None,
+        );
+    };
+    if !method.eq_ignore_ascii_case("CONNECT") {
+        return answer(
+            &mut client,
+            "405 Method Not Allowed",
+            "this port carries CONNECT to a forge and nothing else",
+            None,
+        );
+    }
+    let target = authority(target);
+    // **Only the chat's own egress proxy comes in by this door**: nothing that proves the door is
+    // said to a connection that did not prove the run's secret for its target.
+    let proven = target.as_ref().and_then(|(host, port)| {
+        handoff::header_of(&head, handoff::HEADER)
+            .and_then(|said| served.handoff.accept(said, host, *port))
+    });
+    let Some(nonce) = proven else {
+        return answer(
+            &mut client,
+            "407 Proxy Authentication Required",
+            "this port takes the chat's own egress proxy and nothing else",
+            None,
+        );
+    };
+    let proof = served.handoff.reply(&nonce);
+    let Some((host, port)) = target else {
+        return answer(
+            &mut client,
+            "400 Bad Request",
+            "not a host and port",
+            Some(&proof),
+        );
+    };
+    if !served.serves(&host) {
+        return answer(
+            &mut client,
+            "403 Forbidden",
+            "purlis carries this connection to a forge of the chat's repos only",
+            Some(&proof),
+        );
+    }
+    let Ok(mut window) = opens(Door::Connect) else {
+        return answer(&mut client, "502 Bad Gateway", NO_WINDOW, Some(&proof));
+    };
+    let asked = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+    let answered = window
+        .write_all(asked.as_bytes())
+        .ok()
+        .and_then(|()| read_head(&mut window));
+    let Some(answered) = answered else {
+        return answer(&mut client, "502 Bad Gateway", NO_WINDOW, Some(&proof));
+    };
+    if client
+        .write_all(proved(&answered, &proof).as_bytes())
+        .is_err()
+    {
+        return;
+    }
+    pipe(client, window);
+}
+
+/// What a connection is told when the window could not be reached.
+const NO_WINDOW: &str = "purlis on this runner could not reach the desktop that routes this \
+                         chat's forge calls";
+
+/// `host` and `port` of a `CONNECT` target, lowercased; `None` where it is not one.
+fn authority(target: &str) -> Option<(String, u16)> {
+    let (host, port) = target.rsplit_once(':')?;
+    let port = port.parse::<u16>().ok()?;
+    (!host.is_empty() && !host.starts_with('[')).then(|| (host.to_ascii_lowercase(), port))
+}
+
+/// `head` with the door's proof after its status line.
+fn proved(head: &str, proof: &str) -> String {
+    let (status, rest) = head.split_once("\r\n").unwrap_or((head, ""));
+    format!("{status}\r\n{}: {proof}\r\n{rest}", handoff::REPLY_HEADER)
+}
+
+/// A head, read byte by byte so nothing past it is taken, within [`HEAD_WITHIN`] and
+/// [`MOST_HEAD`].
+fn read_head<C: Duplex>(stream: &mut C) -> Option<String> {
+    let _ = stream.set_read_timeout(Some(HEAD_WITHIN));
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() >= MOST_HEAD || stream.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        head.push(byte[0]);
+    }
+    let _ = stream.set_read_timeout(None);
+    String::from_utf8(head).ok()
+}
+
+/// Answer `status` with `said`, proving the door where `proof` is given, and end the connection.
+fn answer<C: Duplex>(client: &mut C, status: &str, said: &str, proof: Option<&str>) {
+    let body = format!("{{\"message\":{}}}", serde_json::Value::from(said));
+    let proved = proof
+        .map(|proof| format!("{}: {proof}\r\n", handoff::REPLY_HEADER))
+        .unwrap_or_default();
+    let _ = write!(
+        client,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         {proved}Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = client.flush();
+    let _ = client.shutdown(Shutdown::Both);
+}
+
+/// Bytes both ways between `client` and `window`: the window's side shut for writing once the
+/// client has nothing more, and the client's ended once the window has (the desktop's doors end a
+/// connection only once they have answered it), so no thread waits on a chat that keeps its side.
+fn pipe<C: Duplex>(client: C, window: UnixStream) {
+    let (Ok(mut client_in), Ok(mut window_out)) = (client.try_clone(), window.try_clone()) else {
+        return;
+    };
+    let up = std::thread::Builder::new()
+        .name("forge-runner-up".into())
+        .spawn(move || {
+            let _ = io::copy(&mut client_in, &mut window_out);
+            let _ = window_out.shutdown(Shutdown::Write);
+        });
+    let (mut window_in, mut client_out) = (window, client);
+    let _ = io::copy(&mut window_in, &mut client_out);
+    let _ = client_out.shutdown(Shutdown::Both);
+    if let Ok(up) = up {
+        let _ = up.join();
+    }
+}
+
+#[cfg(test)]
+mod tests;

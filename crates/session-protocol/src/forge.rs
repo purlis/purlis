@@ -17,6 +17,7 @@
 //! through the route it made for that run, for that runner. Which run that is, and whether to
 //! serve it, is the window's; this module says only how the bytes are told apart.
 
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::link::LinkError;
@@ -113,6 +114,53 @@ impl Header {
         let run = String::from_utf8(run).map_err(|_| not_a_header("run"))?;
         Ok(Header { door, run })
     }
+}
+
+/// **What opens a forge stream of a chat's run, by `door`, toward the window that started it**
+/// (1.107, #8734): a local stream whose other end the host joins to a new forge stream on the link
+/// the chat's start came on, under the run's [`Header`]. Its bytes are the stream's, both ways;
+/// it ends where the link stream does, and one the host could not open ends at once. The runner's
+/// doors for the chat are made with it, and hold no link of their own.
+#[cfg(unix)]
+pub type Opens =
+    std::sync::Arc<dyn Fn(Door) -> std::io::Result<std::os::unix::net::UnixStream> + Send + Sync>;
+
+/// **What a window gives a chat it starts on a runner, for that chat's forge route on the
+/// desktop** (1.107, #8734; [`crate::session::StartProgram::forge`]). The route is the desktop's:
+/// its sentinel is worth nothing but through that route's proxy, its certificate authority is the
+/// one the route's doors present, and the runner serves its chat's forge connections by carrying
+/// each to the window on a forge stream of the run ([`Header`]). **No credential of the person's
+/// is in it.** The runner makes its own doors for it, and its chat is wired to them as a desktop
+/// chat is wired to the desktop's.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forwarded {
+    /// The sentinel the chat's forge programs send as their token: the route's proxy swaps it for
+    /// the credential, on the desktop.
+    pub sentinel: String,
+    /// The route's certificate authority, PEM: what the chat's forge programs trust.
+    pub ca: String,
+    /// The forge hosts the route serves: what the runner's egress proxy hands to its door.
+    pub hosts: Vec<String>,
+    /// The repos recorded for the run: what the chat's git asks the route's helper for.
+    pub repos: Vec<Repo>,
+}
+
+// Written by hand so the sentinel is in no Debug line.
+impl std::fmt::Debug for Forwarded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Forwarded")
+            .field("sentinel", &"..")
+            .field("hosts", &self.hosts)
+            .field("repos", &self.repos)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A repo recorded for a run: its forge's host, and its path there (`owner/name`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repo {
+    pub host: String,
+    pub path: String,
 }
 
 fn is_a_run(run: &[u8]) -> bool {
