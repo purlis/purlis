@@ -474,6 +474,9 @@ pub enum Opened {
     /// A code stream, after its header: the bundle's bytes follow in the direction its command
     /// says.
     Code(crate::code::Header, Stream),
+    /// A forge stream, after its header (1.106, #8734): the connection's bytes follow, both
+    /// ways.
+    Forge(crate::forge::Header, Stream),
 }
 
 /// What a view's stream opens with ([`VIEW`], then the view's number, its epoch and its
@@ -691,6 +694,10 @@ impl Viewer {
             crate::code::CODE => {
                 let header = crate::code::Header::read_after_kind(&mut input).await?;
                 Ok(Opened::Code(header, input.unsplit(acks)))
+            }
+            crate::forge::FORGE => {
+                let header = crate::forge::Header::read_after_kind(&mut input).await?;
+                Ok(Opened::Forge(header, input.unsplit(acks)))
             }
             kind => Err(not_a_view(kind)),
         }
