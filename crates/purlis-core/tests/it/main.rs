@@ -425,6 +425,7 @@ mod the_plane_root_lists_the_project_but_what_purlis_keeps;
 mod the_policy_levels_and_their_files;
 mod the_policy_limits_are_typed_and_stricter_wins;
 mod the_policy_proof_infrastructure;
+mod the_policy_schema_grows_only_additively;
 mod the_press_is_made_only_by_the_windows_command_layer;
 mod the_profiles_a_wrapped_chat_starts_under_are_written_out;
 mod the_record_brings_a_profile_back;

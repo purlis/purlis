@@ -171,6 +171,9 @@ export const DOCS_READ_BY_RUST = [
   "docs/research/policy-later-approvals.md",
   // `it/every_inventory_row_maps_to_exactly_one_family` holds every row of #6970 to one family.
   "docs/policy-inventory-families.md",
+  // `it/the_policy_schema_grows_only_additively` holds the built policy schema to its version-1
+  // snapshot, byte for byte (#7769).
+  "docs/policy/schema-v1.cedarschema",
 ];
 
 // The files of the window's sources that Rust reads by name, so a change to one is a change to a
