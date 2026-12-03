@@ -1533,7 +1533,20 @@ pub fn leak_reason(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
         };
         at.reason_from(cmd, &[String::new()], 0)
     })
+    // Behind every reader of a form: a line that names a vault and runs a command whose
+    // program, or a word in front of it, is not plain text (#8738 round 3).
+    .or_else(|| {
+        crate::plainlead::unread_near_a_vault(cmd).then(|| UNREAD_NEAR_A_VAULT_REASON.to_owned())
+    })
 }
+
+/// The refusal of a line that names a vault path and runs a command purlis cannot read
+/// plainly ([`crate::plainlead::unread_near_a_vault`], #8738 round 3).
+pub const UNREAD_NEAR_A_VAULT_REASON: &str = "names a vault/secret path and runs a command whose \
+     program, or a word in front of it, is not plain text (an expansion, a quote, a brace, a \
+     glob or a substitution), or builds the path from braces or globs, so purlis cannot tell what \
+     it opens. Write the program and the words in front of it out plainly, or use \
+     `purlis … secret exec --env NAME=<key> -- <cmd>`.";
 
 /// How many directories [`leak_reason`] reads a substitution's command from.
 const RELOCATIONS: usize = 8;

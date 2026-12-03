@@ -520,11 +520,15 @@ fn walk(src: &[char], depth: usize, dq: bool) -> Result<Vec<String>, Unread> {
 /// past an unbraced `$name`: zsh applies it to the value, so `${x:-.charter}$y:h/vaults/f.json`
 /// opens `.charter/vaults/f.json` where `y` is `/a`, and what it gives cannot be read from the
 /// text (#8693 round 4). bash and dash read the `:` as a character.
+///
+/// Only a modifier's letter with no word character after it is read as one (#8738 round 3):
+/// `$USER:staff` and `$HOST:tmp/x`, which bash runs as written, are a name and text.
 fn zsh_modifier_at(src: &[char], k: usize) -> bool {
     src.get(k) == Some(&':')
+        && src.get(k + 1).is_some_and(|m| "aAcehlqQrstux".contains(*m))
         && src
-            .get(k + 1)
-            .is_some_and(|m| "htreaAculqQPsgx&".contains(*m))
+            .get(k + 2)
+            .is_none_or(|after| !(after.is_alphanumeric() || *after == '_'))
 }
 
 /// A line [`with_defaults_taken`] could not read to its end, so no guard can be shown what it

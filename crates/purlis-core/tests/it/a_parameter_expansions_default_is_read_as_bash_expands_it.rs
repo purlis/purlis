@@ -548,8 +548,11 @@ fn a_part_the_line_with_its_defaults_taken_cannot_read_refuses_the_line() {
         None,
     )
     .expect("refused");
+    // A hook skip named behind a program word that is not plain is refused as that, by the
+    // backstop behind every reader of a form (#8738 round 3).
     assert!(
-        refused.denial.contains("cannot tell for certain where"),
+        refused.denial.contains("cannot tell for certain where")
+            || refused.denial.contains("is not plain text"),
         "{}",
         refused.denial
     );

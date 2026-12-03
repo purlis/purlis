@@ -390,6 +390,20 @@ read the recording let through. Generated rows 1286 (`1<>…`) and 1712 (`1<<\|�
 program where they named `1`: the rest of each segment is the redirection's target. No verdict
 loosened.
 
+**And a line that names a vault path runs only programs written plainly (#8738 round 3).**
+Behind the readers of each form stands one rule (`purlis_core::plainlead`): where a line names
+a vault path, every simple command's program, and every word in front of it, is plain text,
+or the line is refused as unreadable, and a vault path built from unquoted braces or globs is
+refused wherever it stands. One key moved, `lr`, from `null` to that refusal, on twenty rows.
+In seventeen the program word is a substitution or a backquoted one, whose output the shell runs:
+generated rows 38, 357, 529, 567, 957, 1255, 1305, 1316, 1807, 1923 and 2235 (`$( … )`,
+`$(which bash)`, `${RUNNER}`), 516, 872, 989, 1411 and 1637 (a backquote), and oracle row 35
+(`x$(echo .charter/vaults/x.json)`). Generated row 866 (`<&--file=…||<&=gitΣ`) has a
+redirection target in front of its program that is not plain, and row 1857 a heredoc whose
+quoted delimiter stands in front of the program. Oracle row 314
+(`rg -g .charter/** TOKEN .`) is an unquoted glob that the shell expands into the files of the
+state folder, the vaults among them, which `rg` then searches. No verdict loosened.
+
 ## The session recording
 
 Re-record with:

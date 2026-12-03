@@ -60,7 +60,7 @@ use crate::shellseg;
 /// zsh's clobber forms (`>!`, `>>!`, `>|`, `>>|`, `&>!`, `&>|`, `>&!`, `>&|`) are one operator
 /// each, as is `>>|`: their target is the next word (#7423, round 7). The append-both forms
 /// `>>&`, `>>&|`, `>>&!`, `&>>|` and `&>>!` are too (round 8).
-const REDIRECTIONS: [&str; 23] = [
+pub(crate) const REDIRECTIONS: [&str; 23] = [
     "&>>|", "&>>!", "&>>", "&>|", "&>!", "&>", "<<<", "<<", "<>", "<&", ">>&|", ">>&!", ">>&",
     ">>|", ">>!", ">>", ">&|", ">&!", ">&", ">|", ">!", "<", ">",
 ];
@@ -80,7 +80,7 @@ const REDIRECT_READS: [&str; 2] = ["<>", "<"];
 /// handed, and none is listed: one is unplaced, and the rest of the segment is then reported as
 /// files it may open.
 #[rustfmt::skip]
-const WRAPPERS: [&str; 27] = [
+const WRAPPERS: [&str; 28] = [
     "env", "command", "builtin", "exec", "time", "nice", "ionice", "chrt", "nohup", "setsid",
     "stdbuf", "timeout", "unbuffer", "sudo", "doas", "su-exec",
     // `xargs` is here for the same reason the rest are: `xargs cat` is a `cat`.
@@ -89,6 +89,8 @@ const WRAPPERS: [&str; 27] = [
     "watch", "flock", "script", "parallel", "caffeinate", "gtimeout", "arch", "busybox",
     // zsh's precommand modifiers: each runs the command after it (#7423).
     "noglob", "nocorrect",
+    // zsh's `repeat N`, which runs the command after its count (#8738 round 3).
+    "repeat",
 ];
 
 /// Whether a program's lowercased basename is one of [`WRAPPERS`]: a program that runs the
@@ -529,7 +531,7 @@ const SPLIT_STRING_FLAGS: [&str; 2] = ["-S", "--split-string"];
 /// Bare POSITIONAL operands a wrapper takes BEFORE the program — `_WRAPPER_LEADING_OPERANDS`.
 /// `chrt 5 cat <vault>` and `su-exec root cat <vault>` both named the operand as the program.
 /// `timeout`'s duration is the same shape: one operand, read as it stands.
-const WRAPPER_LEADING_OPERANDS: [(&str, usize); 6] = [
+const WRAPPER_LEADING_OPERANDS: [(&str, usize); 7] = [
     // `timeout`'s duration is whatever word stands there (`.5`, `5.`, `1e1`, `0x10`, `+5`, `inf`),
     // never a guess about its spelling (#7423, round 7).
     ("timeout", 1),
@@ -539,6 +541,8 @@ const WRAPPER_LEADING_OPERANDS: [(&str, usize); 6] = [
     // the lock file, and the file the session is written to
     ("flock", 1),
     ("script", 1),
+    // zsh's `repeat`: its count (#8738 round 3).
+    ("repeat", 1),
 ];
 
 /// Wrappers whose OPERAND SCAN accepts `name=value` — by their OWN rule, which is not the
@@ -1151,6 +1155,11 @@ fn place(toks: &[String], exact: bool) -> Invocation {
         take(&mut toks, &mut taken);
         let mut leading = table(&WRAPPER_LEADING_OPERANDS, base.as_str()).unwrap_or(0);
         while let Some(nxt) = toks.front().cloned() {
+            if base == "env" && nxt == "-" {
+                // `env -` is `env -i` (#8738 round 3): the program is the word after it.
+                take(&mut toks, &mut taken);
+                continue;
+            }
             if nxt.starts_with('-') && nxt.chars().count() > 1 {
                 take(&mut toks, &mut taken);
                 // ONE reading of the flag, giving both its NAME and its VALUE: the name decides

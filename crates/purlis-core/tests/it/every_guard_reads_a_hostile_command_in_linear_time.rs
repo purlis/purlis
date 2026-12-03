@@ -291,6 +291,38 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "a long run of redirections in front of one program",
             Box::new(|b| format!("{}$a cat b", fill("2>&1 >&2 {fd}>x ", b))),
         ),
+        // A line that names a vault or a hook skip is read once more, each simple command's
+        // words in front of its program placed once (#8738 round 3).
+        (
+            "plain commands with substitutions in their arguments, then a vault named",
+            Box::new(|b| {
+                format!(
+                    "{}echo .charter/vaults/",
+                    fill("echo \"$(true) `true`\" ${x:-a} <<<b; ", b)
+                )
+            }),
+        ),
+        (
+            "expanding heredocs with substitutions, then a vault named",
+            Box::new(|b| format!("{}echo .charter/vaults/", fill("cat <<E\n$(true)\nE\n", b))),
+        ),
+        (
+            "a long run of plain words in front of a word that is not plain, near a vault",
+            Box::new(|b| format!("{}\"$a\" .charter/vaults/f.json", fill("x=1 ", b))),
+        ),
+        (
+            "braces and globs in arguments near a vault",
+            Box::new(|b| format!("cat {}.charter/vaults/f.json", fill("{a,b}* ", b))),
+        ),
+        (
+            "plain commands with braces and substitutions, then a hook skip named",
+            Box::new(|b| {
+                format!(
+                    "{}git commit --no-verify",
+                    fill("echo \"$(true)\" {a,b}; ", b)
+                )
+            }),
+        ),
         (
             "a wrapper's directory cut at a substitution, again and again",
             Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),
