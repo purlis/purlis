@@ -161,7 +161,9 @@ fn table() -> Vec<Row> {
         },
         Row {
             what: "task running",
-            facts: kept(vec![Kept::Task("its task 'Fix it' has not ended".to_owned())]),
+            facts: kept(vec![Kept::Task(
+                "its task 'Fix it' has not ended".to_owned(),
+            )]),
             says: "Its task is still running.",
         },
         Row {
@@ -305,9 +307,7 @@ fn table() -> Vec<Row> {
         },
         Row {
             what: "Proposed, off",
-            facts: finished(Removal::Proposed(Because::TurnedOff {
-                by: Source::Shared,
-            })),
+            facts: finished(Removal::Proposed(Because::TurnedOff { by: Source::Shared })),
             says: "Finished. Remove finished folders is off.",
         },
         Row {
@@ -377,8 +377,7 @@ fn each_kept_reason_reads_its_window_words() {
             "purlis could not remove it: something has files open in it.",
         ),
         (
-            set_aside_could_not_finish("something has files open in it", "/trash/01J")
-                .sentence(),
+            set_aside_could_not_finish("something has files open in it", "/trash/01J").sentence(),
             "purlis moved this folder aside and could not finish: something has files open in \
              it. It is at `/trash/01J`.",
         ),

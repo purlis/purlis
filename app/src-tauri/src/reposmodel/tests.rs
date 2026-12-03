@@ -735,7 +735,8 @@ fn why_kept_names_every_reason_of_a_folder() {
         why_kept(&app, &plane, &id_of("api", "three")),
         [
             "Has uncommitted changes (`notes.txt`). Commit or discard them.",
-            "purlis has not checked its pull request yet.",
+            // No forge is set for this project, so no request is asked after.
+            "Has commits that are not merged or in a pull request.",
             "Has files git ignores that a build did not make (`.env`).",
         ]
     );

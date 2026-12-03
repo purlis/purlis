@@ -36,7 +36,7 @@ struct Sent(Arc<Mutex<Vec<(PlaneId, ReposModelChanged)>>>);
 impl Sent {
     fn sends(&self) -> Sends {
         let sent = self.clone();
-        Arc::new(move |plane, event| {
+        Arc::new(move |plane, event, _acts| {
             sent.lock().push((plane.clone(), event.clone()));
         })
     }
@@ -376,8 +376,8 @@ fn windows_hearing(labels: &[&str]) -> (tauri::App<MockRuntime>, Vec<Arc<AtomicU
 /// Sends through the app's one emit site.
 fn through_the_window(app: &tauri::App<MockRuntime>) -> Sends {
     let handle = app.handle().clone();
-    Arc::new(move |plane, event| {
-        crate::windows::emit_repos_model_changed(&handle, plane, event);
+    Arc::new(move |plane, event, acts| {
+        crate::windows::emit_repos_model_changed(&handle, plane, event, acts);
     })
 }
 
@@ -1320,9 +1320,8 @@ fn why_kept_answers_at_once_and_a_fresh_reading_follows() {
     let app = model::an_app(planes);
 
     let id = model::id_of("api", "dirty");
-    let (said, tally) = purlis_core::forklock::counting::counted(|| {
-        model::why_kept(&app, &plane, &id)
-    });
+    let (said, tally) =
+        purlis_core::forklock::counting::counted(|| model::why_kept(&app, &plane, &id));
     assert_eq!(
         said,
         ["Has uncommitted changes (`a.md`). Commit or discard them."],
@@ -1351,4 +1350,96 @@ fn why_kept_answers_at_once_and_a_fresh_reading_follows() {
         "the fresh reading"
     );
     drop(project.dir);
+}
+
+/// Every `repos-model-changed` one window heard, as the window reads it.
+type Heard = Arc<Mutex<Vec<serde_json::Value>>>;
+
+/// An app on the mock runtime with windows `labels`, each keeping every `repos-model-changed`
+/// it hears, as the window reads it.
+fn windows_keeping(labels: &[&str]) -> (tauri::App<MockRuntime>, Vec<Heard>) {
+    let app = tauri::test::mock_builder()
+        .build(tauri_context!(test = true))
+        .expect("the app builds");
+    app.manage(Showing::default());
+    app.manage(Viewers::default());
+    let kept = labels
+        .iter()
+        .map(|label| {
+            let window =
+                tauri::WebviewWindowBuilder::new(&app, *label, tauri::WebviewUrl::default())
+                    .build()
+                    .expect("a window");
+            let kept = Arc::new(Mutex::new(Vec::new()));
+            let into = Arc::clone(&kept);
+            window.listen(REPOS_MODEL_CHANGED, move |event| {
+                let read = serde_json::from_str(event.payload()).expect("an event");
+                into.lock().unwrap().push(read);
+            });
+            kept
+        })
+        .collect();
+    (app, kept)
+}
+
+#[test]
+fn only_the_asking_window_gets_the_act_result() {
+    // F2.1, R-303: two windows hold the view; one asks an act. The model does not move, and
+    // still one event goes to each: the asking window's carries the act's result, the other's
+    // carries none.
+    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied};
+    let ours = plane("ours");
+    let tab = "tab-1";
+    let (app, kept) = windows_keeping(&[MAIN, tab]);
+    let showing = app.state::<Showing>();
+    showing.in_window(
+        MAIN,
+        Holding {
+            planes: vec![ours.clone()],
+            active: Some(0),
+        },
+    );
+    showing.tab_window_made(tab, &ours, 1);
+    for window in [MAIN, tab] {
+        app.state::<Viewers>().holds(window, &ours, || {});
+    }
+    let clock = model::a_clock();
+    let source = Source::of(a_model(3, None));
+    let emitter = an_emitter(
+        &ours,
+        &clock,
+        &source,
+        through_the_window(&app),
+        Carried::default(),
+    );
+    emitter.changed();
+    settled(&clock, &emitter);
+    let before: Vec<usize> = kept.iter().map(|k| k.lock().unwrap().len()).collect();
+    assert_eq!(before, [1, 1], "the first event, to both");
+
+    let result = ActResult {
+        id: "act-1".to_owned(),
+        outcome: ActOutcome::Applied(Applied {
+            removed: vec!["api · done".to_owned()],
+            ..Applied::default()
+        }),
+    };
+    emitter.acted(tab, result.clone());
+    settled(&clock, &emitter);
+
+    let acts = |at: usize| -> Vec<serde_json::Value> {
+        let heard = kept[at].lock().unwrap();
+        assert_eq!(
+            heard.len(),
+            2,
+            "one event more, unchanged model and all: {heard:#?}"
+        );
+        heard[1]["acts"].as_array().expect("acts").clone()
+    };
+    assert_eq!(acts(0), Vec::<serde_json::Value>::new(), "the other window");
+    assert_eq!(
+        acts(1),
+        [serde_json::to_value(&result).expect("a result")],
+        "the asking window"
+    );
 }

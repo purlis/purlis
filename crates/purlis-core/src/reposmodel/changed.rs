@@ -126,6 +126,16 @@ impl Changes {
     }
 }
 
+/// **An event in which nothing moved**: `now`'s head and no row, for an act whose result goes
+/// out though the model is as it was (R-303).
+pub fn unmoved(now: &ReposModel) -> Changes {
+    Changes {
+        rows_upserted: Vec::new(),
+        rows_gone: Vec::new(),
+        head: head(now),
+    }
+}
+
 /// **The head of `model`**: everything that is not a row, as one event sends it whole. Its
 /// `generation` is left at 0, so two heads compare by what they hold.
 pub fn head(model: &ReposModel) -> ReposModel {

@@ -96,7 +96,9 @@ pub fn working_kind(
                     _ => None,
                 }),
         }),
-        FolderState::Unfinished if facts.open_request.is_some() => Some(WorkingKind::WaitingOnRequest),
+        FolderState::Unfinished if facts.open_request.is_some() => {
+            Some(WorkingKind::WaitingOnRequest)
+        }
         FolderState::Unfinished | FolderState::Gone => Some(idle()),
         FolderState::NotRead
         | FolderState::NeedsYou(_)

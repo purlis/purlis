@@ -9,7 +9,7 @@
 
 use purlis_core::reposmodel::{
     self, CloneState, Facts, FirstReadings, FolderRow, MergeWatchState, Now, ReadState, Reading,
-    RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
+    Reason, RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
 };
 use purlis_core::sweep::Limits;
 use std::collections::BTreeMap;
@@ -323,16 +323,54 @@ pub(crate) fn view_closed(planes: &Planes, viewers: &Viewers, window: &str, plan
 /// What [`folder_why_kept`]'s door says it is doing.
 pub(crate) const WHY_KEPT: &str = "reading why the folder was kept";
 
-/// Stub.
+/// **Why a folder was kept** (F2.1, R-310, R-502; class `Model`): every reason the row
+/// `id` of workspace `ws` is kept for, in window words, at once from the readings held; then its
+/// sweeper reads that folder again, and a fresh reading follows through the event. A row
+/// purlis does not know has no reason it knows of, and nothing is read for it.
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_why_kept(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    ws: String,
+    id: String,
+) -> Result<Vec<Reason>, String> {
+    let read = why_kept(&planes, &plane, &ws, &id)?;
+    crate::answer("folder_why_kept", WHY_KEPT, read).await
+}
+
+/// What [`folder_why_kept`] reads off the window's thread: the row's reasons from the model as
+/// known, and the folder handed to its sweeper to read again. It starts no process (ADR 0086
+/// 2026-11-27, row A1): the reading is the sweeper's, on its own thread.
 pub(crate) fn why_kept(
     planes: &Planes,
     plane: &PlaneId,
-    _ws: &str,
-    _id: &str,
-) -> Result<impl FnOnce() -> Result<Vec<purlis_core::reposmodel::Reason>, String> + Send + 'static, String>
-{
-    let _held = planes.held(plane)?;
-    Ok(|| Ok(Vec::new()))
+    ws: &str,
+    id: &str,
+) -> Result<impl FnOnce() -> Result<Vec<Reason>, String> + Send + 'static, String> {
+    let held = planes.held(plane)?;
+    let (ws, id) = (ws.to_owned(), id.to_owned());
+    Ok(move || {
+        let model = of_held(&held);
+        let Some(row) = model
+            .workspaces
+            .iter()
+            .filter(|one| one.workspace == ws)
+            .flat_map(|one| &one.repos)
+            .flat_map(|repo| &repo.folders)
+            .find(|row| row.id == id)
+        else {
+            return Ok(Vec::new());
+        };
+        if let Some(piece) = &row.piece {
+            held.read_folder_again(&Folder {
+                ws: ws.clone(),
+                repo: row.repo.clone(),
+                piece: piece.clone(),
+            });
+        }
+        Ok(row.reasons.clone())
+    })
 }
 
 /// What [`repos_model`]'s door says it is doing.

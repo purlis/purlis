@@ -168,7 +168,12 @@ fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_
     // the window can invoke and the registry does not name fails here.
     let listed = std::fs::read_to_string(repo().join("app/src-tauri/src/ipc_commands.rs"))
         .expect("the command list");
-    let repos_modules = ["reposmodel::", "personcommands::", "mergewatch::", "reposacts::"];
+    let repos_modules = [
+        "reposmodel::",
+        "personcommands::",
+        "mergewatch::",
+        "reposacts::",
+    ];
     let unregistered: Vec<String> = listed
         .lines()
         .map(str::trim)
@@ -182,7 +187,10 @@ fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_
         })
         .filter(|name| !REGISTRY.iter().any(|entry| entry.name == name))
         .collect();
-    assert!(unregistered.is_empty(), "not in the registry: {unregistered:?}");
+    assert!(
+        unregistered.is_empty(),
+        "not in the registry: {unregistered:?}"
+    );
 }
 
 #[test]
@@ -197,9 +205,16 @@ fn no_chat_reaches_the_person_s_commands_by_a_chat_tool_a_hook_s_ask_or_a_subcom
         .filter_map(|entry| entry.core)
         .map(|core| format!("{core}("))
         .collect();
-    assert!(!calls.is_empty(), "the registry names a core entry to look for");
+    assert!(
+        !calls.is_empty(),
+        "the registry names a core entry to look for"
+    );
     let found = calls_outside_the_person_s_commands(&chat_routes(), &calls);
-    assert!(found.is_empty(), "reached outside the person's commands:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "reached outside the person's commands:\n{}",
+        found.join("\n")
+    );
 
     // And no ask of the hook socket is named for one.
     let hookwire =
@@ -228,12 +243,29 @@ fn no_chat_reaches_the_person_s_commands_by_a_chat_tool_a_hook_s_ask_or_a_subcom
 }
 
 #[test]
+fn no_chat_reaches_the_person_s_commands_over_a_link() {
+    // R-319 (b): no link serves a person command; the UI RPC answers only what it lists.
+    let served: Vec<&str> = person_only()
+        .into_iter()
+        .filter(|name| purlis_session_protocol::ui::SERVED_ON_A_LINK.contains(name))
+        .collect();
+    assert!(served.is_empty(), "a link serves {served:?}");
+}
+
+#[test]
 fn no_chat_reaches_the_person_s_commands_the_trash_is_read_only_by_the_person_s_commands() {
     // R-319 (d), B-7: every call of a trash reader in the app or the binary is in a file of
     // person commands alone.
-    let calls: Vec<String> = TRASH_READERS.iter().map(|call| (*call).to_owned()).collect();
+    let calls: Vec<String> = TRASH_READERS
+        .iter()
+        .map(|call| (*call).to_owned())
+        .collect();
     let found = calls_outside_the_person_s_commands(&chat_routes(), &calls);
-    assert!(found.is_empty(), "the trash read outside the person's commands:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "the trash read outside the person's commands:\n{}",
+        found.join("\n")
+    );
 }
 
 #[test]

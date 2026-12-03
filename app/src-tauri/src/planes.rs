@@ -3203,11 +3203,11 @@ impl Held {
     /// **`folder` moved: a cut made it, or a chat claimed it** (D28.15): its sweeper reads it
     /// again, at once. This is a refresh, not a project open: it is handed as
     /// `Trigger::ProjectOpened` only because that is the trigger that runs at once and cache
-    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. Phase 1's
+    /// only, asking no forge, as D28.9's re-read is. `folder_why_kept` asks it too (F2.1, R-310). Scoped to the one folder. Phase 1's
     /// sweeper only proposes, so the run writes no Removed line; and a folder its chat stands
     /// in or claims is read as held, never proposed (D28.6). Its measure worker hears of it from
     /// that reading (D2): a folder read for the first time is marked.
-    fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
+    pub(crate) fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
         if let Some(sweeper) = self
             .sweeper
             .lock()

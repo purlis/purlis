@@ -799,15 +799,12 @@ pub fn state(facts: &Facts) -> FolderState {
     // sweep named a chat for, on a folder something else keeps, is held too.
     let held = matches!(reading.finished, Some(Removal::Held { .. }));
     if held
-        || reading
-            .kept
-            .iter()
-            .any(|kept| {
-                matches!(
-                    kept,
-                    Kept::Task(_) | Kept::Held(_) | Kept::HeldBy { .. } | Kept::HeldNotKnown { .. }
-                )
-            })
+        || reading.kept.iter().any(|kept| {
+            matches!(
+                kept,
+                Kept::Task(_) | Kept::Held(_) | Kept::HeldBy { .. } | Kept::HeldNotKnown { .. }
+            )
+        })
     {
         return FolderState::Working;
     }

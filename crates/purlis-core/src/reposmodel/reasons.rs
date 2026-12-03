@@ -14,11 +14,11 @@
 //! - **`{why}` slots** ([`failed`], [`set_aside`]) take a `FailWhy`'s words, which A3b.2 writes
 //!   (R-197): this file words no failure of its own.
 
+pub use super::words::Now;
 use super::{Act, Facts, FolderState, Reason, ReasonKind, one_line};
 use crate::dispatchplace::HostUnknown;
 use crate::finished::{NotFinished, Unasked};
 use crate::sweep::{Because, Kept, Limits, Removal, SetAsideWhy, said as sweep_said};
-pub use super::words::Now;
 
 impl Reason {
     /// **The reason as the window says it**: its words, then its next step.
@@ -214,18 +214,22 @@ fn unread(why: &str) -> Reason {
     // clears it"), which stays in the terminal: the cause is said up to the clause that names
     // one, and git's "worktree" never reaches the window (`CONTEXT.md`).
     let cause = match why.find("worktree").or_else(|| why.find("Worktree")) {
-        Some(at) => why[..at]
-            .rfind([':', ','])
-            .map_or("", |end| &why[..end]),
+        Some(at) => why[..at].rfind([':', ',']).map_or("", |end| &why[..end]),
         None => why,
     };
-    let cause = one_line(cause.trim_end_matches('.'))
-        .unwrap_or_else(|| "git would not say why".to_owned());
+    let cause =
+        one_line(cause.trim_end_matches('.')).unwrap_or_else(|| "git would not say why".to_owned());
     // EACCES, EPERM and an owner that is not this user's (D28.31): the system's own words.
     let lower = why.to_lowercase();
-    let next = if ["permission denied", "operation not permitted", "os error 13", "os error 1)", "owner"]
-        .iter()
-        .any(|said| lower.contains(said))
+    let next = if [
+        "permission denied",
+        "operation not permitted",
+        "os error 13",
+        "os error 1)",
+        "owner",
+    ]
+    .iter()
+    .any(|said| lower.contains(said))
     {
         "Check who owns it."
     } else {
@@ -398,7 +402,7 @@ pub fn failed(why: &str) -> Reason {
         act: Some(Act::TryAgain),
         ..reason(
             ReasonKind::Failed,
-            format!("purlis could not remove it: {}.", why.trim_end_matches('.')),
+            sweep_said::could_not_remove(why.trim_end_matches('.')),
             None,
         )
     }

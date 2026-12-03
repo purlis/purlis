@@ -127,11 +127,13 @@ pub const REPOS_GLANCE: &str = "repos-glance";
 /// the one place it is sent: of `plane`'s window set ([`Showing::window_set`]), only those
 /// [`crate::reposevents::Viewers`] says asked `repos_model`. Unlike [`emit_for_plane`], a plane
 /// no window has said it holds is sent nothing: rows and the head are for a window drawing the
-/// view, and one that is not would only drop them. Answers how many windows it sent to.
+/// view, and one that is not would only drop them. An act's result goes in the copy of the
+/// window that asked it alone (R-303). Answers how many windows it sent to.
 pub fn emit_repos_model_changed<R: Runtime>(
     app: &AppHandle<R>,
     plane: &PlaneId,
     event: &purlis_core::reposmodel::changed::ReposModelChanged,
+    acts: &[crate::reposevents::Acted],
 ) -> usize {
     let Some(viewers) = app.try_state::<crate::reposevents::Viewers>() else {
         return 0;
@@ -142,10 +144,19 @@ pub fn emit_repos_model_changed<R: Runtime>(
         .unwrap_or_default();
     let mut sent = 0;
     for label in set.iter().filter(|label| viewers.is_holding(label, plane)) {
-        if app
-            .emit_to(label.as_str(), REPOS_MODEL_CHANGED, event)
-            .is_ok()
-        {
+        let asked: Vec<_> = acts
+            .iter()
+            .filter(|(window, _)| window == label)
+            .map(|(_, result)| result.clone())
+            .collect();
+        let emitted = if asked.is_empty() {
+            app.emit_to(label.as_str(), REPOS_MODEL_CHANGED, event)
+        } else {
+            let mut theirs = event.clone();
+            theirs.acts = asked;
+            app.emit_to(label.as_str(), REPOS_MODEL_CHANGED, &theirs)
+        };
+        if emitted.is_ok() {
             sent += 1;
         }
     }
