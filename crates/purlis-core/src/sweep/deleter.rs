@@ -51,8 +51,20 @@ pub enum NotDeleted {
     NotRecorded(io::Error),
 }
 
-/// **The deleter of a removed folder** (see the module).
-pub trait Deleter: Sync {
+/// What may be a [`Deleter`]: sealed, so the crate alone says which (the #8881 review). Only
+/// [`HeldWalk`] is one outside tests, and the compiler holds that, not a reader.
+mod sealed {
+    pub trait Sealed {}
+}
+
+impl sealed::Sealed for HeldWalk<'_> {}
+
+#[cfg(any(test, feature = "test-support"))]
+impl sealed::Sealed for ByHand {}
+
+/// **The deleter of a removed folder** (see the module). Sealed: [`HeldWalk`] is the one that
+/// runs outside tests, and [`ByHand`], built only for tests, the other.
+pub trait Deleter: sealed::Sealed + Sync {
     /// Deletes `entry`, calling `deleting` once its walk agrees and before its first unlink; a
     /// `deleting` that fails stops it with nothing deleted. The bytes it freed.
     fn delete(
@@ -60,6 +72,11 @@ pub trait Deleter: Sync {
         entry: &Entry<'_>,
         deleting: &mut dyn FnMut() -> io::Result<()>,
     ) -> Result<u64, NotDeleted>;
+
+    /// **A cleared mark's folder was listed** (test support): the point where another process
+    /// may change an entry between the listing and its read.
+    #[cfg(any(test, feature = "test-support"))]
+    fn listed(&self) {}
 }
 
 /// **A deleter for tests** (behind `test-support`): it checks the folder's identity, read
@@ -189,7 +206,8 @@ impl<'a> HeldWalk<'a> {
     }
 
     /// **Runs `midway` once, after the walk agreed and before `deleting`** (test support): the
-    /// point where another process may swap a link into the entry.
+    /// point where another process may swap a link into the entry. For a cleared mark, which
+    /// has no walk to agree, once its folder is listed and before its entries are read.
     #[cfg(any(test, feature = "test-support"))]
     pub fn midway(self, midway: impl FnOnce() + Send + 'a) -> Self {
         *self
@@ -199,16 +217,41 @@ impl<'a> HeldWalk<'a> {
         self
     }
 
+    /// Runs `midway`, where a test gave one, once.
+    #[cfg(any(test, feature = "test-support"))]
+    fn run_midway(&self) {
+        let midway = self
+            .midway
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(midway) = midway {
+            midway();
+        }
+    }
+
     /// The folder the entry is in, held, and the entry's name in it (see the type, 1).
     fn above(entry: &Entry<'_>) -> io::Result<(HeldDirectory, String)> {
         let root = entry.place.root_in(entry.places);
-        let (above, name) = entry.place.open_held_parent(root)?;
-        if entry.place.at != PlaceRoot::Plane {
-            // `<root>/trash/<mark>/<piece>`: the trash folder is purlis's own, this user's alone.
-            let trash = HeldDirectory::open_below(root, Path::new(""))?;
-            trash.private_dir(super::trash::DIR, false)?;
+        if entry.place.at == PlaceRoot::Plane {
+            return entry.place.open_held_parent(root);
         }
-        Ok((above, name))
+        // `<root>/trash/<mark>/<piece>`: the trash folder is purlis's own, this user's alone,
+        // and the walk goes on through the descriptor that was checked.
+        let refused = || {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not a plain path in the trash", entry.place.path),
+            )
+        };
+        let below = entry
+            .place
+            .path
+            .strip_prefix(super::trash::DIR)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .ok_or_else(refused)?;
+        let (folder, name) = below.rsplit_once('/').ok_or_else(refused)?;
+        Ok((super::trash::held_in(root, folder)?, name.to_owned()))
     }
 }
 
@@ -277,16 +320,7 @@ impl Deleter for HeldWalk<'_> {
             }
         }
         #[cfg(any(test, feature = "test-support"))]
-        {
-            let midway = self
-                .midway
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(midway) = midway {
-                midway();
-            }
-        }
+        self.run_midway();
         // Read once more, from the handle held all along: what goes is what was compared.
         let read = above.stat(&name).map_err(NotDeleted::Failed)?;
         if read.kind != EntryKind::Folder || (read.dev, read.ino) != (entry.dev, entry.ino) {
@@ -315,7 +349,7 @@ impl Deleter for HeldWalk<'_> {
             None
         };
         deleting().map_err(NotDeleted::NotRecorded)?;
-        let bytes = empty(top, entry.dev, entry.depth, index.as_ref()).map_err(|why| {
+        let (bytes, root) = empty(top, entry.dev, entry.depth, index.as_ref()).map_err(|why| {
             if why.kind() == io::ErrorKind::InvalidData {
                 changed(why.to_string())
             } else {
@@ -332,13 +366,24 @@ impl Deleter for HeldWalk<'_> {
         }
         // The folder that holds a folder in place is the project's, never the mark's: it is never
         // made writable, and a refusal there keeps the empty entry, as the system says why.
-        if in_place {
+        let gone = if in_place {
             above.remove_dir(&name)
         } else {
-            writable_once(&above, &mut false, || above.remove_dir(&name))
+            writable_once(&above, &mut None, || above.remove_dir(&name))
+        };
+        if let Err(why) = gone {
+            // The empty folder stays, as it was: the mode the walk changed, put back.
+            if let Some((root, was)) = root {
+                put_back(&root, was);
+            }
+            return Err(NotDeleted::Failed(why));
         }
-        .map_err(NotDeleted::Failed)?;
         Ok(bytes)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn listed(&self) {
+        self.run_midway();
     }
 }
 
@@ -363,8 +408,8 @@ pub(crate) fn output_away(
             "{name} is not the output that was cleared"
         )));
     }
-    let bytes = empty(top, dev, depth, None)?;
-    writable_once(above, &mut false, || above.remove_dir(name))?;
+    let (bytes, _) = empty(top, dev, depth, None)?;
+    writable_once(above, &mut None, || above.remove_dir(name))?;
     Ok(bytes)
 }
 
@@ -378,21 +423,37 @@ struct Emptying {
     output: bool,
     names: Vec<String>,
     next: usize,
-    /// Whether it was made writable already: once at most.
-    chmodded: bool,
+    /// The mode it had where it was made writable: once at most, and put back where the delete
+    /// stops while it stands.
+    was: Option<u32>,
 }
+
+/// A folder's mode put back, as a delete that stopped leaves it (the #8881 review).
+fn put_back(dir: &HeldDirectory, was: u32) {
+    if let Err(why) = dir.set_mode(was) {
+        tracing::warn!(
+            "purlis: the mode of {} could not be put back: {why}",
+            dir.path().display()
+        );
+    }
+}
+
+/// A folder the walk made writable, emptied, whose `rmdir` is its caller's: its handle and the
+/// mode it had.
+type MadeWritable = Option<(HeldDirectory, u32)>;
 
 /// **Everything below `top` deleted, deepest first** (see [`HeldWalk`], 3): by a stack of held
 /// folders, never deeper than `depth`, never into a device other than `dev`. The bytes of the
-/// files it unlinked. With `kept`, each entry is checked against its kept line before it goes,
-/// and one added or changed since stops the delete with an `InvalidData` error.
+/// files it unlinked, and `top` itself where it was made writable, for its caller's `rmdir`.
+/// With `kept`, each entry is checked against its kept line before it goes, and one added or
+/// changed since stops the delete with an `InvalidData` error. A delete that stops, for any
+/// why, puts back the mode of every folder it made writable that still stands.
 fn empty(
     top: HeldDirectory,
     dev: u64,
     depth: usize,
     kept: Option<&super::manifest::KeptIndex>,
-) -> io::Result<u64> {
-    let mut bytes: u64 = 0;
+) -> io::Result<(u64, MadeWritable)> {
     let names = top.names()?;
     let mut open = vec![Emptying {
         dir: top,
@@ -401,18 +462,41 @@ fn empty(
         output: false,
         names,
         next: 0,
-        chmodded: false,
+        was: None,
     }];
+    let went = empty_from(&mut open, dev, depth, kept);
+    if went.is_err() {
+        for at in open.iter().rev() {
+            if let Some(was) = at.was {
+                put_back(&at.dir, was);
+            }
+        }
+    }
+    went
+}
+
+/// [`empty`]'s walk, on the stack `open`: what still stands when it stops is left on it.
+fn empty_from(
+    open: &mut Vec<Emptying>,
+    dev: u64,
+    depth: usize,
+    kept: Option<&super::manifest::KeptIndex>,
+) -> io::Result<(u64, MadeWritable)> {
+    let mut bytes: u64 = 0;
     loop {
         let deep = open.len();
         let Some(at) = open.last_mut() else {
-            return Ok(bytes);
+            return Ok((bytes, None));
         };
         let Some(name) = at.names.get(at.next).cloned() else {
             let done = open.pop().expect("the folder just emptied");
-            if let Some(parent) = open.last_mut() {
-                let Emptying { dir, chmodded, .. } = parent;
-                writable_once(dir, chmodded, || dir.remove_dir(&done.name))?;
+            let Some(parent) = open.last_mut() else {
+                return Ok((bytes, done.was.map(|was| (done.dir, was))));
+            };
+            let Emptying { dir, was, .. } = parent;
+            if let Err(why) = writable_once(dir, was, || dir.remove_dir(&done.name)) {
+                open.push(done);
+                return Err(why);
             }
             continue;
         };
@@ -460,12 +544,12 @@ fn empty(
                 output,
                 names,
                 next: 0,
-                chmodded: false,
+                was: None,
             });
             continue;
         }
-        let Emptying { dir, chmodded, .. } = at;
-        writable_once(dir, chmodded, || dir.remove_file(&name))?;
+        let Emptying { dir, was, .. } = at;
+        writable_once(dir, was, || dir.remove_file(&name))?;
         if read.kind == EntryKind::File {
             bytes = bytes.saturating_add(read.size);
         }
@@ -473,16 +557,15 @@ fn empty(
 }
 
 /// `act` in the held folder `dir`; where it answers `EACCES` and `dir` was not made writable
-/// yet, `dir` is made writable and `act` tried once more.
+/// yet, `dir` is made writable, the mode it had kept in `was`, and `act` tried once more.
 fn writable_once(
     dir: &HeldDirectory,
-    chmodded: &mut bool,
+    was: &mut Option<u32>,
     act: impl Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     match act() {
-        Err(why) if why.raw_os_error() == Some(nix::libc::EACCES) && !*chmodded => {
-            *chmodded = true;
-            dir.make_writable()?;
+        Err(why) if why.raw_os_error() == Some(nix::libc::EACCES) && was.is_none() => {
+            *was = Some(dir.make_writable()?);
             act()
         }
         done => done,

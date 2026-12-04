@@ -83,59 +83,81 @@ pub trait Running: Send {
     fn exited(&mut self) -> io::Result<Option<Option<i32>>>;
     /// Stops it and waits for it to end, so its lock is let go of.
     fn stop(&mut self) -> io::Result<()>;
-    /// Once it has ended, what it said on its standard error, at most `most` bytes of it.
-    fn said(&mut self, most: usize) -> Option<String> {
-        let _ = most;
+    /// Once it has ended, what it said on its standard error, as much as its start kept.
+    fn said(&mut self) -> Option<String> {
         None
     }
 }
 
 /// **What starts a child** (the spawn seam): the real one through
-/// [`crate::forklock::spawn`]; a test's records each command and answers as scripted.
+/// [`crate::forklock::spawn`]; a test's records each command and answers as scripted. Of what
+/// the child says on its standard error, no more than `said_most` bytes are kept.
 pub trait Spawner: Sync {
-    fn start(&self, command: Command) -> io::Result<Box<dyn Running>>;
+    fn start(&self, command: Command, said_most: usize) -> io::Result<Box<dyn Running>>;
 }
 
 /// The real start: nothing on its input or output; its error text, the child's one line of why,
-/// kept for the log up to [`Limits::deleter_said_bytes`].
+/// read while it runs, so a child that says more than a pipe holds never waits on the queue,
+/// and kept for the log up to [`Limits::deleter_said_bytes`], the rest read and let go.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Spawned;
 
-struct Process(std::process::Child);
+/// How long the queue waits, once a child has ended, for the last of what it said.
+const SAID_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+struct Process {
+    child: std::process::Child,
+    /// What the reader of its standard error kept, sent once the pipe closes.
+    said: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
+}
+
+/// Reads `stderr` until it closes, keeping its first `most` bytes and letting the rest go.
+fn drain(stderr: std::process::ChildStderr, most: usize) -> Vec<u8> {
+    use std::io::Read as _;
+    let mut stderr = stderr;
+    let mut kept = Vec::new();
+    let _ = (&mut stderr)
+        .take(u64::try_from(most).unwrap_or(u64::MAX))
+        .read_to_end(&mut kept);
+    let _ = io::copy(&mut stderr, &mut io::sink());
+    kept
+}
 
 impl Running for Process {
     fn exited(&mut self) -> io::Result<Option<Option<i32>>> {
-        Ok(self.0.try_wait()?.map(|status| status.code()))
+        Ok(self.child.try_wait()?.map(|status| status.code()))
     }
 
     fn stop(&mut self) -> io::Result<()> {
-        match self.0.kill() {
+        match self.child.kill() {
             Ok(()) => {}
             Err(why) if why.kind() == io::ErrorKind::InvalidInput => {}
             Err(why) => return Err(why),
         }
-        self.0.wait().map(drop)
+        self.child.wait().map(drop)
     }
 
-    fn said(&mut self, most: usize) -> Option<String> {
-        use std::io::Read as _;
-        let stderr = self.0.stderr.take()?;
-        let mut said = Vec::new();
-        stderr
-            .take(u64::try_from(most).unwrap_or(u64::MAX))
-            .read_to_end(&mut said)
-            .ok()?;
+    fn said(&mut self) -> Option<String> {
+        let said = self.said.take()?.recv_timeout(SAID_WAIT).ok()?;
         Some(String::from_utf8_lossy(&said).trim_end().to_owned())
     }
 }
 
 impl Spawner for Spawned {
-    fn start(&self, mut command: Command) -> io::Result<Box<dyn Running>> {
+    fn start(&self, mut command: Command, said_most: usize) -> io::Result<Box<dyn Running>> {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        Ok(Box::new(Process(crate::forklock::spawn(&mut command)?)))
+        let mut child = crate::forklock::spawn(&mut command)?;
+        let said = child.stderr.take().map(|stderr| {
+            let (send, said) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = send.send(drain(stderr, said_most));
+            });
+            said
+        });
+        Ok(Box::new(Process { child, said }))
     }
 }
 
@@ -323,7 +345,10 @@ impl<'a> Queue<'a> {
     /// cannot.
     fn start(&self, mark: ulid::Ulid, lowered: bool, passed: &mut Passed) -> io::Result<Child> {
         if lowered {
-            match self.spawner.start(self.command(mark, true)) {
+            match self
+                .spawner
+                .start(self.command(mark, true), self.limits.deleter_said_bytes)
+            {
                 Ok(running) => {
                     passed.started += 1;
                     return Ok(Child {
@@ -338,7 +363,9 @@ impl<'a> Queue<'a> {
                 }
             }
         }
-        let running = self.spawner.start(self.command(mark, false))?;
+        let running = self
+            .spawner
+            .start(self.command(mark, false), self.limits.deleter_said_bytes)?;
         passed.started += 1;
         passed.plain += 1;
         Ok(Child {
@@ -449,11 +476,7 @@ impl<'a> Queue<'a> {
                     }
                 };
                 moved = true;
-                if let Some(said) = child
-                    .running
-                    .said(self.limits.deleter_said_bytes)
-                    .filter(|said| !said.is_empty())
-                {
+                if let Some(said) = child.running.said().filter(|said| !said.is_empty()) {
                     tracing::info!(mark = %child.mark, "purlis: a deleter said: {said}");
                     passed.said.push((child.mark, said));
                 }
@@ -493,7 +516,11 @@ impl<'a> Queue<'a> {
                     .wait_until(self.time.monotonic().saturating_add(poll));
             }
         }
-        passed.later = back.iter().map(|w| w.mark).collect();
+        for again in &back {
+            if !passed.later.contains(&again.mark) {
+                passed.later.push(again.mark);
+            }
+        }
         // A mark handed on again while its child ran waits once.
         let mut waiting = self.held_waiting();
         for again in back {

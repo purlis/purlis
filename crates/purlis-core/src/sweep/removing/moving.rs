@@ -1014,18 +1014,7 @@ pub fn by_the_child(
                 Ok(()) => Ended::Deleted(bytes),
                 Err(why) => Ended::Later(format!("its end could not be recorded: {why}")),
             },
-            Err(Deleted::Aside(why)) => {
-                set_aside_in(
-                    records,
-                    mark,
-                    now,
-                    &there.place,
-                    why.clone(),
-                    &trash.places,
-                    &mut |_| {},
-                );
-                Ended::SetAside(why)
-            }
+            Err(Deleted::Aside(why)) => aside_by_the_child(records, mark, now, &there.place, why),
             Err(Deleted::Later(stopped)) => Ended::Later(stopped.said),
         };
     }
@@ -1059,6 +1048,31 @@ pub fn by_the_child(
     }
 }
 
+/// **The child's `set_aside` of `mark`'s entry at `place`, for `why`**: [`Ended::SetAside`]
+/// only once the line is written; one that could not be written is tried again (`LATER`), since
+/// nothing records that the entry was set aside (the first #8881 review's nit 4).
+fn aside_by_the_child(
+    records: &dyn super::super::Records,
+    mark: &Mark,
+    now: jiff::Timestamp,
+    place: &Place,
+    why: SetAsideWhy,
+) -> Ended {
+    match records.step(
+        mark,
+        Step::SetAside {
+            ts: now.to_string(),
+            at: place.clone(),
+            why: why.clone(),
+        },
+    ) {
+        Ok(()) => Ended::SetAside(why),
+        Err(not) => Ended::Later(format!(
+            "it was to be set aside ({why:?}), and that was not recorded: {not}"
+        )),
+    }
+}
+
 /// **Whether an entry of a cleared mark's folder is one of its `clearing_entry` lines**, from
 /// what reading it answered: its identity where it is a folder a line names, none where it is
 /// gone or not named, and the error where it could not be read, since an entry that cannot be
@@ -1077,8 +1091,11 @@ fn cleared_names(
 }
 
 /// **A `cleared` mark's entries, deleted by identity** (R-141): in its mark folder in either
-/// trash place, each entry whose device and inode a `clearing_entry` line names, read through
-/// a held walk, `AT_SYMLINK_NOFOLLOW`; every other entry stays. Then `deleted`, with the bytes.
+/// trash place, reached through the `trash/` checked this user's alone, each entry whose
+/// device and inode a `clearing_entry` line names, read through a held walk,
+/// `AT_SYMLINK_NOFOLLOW`; every other entry stays. Then each folder is listed again, and only
+/// where no named entry is still there and none appeared is `deleted` written, with the bytes:
+/// an entry renamed within the folder while it went is never counted deleted.
 fn cleared_by_the_child(
     records: &dyn super::super::Records,
     limits: &super::super::Limits,
@@ -1091,7 +1108,7 @@ fn cleared_by_the_child(
     // Nothing of it is `deleted` while an entry could not be read or deleted: a full disk waits
     // for the next run; anything else is a `forward_failed`, and at `Limits::set_aside_after` of
     // them the mark is set aside as `CouldNotDelete` (R-145), so it is never retried for ever.
-    let failed = |what: String, why: io::Error| -> Ended {
+    let failed = |at: PlaceRoot, what: String, why: io::Error| -> Ended {
         let fail = FailWhy::of_io(&why);
         let said = format!("{what}: {why}");
         if fail == FailWhy::DiskFull {
@@ -1110,20 +1127,16 @@ fn cleared_by_the_child(
             return Ended::Later(said);
         }
         let place = Place {
-            at: PlaceRoot::State,
+            at,
             path: format!("{}/{}", trash::DIR, mark.id),
         };
-        let why = SetAsideWhy::CouldNotDelete(fail);
-        set_aside_in(
+        aside_by_the_child(
             records,
             mark,
             now,
             &place,
-            why.clone(),
-            &trash.places,
-            &mut |_| {},
-        );
-        Ended::SetAside(why)
+            SetAsideWhy::CouldNotDelete(fail),
+        )
     };
     let named: Vec<(u64, u64)> = steps
         .iter()
@@ -1133,29 +1146,65 @@ fn cleared_by_the_child(
         })
         .collect();
     let mut bytes: u64 = 0;
+    let folder_of = |at: PlaceRoot| Place {
+        at,
+        path: format!("{}/{}", trash::DIR, mark.id),
+    };
+    // What each folder held that stays: the names it listed, less those it deleted.
+    let mut stays: Vec<(PlaceRoot, Vec<String>)> = Vec::new();
     for at in [PlaceRoot::State, PlaceRoot::Project] {
-        let folder = Place {
-            at,
-            path: format!("{}/{}", trash::DIR, mark.id),
-        };
-        let held = match folder.open_held(folder.root_in(&trash.places)) {
+        let root = folder_of(at).root_in(&trash.places);
+        let held = match trash::held_in(root, &mark.id.to_string()) {
             Ok(held) => held,
             Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
-            Err(why) => return failed("its trash could not be reached".to_owned(), why),
+            Err(why) => return failed(at, "its trash could not be reached".to_owned(), why),
         };
-        let names = match held.names() {
+        let mut names = match held.names() {
             Ok(names) => names,
-            Err(why) => return failed("its trash could not be listed".to_owned(), why),
+            Err(why) => return failed(at, "its trash could not be listed".to_owned(), why),
         };
-        for name in names {
-            let id = match cleared_names(held.stat(&name), &named) {
+        #[cfg(any(test, feature = "test-support"))]
+        trash.deleter.listed();
+        let mut went = Vec::new();
+        for name in &names {
+            let id = match cleared_names(held.stat(name), &named) {
                 Ok(Some(id)) => id,
                 Ok(None) => continue,
-                Err(why) => return failed(format!("{name} could not be read"), why),
+                Err(why) => return failed(at, format!("{name} could not be read"), why),
             };
-            match super::super::deleter::output_away(&held, &name, id, depth) {
-                Ok(freed) => bytes = bytes.saturating_add(freed),
-                Err(why) => return failed(format!("{name} could not be deleted"), why),
+            match super::super::deleter::output_away(&held, name, id, depth) {
+                Ok(freed) => {
+                    bytes = bytes.saturating_add(freed);
+                    went.push(name.clone());
+                }
+                Err(why) => return failed(at, format!("{name} could not be deleted"), why),
+            }
+        }
+        names.retain(|name| !went.contains(name));
+        stays.push((at, names));
+    }
+    // Listed again: a named entry still there, or any entry that appeared, keeps it open.
+    for (at, stayed) in &stays {
+        let root = folder_of(*at).root_in(&trash.places);
+        let again = trash::held_in(root, &mark.id.to_string()).and_then(|held| {
+            let names = held.names()?;
+            Ok((held, names))
+        });
+        let (held, names) = match again {
+            Ok(listed) => listed,
+            Err(why) => return failed(*at, "its trash could not be listed again".to_owned(), why),
+        };
+        for name in names {
+            let still = match cleared_names(held.stat(&name), &named) {
+                Ok(named) => named.is_some(),
+                Err(why) => return failed(*at, format!("{name} could not be read again"), why),
+            };
+            if still || !stayed.contains(&name) {
+                return failed(
+                    *at,
+                    format!("{name} is there still"),
+                    io::Error::other("an entry was there after its folder was cleared"),
+                );
             }
         }
     }

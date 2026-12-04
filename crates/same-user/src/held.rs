@@ -157,13 +157,23 @@ impl HeldDirectory {
     }
 
     /// **Makes the folder held writable by its owner** (`fchmod` on the held descriptor, its
-    /// other bits kept): what a delete does once where an unlink in it answered `EACCES`.
-    pub fn make_writable(&self) -> io::Result<()> {
-        let mode = self.opened.metadata()?.mode();
-        let mode = Mode::from_bits_truncate(
-            (mode & 0o7777) as nix::sys::stat::mode_t | Mode::S_IRWXU.bits(),
-        );
-        nix::sys::stat::fchmod(&self.opened, mode).map_err(io::Error::from)
+    /// other bits kept): what a delete does once where an unlink in it answered `EACCES`. The
+    /// mode it had, so a delete that stops can put it back ([`HeldDirectory::set_mode`]).
+    pub fn make_writable(&self) -> io::Result<u32> {
+        let was = self.opened.metadata()?.mode() & 0o7777;
+        let mode = Mode::from_bits_truncate(was as nix::sys::stat::mode_t | Mode::S_IRWXU.bits());
+        nix::sys::stat::fchmod(&self.opened, mode).map_err(io::Error::from)?;
+        Ok(was)
+    }
+
+    /// **Sets the folder held to `mode`** (its permission bits, `fchmod` on the held
+    /// descriptor): a mode [`HeldDirectory::make_writable`] answered, put back.
+    pub fn set_mode(&self, mode: u32) -> io::Result<()> {
+        nix::sys::stat::fchmod(
+            &self.opened,
+            Mode::from_bits_truncate((mode & 0o7777) as nix::sys::stat::mode_t),
+        )
+        .map_err(io::Error::from)
     }
 
     pub(crate) fn fd(&self) -> &File {
@@ -315,6 +325,18 @@ pub(crate) fn names_of(dir: &File) -> io::Result<Vec<String>> {
     }
     names.sort();
     Ok(names)
+}
+
+impl PrivateDirectory {
+    /// **This directory as a [`HeldDirectory`]**, on a copy of the very descriptor its checks
+    /// were made on: a walk that goes on below it descends through the folder that was judged,
+    /// never one opened again by path.
+    pub fn held(&self) -> io::Result<HeldDirectory> {
+        Ok(HeldDirectory {
+            opened: self.opened.try_clone()?,
+            path: self.path.clone(),
+        })
+    }
 }
 
 #[cfg(test)]

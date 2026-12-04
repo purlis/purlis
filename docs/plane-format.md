@@ -10238,9 +10238,12 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     record that cannot be read, or does not begin with its mark, exits with 65, never counted
     done); and it acts only where it can also append to the record, which a chat's sandbox
     denies, with the chat's identity variables or without them (it reads none of them). A cleared
-    mark's folder that cannot be listed, or an entry of it that cannot be read, writes no
+    mark's folder is reached through the `trash/` checked this user's alone; one that cannot be
+    reached or listed, an entry of it that cannot be read, and an entry still there when the
+    folder is listed again after the pass (one renamed within it, or one that appeared) write no
     `deleted`: each is a `forward_failed`, tried again, and at `Limits::set_aside_after` (3) the
-    mark is `set_aside` as `could_not_delete`.
+    mark is `set_aside` as `could_not_delete`, at the trash place where it failed. A `set_aside`
+    the child could not write is tried again, never answered as set aside.
   - `open/<ws>/<repo>/<piece>`, the open marker, holding the mark's id: there only while a removal
     mark is open (its first step `marked`, no `removed`, its last step, a `forward_failed` aside,
     not `released` or `deleted`, and not `set_aside` at a place that is gone). A chat's check of a
@@ -10326,7 +10329,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   floor, unthrottled; where the unthrottled one cannot start, the mark waits for a later pass),
   with its environment cleared to `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and `LC_ALL=C`. A child
   still running after `Limits::deleter_runs_at_most` (1 h) is stopped and its mark waits for a
-  later pass. Its standard error, its one line of why, is read into the log, no more than
+  later pass. Its standard error, its one line of why, is read while it runs, so a child that
+  says more than a pipe holds never waits on it, and kept for the log, no more than
   `Limits::deleter_said_bytes` (4 KiB) of it; nothing reads it to decide anything. It finds its data home only as the OS's per-user data folder, so a run whose data
   home `$PURLIS_DATA_HOME` or `$XDG_DATA_HOME` moved gets no queue (`Queue::here`) and deletes
   in-process; the person's **Finish removing** deletes in-process too. It is given the mark's
@@ -10339,10 +10343,12 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   every trash place, `in_place`) is checked as it goes, each entry against its kept line just
   before it is unlinked, so one written since stops the delete and is kept; and the project's
   folder that holds it is never made writable: where it refuses the last `rmdir`, the empty
-  folder is kept and set aside, with why. A folder in a trash place that is not a mark with a
+  folder is kept and set aside, with why. A delete that stops puts back the mode of every
+  folder it made writable that still stands. A trash entry's walk descends through the very
+  `trash/` descriptor it checked this user's alone. A folder in a trash place that is not a mark with a
   record is never deleted: `sweep::trash::leftovers` lists each, with its size, or none where
   part of it cannot be read or it is deeper than `Limits::manifest_depth`, and an `rm -rf` line
-  for the person to run.
+  for the person to run; one whose own entry cannot be read is listed too, with why.
 - **Tier:** Machine, device-bound, transient — a removed folder between its move and its
   deletion; nothing rebuilds it, and a project's copy or backup carries none of it.
 - **Written by:** `sweep::trash::move_in`, only the person's processes.

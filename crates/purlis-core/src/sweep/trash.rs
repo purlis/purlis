@@ -597,13 +597,58 @@ pub struct Leftover {
     pub bytes: Option<u64>,
     /// A command that deletes it, for the person to run.
     pub command: String,
+    /// Where the entry itself could not be read, the system's why: it is listed all the same,
+    /// with no size, since purlis cannot tell it from a folder.
+    pub unread: Option<String>,
+}
+
+/// **The folder `below` in the trash place `root`'s `trash/`, held** (#8881 review): `trash/`
+/// opened and checked this user's alone, then each part of `below` opened `O_NOFOLLOW` through
+/// the descriptor of the one above it, starting from the very descriptor the check was made
+/// on, so a walk never descends through a `trash/` other than the one judged.
+pub(crate) fn held_in(root: &Path, below: &str) -> io::Result<HeldDirectory> {
+    let mut held = HeldDirectory::open_below(root, Path::new(""))?
+        .private_dir(DIR, false)?
+        .held()?;
+    for part in below.split('/').filter(|part| !part.is_empty()) {
+        held = held.open_dir(part)?;
+    }
+    Ok(held)
+}
+
+/// **One entry of a trash place as a leftover**: `read` is what reading it answered, and
+/// `bytes` its size, asked only of a folder. A file beside the mark folders is no entry (`None`);
+/// one gone since it was listed is none either; one that could not be read is listed with its
+/// why.
+fn leftover_of(
+    path: std::path::PathBuf,
+    read: io::Result<purlis_same_user::Stat>,
+    bytes: impl FnOnce() -> Option<u64>,
+) -> Option<Leftover> {
+    let unread = match read {
+        Ok(read) if read.kind == EntryKind::Folder => None,
+        Ok(_) => return None,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return None,
+        Err(why) => Some(why.to_string()),
+    };
+    let bytes = if unread.is_some() { None } else { bytes() };
+    let command = format!(
+        "rm -rf -- {}",
+        crate::shellseg::shell_quote(&path.to_string_lossy())
+    );
+    Some(Leftover {
+        path,
+        bytes,
+        command,
+        unread,
+    })
 }
 
 /// **The leftovers of the trash places `places`** ([`Leftover`]): each folder of their `trash/`
 /// whose name is not a mark with a record in `state`'s `removing/`. Read through held
 /// descriptors, `O_NOFOLLOW`; a trash place that is not there has none. Files beside the mark
 /// folders (the kept manifests, `.metadata_never_index`, the reserve) are not entries. An entry
-/// that cannot be read is passed over, said in the log, and never hides the others; a size is
+/// that cannot be read is listed with why, said in the log, and never hides the others; a size is
 /// walked no deeper than `depth` (`Limits::manifest_depth`).
 pub fn leftovers(places: &[&Path], state: &Path, depth: usize) -> io::Result<Vec<Leftover>> {
     let records = state.join(super::intent::DIR);
@@ -615,14 +660,6 @@ pub fn leftovers(places: &[&Path], state: &Path, depth: usize) -> io::Result<Vec
             Err(why) => return Err(why),
         };
         for name in trash.names()? {
-            match trash.stat(&name) {
-                Ok(read) if read.kind == EntryKind::Folder => {}
-                Ok(_) => continue,
-                Err(why) => {
-                    tracing::warn!("purlis: a trash entry could not be read: {name}: {why}");
-                    continue;
-                }
-            }
             let marked = ulid::Ulid::from_string(&name).is_ok()
                 && std::fs::symlink_metadata(records.join(format!("{name}.jsonl")))
                     .is_ok_and(|meta| meta.is_file());
@@ -630,16 +667,13 @@ pub fn leftovers(places: &[&Path], state: &Path, depth: usize) -> io::Result<Vec
                 continue;
             }
             let path = trash.path().join(&name);
-            let bytes = bytes_of(&trash, &name, depth);
-            let command = format!(
-                "rm -rf -- {}",
-                crate::shellseg::shell_quote(&path.to_string_lossy())
-            );
-            found.push(Leftover {
-                path,
-                bytes,
-                command,
-            });
+            let read = trash.stat(&name);
+            if let Err(why) = &read {
+                tracing::warn!("purlis: a trash entry could not be read: {name}: {why}");
+            }
+            if let Some(left) = leftover_of(path, read, || bytes_of(&trash, &name, depth)) {
+                found.push(left);
+            }
         }
     }
     Ok(found)
@@ -683,4 +717,49 @@ fn bytes_of(above: &HeldDirectory, name: &str, depth: usize) -> Option<u64> {
         }
     }
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use purlis_same_user::{EntryKind, Stat};
+
+    #[test]
+    fn a_leftover_that_cannot_be_read_is_listed_with_why() {
+        // The #8881 review: a trash entry whose own stat fails is put in front of the person,
+        // with no size and the system's why, never only logged.
+        let stat = |kind| Stat {
+            dev: 1,
+            ino: 2,
+            kind,
+            size: 0,
+            ctime_ns: 0,
+            mtime_ns: 0,
+            links: 1,
+        };
+        let path = std::path::PathBuf::from("/s/trash/odd");
+        let refused = super::leftover_of(
+            path.clone(),
+            Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            || panic!("no size is asked of an entry that could not be read"),
+        )
+        .expect("listed");
+        assert_eq!(refused.bytes, None);
+        assert!(refused.unread.is_some(), "{refused:?}");
+        assert!(refused.command.starts_with("rm -rf -- "), "{refused:?}");
+        let folder = super::leftover_of(path.clone(), Ok(stat(EntryKind::Folder)), || Some(9))
+            .expect("listed");
+        assert_eq!((folder.bytes, folder.unread), (Some(9), None));
+        assert_eq!(
+            super::leftover_of(path.clone(), Ok(stat(EntryKind::File)), || Some(9)),
+            None,
+            "a file beside the mark folders is no entry"
+        );
+        assert_eq!(
+            super::leftover_of(path, Err(io::Error::from(io::ErrorKind::NotFound)), || None),
+            None,
+            "one gone since it was listed"
+        );
+    }
 }
