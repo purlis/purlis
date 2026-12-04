@@ -252,7 +252,7 @@ impl Recorded for ConfirmedRecorded {
         repo_id: u64,
         branch: &str,
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
-        let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project).ok()?;
+        let project_id = purlis_core::scaffold::planefile::project_id(project)?;
         // The branch purlis cut for an ended direct child of the same workspace and persona is its
         // parent's to follow up too (ADR 0128, amended 2026-11-24), from the app's own dispatch
         // records and `[policy] lineage` (an allowance, denied by `deny`, a lock or a value that
@@ -303,7 +303,7 @@ impl Recorded for ConfirmedRecorded {
     }
 
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
-        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+        let Some(project_id) = purlis_core::scaffold::planefile::project_id(project) else {
             return Vec::new();
         };
         purlis_core::forge::createdbranches::created_by(
@@ -316,7 +316,7 @@ impl Recorded for ConfirmedRecorded {
     }
 
     fn record_created(&self, project: &Path, chat: &str, created: &[CreatedBranch]) {
-        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+        let Some(project_id) = purlis_core::scaffold::planefile::project_id(project) else {
             tracing::warn!("purlis: a branch a chat created was not recorded: no project id");
             return;
         };
