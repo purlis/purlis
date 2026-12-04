@@ -967,27 +967,37 @@ mod tests;
 /// **Whether a folder of `ws` that could not be read is going away** (#8967), not unread: a
 /// removal of the same clone takes it while this one reads. Another's open mark of it is past
 /// the line after which its folder may be gone (`git_removing`, or the trash's `moved`,
-/// `in_place` and deleting lines); or git, asked again, no longer lists it, or lists it as gone.
+/// `in_place` and `deleting` lines), and that removal is live and still owns the place: its
+/// lock is held by another (liveness is the lock alone, R-108), and it has no `removed` step,
+/// after which the place is free to be cut again (`intent::marks_its_folder`). A crashed
+/// removal's mark, one past `removed` or one set aside counts for nothing: a folder re-cut at
+/// its place may link in. Or git, asked again, no longer lists the folder, or lists it as gone.
 /// A folder held by no such mark, still listed as there, stays unread (fail closed), and so
-/// does one whose marks or listing cannot be read. Asked only of a folder whose read failed.
+/// does one whose marks, lock or listing cannot be read. Asked only of a folder whose read
+/// failed.
 pub(super) fn going_away(
     plane: &Path,
     records: &dyn super::Records,
     ws: &str,
     folder: &finished::Folder,
 ) -> bool {
-    let past_its_line = |steps: Vec<super::Step>| {
-        steps.iter().any(|step| {
-            matches!(
-                step.kind(),
-                super::StepKind::GitRemoving
-                    | super::StepKind::Moved
-                    | super::StepKind::InPlace
-                    | super::StepKind::Deleting
-                    | super::StepKind::Deleted
-            )
-        })
+    // `deleted` is not among the lines: it is written only after `removed`.
+    let past_its_line_and_still_its_place = |steps: Vec<super::Step>| {
+        let kinds = || steps.iter().map(super::Step::kind);
+        kinds().all(|kind| kind != super::StepKind::Removed)
+            && kinds().any(|kind| {
+                matches!(
+                    kind,
+                    super::StepKind::GitRemoving
+                        | super::StepKind::Moved
+                        | super::StepKind::InPlace
+                        | super::StepKind::Deleting
+                )
+            })
     };
+    // Held by another: a free lock is a removal that stopped, and the brief hold taken here to
+    // see so is let go of at once.
+    let live = |mark: &super::Mark| matches!(records.lock_mark(mark), Ok(None));
     let taken = records.open_marks(ws).is_ok_and(|marks| {
         marks
             .iter()
@@ -997,7 +1007,8 @@ pub(super) fn going_away(
                     .steps_of(mark.id)
                     .ok()
                     .flatten()
-                    .is_some_and(past_its_line)
+                    .is_some_and(past_its_line_and_still_its_place)
+                    && live(mark)
             })
     });
     taken
