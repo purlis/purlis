@@ -152,6 +152,7 @@ mod statusline;
 mod steering_names_that_disagree;
 mod stop;
 mod the_command_keeps_its_gits_in_its_own_group;
+mod the_deleting_child_refuses_a_path_from_its_caller;
 mod the_floor_refuses_an_unattended_merge_through_the_hook;
 mod the_mcp_server_on_a_read_only_project_changes_nothing;
 mod the_suite_cannot_reach_a_plane_it_did_not_make;

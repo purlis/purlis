@@ -119,6 +119,7 @@ fn a_model(folders: usize, odd: Option<usize>) -> ReposModel {
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: false,
+        badge: 0,
     }
 }
 
@@ -544,6 +545,7 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
             "plane": "/projects/ours",
             "pressure": [{ "mount": "/", "pressure": { "kind": "on", "threshold": 50e9 } }],
             "notices": [{ "workspace": "alpha", "notices": [{ "mount": "/" }] }],
+            "badge": 0,
         })],
         "the icon's state and the chip's notice"
     );
@@ -564,10 +566,34 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
             "plane": "/projects/ours",
             "pressure": [],
             "notices": [],
+            "badge": 0,
         })),
         "pressure off withdraws both"
     );
     assert_eq!(glanced(1).len(), 2);
+
+    // The badge is the model's own count (M2, R-293): when it moves, the tab is told it, in
+    // the same coalesced event, and nothing else is sent.
+    then(ReposModel {
+        badge: 4,
+        ..on_one_disk(a_model(10, None), 56.0, Pressure::Off)
+    });
+    assert_eq!(
+        glanced(1).last(),
+        Some(&serde_json::json!({
+            "plane": "/projects/ours",
+            "pressure": [],
+            "notices": [],
+            "badge": 4,
+        })),
+        "the badge moved"
+    );
+    assert_eq!(glanced(1).len(), 3);
+    assert_eq!(
+        heard(&counts)[1],
+        0,
+        "still no rows and no head for the tab"
+    );
 }
 
 #[test]

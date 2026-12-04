@@ -10091,7 +10091,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `bytes_freed` are always written, as `null` where there is none. Three more lines join a
   removal, each appended to the current month's file whatever month the removal was in:
   `{"v":1,"freed_for":<id>,"bytes_freed":<n>}` (the size that was deleted, never a change in free
-  space), `{"v":1,"branch_for":<id>,"branch":<fate>}` (its branch, corrected) and
+  space: the deleting child's own count of the bytes it unlinked, A4.1; none is written for a
+  folder found already gone, whose size is not known), `{"v":1,"branch_for":<id>,"branch":<fate>}` (its branch, corrected) and
   `{"v":1,"restored":<id>,"ts":<time>}` (for the view only).
 - **Reading:** `sweep::removed::Removed::read` joins every month file of a workspace into one
   entry per `id`: a second line with the same `id` is dropped (recovery may write a line again),
@@ -10226,7 +10227,23 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     Restore do not wait on each other.
   - `<mark>.lock`, an empty file whose `flock` whichever process acts on the mark holds for as
     long as it acts. Liveness is this lock alone: `writer.pid` is for `purlis doctor` only, and no
-    clock is read.
+    clock is read. The lock belongs to whoever is acting at the time (ruling D28.34): the core
+    holds it through the move and `removed`, then lets go, and the deleting child
+    (`purlis _delete-removed <mark>`, A4.1) takes it for the delete. A child that cannot take it
+    exits at once with 75, and the queue that started it tries again on a later pass, after a
+    backoff that doubles from `Limits::deleter_lock_retry` (30 s) to
+    `Limits::deleter_lock_retry_most` (10 min). Under the lock the child reads the record again
+    and acts only on the step it finds there (`sweep::removing::moving::by_the_child`): a mark
+    that moved on, is missing or cannot be read is left, nothing written, its files kept (a
+    record that cannot be read, or does not begin with its mark, exits with 65, never counted
+    done); and it acts only where it can also append to the record, which a chat's sandbox
+    denies, with the chat's identity variables or without them (it reads none of them). A cleared
+    mark's folder is reached through the `trash/` checked this user's alone; one that cannot be
+    reached or listed, an entry of it that cannot be read, and an entry still there when the
+    folder is listed again after the pass (one renamed within it, or one that appeared) write no
+    `deleted`: each is a `forward_failed`, tried again, and at `Limits::set_aside_after` (3) the
+    mark is `set_aside` as `could_not_delete`, at the trash place where it failed. A `set_aside`
+    the child could not write is tried again, never answered as set aside.
   - `open/<ws>/<repo>/<piece>`, the open marker, holding the mark's id: there only while a removal
     mark is open (its first step `marked`, no `removed`, its last step, a `forward_failed` aside,
     not `released` or `deleted`, and not `set_aside` at a place that is gone). A chat's check of a
@@ -10244,7 +10261,11 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `branch` and `removed`. The steps between (`moved` and the trash) and recovery's full table
   are A3b's to A4.2's: A3b.2 writes `moved`, `in_place`, `deleting`, `emptied`, `deleted`,
   `forward_failed` and `set_aside` where a run is given the trash path, which only tests give
-  until A4.2's switch; production writes `git_removing` as before.
+  until A4.2's switch; production writes `git_removing` as before. A4.1's deleting child appends
+  `deleting`, `deleted` (and the Removed record's `freed_for`), `emptied` for an `in_place`
+  folder, `set_aside` and `forward_failed`, each under the mark's lock. For a `clearing` mark it
+  deletes only the entries of `trash/<mark>/` whose `dev` and `ino` a `clearing_entry` line
+  names, writes `deleted`, and removes each empty `trash/<mark>/`.
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
@@ -10252,7 +10273,10 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   record and its lock are Restore's (`sweep::restore::folder_restore` and `recover`, through
   `StateRecords::restore_step` and `lock_restore`).
 - **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
-  with their `<mark>.lock`, is R1.2's.
+  with their `<mark>.lock`, is R1.2's. The rule it applies is A4.1's
+  (`sweep::intent::mark_expires`, R-121): a mark expires once it is older than
+  `Limits::keep_for`, except one whose last step, a `forward_failed` aside, is `set_aside` while
+  its entry is still there, which never expires.
 - **Git:** outside every project, in the data home.
 
 ### `<data>/app-state/<clone key>/reserve`
@@ -10299,13 +10323,38 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   removal's step 10 moves into them where a run is given the trash path (A3b.2): only tests do
   until A4.2's switch. Step 11 renames a folder that changed back to its place
   (`sweep::trash::move_back`), and an empty mark folder goes with it or with its deleted entry.
-  The real deleter of entries is A4.1's; tests delete through the `Deleter` seam
-  (`sweep::deleter`).
+  The deleter of entries is `sweep::deleter::HeldWalk` (A4.1), run by the deleting child,
+  purlis's own binary as `purlis _delete-removed <mark>`, which the queue (`sweep::queue`)
+  starts from `current_exe()` through the `Background` seam, one at a time (two at the disk's
+  floor, unthrottled; where the unthrottled one cannot start, the mark waits for a later pass),
+  with its environment cleared to `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and `LC_ALL=C`. A child
+  still running after `Limits::deleter_runs_at_most` (1 h) is stopped and its mark waits for a
+  later pass. Its standard error, its one line of why, is read while it runs, so a child that
+  says more than a pipe holds never waits on it, and kept for the log, no more than
+  `Limits::deleter_said_bytes` (4 KiB) of it, waited for no longer than `Limits::deleter_said_wait` (1 s) once it ends, on T1's clock; nothing reads it to decide anything. It finds its data home only as the OS's per-user data folder, so a run whose data
+  home `$PURLIS_DATA_HOME` or `$XDG_DATA_HOME` moved gets no queue (`Queue::here`) and deletes
+  in-process; the person's **Finish removing** deletes in-process too. It is given the mark's
+  id and no path, and finds the entry itself by a held walk
+  from the record's place, `O_NOFOLLOW`; it deletes only an entry whose `dev` and `ino` are the
+  `moved` line's and whose tree is still its kept manifest, on its own device, reading a link as
+  itself, iteratively and no deeper than `Limits::manifest_depth`. Anything else (a changed
+  identity, a changed tree, a mount inside, a link on the way) sets the entry aside as
+  `changed_after_removal`, and its files stay. A folder deleted in place (on another disk than
+  every trash place, `in_place`) is checked as it goes, each entry against its kept line just
+  before it is unlinked, so one written since stops the delete and is kept; and the project's
+  folder that holds it is never made writable: where it refuses the last `rmdir`, the empty
+  folder is kept and set aside, with why. A delete that stops puts back the mode of every
+  folder it made writable that still stands. A trash entry's walk descends through the very
+  `trash/` descriptor it checked this user's alone. A folder in a trash place that is not a mark with a
+  record is never deleted: `sweep::trash::leftovers` lists each, with its size, or none where
+  part of it cannot be read or it is deeper than `Limits::manifest_depth`, and an `rm -rf` line
+  for the person to run; one whose own entry cannot be read is listed too, with why.
 - **Tier:** Machine, device-bound, transient — a removed folder between its move and its
   deletion; nothing rebuilds it, and a project's copy or backup carries none of it.
 - **Written by:** `sweep::trash::move_in`, only the person's processes.
-- **Removed by:** the deleter of trash entries, after the mark's `removed`, through the
-  `Deleter` seam (A3b.2), whose real deleter is A4.1's; nothing in production yet.
+- **Removed by:** the deleting child (`sweep::child`, through `sweep::deleter::HeldWalk`), after
+  the mark's `removed`, which also removes the empty `<trash>/<mark>/` with `rmdir`; an entry
+  set aside stays while it exists. Nothing in production starts the child until A4.2's switch.
 - **Git:** the app state's is outside every project, in the data home; the project's is in the
   project's state folder, which git does not track.
 
@@ -10336,8 +10385,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   long as its mark; nothing rebuilds it.
 - **Written by:** `sweep::trash::keep_manifest`, only the person's processes.
 - **Removed by:** `sweep::trash::forget_manifest` when its mark is released before its folder
-  moved; otherwise it expires with its mark, by the deleter of trash entries (A4.1), nothing
-  yet.
+  moved; otherwise it expires with its mark (R1.2's expiry, by `sweep::intent::mark_expires`'s
+  rule), and is kept with a set-aside mark while its entry exists. The deleting child reads it
+  and never removes it.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate

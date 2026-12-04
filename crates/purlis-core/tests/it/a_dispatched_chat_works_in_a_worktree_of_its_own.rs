@@ -970,6 +970,56 @@ fn a_squash_merged_branch_reads_as_landed_and_its_folder_goes_while_the_branch_s
 }
 
 #[test]
+fn a_task_folder_git_removed_outside_purlis_reads_as_gone_keeps_its_record_and_its_fast_forwarded_branch_goes()
+ {
+    purlis_core::unsteered!();
+    // #8905: the person removed finished task folders with plain `git worktree remove --force`.
+    // The record still names the folder: it reads as gone, a tidy runs nothing in it, fails on
+    // nothing and keeps the record, and the branch left behind, fast-forwarded into main, is
+    // read as merged and deleted by `delete_left_branch`. A squash merge, and prune's own pass
+    // over such a folder, are not covered here; tidying the record is #8927.
+    let f = support::plane_with_clone("api");
+    let iso = Isolated::default();
+    let id = dispatchrecord::mint();
+    let task = cut_for(&f, "removed outside purlis", &id);
+    f.commit(&task.path, "work");
+    support::git(&f.clone, &["merge", "-q", "--ff-only", &task.branch]);
+    let record = recorded_as(&f.plane, &id, &task, 7, true);
+    support::git(
+        &f.clone,
+        &["worktree", "remove", "--force", task.path.to_str().unwrap()],
+    );
+    assert!(!task.path.exists());
+
+    let read = dispatchrecord::read(&f.plane, &record).expect("its record still reads");
+    assert_eq!(
+        dispatchplace::standing(&f.plane, &read),
+        Some(dispatchplace::Standing::Gone)
+    );
+    assert_eq!(
+        dispatchplace::tidy_recorded(
+            &f.plane,
+            &read,
+            &dispatchplace::OpenChats::nobody(),
+            &iso,
+            Forges::none(),
+        ),
+        Tidied::Kept,
+        "nothing is there to take away, and nothing fails"
+    );
+    let left = dispatchplace::branch_left(&f.plane, &tree(&task), &iso)
+        .expect("read")
+        .expect("its branch is left");
+    assert_eq!(left.landed, LeftIn::Merged);
+    assert!(left.deletable);
+    assert_eq!(
+        dispatchplace::delete_left_branch(&f.plane, &tree(&task), &left.tip, &iso),
+        Ok(())
+    );
+    assert!(!has_branch(&f, &task.branch));
+}
+
+#[test]
 fn a_branch_whose_folder_is_gone_is_read_against_its_base_and_deleted_only_as_shown_and_merged() {
     purlis_core::unsteered!();
     // #1472 review, M2: the one act that deletes a ref, against real git.
@@ -1259,8 +1309,8 @@ fn tidy_at_a_close_or_a_merge_keeps_a_finished_folder_another_live_chat_stands_i
 fn tidy_keeps_every_finished_folder_of_a_workspace_whose_claims_or_open_chats_cannot_all_be_read() {
     purlis_core::unsteered!();
     // Review of #8015: a claim nobody could read is not "no claim". Where a claim log of the
-    // workspace cannot be read, or an open chat has no id a claim could name, tidy keeps the
-    // workspace's folders.
+    // workspace cannot be read, tidy keeps the workspace's folders; where an open chat has no
+    // id, it keeps those a claim could name that chat the holder of.
     let f = support::plane_with_clone("api");
     let iso = Isolated::default();
     let id = dispatchrecord::mint();
@@ -1276,11 +1326,42 @@ fn tidy_keeps_every_finished_folder_of_a_workspace_whose_claims_or_open_chats_ca
         )
     };
 
-    // An open chat with no id.
+    // An open chat with no id holds no folder that no claim names and none stands in (#8867).
     let unnamed = dispatchplace::OpenChats {
         unnamed: true,
         ..dispatchplace::OpenChats::nobody()
     };
+    let spare_id = dispatchrecord::mint();
+    let spare = cut_for(&f, "spare", &spare_id);
+    let spare_record = recorded_as(&f.plane, &spare_id, &spare, 8, true);
+    assert_eq!(
+        dispatchplace::tidy_recorded(
+            &f.plane,
+            &dispatchrecord::read(&f.plane, &spare_record).unwrap(),
+            &unnamed,
+            &iso,
+            Forges::none(),
+        ),
+        Tidied::Removed
+    );
+    assert!(!spare.path.is_dir(), "no claim names it, so it is not held");
+    // A claim on the folder by a chat no app names as open: the chat with no id may be that one.
+    purlis_core::piececlaim::take(
+        &f.plane,
+        &purlis_core::worktree::Located {
+            workspace: finished.workspace.clone(),
+            repo: finished.repo.clone(),
+            piece: finished.piece.clone(),
+        },
+        &purlis_core::pieces::Who {
+            chat: Some("01NOTOPENBYID".to_owned()),
+            ..purlis_core::pieces::Who::here(None, None, None)
+        },
+        None,
+        purlis_core::piececlaim::Act::Update,
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+    )
+    .expect("the chat claims it");
     assert_eq!(tidy(&unnamed), Tidied::Kept);
     assert!(finished.path.is_dir(), "a chat with no id may hold it");
     // Nor while who is open is not known yet (R-069).

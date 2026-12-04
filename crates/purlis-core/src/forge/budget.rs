@@ -74,6 +74,10 @@ pub trait Clock: Send + Sync {
 pub trait Time: Send + Sync {
     /// Milliseconds since the epoch.
     fn wall(&self) -> u64;
+    /// Whole seconds since the epoch, as [`Time::wall`] has them.
+    fn wall_seconds(&self) -> u64 {
+        self.wall() / 1000
+    }
     /// Milliseconds on a clock that never goes back, from a start of the clock's own.
     fn monotonic(&self) -> u64;
     /// Blocks until [`Time::monotonic`] has reached `at`. Nothing else ends the wait: a thread

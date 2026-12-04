@@ -470,6 +470,17 @@ pub(super) fn unknown_state(record: &Value, doing: &str) -> ForgeError {
     ForgeError::new(format!("{doing}: the forge answered the state {word:?}"))
 }
 
+/// **Whether an open request can merge as it stands**, as the forge's answer says (M2, R-287).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mergeable {
+    /// It merges with no conflict.
+    Clean,
+    /// Its branch conflicts with its base.
+    Conflicts,
+    /// The forge has not worked it out, or its answer does not say.
+    Unknown,
+}
+
 /// A pull or merge request found by its head branch: what `charter change show` reads of each
 /// member (ADR 0060).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +494,9 @@ pub struct Request {
     /// The branch it asks to merge into, or merged into: GitHub's `base.ref`, GitLab's
     /// `target_branch` (R-065). `None` where the forge did not name one.
     pub base: Option<String>,
+    /// How it merges, where the same answer says (M2, D28.32): GitLab's list does; GitHub's
+    /// does not, and no further request is sent to ask.
+    pub mergeable: Mergeable,
 }
 
 /// **What a conditional read answered** (R-211; design §4.1, C21): the list, changed since the

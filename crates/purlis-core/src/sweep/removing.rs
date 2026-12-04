@@ -199,7 +199,8 @@ fn by(mode: &Mode) -> &'static str {
 }
 
 /// **Who holds `at`, as a kept reason**, among the chats `open`: `None` where nothing does. Not
-/// knowing who is open, a chat with no id, and claims that cannot be read each hold it.
+/// knowing who is open and claims that cannot be read each hold it; a chat with no id holds it
+/// only beside a claim whose chat is not open by its id (#8867).
 fn holder(
     plane: &Path,
     asked: &Asked<'_>,
