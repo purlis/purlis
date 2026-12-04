@@ -495,7 +495,8 @@ pub struct Request {
     /// `target_branch` (R-065). `None` where the forge did not name one.
     pub base: Option<String>,
     /// How it merges, where the same answer says (M2, D28.32): GitLab's list does; GitHub's
-    /// does not, and no further request is sent to ask.
+    /// does not, and `by_head` sends no further request to ask. The merge watch reads it for
+    /// every open request of a GitHub repo in one read a round (`open_mergeability`, #8855).
     pub mergeable: Mergeable,
 }
 

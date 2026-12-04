@@ -30,12 +30,12 @@ use super::{
 #[allow(dead_code)]
 mod graphql;
 mod making;
+#[cfg(test)]
+mod mergeability_tests;
 mod proof;
 mod read;
 #[cfg(test)]
 mod read_tests;
-#[cfg(test)]
-mod mergeability_tests;
 mod readiness;
 #[allow(dead_code)]
 pub(crate) mod work;
@@ -151,7 +151,8 @@ impl GitHub {
             state: state_of(record, &doing)?,
             head: head.to_string(),
             base: record["base"]["ref"].as_str().map(str::to_owned),
-            // GitHub's list of pull requests does not say (D28.32).
+            // GitHub's list of pull requests does not say (D28.32); the merge watch reads it
+            // with `open_mergeability` (#8855).
             mergeable: super::pr::Mergeable::Unknown,
         }))
     }
@@ -978,8 +979,34 @@ impl Requests for GitHub {
         caller: &Caller,
         path: &str,
     ) -> Result<Vec<(u64, super::pr::Mergeable)>, ForgeError> {
-        let _ = (caller, path);
-        Ok(Vec::new())
+        let (owner, name) = owner_name(path);
+        let doing = format!("reading how the open pull requests of {path} merge");
+        let answer = self.0.ask(
+            caller,
+            &Call::graphql(
+                graphql::open_mergeability::QUERY,
+                vec![Field::text("owner", owner), Field::text("name", name)],
+                LIST_TIMEOUT,
+            ),
+            &doing,
+        )?;
+        let Some(nodes) = answer["data"]["repository"]["pullRequests"]["nodes"].as_array() else {
+            return Err(ForgeError::new(format!("{doing}: GitHub listed none")));
+        };
+        nodes
+            .iter()
+            .map(|node| {
+                let number = node["number"].as_u64().ok_or_else(|| {
+                    ForgeError::new(format!("{doing}: GitHub named a pull request no number"))
+                })?;
+                let mergeable = match node["mergeable"].as_str() {
+                    Some("MERGEABLE") => super::pr::Mergeable::Clean,
+                    Some("CONFLICTING") => super::pr::Mergeable::Conflicts,
+                    _ => super::pr::Mergeable::Unknown,
+                };
+                Ok((number, mergeable))
+            })
+            .collect()
     }
 
     fn request_auto_merge(

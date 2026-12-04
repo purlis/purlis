@@ -110,13 +110,14 @@ pub fn open_request(
 ///   finish them;
 /// - `Unwired`, once per layer the plane carries and the folder lacks; a folder wired as the
 ///   plane is, or with more, shows nothing (D8.5);
-/// - `MergeWaiting` where its open request merges cleanly and passed every check. A request
-///   whose checks are running, failing or none, or whose mergeability is not known, waits on
-///   nothing the person can do.
+/// - `MergeWaiting` where its open request merges cleanly and passed every check: its own, or
+///   where it carries none, the CI recorded for that same request ([`checks_of`], D28.35). A
+///   request whose checks are running, failing or none, or whose mergeability is not known,
+///   waits on nothing the person can do.
 pub fn needs_you(sources: &Sources) -> Vec<FolderNeedsYou> {
     let mut needs = Vec::new();
     if let Some(request) = sources.request {
-        match (request.mergeable, request.checks) {
+        match (request.mergeable, checks_of(request, sources.ci.as_ref())) {
             (Mergeable::Conflicts, _) => needs.push(FolderNeedsYou::Conflict {
                 request: request.number,
             }),
@@ -154,6 +155,18 @@ pub fn needs_you(sources: &Sources) -> Vec<FolderNeedsYou> {
     }
     in_urgency_order(&mut needs);
     needs
+}
+
+/// **An open request's checks** (#8855, D28.35): what the request carries, and where it says
+/// nothing, as `by_head` never does, the folder's recorded CI, but only where that record names
+/// this same request. A record of another request, or none, says nothing.
+fn checks_of(request: OpenRequest, ci: Option<&RecordedCi>) -> Checks {
+    match (request.checks, ci) {
+        (Checks::None, Some(ci)) if ci.request == Some(request.number) => {
+            Checks::of_ci(ci.state.as_deref())
+        }
+        (checks, _) => checks,
+    }
 }
 
 /// **Puts needs-you facts in urgency order** (D4.9): Conflict, CheckFailed, BehindDirty,

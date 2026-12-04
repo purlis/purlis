@@ -51,7 +51,11 @@ fn every_open_request_s_mergeability_is_one_read() {
             (11, Mergeable::Unknown),
         ]
     );
-    assert_eq!(recorded.unspent(), [], "the one read was made, and nothing else answered");
+    assert_eq!(
+        recorded.unspent(),
+        [],
+        "the one read was made, and nothing else answered"
+    );
 }
 
 /// **An answer that says no list is an error** (#8855): never an empty list, which would read

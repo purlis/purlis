@@ -23,6 +23,9 @@
 //!    due until the cache its sweeper's runs read holds an answer for its branch, and is handed
 //!    on again at the repo's next read. A trigger merged into a cache-only run asks nothing.
 //!
+//! 5. **How the open requests merge** (#8855): on GitHub, one read a round at most, for every
+//!    open request the RequestCache keeps of the repo ([`MergesSeen::merging`]).
+//!
 //! **Making a folder due removes nothing** (R-221). The sweeper's judge decides, and only
 //! `merged::holding`'s whole-commit check and ancestry test on the local tip reach
 //! `InMergedRequest`: a spoofed or stale entry finishes nothing.
@@ -238,7 +241,8 @@ impl MergesSeen {
     /// makes nothing due. A changed list makes due each folder whose branch is a new own
     /// entry's head ref; then, changed or not, each clone with a folder due is fetched once,
     /// and each project's due folders whose clone fetched, with those handed on before that no
-    /// fresh run has answered yet, are handed on as one trigger.
+    /// fresh run has answered yet, are handed on as one trigger. Last, on GitHub, how the
+    /// repo's open requests merge is read where it could have moved ([`MergesSeen::merging`]).
     pub(crate) fn heard(&self, key: &WatchKey, read: &Read) {
         let Ok(polled) = read else {
             return;
@@ -247,11 +251,23 @@ impl MergesSeen {
             return;
         };
         let clones = watches.clones_of(key);
+        self.made_due(key, polled, &clones);
+        self.merging(key, matches!(polled, Polled::Changed(_)), &clones);
+    }
+
+    /// Steps 1-4 of [`MergesSeen::heard`]: what a changed list makes due, the fetch and the
+    /// trigger.
+    fn made_due(
+        &self,
+        key: &WatchKey,
+        polled: &Polled<Vec<purlis_core::forge::pr::Closed>>,
+        clones: &[(CloneAt, Vec<purlis_core::sweep::ListedFolder>)],
+    ) {
         let mut handing: BTreeMap<PathBuf, Vec<(Folder, u64)>> = BTreeMap::new();
         {
             let mut state = lock(&self.state);
             // Handed on before: still due where no fresh run has kept an answer for the branch.
-            for (at, _) in &clones {
+            for (at, _) in clones {
                 let Some(asking) = state.asking.remove(at) else {
                     continue;
                 };
@@ -277,7 +293,7 @@ impl MergesSeen {
             }
             if let Polled::Changed(list) = polled {
                 let new = state.marks.entry(key.clone()).or_default().new_in(list);
-                for (at, folders) in &clones {
+                for (at, folders) in clones {
                     let matched = purlis_core::sweep::merges::matched(&new, folders);
                     let Some(cache) = Self::cache_of(&state, &at.plane) else {
                         continue;
@@ -394,6 +410,64 @@ impl MergesSeen {
             if let Some(hand) = hand {
                 hand(trigger, scope);
             }
+        }
+    }
+
+    /// **How the open requests of `key`'s repo merge** (#8855, R-287; R-533, R-229): on
+    /// GitHub, whose list of pull requests does not say (D28.32), one read for every open
+    /// request the RequestCaches of the repo's clones keep, made at most once a round and only
+    /// where it could tell something new: the list `changed`, so a base may have moved, or a
+    /// request kept is not known to merge cleanly (`by_head` keeps each new one Unknown, and
+    /// GitHub works a push out after a while). Background, as the watch's own reads are, so the
+    /// account's meter holds it once the hour is spent. Its answer is kept with each open
+    /// answer; a request it does not name, and every one after a read that failed, is Unknown,
+    /// never Clean. The checks are not read here: the folder's recorded CI stands for them
+    /// (D28.35).
+    fn merging(
+        &self,
+        key: &WatchKey,
+        changed: bool,
+        clones: &[(CloneAt, Vec<purlis_core::sweep::ListedFolder>)],
+    ) {
+        if key.account.kind != purlis_core::forge::Kind::GitHub {
+            return;
+        }
+        let caches: Vec<(&CloneAt, Arc<RequestCache>)> = {
+            let state = lock(&self.state);
+            clones
+                .iter()
+                .filter_map(|(at, _)| Some((at, Self::cache_of(&state, &at.plane)?)))
+                .collect()
+        };
+        let opens: Vec<purlis_core::forge::pr::Mergeable> = caches
+            .iter()
+            .flat_map(|(at, cache)| cache.opens(&at.ws, &at.repo))
+            .map(|(_, mergeable)| mergeable)
+            .collect();
+        let unsettled = opens
+            .iter()
+            .any(|mergeable| *mergeable != purlis_core::forge::pr::Mergeable::Clean);
+        if opens.is_empty() || !(changed || unsettled) {
+            return;
+        }
+        let caller = Caller::window()
+            .as_account(key.account.clone())
+            .background();
+        let said: BTreeMap<u64, purlis_core::forge::pr::Mergeable> =
+            match self.heads.mergeability(key, &caller) {
+                Ok(said) => said.into_iter().collect(),
+                Err(why) => {
+                    tracing::info!(
+                        "purlis: how {}'s open pull requests merge was not read, so none is \
+                         known: {}",
+                        purlis_core::shown::one_line(&key.path, 120),
+                        purlis_core::shown::one_line(&why.to_string(), 200)
+                    );
+                    BTreeMap::new()
+                }
+            };
+        for (at, cache) in caches {
+            cache.merging(&at.ws, &at.repo, &said);
         }
     }
 

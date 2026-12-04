@@ -57,7 +57,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-const CASES: [&str; 40] = [
+const CASES: [&str; 41] = [
     "owned",
     "about",
     "reachable",
@@ -98,6 +98,7 @@ const CASES: [&str; 40] = [
     "open_draft_from_fork",
     "by_head_from_fork",
     "recently_closed",
+    "open_mergeability",
 ];
 
 /// The cases the live run does not run, each with why and the ticket that will run it. Each one
@@ -1207,6 +1208,37 @@ mod cases {
         spent(&over);
     }
 
+    /// **How each open request merges, in one read** (#8855): GitHub's answer lists the
+    /// fixture's open request, clean in the recording; GitLab's list of merge requests says it
+    /// already (D28.32), so nothing is asked of it, and it answers an error.
+    pub fn open_mergeability(kind: &str, how: How) {
+        let Some(over) = over(kind, "open_mergeability", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        let said = over
+            .backend
+            .open_mergeability(&over.caller, &scene.path("api"));
+        if kind == "gitlab" {
+            assert!(said.is_err(), "GitLab is not asked: {said:?}");
+            return spent(&over);
+        }
+        let said = said.unwrap();
+        assert!(
+            said.iter().any(|(number, _)| *number == scene.open),
+            "#{} is listed: {said:?}",
+            scene.open
+        );
+        // A live request's mergeability is GitHub's of the day, so only the recording pins it.
+        if !matches!(how, How::Live) {
+            assert_eq!(
+                said,
+                [(scene.open, purlis_core::forge::pr::Mergeable::Clean)]
+            );
+        }
+        spent(&over);
+    }
+
     /// The issue number a created issue's page ends with.
     fn number_of(url: &str) -> Option<u64> {
         url.rsplit('/').next().and_then(|n| n.parse().ok())
@@ -1749,6 +1781,12 @@ macro_rules! contract {
             fn recently_closed_lists_a_merged_request_of_the_recorded_page() {
                 purlis_core::unsteered!();
                 super::cases::recently_closed(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn open_mergeability_reads_every_open_request_in_one_read() {
+                purlis_core::unsteered!();
+                super::cases::open_mergeability(stringify!($forge), super::How::$how);
             }
         }
     };

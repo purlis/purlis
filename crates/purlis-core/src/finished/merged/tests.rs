@@ -198,7 +198,11 @@ fn the_cache_names_the_open_requests_it_keeps_of_a_clone_s_repo() {
     assert_eq!(cache.opens("alpha", "web"), [], "a clone never bound");
 
     clock.advance(u64::try_from(NEGATIVE_LASTS.as_millis()).unwrap());
-    assert_eq!(cache.opens("alpha", "api"), [], "an open answer past its day");
+    assert_eq!(
+        cache.opens("alpha", "api"),
+        [],
+        "an open answer past its day"
+    );
 }
 
 /// **One read of the forge says how each open request merges** (#8855, R-287): a number it

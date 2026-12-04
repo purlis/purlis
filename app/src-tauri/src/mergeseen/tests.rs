@@ -29,11 +29,14 @@ pub(crate) type Asked = Arc<Mutex<Vec<(String, Priority)>>>;
 /// mergeability read answers what its [`Merging`] says, each read counted too.
 pub(crate) struct NoRequest(pub(crate) Asked, pub(crate) Merging);
 
+/// What the fake mergeability read answers: each open request's word, or why it failed.
+type Said = Result<Vec<(u64, Mergeable)>, String>;
+
 /// What the fake mergeability read answers, and each read it was sent: the repo and the
 /// caller's priority.
 #[derive(Clone)]
 pub(crate) struct Merging {
-    pub(crate) answer: Arc<Mutex<Result<Vec<(u64, Mergeable)>, String>>>,
+    pub(crate) answer: Arc<Mutex<Said>>,
     pub(crate) sent: Arc<Mutex<Vec<(String, Priority)>>>,
 }
 
@@ -76,7 +79,12 @@ impl Heads for NoRequest {
             .lock()
             .unwrap()
             .push((key.path.clone(), caller.priority()));
-        self.1.answer.lock().unwrap().clone().map_err(ForgeError::new)
+        self.1
+            .answer
+            .lock()
+            .unwrap()
+            .clone()
+            .map_err(ForgeError::new)
     }
 }
 
