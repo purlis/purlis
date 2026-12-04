@@ -928,3 +928,121 @@ fn a_home_without_the_ended_mark_is_no_chat_left_behind() {
 
     assert_eq!(chats.unresumable(2), None);
 }
+
+/// The id chat `number` of [`a_record_with_one_of_each`] is known by.
+fn id_of(number: u32) -> String {
+    format!("01J9CHAT{number:018}")
+}
+
+/// A record of four shells, each with an id and a folder of its own: `1` marked hibernated, `2`
+/// to come back ended with its runner, `3` to start, and `4` refused by the host.
+fn a_record_with_one_of_each(host: &Pretend) -> Record {
+    let mut record = a_record_of(4, 3);
+    for chat in &mut record.chats {
+        let number = chat.number.expect("numbered");
+        chat.identity.id = Some(id_of(number));
+        chat.cwd = Some(std::path::PathBuf::from(format!("/folders/{number}")));
+    }
+    record.chats[0].hibernated = Some(purlis_core::reopen::Hibernation {
+        by: purlis_core::reopen::HibernatedBy::Operator,
+        at: 1_764_000_000,
+    });
+    host.refuses_number(4, "its program is gone");
+    record
+}
+
+/// A chat without a program: its number, its id and the folder it stands in.
+type Listed = (Option<u32>, Option<String>, String);
+
+/// The numbers and ids of the chats without a program, with the folders they stand in.
+fn without_a_program(chats: &Chats) -> Option<Vec<Listed>> {
+    chats.without_a_program().map(|none| {
+        none.into_iter()
+            .map(|one| {
+                let cwd = one
+                    .cwd
+                    .map(|at| at.display().to_string())
+                    .unwrap_or_default();
+                (one.number, one.id, cwd)
+            })
+            .collect()
+    })
+}
+
+fn listed(numbers: &[u32]) -> Option<Vec<Listed>> {
+    Some(
+        numbers
+            .iter()
+            .map(|&number| {
+                (
+                    Some(number),
+                    Some(id_of(number)),
+                    format!("/folders/{number}"),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// **The chats the window holds that no program runs for** (#8926): which sleep is not known
+/// before a launch registers its record. Once it has, each one put back hibernated or ended with
+/// its runner, and each still coming, is listed by its id and number with its folder; once the
+/// rest have been tried, the hibernated, the ended and the one that would not start are, and the
+/// one that started is not.
+#[test]
+fn the_chats_without_a_program_are_the_asleep_the_ended_the_coming_and_the_refused() {
+    let host = Pretend::default();
+    let (chats, _project) = chats_on(&host, 2);
+    let record = a_record_with_one_of_each(&host);
+
+    assert_eq!(
+        without_a_program(&chats),
+        None,
+        "before the put back begins"
+    );
+
+    let ended = chats.begin_put_back(&record, &|_| None, &|chat| chat.number == Some(2));
+    assert_eq!(names(&ended), ["chat 2"]);
+    assert_eq!(
+        without_a_program(&chats),
+        listed(&[1, 2, 3, 4]),
+        "asleep, ended with its runner, and two still coming"
+    );
+
+    let opened = chats.finish_put_back(SIZE);
+    assert_eq!(
+        opened.iter().map(|one| one.session).collect::<Vec<_>>(),
+        [3]
+    );
+    assert_eq!(
+        without_a_program(&chats),
+        listed(&[1, 2, 4]),
+        "the one that started has a program; the one refused is waiting to start"
+    );
+}
+
+/// **A refused record leaves the chats without a program not known** (#8926's review): what its
+/// put back registered is not what the chats are, so from its start, and after, none is listed,
+/// and the sweeper keeps every claim of a chat not open by its id. A record read again tells it
+/// again.
+#[test]
+fn a_refused_record_leaves_the_chats_without_a_program_not_known() {
+    let host = Pretend::default();
+    let (chats, _project) = chats_on(&host, 2);
+
+    chats.put_back_unread(true);
+    chats.begin_put_back(&Record::default(), &|_| None, &|_| false);
+    assert_eq!(without_a_program(&chats), None, "while it is put back");
+    chats.finish_put_back(SIZE);
+    assert_eq!(without_a_program(&chats), None, "once it is over");
+
+    chats.put_back_unread(false);
+    let record = a_record_with_one_of_each(&host);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
+    chats.finish_put_back(SIZE);
+    assert_eq!(
+        without_a_program(&chats).map(|none| none.len()),
+        Some(2),
+        "read on a Retry: the hibernated chat and the refused one"
+    );
+}
