@@ -701,6 +701,16 @@
           "note": "fake leg (CI run 44962030981): no block for $h6 in this step's window"
         },
         {
+          "issue": 8951,
+          "leg": "fake",
+          "os": "linux",
+          "timings": "scaled",
+          "step": 1,
+          "assertion": "require[2]",
+          "observed": 0,
+          "note": "fake leg on linux (CI job 145006080214): the probe's fetch ended in URLError <urlopen error timed out>, so no post line with the call's digest in this step's window; macOS passes"
+        },
+        {
           "issue": 7353,
           "leg": "fake",
           "step": 1,
