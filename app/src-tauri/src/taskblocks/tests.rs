@@ -1509,3 +1509,79 @@ fn allow_once_on_a_notice_listing_two_tasks_gives_each_of_them_the_grant() {
         chats.close(*chat).ok();
     }
 }
+
+/// #8904: a task is waiting on the person over a block's Notice only while an ask for that
+/// block is open: never for a block no ask was raised for, nor one only read back.
+#[test]
+fn a_chat_waits_on_a_block_s_notice_only_while_its_ask_is_open() {
+    let blocks = Blocks::default();
+    let write = HeldBlock {
+        operation: "write".to_owned(),
+        kind: "home".to_owned(),
+        what: GrantWhat::Write,
+        target: "/Users/dev/a".to_owned(),
+    };
+    // A block no answer names went up at once (a denial, a policy's no): no ask in the Inbox.
+    blocks.raised(4, 1);
+    assert!(
+        !blocks.waits_on_a_notice(4, 1, true),
+        "no ask is open for it"
+    );
+    // Only read back: held quietly, listed by no ask.
+    blocks.heard_quietly(4, write.clone());
+    assert!(
+        !blocks.waits_on_a_notice(4, 1, true),
+        "a quiet line asks nothing"
+    );
+    // Its ask is open now: the chat waits on the person.
+    blocks.heard(4, write.clone());
+    blocks.raised(4, 1);
+    assert!(blocks.waits_on_a_notice(4, 1, true));
+    // Its ask leaves as a block at the next turn: nothing to wait on any more.
+    assert!(blocks.turn_began(4));
+    blocks.raised(4, 1);
+    assert!(
+        !blocks.waits_on_a_notice(4, 1, true),
+        "its ask has gone, whatever the turn count says"
+    );
+}
+
+/// #8904, round 2: a call the chat makes in the turn its Notice went up in, its own or a
+/// helper's, leaves the person's ask standing: a retried command, a read, a dispatch note.
+/// Only a new turn moves it on ([`Blocks::turn_began`]).
+#[test]
+fn a_call_in_the_turn_a_block_s_notice_went_up_in_leaves_the_chat_waiting_on_it() {
+    let blocks = Blocks::default();
+    let block = write_to("/Users/dev/a");
+    blocks.heard(4, block.clone());
+    blocks.raised(4, 0);
+    assert!(blocks.waits_on_a_notice(4, 0, true));
+
+    blocks.called(&a_call(4, "Bash", "toolu_9"));
+    let mut helpers = a_call(4, "Read", "toolu_10");
+    helpers.agent = Some("helper-1".to_owned());
+    blocks.called(&helpers);
+
+    assert!(
+        blocks.waits_on_a_notice(4, 0, true),
+        "a call in the same turn is no answer to the Notice"
+    );
+    assert!(blocks.holds(4, &block), "the ask stays for the person");
+}
+
+/// #8904: a read-back that shares the Notice of a chat's ask takes the ask's place with its
+/// quiet line, which asks nothing, and the chat no longer waits on the person for it.
+#[test]
+fn a_read_back_that_takes_the_place_of_an_ask_ends_the_wait_on_its_notice() {
+    let blocks = Blocks::default();
+    blocks.heard(4, write_to("/Users/dev/a"));
+    blocks.raised(4, 0);
+    assert!(blocks.waits_on_a_notice(4, 0, true));
+
+    blocks.heard_quietly(4, write_to("/Users/dev/b"));
+
+    assert!(
+        !blocks.waits_on_a_notice(4, 0, true),
+        "the quiet line took the ask's place"
+    );
+}
