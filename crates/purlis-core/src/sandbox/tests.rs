@@ -4105,7 +4105,46 @@ fn a_chat_anywhere_in_the_project_leaves_the_project_roots_git_folder_to_the_app
 }
 
 #[test]
-fn a_project_root_whose_git_is_a_file_keeps_it_as_it_was() {
+fn a_chat_started_before_the_project_has_a_git_is_held_from_making_one() {
+    // #8892, round 3: the project's root `.git` is denied to every sandboxed chat whether or not
+    // it stands as the chat starts, so a `.git` made later (by Publish, or by the person's own
+    // `git init`) is one no chat could have written. The deny goes through the start's own
+    // compile and the form the chat is handed; on macOS in either case, since a folder not
+    // there yet is matched as it is spelled (`tools/seatbelt-case.sh`, "a new folder in another
+    // case").
+    let plane = plane_saying(ON);
+    let root = plane.path().canonicalize().expect("real");
+    let held = root.join(".git");
+    assert!(!held.exists());
+    let workspace = root.join("workspaces/w");
+    std::fs::create_dir_all(&workspace).unwrap();
+    for chat in [&root, &workspace] {
+        let settings = claude_settings_in(&root, chat);
+        assert!(claude_holds(&settings, &held), "{chat:?}");
+        let cased = claude::either_case(&held.display().to_string());
+        assert!(
+            deny_write_as_written(&settings).contains(&cased),
+            "{chat:?}: no rule for another spelling of the .git"
+        );
+    }
+    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::Opencode] {
+        for os in [Os::MacOs, Os::Linux] {
+            let applied = for_start(harness, &root, &machine(os), &|_| true)
+                .expect("starts")
+                .expect("sandboxed");
+            assert_eq!(
+                applied.confines().roots_git,
+                Some(held.clone()),
+                "{harness:?} on {os:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_project_root_whose_git_is_a_file_is_held_as_it_stands() {
+    // #8892, round 3: a `.git` file (a worktree of another repository) is held too, so a chat
+    // cannot put a folder of its own in its place; git writes in the repository it names.
     let plane = plane_saying(ON);
     let root = plane.path().canonicalize().expect("real");
     std::fs::write(
@@ -4114,12 +4153,7 @@ fn a_project_root_whose_git_is_a_file_keeps_it_as_it_was() {
     )
     .unwrap();
     let settings = claude_settings_in(&root, &root);
-    let path = root.join(".git").display().to_string();
-    assert!(
-        !settings.deny.contains(&format!("Edit(/{path}/**)")),
-        "{:?}",
-        settings.deny
-    );
+    assert!(claude_holds(&settings, &root.join(".git")));
 }
 
 #[test]
@@ -4147,7 +4181,9 @@ fn every_harness_s_chat_records_the_project_roots_git_as_held() {
 
 #[cfg(unix)]
 #[test]
-fn a_project_root_whose_git_is_a_link_records_no_held_git() {
+fn a_project_root_whose_git_is_a_link_is_held_as_it_stands() {
+    // #8892, round 3: the link itself is held, so a chat cannot put a folder of its own in its
+    // place.
     let plane = plane_saying(ON);
     let root = plane.path().canonicalize().expect("real");
     let elsewhere = tempfile::tempdir().unwrap();
@@ -4155,7 +4191,9 @@ fn a_project_root_whose_git_is_a_link_records_no_held_git() {
     let applied = for_start(Harness::ClaudeCode, &root, &machine(Os::MacOs), &|_| true)
         .expect("starts")
         .expect("sandboxed");
-    assert_eq!(applied.confines().roots_git, None);
+    assert_eq!(applied.confines().roots_git, Some(root.join(".git")));
+    let settings = claude_settings_in(&root, &root);
+    assert!(claude_holds(&settings, &root.join(".git")));
 }
 
 /// Whether `settings` deny writing `path`, to Claude Code's sandbox and to its Edit tool.

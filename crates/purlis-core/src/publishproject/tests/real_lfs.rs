@@ -83,7 +83,7 @@ fn real_git_lfs_a_first_publish_uploads_first_signed_by_the_windows_own_helper()
                         &plan(Kind::GitHub, &root, "made"),
                         backend.as_ref(),
                         &Caller::window(),
-                        &OnThisMachine { push_to: None },
+                        &OnThisMachine::for_the_window(),
                         &AtomicBool::new(false),
                         &mut |_| {},
                     )

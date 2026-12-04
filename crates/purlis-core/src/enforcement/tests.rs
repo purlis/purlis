@@ -4279,7 +4279,7 @@ fn a_git_put_at_the_root_between_the_check_and_the_open_is_never_read() {
     plant_at("open", root.path(), OPEN);
     let held = held_repository(root.path());
     crate::secrets::answers::rootgit_seam::set(None);
-    assert_eq!(held, Err(()), "the repository git is held to was read");
+    assert!(held.is_err(), "the repository git is held to was read");
 }
 
 #[test]
@@ -4333,7 +4333,23 @@ fn a_git_planted_between_a_nested_plane_and_its_repositorys_top_reads_strict() {
         None,
         "the planted repository was opened in this process"
     );
-    assert_eq!(held_repository(&inner), Err(()));
+    // #8892: the read says why, and so does what the window's Notice is drawn from.
+    assert_eq!(
+        held_repository(&inner),
+        Err(crate::secrets::answers::BETWEEN)
+    );
+    assert_eq!(
+        committed_text(&inner, &manifest_names()),
+        Committed::Unread {
+            file: None,
+            why: crate::secrets::answers::BETWEEN.to_owned(),
+        }
+    );
+    assert_eq!(
+        crate::enforcement::root_git_refused(&inner),
+        Some(crate::secrets::answers::BETWEEN)
+    );
+    assert_eq!(crate::enforcement::root_git_refused(top.path()), None);
     assert_reads_strict(&inner);
     assert!(crate::policy::force::Version::head_sha(&inner).is_none());
 }

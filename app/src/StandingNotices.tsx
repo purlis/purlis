@@ -364,7 +364,7 @@ export const StandingNotices = memo(function StandingNotices({
       />
       {/* **The project's sealed answers** (M75-07a): the nevers imported from the old files, the
           deny state and why. */}
-      <AnswersNotices plane={plane} />
+      <AnswersNotices plane={plane} restartThem={restartThem} />
       {/* **Old forge token lines the sign-in replaces** (ADR 0128): said once for the project's
           lines, with Open sign-in; nothing in its file or a vault is changed from here. */}
       <ForgeReplacedNotice

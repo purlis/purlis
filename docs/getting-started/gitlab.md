@@ -84,6 +84,15 @@ it started when the folder was none. A repo GitLab would not delete is kept, emp
 says so with a link to its settings, and **Retry** pushes into it. Once published, the line is
 gone.
 
+No chat can write the repository Publish makes: every sandboxed chat is kept from the project's
+`.git`, whether or not it was there when the chat started. A chat kept running from before the
+window opened (one an earlier purlis may have started) refuses Publish, which names it: restart
+it or end it, then **Retry**. One limit purlis does not look for: a program a chat started and
+left running keeps the sandbox it started in, and restarting purlis does not end it: it no
+longer belongs to its chat, and purlis keeps chat programs running across its own restart. If a
+chat may have left something running, end it yourself, or log out or restart the computer,
+before you publish.
+
 Under **On this machine**, the page shows which harnesses it found and whether each is signed
 in.
 

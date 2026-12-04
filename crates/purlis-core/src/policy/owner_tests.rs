@@ -717,6 +717,8 @@ fn the_accept_after_the_store_was_put_back_or_taken_away_brings_no_old_owner_bac
             // the person records it first, with the Notice's press.
             assert!(answers::root_git_as_recorded(&root).is_err());
             answers::record_root_git(&press(), &root).expect("recorded");
+            // No chat runs here: the app takes the settling mark away at once (#8892).
+            answers::root_git_settled(&root, u64::MAX).expect("settled");
         }
 
         accept_the_press(&root);

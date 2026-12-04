@@ -1975,29 +1975,35 @@ fn clones_git_held(root: &Path, cwd: Option<&Path>) -> Vec<Denial> {
 
 /// The project root's git folder, for a chat wherever it stands: written by the app alone, which
 /// saves the project for a chat (`purlis save`) and updates it (`purlis worktree update` at the
-/// root), as the window's Save and Update do. Read-only git works. A project root whose `.git` is
-/// a file (a worktree of another repository) or a link keeps it as it was: that git is not the
-/// app's, and the app saves and updates nothing there for a chat ([`Confines::roots_git`]).
-fn roots_git_held(root: &Path) -> Option<Denial> {
-    let dot_git = root.join(".git");
-    crate::worktree::is_own_git_dir(&dot_git).then_some(())?;
-    Some(Denial {
+/// root), as the window's Save and Update do. Read-only git works.
+///
+/// **Held whether or not it stands as the chat starts, and whatever it is** (#8892): a sandbox
+/// rule names a path, not what is there, so a `.git` made at the root later (by Publish, or the
+/// person's own `git init`) is one no chat could have written, and the record of it
+/// ([`crate::secrets::answers::record_root_git`]) is never of a chat's work. On macOS under
+/// every spelling of its name, since a folder not there yet is matched as a chat spells it
+/// (`tools/seatbelt-case.sh`). A `.git` that is a file (a worktree of another repository) is
+/// held as that file, so no folder of a chat's takes its place, and git writes in the repository
+/// it names; one that is a link is held with what it leads to. The app saves and updates only an
+/// own git folder for a chat ([`crate::gitbroker`]).
+fn roots_git_held(root: &Path, os: Os) -> Denial {
+    Denial {
         class: Class::LaterCode,
-        path: dot_git,
+        path: root.join(".git"),
         access: Access::Write,
         named: None,
         reach: Reach::AndBelow,
-        any_case: false,
-    })
+        any_case: os == Os::MacOs,
+    }
 }
 
 /// **The git folders the app alone writes for a chat in `cwd`**, held from it by every harness's
 /// sandbox, its own or the wrap purlis starts it in: the project root's ([`roots_git_held`]) and,
 /// in a branch folder purlis cut, its clone's ([`clones_git_held`]). Each whole: the app commits,
 /// saves, updates and pushes there for the chat.
-fn git_the_app_writes(root: &Path, cwd: Option<&Path>) -> Vec<Denial> {
+fn git_the_app_writes(root: &Path, cwd: Option<&Path>, os: Os) -> Vec<Denial> {
     let mut held = clones_git_held(root, cwd);
-    held.extend(roots_git_held(root));
+    held.push(roots_git_held(root, os));
     held
 }
 
@@ -5780,7 +5786,7 @@ impl Applied {
     fn chain(&self, cwd: Option<&Path>) -> Vec<Denial> {
         manifests_held(&self.root, cwd)
             .into_iter()
-            .chain(git_the_app_writes(&self.root, cwd))
+            .chain(git_the_app_writes(&self.root, cwd, self.os))
             .chain(self.forge_folders_here(cwd))
             .filter(|denial| !self.denied.contains(denial))
             .collect()
@@ -8373,8 +8379,14 @@ pub(crate) fn applied_of(
     {
         held.push(keychains);
     }
-    // Held for a chat of every harness wherever it stands ([`Applied::chain`]).
-    let roots_git = roots_git_held(root).map(|denial| denial.path);
+    // Held for a chat of every harness wherever it stands ([`Applied::chain`]), and so in the
+    // list every profile made from the chat's `Confines` reads, a brokered run's among them
+    // (#8892): the path the app saves and updates for the chat is the one held.
+    let roots_git_deny = roots_git_held(root, machine.os);
+    let roots_git = Some(roots_git_deny.path.clone());
+    if !held.contains(&roots_git_deny) {
+        held.push(roots_git_deny);
+    }
     let pools_held = pools_held(&held, machine);
     Ok(Applied {
         harness,
@@ -8522,10 +8534,13 @@ pub struct Confines {
     /// `.git` as it was then. Only these name the chat's repos for a GitHub App's token
     /// ([`crate::forge::apptoken`]).
     pub clones: Vec<crate::forge::apptoken::Started>,
-    /// **The project root's `.git`, where the chat's sandbox keeps it from writing anything in
-    /// it** ([`roots_git_held`]): a sandboxed chat of any harness, in a project whose `.git` is
-    /// a folder. `None` for a project whose `.git` is a file or a link, which is not held. Only
-    /// where it is set does the app save or update the project for the chat.
+    /// **The project root's `.git`, which the chat's sandbox keeps it from writing anything in**
+    /// ([`roots_git_held`]): set for every sandboxed chat of any harness this build compiles,
+    /// whether or not a `.git` stood as it started (#8892). `None` for a record that does not
+    /// say, such as a chat put back running from a session host, whose start is not on record:
+    /// the app neither saves nor updates the project for such a chat, and refuses to record the
+    /// `.git` or publish while it runs. The app saves or updates only where it is set, and only
+    /// an own git folder.
     pub roots_git: Option<PathBuf>,
     /// **Whether the chat's harness runs whole inside its sandbox**, its own process among what
     /// it holds: Codex and opencode, and a Claude Code chat purlis wraps (#4083, #2037). `false`

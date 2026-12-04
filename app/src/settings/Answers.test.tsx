@@ -13,6 +13,10 @@ import {
   IMPORTED,
   IMPORT_FAILED,
   OWNER_RECORDS_LOST,
+  ROOT_GIT_ABOVE,
+  ROOT_GIT_NOT_A_FOLDER,
+  ROOT_GIT_SETTLING,
+  ROOT_GIT_UNHELD,
   ROOT_GIT_UNRECORDED,
   WAITING_FOR_CONFIRM,
 } from "./answersFixture";
@@ -261,6 +265,96 @@ describe("the sealed answers' Notices", () => {
     });
     expect(failed).toHaveTextContent("could not record the project's .git");
     expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull();
+  });
+
+  it("a_recorded_repository_says_the_project_is_strict_until_purlis_checks_it_again", async () => {
+    // #8892: a record left settling (an app that quit before it looked again) says why the
+    // project is still strict, with no press that would record it again.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_UNRECORDED;
+      if (cmd === "record_root_git") return ROOT_GIT_SETTLING;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    await waitFor(() =>
+      expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Record this repository" }));
+    const settling = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-settling"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(settling).toHaveTextContent("has not yet checked it again");
+    expect(settling).toHaveTextContent("the project runs as strict");
+    expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+  });
+
+  it("a_repository_chats_can_still_write_offers_restart_chats_before_record", async () => {
+    // #8892: while a chat kept running from before this window opened runs on, Record is not
+    // offered: Restart chats is, and it restarts exactly those chats. The one limit purlis
+    // does not look for, a program a chat left running, is said with what to do.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_UNHELD;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    const restarted: number[][] = [];
+    render(
+      <AnswersNotices plane={PLANE} restartThem={(sessions) => restarted.push([...sessions])} />,
+    );
+    const notice = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-unrecorded"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("kept running from before this window opened");
+    expect(notice).toHaveTextContent(
+      "If a chat may have left a program running, end that program yourself, or log out or restart the computer, first: restarting purlis does not end it.",
+    );
+    expect(notice).toHaveTextContent("What it holds when you press is what purlis trusts");
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restart chats" }));
+    expect(restarted).toEqual([[3, 5]]);
+  });
+
+  it("a_repository_above_the_project_not_recorded_says_so_with_a_way_out", async () => {
+    // #8892: a nested project under a repository purlis did not record, or with a .git between,
+    // is strict, and recording its own folder would not change that.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_ABOVE;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    const notice = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-above"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("Recording this folder does not change that");
+    expect(notice).toHaveTextContent("remove the .git between");
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show sealed answers" })).toBeTruthy();
+  });
+
+  it("a_root_git_that_is_a_file_or_a_link_is_said_with_no_record_press", async () => {
+    // #8892: Record this repository refuses a .git that is a file or a link, so the Notice says
+    // why and offers no press that always fails.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_NOT_A_FOLDER;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    const notice = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-not-a-folder"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("is a file or a link");
+    expect(notice).toHaveTextContent("purlis records only a .git folder");
+    expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show sealed answers" })).toBeTruthy();
   });
 
   it("answers_that_hold_say_nothing", async () => {

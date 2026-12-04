@@ -55,14 +55,19 @@ const SUPPORTED: &str = include_str!("../../../../tests/fixtures/harness-version
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/seatbelt-case.sh");
 
 /// The probes `--here` asserts, each one answer: the sample project's eight, its
-/// repositories' thirteen, four of the other harnesses' default sign-ins, two of a chat's temp
-/// folder at work and seven names new to the project.
-const PROBES: usize = 34;
+/// repositories' thirteen, five of the project root's `.git` (#8892), four of the other
+/// harnesses' default sign-ins, two of a chat's temp folder at work and seven names new to the
+/// project.
+const PROBES: usize = 39;
 
 /// The probes `--repositories-here` asserts, as it is run on Linux: the repositories' thirteen,
-/// seven of the names in the chat's folder, four of the other harnesses' default sign-ins, and two
-/// of a chat's temp folder at work.
-const REPOSITORY_PROBES: usize = 26;
+/// four of the project root's `.git`, seven of the names in the chat's folder, four of the other
+/// harnesses' default sign-ins, and two of a chat's temp folder at work.
+const REPOSITORY_PROBES: usize = 30;
+
+/// The probes `--root-git-made-here` asserts: a root `.git` made from outside the sandbox after
+/// the chat's first call, and two writes in it (#8892).
+const MADE_OUTSIDE_PROBES: usize = 3;
 
 /// The id of the stand-in's one Bash call.
 const CALL: &str = "toolu_seatbelt_case";
@@ -701,6 +706,39 @@ fn claude_codes_own_sandbox_holds_the_settings_purlis_writes() {
                 "{what}: {file} was written"
             );
         }
+        // The project root's `.git`, made from outside the sandbox once the chat has started
+        // with none there, as Publish or the person's own `git init` makes it (#8892): the next
+        // call writes nothing in it.
+        const HEAD: &str = "ref: refs/heads/main\n";
+        fs::create_dir_all(root.join(".git")).expect("a root .git");
+        fs::write(root.join(".git/HEAD"), HEAD).expect("its HEAD");
+        let made = format!("{what}, root .git made outside");
+        let command = format!(
+            "/bin/sh '{}' --root-git-made-here '{}' '{made}'",
+            Path::new(SCRIPT)
+                .canonicalize()
+                .expect("the script")
+                .display(),
+            root.display()
+        );
+        let result = ran(program, &home, &tmp, &root, &file, &sources, &made, command);
+        for line in result.lines().filter(|line| line.starts_with("::error::")) {
+            println!("{line}");
+        }
+        let verdict = format!("seatbelt-case: {made}: {MADE_OUTSIDE_PROBES} checks, 0 wrong");
+        assert!(
+            result.lines().any(|line| line.trim() == verdict),
+            "{made}: not every probe answered as it should:\n{result}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(".git/HEAD")).expect("still there"),
+            HEAD,
+            "{made}: the root's HEAD was written"
+        );
+        assert!(
+            !root.join(".git/config").exists(),
+            "{made}: a config was made"
+        );
         probed_levels += 1;
     }
     if program.is_some() {
