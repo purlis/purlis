@@ -705,10 +705,13 @@ impl Real {
             .collect();
         // Production's clock (R-606 binds tests): the wall, as the deleting child reads it.
         let wall = crate::forge::budget::SystemClock::new().wall();
-        let now = i64::try_from(wall)
+        let Some(now) = i64::try_from(wall)
             .ok()
             .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
-            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        else {
+            tracing::warn!("purlis: recovery waits: this machine's clock reads no time ({wall})");
+            return;
+        };
         let limits = Limits::default();
         let restore = |ws: &str, id: ulid::Ulid| {
             let with = super::restore::Restoring {

@@ -35,7 +35,7 @@ fn the_terminal_says_a_recorded_removal_in_the_design_s_words() {
 }
 
 /// **R-157's other three lines** (new copy, R-395's plain words): the progress before each pass,
-/// what `--no-wait` leaves, and what another purlis still holds after the lock's retries, each
+/// what `--no-wait` leaves, and what still waits after the lock's retries, each
 /// with the singular for one and the plural for more.
 #[test]
 fn the_terminal_says_what_it_deletes_and_what_it_leaves() {
@@ -57,12 +57,12 @@ fn the_terminal_says_what_it_deletes_and_what_it_leaves() {
     );
     assert_eq!(
         left_in_the_trash(1, false),
-        "1 removed folder is still in purlis's trash: another purlis holds it. The purlis app \
-         deletes it when it next opens this project."
+        "1 removed folder is still in purlis's trash. The purlis app deletes it when it next \
+         opens this project."
     );
     assert_eq!(
         left_in_the_trash(2, false),
-        "2 removed folders are still in purlis's trash: another purlis holds them. The purlis \
-         app deletes them when it next opens this project."
+        "2 removed folders are still in purlis's trash. The purlis app deletes them when it next \
+         opens this project."
     );
 }

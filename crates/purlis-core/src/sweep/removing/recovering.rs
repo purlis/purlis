@@ -283,6 +283,11 @@ fn marked_row(
     now: jiff::Timestamp,
 ) -> io::Result<Came> {
     let records = with.records;
+    // With no trash path, where its folder is cannot be told: released, it could be left in the
+    // trash with nothing to put it back, so it waits for a recovery that has one.
+    if with.trash.is_none() {
+        return Ok(Came::Nothing);
+    }
     if let (Some(place), Some(trash)) = (in_trash, with.trash) {
         let folder = worktree::path_for(plane, &marked.ws, &marked.repo, &marked.piece)
             .map_err(|why| io::Error::other(why.to_string()))?;

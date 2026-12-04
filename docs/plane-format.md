@@ -10331,7 +10331,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   switch (`sweep::removes_through_the_trash`, macOS and Linux; Windows keeps `remove_as` until
   G1) production does on the paths that run through `sweep::run`: the sweeper's runs, the
   terminal's and the brokered prune, and the explorer's Remove. `purlis worktree remove` and a
-  chat's brokered removal still delete in place and leave no entry (#8980). Step 11 renames a folder that changed back to its place
+  chat's brokered removal still delete in place and leave no entry (#8980).
+  Step 11 renames a folder that changed back to its place
   (`sweep::trash::move_back`), and an empty mark folder goes with it or with its deleted entry.
   The deleter of entries is `sweep::deleter::HeldWalk` (A4.1), run by the deleting child,
   purlis's own binary as `purlis _delete-removed <mark>`, which the queue (`sweep::queue`)

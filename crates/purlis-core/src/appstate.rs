@@ -907,13 +907,6 @@ const DEEPEST: usize = 16;
 /// The most bytes of one carried file: past any store's.
 const MOST_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// **The folder `from` carried to `to`**, which is made where it is not, and what of it was not
-/// (empty when all of it was). Each file `to` does not have is written in; one it has with the
-/// same bytes is carried already; and, where `append`, each line of a file it has that the file
-/// does not hold yet is added to it, so carrying twice adds nothing. A file is written beside its
-/// place and renamed in, so none is ever found half written. A link, what is neither a file nor a
-/// folder, a folder past [`DEEPEST`], a file past [`MOST_FILE_BYTES`] and a name `to` holds
-/// otherwise are each not carried, and said.
 /// **[`REMOVALS_CARRIED_ON_A_MOVE`] from `old` into `into`**: what could not be, each said.
 fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
     let mut left = Vec::new();
@@ -965,6 +958,13 @@ fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
     left
 }
 
+/// **The folder `from` carried to `to`**, which is made where it is not, and what of it was not
+/// (empty when all of it was). Each file `to` does not have is written in; one it has with the
+/// same bytes is carried already; and, where `append`, each line of a file it has that the file
+/// does not hold yet is added to it, so carrying twice adds nothing. A file is written beside its
+/// place and renamed in, so none is ever found half written. A link, what is neither a file nor a
+/// folder, a folder past [`DEEPEST`], a file past [`MOST_FILE_BYTES`] and a name `to` holds
+/// otherwise are each not carried, and said.
 fn carry(from: &Path, to: &Path, append: bool) -> Vec<String> {
     let mut missed = Vec::new();
     carry_at(from, to, append, 0, &mut missed);

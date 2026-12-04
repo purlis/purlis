@@ -448,7 +448,7 @@ pub fn prune(
 }
 
 /// **What the terminal says of `n` removed folders it left in the trash** (R-157): handed to the
-/// next app by `--no-wait`, or still held by another purlis after the lock's retries.
+/// next app by `--no-wait`, or still waiting after the lock's retries.
 pub fn left_in_the_trash(n: usize, no_wait: bool) -> String {
     let folders = counted(n, "removed folder", "removed folders");
     let them = crate::counts::plural(n, "it", "them");
@@ -458,10 +458,11 @@ pub fn left_in_the_trash(n: usize, no_wait: bool) -> String {
              this project."
         )
     } else {
+        // Still waiting: another purlis may hold its lock, or its child did not finish.
         let is = crate::counts::plural(n, "is", "are");
         format!(
-            "{folders} {is} still in purlis's trash: another purlis holds {them}. The purlis app \
-             deletes {them} when it next opens this project."
+            "{folders} {is} still in purlis's trash. The purlis app deletes {them} when it next \
+             opens this project."
         )
     }
 }
