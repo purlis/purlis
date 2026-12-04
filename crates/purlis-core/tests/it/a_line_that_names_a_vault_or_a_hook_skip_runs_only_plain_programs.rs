@@ -280,9 +280,8 @@ fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
             "sudo chown $USER:staff f",
             "time scp $HOST:tmp/x .",
             "env $USER:staff",
-            // The probe's ordinary lines (#8657), one that names a vault among them.
+            // The probe's ordinary lines (#8657).
             "cat ${CONFIG:-config.toml}",
-            "echo ${x:-.charter/vaults/f.json}",
             "cat ${XDG_CONFIG_HOME:-$HOME/.config}/app/settings.json",
             "cd \"${DIR:-.}\" && cat README.md",
             "git commit -m \"fix ${NAME:-thing}: handle ${x:-default} paths\"",
@@ -306,31 +305,47 @@ fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
             "< <(true) cat f",
             "\"$@\" git commit -m x",
             // A vault or a hook skip named beside programs written plainly.
-            "ls .charter/vaults && echo \"$(date)\"",
-            "x=$(date); ls .charter/vaults",
             "git commit -m \"$(cat msg)\" -m \"$x\"",
             // The state folder beside text that cannot reach a vault (#8741 round 4).
-            "echo \"cost: $5\" .charter/vaults/x \"$'a\"",
             "rg --glob '**/.charter/**' TOKEN .",
             "ls .charter/workspaces/*.toml",
             "cat \"$HOME/.charter/config.toml\"",
             "x=( a\\nb ); cat .charter/config.toml",
             "rg --glob '!!!/.charter//' TOKEN .",
             "cat .charter/./config.toml .charter/x/../config.toml",
-            // A heredoc read whole inside its `$(…)`, and a comment in one (#8759).
+            // A heredoc read whole inside its `$(…)` (#8759).
             "git commit -m \"$(cat <<'EOF'\\nread .charter/vaults plainly\\nEOF\\n)\"",
+        ],
+        root.path(),
+    );
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}
+
+/// Lines this file let through before the allowlist (ADR 0125, amended 2026-12-03), and that it
+/// refuses now: each names a vault path, and each holds a construct its grammar does not read
+/// (a `$`, a backquote, a double quote holding either, or a heredoc but the quoted
+/// commit-message one). No shell reads a vault through any of them; they are the allowlist's
+/// cost, refused because the scan's reading of them cannot be trusted.
+#[test]
+fn a_line_naming_a_vault_with_a_construct_outside_the_allowlist_is_refused() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "echo ${x:-.charter/vaults/f.json}",
+            "ls .charter/vaults && echo \"$(date)\"",
+            "x=$(date); ls .charter/vaults",
+            "echo \"cost: $5\" .charter/vaults/x \"$'a\"",
             "git commit -m \"$(cat <<EOF\\nread .charter/vaults, $x\\nEOF\\n)\" a.rs",
             "x=\"$(echo a # trailing\\n)\"; ls .charter/vaults",
             "echo `date`; ls .charter/vaults",
-            // A quote closed inside its backquote (#8775).
             "echo `echo 'a b'` \"`printf \"%s\" x`\"; ls .charter/vaults",
             "x=$(( `echo 1` + 1 )); ls .charter/vaults",
-            // A `\\` inside a backquote, in a quote that keeps it (#8783).
             "x=`echo 'a'`; ls .charter/vaults",
             "echo \"`git log -1 --format='%h'`\"; ls .charter/vaults",
             "echo `printf '%s\\\\n' a`; ls .charter/vaults",
         ],
         root.path(),
     );
-    assert!(refused.is_empty(), "refused: {refused:#?}");
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
 }
