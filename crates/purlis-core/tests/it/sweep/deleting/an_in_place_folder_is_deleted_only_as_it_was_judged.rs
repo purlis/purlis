@@ -9,6 +9,8 @@
 //!   which sets what is left aside.
 //! - The project's folder that holds it is never made writable: where that folder refuses the
 //!   last `rmdir`, its mode is as it was, and the empty folder is kept and set aside, with why.
+//! - A delete that stops puts back the mode of every folder of it that it made writable and
+//!   that still stands, the folder itself and one below it, as the person had them.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -24,8 +26,13 @@ use super::Bench;
 /// A bench whose clone holds two committed files, with its folder `done`, which neither trash
 /// place's disk holds, and the folder's path.
 fn in_place() -> (Bench, PathBuf) {
+    in_place_with(&[("a.txt", "a\n"), ("z.txt", "z\n")])
+}
+
+/// [`in_place`], the clone holding `files`.
+fn in_place_with(files: &[(&str, &str)]) -> (Bench, PathBuf) {
     let at = std::sync::Mutex::new(None);
-    let mut bench = Bench::with(&["done"], &[("a.txt", "a\n"), ("z.txt", "z\n")], |done| {
+    let mut bench = Bench::with(&["done"], files, |done| {
         *at.lock().unwrap() = Some(done.to_path_buf());
     });
     bench.rename = Scripted::default().exdev(2);
@@ -127,4 +134,29 @@ fn an_in_place_folder_is_deleted_only_as_it_was_judged() {
     assert!(done.is_dir(), "the empty folder stays");
     let kinds = bench.kinds(mark);
     assert!(!kinds.contains(&StepKind::Emptied), "{kinds:?}");
+
+    // Read-only folders, made writable to unlink in, then a file written in one: the delete
+    // stops, and both modes are put back.
+    let (bench, done) = in_place_with(&[("a.txt", "a\n"), ("c/f.txt", "f\n")]);
+    let c = done.join("c");
+    for dir in [&c, &done] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    let write = {
+        let c = c.clone();
+        move || {
+            std::fs::set_permissions(&c, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::write(c.join("g-late.md"), "the person's new work\n").unwrap();
+            std::fs::set_permissions(&c, std::fs::Permissions::from_mode(0o555)).unwrap();
+        }
+    };
+    assert!(removed(&bench, &HeldWalk::new().midway(write)));
+    let modes = (mode_of(&done), mode_of(&c));
+    for dir in [&done, &c] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(modes, (0o555, 0o555), "the modes the person had");
+    assert!(c.join("g-late.md").is_file());
+    let kinds = bench.kinds(the_mark(&bench));
+    assert_eq!(kinds.last(), Some(&StepKind::SetAside), "{kinds:?}");
 }

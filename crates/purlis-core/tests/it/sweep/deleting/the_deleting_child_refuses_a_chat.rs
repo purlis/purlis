@@ -14,9 +14,11 @@
 //! [`the_child_inside_a_chat_s_sandbox`], which runs `child::run` with the test's data home: the
 //! `purlis` binary finds the account's own, which a test may not use. On macOS it is applied by
 //! Seatbelt (`sandbox-exec`): a process that is itself sandboxed cannot apply a second profile,
-//! so there the test says so and stops, except on CI, where a skip is a failure (the
-//! `studio-confinement-macos` job runs it). On Linux it is applied by purlis's wrap
-//! (`sandbox-probe`), which `rust`'s test run names.
+//! so there the test says so and stops, except on CI, where a skip is a failure. On CI today only
+//! the scheduled `macos-tests` reaches it; `studio-confinement-macos` runs it once the person
+//! names it there (#8813). On Linux it is applied by purlis's wrap (`sandbox-probe`), which
+//! `rust`'s test run names (`PURLIS_SANDBOX_PROBE`); a build of this package alone has none, and
+//! only there is its absence said and the test stopped: on CI, a wrap not found is a failure.
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -219,6 +221,10 @@ fn the_deleting_child_refuses_a_chat() {
             match beside.filter(|it| it.is_file()) {
                 Some(found) => found,
                 None => {
+                    assert!(
+                        std::env::var_os("CI").is_none(),
+                        "no sandbox-probe on CI: the chat's profile was never applied"
+                    );
                     use std::io::Write as _;
                     let _ = writeln!(
                         std::io::stderr(),
@@ -229,6 +235,12 @@ fn the_deleting_child_refuses_a_chat() {
             }
         }
     };
+    assert!(
+        purlis_linux_sandbox::abi() >= purlis_linux_sandbox::MIN_ABI,
+        "this kernel's Landlock is version {}, and purlis's Linux sandbox needs {}",
+        purlis_linux_sandbox::abi(),
+        purlis_linux_sandbox::MIN_ABI
+    );
     let me = std::env::current_exe()
         .unwrap()
         .to_string_lossy()

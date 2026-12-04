@@ -84,4 +84,17 @@ fn the_window_between_the_core_and_the_child_keeps_the_files() {
     });
     // Its own code, never done: A4.2's doctor row tells it from a delete.
     assert_eq!(out.code, child::UNREADABLE, "{}", out.said);
+
+    // A record emptied, so it no longer begins with its mark (one that begins with any other
+    // line is read as unreadable): the same code, nothing written.
+    let out = kept(|bench, mark| {
+        let file = bench.state.join("removing").join(format!("{mark}.jsonl"));
+        std::fs::write(&file, "").unwrap();
+    });
+    assert_eq!(out.code, child::UNREADABLE, "{}", out.said);
+    assert!(
+        out.said.contains("does not begin with its mark"),
+        "{}",
+        out.said
+    );
 }

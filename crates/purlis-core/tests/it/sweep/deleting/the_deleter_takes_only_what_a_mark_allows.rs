@@ -7,7 +7,7 @@
 //! listed with its size and a command; a `delete_asked` mark is left to its own path; a mark not
 //! yet `removed` is left; a `cleared` mark's unnamed entry stays.
 
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use purlis_core::sweep::child;
 use purlis_core::sweep::trash;
@@ -80,6 +80,11 @@ fn the_deleter_takes_only_what_a_mark_allows() {
         std::fs::create_dir_all(folder.join(name)).unwrap();
         std::fs::write(folder.join(name).join("a"), "1234").unwrap();
     }
+    std::fs::set_permissions(
+        bench.state.join("trash"),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
     let id = |name: &str| {
         let meta = std::fs::symlink_metadata(folder.join(name)).unwrap();
         (meta.dev(), meta.ino())

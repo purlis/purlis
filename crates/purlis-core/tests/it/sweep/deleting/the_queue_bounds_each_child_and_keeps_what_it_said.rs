@@ -8,7 +8,9 @@
 //! - at the floor, where the unthrottled child cannot be started once the throttled one is
 //!   stopped, its mark keeps its place for a later pass, never counted done or dropped;
 //! - what a child says on its standard error, its one line of why, is kept for the log, no more
-//!   than `Limits::deleter_said_bytes` of it.
+//!   than `Limits::deleter_said_bytes` of it, read while it runs, so a child that says more than
+//!   a pipe holds ends rather than waiting for its deadline;
+//! - a mark handed on again while its child ran is waiting for a later pass once, named once.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::Ordering;
@@ -19,7 +21,7 @@ use purlis_core::forge::budget::VirtualClock;
 use purlis_core::sweep::queue::{Later as _, Queue, Spawned};
 use purlis_core::sweep::{FullVolume, Limits};
 
-use super::{Spy, driven};
+use super::{Spy, driven, driven_for};
 
 #[test]
 fn the_queue_bounds_each_child_and_keeps_what_it_said() {
@@ -100,16 +102,16 @@ fn the_queue_bounds_each_child_and_keeps_what_it_said() {
     let floods = dir.path().join("floods");
     std::fs::write(
         &floods,
-        "#!/bin/sh\nhead -c 10000 /dev/zero | tr '\\0' x >&2\n",
+        "#!/bin/sh\nhead -c 300000 /dev/zero | tr '\\0' x >&2\n",
     )
     .unwrap();
     for script in [&says, &floods] {
         std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    // A real process ends in its own time, which no count of polls bounds: its child's time is
-    // never reached here.
+    // A real process ends in its own time, which no count of polls bounds: driven for up to
+    // twenty seconds of it, then stopped at its child's time.
     let limits = Limits {
-        deleter_runs_at_most: Duration::from_secs(1 << 40),
+        deleter_runs_at_most: Duration::from_secs(3600),
         ..Limits::default()
     };
     let room = FullVolume::new();
@@ -133,8 +135,43 @@ fn the_queue_bounds_each_child_and_keeps_what_it_said() {
         q.later(mark);
         // Plain: started as the queue starts it at the floor, with no wrapper.
         room.set_free(Some(limits.floor - 1));
-        let (passed, _) = driven(&q, &clock, &limits, usize::MAX);
+        let passed = driven_for(&q, &clock, &limits, Duration::from_secs(20));
+        assert_eq!(passed.overran, 0, "it ended by itself: {passed:?}");
         assert_eq!(passed.done, [mark], "{passed:?}");
         assert_eq!(passed.said, [(mark, expect)], "{:?}", script.file_name());
     }
+
+    // Handed on again while its child ran, whose lock was held both times: named once.
+    let limits = Limits::default();
+    let spy = Spy::scripted(&[(3, Some(75)), (0, Some(75))]);
+    let room = FullVolume::new();
+    let clock = VirtualClock::new(1_764_000_000_000, 0);
+    let q = Queue::new(
+        &exe,
+        Platform::Linux,
+        &|_| None,
+        &spy,
+        &room,
+        &clock,
+        &limits,
+    );
+    q.later(mark);
+    let passed = std::thread::scope(|scope| {
+        let pass = scope.spawn(|| q.pass());
+        clock.until_waiting(1);
+        q.later(mark);
+        let mut advances = 0;
+        while !pass.is_finished() {
+            if super::pending(&clock) {
+                assert!(advances < 20, "the pass ended within twenty polls");
+                advances += 1;
+                clock.advance(u64::try_from(limits.deleter_poll.as_millis()).unwrap());
+            }
+            std::thread::yield_now();
+        }
+        pass.join().unwrap()
+    });
+    assert_eq!(passed.started, 2, "{passed:?}");
+    assert_eq!(passed.later, [mark], "{passed:?}");
+    assert_eq!(q.waiting(), [mark]);
 }

@@ -175,3 +175,94 @@ fn a_cleared_entry_that_cannot_be_read_is_never_passed_over() {
         None
     );
 }
+
+#[test]
+fn a_set_aside_the_child_could_not_record_is_tried_again() {
+    // The first #8881 review's nit 4: the child answers set aside only once the line is
+    // written; where it was not, nothing records the entry set aside, so it is tried again.
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use crate::sweep::deleter::HeldWalk;
+    use crate::sweep::memory::Memory;
+    use crate::sweep::{FailWhy, Folder, Limits, Mark, Records as _, TrashPath, trash};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (plane, state, project) = (root.join("plane"), root.join("state"), root.join("project"));
+    for at in [&state, &project] {
+        std::fs::create_dir_all(at.join(trash::DIR)).unwrap();
+        std::fs::set_permissions(at.join(trash::DIR), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+    }
+    std::fs::create_dir_all(&plane).unwrap();
+    let mark = Mark {
+        id: ulid::Ulid::from_string("01KAV9FT00C8SVE1MTN3EA2CZG").unwrap(),
+        folder: Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "done".to_owned(),
+        },
+    };
+    let folder = state.join(trash::DIR).join(mark.id.to_string());
+    std::fs::create_dir_all(folder.join("target")).unwrap();
+    // Two failures already counted, and the next step after this run's own `forward_failed`,
+    // its `set_aside`, refused.
+    let records = Memory::failing_step_at(7).unwrap();
+    for step in [
+        Step::Clearing {
+            ts: at().to_string(),
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "done".to_owned(),
+        },
+        Step::ClearingEntry {
+            path: "done/target".to_owned(),
+            dev: 1,
+            ino: 2,
+        },
+        Step::Cleared {
+            ts: at().to_string(),
+            bytes: 0,
+        },
+        Step::ForwardFailed {
+            ts: at().to_string(),
+            why: FailWhy::NoPermission(String::new()),
+        },
+        Step::ForwardFailed {
+            ts: at().to_string(),
+            why: FailWhy::NoPermission(String::new()),
+        },
+    ] {
+        records.step(&mark, step).unwrap();
+    }
+    let walk = HeldWalk::new();
+    let path = TrashPath {
+        places: trash::Places {
+            plane: &plane,
+            state: &state,
+            project_state: &project,
+        },
+        rename: &trash::OnDisk,
+        deleter: &walk,
+        time: &crate::forge::budget::SystemClock::new(),
+        queue: None,
+    };
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let ended = super::by_the_child(&records, &Limits::default(), &path, &mark, at());
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(&ended, super::Ended::Later(why) if why.contains("not recorded")),
+        "{ended:?}"
+    );
+    let kinds: Vec<_> = records
+        .steps_of(mark.id)
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(Step::kind)
+        .collect();
+    assert!(
+        !kinds.contains(&crate::sweep::StepKind::SetAside),
+        "{kinds:?}"
+    );
+}

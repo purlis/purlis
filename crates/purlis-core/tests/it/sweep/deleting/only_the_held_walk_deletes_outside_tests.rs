@@ -1,10 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Only `HeldWalk` deletes outside tests** (the #8881 review): every `Deleter` the crate has
-//! is `HeldWalk` or is built only for tests (`cfg(any(test, feature = "test-support"))`), so a
-//! run that deletes in-process, as one whose data home is not the child's does, keeps every
-//! guard the child has; and the child the binaries start deletes through `HeldWalk`.
+//! **Only `HeldWalk` deletes outside tests** (the #8881 reviews): `Deleter` is sealed, so no
+//! crate but purlis-core can be one, and the compiler holds that. This is the backstop inside
+//! the crate: every `Sealed` it grants is `HeldWalk`'s or is built only for tests
+//! (`cfg(any(test, feature = "test-support"))`), so a run that deletes in-process, as one whose
+//! data home is not the child's does, keeps every guard the child has; and the child the
+//! binaries start deletes through `HeldWalk`.
 
 use std::path::Path;
 
@@ -36,7 +38,7 @@ fn deleters(text: &str) -> Vec<(String, bool)> {
         let Some((what, for_)) = rest.split_once(" for ") else {
             continue;
         };
-        if !what.trim().ends_with("Deleter") {
+        if !(what.trim().ends_with("Deleter") || what.trim() == "sealed::Sealed") {
             continue;
         }
         let name: String = for_

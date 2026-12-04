@@ -319,6 +319,7 @@ impl purlis_core::sweep::queue::Spawner for Spy {
     fn start(
         &self,
         command: std::process::Command,
+        _said_most: usize,
     ) -> std::io::Result<Box<dyn purlis_core::sweep::queue::Running>> {
         use std::sync::atomic::Ordering;
         let words = purlis_core::sweep::queue::words(&command);
@@ -393,4 +394,35 @@ pub fn pending(clock: &VirtualClock) -> bool {
     use purlis_core::forge::budget::Time as _;
     let now = clock.monotonic();
     clock.waiting_for().iter().any(|until| *until > now)
+}
+
+/// **One pass of `q` with real children, driven on `clock`**: each time the pass waits, the
+/// clock moves on one poll and a millisecond of real time goes by, so a real child has time to
+/// end. Bounded by `wall`: past it the clock moves on past a child's whole time
+/// (`Limits::deleter_runs_at_most`), so the queue stops what still runs and the pass ends, and
+/// the test's own asserts fail it rather than hanging.
+pub fn driven_for(
+    q: &purlis_core::sweep::queue::Queue<'_>,
+    clock: &VirtualClock,
+    limits: &Limits,
+    wall: std::time::Duration,
+) -> purlis_core::sweep::queue::Passed {
+    let poll = u64::try_from(limits.deleter_poll.as_millis()).unwrap();
+    let beyond = u64::try_from(limits.deleter_runs_at_most.as_millis()).unwrap() + 1;
+    let began = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        let pass = scope.spawn(|| q.pass());
+        while !pass.is_finished() {
+            if pending(clock) {
+                if began.elapsed() > wall {
+                    clock.advance(beyond);
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    clock.advance(poll);
+                }
+            }
+            std::thread::yield_now();
+        }
+        pass.join().unwrap()
+    })
 }
