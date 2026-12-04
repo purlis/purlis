@@ -700,9 +700,21 @@ use crate::view::{Limits, Views};
 /// ([`crate::forge`], #8734, ADR 0128 D9 as amended 2026-12-03), which a relaying host joins to
 /// the window's own link alone. A window before 1.106 drops a stream of a kind it does not know,
 /// which ends it for the runner.
+///
+/// 1.107 has a window's start of a chat on a runner carry the chat's forge route on the desktop
+/// ([`StartProgram::forge`], #8734): the runner makes doors of its own for the chat and carries
+/// each of its forge connections to the window on a forge stream of its run. A host before 1.107
+/// ignores it, and its chat keeps the token connections it had.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 106,
+    minor: 107,
+};
+
+/// The version whose host reads a start's forge route ([`StartProgram::forge`], #8734): a host
+/// before ignores it.
+pub const CARRIES_FORGE_ROUTE: Version = Version {
+    major: 1,
+    minor: 107,
 };
 
 /// **The variable a chat's launch carries its start policy in** (`purlis_core::enforcement::ENV`,
@@ -2514,6 +2526,12 @@ pub struct StartProgram {
     /// starts as before. Never read to decide anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    /// **A chat started on a runner: its forge route on the desktop** (1.107, #8734), which the
+    /// runner serves its chat's forge connections through, on forge streams of the link. A host
+    /// that composes the chat makes its own doors for it and wires the chat to them. Absent, the
+    /// chat is started as before 1.107. A host before 1.107 ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<crate::forge::Forwarded>,
 }
 
 impl StartProgram {
@@ -2546,6 +2564,7 @@ impl StartProgram {
             ends_with_its_window: false,
             link_frames: None,
             start: None,
+            forge: None,
         }
     }
 }

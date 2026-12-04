@@ -2562,6 +2562,7 @@ impl purlis_host::Compose for ComposesConfined {
 
 pub(crate) fn by_its_names() -> Named {
     Named {
+        forge: None,
         runner: None,
         its_code_is_there: false,
         asked_to_run: crate::host::AskedToRun::default(),
@@ -4699,6 +4700,7 @@ fn a_runner_gone_ends_its_chats_where_a_changed_key_leaves_them_dimmed() {
                 id: format!("p{chat}"),
                 process: None,
                 views: Vec::new(),
+                chat: None,
             },
         );
     }
@@ -5518,4 +5520,21 @@ fn past_the_most_starts_kept_only_the_oldest_is_let_go_of() {
     assert!(!kept.holds("0"), "the oldest is let go of");
     assert!(kept.holds("1"), "the next oldest is kept");
     assert_eq!(kept.take("newest"), Some(newest));
+}
+
+/// **A runner chat's forge route goes unread by a host before 1.107** (#8734): the route made for
+/// it serves nothing, and the window lets it go. A start with no route, or a host that reads it,
+/// lets go of nothing.
+#[test]
+fn a_start_carrying_a_forge_route_to_a_host_before_1_107_is_told_unread() {
+    use purlis_session_protocol::version::Version;
+    let older = Version {
+        major: 1,
+        minor: 106,
+    };
+    let now = session::VERSION;
+
+    assert!(ignores_its_forge_route(older, true));
+    assert!(!ignores_its_forge_route(older, false), "nothing carried");
+    assert!(!ignores_its_forge_route(now, true));
 }

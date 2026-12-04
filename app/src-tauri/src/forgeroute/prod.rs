@@ -53,22 +53,7 @@ impl Listener for CoreListener {
         proxy: Arc<ForgeProxy>,
         push: Arc<dyn PushGate>,
     ) -> io::Result<Bound> {
-        use purlis_core::forge::proxy::listener::{RunRoute, Wiring};
-        // This run's hand-off secret: the door answers only the chat's own egress proxy, which is
-        // handed the secret with the door's address, and the proxy splices only an answer that
-        // proves the door.
-        let handoff = purlis_core::sandbox::egress::handoff::Secret::random()?;
-        let wiring = Wiring::new(ChatId::new(run), proxy, push, handoff.clone());
-        let route = RunRoute::open(wiring, dir)?;
-        Ok(Bound {
-            socket: route.socket.clone(),
-            egress_url: format!("http://{}", route.door),
-            ca: route.ca_cert.clone(),
-            door: route.door,
-            handoff,
-            hosts: route.hosts.clone(),
-            guard: Box::new(route),
-        })
+        open_route(run, dir, proxy, push, None)
     }
 
     #[cfg(not(unix))]
@@ -88,6 +73,58 @@ impl Listener for CoreListener {
     fn ready(&self) -> bool {
         cfg!(unix)
     }
+}
+
+/// **[`CoreListener`] with a test's forge behind it** (journey J4, #8828): the same route, whose
+/// requests go to `self.0` where the app's go to the forge's own address.
+#[cfg(all(test, unix))]
+pub(crate) struct CoreListenerTo(pub(crate) Arc<dyn purlis_core::forge::proxy::listener::Upstream>);
+
+#[cfg(all(test, unix))]
+impl Listener for CoreListenerTo {
+    fn bind(
+        &self,
+        run: &str,
+        dir: &Path,
+        proxy: Arc<ForgeProxy>,
+        push: Arc<dyn PushGate>,
+    ) -> io::Result<Bound> {
+        open_route(run, dir, proxy, push, Some(self.0.clone()))
+    }
+
+    fn ready(&self) -> bool {
+        true
+    }
+}
+
+/// The run's route in `dir`, its requests sent to `upstream` where a test names one.
+#[cfg(unix)]
+fn open_route(
+    run: &str,
+    dir: &Path,
+    proxy: Arc<ForgeProxy>,
+    push: Arc<dyn PushGate>,
+    upstream: Option<Arc<dyn purlis_core::forge::proxy::listener::Upstream>>,
+) -> io::Result<Bound> {
+    use purlis_core::forge::proxy::listener::{RunRoute, Wiring};
+    // This run's hand-off secret: the door answers only the chat's own egress proxy, which is
+    // handed the secret with the door's address, and the proxy splices only an answer that
+    // proves the door.
+    let handoff = purlis_core::sandbox::egress::handoff::Secret::random()?;
+    let mut wiring = Wiring::new(ChatId::new(run), proxy, push, handoff.clone());
+    if let Some(upstream) = upstream {
+        wiring.upstream = upstream;
+    }
+    let route = RunRoute::open(wiring, dir)?;
+    Ok(Bound {
+        socket: route.socket.clone(),
+        egress_url: format!("http://{}", route.door),
+        ca: route.ca_cert.clone(),
+        door: route.door,
+        handoff,
+        hosts: route.hosts.clone(),
+        guard: Box::new(route),
+    })
 }
 
 /// **Slice G's confirmed repos** as the route's [`Recorded`].

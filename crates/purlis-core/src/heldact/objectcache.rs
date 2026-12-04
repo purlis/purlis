@@ -83,7 +83,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
@@ -301,6 +301,9 @@ pub struct ObjectCache {
     /// The fill's own `git fetch` is running, under the cache's lock: only then is what the sink
     /// hears the fill's progress. A top-up run inline for a push shares the sink, and is not it.
     fetching: AtomicBool,
+    /// Told, under [`Self::failure`]'s lock, each time a fill on the cache's thread ends
+    /// ([`Self::wait_filled`]).
+    settled: Condvar,
 }
 
 /// Resets [`ObjectCache::filling`] when the cache's thread ends, however it ends: a panic or an
@@ -322,6 +325,14 @@ impl Drop for Filling {
         self.0.fetching.store(false, Ordering::Release);
         self.0.clear_progress();
         self.0.filling.store(false, Ordering::Release);
+        // Under the lock a waiter checks by, so a waiter that saw the fill running is waiting
+        // when it is told.
+        let _told = self
+            .0
+            .failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.0.settled.notify_all();
     }
 }
 
@@ -400,6 +411,7 @@ impl ObjectCache {
                     progress: Mutex::new(None),
                     part: Mutex::new(None),
                     fetching: AtomicBool::new(false),
+                    settled: Condvar::new(),
                 })
             })
             .clone()
@@ -437,6 +449,38 @@ impl ObjectCache {
     /// Whether the cache's history is cut short (a staged first fill's early stages leave it so).
     fn is_shallow(&self) -> bool {
         self.path.join(".git").join("shallow").exists()
+    }
+
+    /// **Waits until a fill on the cache's thread has filled it**, for at most `within`: `Ok` once
+    /// it is filled and no fill runs, or the reason the last fill failed. Nothing waits on it in
+    /// the app, where a push that finds the cache filling is refused at once; a test that starts
+    /// a fill ([`Self::start_fill`], or a gate's `warm`) waits on it instead of sleeping.
+    ///
+    /// # Errors
+    ///
+    /// The last fill's failure, or that `within` ran out first.
+    pub fn wait_filled(&self, within: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + within;
+        let mut failure = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if !self.is_filling() {
+                if self.is_filled() {
+                    return Ok(());
+                }
+                if let Some(why) = failure.as_ref() {
+                    return Err(why.clone());
+                }
+            }
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or_else(|| format!("{} was not filled within {within:?}", self.label))?;
+            failure = self
+                .settled
+                .wait_timeout(failure, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
     /// Whether a fill is running now.

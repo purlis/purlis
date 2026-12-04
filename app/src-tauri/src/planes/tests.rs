@@ -686,6 +686,78 @@ fn a_block_the_persons_keep_blocked_or_its_chats_end_wrote_pauses_nothing() {
     );
 }
 
+/// #8904's review: a block no answer names (a denial class), of a monitor or a background
+/// command heard while its chat waits on its own work, raises no ask, so its Notice sets no mark
+/// the chat's turn could end on and pulls nobody in: the chat still waits on its own work. Only
+/// an ask ends that wait (#3878).
+#[test]
+fn a_block_no_answer_names_while_a_chat_waits_on_its_own_work_pulls_no_one_in() {
+    use purlis_core::hookwire::{Conversation, Report, SandboxBlocked};
+    use purlis_core::sandboxblock::{Block, Kind, Operation};
+    use purlis_core::state::{Detail, Event};
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let planes = planes();
+    let id = planes.open(&root);
+    let held = planes.held(&id).expect("it is held");
+    let session = 7;
+    held.hooks().board().opened(session, None, None);
+    let hook_says = |event, detail| {
+        held.hooks().hear_as_the_socket_does(&Report {
+            chat: session,
+            event,
+            conversation: Conversation::Unknown,
+            pid: None,
+            agent: None,
+            detail,
+        });
+    };
+    hook_says(Event::SessionStart, Detail::default());
+    hook_says(Event::UserPromptSubmit, Detail::default());
+    hook_says(
+        Event::Stop,
+        Detail {
+            own_work: purlis_core::ownwork::Said {
+                monitors: 1,
+                ..purlis_core::ownwork::Said::default()
+            },
+            ..Detail::default()
+        },
+    );
+    assert!(
+        held.hooks().board().wakes_on_its_own_work(session),
+        "precondition: it waits on its own work"
+    );
+
+    held.hooks().heard_from_a_hook(
+        SandboxBlocked {
+            chat: session,
+            sandbox_blocked: Block {
+                operation: Operation::Read,
+                kind: Kind::ProjectState,
+                ours: false,
+            },
+            harness: None,
+            target: Some(root.join(".charter/vaults").display().to_string()),
+            read_back: false,
+            suggested: None,
+            purlis_command: None,
+        }
+        .into(),
+    );
+
+    assert_eq!(
+        held.chats().blocks().noticed_in(session),
+        None,
+        "no mark for a Notice with no ask"
+    );
+    assert!(!held.hooks().now(session).needs_you, "nobody is pulled in");
+    assert!(
+        held.hooks().board().wakes_on_its_own_work(session),
+        "it still waits on its own work"
+    );
+}
+
 /// SC-7: opening a plane collects the per-session files no chat has written for
 /// `retention::KEEP_FOR` — and a plane already open, whose chats are running, is not swept.
 #[test]
