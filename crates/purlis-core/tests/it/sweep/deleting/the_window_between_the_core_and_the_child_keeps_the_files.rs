@@ -5,7 +5,8 @@
 //! take.** The child reads the mark's record again under its own lock and acts only on the step
 //! it finds there. Another writer that, in between, takes the lock (exit 75, nothing written),
 //! moves the record on (`delete_asked`, `set_aside`), removes it, or leaves a line that does not
-//! read, makes the child keep the files and write nothing.
+//! read, makes the child keep the files and write nothing; a record that cannot be read ends
+//! with its own code, never counted done.
 
 use purlis_core::sweep::child;
 use purlis_core::sweep::{Ended, Place, PlaceRoot, SetAsideWhy, Step};
@@ -81,5 +82,6 @@ fn the_window_between_the_core_and_the_child_keeps_the_files() {
             .unwrap();
         file.write_all(b"{\"v\":1,\"not\":\"a step\"}\n").unwrap();
     });
-    assert_eq!(out.code, child::DONE, "{}", out.said);
+    // Its own code, never done: A4.2's doctor row tells it from a delete.
+    assert_eq!(out.code, child::UNREADABLE, "{}", out.said);
 }

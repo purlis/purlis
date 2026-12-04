@@ -428,6 +428,8 @@ fn limits_default_holds_every_number_the_design_fixes() {
             deleter_lock_retry: Duration::from_secs(30),
             deleter_lock_retry_most: 10 * minute,
             deleter_poll: Duration::from_millis(500),
+            deleter_runs_at_most: hour,
+            deleter_said_bytes: 4096,
         }
     );
     assert_eq!(

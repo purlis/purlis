@@ -54,7 +54,7 @@ fn the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain() {
         // Each later wait of the pass's moved on, a bounded number of times.
         let mut advances = 0;
         while !pass.is_finished() {
-            if !clock.waiting_for().is_empty() {
+            if super::pending(&clock) {
                 assert!(advances < 10, "the pass ended within ten polls");
                 advances += 1;
                 clock.advance(limits.deleter_poll.as_millis() as u64);

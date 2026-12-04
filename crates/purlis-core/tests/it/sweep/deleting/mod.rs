@@ -30,20 +30,27 @@ use super::{How, swept_as};
 
 mod a_changed_entry_is_set_aside_and_a_half_deleted_one_is_finished;
 mod a_child_that_outlives_its_app_still_finishes;
+mod a_cleared_entry_that_cannot_be_read_is_never_recorded_deleted;
 mod a_second_deleter_on_one_mark_exits_at_once;
 mod a_set_aside_mark_outlives_its_month_while_its_entry_exists;
 mod a_swapped_in_entry_is_set_aside_not_deleted;
+mod a_terminal_prune_with_no_app_deletes_through_the_child;
+mod an_in_place_folder_is_deleted_only_as_it_was_judged;
 mod an_in_place_mark_left_without_emptied_is_finished_by_the_child;
 mod bytes_freed_is_the_child_s_count;
+mod leftovers_are_each_listed_whatever_one_of_them_holds;
+mod only_the_held_walk_deletes_outside_tests;
 mod the_background_wrapper_runs_and_exit_70_runs_plain;
 mod the_deleter_chmods_once_stays_on_its_device_and_records_what_it_freed;
 mod the_deleter_runs_one_at_a_time_and_faster_at_the_floor;
 mod the_deleter_takes_only_what_a_mark_allows;
 mod the_deleting_child_acts_only_where_it_may_write_the_record;
 mod the_deleting_child_gets_only_its_named_variables;
+mod the_deleting_child_refuses_a_chat;
 mod the_deleting_child_starts_from_current_exe_with_a_clean_environment;
 mod the_deleting_child_takes_no_path_from_its_caller;
 mod the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain;
+mod the_queue_bounds_each_child_and_keeps_what_it_said;
 mod the_trash_deletes_only_its_own;
 mod the_trash_keeps_only_what_retention_allows;
 mod the_window_between_the_core_and_the_child_keeps_the_files;
@@ -144,6 +151,16 @@ impl Bench {
     /// The person's Remove of `piece` through the trash, the core handing the mark on: what
     /// the run answered, and the mark's id.
     pub fn remove(&self, piece: &str) -> (Swept, ulid::Ulid) {
+        self.remove_as(piece, super::removal::you(), Trigger::You)
+    }
+
+    /// [`Bench::remove`], as `mode` and `trigger` remove it.
+    pub fn remove_as(
+        &self,
+        piece: &str,
+        mode: purlis_core::sweep::Mode,
+        trigger: Trigger,
+    ) -> (Swept, ulid::Ulid) {
         let deleter = HeldWalk::new();
         let path = TrashPath {
             places: self.places(),
@@ -153,7 +170,7 @@ impl Bench {
             queue: Some(&self.handed),
         };
         let how = How {
-            trigger: Trigger::You,
+            trigger,
             mounts: None,
             trash: Some(&path),
         };
@@ -162,7 +179,7 @@ impl Bench {
         let (swept, spoken) = swept_as(
             &self.f.plane,
             Scope::Folders(vec![self.folder(piece)]),
-            super::removal::you(),
+            mode,
             &records,
             &OpenChats::nobody,
             &how,
@@ -243,6 +260,8 @@ pub struct Spy {
     pub stopped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// Starts refused, as a wrapper that cannot be found is.
     pub refuse_lowered: std::sync::atomic::AtomicBool,
+    /// Plain starts refused.
+    pub refuse_plain: std::sync::atomic::AtomicBool,
 }
 
 impl Spy {
@@ -309,6 +328,9 @@ impl purlis_core::sweep::queue::Spawner for Spy {
         if wrapped && self.refuse_lowered.load(Ordering::SeqCst) {
             return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
         }
+        if !wrapped && self.refuse_plain.load(Ordering::SeqCst) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
         self.commands.lock().unwrap().push((words, wrapped));
         let (polls, exit) = self
             .script
@@ -336,4 +358,39 @@ pub fn fresh() -> ulid::Ulid {
         ms,
         u128::from(COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)),
     )
+}
+
+/// **One pass of `q`, driven on `clock`** with no sleep: each time the pass waits, the clock
+/// moves on one poll. Bounded: past `most` waits it moves on past a child's whole time
+/// (`Limits::deleter_runs_at_most`), so the queue stops what runs and the pass ends, and the
+/// test's own assert on the count fails it rather than hanging. What the pass came to, and how
+/// many waits it took.
+pub fn driven(
+    q: &purlis_core::sweep::queue::Queue<'_>,
+    clock: &VirtualClock,
+    limits: &Limits,
+    most: usize,
+) -> (purlis_core::sweep::queue::Passed, usize) {
+    let poll = u64::try_from(limits.deleter_poll.as_millis()).unwrap();
+    let beyond = u64::try_from(limits.deleter_runs_at_most.as_millis()).unwrap() + 1;
+    std::thread::scope(|scope| {
+        let pass = scope.spawn(|| q.pass());
+        let mut waits = 0;
+        while !pass.is_finished() {
+            if pending(clock) {
+                waits += 1;
+                clock.advance(if waits > most { beyond } else { poll });
+            }
+            std::thread::yield_now();
+        }
+        (pass.join().unwrap(), waits)
+    })
+}
+
+/// Whether a wait on `clock` is still ahead of it: one the last move already reached is about
+/// to end, and is not counted again.
+pub fn pending(clock: &VirtualClock) -> bool {
+    use purlis_core::forge::budget::Time as _;
+    let now = clock.monotonic();
+    clock.waiting_for().iter().any(|until| *until > now)
 }

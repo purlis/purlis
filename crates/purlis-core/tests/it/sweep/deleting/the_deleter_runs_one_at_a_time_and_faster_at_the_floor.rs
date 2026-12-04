@@ -78,16 +78,11 @@ fn the_deleter_runs_one_at_a_time_and_faster_at_the_floor() {
         for _ in 0..3 {
             q.later(super::fresh());
         }
-        let passed = std::thread::scope(|scope| {
-            let pass = scope.spawn(|| q.pass());
-            while !pass.is_finished() {
-                if !clock.waiting_for().is_empty() {
-                    clock.advance(limits.deleter_poll.as_millis() as u64);
-                }
-                std::thread::yield_now();
-            }
-            pass.join().unwrap()
-        });
+        let (passed, waits) = super::driven(&q, &clock, &limits, 20);
+        assert!(
+            waits <= 20,
+            "the pass ended within twenty polls: {passed:?}"
+        );
         assert_eq!(passed.done.len(), 3, "{passed:?}");
         assert_eq!(spy.most.load(Ordering::SeqCst), most, "free {free:?}");
     }

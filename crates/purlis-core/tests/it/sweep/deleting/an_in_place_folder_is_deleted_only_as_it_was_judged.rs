@@ -1,0 +1,130 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **R-144, R-145 for a folder deleted in place** (the #8881 review): a folder on another disk
+//! is deleted where it stands, in the project, where anything may write while it goes.
+//!
+//! - A file written in it after the walk compared it, while it is deleted, is never deleted:
+//!   each unlink is checked against its kept line first, and one added since stops the delete,
+//!   which sets what is left aside.
+//! - The project's folder that holds it is never made writable: where that folder refuses the
+//!   last `rmdir`, its mode is as it was, and the empty folder is kept and set aside, with why.
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+
+use purlis_core::dispatchplace::OpenChats;
+use purlis_core::sweep::deleter::HeldWalk;
+use purlis_core::sweep::{Ended, Scope, StepKind, TrashPath, Trigger};
+
+use super::super::trash_path::Scripted;
+use super::super::{How, swept_as};
+use super::Bench;
+
+/// A bench whose clone holds two committed files, with its folder `done`, which neither trash
+/// place's disk holds, and the folder's path.
+fn in_place() -> (Bench, PathBuf) {
+    let at = std::sync::Mutex::new(None);
+    let mut bench = Bench::with(&["done"], &[("a.txt", "a\n"), ("z.txt", "z\n")], |done| {
+        *at.lock().unwrap() = Some(done.to_path_buf());
+    });
+    bench.rename = Scripted::default().exdev(2);
+    let done = at.into_inner().unwrap().unwrap();
+    (bench, done)
+}
+
+/// The person's Remove of `done`, deleting through `deleter`: whether it ran to its end.
+fn removed(bench: &Bench, deleter: &HeldWalk<'_>) -> bool {
+    let path = TrashPath {
+        places: bench.places(),
+        rename: &bench.rename,
+        deleter,
+        time: &bench.clock,
+        queue: Some(&bench.handed),
+    };
+    let how = How {
+        trigger: Trigger::You,
+        mounts: None,
+        trash: Some(&path),
+    };
+    let records = bench.records();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        swept_as(
+            &bench.f.plane,
+            Scope::Folders(vec![bench.folder("done")]),
+            super::super::removal::you(),
+            &records,
+            &OpenChats::nobody,
+            &how,
+        )
+    }))
+    .is_ok()
+}
+
+/// The one mark of the bench's state.
+fn the_mark(bench: &Bench) -> ulid::Ulid {
+    std::fs::read_dir(bench.state.join("removing"))
+        .unwrap()
+        .filter_map(|e| {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".jsonl")
+                .filter(|id| !id.contains('.'))
+                .map(|id| ulid::Ulid::from_string(id).unwrap())
+        })
+        .next()
+        .expect("its mark")
+}
+
+fn mode_of(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+#[test]
+fn an_in_place_folder_is_deleted_only_as_it_was_judged() {
+    purlis_core::unsteered!();
+
+    // A file written while it goes: never deleted.
+    let (bench, done) = in_place();
+    let late = done.join("b-late.md");
+    let write = {
+        let late = late.clone();
+        move || std::fs::write(&late, "the person's new work\n").unwrap()
+    };
+    assert!(removed(&bench, &HeldWalk::new().midway(write)));
+    let mark = the_mark(&bench);
+    assert_eq!(
+        std::fs::read_to_string(&late).unwrap(),
+        "the person's new work\n",
+        "a file written while it went is never deleted"
+    );
+    let kinds = bench.kinds(mark);
+    assert!(!kinds.contains(&StepKind::Emptied), "{kinds:?}");
+    assert!(!kinds.contains(&StepKind::Deleted), "{kinds:?}");
+    assert_eq!(kinds.last(), Some(&StepKind::SetAside), "{kinds:?}");
+
+    // The project's folder around it read-only: never made writable, the empty folder kept.
+    let (bench, done) = in_place();
+    assert!(!removed(
+        &bench,
+        &HeldWalk::new().midway(|| panic!("the app dies here"))
+    ));
+    let mark = the_mark(&bench);
+    assert_eq!(bench.kinds(mark).last(), Some(&StepKind::InPlace));
+    let parent = done.parent().unwrap().to_path_buf();
+    let was = mode_of(&parent);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = bench.child(mark);
+    let after = mode_of(&parent);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(was)).unwrap();
+    assert_eq!(
+        after, 0o555,
+        "the project's folder is never made writable: {out:?}"
+    );
+    assert!(
+        matches!(out.ended, Some(Ended::SetAside(_))),
+        "kept, and why said: {out:?}"
+    );
+    assert!(done.is_dir(), "the empty folder stays");
+    let kinds = bench.kinds(mark);
+    assert!(!kinds.contains(&StepKind::Emptied), "{kinds:?}");
+}

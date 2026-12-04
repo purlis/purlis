@@ -130,3 +130,48 @@ fn an_in_place_folder_is_found_below_the_plane_however_its_path_is_spelled() {
         })
     );
 }
+
+#[test]
+fn a_cleared_entry_that_cannot_be_read_is_never_passed_over() {
+    // R-141, the #8881 review: an entry of a cleared mark's folder whose stat fails may be one a
+    // `clearing_entry` line names, so the child stops rather than writing `deleted` past it.
+    use purlis_same_user::{EntryKind, Stat};
+    use std::io;
+    let stat = |kind, ino| Stat {
+        dev: 1,
+        ino,
+        kind,
+        size: 0,
+        ctime_ns: 0,
+        mtime_ns: 0,
+        links: 1,
+    };
+    let named = [(1, 7)];
+    let refused = super::cleared_names(
+        Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+        &named,
+    );
+    assert_eq!(
+        refused.map_err(|why| why.kind()),
+        Err(io::ErrorKind::PermissionDenied)
+    );
+    let fault = super::cleared_names(Err(io::Error::from_raw_os_error(5)), &named);
+    assert!(fault.is_err(), "an I/O fault is never passed over");
+    assert_eq!(
+        super::cleared_names(Err(io::Error::from(io::ErrorKind::NotFound)), &named).unwrap(),
+        None,
+        "one gone since it was listed"
+    );
+    assert_eq!(
+        super::cleared_names(Ok(stat(EntryKind::Folder, 7)), &named).unwrap(),
+        Some((1, 7))
+    );
+    assert_eq!(
+        super::cleared_names(Ok(stat(EntryKind::Folder, 8)), &named).unwrap(),
+        None
+    );
+    assert_eq!(
+        super::cleared_names(Ok(stat(EntryKind::File, 7)), &named).unwrap(),
+        None
+    );
+}

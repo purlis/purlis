@@ -33,10 +33,15 @@ fn the_deleter_takes_only_what_a_mark_allows() {
         assert_eq!(out.code, child::REFUSED, "run {run}: {}", out.said);
         assert!(at.join("work/notes.md").is_file(), "run {run}");
     }
-    let left = trash::leftovers(&[&bench.state, &bench.project_state], &bench.state).unwrap();
+    let left = trash::leftovers(
+        &[&bench.state, &bench.project_state],
+        &bench.state,
+        bench.limits.manifest_depth,
+    )
+    .unwrap();
     assert_eq!(left.len(), 1, "only the planted one: {left:?}");
     assert_eq!(left[0].path, at);
-    assert_eq!(left[0].bytes, 12);
+    assert_eq!(left[0].bytes, Some(12));
     assert!(left[0].command.starts_with("rm -rf -- "), "{left:?}");
     assert!(left[0].command.contains(&planted.to_string()), "{left:?}");
 
