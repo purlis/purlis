@@ -761,6 +761,15 @@ fn a_move_carries_the_removals_and_a_copy_keeps_none() {
         !here.join("sweep-consent.json").exists(),
         "consent is asked again"
     );
+    // As the sweep reads it: not given.
+    #[cfg(unix)]
+    assert_eq!(
+        crate::sweep::small::read::<serde_json::Value>(
+            &here,
+            crate::sweep::small::Small::SweepConsent
+        ),
+        serde_json::Value::Null,
+    );
     assert!(!here.join("clock.json").exists());
 
     // A copy: the original keeps every one of them, the copy none.
@@ -775,5 +784,19 @@ fn a_move_carries_the_removals_and_a_copy_keeps_none() {
     for name in ["removing", "trash", "removed-folders", "folders-seen.json"] {
         assert!(theirs.join(name).exists(), "the original keeps {name}");
         assert!(!mine.join(name).exists(), "the copy has no {name}");
+    }
+}
+
+/// **The two lists a move carries share no path** (R-152): a store in both would be carried
+/// twice, once file by file and once whole.
+#[test]
+fn the_removals_a_move_carries_are_no_store_carried_otherwise() {
+    for name in REMOVALS_CARRIED_ON_A_MOVE {
+        assert!(
+            CARRIED_ON_A_MOVE
+                .iter()
+                .all(|(carried, _)| *carried != name),
+            "{name} is in both"
+        );
     }
 }

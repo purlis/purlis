@@ -674,7 +674,9 @@ pub const CARRIED_ON_A_MOVE: [(&str, Carried); 4] = [
 /// **The removal stores a move of the project carries** (A4.2, R-152, R-528, design §3.5): the
 /// intent records and the trash, each entry by one rename, so a removal under way is settled at
 /// the new key; Removed's months, added to; and the folders seen. Never the person's consent to
-/// the sweep, which they give again, nor its clock. A copy carries none of them.
+/// the sweep, which they give again, nor its clock. A copy carries none of them. A list apart
+/// from [`CARRIED_ON_A_MOVE`]: a trash entry holds a whole folder, links and all, which the
+/// generic carry refuses, so each entry moves by one rename of the whole entry.
 pub const REMOVALS_CARRIED_ON_A_MOVE: [&str; 4] = [
     // `removing` and `removed-folders`, named where every OS has them.
     crate::sweep::sweeper::RECORDS[1],
