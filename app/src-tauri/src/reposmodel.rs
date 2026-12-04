@@ -298,9 +298,9 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
     Some(row)
 }
 
-/// **What needs the person in a listed folder** (M2, R-287): its sources, as the sweeper last
-/// read them while the view was open ([`Seen::needs`]), passed through core's one rule. With the
-/// view closed nothing was read, so nothing reads as needing the person.
+/// **What needs the person in a listed folder** (M2, R-287): its sources, as the sweeper read
+/// them after its last run ([`Seen::needs`]), the view open or closed (D28.35), passed through
+/// core's one rule.
 ///
 /// `behind` is not in the sweep's reading yet, so `BehindDirty` is not made here (D28.33).
 /// A chat is in the folder where the reading says its task runs or a chat holds it.
@@ -334,9 +334,9 @@ fn needs_of(
 /// **What needs the person in a workspace's `folders`, beyond the sweep's reading** (M2,
 /// R-287, R-288), as [`crate::sweeper::Asks`] answers [`Status::needs`]: each folder's
 /// pipeline as the forge cache last recorded it for its branch, as Changes reads it
-/// (`cistate`), and its layers against the plane's (`guest::want`, `guest::status`). The open
-/// request is the RequestCache's, added by the sweeper's own status. Asked on the sweeper's
-/// thread only while a window holds the view open; it reads the forge cache and the plane's
+/// (`cistate`), and its layers against the plane's (`guest::want`). The open request is the
+/// RequestCache's, added by the sweeper's own status. Asked on the sweeper's thread after every
+/// run, the view open or closed (D28.35); it reads the forge cache and the plane's
 /// layer documents once, looks for each layer's files in each folder, and starts no process.
 ///
 /// The forge cache's entries are aged against `now`, in seconds on the sweeper's clock, never

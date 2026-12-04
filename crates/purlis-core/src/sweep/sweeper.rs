@@ -87,9 +87,9 @@ pub trait Status: Send + Sync {
     }
     /// **What needs the person in each of a workspace's `folders`**, beyond the sweep's own
     /// reading (M2, R-287, R-288): each folder's open request, its forge-cache CI state and its
-    /// layers against the plane's, asked in the same round as the uncommitted counts, while a
-    /// window holds the view open. A folder it could not read is left out. None asked by
-    /// default.
+    /// layers against the plane's, asked after every run, the view open or closed (D28.35), so
+    /// it reads files only and starts no process. A folder it could not read is left out. None
+    /// asked by default.
     fn needs(
         &self,
         _plane: &Path,
@@ -671,8 +671,8 @@ pub struct Seen {
     /// Each workspace's repo heads, by repo, from the last round while the view was open
     /// ([`Status::heads`], R-299); none while it is closed.
     pub heads: Heads,
-    /// What needs the person in each folder beyond the sweep's reading, from the last round
-    /// while the view was open ([`Status::needs`], R-287).
+    /// What needs the person in each folder beyond the sweep's reading, read after the last
+    /// run, the view open or closed ([`Status::needs`], R-287, D28.35).
     pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
 }
 
@@ -1008,7 +1008,6 @@ impl ViewAsking {
                 let mut seen = lock(&shared.seen);
                 seen.changed.clear();
                 seen.heads.clear();
-                seen.needs.clear();
             }
         }
         self.open = open;
@@ -1058,22 +1057,17 @@ pub fn kept_heads(
 }
 
 /// **One round of the StateCache**: each repo's whole listing, a repo at a time, its answers
-/// kept in [`Seen::changed`], then each listed workspace's repo heads, kept in [`Seen::heads`],
-/// and what needs the person in its folders, kept in [`Seen::needs`] (M2, R-287). Nothing of the
-/// sweeper's is locked while any reads. A round cut short by a stop or a
+/// kept in [`Seen::changed`], then each listed workspace's repo heads, kept in [`Seen::heads`].
+/// Nothing of the sweeper's is locked while any reads. A round cut short by a stop or a
 /// closed view keeps nothing.
 fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
     let (repos, listed) = {
         let seen = lock(&shared.seen);
-        // Each listed workspace, with the folders its listing names that are there.
-        let listed: Vec<(String, Vec<ListedFolder>)> = seen
+        let listed: Vec<String> = seen
             .workspaces
             .iter()
-            .filter_map(|ws| {
-                let listing = seen.listings.get(ws)?;
-                let there = listing.folders.iter().filter(|listed| !listed.gone);
-                Some((ws.clone(), there.cloned().collect()))
-            })
+            .filter(|ws| seen.listings.contains_key(*ws))
+            .cloned()
             .collect();
         (seen.repos_to_ask(), listed)
     };
@@ -1093,16 +1087,11 @@ fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
         }
     }
     let mut heads = BTreeMap::new();
-    let mut needs = BTreeMap::new();
-    for (ws, folders) in listed {
+    for ws in listed {
         if !go_on() {
             return;
         }
         heads.insert(ws.clone(), status.heads(plane, &ws));
-        if !go_on() {
-            return;
-        }
-        needs.extend(status.needs(plane, &folders));
     }
     if !go_on() {
         return;
@@ -1112,9 +1101,37 @@ fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
         seen.changed = changed;
         let kept = kept_heads(&seen.heads, heads);
         seen.heads = kept;
-        seen.needs = needs;
     }
     status.asked();
+}
+
+/// **What needs the person in each listed folder** (M2, R-287, D28.35), read after every run,
+/// the view open or closed: the badge is there to draw the person in while it is closed. The
+/// reading is files only ([`Status::needs`] starts no process), so M5's rule, which keeps git
+/// for an open view, does not bind it.
+fn needs_of(
+    status: &dyn Status,
+    seen: &Mutex<Seen>,
+    plane: &Path,
+) -> BTreeMap<Folder, crate::reposmodel::NeedsRead> {
+    let listed = listed_folders(&lock(seen));
+    let mut needs = BTreeMap::new();
+    for (_, folders) in listed {
+        needs.extend(status.needs(plane, &folders));
+    }
+    needs
+}
+
+/// Each listed workspace, with the folders its listing names that are there.
+fn listed_folders(seen: &Seen) -> Vec<(String, Vec<ListedFolder>)> {
+    seen.workspaces
+        .iter()
+        .filter_map(|ws| {
+            let listing = seen.listings.get(ws)?;
+            let there = listing.folders.iter().filter(|listed| !listed.gone);
+            Some((ws.clone(), there.cloned().collect()))
+        })
+        .collect()
 }
 
 /// **Writes what the sweeper has seen to the kept readings** (R-078), bounded to the folders
@@ -1227,8 +1244,15 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 swept
             });
             schedule.ran(&swept, Timestamp::read(time));
+            let needs = built
+                .status
+                .as_ref()
+                .map(|status| counts.enter(|| needs_of(&**status, &shared.seen, &built.plane)));
             {
                 let mut seen = lock(&shared.seen);
+                if let Some(needs) = needs {
+                    seen.needs = needs;
+                }
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }
