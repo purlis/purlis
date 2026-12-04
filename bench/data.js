@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796388972133,
+  "lastUpdate": 1796390392756,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68544,6 +68544,48 @@ window.BENCHMARK_DATA = {
             "value": 101.79148950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.706, 101.708, 101.791, 102.377, 102.762 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "884572ac63584f9efaae165b5f154cc3eacf6c0c",
+          "message": "Verified forge A6a round 3: the scrubber passes random values, refuses glued tokens, …_token= queries and duplicate keys (#8836) (#8947)\n\n* Verified forge A6a: the capture scrubber, fail-closed (#8836)\n\nfake_forge::scrub keeps a capture's step to its status, the declared\nprojection and the header allowlist (Content-Type, Link, Location,\nX-OAuth-Scopes). A projection that ends on an object or a list, or meets\na shape it did not declare, is refused. One check aborts on the nightly\ntoken's value, GitHub and GitLab token shapes, signed query strings,\ncredential headers and any e-mail that is not a noreply one, reading each\nstring as it is, URL-decoded, base64-decoded and as nested JSON. A\ncapture is written only through Capture::to_checked_json, and the PR test\nholds crates/fake-forge/captures/**, the client captures and the contract\nrecordings to the same check. Test addresses and tokens are put together\nat run time, so the source holds none as a literal.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M904J9WYAJTG3CWHG0HDRRHE\nPurlis-Persona: steward\n\n* Verified forge A6a round 2: the scrubber reads wrapped and misaligned base64, refuses secret keys, JWTs, query and URL credentials, and passes prose (#8836)\n\nThe review of #8933 found the check half leaking and over-refusing:\n\n- base64 is read with wrapped lines joined (the contents API's 60 columns), at all four\n  offsets and split at / - _, so a token behind blob_, id- or refs/ is read\n- any string under a key ending in token/secret/password/passwd/private_key/credential(s) is\n  refused, except a fixture's lowercase-words stand-in (minted-for-api)\n- JWTs, jwt=, code=, client_secret=, password=, key=, the GitLab session cookie,\n  ://user:pass@, GitLab's runner GR1348941 prefix, glrt- at any length and x_glcbt- are refused\n- e-mail is Unicode-aware; noreply, reserved TLDs and git@ remotes are exceptions only as\n  they truly are; versions, @2x.png, .internal and .local pass\n- past four layers, text that still decodes is refused; hex, HTML entities and \\u escapes\n  are read; any twelve characters of the nightly token are the token\n- prose passes: basic settings, Authorization: required, laughs_at, page_token=\n- no capture type is Serialize: to_checked_json(&str) and to_blessed_json are the only\n  writers; check_capture_text also checks the raw text (duplicate keys)\n- the tree check refuses a stray file among the recordings and a missing or empty corpus\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90606GBPFPRDKTQVHS4J7CW\nPurlis-Persona: steward\n\n* Verified forge A6a round 3: the scrubber passes random values, refuses glued tokens, …_token= queries and duplicate keys (#8836)\n\nRound 3 of the capture scrubber after the re-review of #8938: the e-mail\nrule reads only text decodings with a TLD of two letters or more; glued\nGitHub/GitLab tokens are refused from twenty characters; query names ending\nin token, plus secret, password, api_key and hmac, are credentials; telling\nkeys with empty or boolean values pass; duplicate JSON keys are refused;\nescapes cost no decoding layer; wrapped base64 and colon hex are read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90AE5BX1QYB4EB2CVE6KRCE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T12:09:41Z",
+          "tree_id": "5c5f0590d2a98cafd69a243a6ca33a0e0f89aee0",
+          "url": "https://github.com/purlis/purlis/commit/884572ac63584f9efaae165b5f154cc3eacf6c0c"
+        },
+        "date": 1796390386041,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7157795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.712, 0.714, 0.716, 0.717, 0.724 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4948215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.111, 16.267, 16.495, 16.711, 16.792 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2090565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.095, 101.692, 102.209, 102.673, 102.942 ms"
           }
         ]
       }
