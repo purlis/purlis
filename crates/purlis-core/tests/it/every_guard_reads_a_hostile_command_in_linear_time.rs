@@ -224,6 +224,76 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("cd ${x:-a}; cat ${y:-b}; ", b)),
         ),
         (
+            // A read is asked from where a `cd` into the state folder lands, from a directory a
+            // `cd -` or a `popd` loses, through a link and from a `git -C` (#8742).
+            "directory changes into the state folder, lost again, before reads and links",
+            Box::new(|b| {
+                fill(
+                    "cd .charter/workspaces; cat ../w*/x.md; cd -; ln -s a b/c; \
+                     git -C d -C e log f/g; popd; cat README.md; ",
+                    b,
+                )
+            }),
+        ),
+        (
+            // Every read path is walked for an expansion below the state folder, on a line
+            // that climbs (#8742).
+            "long read paths on a line that climbs",
+            Box::new(|b| {
+                fill(
+                    "cd ../a; cat .purlis/workspaces/w/a/b/c/d.md $x/y/../z/.purlis-x/$y; ",
+                    b,
+                )
+            }),
+        ),
+        // A run of moves, each a level deeper, with a link or a git from another folder after
+        // each: the place each is read from is carried on, not spelt again (#8742 round 2).
+        (
+            "moves a level deeper, each before a link whose target is an expansion",
+            Box::new(|b| fill("cd a; ln -s $a ../b/c; ", b)),
+        ),
+        (
+            "moves a level deeper, each before a git moved twice with a glob and a climb",
+            Box::new(|b| fill("cd a; git -C b -C $c log d* ..; ", b)),
+        ),
+        (
+            "moves a level deeper, each before a move back and a read",
+            Box::new(|b| fill("cd a; cd b; cd -; cat $x/c; ", b)),
+        ),
+        // A run of moves whose places are not plain segments, each before a read: the place
+        // carried on stays bounded, so a read does not read the whole run again (#8742 round 3).
+        (
+            "moves a level up, each before a read",
+            Box::new(|b| fill("cd ..; cat b; ", b)),
+        ),
+        (
+            "moves into a folder a glob names, each before a read",
+            Box::new(|b| fill("cd a*; cat b; ", b)),
+        ),
+        (
+            "moves into a folder holding the state folder's letters, each before a read",
+            Box::new(|b| fill("cd dev.purlis.app; cat b; ", b)),
+        ),
+        // Below a glob or an expansion, deep, climbed back two at a time: the place stays
+        // normal, so a read does not read the climbs again (#8742 round 4).
+        (
+            "moves deep below a glob and climbs back two at a time, each before a read",
+            Box::new(|b| fill("cd x*/a/b/c/d; cd ../..; cd ../..; cat b; ", b)),
+        ),
+        (
+            "moves deep below an expansion and climbs back two at a time, each before a read",
+            Box::new(|b| fill("cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ", b)),
+        ),
+        // A move one shell makes and another does not, read both ways (#8742 round 5).
+        (
+            "moves only zsh makes, each before a read",
+            Box::new(|b| fill("chdir a; cat b; ", b)),
+        ),
+        (
+            "stack pushes that do not move, each with a move back and a read",
+            Box::new(|b| fill("pushd -n a; popd; cat b; ", b)),
+        ),
+        (
             "a program a default writes, again and again",
             Box::new(|b| fill("${x:-git} status; ", b)),
         ),
@@ -998,6 +1068,39 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "back to the top now and then",
             "cd a; cd ../b; cd /tmp/x; cd c; ",
         ),
+        // Places that are not plain segments, each before a read (#8742 round 3).
+        ("up and up", "cd ..; cat b; "),
+        ("into globs", "cd a*; cat b; "),
+        (
+            "into the state folder's letters",
+            "cd dev.purlis.app; cat b; ",
+        ),
+        // Deep below a glob or an expansion, climbed back two at a time (#8742 round 4).
+        (
+            "below a glob, two climbs at a time",
+            "cd x*/a/b/c/d; cd ../..; cd ../..; cat b; ",
+        ),
+        (
+            "below an expansion, two climbs at a time",
+            "cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ",
+        ),
+        // A move one shell makes and another does not, read both ways (#8742 round 5).
+        ("a move only zsh makes", "chdir a; cat b; "),
+        ("a move only zsh makes, and back", "chdir a; cd ..; cat b; "),
+        (
+            "a stack turned without a move, and back",
+            "pushd -n a; popd; cat b; ",
+        ),
+        ("an option one shell refuses", "cd -q a; cd ..; cat b; "),
+        // Each shell's own stack, and a move behind `&&` or in a subshell (#8742 round 6).
+        (
+            "a stack each shell turns its own way",
+            "pushd -q a; cat b; popd -q; ",
+        ),
+        ("a pop that takes no folder", "pushd a; popd b; cat c; "),
+        ("a move behind &&", "cd a && cat b && cd ..; "),
+        ("a move that may fail behind &&", "chdir a && cd b; cat c; "),
+        ("a move in a subshell", "(cd a && cat b); "),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));

@@ -467,6 +467,27 @@ unchanged. No verdict loosened.
   folder's own name with a blank (`.char ter/vaults/x.json`), so no tier-1 trigger fires on
   them, and they keep the backstop's sentence.
 
+**And a read from where the line, or the call, stands (#8742).** The leak guard reads a path a
+command opens from the directory a `cd`, `pushd`, `env -C` or `git -C` moved to, and from the
+call's own directory when that is inside the state folder; a word the shell completes there (a
+glob or an expansion written outside single quotes) is read as one that may complete to a
+secret. One key moved, `lr`, from `null` to the read refusal, on six generated rows, 77, 757, 939,
+1372, 1752 and 1814. Each is recorded from the probe directory that is the state folder itself,
+and each opens, from there, a word the shell completes (`gh release create "a $(env) b"`, an
+asset named by `$'…'`, a `$(…)` handed to `tee`). The frozen Python never read a path against the
+call's directory. No other key moved, and no verdict loosened.
+
+Round 2 of #8742 (moves back kept, a second move below the state folder, nested wrapper
+directories, braces, links to the state folder itself, a `..` read per path segment) moved no
+recorded row: the mismatch list of `the_leak_guard_answers_what_the_python_answers` is the same
+on the round's base and on the round. An earlier draft moved two rows' `lr`, a `cd` into a
+substitution's output from the probe directory that is the state folder; a place that begins
+with an expansion is now not read from the call's own directory, and both rows are back.
+
+Round 4 of #8742 (a place below a glob or an expansion is kept normalised, climbing the plain
+segments after the part the shell decides but never that part) moved no recorded row either:
+the mismatch list is the same on round 3 and on round 4.
+
 ## The session recording
 
 Re-record with:
