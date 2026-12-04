@@ -767,6 +767,81 @@ fn git_clones_fetches_and_pushes_a_branch_it_made_but_not_the_default_branch() {
     assert_eq!(posts, 0, "a refused push reached the forge");
 }
 
+/// #7679 on the fake's scripted CI (#8831): a push of the chat's own branch starts a run, and
+/// `gh run view <id> --json jobs` reads the run, then follows its `jobs_url`, an absolute
+/// `https://api.github.com/...` address on the fake's real host name, through the socket.
+#[test]
+fn gh_run_view_json_jobs_follows_a_scripted_runs_jobs_url_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") || !tool("git") {
+        return;
+    }
+    let s = setup();
+    s.forge.ci().on_push(
+        "mine",
+        fake_forge::Plan::new("CI")
+            .job(fake_forge::Job::new(
+                "build",
+                fake_forge::Conclusion::Success,
+            ))
+            .job(fake_forge::Job::new(
+                "test",
+                fake_forge::Conclusion::Failure,
+            )),
+    );
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    std::fs::write(work.join("a.txt"), "a\n").unwrap();
+    git_ok(&work, &["add", "-A"]);
+    git_ok(&work, &["commit", "-q", "-m", "a"]);
+    let (ok, text) = s.git(&work, &["push", "origin", "HEAD:refs/heads/mine"]);
+    assert!(ok, "{text}");
+    // The clock moves past the push, the queue and both jobs: the run has finished.
+    s.forge
+        .clock()
+        .advance(std::time::Duration::from_secs(3600));
+
+    let (ok, text) = s.gh(&[
+        "api",
+        "repos/acme/app/actions/runs?branch=mine",
+        "--jq",
+        ".workflow_runs[0].id",
+    ]);
+    assert!(ok, "gh api actions/runs: {text}");
+    let id = text.trim().to_owned();
+    let (ok, text) = s.gh(&[
+        "run",
+        "view",
+        &id,
+        "--json",
+        "jobs",
+        "-R",
+        "github.localhost/acme/app",
+    ]);
+
+    assert!(ok, "gh run view --json jobs: {text}");
+    assert!(
+        text.contains("\"build\"") && text.contains("\"failure\""),
+        "{text}"
+    );
+    assert!(
+        s.forge
+            .seen()
+            .iter()
+            .any(|r| r.url.contains(&format!("/actions/runs/{id}/jobs"))),
+        "the jobs were not read from the run's jobs_url"
+    );
+    s.assert_clean_after_git_challenges();
+}
+
 /// A gate that holds a push of a branch named `ci-…`, as the app's holds a push that changes CI
 /// files, and lets every other through. The app's own gate reads the push's objects in a
 /// quarantine; this is the listener's side of it: a held push is answered and sent nowhere.

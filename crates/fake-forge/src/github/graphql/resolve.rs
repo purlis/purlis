@@ -14,9 +14,9 @@
 //! from the schema itself.
 //!
 //! **Empty by the model, not by default.** A list the model has no objects for — reviews, review
-//! requests, assignees, project items, releases, check runs (`statusCheckRollup` is `null`) — is
-//! the empty answer GitHub gives a repo that has none, because nothing in the fake can make one:
-//! the merge queue is A2e's, CI is A5's. Anything else, asked for by a field of the schema, is
+//! requests, assignees, project items, releases — is the empty answer GitHub gives a repo that
+//! has none, because nothing in the fake can make one: the merge queue is A2e's. CI is the
+//! scripted CI's ([`crate::github::ci::rollup`]). Anything else, asked for by a field of the schema, is
 //! [`Fail::NoResolver`], an error naming it.
 
 use std::rc::Rc;
@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use super::exec::{Args, Cx, Fail, Out, Page, cursor, page};
 use super::schema::{ArgDef, EnumDef, FieldDef, Kind, TypeRef, deprecation};
 use super::validate::shown;
+use crate::github::ci::rollup::{self, Node};
 use crate::github::git;
 use crate::github::model::{HTML, Item, State, issue_id, stamp};
 use crate::github::search::{Refusal, Search};
@@ -79,6 +80,8 @@ pub(crate) enum Obj {
     Input(&'static ArgDef),
     /// `__EnumValue`.
     Enum(&'static EnumDef),
+    /// A CI object: a rollup, a check run, a status, a suite, a workflow run or a workflow.
+    Ci(Node),
 }
 
 /// A type introspection describes: a named type, or a field's type as written.
@@ -111,6 +114,7 @@ pub(crate) fn typename(obj: &Obj, declared: &'static str) -> &'static str {
         Obj::Field(_) => "__Field",
         Obj::Input(_) => "__InputValue",
         Obj::Enum(_) => "__EnumValue",
+        Obj::Ci(node) => rollup::typename(node),
         Obj::Page(_) | Obj::Edge(..) | Obj::PageInfo(_) | Obj::Map(_) => declared,
     }
 }
@@ -148,7 +152,12 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
             )),
             "pageInfo" => Ok(Out::Obj(Obj::PageInfo(page.clone()))),
             "totalCount" | "issueCount" => Ok(Out::leaf(page.total)),
-            _ => Err(Fail::NoResolver),
+            _ => page
+                .extra
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, o)| o.clone())
+                .ok_or(Fail::NoResolver),
         },
         Obj::Edge(n, node) => match name {
             "node" => Ok((**node).clone()),
@@ -182,6 +191,7 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
             "createdAt" => Ok(Out::Null),
             _ => Err(Fail::NoResolver),
         },
+        Obj::Ci(node) => rollup::field(cx, node, name, args),
         Obj::Schema => schema_field(cx, name),
         Obj::Type(ty) => type_field(cx, *ty, name, args),
         Obj::Field(def) => match name {
@@ -969,8 +979,11 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
         "mergedAt" | "mergedBy" | "mergeCommit" | "autoMergeRequest" | "mergeQueueEntry" => {
             Ok(Out::Null)
         }
-        // CI is A5's: a head has no check runs or statuses until then.
-        "statusCheckRollup" => Ok(Out::Null),
+        // The head's, as the scripted CI has it now (`null` before the plan's first tick).
+        "statusCheckRollup" => Ok(rollup::rollup(
+            cx,
+            full(cx, n)["head"]["sha"].as_str().unwrap_or_default(),
+        )),
         // Nothing in the fake reviews.
         "reviewDecision" => Ok(Out::Null),
         "reviews"
@@ -1032,9 +1045,9 @@ fn commit(cx: &Cx<'_>, json: &Rc<Value>, name: &str, args: &Args) -> Result<Out,
         "committedDate" => Ok(Out::Leaf(json["commit"]["committer"]["date"].clone())),
         "author" => Ok(actor("author")),
         "committer" => Ok(actor("committer")),
-        // CI is A5's: no commit has a check run or a status until then.
-        "statusCheckRollup" | "status" => Ok(Out::Null),
-        "checkSuites" => conn(Vec::new(), args),
+        "statusCheckRollup" | "status" | "checkSuites" => {
+            rollup::commit_field(cx, sha(json), name, args).unwrap_or(Err(Fail::NoResolver))
+        }
         "parents" => {
             let parents = json["parents"]
                 .as_array()

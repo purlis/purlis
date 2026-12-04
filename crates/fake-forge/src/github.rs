@@ -32,6 +32,9 @@
 //! **GraphQL** ([`graphql`], #8830): `POST /graphql` executed by selection against GitHub's public
 //! schema, over this same model, so a GraphQL read and a REST read of one object agree.
 //!
+//! **CI** ([`ci`], #8831): workflow runs, jobs, check runs and suites, statuses, annotations, logs
+//! and artifacts per head sha, scripted by the test and moved by the clock.
+//!
 //! The merge itself and the merge queue are ticket A2e: `PUT pulls/{n}/merge` is still the
 //! listener test's stub, and the queue is a static empty one (`mergeQueue` in GraphQL).
 
@@ -42,6 +45,7 @@ use serde_json::{Value, json};
 
 use crate::{FakeForge, Reply, git_ok, receive};
 
+pub(crate) mod ci;
 pub(crate) mod git;
 mod graphql;
 pub(crate) mod model;
@@ -397,7 +401,11 @@ impl FakeForge {
         {
             return Some(self.unknown_path(method, &format!("{path}?{keys}")));
         }
-        let reply = match self.github_reads(&req, top) {
+        let reply = match (!top)
+            .then(|| self.ci_rest(&req))
+            .flatten()
+            .or_else(|| self.github_reads(&req, top))
+        {
             Some(reply) => reply,
             None if top => return None,
             None => match (method, segments.as_slice()) {

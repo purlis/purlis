@@ -978,6 +978,38 @@ fn a_document_nested_past_the_depth_bound_is_an_error_never_a_crash() {
 }
 
 #[test]
+fn a_document_that_fans_out_past_the_field_budget_is_one_error_and_stops() {
+    let fx = Fx::new();
+    fx.seeded();
+    // Depth alone bounds nothing here: each of 20 fragments spreads the next twice under two
+    // aliases, so the document asks for some 2^20 pull requests, well inside the depth bound.
+    let mut query = String::from(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequest(number: 1) { ...F0 } } }",
+    );
+    for i in 0..20 {
+        let next = i + 1;
+        query.push_str(&format!(
+            " fragment F{i} on PullRequest {{ a: repository {{ pullRequest(number: 1) {{ ...F{next} }} }} b: repository {{ pullRequest(number: 1) {{ ...F{next} }} }} }}"
+        ));
+    }
+    query.push_str(" fragment F20 on PullRequest { number }");
+
+    let body = fx.graphql(&query, &json!({}));
+
+    let errors = body["errors"].as_array().expect("errors");
+    let spent: Vec<&Value> = errors
+        .iter()
+        .filter(|e| e["message"] == "the fake forge stops executing after 100000 fields")
+        .collect();
+    assert_eq!(
+        spent.len(),
+        1,
+        "one error, and execution stopped: {errors:#?}"
+    );
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+}
+
+#[test]
 fn a_null_item_of_a_non_null_list_nulls_the_nullable_list_not_its_parent() {
     let fx = Fx::new();
     fx.seeded();

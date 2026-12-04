@@ -24,6 +24,8 @@ use std::time::Duration;
 mod github;
 pub mod scrub;
 
+pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};
+
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
 };
@@ -73,6 +75,8 @@ struct Model {
     token: Option<String>,
     /// `acme/app`'s pull requests, issues, labels and milestones.
     github: github::model::Repo,
+    /// `acme/app`'s scripted CI.
+    ci: github::ci::State,
 }
 
 impl FakeForge {
@@ -249,7 +253,9 @@ impl FakeForge {
         let reply = self.git("git-receive-pack", false, body);
         let changed = receive::events(&before, &self.tips(), self.clock.now());
         let moved = !changed.is_empty();
-        self.model().events.extend(changed);
+        self.model().events.extend(changed.iter().cloned());
+        // Each plan naming a branch the push made or moved schedules a run on its new tip.
+        self.ci_pushed(&changed);
         // A head or a base the push moved makes its pull requests' `mergeable` unknown from now.
         if moved {
             self.note_pulls();
@@ -422,6 +428,9 @@ impl FakeForge {
                 self.git("git-upload-pack", false, &request.body)
             }
             ("POST", "github.com/acme/app.git/git-receive-pack") => self.receive(&request.body),
+            ("GET", p) if p.starts_with(LOG_HOST) => self
+                .ci_blob(p[LOG_HOST.len()..].trim_start_matches('/'))
+                .unwrap_or_else(|| self.unknown_path("GET", p)),
             ("GET", p) if p.starts_with(BRANCH_REF) => {
                 self.branch_ref(&p[BRANCH_REF.len()..].replace("%2F", "/"))
             }

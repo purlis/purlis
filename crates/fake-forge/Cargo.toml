@@ -27,6 +27,9 @@ serde_json.workspace = true
 # the public schema purlis-core vendors, never matched as text. The version purlis-core takes,
 # so it adds no crate to the tree.
 graphql-parser = "0.4"
+# A CI artifact and a run's log are served as a zip (`github::ci`), stored, not deflated. The
+# crate and version purlis-core takes (themes travel as a zip), so it adds no crate to the tree.
+zip = { version = "9.0", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true
