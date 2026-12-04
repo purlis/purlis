@@ -21,6 +21,7 @@ pub mod pointer;
 pub mod porcelain;
 pub mod record;
 pub mod standing;
+pub(crate) mod walk;
 
 use std::path::{Path, PathBuf};
 
@@ -1652,7 +1653,7 @@ pub(crate) fn clear_registration(
             });
         }
         let at = within_workspace(plane, ws, &found.path)?;
-        let unlocked = git::run(
+        let unlocked = walk::run(
             &clone,
             &["worktree", "unlock", "--", &at.display().to_string()],
             git::WRITES_RECORD,
@@ -1702,7 +1703,7 @@ pub(crate) fn lock_registration(
     }
     let at = within_workspace(plane, ws, &found.path)?;
     let reason = crate::sweep::lock_reason(mark);
-    let locked = git::run(
+    let locked = walk::run(
         &clone,
         &[
             "worktree",
@@ -1756,7 +1757,7 @@ pub(crate) fn unlock_registration(
         return Ok(Unlocked::ByAnother(reason.clone()));
     }
     let at = within_workspace(plane, ws, &found.path)?;
-    let unlocked = git::run(
+    let unlocked = walk::run(
         &clone,
         &["worktree", "unlock", "--", &at.display().to_string()],
         git::WRITES_RECORD,
@@ -1795,7 +1796,7 @@ pub(crate) fn clear_stale(
     // The path git REPORTED, re-checked: it comes from `.git/worktrees/<id>/gitdir`,
     // which anything inside the clone can write, and it is the one git will act on.
     let stale_path = within_workspace(plane, ws, &stale.path)?;
-    let cleared = git::run(
+    let cleared = walk::run(
         clone,
         &[
             "worktree",
@@ -1897,7 +1898,7 @@ fn remove_present(
     argv.push("--");
     let shown = path.display().to_string();
     argv.push(&shown);
-    let done = git::run(clone, &argv, git::READ)?;
+    let done = walk::run(clone, &argv, git::READ)?;
     if !done.ok() {
         return Err(Refusal::GitRefused {
             what: GitStep::Remove,
@@ -2087,7 +2088,7 @@ pub struct Piece {
 pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
-    let listed = git::run(&clone, &["worktree", "list", "--porcelain"], git::READ)?;
+    let listed = walk::run(&clone, &["worktree", "list", "--porcelain"], git::READ)?;
     if !listed.ok() {
         // An empty list used to be returned for this, so "git did not answer" and "there are
         // no pieces" were the same answer — and `remove`'s stale path turned that into "no
