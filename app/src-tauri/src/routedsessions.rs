@@ -1896,6 +1896,14 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    /// Told to the host the chat runs in, which answers who is open there.
+    fn known_as(&self, id: u32, chat: &str) {
+        match self.host_of(id) {
+            Some(host) => host.known_as(id, chat),
+            None => self.here.known_as(id, chat),
+        }
+    }
+
     fn note_strays(&self, id: u32) {
         match self.host_of(id) {
             Some(host) => host.note_strays(id),

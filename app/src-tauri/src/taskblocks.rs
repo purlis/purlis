@@ -907,6 +907,12 @@ impl Blocks {
         self.noticed().insert(session, turn);
     }
 
+    /// The turn of chat `session`'s board a Notice was last [`Self::raised`] in, if any.
+    #[cfg(test)]
+    pub(crate) fn noticed_in(&self, session: u32) -> Option<u32> {
+        self.noticed().get(&session).copied()
+    }
+
     /// **Whether chat `session` waits on the person over a block's Notice** (#1663): a Notice
     /// went up in the turn its board counts as `turn` now, that turn has ended (`waiting`),
     /// and an ask the person answers is still open for it (#8904): never a block that raised

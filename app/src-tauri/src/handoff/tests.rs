@@ -9001,8 +9001,9 @@ fn a_task_is_told_as_stopped_on_a_block_only_while_its_ask_is_open() {
 
 /// #8904, round 2: a task whose Notice went up with its ask, and that then made `calls` in the
 /// same turn, is still told to its chat as stopped on the block when that turn ends, and its
-/// dispatcher's wait counts the Notice (#3878, `dispatched::waits_as`).
-fn still_stopped_on_its_block_after(calls: impl Fn(&Held, u32)) {
+/// dispatcher's wait counts the Notice (#3878, `dispatched::waits_as`). Answers the plane, held,
+/// and the task.
+fn still_stopped_on_its_block_after(calls: impl Fn(&Held, u32)) -> (Planes, Arc<Held>, u32) {
     use purlis_core::awareness::{Prompt, Tell};
     let plane = a_plane_with_personas();
     let host = Pretend::default();
@@ -9031,6 +9032,7 @@ fn still_stopped_on_its_block_after(calls: impl Fn(&Held, u32)) {
             .collect::<Vec<_>>(),
         [Prompt::SandboxBlock]
     );
+    (planes, held, task)
 }
 
 #[test]
@@ -9045,12 +9047,46 @@ fn a_helper_s_command_after_its_notice_went_up_leaves_the_task_stopped_on_the_bl
 
 #[test]
 fn a_retried_command_whose_block_the_throttle_holds_back_leaves_the_task_stopped_on_it() {
-    // The same command again, refused again: its block is a repeat the throttle holds back
-    // (`hooks::heard_block`), so no Notice is raised again for it.
-    still_stopped_on_its_block_after(|held, task| {
-        runs_a_command(held, task, None);
-        runs_a_command(held, task, None);
+    // The same command again, refused again: its block line is a repeat the chat's throttle
+    // holds back (`hooks::heard_block`), so no Notice is raised again for it.
+    use purlis_core::hookwire::SandboxBlocked;
+    use purlis_core::sandboxblock::{Block, Kind, Operation, Repeated};
+    let repeats: Arc<Mutex<Vec<Repeated>>> = Arc::default();
+    let (_planes, held, task) = still_stopped_on_its_block_after(|held, task| {
+        held.hooks().when_repeated({
+            let repeats = Arc::clone(&repeats);
+            Arc::new(move |over| repeats.lock().unwrap().extend(over))
+        });
+        for _ in 0..2 {
+            runs_a_command(held, task, None);
+            held.hooks().blocked_as_the_socket_does(SandboxBlocked {
+                chat: task,
+                sandbox_blocked: Block {
+                    operation: Operation::Write,
+                    kind: Kind::Home,
+                    ours: false,
+                },
+                harness: None,
+                target: Some(a_write_block().target),
+                read_back: false,
+                suggested: None,
+                purlis_command: None,
+            });
+        }
     });
+
+    // Its repeats are told as the chat ends: the second line was the throttle's.
+    held.hooks().chat_ended(task);
+    assert_eq!(
+        repeats
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|one| (one.chat, one.times))
+            .collect::<Vec<_>>(),
+        [(task, 1)],
+        "the throttle held one repeat back"
+    );
 }
 
 #[test]
