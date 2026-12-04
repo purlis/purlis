@@ -835,3 +835,47 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
     let kept: Vec<&str> = seen.answers.keys().map(|f| f.piece.as_str()).collect();
     assert_eq!(kept, ["same"]);
 }
+
+#[test]
+fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() {
+    // #8803, R-033: what the intent record last said of a workspace's open marks is what the
+    // Repos view's model reads; a mark that ended is gone from it, another workspace's stays.
+    let at = jiff::Timestamp::from_second(1).unwrap();
+    let folder = |ws: &str, piece: &str| Folder {
+        ws: ws.to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let removing = crate::reposmodel::Marked {
+        by_you: true,
+        set_aside: None,
+        path_gone: false,
+    };
+    let mut seen = sweeper::Seen::default();
+    seen.heard(
+        Heard::Marks {
+            ws: "alpha".to_owned(),
+            marks: vec![
+                (folder("alpha", "one"), removing.clone()),
+                (folder("alpha", "two"), removing.clone()),
+            ],
+        },
+        at,
+    );
+    seen.heard(
+        Heard::Marks {
+            ws: "beta".to_owned(),
+            marks: vec![(folder("beta", "three"), removing.clone())],
+        },
+        at,
+    );
+    seen.heard(
+        Heard::Marks {
+            ws: "alpha".to_owned(),
+            marks: vec![(folder("alpha", "two"), removing.clone())],
+        },
+        at,
+    );
+    let open: Vec<&str> = seen.marks.keys().map(|f| f.piece.as_str()).collect();
+    assert_eq!(open, ["two", "three"]);
+}
