@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796417428468,
+  "lastUpdate": 1796418583471,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69006,6 +69006,48 @@ window.BENCHMARK_DATA = {
             "value": 102.68995799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.183, 100.252, 102.690, 103.033, 103.641 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4ee0ebd339ac6703c2e7f635b7832925d02c2a50",
+          "message": "Pool setup: a dev desktop finds its own runner image, and Sign-ins offers Update runner (#8650) (#8709)\n\n* Pool setup: a dev desktop finds its own runner image, and Sign-ins offers Update runner (#8650)\n\nEach dev build also publishes its manifest as dev-<version>.json on the dev\nrelease, and Channel::release_endpoint points there, so a desktop the channel\nhas moved past still finds its own version's runner image. The follow and a\nnew pool's image both read it first. tools/dev-runner-assets.mjs prunes them\nwith the runner binaries.\n\nA sign-in refused because the pool's runner runs an older purlis names the\npool (runner_behind), and the strip offers Update runner, which runs the\nside-by-side follow and signs in again; where no image of this version is\nknown, it says why.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* Merge main into pool-setup-dev-runner-follows-its-own-ve-fqa12gv6\n\n* Review of #8709: Replace the runner…, asked first, in the sign-in strip; a week of dev builds kept (#8650)\n\n- The strip offers the existing Replace the runner…/Replacing… through the same ReplaceRunner\n  dialog, which asks first and says what it costs running chats; Update runner is gone.\n- Stories for the strip's ready, replacing and not-replaced states, and the step's dialog.\n- A failed question about the runner says purlis could not ask, not the raw error.\n- tools/dev-runner-assets.mjs keeps the last 20 dev builds, about a week of them.\n- The older-runner help is the core's own exported constants; one ended() helper in\n  coreSentence.ts; runner_update's no-Docker-pool branch says what it means.\n- pool_setup_runner_update is listed as the window's alone; the strip's refusal line is listed in\n  the Notice guard.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* Regenerate the bindings for #8709's review: pool_setup_runner_update is the window's alone (#8650)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* SignInsStep's RunnerOfAnotherVersionAsked reads the dialog's words, not their visibility while it fades in (#8650)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* Story baselines for #8709's runner stories, drawn by its stories run 47350576448 (#8650)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T18:59:36Z",
+          "tree_id": "f9521fb4ccb4d9f151d44433a9cfc1dc47fb70f1",
+          "url": "https://github.com/purlis/purlis/commit/4ee0ebd339ac6703c2e7f635b7832925d02c2a50"
+        },
+        "date": 1796418572969,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.578141,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.569, 0.578, 0.580, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3322925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.301, 16.332, 16.355, 16.374 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7339065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.535, 101.541, 101.734, 102.300, 102.997 ms"
           }
         ]
       }
