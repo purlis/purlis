@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796381493962,
+  "lastUpdate": 1796382450260,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68376,6 +68376,48 @@ window.BENCHMARK_DATA = {
             "value": 100.290674,
             "unit": "ms",
             "extra": "median of 5 runs: 98.770, 99.734, 100.291, 100.525, 101.956 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5ca0d98352b9af63f2ec27d0d69ed27ecda722f",
+          "message": "Repos view A4.1: a deleting child deletes only what a mark allows, by identity, one at a time (#8159) (#8881)\n\n* Repos view A4.1: the deleting child's tests (#8159)\n\nThe tests of R-141 to R-146, R-516, R-538, R-618, R-121, B-6, B-3,\nC-19, and R-162's, R-169's and R-511's later parts, over a real removal\nthrough the trash with the real intent records in a data home of the\ntest's own. Each is seen red before the code or by a deliberate\nmutation where it pins behaviour the code brings.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the window between the core and the child, and in-place recovery (#8159)\n\nRuling D28.34's window, as the repos chat added it: another writer that\ntakes the lock, moves the record on, removes it or leaves a line that\ndoes not read keeps the files. The narrowing: an in_place mark left\nwithout emptied is the child's in recovery only. A half-deleted mark's\nswapped-in empty folder, which only identity catches. Clippy's fixes to\nthe tests committed before.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: a deleting child deletes only what a mark allows (#8159)\n\nHeldWalk is the Deleter: from the record's place by held descriptors,\nO_NOFOLLOW, it deletes an entry only while its dev and inode are the\nmoved line's and its tree is still its kept manifest (or, once deleting\nis written, what is left of it), on its own device, iteratively and no\ndeeper than manifest_depth, with one chmod per folder, counting the\nbytes it unlinked. Every doubt sets the entry aside and keeps its files.\n\nThe child is purlis's own binary as the hidden _delete-removed <mark>\n(ruling D28.34): given the mark's id and no path, it finds the state in\nthe account's data home, takes the mark's lock or exits 75, refuses\nwhere it may not append to the record, reads the record again and acts\nonly on what it finds there. The queue starts it from current_exe with\nits environment cleared, through the Background seam, one at a time,\ntwo and unthrottled at the floor, plain after a wrapper's exit 70, and\nretries a held lock after a doubling backoff. Only tests hand it marks\nuntil A4.2. Leftovers in the trash are listed, never deleted.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the self-review's cases (#8159)\n\nFinish removing on a run with a deleting queue deletes in-process and\nhands nothing on. A mark still under way never expires. A run whose\ndata home is not the one the child finds gets no queue. The floor test\nends within ten polls, so a queue that never swaps fails it instead of\nhanging.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the self-review's fixes (#8159)\n\n- Finish removing deletes in-process even where a queue is given, and\n  a mark already deleted or set aside is never handed on.\n- The child answers before the CLI's panic exit, whose 70 the queue\n  would read as the background wrapper's refusal; the app's binary\n  answers it too.\n- Queue::here hands nothing on where the run's data home is not the\n  OS one the child finds itself.\n- Only an ended mark expires; one still under way keeps its record.\n- A trash entry is found by a held walk, never by its path, so a link\n  on the way never makes it read as gone.\n- No freed_for line for a folder found gone; one for an in-place\n  delete; a cleared mark's empty folder goes; a requeued mark waits\n  once.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the review's cases (#8159)\n\nThe deleting child refusing a chat under its real profile, a terminal prune\nthrough the child, an in-place folder checked per unlink with its parent never\nmade writable, a cleared entry that cannot be read never recorded deleted, the\nqueue's per-child deadline, floor restart and bounded stderr, leftovers each\nlisted, and only HeldWalk deleting outside tests.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the review's fixes (#8159)\n\nAn in-place delete checks each entry against its kept line as it unlinks and\nnever chmods above the mark's root; a cleared entry or folder that cannot be\nread writes no deleted and is set aside at the cap; an unreadable record exits\n65; each child has a deadline; a failed restart at the floor keeps its mark;\nthe child's stderr is read, bounded, into the log; leftovers' sizes are bounded\nand one that cannot be read is listed with none.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: robustness (#8159)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: robustness cases (#8159)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: mode put-back cases (#8159)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: mode put-back on every stop after emptying (#8159)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the deleting child's tests read no real clock, and find its code after the harness's prefix (#8159)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the child and the queue read time through the shared clock (#8159)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n* Repos view A4.1: the wait for what a child said is a named limit (#8159)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YRVQJP60VVGP57HXPT2MY1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T09:29:24Z",
+          "tree_id": "14ca1ef334dba52973c4526f6b94f144979fa662",
+          "url": "https://github.com/purlis/purlis/commit/a5ca0d98352b9af63f2ec27d0d69ed27ecda722f"
+        },
+        "date": 1796382439450,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5439324999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.536, 0.540, 0.544, 0.547, 0.559 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.264133,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.173, 16.255, 16.264, 16.293, 16.378 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2339175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.319, 100.300, 101.234, 102.008, 104.614 ms"
           }
         ]
       }
