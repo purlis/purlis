@@ -627,19 +627,19 @@ impl HostSide {
 /// **Who is open, the host's answer and the window's chats without a program together**
 /// (#8926): each such chat holds what it claimed, by its id, and stands in its folder, as an open
 /// chat does. One with no id makes `unnamed`, so a claim of a chat not open by its id is kept, as
-/// is every such claim where the window does not know its chats yet (`None`). An answer that is
-/// not known stays so: every folder is kept.
+/// is every such claim where a reading of the window did not know its chats (`!every_known`).
+/// What a reading that did know names still counts (#8965). An answer that is not known stays
+/// so: every folder is kept.
 fn with_those_without_a_program(
     mut open: OpenChats,
-    asleep: Option<Vec<crate::chats::NoProgram>>,
+    (asleep, every_known): (Vec<crate::chats::NoProgram>, bool),
 ) -> OpenChats {
     if open.unknown {
         return open;
     }
-    let Some(asleep) = asleep else {
+    if !every_known {
         open.unnamed = true;
-        return open;
-    };
+    }
     for chat in asleep {
         match (chat.id, open.live.as_mut()) {
             (Some(id), Some(live)) => live.push(purlis_core::piececlaim::Live {
@@ -659,18 +659,20 @@ fn with_those_without_a_program(
 }
 
 /// **The chats without a program in either of the window's two readings** (#8926's review), each
-/// once. Where either does not know its chats, neither is trusted: `None`.
+/// once, and whether both readings knew their chats. A reading that does not know adds nothing,
+/// and the other's chats are still passed on (#8965): its ids and stands only keep more.
 fn either_reading(
     before: Option<Vec<crate::chats::NoProgram>>,
     after: Option<Vec<crate::chats::NoProgram>>,
-) -> Option<Vec<crate::chats::NoProgram>> {
-    let (mut both, after) = (before?, after?);
-    for chat in after {
+) -> (Vec<crate::chats::NoProgram>, bool) {
+    let every_known = before.is_some() && after.is_some();
+    let mut both: Vec<crate::chats::NoProgram> = Vec::new();
+    for chat in before.into_iter().chain(after).flatten() {
         if !both.contains(&chat) {
             both.push(chat);
         }
     }
-    Some(both)
+    (both, every_known)
 }
 
 impl WhoIsOpen for HostSide {

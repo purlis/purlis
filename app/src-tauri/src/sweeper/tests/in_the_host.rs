@@ -861,3 +861,59 @@ fn a_reading_of_the_window_that_does_not_know_its_chats_leaves_who_is_open_unnam
     }
     drop(project.dir);
 }
+
+/// **A reading of the window that does not know its chats still passes on the one that does**
+/// (#8965): the launch sweep straddles the start of the put back, so the window does not know
+/// its chats before the host is asked and does after. A chat put back hibernated stands in the
+/// second folder, which no claim names: the stand still counts, and the second folder is held by
+/// it, never one that may go.
+#[test]
+fn a_stand_in_the_reading_that_knows_holds_its_folder_where_the_other_does_not_know() {
+    let project = a_project();
+    let stands_in = a_second_folder(&project);
+    let (clock, scope) = (a_clock(), a_scope());
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    let hibernated = NoProgram {
+        id: Some(ENDED_TASK.to_owned()),
+        number: Some(7),
+        cwd: Some(stands_in.clone()),
+    };
+    // Every reading of who is open straddles it: the window does not know its chats before the
+    // host is asked, and does after.
+    let read = std::sync::atomic::AtomicUsize::new(0);
+    let open = Arc::new(
+        crate::sweeper::HostSide::over(
+            Arc::clone(&host.sessions) as _,
+            Arc::clone(&clock) as _,
+            Limits::default().host_answer_within,
+        )
+        .holding(move || {
+            let n = read.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (n % 2 == 1).then(|| vec![hibernated.clone()])
+        }),
+    );
+    let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&open) as _));
+
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    let swept = until_run(&clock, &held, 1);
+
+    let second_stands = swept
+        .proposed
+        .iter()
+        .find(|(at, _)| *at == second())
+        .map(|(_, removal)| removal.clone());
+    assert_eq!(
+        second_stands,
+        Some(Removal::Held {
+            by: "a chat".to_owned()
+        }),
+        "the second folder is held by the hibernated chat standing in it: {swept:?}"
+    );
+    let known = open.open_chats();
+    assert!(known.unnamed && !known.unknown, "{known:?}");
+    assert_eq!(known.stand_at, [stands_in], "{known:?}");
+    assert_eq!(live_of(&known), [(ENDED_TASK.to_owned(), Some(7))]);
+    drop(project.dir);
+}
