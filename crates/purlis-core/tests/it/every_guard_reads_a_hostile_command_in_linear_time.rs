@@ -1092,6 +1092,15 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "pushd -n a; popd; cat b; ",
         ),
         ("an option one shell refuses", "cd -q a; cd ..; cat b; "),
+        // Each shell's own stack, and a move behind `&&` or in a subshell (#8742 round 6).
+        (
+            "a stack each shell turns its own way",
+            "pushd -q a; cat b; popd -q; ",
+        ),
+        ("a pop that takes no folder", "pushd a; popd b; cat c; "),
+        ("a move behind &&", "cd a && cat b && cd ..; "),
+        ("a move that may fail behind &&", "chdir a && cd b; cat c; "),
+        ("a move in a subshell", "(cd a && cat b); "),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));

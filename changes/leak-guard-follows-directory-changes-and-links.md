@@ -10,7 +10,13 @@
   the places known stay where the shell may stand. A move one shell makes and another does not
   (`chdir`, which is zsh's alone, or a `cd`, `pushd` or `popd` option other than `-L` and `-P`,
   which one of them refuses or, as bash's `-n`, takes without moving) is read both ways: the
-  shell may stand where it moved to or where it stood. A call that already stands inside the state
+  shell may stand where it moved to or where it stood. Each shell keeps its own directory
+  stack, so a `popd` after a stack turned one way in bash and another in zsh goes to the top of
+  either, and a `popd` with a folder, which neither shell moves for, leaves the shell where it
+  stood. A move behind `&&` or `||` runs, is skipped or is read both ways as the command before
+  it answered in that shell, and a move in a subshell ends at its `)`. Everyday runs of moves
+  that come back to where they started, such as `pushd -q app; …; popd -q`, are allowed
+  however often they repeat. A call that already stands inside the state
   folder reads its relative paths from there, and `~-`, `$OLDPWD`, `~+` and `$PWD` from where
   the shell stood or stands, not from a wrapper's `-C`. A long run of moves is read in time
   proportional to the line. Moves back up from deep below a folder a glob or an expansion

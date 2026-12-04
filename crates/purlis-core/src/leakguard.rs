@@ -62,7 +62,10 @@
 //!   line, a later word that names a secret from the state folder, or from the folder written
 //!   after the part the shell decides, is refused, and every place known is kept beside it. A
 //!   move one shell makes and another does not (`chdir`, zsh's alone, or an option one of
-//!   them refuses or takes without moving) is read both ways (round 5). A
+//!   them refuses or takes without moving) is read both ways (round 5), and each shell keeps
+//!   its own directory stack and the answer of its last command, so a move behind `&&` or `||`
+//!   runs, is skipped, or is read both ways as that shell answered, and a subshell's moves end
+//!   at its `)` (round 6). A
 //!   `git -C` moves git's words the same way, a link to a secret or to the state folder itself
 //!   is refused, and an expansion or a brace below the state folder on a line that spells a
 //!   `..` path segment may climb to the vaults (#8742, round 2). A link made earlier is the
@@ -130,7 +133,8 @@ const READERS: [&str; 16] = [
 /// the shell may stand in [`UNKNOWN_DIR`] too, and a later read is asked as if from the state
 /// folder (#8742). Every place known is kept beside it (round 2): forgetting `here` there, as
 /// the Python did, was the fail-OPEN direction. `chdir` is zsh's alone, so the shell may also
-/// stay where it stood (round 5, [`Moves::follow`]).
+/// stay where it stood (round 5, [`Moves::follow`]). What each spelling does in each shell, as
+/// measured in bash 3.2 and zsh 5.9, is [`bash_effect`] and [`zsh_effect`] (round 6).
 const CHDIR_BUILTINS: [&str; 4] = ["cd", "pushd", "popd", "chdir"];
 
 /// Where the shell stands after a move to a place made before the line (`cd -`, `popd`): the
@@ -1730,7 +1734,14 @@ impl Inward<'_> {
             }
             self.budget -= cost;
         }
-        let (mut segments, parsed) = shellseg::segment_argv_parsed(&stripped);
+        let (joined, parsed) = shellseg::segment_joined_parsed(&stripped);
+        // Which moves surely run in the shell that reads the text, where it lexed whole.
+        let mut runs = if parsed {
+            how_each_runs(&joined)
+        } else {
+            Vec::new()
+        };
+        let mut segments: Vec<Vec<String>> = joined.into_iter().map(|seg| seg.argv).collect();
         if !parsed {
             if depth == 0 {
                 // The whole-string match is the top level's alone: a substitution's text that
@@ -1752,6 +1763,7 @@ impl Inward<'_> {
                 }
                 self.budget -= cost;
                 segments.extend(shellseg::segment_argv(&blanked));
+                runs.clear();
             }
         }
         let sources = Sources::of_text(&stripped);
@@ -1775,6 +1787,7 @@ impl Inward<'_> {
         for start in starts {
             if let Some(hit) = reason_in(
                 &segments,
+                &runs,
                 &sources,
                 start,
                 self.cwd,
@@ -1802,8 +1815,10 @@ impl Inward<'_> {
             let mut elsewhere = Vec::new();
             for here in unread {
                 let functions = &self.functions;
+                // A function's moves run wherever it is called from, and may not run at all.
                 if let Some(hit) = reason_in(
                     functions,
+                    &[],
                     &self.function_sources,
                     here,
                     self.cwd,
@@ -1869,8 +1884,10 @@ fn as_text(cmd: &str) -> Option<String> {
 /// [`leak_reason`] over `segments`, the shell starting in `start`, adding to `heres` each
 /// directory a segment starts in. `sources` are the segments' words as written
 /// ([`Sources::of_text`]).
+#[allow(clippy::too_many_arguments)]
 fn reason_in(
     segments: &[Vec<String>],
+    runs: &[(Runs, usize)],
     sources: &Sources,
     start: &str,
     cwd: &str,
@@ -1879,7 +1896,7 @@ fn reason_in(
     heres: &mut Vec<String>,
 ) -> Option<String> {
     // Where the shell stands, and the places a move back may go to.
-    let mut moves = Moves::of(start, segments, line.bound);
+    let mut moves = Moves::of(start, segments, line.bound, cwd);
     // Kept normalised, so `cd x; cd ..` is one directory and not two. One past `RELOCATIONS` is
     // all a caller needs to know, and no more is kept. The normalised place is carried from
     // one relocation to the next, never spelt again from the start, and noted only when it
@@ -1896,13 +1913,20 @@ fn reason_in(
             heres.push(place);
         }
     };
-    note(&moves.now.place);
+    note(&moves.bash.now.place);
     // The places the shell may stand in beside the one it moved to, since they were last noted:
     // a place is one a segment STARTS in, so the last `cd` of a line adds none.
     let mut moved: Vec<pypath::Normalised> = Vec::new();
-    for toks in segments {
-        if std::mem::take(&mut moves.fresh) {
-            note(&moves.now.place);
+    for (k, toks) in segments.iter().enumerate() {
+        let (runs, subshells) = runs.get(k).copied().unwrap_or((Runs::Maybe, 0));
+        // A subshell's moves do not outlive it: where the shell stood before it is put back.
+        if !moves.stand_in(subshells) {
+            return Some(too_big_to_check());
+        }
+        for track in moves.tracks() {
+            if std::mem::take(&mut track.fresh) {
+                note(&track.now.place);
+            }
         }
         for place in moved.drain(..) {
             note(&place);
@@ -1931,93 +1955,106 @@ fn reason_in(
             None => {}
         }
         let base = base_lower(&it.prog);
-        // Where `~-` and `$OLDPWD` stand, spelt only for a segment that names them.
-        let oldpwd = if it
+        // Whether the segment names where `~-` and `$OLDPWD` stand, spelt only where it does.
+        let names_oldpwd = it
             .argv
             .iter()
             .chain(&it.reads)
-            .any(|w| w.contains("~-") || w.contains("OLDPWD"))
-        {
-            moves.oldpwd(sources)
-        } else {
-            Vec::new()
-        };
+            .any(|w| w.contains("~-") || w.contains("OLDPWD"));
         if !it.prog.is_empty() && CHDIR_BUILTINS.contains(&base.as_str()) {
-            // `cd`/`pushd`/`popd`/`chdir` relocate the shell for every LATER segment.
-            if !moves.follow(&base, &it.argv, sources, &mut moved) {
+            // `cd`/`pushd`/`popd`/`chdir` relocate the shell for every LATER segment. One behind
+            // a word in front of it (a wrapper, an assignment, a keyword) may not run in this
+            // shell, and is read both ways.
+            let runs = if it.taken.is_empty() {
+                runs
+            } else {
+                Runs::Maybe
+            };
+            if !moves.follow(&base, &it.argv, runs, sources, &mut moved) {
                 return Some(too_big_to_check());
             }
             continue;
         }
-        // `git -C <dir>` runs git from `<dir>`, and its words are paths from there
-        // (`git -C <state folder> diff --no-index <vault file> /dev/null` prints it): each word
-        // after git's own options is opened from it, as a reader's operand is (#8742).
-        if base == "git"
-            && let Some((chdir, at)) = git_chdir(&it.chdir, &it.argv)
-        {
-            let words: Vec<String> = it.argv[at..]
-                .iter()
-                .filter(|w| !w.starts_with('-'))
-                .cloned()
-                .collect();
+        // Any other command: what it answers is not known.
+        for track in moves.tracks() {
+            track.ran(runs, Status::Other);
+        }
+        // Each path is opened from where each shell stands.
+        for track in moves.tracks() {
+            let oldpwd = if names_oldpwd {
+                track.oldpwd(sources)
+            } else {
+                Vec::new()
+            };
+            // `git -C <dir>` runs git from `<dir>`, and its words are paths from there
+            // (`git -C <state folder> diff --no-index <vault file> /dev/null` prints it): each word
+            // after git's own options is opened from it, as a reader's operand is (#8742).
+            if base == "git"
+                && let Some((chdir, at)) = git_chdir(&it.chdir, &it.argv)
+            {
+                let words: Vec<String> = it.argv[at..]
+                    .iter()
+                    .filter(|w| !w.starts_with('-'))
+                    .cloned()
+                    .collect();
+                let dirs = &mut Dirs {
+                    wheres: &mut track.now.wheres,
+                    chdir: &chdir,
+                    spelt: None,
+                    line,
+                    guess: false,
+                    link: false,
+                    oldpwd: &oldpwd,
+                };
+                if let Some(hit) = opens(&words, dirs, sources) {
+                    return Some(hit);
+                }
+            }
+            // Every spelling of where the shell stands, moved by a wrapper's own chdir for this
+            // segment alone, the wrapper's directory read from its source too, spelt only where a
+            // path is opened.
             let dirs = &mut Dirs {
-                wheres: &mut moves.now.wheres,
-                chdir: &chdir,
+                wheres: &mut track.now.wheres,
+                chdir: &it.chdir,
                 spelt: None,
                 line,
-                guess: false,
+                guess: true,
                 link: false,
                 oldpwd: &oldpwd,
             };
-            if let Some(hit) = opens(&words, dirs, sources) {
+
+            // Before the `prog` test, because these opens do not depend on what the program turns
+            // out to be: `xargs -a <vault> echo` prints the vault while the only program named is
+            // `echo`, and `< <vault> tee` is opened by the SHELL before anything is execed.
+            if let Some(hit) = opens(&it.reads, dirs, sources) {
                 return Some(hit);
             }
-        }
-        // Every spelling of where the shell stands, moved by a wrapper's own chdir for this
-        // segment alone, the wrapper's directory read from its source too, spelt only where a
-        // path is opened.
-        let dirs = &mut Dirs {
-            wheres: &mut moves.now.wheres,
-            chdir: &it.chdir,
-            spelt: None,
-            line,
-            guess: true,
-            link: false,
-            oldpwd: &oldpwd,
-        };
-
-        // Before the `prog` test, because these opens do not depend on what the program turns
-        // out to be: `xargs -a <vault> echo` prints the vault while the only program named is
-        // `echo`, and `< <vault> tee` is opened by the SHELL before anything is execed.
-        if let Some(hit) = opens(&it.reads, dirs, sources) {
-            return Some(hit);
-        }
-        // A word in front of the program that the lexer cut at a substitution, an assignment or
-        // a wrapper's value (#8693 round 4: `env -C .charter$(true) cat vaults/f.json`,
-        // `x=$(case …) cat <vault>`): the substitution's words come next in the segment, so
-        // the word read as the program is not the one that runs, and every word after it is
-        // read as a file it may open, from the directory a `-C` names, as for an option no
-        // table places.
-        if it.taken.iter().any(|t| t.ends_with('$'))
-            && let Some(hit) = opens(&it.argv, dirs, sources)
-        {
-            return Some(hit);
-        }
-        if it.prog.is_empty() {
-            continue;
-        }
-        if is_charter(&it.prog, &it.argv)
-            && it
-                .argv
-                .iter()
-                .any(|a| a == "--reveal" || a.starts_with("--reveal="))
-        {
-            return Some(REVEAL_REASON.to_string());
-        }
-        // `script` runs its command on a pseudo-terminal, and a pty is a terminal to
-        // `--reveal`: the value is printed to it and the agent reads what `script` relays.
-        // Recognised cheaply — any word of its arguments naming charter, beside the flag.
-        if base == "script"
+            // A word in front of the program that the lexer cut at a substitution, an assignment or
+            // a wrapper's value (#8693 round 4: `env -C .charter$(true) cat vaults/f.json`,
+            // `x=$(case …) cat <vault>`): the substitution's words come next in the segment, so
+            // the word read as the program is not the one that runs, and every word after it is
+            // read as a file it may open, from the directory a `-C` names, as for an option no
+            // table places.
+            if it.taken.iter().any(|t| t.ends_with('$'))
+                && let Some(hit) = opens(&it.argv, dirs, sources)
+            {
+                return Some(hit);
+            }
+            if it.prog.is_empty() {
+                continue;
+            }
+            if is_charter(&it.prog, &it.argv)
+                && it
+                    .argv
+                    .iter()
+                    .any(|a| a == "--reveal" || a.starts_with("--reveal="))
+            {
+                return Some(REVEAL_REASON.to_string());
+            }
+            // `script` runs its command on a pseudo-terminal, and a pty is a terminal to
+            // `--reveal`: the value is printed to it and the agent reads what `script` relays.
+            // Recognised cheaply — any word of its arguments naming charter, beside the flag.
+            if base == "script"
             && it.argv.iter().skip(1).any(|a| {
                 a.split_whitespace()
                     .any(|w| CHARTER_PROGS.contains(&base_lower(w).as_str()))
@@ -2027,81 +2064,82 @@ fn reason_in(
             // `^--reveal=`), so the two extra tests could never change the answer — which is
             // what made them mutants no test could catch (#311).
             && it.argv.iter().skip(1).any(|a| reveal_re().is_match(a))
-        {
-            return Some(REVEAL_REASON.to_string());
-        }
-        if READERS.contains(&base.as_str())
-            && let Some(hit) = opens(
-                &spliced_operands(&file_operands(&it.prog, &it.argv)),
-                dirs,
-                sources,
-            )
-        {
-            return Some(hit);
-        }
-        // A forge CLI is not a reader — it prints nothing — but a body/notes/template flag, an
-        // API body or a file operand naming a vault reads it and uploads it to the forge (#1086
-        // class 5), through `gh` and `glab` alike. Its file operands go through the SAME `opens`
-        // a reader's do, so `gh pr create -F <vault>` is denied and `-F <ordinary file>` (and
-        // `-F -`, the stdin body) stays allowed.
-        if (base == "gh" || base == "glab")
-            && let Some(hit) = opens(&forge_file_operands(&base, &it.argv), dirs, sources)
-        {
-            return Some(hit);
-        }
-        // A link to a vault path reads nothing itself, but the read through it that follows
-        // names no vault (#8742). Its targets are read as written, from where the shell stands,
-        // and from the link's own folder, which is where a relative target of `ln -s` is
-        // resolved. The link is matched as text and not resolved on disk: one made on the same
-        // line does not exist yet when this runs, and one made earlier is the sandbox's, which
-        // denies the vault by its real path. A link to the state folder itself is a link to its
-        // vaults, however it is spelt: by a glob, or by `.` or `..` from inside it (round 2).
-        if base == "ln" || base == "link" {
-            dirs.link = true;
-            if let Some(hit) = opens(&link_operands(&it.argv), dirs, sources) {
-                return Some(if hit == READ_REASON {
-                    LINK_REASON.to_owned()
-                } else {
-                    hit
-                });
+            {
+                return Some(REVEAL_REASON.to_string());
             }
-            dirs.link = false;
-        }
-        // …and the operand that CONTAINS the vault directory without naming it (#474). The two
-        // arms above decide on the TEXT of the operand, so `grep -rn TOKEN .` from the plane
-        // root printed every vault file while naming none of them. This one decides on where the
-        // walk GOES — against where the program runs, not `cwd`, because the walk's operand has
-        // to resolve against the directory the program will really run in. A wrapper's chdir
-        // moves THIS program only (`env -C d cat x` leaves the shell where it was), so it layers
-        // onto `here` for this segment and does not outlive it. Joined only for a walk, so a
-        // long run of moves is not copied at every segment.
-        if !walks_directories(&it.prog, &it.argv) {
-            continue;
-        }
-        let here = &moves.now.here;
-        let where_ = if it.chdir.is_empty() {
-            here.clone()
-        } else if pypath::is_abs(&it.chdir) {
-            it.chdir.clone()
-        } else {
-            pypath::join(here, &it.chdir)
-        };
-        let at = if pypath::is_abs(&where_) {
-            where_
-        } else {
-            pypath::join(cwd, &where_)
-        };
-        if let Some(hit) = walks_into_guarded_state(&it.prog, &it.argv, &at, state_dir) {
-            let name = hit
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let fix = walk_fix_for(&hit);
-            return Some(format!(
-                "walks a directory tree that contains the plane's own `{name}` — every file in \
+            if READERS.contains(&base.as_str())
+                && let Some(hit) = opens(
+                    &spliced_operands(&file_operands(&it.prog, &it.argv)),
+                    dirs,
+                    sources,
+                )
+            {
+                return Some(hit);
+            }
+            // A forge CLI is not a reader — it prints nothing — but a body/notes/template flag, an
+            // API body or a file operand naming a vault reads it and uploads it to the forge (#1086
+            // class 5), through `gh` and `glab` alike. Its file operands go through the SAME `opens`
+            // a reader's do, so `gh pr create -F <vault>` is denied and `-F <ordinary file>` (and
+            // `-F -`, the stdin body) stays allowed.
+            if (base == "gh" || base == "glab")
+                && let Some(hit) = opens(&forge_file_operands(&base, &it.argv), dirs, sources)
+            {
+                return Some(hit);
+            }
+            // A link to a vault path reads nothing itself, but the read through it that follows
+            // names no vault (#8742). Its targets are read as written, from where the shell stands,
+            // and from the link's own folder, which is where a relative target of `ln -s` is
+            // resolved. The link is matched as text and not resolved on disk: one made on the same
+            // line does not exist yet when this runs, and one made earlier is the sandbox's, which
+            // denies the vault by its real path. A link to the state folder itself is a link to its
+            // vaults, however it is spelt: by a glob, or by `.` or `..` from inside it (round 2).
+            if base == "ln" || base == "link" {
+                dirs.link = true;
+                if let Some(hit) = opens(&link_operands(&it.argv), dirs, sources) {
+                    return Some(if hit == READ_REASON {
+                        LINK_REASON.to_owned()
+                    } else {
+                        hit
+                    });
+                }
+                dirs.link = false;
+            }
+            // …and the operand that CONTAINS the vault directory without naming it (#474). The two
+            // arms above decide on the TEXT of the operand, so `grep -rn TOKEN .` from the plane
+            // root printed every vault file while naming none of them. This one decides on where the
+            // walk GOES — against where the program runs, not `cwd`, because the walk's operand has
+            // to resolve against the directory the program will really run in. A wrapper's chdir
+            // moves THIS program only (`env -C d cat x` leaves the shell where it was), so it layers
+            // onto `here` for this segment and does not outlive it. Joined only for a walk, so a
+            // long run of moves is not copied at every segment.
+            if !walks_directories(&it.prog, &it.argv) {
+                continue;
+            }
+            let here = &track.now.here;
+            let where_ = if it.chdir.is_empty() {
+                here.clone()
+            } else if pypath::is_abs(&it.chdir) {
+                it.chdir.clone()
+            } else {
+                pypath::join(here, &it.chdir)
+            };
+            let at = if pypath::is_abs(&where_) {
+                where_
+            } else {
+                pypath::join(cwd, &where_)
+            };
+            if let Some(hit) = walks_into_guarded_state(&it.prog, &it.argv, &at, state_dir) {
+                let name = hit
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let fix = walk_fix_for(&hit);
+                return Some(format!(
+                    "walks a directory tree that contains the plane's own `{name}` — every file in \
                  it would be printed into the transcript, and none of them is named on this \
                  command line. {fix}"
-            ));
+                ));
+            }
         }
     }
     None
@@ -2438,14 +2476,33 @@ impl Spot {
         }
     }
 
-    /// Moves to `dest`, as `cd` moves: `here = join(here, dest)`, in place.
+    /// Moves to `dest`, as `cd` moves: `here = join(here, dest)`, in place, a `..` after a plain
+    /// folder taken off as the shell climbs it (#8742 round 6), so a run that goes down and back
+    /// up does not grow the place it copies.
     fn to(&mut self, dest: &str) {
         if pypath::is_abs(dest) {
             self.here.clear();
-        } else if !self.here.is_empty() && !self.here.ends_with('/') {
-            self.here.push('/');
+            if dest.starts_with('/') {
+                self.here.push('/');
+            }
         }
-        self.here.push_str(dest);
+        for comp in dest.split('/').filter(|comp| !comp.is_empty()) {
+            let last = self.here.trim_end_matches('/');
+            let last = &last[last.rfind('/').map_or(0, |at| at + 1)..];
+            if comp == ".."
+                && !matches!(last, "" | "." | "..")
+                && !last.contains(SHELL_DECIDES)
+                && !last.starts_with('~')
+            {
+                let keep = self.here.trim_end_matches('/').len() - last.len();
+                self.here.truncate(keep);
+                continue;
+            }
+            if !self.here.is_empty() && !self.here.ends_with('/') {
+                self.here.push('/');
+            }
+            self.here.push_str(comp);
+        }
         self.place.join(dest);
         self.wheres.moved(dest);
     }
@@ -2456,267 +2513,633 @@ impl Spot {
     }
 }
 
-/// Where the shell stands as [`reason_in`] follows a line, and the places a move back goes to
-/// (#8742 round 2): `cd -` to the place before the last move, `popd` and `pushd` alone to the
-/// top of the stack the line's `pushd`s made. Where that place was made before the line, or a
-/// `pushd +N` turns the stack, the shell may stand in a place before the line
-/// ([`UNKNOWN_DIR`]) or in any place on the stack, and those are added to the place it stands
-/// in: a known place is never forgotten, since a move that fails leaves the shell where it was.
+/// Where a `cd` or a `pushd` goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Target<'a> {
+    /// A folder, as written.
+    Dir(&'a str),
+    /// Where `$OLDPWD` stands (`-`).
+    Back,
+    /// A place on the stack (`~N`, `~+N`, `~-N`), and the folders written under it.
+    Entry(&'a str),
+}
+
+/// What one `cd`, `chdir`, `pushd` or `popd` does in one shell ([`bash_effect`],
+/// [`zsh_effect`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Effect<'a> {
+    /// It fails, or takes no notice of its words: the shell stays, its stack as it was.
+    Stays,
+    /// It succeeds and changes nothing (bash's `pushd -n` alone).
+    Nothing,
+    /// It moves to where it stands, or home, which is not followed: the shell is read as staying,
+    /// and `$OLDPWD` stands where it stood (`cd` alone, zsh's `popd dir`).
+    Touch,
+    /// `cd`: moves to the target.
+    To(Target<'a>),
+    /// `pushd`: keeps where the shell stands on the stack, and moves to the target.
+    Push(Target<'a>),
+    /// bash's `pushd -n dir`: puts the folder on the stack under where the shell stands, and
+    /// does not move.
+    PushInPlace(&'a str),
+    /// `pushd` alone: where the shell stands and the top of the stack trade places.
+    Swap,
+    /// `popd`: moves to the top of the stack, and takes it off.
+    Pop,
+    /// bash's `popd -n`: takes the top of the stack off, and does not move.
+    Drop,
+    /// bash's `popd dir`: does not move, and may take the bottom of the stack off.
+    DropBottom,
+    /// `+N` or `-N`: turns the stack, or takes a place off it, and where `moves`, may move to
+    /// any place on it.
+    Turn { moves: bool },
+    /// zsh's `cd old new` and `pushd old new`: moves to where the shell stands with `old`
+    /// replaced by `new`, where that folder exists, and keeps where it stood on the stack first
+    /// where `push`.
+    Substitute {
+        old: &'a str,
+        new: &'a str,
+        push: bool,
+    },
+}
+
+/// Whether `word` names a place on the stack by its number (`+N`, `-N`).
+fn is_signed_number(word: &str) -> bool {
+    word.len() > 1 && word.starts_with(['+', '-']) && word[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `word` as the place a `cd` or a `pushd` goes to.
+fn target(word: &str) -> Target<'_> {
+    if word == "-" {
+        return Target::Back;
+    }
+    if let Some(rest) = word.strip_prefix('~') {
+        let rest = rest.strip_prefix(['+', '-']).unwrap_or(rest);
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && (rest[digits..].is_empty() || rest[digits..].starts_with('/')) {
+            return Target::Entry(rest[digits..].trim_start_matches('/'));
+        }
+    }
+    Target::Dir(word)
+}
+
+/// Whether `word`, an operand, is one that is most often no folder at all: a word that looks
+/// like an option a shell did not take (`-x`), or bash's `+N`, which bash's `cd` reads as a
+/// folder's name. A move to it is read as one that may fail.
+fn most_often_no_folder(word: &str) -> bool {
+    word.len() > 1 && word.starts_with(['-', '+'])
+}
+
+/// What bash does with `base` (`cd`, `chdir`, `pushd` or `popd`) and the words after it, and
+/// whether it may also fail and leave the shell where it stood, as bash 3.2 and bash 5 read it.
 ///
-/// The places a move back goes to are copied only on a line that has such a move, and no more
-/// than a few times the line's length is copied: past that, a move back is refused as too big
-/// to check, so a long run of moves is followed in time proportional to it.
-struct Moves {
-    now: Spot,
-    /// The place before the last move, `None` where it was made before the line.
-    before: Option<Spot>,
-    /// The places the line's `pushd`s kept, the last on top.
-    stack: Vec<Spot>,
+/// bash's `cd` takes `-L` and `-P` (bash 5 `-e` and `-@` too), and its `pushd` and `popd` take
+/// `-n`, `+N` and `-N`: any other option is refused, and the shell stays. `chdir` is no command
+/// in bash. `popd` with a folder does not move: bash 3.2 takes the bottom of the stack off, and
+/// bash 5 refuses it. A second operand bash 3.2 takes no notice of, and bash 5 refuses.
+fn bash_effect<'a>(base: &str, words: &'a [String]) -> (Effect<'a>, bool) {
+    let mut at = 0;
+    let mut in_place = false;
+    let mut ended = false;
+    let mut maybe = false;
+    while let Some(word) = words.get(at) {
+        if word == "--" {
+            at += 1;
+            ended = true;
+            break;
+        }
+        if word == "-" || !word.starts_with('-') || (base != "cd" && is_signed_number(word)) {
+            break;
+        }
+        let letters = &word[1..];
+        match base {
+            "cd" if letters.bytes().all(|b| matches!(b, b'L' | b'P')) => {}
+            "cd" if letters
+                .bytes()
+                .all(|b| matches!(b, b'L' | b'P' | b'e' | b'@')) =>
+            {
+                maybe = true;
+            }
+            "pushd" | "popd" if letters == "n" => in_place = true,
+            _ => return (Effect::Stays, false),
+        }
+        at += 1;
+    }
+    let operands = &words[at..];
+    let maybe = maybe || operands.len() > 1;
+    let Some(first) = operands.first() else {
+        return match base {
+            "pushd" if !in_place => (Effect::Swap, false),
+            "popd" if in_place => (Effect::Drop, false),
+            "popd" => (Effect::Pop, false),
+            "cd" => (Effect::Touch, false),
+            "pushd" => (Effect::Nothing, false),
+            _ => (Effect::Stays, false),
+        };
+    };
+    match base {
+        "cd" => (
+            Effect::To(target(first)),
+            maybe || most_often_no_folder(first),
+        ),
+        "pushd" if is_signed_number(first) => (Effect::Turn { moves: !in_place }, maybe),
+        "pushd" => match target(first) {
+            Target::Dir(dir) if in_place => (Effect::PushInPlace(dir), maybe),
+            _ if in_place => (Effect::Turn { moves: false }, maybe),
+            to => (Effect::Push(to), maybe || most_often_no_folder(first)),
+        },
+        "popd" if is_signed_number(first) => (Effect::Turn { moves: true }, maybe),
+        // After `--`, bash 3.2 takes no notice of the folder and pops, and bash 5 refuses it.
+        "popd" if ended => (if in_place { Effect::Drop } else { Effect::Pop }, true),
+        "popd" => (Effect::DropBottom, false),
+        _ => (Effect::Stays, false),
+    }
+}
+
+/// What zsh does with `base` (`cd`, `chdir`, `pushd` or `popd`) and the words after it, and
+/// whether it may also fail and leave the shell where it stood.
+///
+/// zsh's `cd`, `chdir` and `pushd` take `-q`, `-s`, `-L` and `-P` (`-s` refuses a folder reached
+/// through a link), and read any other word as an operand: `+N` and `-N` name a place on the
+/// stack, and two operands are a substitution in where the shell stands. Its `popd` takes `-q`,
+/// and `+N` or `-N`; with any other word it stays, and moves `$OLDPWD` to where it stands.
+fn zsh_effect<'a>(base: &str, words: &'a [String]) -> (Effect<'a>, bool) {
+    if base == "popd" {
+        let mut at = words.iter().take_while(|w| *w == "-q").count();
+        if words.get(at).is_some_and(|w| w == "--") {
+            at += 1;
+        }
+        return match &words[at..] {
+            [] => (Effect::Pop, false),
+            [n] if is_signed_number(n) => (Effect::Turn { moves: true }, false),
+            [_] => (Effect::Touch, false),
+            _ => (Effect::Stays, false),
+        };
+    }
+    let mut at = 0;
+    let mut maybe = false;
+    while let Some(word) = words.get(at) {
+        if word == "--" {
+            at += 1;
+            break;
+        }
+        if word == "-" || !word.starts_with('-') || is_signed_number(word) {
+            break;
+        }
+        let letters = &word[1..];
+        if !letters
+            .bytes()
+            .all(|b| matches!(b, b'q' | b's' | b'L' | b'P'))
+        {
+            break;
+        }
+        maybe = maybe || letters.contains('s');
+        at += 1;
+    }
+    let push = base == "pushd";
+    match &words[at..] {
+        [] if push => (Effect::Swap, maybe),
+        [] => (Effect::Touch, false),
+        [n] if is_signed_number(n) => (Effect::Turn { moves: true }, maybe),
+        [to] if push => (Effect::Push(target(to)), maybe || most_often_no_folder(to)),
+        [to] => (Effect::To(target(to)), maybe || most_often_no_folder(to)),
+        [old, new] => (Effect::Substitute { old, new, push }, true),
+        _ => (Effect::Stays, false),
+    }
+}
+
+/// What may still be copied to follow a line's moves back, and whether a copy was refused
+/// ([`Moves`]).
+struct Budget {
     /// The line has a move back: the places it may go to are kept.
     backs: bool,
-    /// How many more bytes may be copied to keep them.
+    /// How many more bytes may be copied.
     copies: usize,
     /// A copy was refused: a move back may go to a place not kept.
     lost: bool,
-    /// The shell has moved since where it stands was last noted.
-    fresh: bool,
-    /// A `pushd` or `popd` turned the stack one shell's way and not another's (#8742 round 5):
-    /// a later move back may go to any place on it.
-    mixed: bool,
 }
 
-impl Moves {
-    fn of(start: &str, segments: &[Vec<String>], bound: Bound) -> Self {
-        let mut bytes = 0usize;
-        let mut backs = false;
-        for word in segments.iter().flatten() {
-            bytes += word.len();
-            backs = backs
-                || matches!(base_lower(word).as_str(), "popd" | "pushd")
-                || word == "-"
-                || word.starts_with('+')
-                || word.contains("~-")
-                || word.contains("OLDPWD");
-        }
-        Moves {
-            now: Spot::of(start, bound),
-            before: None,
-            stack: Vec::new(),
-            backs,
-            copies: bytes.saturating_mul(4).saturating_add(4096),
-            lost: false,
-            fresh: false,
-            mixed: false,
-        }
-    }
-
-    /// A copy of where the shell stands, where the line has a move back and the copy is paid
-    /// for.
-    fn copy(&mut self) -> Option<Spot> {
-        if !self.backs || self.lost {
-            return None;
-        }
-        let size = self.now.size();
-        if size > self.copies {
-            self.lost = true;
-            return None;
-        }
-        self.copies -= size;
-        Some(self.now.clone())
-    }
-
-    /// A copy of where the shell stands whatever moves the line holds, paid for as
-    /// [`Self::copy`]'s is. `None` where it is not paid for.
-    fn keep(&mut self) -> Option<Spot> {
-        let size = self.now.size();
+impl Budget {
+    /// A copy of `spot`, paid for. `None` where it is not.
+    fn copy(&mut self, spot: &Spot) -> Option<Spot> {
+        let size = spot.size();
         if self.lost || size > self.copies {
             self.lost = true;
             return None;
         }
         self.copies -= size;
-        Some(self.now.clone())
+        Some(spot.clone())
+    }
+}
+
+/// One place on a [`Track`]'s stack.
+#[derive(Clone)]
+struct Slot {
+    spot: Spot,
+    /// A move that may not have run put it there, or a pop that may not have run left it: it
+    /// may not be on the stack at all.
+    maybe: bool,
+}
+
+/// Where one shell stands as [`reason_in`] follows a line, where its `$OLDPWD` stands, and its
+/// directory stack, the top last (#8742 round 6). Each place is every place the shell may stand
+/// in there, along every way the line may run.
+#[derive(Clone)]
+struct Track {
+    now: Spot,
+    /// Where `$OLDPWD` stands, kept where the line has a move back; `None` where it was made
+    /// before the line.
+    before: Option<Spot>,
+    stack: Vec<Slot>,
+    /// A `+N` or `-N` turned the stack: a pop may go to any place on it.
+    turned: bool,
+    /// The shell has moved since where it stands was last noted.
+    fresh: bool,
+    /// What the last command answered, for a move behind `&&` or `||`.
+    status: Status,
+}
+
+/// What a command answered, as a [`Track`] follows a line (#8742 round 6).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Status {
+    /// A move that surely succeeded.
+    Ok,
+    /// A move that surely failed.
+    Failed,
+    /// A move that may have failed, or a command that may not have run.
+    Maybe,
+    /// Any other command: a move behind it is followed as one that runs, as every move was
+    /// before round 6.
+    Other,
+}
+
+impl Track {
+    /// Whether a segment that `runs` so runs in this shell: `None` where it surely does not,
+    /// and whether it may not.
+    fn runs(&self, runs: Runs) -> Option<bool> {
+        match (runs, self.status) {
+            (Runs::Surely, _) => Some(false),
+            (Runs::Maybe, _) | (Runs::IfOk | Runs::IfFailed, Status::Maybe) => Some(true),
+            (Runs::IfOk, Status::Failed) | (Runs::IfFailed, Status::Ok) => None,
+            (Runs::IfOk | Runs::IfFailed, _) => Some(false),
+        }
     }
 
-    /// Follows one `cd`, `chdir`, `pushd` or `popd` whose words are `argv`, adding each place
-    /// the shell may stand in beside the one it moves to to `moved`. False where it moves back
-    /// to a place not kept, or a place it may stay in is too big to keep.
-    ///
-    /// A move one shell makes and another does not is read both ways (#8742 round 5): the shell
-    /// may stand where it moved to or where it stood, and `$OLDPWD` may be either's. `chdir` is
-    /// zsh's `cd` and no command in bash; and an option other than `-L` and `-P` is one bash or
-    /// zsh refuses, and stays where it stood (`-q` is zsh's alone), or takes without moving
-    /// (bash's `pushd -n` and `popd -n` turn the stack in place, and zsh's take no `-n`): such
-    /// a `pushd` or `popd` leaves a stack the two shells read apart, so a later move back may
-    /// go to any place on it.
-    fn follow(
+    /// Notes a command other than a move that `runs` so, and answered `status`.
+    fn ran(&mut self, runs: Runs, status: Status) {
+        match self.runs(runs) {
+            None => {}
+            Some(false) => self.status = status,
+            Some(true) => self.status = Status::Maybe,
+        }
+    }
+
+    /// About how many bytes a copy of it holds.
+    fn size(&self) -> usize {
+        self.now.size()
+            + self.before.as_ref().map_or(0, Spot::size)
+            + self
+                .stack
+                .iter()
+                .map(|slot| slot.spot.size())
+                .sum::<usize>()
+    }
+
+    /// The shell stands in `to`, and where `maybe`, it may still stand where it stood; `$OLDPWD`
+    /// is where it stood, and where `maybe`, it may still be where it was. False where a place
+    /// it may stay in is too big to keep.
+    fn go(
         &mut self,
-        base: &str,
-        argv: &[String],
+        to: Spot,
+        maybe: bool,
+        budget: &mut Budget,
         sources: &Sources,
         moved: &mut Vec<pypath::Normalised>,
     ) -> bool {
-        let mut dest: Option<&str> = None;
-        let mut turn = false;
-        let mut both = base == "chdir";
-        let mut words = argv.iter().skip(1);
-        while let Some(word) = words.next() {
-            if word == "--" {
-                dest = words.next().map(String::as_str);
-                break;
-            }
-            // A lone `-` is no option: `cd -` goes back to `$OLDPWD`.
-            if word == "-" {
-                dest = Some(word);
-                break;
-            }
-            // `+N` and `-N` name a place on the stack.
-            if word.len() > 1
-                && word.starts_with(['+', '-'])
-                && word[1..].bytes().all(|b| b.is_ascii_digit())
-            {
-                turn = true;
-                break;
-            }
-            if !word.starts_with('-') {
-                dest = Some(word);
-                break;
-            }
-            both = both || !word[1..].bytes().all(|b| matches!(b, b'L' | b'P'));
-        }
-        if !both {
-            return self.go_by(base, dest, turn, sources, moved);
-        }
-        let Some(stay) = self.keep() else {
-            return false;
-        };
-        // Where `$OLDPWD` stands for the shell that does not move, where the line reads it.
-        let was = match &self.before {
-            _ if !self.backs => None,
-            Some(before) if before.size() > self.copies => {
-                self.lost = true;
+        self.fresh = true;
+        let mut from = std::mem::replace(&mut self.now, to);
+        if maybe {
+            let size = from.wheres.size();
+            if budget.lost || size > budget.copies {
+                budget.lost = true;
                 return false;
             }
-            Some(before) => {
-                self.copies -= before.size();
-                Some(before.clone())
+            budget.copies -= size;
+            self.now.wheres.unite(&mut from.wheres, sources);
+            moved.push(from.place.clone());
+        }
+        self.before = match (budget.backs, maybe) {
+            (false, _) => None,
+            (true, false) => Some(from),
+            (true, true) => {
+                let mut before = from;
+                let mut was = self
+                    .before
+                    .take()
+                    .unwrap_or_else(|| Spot::unknown(before.wheres.bound));
+                before.wheres.unite(&mut was.wheres, sources);
+                Some(before)
             }
-            None => Some(Spot::unknown(self.now.wheres.bound)),
         };
-        if !self.go_by(base, dest, turn, sources, moved) {
-            return false;
-        }
-        self.unite(stay, sources, moved);
-        if let Some(mut was) = was {
-            let mut before = self
-                .before
-                .take()
-                .unwrap_or_else(|| Spot::unknown(self.now.wheres.bound));
-            before.wheres.unite(&mut was.wheres, sources);
-            self.before = Some(before);
-        }
-        self.mixed = self.mixed || matches!(base, "pushd" | "popd");
         true
     }
 
-    /// Moves as one `cd`, `chdir`, `pushd` or `popd` to `dest` moves where every shell takes it,
-    /// or turns the stack where `turn`. False where it moves back to a place not kept.
-    fn go_by(
+    /// Every place a move to a place on the stack may go to: each place on it, or one made
+    /// before the line. `None` where they are too big to copy.
+    fn anywhere(&self, budget: &mut Budget, sources: &Sources) -> Option<Spot> {
+        let mut to = Spot::unknown(self.now.wheres.bound);
+        for slot in &self.stack {
+            let mut spot = budget.copy(&slot.spot)?;
+            to.wheres.unite(&mut spot.wheres, sources);
+        }
+        Some(to)
+    }
+
+    /// The place `target` names, from where the shell stands, and whether the move to it may
+    /// fail. `None` where it is too big to copy.
+    fn reach(
+        &self,
+        target: Target<'_>,
+        budget: &mut Budget,
+        sources: &Sources,
+    ) -> Option<(Spot, bool)> {
+        match target {
+            Target::Dir(dir) => {
+                let mut to = budget.copy(&self.now)?;
+                to.to(dir);
+                Some((to, false))
+            }
+            // Where `$OLDPWD` was made before the line, it may not be set.
+            Target::Back => match &self.before {
+                Some(before) => Some((budget.copy(before)?, false)),
+                None => Some((Spot::unknown(self.now.wheres.bound), true)),
+            },
+            // A number past the stack's end fails.
+            Target::Entry(rest) => {
+                let mut to = self.anywhere(budget, sources)?;
+                if !rest.is_empty() {
+                    to.to(rest);
+                }
+                Some((to, true))
+            }
+        }
+    }
+
+    /// Every place a `popd` may go to, and whether it may fail: the top of the stack, down to
+    /// the first place that surely is on it, or, where none surely is, a place made before the
+    /// line. `None` where they are too big to copy.
+    fn popped(&self, budget: &mut Budget, sources: &Sources) -> Option<(Spot, bool)> {
+        if self.turned {
+            return Some((self.anywhere(budget, sources)?, true));
+        }
+        let mut to: Option<Spot> = None;
+        for slot in self.stack.iter().rev() {
+            let mut spot = budget.copy(&slot.spot)?;
+            to = Some(match to {
+                None => spot,
+                Some(mut to) => {
+                    to.wheres.unite(&mut spot.wheres, sources);
+                    to
+                }
+            });
+            if !slot.maybe {
+                return to.map(|to| (to, false));
+            }
+        }
+        let mut below = Spot::unknown(self.now.wheres.bound);
+        if let Some(mut to) = to {
+            below.wheres.unite(&mut to.wheres, sources);
+        }
+        Some((below, true))
+    }
+
+    /// Takes the top of the stack off, as a `popd` does; where `maybe`, it may not have run, so
+    /// each place down to the first that surely is on it may still be there. Every place down to
+    /// that one may have been taken off in its stead, so each is kept as one that may not be.
+    fn take_off_top(&mut self, maybe: bool) {
+        if self.turned {
+            return;
+        }
+        if !maybe {
+            match self.stack.pop() {
+                Some(top) if !top.maybe => return,
+                Some(_) => {}
+                None => return,
+            }
+        }
+        for slot in self.stack.iter_mut().rev() {
+            let sure = !slot.maybe;
+            slot.maybe = true;
+            if sure {
+                break;
+            }
+        }
+    }
+
+    /// Follows one move that `runs` so, whose effect in this shell is `effect`, which may fail
+    /// where `fails`, and notes what it answered. False where a place is too big to keep.
+    #[allow(clippy::too_many_arguments)]
+    fn follow(
         &mut self,
-        base: &str,
-        dest: Option<&str>,
-        turn: bool,
+        runs: Runs,
+        effect: Effect<'_>,
+        fails: bool,
+        budget: &mut Budget,
         sources: &Sources,
         moved: &mut Vec<pypath::Normalised>,
+        cwd: &str,
     ) -> bool {
-        let pushes = base == "pushd";
-        match dest {
-            _ if turn => self.anywhere(sources, moved),
-            // `cd` alone goes home, which is not followed.
-            None if !pushes && base != "popd" => true,
-            // `popd`, and `pushd` alone, after a stack the shells read apart.
-            None if self.mixed => self.anywhere(sources, moved),
-            // `popd`, and `pushd` alone, which swaps the top two.
-            None => {
-                if self.lost {
-                    return false;
-                }
-                match self.stack.pop() {
-                    Some(top) => {
-                        if pushes && let Some(now) = self.copy() {
-                            self.stack.push(now);
+        let Some(may_not_run) = self.runs(runs) else {
+            return true;
+        };
+        let maybe = fails || may_not_run;
+        // What the move answers, where it runs; a pop or a move to a place on the stack may
+        // fail too, and says so by taking the stay in, which `Maybe` covers.
+        let status = match effect {
+            _ if maybe => Status::Maybe,
+            Effect::Stays => Status::Failed,
+            // A pop fails on a stack that may be empty.
+            Effect::Pop
+            | Effect::Swap
+            | Effect::Drop
+            | Effect::DropBottom
+            | Effect::Turn { .. }
+            | Effect::Substitute { .. } => Status::Maybe,
+            Effect::To(Target::Back | Target::Entry(_))
+            | Effect::Push(Target::Back | Target::Entry(_)) => Status::Maybe,
+            _ => Status::Ok,
+        };
+        let kept = self.apply(effect, maybe, budget, sources, moved, cwd);
+        self.status = status;
+        kept
+    }
+
+    /// Follows one move whose effect in this shell is `effect`, which may fail where `maybe`.
+    /// False where a place is too big to keep.
+    fn apply(
+        &mut self,
+        effect: Effect<'_>,
+        maybe: bool,
+        budget: &mut Budget,
+        sources: &Sources,
+        moved: &mut Vec<pypath::Normalised>,
+        cwd: &str,
+    ) -> bool {
+        let in_place = matches!(effect, Effect::To(Target::Dir(_))) && !maybe && !budget.backs;
+        if !in_place && !matches!(effect, Effect::Stays | Effect::Nothing) {
+            // Every move noted so far spelt, so a copy holds the places and not the moves.
+            let _ = self.now.wheres.now(sources);
+        }
+        match effect {
+            Effect::Stays | Effect::Nothing => true,
+            Effect::Touch => {
+                if budget.backs {
+                    let Some(here) = budget.copy(&self.now) else {
+                        return false;
+                    };
+                    let before = self.before.take();
+                    self.before = Some(here);
+                    if maybe {
+                        let mut was =
+                            before.unwrap_or_else(|| Spot::unknown(self.now.wheres.bound));
+                        if let Some(here) = &mut self.before {
+                            here.wheres.unite(&mut was.wheres, sources);
                         }
-                        self.go(top);
                     }
-                    None => self.forgets(sources, moved),
                 }
                 true
             }
-            Some("-") => {
-                if self.lost {
-                    return false;
-                }
-                if pushes && let Some(now) = self.copy() {
-                    self.stack.push(now);
-                }
-                match self.before.take() {
-                    Some(before) => self.go(before),
-                    None => self.forgets(sources, moved),
-                }
-                true
-            }
-            Some(dest) => {
-                let now = self.copy();
-                if pushes && let Some(now) = now.clone() {
-                    self.stack.push(now);
-                }
-                self.before = now;
-                self.now.to(dest);
+            // The common move, kept in place where nothing needs where the shell stood.
+            Effect::To(Target::Dir(dir)) if in_place => {
+                self.now.to(dir);
                 self.fresh = true;
                 true
             }
+            Effect::To(target) => {
+                let Some((to, fails)) = self.reach(target, budget, sources) else {
+                    return false;
+                };
+                self.go(to, maybe || fails, budget, sources, moved)
+            }
+            Effect::Push(target) => {
+                let Some((to, fails)) = self.reach(target, budget, sources) else {
+                    return false;
+                };
+                let Some(spot) = budget.copy(&self.now) else {
+                    return false;
+                };
+                let maybe = maybe || fails;
+                self.stack.push(Slot { spot, maybe });
+                self.go(to, maybe, budget, sources, moved)
+            }
+            Effect::PushInPlace(dir) => {
+                let Some(mut spot) = budget.copy(&self.now) else {
+                    return false;
+                };
+                spot.to(dir);
+                self.stack.push(Slot { spot, maybe });
+                true
+            }
+            Effect::Swap | Effect::Pop => {
+                // The common pop, of a place surely on the stack, moved and not copied.
+                if !maybe
+                    && effect == Effect::Pop
+                    && !self.turned
+                    && self.stack.last().is_some_and(|top| !top.maybe)
+                    && let Some(top) = self.stack.pop()
+                {
+                    return self.go(top.spot, false, budget, sources, moved);
+                }
+                let Some((to, fails)) = self.popped(budget, sources) else {
+                    return false;
+                };
+                self.take_off_top(maybe);
+                if effect == Effect::Swap {
+                    let Some(spot) = budget.copy(&self.now) else {
+                        return false;
+                    };
+                    self.stack.push(Slot {
+                        spot,
+                        maybe: maybe || fails,
+                    });
+                }
+                self.go(to, maybe || fails, budget, sources, moved)
+            }
+            Effect::Drop => {
+                self.take_off_top(maybe);
+                true
+            }
+            Effect::DropBottom => {
+                if let Some(bottom) = self.stack.first_mut() {
+                    bottom.maybe = true;
+                }
+                true
+            }
+            Effect::Turn { moves } => {
+                self.turned = true;
+                if !moves {
+                    return true;
+                }
+                let Some(to) = self.anywhere(budget, sources) else {
+                    return false;
+                };
+                self.go(to, true, budget, sources, moved)
+            }
+            Effect::Substitute { old, new, push } => {
+                let Some(to) = self.substituted(old, new, cwd, sources) else {
+                    // No place the shell may stand in holds `old`: zsh refuses the move.
+                    return true;
+                };
+                if push {
+                    let Some(spot) = budget.copy(&self.now) else {
+                        return false;
+                    };
+                    self.stack.push(Slot { spot, maybe: true });
+                }
+                self.go(to, true, budget, sources, moved)
+            }
         }
     }
 
-    /// A move to some place on the stack, or one made before the line (`pushd +N`): the shell
-    /// may stand in any of them, or, where the move fails, where it stands. False where the
-    /// stack is too big to copy.
-    fn anywhere(&mut self, sources: &Sources, moved: &mut Vec<pypath::Normalised>) -> bool {
-        let size: usize = self.stack.iter().map(Spot::size).sum();
-        if self.lost || size > self.copies {
-            self.lost = true;
-            return false;
+    /// Every place zsh's `cd old new` may go to: each place the shell may stand in, as a path
+    /// from the root, with its first `old` replaced by `new`; a place made before the line where
+    /// a place or a word is one the shell decides. `None` where no place holds `old`.
+    fn substituted(&mut self, old: &str, new: &str, cwd: &str, sources: &Sources) -> Option<Spot> {
+        let bound = self.now.wheres.bound;
+        let plain = |word: &str| {
+            !word.is_empty()
+                && !word.contains(SHELL_DECIDES)
+                && !word.contains(['\'', '"', '\\', '~', ELIDED, '\u{0}'])
+        };
+        let places = match self.now.wheres.now(sources) {
+            Ok(places) if plain(old) && plain(new) => places.clone(),
+            _ => return Some(Spot::unknown(bound)),
+        };
+        let mut to: Option<Spot> = None;
+        for place in places {
+            let whole = if pypath::is_abs(&place) {
+                place
+            } else if pypath::is_abs(cwd) {
+                pypath::join(cwd, &place)
+            } else {
+                return Some(Spot::unknown(bound));
+            };
+            if !plain(&whole) {
+                return Some(Spot::unknown(bound));
+            }
+            if let Some(at) = whole.find(old) {
+                let landed = format!("{}{new}{}", &whole[..at], &whole[at + old.len()..]);
+                let mut spot = Spot::of(&pypath::normpath(&landed), bound);
+                to = Some(match to {
+                    None => spot,
+                    Some(mut to) => {
+                        to.wheres.unite(&mut spot.wheres, sources);
+                        to
+                    }
+                });
+            }
         }
-        self.copies -= size;
-        let mut others = self.stack.clone();
-        others.push(Spot::unknown(self.now.wheres.bound));
-        self.before = self.copy();
-        for other in others {
-            self.unite(other, sources, moved);
-        }
-        true
-    }
-
-    /// Moves to `to`, a place kept.
-    fn go(&mut self, to: Spot) {
-        self.fresh = true;
-        let from = std::mem::replace(&mut self.now, to);
-        self.before = self.backs.then_some(from);
-    }
-
-    /// A move to a place made before the line: the shell may stand there, or, where the move
-    /// fails, where it stands.
-    fn forgets(&mut self, sources: &Sources, moved: &mut Vec<pypath::Normalised>) {
-        self.before = self.copy();
-        self.unite(Spot::unknown(self.now.wheres.bound), sources, moved);
-    }
-
-    /// Adds `other` to the places the shell may stand in.
-    fn unite(&mut self, other: Spot, sources: &Sources, moved: &mut Vec<pypath::Normalised>) {
-        let Spot {
-            place, mut wheres, ..
-        } = other;
-        self.now.wheres.unite(&mut wheres, sources);
-        moved.push(place);
+        to
     }
 
     /// Every spelling of where `~-` and `$OLDPWD` stand.
@@ -2729,6 +3152,203 @@ impl Moves {
             None => vec![UNKNOWN_DIR.to_owned()],
         }
     }
+}
+
+/// Where the shell stands as [`reason_in`] follows a line, and the places a move back goes to
+/// (#8742 round 2): `cd -` to the place before the last move, `popd` and `pushd` alone to the
+/// top of the stack the line's `pushd`s made. Where that place was made before the line, or a
+/// `pushd +N` turns the stack, the shell may stand in a place before the line
+/// ([`UNKNOWN_DIR`]) or in any place on the stack, and those are added to the place it stands
+/// in: a known place is never forgotten, since a move that fails leaves the shell where it was.
+///
+/// **Each shell is followed on its own** (#8742 round 6): bash and zsh read these builtins
+/// apart ([`bash_effect`], [`zsh_effect`]), so from the first move they read apart each has a
+/// [`Track`] of its own, its own stack and its own `$OLDPWD`, and a path is opened from where
+/// either stands. A move that may not run (behind `&&` or `||`, in a pipeline, a group, a
+/// subshell, a substitution or a compound command, or behind a wrapper) is read both ways in
+/// each: the shell may stand where it moved to or where it stood, and a place it may have put on
+/// the stack or taken off it may or may not be there. A place is a set of spellings, so a run
+/// that comes back to where it was costs nothing more.
+///
+/// The places a move back goes to are copied only on a line that has such a move, and no more
+/// than a few times the line's length is copied: past that, a move back is refused as too big
+/// to check, so a long run of moves is followed in time proportional to it.
+struct Moves {
+    /// bash's [`Track`], and every shell's until the first move the two read apart.
+    bash: Track,
+    /// zsh's, from the first move the two shells read apart.
+    zsh: Option<Track>,
+    budget: Budget,
+    /// The call's own directory, for zsh's substitution.
+    cwd: String,
+    /// Where each shell stood before each subshell the line stands in, the innermost last.
+    saved: Vec<(Track, Option<Track>)>,
+}
+
+impl Moves {
+    fn of(start: &str, segments: &[Vec<String>], bound: Bound, cwd: &str) -> Self {
+        let mut bytes = 0usize;
+        let mut backs = false;
+        for word in segments.iter().flatten() {
+            bytes += word.len();
+            backs = backs
+                || matches!(base_lower(word).as_str(), "popd" | "pushd")
+                || word == "-"
+                || word.starts_with('+')
+                || is_signed_number(word)
+                || word.contains('~')
+                || word.contains("OLDPWD");
+        }
+        Moves {
+            bash: Track {
+                now: Spot::of(start, bound),
+                before: None,
+                stack: Vec::new(),
+                turned: false,
+                fresh: false,
+                status: Status::Other,
+            },
+            zsh: None,
+            budget: Budget {
+                backs,
+                copies: bytes.saturating_mul(4).saturating_add(4096),
+                lost: false,
+            },
+            cwd: cwd.to_owned(),
+            saved: Vec::new(),
+        }
+    }
+
+    /// Stands in `subshells` subshells: where each shell stood before each it leaves is put
+    /// back, and where it stands is kept for each it enters. False where that is too big to
+    /// keep.
+    fn stand_in(&mut self, subshells: usize) -> bool {
+        while self.saved.len() > subshells {
+            let Some((bash, zsh)) = self.saved.pop() else {
+                break;
+            };
+            self.bash = bash;
+            self.zsh = zsh;
+            for track in self.tracks() {
+                track.fresh = true;
+                track.status = Status::Other;
+            }
+        }
+        while self.saved.len() < subshells {
+            let size = self.bash.size() + self.zsh.as_ref().map_or(0, Track::size);
+            if self.budget.lost || size > self.budget.copies {
+                self.budget.lost = true;
+                return false;
+            }
+            self.budget.copies -= size;
+            self.saved.push((self.bash.clone(), self.zsh.clone()));
+        }
+        true
+    }
+
+    /// Each shell's track: one while the shells stand alike.
+    fn tracks(&mut self) -> impl Iterator<Item = &mut Track> {
+        std::iter::once(&mut self.bash).chain(self.zsh.as_mut())
+    }
+
+    /// Follows one `cd`, `chdir`, `pushd` or `popd` whose words are `argv`, that `runs` so, in
+    /// each shell, adding each place a shell may stand in beside the one it moves to to `moved`.
+    /// False where a place is too big to keep.
+    fn follow(
+        &mut self,
+        base: &str,
+        argv: &[String],
+        runs: Runs,
+        sources: &Sources,
+        moved: &mut Vec<pypath::Normalised>,
+    ) -> bool {
+        // A redirection is no operand (`pushd app >/dev/null`).
+        let words: Vec<String> = shellwrap::without_redirections(argv)
+            .into_iter()
+            .skip(1)
+            .cloned()
+            .collect();
+        let (bash, bash_fails) = bash_effect(base, &words);
+        let (zsh, zsh_fails) = zsh_effect(base, &words);
+        if self.zsh.is_none() && (bash, bash_fails) != (zsh, zsh_fails) {
+            let size = self.bash.size();
+            if self.budget.lost || size > self.budget.copies {
+                self.budget.lost = true;
+                return false;
+            }
+            self.budget.copies -= size;
+            self.zsh = Some(self.bash.clone());
+        }
+        let Moves {
+            bash: bash_track,
+            zsh: zsh_track,
+            budget,
+            cwd,
+            ..
+        } = self;
+        if !bash_track.follow(runs, bash, bash_fails, budget, sources, moved, cwd) {
+            return false;
+        }
+        match zsh_track {
+            Some(track) => track.follow(runs, zsh, zsh_fails, budget, sources, moved, cwd),
+            None => true,
+        }
+    }
+}
+
+/// How a segment runs ([`how_each_runs`]), as far as a move in it goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Runs {
+    /// At the start of the line or of a subshell, or after `;`, a newline or `&`.
+    Surely,
+    /// After `&&`: where the command before it succeeded.
+    IfOk,
+    /// After `||`: where the command before it failed.
+    IfFailed,
+    /// In a pipeline, in the background, in a `{ … }` group, a substitution or a compound
+    /// command, or where the line did not lex: it may not run, or not in this shell.
+    Maybe,
+}
+
+/// How each of `segments` runs, and how many subshells it stands in (#8742 round 6). A compound
+/// command's keyword opens it until the keyword that closes it, and each segment in it may not
+/// run.
+fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> Vec<(Runs, usize)> {
+    let mut depth = 0usize;
+    segments
+        .iter()
+        .enumerate()
+        .map(|(k, seg)| {
+            let lead: Vec<&str> = seg
+                .argv
+                .iter()
+                .map(String::as_str)
+                .take_while(|w| shellwrap::SHELL_KEYWORDS.contains(w))
+                .collect();
+            let runs = match seg.before.as_deref() {
+                _ if seg.enclosed
+                    || depth > 0
+                    || !lead.is_empty()
+                    || matches!(seg.after.as_deref(), Some("|" | "|&" | "&")) =>
+                {
+                    Runs::Maybe
+                }
+                None if k > 0 => Runs::Maybe,
+                None | Some(";" | "\n" | "&" | "(") => Runs::Surely,
+                Some("&&") => Runs::IfOk,
+                Some("||") => Runs::IfFailed,
+                Some(_) => Runs::Maybe,
+            };
+            for word in lead {
+                match word {
+                    "if" | "while" | "until" | "for" | "select" | "case" => depth += 1,
+                    "fi" | "done" | "esac" => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            (runs, seg.subshells)
+        })
+        .collect()
 }
 
 /// Every spelling of the directory the shell stands in ([`reason_in`]), or why it cannot be
@@ -2856,7 +3476,11 @@ fn joined(
     let mut out = Vec::new();
     for here in heres {
         for dest in dests.iter() {
-            let joined = if here.is_empty() || pypath::is_abs(dest) {
+            // `~+` and `$PWD` stand where the shell does (#8742 round 6).
+            let (rest, named) = past_a_named_place(dest);
+            let joined = if matches!(named, Named::Now) {
+                pypath::join(here, rest)
+            } else if here.is_empty() || pypath::is_abs(dest) {
                 dest.clone()
             } else {
                 pypath::join(here, dest)
@@ -4401,5 +5025,185 @@ mod tests {
                 "{cmd}"
             );
         }
+    }
+
+    /// The arms' verdict on `cmd` from the plane root.
+    fn arms(cmd: &str) -> Option<String> {
+        read_by_the_arms(cmd, "/plane", Path::new("/plane/.charter"))
+    }
+
+    /// **What each shell does with each spelling of the stack builtins, as measured in bash 3.2
+    /// and zsh 5.9** (#8742 round 6): the effect, and whether it may also fail.
+    #[test]
+    fn each_shell_reads_the_stack_builtins_as_measured() {
+        use Effect::{
+            Drop, DropBottom, Pop, Push, PushInPlace, Stays, Substitute, Swap, To, Touch, Turn,
+        };
+        use Target::{Back, Dir, Entry};
+        let sub = |old, new, push| Substitute { old, new, push };
+        type Read = (Effect<'static>, bool);
+        let cases: Vec<(&str, Read, Read)> = vec![
+            (
+                "cd /tmp",
+                (To(Dir("/tmp")), false),
+                (To(Dir("/tmp")), false),
+            ),
+            (
+                "cd -L /tmp",
+                (To(Dir("/tmp")), false),
+                (To(Dir("/tmp")), false),
+            ),
+            ("cd -q /tmp", (Stays, false), (To(Dir("/tmp")), false)),
+            (
+                "cd -e /tmp",
+                (To(Dir("/tmp")), true),
+                (sub("-e", "/tmp", false), true),
+            ),
+            ("cd -s /tmp", (Stays, false), (To(Dir("/tmp")), true)),
+            (
+                "cd /tmp x",
+                (To(Dir("/tmp")), true),
+                (sub("/tmp", "x", false), true),
+            ),
+            ("cd -", (To(Back), false), (To(Back), false)),
+            ("cd ~1", (To(Entry("")), false), (To(Entry("")), false)),
+            (
+                "cd +1",
+                (To(Dir("+1")), true),
+                (Turn { moves: true }, false),
+            ),
+            ("cd -1", (Stays, false), (Turn { moves: true }, false)),
+            ("cd", (Touch, false), (Touch, false)),
+            ("chdir /tmp", (Stays, false), (To(Dir("/tmp")), false)),
+            (
+                "pushd /tmp",
+                (Push(Dir("/tmp")), false),
+                (Push(Dir("/tmp")), false),
+            ),
+            ("pushd -L /tmp", (Stays, false), (Push(Dir("/tmp")), false)),
+            (
+                "pushd -n /tmp",
+                (PushInPlace("/tmp"), false),
+                (sub("-n", "/tmp", true), true),
+            ),
+            (
+                "pushd /tmp /usr",
+                (Push(Dir("/tmp")), true),
+                (sub("/tmp", "/usr", true), true),
+            ),
+            ("pushd", (Swap, false), (Swap, false)),
+            ("popd", (Pop, false), (Pop, false)),
+            ("popd -q", (Stays, false), (Pop, false)),
+            ("popd -n", (Drop, false), (Touch, false)),
+            ("popd -x", (Stays, false), (Touch, false)),
+            ("popd /tmp", (DropBottom, false), (Touch, false)),
+            ("popd -- /tmp", (Pop, true), (Touch, false)),
+            ("popd /tmp /usr", (DropBottom, false), (Stays, false)),
+        ];
+        for (line, bash, zsh) in cases {
+            let base = line.split_whitespace().next().unwrap_or_default();
+            let words: Vec<String> = line.split_whitespace().skip(1).map(str::to_owned).collect();
+            assert_eq!(bash_effect(base, &words), bash, "bash: {line}");
+            assert_eq!(zsh_effect(base, &words), zsh, "zsh: {line}");
+        }
+    }
+
+    /// **A stack builtin that takes no notice of a folder leaves the shell where it stood**
+    /// (#8742 round 6): `popd` takes no folder in either shell, bash's `pushd` takes no `-L`,
+    /// and zsh reads a second operand as a substitution, so a read after each is read from
+    /// where the shell stood.
+    #[test]
+    fn a_read_after_a_stack_builtin_one_shell_refuses_is_refused_by_the_arms() {
+        for cmd in [
+            "cd .charter/vaults; popd /tmp; cat f.json",
+            "cd .charter/vaults; popd -- /tmp; cat f.json",
+            "cd .charter/vaults; popd /tmp /usr; cat f.json",
+            "pushd .charter/vaults; popd /tmp; cat f.json",
+            "cd .charter/vaults; pushd -L /tmp; cat f.json",
+            "cd .charter/vaults; cd /tmp x; cat f.json",
+            "cd .charter/vaults; pushd /tmp /usr; cat f.json",
+        ] {
+            assert!(arms(cmd).is_some(), "{cmd}");
+        }
+    }
+
+    /// **Each shell's stack is followed on its own** (#8742 round 6): where the two shells turn
+    /// the stack apart, a later `popd` goes to the top of either one's, not of one alone.
+    #[test]
+    fn a_read_after_a_pop_of_either_shells_stack_is_refused_by_the_arms() {
+        for cmd in [
+            "pushd .charter/vaults; pushd /tmp; popd -n; cd /usr; popd; cat f.json",
+            "pushd .charter/vaults; pushd /tmp; popd -q; cd /usr; popd; cat f.json",
+            "pushd .charter/vaults; pushd /tmp; popd -x; cd /usr; popd; cat f.json",
+            "pushd .charter; pushd /tmp; popd -n; cd /usr; popd; cat v*/f.json",
+            "pushd .charter/vaults; pushd /tmp; cd ~1; cat f.json",
+        ] {
+            assert!(arms(cmd).is_some(), "{cmd}");
+        }
+        for cmd in [
+            "pushd -n \"$PWD\"/v*; cd /tmp; popd; cat f.json",
+            "pushd v*; pushd /tmp; popd -n; cd /usr; popd; cat f.json",
+        ] {
+            let state = Path::new("/plane/.charter");
+            assert!(
+                read_by_the_arms(cmd, "/plane/.charter", state).is_some(),
+                "{cmd}"
+            );
+        }
+    }
+
+    /// **A move behind `&&` or `||` runs where the move before it answered so in that shell**
+    /// (#8742 round 6): bash refuses `chdir`, `cd -q` and `pushd -q`, so the move after `&&`
+    /// does not run there, and bash reads from where it stood. A move in a subshell does not
+    /// outlive it, and one in a group, a pipeline or a substitution may not run.
+    #[test]
+    fn a_read_after_a_move_that_may_not_run_is_refused_by_the_arms() {
+        for cmd in [
+            "cd .charter/vaults; chdir /tmp && cd /usr; cat f.json",
+            "cd .charter/vaults; cd -q /tmp && cd /usr; cat f.json",
+            "cd .charter/vaults; pushd -q /tmp && cd /usr; cat f.json",
+            "cd .charter; chdir /tmp && cd /usr; cat v*/f.json",
+            "cd .charter/vaults; popd /tmp && cd /usr; cat f.json",
+            "cd .charter/vaults; ( cd /tmp ); cat f.json",
+            "cd .charter/vaults; (cd /tmp; cd /usr); cat f.json",
+            "cd .charter/vaults; { cd /tmp; }; cat f.json",
+            "cd .charter/vaults; cd /tmp | true; cat f.json",
+            "cd .charter/vaults; echo \"$(cd /tmp)\"; cat f.json",
+            "cd .charter/vaults; if chdir /tmp; then cd /usr; fi; cat f.json",
+        ] {
+            assert!(arms(cmd).is_some(), "{cmd}");
+        }
+        // …and a move that surely ran is followed.
+        for cmd in [
+            "cd .charter/vaults && cd /tmp && cat f.json",
+            "cd /tmp; (cd .charter/vaults); cat f.json",
+        ] {
+            assert!(arms(cmd).is_none(), "{cmd}");
+        }
+    }
+
+    /// **A run of everyday moves is followed whole, a thousand times over** (#8742 round 6): each
+    /// shell's stack comes back to where it was, so nothing grows and nothing is refused as too
+    /// big to check, and a pop after a push of a known place goes to that place, not anywhere.
+    #[test]
+    fn everyday_moves_a_thousand_times_over_are_allowed_by_the_arms() {
+        let cwd = "/plane/workspaces/smart-ide";
+        let state = Path::new("/plane/.charter");
+        for unit in [
+            "pushd -q crates/purlis-core; cargo test; popd -q; ",
+            "chdir src/a; cat b; chdir ../..; ",
+            "pushd -q a; cat b; popd -q; ",
+            "cd -q app; npm test; cd -q ..; ",
+            "pushd -n a; cat b; ",
+            "chdir a; cat b; ",
+            "pushd app >/dev/null; npm test; popd >/dev/null; ",
+            "cd app && npm test && cd ..; ",
+            "(cd app && npm test); ",
+        ] {
+            let cmd = format!("{}cat README.md", unit.repeat(1000));
+            assert_eq!(read_by_the_arms(&cmd, cwd, state), None, "{unit}");
+        }
+        let once = "pushd -q app; cat src/*.ts; popd -q; cat browser/package.json";
+        assert_eq!(read_by_the_arms(once, cwd, state), None);
     }
 }
