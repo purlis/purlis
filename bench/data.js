@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796400664674,
+  "lastUpdate": 1796401539131,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68754,6 +68754,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8591765,
             "unit": "ms",
             "extra": "median of 5 runs: 100.270, 100.637, 100.859, 101.671, 102.055 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e4f3a78d7042814448075415c4b29ceaf6e952aa",
+          "message": "J4 against the production push gate, round 2: the app's own route, the object cache, a fake that checks the token (#8828) (#8968)\n\n* Fake forge: a clock the test owns, ref events, report-status refusals and must_not_see (#8828)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900VB5HYEKDBK2WT8Z7AQK3\nPurlis-Persona: steward\n\n* J4 against the production push gate, steps 1 to 5 and 11; the forge-journeys gate and git's minimum (#8828)\n\nJ4 is an in-crate test of the app (forgewiring/journey_j4.rs): the real git in a chat's\ncomposed environment, through core's ForgeListener, judged by Policy::decide and the app's\nCiPushGate, with the production created-branches record. A #[cfg(test)] field on\nProjectContext points the gate's own reads as the person at the fake forge.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900VB5HYEKDBK2WT8Z7AQK3\nPurlis-Persona: steward\n\n* J4: #7486 is the gate's refusal in git's output, at step 4; step 3's are the policy's (#7409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900VB5HYEKDBK2WT8Z7AQK3\nPurlis-Persona: steward\n\n* ci-scope: J4's guard walks only crates/ and app/src-tauri/src, so it is a code walker (#8828)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900VB5HYEKDBK2WT8Z7AQK3\nPurlis-Persona: steward\n\n* J4 round 2: the app's own route, the object cache warmed and waited on, a fake that checks the token (#8828)\n\nJ4 starts its route with ForgeRoutes::guard and commit, so start_for wires the proxy, the push\ngate and its warm() as for every chat (CoreListenerTo puts the fake behind the same route). The\nheader lists each stand-in with the test that covers what it skips. ObjectCache::wait_filled lets\na test wait on a fill with no sleep. The fake answers 401 to a git request without the token,\nand step 11 checks every one carried it; acme/app is id 41. Steps 3 and 4 assert the exact\nrefusals, step 4 presses Allow through windowonly::let_chat_push, the walker reads every\njourney/smoke path part, and dir drops last.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90A3NPXK6156RNM32SFEVH0\nPurlis-Persona: steward\n\n* fake-forge: take base64 once, as main has it, after main's merge (#8953's merge group failed on a duplicate key)\n\n#8947 (A6a) and A1 each added base64 = \"0.23\" to crates/fake-forge/Cargo.toml; git merged both lines without a conflict and cargo metadata refused the manifest. Keep main's line and name both uses in its comment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90KGX1HAZTQ425DVEJ8YXP6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T15:33:09Z",
+          "tree_id": "5adc0c1a3c06e6d3b22d0a7da8b8ba08d8561808",
+          "url": "https://github.com/purlis/purlis/commit/e4f3a78d7042814448075415c4b29ceaf6e952aa"
+        },
+        "date": 1796401528744,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5464169999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.536, 0.540, 0.546, 0.580, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.315358500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.240, 16.288, 16.315, 16.380, 16.438 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.70392000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.552, 101.726, 102.704, 102.914, 103.623 ms"
           }
         ]
       }
