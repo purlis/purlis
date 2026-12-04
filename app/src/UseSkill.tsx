@@ -22,7 +22,7 @@ import { RowBelow, RowDescription, RowLabel } from "./ui/list/Row";
 import { Button, IconButton } from "./ui/button/Button";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 import { counted } from "./dispatches";
-import { AT_THE_ROOT, askSkillStudio, useSkillStudioOn } from "./skillStudio";
+import { AT_THE_ROOT, askSkillStudio } from "./skillStudio";
 import { SKILLS_MISSING_PUT_AWAY, type ChatSkillsAsk } from "./chatSkillsAsk";
 import {
   budgetScope,
@@ -310,9 +310,9 @@ export const skillsInTheSet = (budget: SkillBudget) => budget.skills + budget.ma
 type HeldSet = Omit<ChatSkillsSaid, "changed"> & { budget: SkillBudget };
 
 /**
- * **The skill sets of chats `sessions` of `plane`** (#2775, #3953), read once each while the
- * Skill studio is on, and how to set one read elsewhere (Use skill… reads a chat's skills as it
- * opens). The one place a window holds them: the chip on each pane draws it.
+ * **The skill sets of chats `sessions` of `plane`** (#2775, #3953), read once each, those read
+ * together in one ask (`chats_skills`, #2786) so a window's reads never grow with its chats, and how to
+ * set one read elsewhere (Use skill… reads a chat's skills as it opens). The one place a window holds them: the chip on each pane draws it.
  *
  * **Read again where it can have moved** (#4094), never on a chat's open:
  * - every open chat's, each time `moved` moves: the window's count of changes on disk to what a
@@ -331,7 +331,6 @@ type HeldSet = Omit<ChatSkillsSaid, "changed"> & { budget: SkillBudget };
 export function useChatSkillSets(
   plane: PlaneId,
   sessions: readonly number[],
-  on: boolean,
   changed: SkillsChangedHere = NOTHING_CHANGED,
   moved = 0,
 ): [ChatSkillSets, (session: number, said: ChatSkills | null) => void] {
@@ -339,9 +338,8 @@ export function useChatSkillSets(
   // Each chat's latest read, by session: only its answer is kept.
   const asked = useRef(new Map<number, number>());
   const reads = useRef(0);
-  // The `moved` the sets were last read for: one past it reads every open chat's again, as does
-  // none (the studio was off).
-  const readFor = useRef<number | undefined>(moved);
+  // The `moved` the sets were last read for: one past it reads every open chat's again.
+  const readFor = useRef(moved);
   // The chats whose "started without" notice was put away: an answer read before that, landing
   // after, does not bring it back.
   const putAway = useRef(new Set<number>());
@@ -370,14 +368,24 @@ export function useChatSkillSets(
     },
     [plane, set],
   );
+  /** Reads the sets of chats `sessions` in one ask (`chats_skills`, #2786), so reading every
+   *  open chat's costs one ask however many are open: only the latest read of a chat is kept. */
+  const readMany = useCallback(
+    (sessions: readonly number[]) => {
+      const read = ++reads.current;
+      for (const session of sessions) asked.current.set(session, read);
+      void askRead(READS.chatsSkills(plane, [...sessions]))
+        .then((said) => {
+          if (said.status !== "ok") return;
+          for (const one of said.data)
+            if (asked.current.get(one.session) === read) set(one.session, one.skills);
+        })
+        .catch(() => undefined);
+    },
+    [plane, set],
+  );
   const key = sessions.join(",");
   useEffect(() => {
-    if (!on) {
-      // Read again, all of them, once the studio is on again. Who was asked is kept, so a chat
-      // closed or restarted meanwhile is let go then.
-      readFor.current = undefined;
-      return;
-    }
     const open = key === "" ? [] : key.split(",").map(Number);
     const openNow = new Set(open);
     const again = moved !== readFor.current;
@@ -387,12 +395,10 @@ export function useChatSkillSets(
     const gone = new Set([...asked.current.keys()].filter((one) => !openNow.has(one)));
     for (const session of gone) asked.current.delete(session);
     if (gone.size > 0) setHeld((was) => without(was, gone));
-    for (const session of open) {
-      if (!again && asked.current.has(session)) continue;
-      readOne(session);
-    }
-  }, [key, on, readOne, moved]);
-  usePromptRoutingMoved(plane, on, (session) => {
+    const toRead = again ? open : open.filter((session) => !asked.current.has(session));
+    if (toRead.length > 0) readMany(toRead);
+  }, [key, readMany, moved]);
+  usePromptRoutingMoved(plane, true, (session) => {
     if (asked.current.has(session)) readOne(session);
   });
   // A "started without" notice put away is put away in the core too: the chip says it no more.
@@ -420,7 +426,7 @@ export function useChatSkillSets(
       ),
     [held, changed],
   );
-  return [on ? sets : NO_SETS, set];
+  return [sets, set];
 }
 
 /** `was` without the sets of `sessions`: itself where it holds none of them. */
@@ -431,9 +437,6 @@ function without(
   if (!Object.keys(was).some((one) => sessions.has(Number(one)))) return was;
   return Object.fromEntries(Object.entries(was).filter(([one]) => !sessions.has(Number(one))));
 }
-
-/** No chat's set known: what the window holds while the Skill studio is off. */
-const NO_SETS: ChatSkillSets = {};
 
 /** No chat's skills changed since it started. */
 const NOTHING_CHANGED: SkillsChangedHere = {};
@@ -447,8 +450,8 @@ const NOTHING_CHANGED: SkillsChangedHere = {};
  * the chat's Skills row, the sidebar Skills view, the one answer to what the chat gets and why,
  * where each need has its fix, and says that row's title as every part of the foot does (#5366).
  * With no such row it is its words alone, and says no press. Its set is the window's
- * ({@link ChatSkillSetsHere}). Nothing while the Skill studio is off, or for a chat purlis knows no
- * skills of. A narrow pane shrinks it to its ⚠, named all the same; a chat with nothing wrong says
+ * ({@link ChatSkillSetsHere}). Nothing for a chat purlis knows no skills of. A narrow pane
+ * shrinks it to its ⚠, named all the same; a chat with nothing wrong says
  * nothing here, and the Skills row and the Skills view say the budget (`⌘⇧X`).
  */
 export const SkillsChip = memo(function SkillsChip({
@@ -533,11 +536,10 @@ export const SkillsChip = memo(function SkillsChip({
 const SIGN = "\u26A0\uFE0E";
 
 /** **What chat `session`'s set of skills needs the person for**, in words, or nothing while it
- *  needs nothing or the Skill studio is off: what its pane foot's warning says (#5204). */
+ *  needs nothing: what its pane foot's warning says (#5204). */
 export function useChatSkillsWarn(session: number): string | undefined {
-  const on = useSkillStudioOn();
   const said = useContext(ChatSkillSetsHere)[session];
-  if (!on || said === undefined) return undefined;
+  if (said === undefined) return undefined;
   // The scope only aims each need's fix, which the view offers and the chip does not.
   const needs = chatNeedsOf(said, AT_THE_ROOT);
   return needs.length === 0 ? undefined : needs.map((one) => one.title).join(" · ");

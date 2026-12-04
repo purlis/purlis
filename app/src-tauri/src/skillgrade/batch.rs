@@ -35,7 +35,7 @@ use super::{
     grades, plan_by, plan_holds, running,
 };
 use crate::planes::{Held, PlaneId, Planes};
-use crate::skillchange::{SkillLevel, flag_on};
+use crate::skillchange::SkillLevel;
 use purlis_core::skills::verbs::Level;
 
 /// The event the window is told each step of a batch by.
@@ -433,7 +433,6 @@ pub(crate) async fn skill_grades_plan(
         "skill_grades_plan",
         "reading what grading several skills runs",
         move || {
-            flag_on()?;
             let root = held.root();
             let plans = skills
                 .into_iter()
@@ -484,7 +483,6 @@ pub(crate) async fn skill_grades_resume_plan(
         "skill_grades_resume_plan",
         "reading what resuming several grades runs",
         move || {
-            flag_on()?;
             let root = held.root();
             let mut skills = Vec::new();
             let mut left_out = Vec::new();
@@ -565,7 +563,6 @@ pub(crate) async fn skill_grades_start(
         "skill_grades_start",
         "starting to grade several skills",
         move || {
-            flag_on()?;
             if !(limit_usd.is_finite() && limit_usd > 0.0) {
                 return Err("Set a limit above $0.00: nothing was started.".to_owned());
             }

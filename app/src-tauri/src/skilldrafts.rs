@@ -21,7 +21,6 @@
 //!   draft alone, on the profile the person picked or the project's default; the piece goes when
 //!   the chat closes (`Chats::close`).
 //!
-//! Behind the `skill-studio` flag until its finish line (#2786).
 
 use std::sync::Arc;
 
@@ -36,13 +35,10 @@ use crate::curation::{ChatTyped, Curating, StartRefused};
 use crate::planes::{Held, PlaneId, Planes};
 use crate::skillchange::{SkillChanged, SkillLevel};
 
-/// **Keeps chat `ask.chat`'s change as a draft skill** where it is to a plane skill's file and
-/// the Skill studio's flag is on: the answer, or `None` for a proposal that is not one, which is
+/// **Keeps chat `ask.chat`'s change as a draft skill** where it is to a plane skill's file: the
+/// answer, or `None` for a proposal that is not one, which is
 /// then a proposed change as before. Nothing in the project is written.
 pub fn drafted(held: &Held, ask: &ProposeAsk) -> Option<Answer> {
-    if !purlis_core::skills::studio_on_here() {
-        return None;
-    }
     let root = held.root();
     let file = drafts::draftable(root, &root.join(&ask.path))?;
     // Policy's `sandbox.proposed-changes = "off"` holds no draft either (PC-14).
@@ -139,7 +135,7 @@ impl From<&purlis_core::reopen::studio_chats::ClosedStudioChat> for ClosedStudio
 }
 
 /// **The chats the studio started that have closed here** (#5248), newest first: what a skill's
-/// Runs keeps after a chat ends. None while the studio is off.
+/// Runs keeps after a chat ends.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn studio_chats_closed(
@@ -151,9 +147,6 @@ pub(crate) async fn studio_chats_closed(
         "studio_chats_closed",
         "reading the studio's chats",
         move || {
-            if !purlis_core::skills::studio_on_here() {
-                return Ok(Vec::new());
-            }
             Ok(purlis_core::reopen::studio_chats::closed(held.root())
                 .iter()
                 .map(ClosedStudioChat::from)
@@ -233,7 +226,7 @@ impl From<drafts::Draft> for SkillDraft {
 }
 
 /// **Every draft skill of the project**, by name: what the studio lists, and what a chat's tab
-/// asks to say "draft ready in Skill studio". None while the flag is off.
+/// asks to say "draft ready in Skill studio".
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn skill_drafts(
@@ -242,9 +235,6 @@ pub(crate) async fn skill_drafts(
 ) -> Result<Vec<SkillDraft>, String> {
     let held = planes.held(&plane)?;
     crate::answer("skill_drafts", "reading the draft skills", move || {
-        if !purlis_core::skills::studio_on_here() {
-            return Ok(Vec::new());
-        }
         let listed = drafts::list(held.root());
         // Whether its chat is open says only what an out-of-date draft's redo does: the chats
         // are looked at only where one is.
@@ -291,7 +281,6 @@ pub(crate) async fn skill_draft_accept(
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
     crate::answer("skill_draft_accept", "accepting the draft", move || {
-        crate::skillchange::flag_on()?;
         let changed = crate::skillchange::heard(held.root(), |cx| drafts::accept(cx, &id))?;
         crate::skillgrade::drafted::stop(&plane, &id);
         held.chats().asks_may_have_moved();
@@ -311,7 +300,6 @@ pub(crate) async fn skill_level_accept(
 ) -> Result<SkillChanged, String> {
     let held = planes.held(&plane)?;
     crate::answer("skill_level_accept", "accepting the folder", move || {
-        crate::skillchange::flag_on()?;
         level_accepted(held.root(), &held.chats().skills_now(), &folder)?;
         Ok(SkillChanged::default())
     })
@@ -333,7 +321,6 @@ pub(crate) async fn skill_levels_confirm(
         "skill_levels_confirm",
         "accepting the project's folders",
         move || {
-            crate::skillchange::flag_on()?;
             levels_confirmed(held.root(), &held.chats().skills_now(), &folders)?;
             Ok(SkillChanged::default())
         },
@@ -393,7 +380,6 @@ pub(crate) async fn skill_draft_reject(
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     crate::answer("skill_draft_reject", "rejecting the draft", move || {
-        crate::skillchange::flag_on()?;
         drafts::reject(held.root(), &id)?;
         crate::skillgrade::drafted::stop(&plane, &id);
         held.chats().asks_may_have_moved();
@@ -419,7 +405,6 @@ pub(crate) async fn skill_draft_chat(
     let held = planes.held(&plane)?;
     crate::answer("skill_draft_chat", "starting the chat", move || {
         crate::curation::kept_whole(move || {
-            crate::skillchange::flag_on()?;
             let root = held.root().to_path_buf();
             let level: purlis_core::skills::verbs::Level = (&level).into();
             let (cwd, persona) = where_the_skill_lives(&root, &level)?;
@@ -468,7 +453,6 @@ pub(crate) async fn skill_trigger_tests_chat(
     let held = planes.held(&plane)?;
     crate::answer("skill_trigger_tests_chat", "starting the chat", move || {
         crate::curation::kept_whole(move || {
-            crate::skillchange::flag_on()?;
             let level: purlis_core::skills::verbs::Level = (&level).into();
             let prompt = drafts::asking_for_trigger_tests(held.root(), &level, &name)?;
             open_on_a_skill(
@@ -500,7 +484,6 @@ pub(crate) async fn skill_outcome_evals_chat(
     let held = planes.held(&plane)?;
     crate::answer("skill_outcome_evals_chat", "starting the chat", move || {
         crate::curation::kept_whole(move || {
-            crate::skillchange::flag_on()?;
             let level: purlis_core::skills::verbs::Level = (&level).into();
             let prompt = drafts::asking_for_outcome_evals(held.root(), &level, &name)?;
             open_on_a_skill(
@@ -533,7 +516,6 @@ pub(crate) async fn skill_checks_chat(
     let held = planes.held(&plane)?;
     crate::answer("skill_checks_chat", "starting the chat", move || {
         crate::curation::kept_whole(move || {
-            crate::skillchange::flag_on()?;
             let level: purlis_core::skills::verbs::Level = (&level).into();
             let prompt = drafts::asking_for_checks(held.root(), &level, &name)?;
             open_on_a_skill(
@@ -566,7 +548,6 @@ pub(crate) async fn skill_improve_chat(
     let held = planes.held(&plane)?;
     crate::answer("skill_improve_chat", "starting the chat", move || {
         crate::curation::kept_whole(move || {
-            crate::skillchange::flag_on()?;
             let level: purlis_core::skills::verbs::Level = (&level).into();
             let prompt = drafts::improving_from_runs(held.root(), &level, &name)?;
             open_on_a_skill(
@@ -642,7 +623,6 @@ pub(crate) async fn skill_draft_try(
     let held = planes.held(&plane)?;
     crate::answer("skill_draft_try", "starting Try it", move || {
         crate::curation::kept_whole(move || {
-            crate::skillchange::flag_on()?;
             let root = held.root().to_path_buf();
             let standing: Vec<std::path::PathBuf> = held
                 .chats()
@@ -727,7 +707,6 @@ pub(crate) fn skill_draft_redo_in(
     session: u32,
 ) -> Result<crate::references::Handed, String> {
     let held = planes.held(&plane)?;
-    crate::skillchange::flag_on()?;
     let draft = drafts::one(held.root(), &id)?;
     let open = held.chats().open_now();
     if drafting_chat(&open, &draft).map(|one| one.session) != Some(session) {
@@ -779,7 +758,6 @@ pub(crate) async fn skill_draft_redo(
     let held = planes.held(&plane)?;
     crate::answer("skill_draft_redo", "starting the chat", move || {
         crate::curation::kept_whole(move || {
-            crate::skillchange::flag_on()?;
             let root = held.root().to_path_buf();
             let draft = drafts::one(&root, &id)?;
             let (cwd, persona) = where_the_skill_lives(&root, &draft.level)?;

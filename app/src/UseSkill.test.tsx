@@ -74,9 +74,28 @@ const TOGETHER: SkillBudget = {
   },
 };
 
+/**
+ * **A core answering each chat's read by `handler`**, as `chat_skills` asks it: a `chats_skills`
+ * ask (#2786) is answered chat by chat from it, in the order asked, and refused if any is.
+ */
+function mockEachIPC(
+  handler: (cmd: string, args: unknown) => unknown,
+  options?: Parameters<typeof mockIPC>[1],
+) {
+  mockIPC((cmd, args) => {
+    if (cmd !== "chats_skills") return handler(cmd, args);
+    const { plane, sessions } = args as { plane: string; sessions: number[] };
+    return Promise.all(
+      sessions.map(async (session) => ({
+        session,
+        skills: (await handler("chat_skills", { plane, session })) as ChatSkills,
+      })),
+    );
+  }, options);
+}
+
 function skills(listed: ChatSkill[], budget: SkillBudget | null = BUDGET): ChatSkills {
   return {
-    on: true,
     known: true,
     program: [],
     plugins_off: [],
@@ -280,7 +299,6 @@ describe("Use skill…", () => {
     expect(screen.getByText("Reading this chat's skills…")).toBeTruthy();
     cleanup();
     opened({
-      on: true,
       known: false,
       program: [],
       plugins_off: [],
@@ -298,7 +316,6 @@ describe("Use skill…", () => {
     const goose =
       "Skills are not supported on Goose: it has no skill format purlis can hand skills by, and its declaration does not say it takes MCP servers, so its chats get no skills.";
     opened({
-      on: true,
       known: false,
       program: [],
       plugins_off: [],
@@ -318,9 +335,9 @@ describe("Use skill…", () => {
 });
 
 describe("the Skills chip on a chat's pane", () => {
-  function studioOn() {
+  /** A core that answers nothing: the chip draws the set the window holds. */
+  function aCoreAskedNothing() {
     mockIPC((cmd) => {
-      if (cmd === "skill_studio_on") return true;
       throw new Error(`unexpected ${cmd}`);
     });
   }
@@ -336,7 +353,7 @@ describe("the Skills chip on a chat's pane", () => {
 
   /** The chip of chat 4, its set `set`. */
   async function chipOf(set: ReturnType<typeof held>) {
-    studioOn();
+    aCoreAskedNothing();
     render(
       <ChatSkillSetsHere.Provider value={{ 4: set }}>
         <SkillsChip session={4} />
@@ -357,9 +374,8 @@ describe("the Skills chip on a chat's pane", () => {
    *  `prompt()`; the reads, in order. */
   function chipReadBy(prompt: () => ChatSkills) {
     const reads: number[] = [];
-    mockIPC(
+    mockEachIPC(
       (cmd, args) => {
-        if (cmd === "skill_studio_on") return true;
         if (cmd === "chat_skills") {
           reads.push((args as { session: number }).session);
           return prompt();
@@ -369,7 +385,7 @@ describe("the Skills chip on a chat's pane", () => {
       { shouldMockEvents: true },
     );
     function Window() {
-      const [sets] = useChatSkillSets("p", [4, 5], true);
+      const [sets] = useChatSkillSets("p", [4, 5]);
       return (
         <ChatSkillSetsHere.Provider value={sets}>
           <SkillsChip session={4} />
@@ -401,7 +417,7 @@ describe("the Skills chip on a chat's pane", () => {
     const asked: unknown[] = [];
     const listen = (event: Event) => asked.push((event as CustomEvent).detail);
     window.addEventListener(SKILL_STUDIO_ASKED, listen);
-    studioOn();
+    aCoreAskedNothing();
     render(
       <ChatSkillSetsHere.Provider
         value={{
@@ -425,7 +441,7 @@ describe("the Skills chip on a chat's pane", () => {
   });
 
   it("never says more skills than its budget for manual-only ones, which are free (#5353)", async () => {
-    studioOn();
+    aCoreAskedNothing();
     render(
       <ChatSkillSetsHere.Provider
         value={{
@@ -442,7 +458,7 @@ describe("the Skills chip on a chat's pane", () => {
   });
 
   it("leaves the budget's link out of a narrow pane's mark, and says nothing with nothing wrong (#5353)", async () => {
-    studioOn();
+    aCoreAskedNothing();
     const warned = { ...BUDGET, warns: "skills" as const };
     render(
       <ChatSkillSetsHere.Provider value={{ 4: held({ budget: warned }), 5: held() }}>
@@ -467,27 +483,8 @@ describe("the Skills chip on a chat's pane", () => {
     expect(reads).toHaveLength(2);
   });
 
-  it("reads nothing for a telling once the Skill studio is off (#4445)", async () => {
-    const reads: number[] = [];
-    mockIPC(
-      (cmd, args) => {
-        if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
-        reads.push((args as { session: number }).session);
-        return routedChat(QUICK);
-      },
-      { shouldMockEvents: true },
-    );
-    const { rerender } = renderHook(({ on }) => useChatSkillSets("p", [4], on), {
-      initialProps: { on: true },
-    });
-    await waitFor(() => expect(reads).toEqual([4]));
-    rerender({ on: false });
-    await act(() => emit("chat-prompt-routing", { plane: "p", session: 4 }));
-    expect(reads).toEqual([4]);
-  });
-
   it("says nothing while the set needs nothing, and runs its row on a press, not Use skill… (S8, #5204)", async () => {
-    studioOn();
+    aCoreAskedNothing();
     const opener = vi.fn();
     const pressed = vi.fn();
     const warned = held({ budget: { ...BUDGET, warns: "chars" } });
@@ -515,7 +512,7 @@ describe("the Skills chip on a chat's pane", () => {
   });
 
   it("says its row's title where it presses one, and promises no press where it has none (#5366)", async () => {
-    studioOn();
+    aCoreAskedNothing();
     const row = { title: "Show skills of chat 4", press: vi.fn() };
     render(
       <ChatSkillSetsHere.Provider value={{ 4: held({ budget: { ...BUDGET, warns: "chars" } }) }}>
@@ -570,7 +567,7 @@ describe("the Skills chip on a chat's pane", () => {
       cleanup();
     }
     // A router that did not fall back needs nothing: the view's header says it.
-    studioOn();
+    aCoreAskedNothing();
     render(
       <ChatSkillSetsHere.Provider
         value={{ 4: held({ routing: { ...fellBack, fell_back: false } }) }}
@@ -615,7 +612,7 @@ describe("the Skills chip on a chat's pane", () => {
       beside_a_built_in: [],
       runner: null,
     };
-    mockIPC((cmd, args) => {
+    mockEachIPC((cmd, args) => {
       if (cmd.startsWith("plugin:event")) return 0;
       const session = (args as { session: number }).session;
       asked.push(`${cmd}:${session}`);
@@ -634,7 +631,7 @@ describe("the Skills chip on a chat's pane", () => {
       skills_edited: [],
     };
     const { result, rerender } = renderHook(
-      ({ sessions, now }) => useChatSkillSets("p", sessions, true, now),
+      ({ sessions, now }) => useChatSkillSets("p", sessions, now),
       { initialProps: { sessions: [4, 5], now: {} as Record<number, PlaneUpdated> } },
     );
     await waitFor(() => expect(Object.keys(result.current[0])).toEqual(["4", "5"]));
@@ -657,13 +654,13 @@ describe("the Skills chip on a chat's pane", () => {
   it("reads every open chat's set again when what it is made of moved, and only then (#4094)", async () => {
     const asked: number[] = [];
     let inTheSet = 3;
-    mockIPC((cmd, args) => {
+    mockEachIPC((cmd, args) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       asked.push((args as { session: number }).session);
       return skills([], { ...BUDGET, skills: inTheSet });
     });
     const { result, rerender } = renderHook(
-      ({ moved }) => useChatSkillSets("p", [4, 5], true, {}, moved),
+      ({ moved }) => useChatSkillSets("p", [4, 5], {}, moved),
       { initialProps: { moved: 0 } },
     );
     await waitFor(() => expect(result.current[0][5]?.budget.skills).toBe(3));
@@ -682,8 +679,43 @@ describe("the Skills chip on a chat's pane", () => {
     expect(asked).toHaveLength(4);
   });
 
+  it.each([10, 50])(
+    "reads the sets of %i open chats in one ask, as they open and again when what they are made of moved (#2786)",
+    async (chats) => {
+      const asked: { cmd: string; sessions: number[] }[] = [];
+      let inTheSet = 3;
+      mockIPC((cmd, args) => {
+        if (cmd.startsWith("plugin:event")) return 0;
+        const { session, sessions } = args as { session?: number; sessions?: number[] };
+        asked.push({ cmd, sessions: sessions ?? [session ?? -1] });
+        if (cmd !== "chats_skills") throw new Error(`unexpected ${cmd}`);
+        return (sessions ?? []).map((one) => ({
+          session: one,
+          skills: skills([], { ...BUDGET, skills: inTheSet }),
+        }));
+      });
+      const open = Array.from({ length: chats }, (_, at) => at + 1);
+      const { result, rerender } = renderHook(
+        ({ moved }) => useChatSkillSets("p", open, {}, moved),
+        { initialProps: { moved: 0 } },
+      );
+      await waitFor(() => expect(Object.keys(result.current[0])).toHaveLength(chats));
+      expect(asked).toEqual([{ cmd: "chats_skills", sessions: open }]);
+      // A skill turned off on disk: every chat's budget read again, in the one ask.
+      inTheSet = 2;
+      rerender({ moved: 1 });
+      await waitFor(() =>
+        expect(Object.values(result.current[0]).every((one) => one.budget.skills === 2)).toBe(true),
+      );
+      expect(asked).toEqual([
+        { cmd: "chats_skills", sessions: open },
+        { cmd: "chats_skills", sessions: open },
+      ]);
+    },
+  );
+
   it("reads a restarted chat's set, which takes the old session's place, and lets the old one go (#4094)", async () => {
-    mockIPC((cmd, args) => {
+    mockEachIPC((cmd, args) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       const session = (args as { session: number }).session;
       // The new run started with a router that fell back, which the old one's had not.
@@ -693,10 +725,9 @@ describe("the Skills chip on a chat's pane", () => {
           session === 7 ? { router: "ext", ms: 900, fell_back: true, said: "Fell back." } : null,
       };
     });
-    const { result, rerender } = renderHook(
-      ({ sessions }) => useChatSkillSets("p", sessions, true),
-      { initialProps: { sessions: [4] } },
-    );
+    const { result, rerender } = renderHook(({ sessions }) => useChatSkillSets("p", sessions), {
+      initialProps: { sessions: [4] },
+    });
     await waitFor(() => expect(result.current[0][4]?.budget.skills).toBe(4));
     rerender({ sessions: [7] });
     await waitFor(() => expect(result.current[0][7]?.routing?.fell_back).toBe(true));
@@ -705,14 +736,13 @@ describe("the Skills chip on a chat's pane", () => {
 
   it("keeps the latest answer where two reads of one chat land out of order (#4094)", async () => {
     const answers: ((said: ChatSkills) => void)[] = [];
-    mockIPC((cmd) => {
+    mockEachIPC((cmd) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       return new Promise<ChatSkills>((resolve) => answers.push(resolve));
     });
-    const { result, rerender } = renderHook(
-      ({ moved }) => useChatSkillSets("p", [4], true, {}, moved),
-      { initialProps: { moved: 0 } },
-    );
+    const { result, rerender } = renderHook(({ moved }) => useChatSkillSets("p", [4], {}, moved), {
+      initialProps: { moved: 0 },
+    });
     await waitFor(() => expect(answers).toHaveLength(1));
     rerender({ moved: 1 });
     await waitFor(() => expect(answers).toHaveLength(2));
@@ -724,16 +754,15 @@ describe("the Skills chip on a chat's pane", () => {
 
   it("keeps a chat's set where a read again is refused (#4094)", async () => {
     let refuse = false;
-    mockIPC((cmd) => {
+    mockEachIPC((cmd) => {
       if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
       // The core's refusal, as a command's `Err` reaches the window.
       if (refuse) return Promise.reject("the plane is not held");
       return skills([], BUDGET);
     });
-    const { result, rerender } = renderHook(
-      ({ moved }) => useChatSkillSets("p", [4], true, {}, moved),
-      { initialProps: { moved: 0 } },
-    );
+    const { result, rerender } = renderHook(({ moved }) => useChatSkillSets("p", [4], {}, moved), {
+      initialProps: { moved: 0 },
+    });
     await waitFor(() => expect(result.current[0][4]?.budget.skills).toBe(3));
     refuse = true;
     rerender({ moved: 1 });
@@ -741,23 +770,6 @@ describe("the Skills chip on a chat's pane", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
     expect(result.current[0][4]?.budget.skills).toBe(3);
-  });
-
-  it("lets go of a chat restarted while the Skill studio was off (#4094)", async () => {
-    mockIPC((cmd, args) => {
-      if (cmd !== "chat_skills") throw new Error(`unexpected ${cmd}`);
-      return skills([], { ...BUDGET, skills: (args as { session: number }).session });
-    });
-    const { result, rerender } = renderHook(
-      ({ sessions, on }) => useChatSkillSets("p", sessions, on),
-      { initialProps: { sessions: [4], on: true } },
-    );
-    await waitFor(() => expect(result.current[0][4]?.budget.skills).toBe(4));
-    rerender({ sessions: [4], on: false });
-    rerender({ sessions: [7], on: false });
-    rerender({ sessions: [7], on: true });
-    await waitFor(() => expect(result.current[0][7]?.budget.skills).toBe(7));
-    expect(Object.keys(result.current[0])).toEqual(["7"]);
   });
 });
 

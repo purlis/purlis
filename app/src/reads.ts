@@ -247,6 +247,9 @@ export const READS = {
   // Asked again as a chat's skills move (#4094): an ask after a move is never handed the read
   // from before it. Its asks at once, a pane's chip and the Skills view's, share one.
   chatSkills: readOf("chatSkills", "withinOneTick", []),
+  // Every open chat's set in one ask (#2786), read again as chatSkills is, so a window's reads
+  // never grow with its chats.
+  chatsSkills: readOf("chatsSkills", "withinOneTick", []),
   // A pane's notices, read as the pane is given the chat, and the second again as a chat starts or
   // ends (its reader's `again`): not as the project comes back.
   chatSkillsMissing: readOf("chatSkillsMissing", "whileInFlight", [], { followed: true }),

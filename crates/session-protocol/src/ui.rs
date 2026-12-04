@@ -871,8 +871,6 @@ pub const WINDOW_ONLY: &[&str] = &[
     // This machine's browser limits (#2023): the person's to read and set, in their window.
     "browser_limits",
     "set_browser_limit",
-    // This machine's Skill studio preview (#2765): the person's to turn on, in their window.
-    "set_skill_studio_on",
     // Share in the Skill studio (#2767): moves a local skill into the shared folder, so the next
     // save commits it to the team. The person's own press in their window.
     "skill_share",
@@ -1615,6 +1613,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "chat_skill_runs",
     // The skills Use skill… offers a chat, and its skill budget (#2775): a read.
     "chat_skills",
+    // Every open chat's skills in one ask, each as `chat_skills` answers it (#2786): a read.
+    "chats_skills",
     // The repo skills of a chat's branch folder, for the Skills view alone (#4326): a read.
     "chat_branch_folder_skills",
     "chat_states",
@@ -1821,7 +1821,6 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "skill_runs",
     "skill_stats",
     "skill_studio",
-    "skill_studio_on",
     "skill_templates",
     "skill_text",
     "skill_users",

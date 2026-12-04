@@ -94,7 +94,7 @@ const MOUNTS = 20;
  *  built again sent 49, all of them then. */
 const COMMANDS_AT_ONCE = 10;
 /** The most it may send in all where each tab holds one pane, with what it reads again once it
- *  is painted: 19, each named in {@link SWITCH_ASKS} and {@link PANE_ASKS}. Since #5375 the
+ *  is painted: 20, each named in {@link SWITCH_ASKS} and {@link PANE_ASKS}. Since #5375 the
  *  project in front draws its workspace's own folder, so that folder is read again
  *  (`workspace_tree`) and watched (`files_watch`, one for every tree the switch changed) behind
  *  the paint. Since Q308 it reads its `[policy]` once (`project_policy_state`), for the Notice of
@@ -102,13 +102,16 @@ const COMMANDS_AT_ONCE = 10;
  *  (`sandbox_state`), for the Notice of its old forge token lines. A save standing older than a
  *  beat is read once more as its project comes back (`plane_saving`, #6246), which the window's
  *  clock held still here keeps out. A pane's notices are read as the pane is given its chat and
- *  as the core says the chat moved, never as its project comes back (FS-W4b, #7913). */
-const COMMANDS = 19;
+ *  as the core says the chat moved, never as its project comes back (FS-W4b, #7913). Since #2786
+ *  the Skill studio is always on, and the project in front reads its chats' changed-since-start
+ *  marks once (`chats_plane_updated`), one read however many panes share it. */
+const COMMANDS = 20;
 /** What a switch reads for the window, once, however many panes the tab in front holds. */
 const SWITCH_ASKS: Readonly<Record<string, number>> = {
   artifact_pins: 1,
   chats_level_why: 1,
   chats_on_older_sandbox: 1,
+  chats_plane_updated: 1,
   clones_to_vouch: 1,
   files_watch: 1,
   harness_cards: 1,

@@ -173,6 +173,13 @@ type Measured = {
  *   W4b, 39: `chat_hibernated` twice for each pane. Before W1, 70: the 30 more were the notices'
  *   20 listens and 10 unlistens. The two panes' `signing_waiting`, shared since H6, is one ask:
  *   counted twice until W0 measured the window with its reads shared.
+ * - **The Skill studio, always on since its flag went** (#2786), adds a fixed few per window,
+ *   none per chat: its listener for a prompt's routing (`chat-prompt-routing`, 76 listeners), by
+ *   which a chat's chip is read again as its router falls back; every open chat's skill set read
+ *   in one ask, `chats_skills`, as what a set is made of moves (`views`, and a change the core
+ *   could not place, 30) and for the new chat a start opens; and the Skills view's `skill_drafts`
+ *   and the changed-since-start marks' `chats_plane_updated`, once each as a pane is given a chat
+ *   (15) and as a chat starts (42). Read one chat at a time, the sets were 50 asks at 50 chats.
  */
 const BASELINE: Omit<Measured, "listensOnLoad"> = {
   listeners: {
@@ -190,6 +197,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "chat-mcp-failed": 1,
     "chat-move": 1,
     "chat-project-settings-changed": 1,
+    "chat-prompt-routing": 1,
     "chat-restored": 1,
     "chat-sandbox-blocked": 1,
     "chat-stop": 1,
@@ -317,6 +325,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     },
     views: {
       artifact_pins: 1,
+      chats_skills: 1,
     },
     "not known": {
       alerts_everywhere: 1,
@@ -326,6 +335,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
       chats_level_why: 1,
       chats_on_older_sandbox: 1,
       chats_plane_updated: 1,
+      chats_skills: 1,
       clones_to_vouch: 1,
       curation_offers: 1,
       dispatch_arrival: 1,
@@ -383,10 +393,12 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     chat_lost_with_the_host: 1,
     chat_skills_missing: 1,
     chat_usage: 2,
+    chats_plane_updated: 1,
     dispatch_arrival: 1,
     mcp_failures: 1,
     persona_grants_held: 1,
     signing_waiting: 1,
+    skill_drafts: 1,
     task_quiet: 1,
     tasks_sharing_a_folder: 1,
     window_layout: 1,
@@ -398,6 +410,8 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     chat_order: 1,
     chat_skills_missing: 2,
     chat_usage: 4,
+    chats_plane_updated: 1,
+    chats_skills: 1,
     dispatch_arrival: 1,
     dispatch_grants_needed: 1,
     finished_tasks: 1,
@@ -410,6 +424,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     project_settings: 1,
     rules_made: 1,
     signing_waiting: 1,
+    skill_drafts: 1,
     start_chat: 1,
     start_chat_step: 1,
     start_details: 1,
