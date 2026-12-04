@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796357073686,
+  "lastUpdate": 1796366297829,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68082,6 +68082,48 @@ window.BENCHMARK_DATA = {
             "value": 101.786203,
             "unit": "ms",
             "extra": "median of 5 runs: 101.119, 101.465, 101.786, 102.148, 102.433 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "19d14c89eb33b49dc5775fe69aa3425d9c3a769b",
+          "message": "CI speed: macOS scenario parts dealt from measured spec times, specs set up their own sides (#8823) (#8873)\n\n* macOS scenario parts are dealt by each spec's measured time, not cut by name (#8823)\n\nThe four macOS parts' cuts of 2026-10-28 had drifted to 18.9 / 13.8 / 9.9 / 9.1 min\nof specs, and part 1 sat on main's critical path. They are now dealt from\napp/e2e/spec-times.json (each spec's median over 8 green main runs): longest first\ninto the lightest part, each part in name order. 12.95 / 12.93 / 12.95 / 12.95 min.\n\ntools/spec-times.mjs writes that file again from the parts' job logs through gh.\nwdio.conf.ts deals only the specs the run runs, so excluded ones weigh nothing.\nLinux's 2- and 3-part cuts are unchanged.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z0HMM96C4NT88P86EEYEER\nPurlis-Persona: steward\n\n* Scenario specs set up the sides, project and refusal they need, so a part dealt by time passes (#8823)\n\nThe first merge-queue run of the dealt parts (47207535434) failed five specs on macOS, each\nbecause a spec that used to run before it no longer did:\n\n- status-line: motion.e2e.ts leaves the right side away; under the old cuts motion ran in\n  part 1 and status-line in part 3. Its last case now opens both sides first, puts them back\n  in a finally (its retry had found the left one away too), and leaves them as found.\n- make-it-a-project: first-task.e2e.ts used to make this machine's project first. Now the\n  plain repo is the first one taken in, and with no origin the core asks which forge\n  (firstrun::local_plane_ensured), so the offer stays up. The repo gets an origin, as\n  first-task's has.\n- pane-crumbs: every green run measured it after motion had put the right side away. With it\n  out, roomForTwoPanes leaves each pane its 300 px floor and the narrow cases' state runs past\n  the line. It now sets the sides as they were measured (left out, right away) and puts them\n  back after.\n- skill-studio-approve-in-place: pressed the first Approve and start… on the status card,\n  which was curation-approve-in-place's refusal. It now presses its own, by cause\n  (result:skill-chat:). Its first after now clears a dialog left up, which had failed it and\n  skipped the hook that puts charter.local.toml back; and the profile is added once only,\n  since the retry's second table of that name left a Local file nothing could start in.\n- tab-strip-centre: failed only on that broken Local file.\n\nsides.ts gains sideAs / sideAsFound for a side as a spec needs it. parts.ts says what a spec\nmay rely on: one app process serves a part, so the window carries what the spec before left.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z0HMM96C4NT88P86EEYEER\nPurlis-Persona: steward\n\n* skill-studio-approve-in-place finds its offer by the result's data-from, and starts with its profile unapproved (#8873)\n\nCause: the spec's XPath, //*[starts-with(@data-cause, \"result:skill-chat:\")]//button, could never match. A kept result is always drawn as a card (resultOf always gives a title), and a card's data-cause sits on its sentence (NoticeMessage), beside the ButtonRow of its ways and not around it. In the old order the unnarrowed XPath pressed whichever Approve and start… came first on the card. In the dealt part that was the curation spec's leftover offer. The narrowing in 09330b7439 then matched nothing, in any order.\n\nFix: the offer is the newest under the box ActionResultNotice draws with data-from=\"skill-chat\". SkillChatApproval.test.tsx renders the refusal as the status card does and holds that XPath. It was seen red with the data-cause XPath and green with data-from. The spec also takes its profile's approval out of the project's record before it starts and puts the record back after (acting.ts unapproved), waits until Try it's picker says the profile, and on a miss says what the card held and how many chats started.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z8N5RHP2ZWSGVMWDB70791\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T05:37:21Z",
+          "tree_id": "92d6161e8055cd055d25e92ccba87a40e2f5e6db",
+          "url": "https://github.com/purlis/purlis/commit/19d14c89eb33b49dc5775fe69aa3425d9c3a769b"
+        },
+        "date": 1796366289413,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3586595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.347, 0.356, 0.359, 0.363, 0.369 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2980625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.248, 16.267, 16.298, 16.310, 16.399 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.88800649999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.622, 101.527, 101.888, 102.290, 102.294 ms"
           }
         ]
       }
