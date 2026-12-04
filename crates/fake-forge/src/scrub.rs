@@ -17,17 +17,23 @@
 //!   has it), a GitHub or GitLab token's shape (and every shape
 //!   `purlis_core::secretshape::token_kind` knows), a JWT, a signed query string or a credential
 //!   in a query, a URL that holds a password, a credential header, any string under a key that
-//!   names a secret, and an e-mail address that names somebody. Each string is read as it is,
-//!   URL-decoded, unescaped (`@`, `&#64;`), base64-decoded (either alphabet, at every
-//!   offset, with wrapped lines joined), hex-decoded and, when it is a JSON document itself,
-//!   parsed, up to [`DEPTH`] layers deep; text still encoded past that is refused.
+//!   names a secret (as a JSON field or as a JSON fragment in text), and an e-mail address that
+//!   names somebody. Each string is read as it is, URL-decoded and unescaped (`@`, `&#64;`),
+//!   base64-decoded (either alphabet, at every offset, with wrapped lines joined), hex-decoded
+//!   and, when it is a JSON document itself, parsed, up to [`DEPTH`] layers deep; text still
+//!   encoded past that is refused. An escape costs no layer: its decoding is shorter than the
+//!   text, so the text it is in is read again at the same depth. A decoding that does not read as
+//!   text is held to every rule but the e-mail one, which random bytes would break by chance.
 //!
-//! A capture's file is read back through [`check_capture_text`]: the check over the parsed
-//! document and over the raw text (so a duplicate key cannot hide a value), then its shape, with
-//! an unknown field anywhere refused. It is written only through [`Capture::to_checked_json`]
-//! (the nightly's upload, with its token) or [`Capture::to_blessed_json`] (bless): none of a
-//! capture's types is `Serialize`, so nothing else can write one, and the PR test [`check_tree`]
-//! holds every committed capture, client capture and contract recording to the same check.
+//! A capture's file is read back through [`check_capture_text`]: a duplicate key anywhere is
+//! refused (serde keeps its last value, so the first would pass unread), then the check, then
+//! its shape, with an unknown field anywhere refused. It is written only through
+//! [`Capture::to_checked_json`] (the nightly's upload, with its token) or
+//! [`Capture::to_blessed_json`] (bless): none of a capture's types is `Serialize`, so nothing
+//! else can write one, and the PR test [`check_tree`] holds every committed capture, client
+//! capture and contract recording to the same check. **The nightly's upload (A7c) calls
+//! `to_checked_json`, never `to_blessed_json`:** only the first holds the nightly token's own
+//! value, which has no shape the check could know otherwise.
 //!
 //! **What the check does not know.** A private repository's name, a login and an IP address
 //! have no shape the check could refuse: only the projection keeps them out. A
@@ -157,6 +163,8 @@ pub enum Why {
     UrlCredential,
     /// Text still encoded once [`DEPTH`] layers are read.
     TooDeep,
+    /// A JSON document with a key twice, whose first value the parsed document no longer holds.
+    DuplicateKey,
 }
 
 /// A capture the scrubber will not write: where, as a JSON pointer, and why. Never the value.
@@ -186,6 +194,10 @@ impl std::fmt::Display for Refusal {
             Why::TooDeep => write!(
                 f,
                 "{at}: is still encoded after {DEPTH} layers, more than the check reads"
+            ),
+            Why::DuplicateKey => write!(
+                f,
+                "{at}: holds a JSON document with a duplicate key, which could hide a value"
             ),
         }
     }
@@ -360,7 +372,7 @@ fn walk(value: &Value, at: &str, token: Option<&str>, depth: u8) -> Result<(), R
                 return Err(refusal(at, Why::CredentialHeader));
             }
             read(key, at, token, depth)?;
-            if field.as_str().is_some_and(|value| !a_stand_in(value)) && names_a_secret(key) {
+            if names_a_secret(key) && holds_a_secret(field) {
                 return Err(refusal(at, Why::SecretKey));
             }
             walk(field, &format!("{at}/{}", pointer(key)), token, depth)
@@ -369,76 +381,200 @@ fn walk(value: &Value, at: &str, token: Option<&str>, depth: u8) -> Result<(), R
     }
 }
 
-/// A key whose string value is a secret whatever its shape: one that ends in `token`, `secret`,
-/// `password`, `passwd`, `private_key` or `credential(s)`, in any case. No key is excepted: an
-/// answer purlis projects never needs one (a GraphQL `pageInfo` cursor is `endCursor`, GitLab's
-/// keyset `page_token` travels in the `Link` header, not under a key), so an exception could
-/// only let a secret through. Only the value can be excepted, by [`a_stand_in`].
+/// A key whose value holds a secret whatever its shape: one that ends in `token(s)`, `secret`,
+/// `password`, `passwd`, `private_key`, `credential(s)`, `api_key`/`apikey`, `secret_key`,
+/// `access_key` or `token_value`, in any case. No key is excepted: an answer purlis projects
+/// never needs one (a GraphQL `pageInfo` cursor is `endCursor`, GitLab's keyset `page_token`
+/// travels in the `Link` header, not under a key), so an exception could only let a secret
+/// through. Only the value can be excepted, by [`a_stand_in`].
 fn names_a_secret(key: &str) -> bool {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     ONCE.get_or_init(|| {
-        Regex::new(r"(?i)(?:token|secret|password|passwd|private_key|credentials?)$")
-            .expect("a pattern this module wrote")
+        Regex::new(concat!(
+            r"(?i)(?:tokens?|secret|password|passwd|private_key|credentials?|api_?key|secret_key",
+            r"|access_key|token_value)$",
+        ))
+        .expect("a pattern this module wrote")
     })
     .is_match(key)
 }
 
-/// A fixture's stand-in for a secret, which no forge issues: two or more words of small letters
-/// joined by `-`, with no digit and no capital (`minted-for-api`, as the contract recordings of
-/// an App's installation token hold it). A token, a client secret or a runner's token is random,
-/// so it has a digit or a capital; an empty value and a single word are still refused.
+/// Whether a value under a key that [`names_a_secret`] holds one: a string that is not
+/// [`a_stand_in`], a list with one, or an object whose `value` holds one (`{token: {value}}`).
+/// A number, a boolean, `null` and an object of other fields (`{token: {expires_at}}`) hold
+/// none.
+fn holds_a_secret(value: &Value) -> bool {
+    match value {
+        Value::String(text) => !a_stand_in(text),
+        Value::Array(items) => items.iter().any(holds_a_secret),
+        Value::Object(fields) => fields.get("value").is_some_and(holds_a_secret),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+/// A value that holds no secret, though a telling key names one: an empty string (GitHub's
+/// repository answer holds `temp_clone_token: ""`), `true` or `false`, a shell or GraphQL
+/// variable's name (`$TOKEN`, `${TOKEN}`), and a fixture's stand-in, which no forge issues: two
+/// or more words of small letters joined by `-`, with no digit and no capital (`minted-for-api`,
+/// as the contract recordings of an App's installation token hold it). A token, a client secret
+/// or a runner's token is random, so it has a digit or a capital; a single word is still
+/// refused.
 fn a_stand_in(value: &str) -> bool {
     static ONCE: OnceLock<Regex> = OnceLock::new();
-    ONCE.get_or_init(|| Regex::new(r"\A[a-z]+(?:-[a-z]+)+\z").expect("a pattern this module wrote"))
-        .is_match(value)
+    ONCE.get_or_init(|| {
+        Regex::new(r"\A(?:|true|false|\$\{?[A-Z_][A-Z0-9_]*\}?|[a-z]+(?:-[a-z]+)+)\z")
+            .expect("a pattern this module wrote")
+    })
+    .is_match(value)
+}
+
+/// Whether `text` holds a JSON fragment with a telling key, `"token": "…"`, outside a document
+/// [`read`] parses: in a log line, or in text that is not JSON as a whole.
+fn a_secret_fragment(text: &str) -> bool {
+    static ONCE: OnceLock<Regex> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        Regex::new(r#"\\?"(?P<key>[A-Za-z0-9_.-]{1,64})\\?"\s*:\s*\\?"(?P<value>[^"\\]*)\\?""#)
+            .expect("a pattern this module wrote")
+    })
+    .captures_iter(text)
+    .any(|caps| names_a_secret(&caps["key"]) && !a_stand_in(&caps["value"]))
 }
 
 /// `text`, as it is and as each encoding it may be in decodes. Past [`DEPTH`] layers, text that
 /// still decodes is refused rather than passed unread.
+///
+/// Its escapes (`%XX`, `&#64;`, `\u0040`) are decoded together, and the decoding is read at the
+/// same depth when it is shorter than `text`, which it is unless a `%XX` decodes to a byte that
+/// is not UTF-8: so one `%20` deep in a document does not cost the whole document a layer, and
+/// the reading still ends, since each one is shorter.
 fn read(text: &str, at: &str, token: Option<&str>, depth: u8) -> Result<(), Refusal> {
-    if let Some(why) = rule(text, token) {
+    if let Some(why) = rule(text, token, true) {
         return Err(refusal(at, why));
+    }
+    if let Some(unescaped) = unescaped(text) {
+        if unescaped.len() < text.len() {
+            read(&unescaped, at, token, depth)?;
+        } else if depth >= DEPTH {
+            return Err(refusal(at, Why::TooDeep));
+        } else {
+            read(&unescaped, at, token, depth + 1)?;
+        }
     }
     let json = {
         let trimmed = text.trim_start();
-        (trimmed.starts_with('{') || trimmed.starts_with('['))
-            .then(|| serde_json::from_str::<Value>(text).ok())
-            .flatten()
-            .filter(|inner| inner.is_object() || inner.is_array())
-    };
-    let escaped = [percent_decoded(text), unescaped(text)];
-    let decoded = decodings(text);
-    if depth >= DEPTH {
-        let encoded = json.is_some()
-            || escaped.iter().any(Option::is_some)
-            || decoded.iter().any(|d| d.is_text);
-        if encoded {
-            return Err(refusal(at, Why::TooDeep));
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            match parse(text) {
+                Parsed::Json(inner) => Some(inner).filter(|i| i.is_object() || i.is_array()),
+                Parsed::DuplicateKey => return Err(refusal(at, Why::DuplicateKey)),
+                Parsed::NotJson => None,
+            }
+        } else {
+            None
         }
-        // What does not read as text is still held to the rules, never decoded further.
-        return decoded
-            .iter()
-            .find_map(|d| rule(&d.text, token))
-            .map_or(Ok(()), |why| Err(refusal(at, why)));
+    };
+    let decoded = decodings(text);
+    if depth >= DEPTH && (json.is_some() || decoded.iter().any(|d| d.is_text)) {
+        return Err(refusal(at, Why::TooDeep));
     }
     if let Some(inner) = json {
         walk(&inner, at, token, depth + 1)?;
     }
-    for text in escaped.into_iter().flatten() {
-        read(&text, at, token, depth + 1)?;
-    }
     for decoded in decoded {
         if decoded.is_text {
             read(&decoded.text, at, token, depth + 1)?;
-        } else if let Some(why) = rule(&decoded.text, token) {
+        } else if let Some(why) = rule(&decoded.text, token, false) {
+            // What does not read as text is held to the rules, never decoded further, and never
+            // to the e-mail one: random bytes hold an `@` between letters by chance.
             return Err(refusal(at, why));
         }
     }
     Ok(())
 }
 
-/// The first rule `text` breaks, read as it is.
-fn rule(text: &str, token: Option<&str>) -> Option<Why> {
+/// A JSON document, read with a duplicate key refused.
+enum Parsed {
+    Json(Value),
+    DuplicateKey,
+    NotJson,
+}
+
+/// `text` as a JSON document. serde keeps a duplicate key's last value, so a document is read a
+/// second time with [`NoDuplicate`], which refuses one.
+fn parse(text: &str) -> Parsed {
+    match serde_json::from_str::<Value>(text) {
+        Err(_) => Parsed::NotJson,
+        Ok(_) if serde_json::from_str::<NoDuplicate>(text).is_err() => Parsed::DuplicateKey,
+        Ok(value) => Parsed::Json(value),
+    }
+}
+
+/// A JSON document read only to refuse a key that an object holds twice.
+struct NoDuplicate;
+
+impl<'de> Deserialize<'de> for NoDuplicate {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_any(NoDuplicate)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for NoDuplicate {
+    type Value = NoDuplicate;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i128<E>(self, _: i128) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u128<E>(self, _: u128) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut items: A) -> Result<Self, A::Error> {
+        while items.next_element::<NoDuplicate>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut fields: A) -> Result<Self, A::Error> {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(key) = fields.next_key::<String>()? {
+            if !seen.insert(key) {
+                return Err(serde::de::Error::custom("a duplicate key"));
+            }
+            fields.next_value::<NoDuplicate>()?;
+        }
+        Ok(self)
+    }
+}
+
+/// The first rule `text` breaks, read as it is; the e-mail rule only when `email`, for text.
+fn rule(text: &str, token: Option<&str>, email: bool) -> Option<Why> {
     if token.is_some_and(|token| holds_the_token(text, token)) {
         return Some(Why::NightlyToken);
     }
@@ -461,7 +597,7 @@ fn rule(text: &str, token: Option<&str>) -> Option<Why> {
     if jwt().is_match(text) {
         return Some(Why::Token("a JWT"));
     }
-    if signed_query().is_match(text) {
+    if signed_query(text) {
         return Some(Why::SignedUrl);
     }
     if credential_header(text) {
@@ -470,9 +606,13 @@ fn rule(text: &str, token: Option<&str>) -> Option<Why> {
     if userinfo().is_match(text) {
         return Some(Why::UrlCredential);
     }
-    if email()
-        .captures_iter(text)
-        .any(|caps| !may_be_written(text, &caps))
+    if a_secret_fragment(text) {
+        return Some(Why::SecretKey);
+    }
+    if email
+        && email_address()
+            .captures_iter(text)
+            .any(|caps| !may_be_written(text, &caps))
     {
         return Some(Why::Email);
     }
@@ -499,7 +639,9 @@ fn holds_the_token(text: &str, token: &str) -> bool {
 /// not a letter, followed by any token character (a token's shape at any length, where
 /// `token_kind` asks for sixteen characters after the prefix and nothing but a blank or a
 /// symbol before it), so `laughs_at` holds none; and anywhere, even glued to a word, followed
-/// by thirty or more, as long as a whole token and longer than any word.
+/// by twenty or more, as long as a legacy GitLab token. Glued, a GitHub prefix is followed only
+/// by what its token holds (letters and digits; `_` too after `github_pat_`), so a snake-case
+/// name that has `ghs_` in it (`weighs_in_kilograms_and_pounds`) holds none.
 fn forge_token() -> &'static Regex {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     ONCE.get_or_init(|| {
@@ -508,7 +650,7 @@ fn forge_token() -> &'static Regex {
         let gitlab = r"(?:glpat|gloas|gldt|glrtr|glrt|glcbt|glptt|glft|glimt|glagent|glwt|glsoat|glffct)-|GR1348941";
         let github = r"gh[pousr]_|github_pat_";
         Regex::new(&format!(
-            r"(?:^|[^A-Za-z])(?P<token>(?:{github}|{gitlab})[A-Za-z0-9_-])|(?P<whole>(?:{github}|{gitlab})[A-Za-z0-9_-]{{30,}})"
+            r"(?:^|[^A-Za-z])(?P<token>(?:{github}|{gitlab})[A-Za-z0-9_-])|(?P<whole>gh[pousr]_[A-Za-z0-9]{{20,}}|github_pat_[A-Za-z0-9_]{{20,}}|(?:{gitlab})[A-Za-z0-9_-]{{20,}})"
         ))
         .expect("a pattern this module wrote")
     })
@@ -524,27 +666,59 @@ fn jwt() -> &'static Regex {
 }
 
 /// A signed URL's query or a credential in one: an S3 or a Google Cloud Storage signature or
-/// credential, and a parameter named exactly as a signature, a token, an OAuth code or secret,
-/// a password or an API key is named, right after `?`, `&`, `;` or `#` (so `page_token=` and
-/// `signature=verified` in prose pass); and GitLab's session cookie anywhere.
-fn signed_query() -> &'static Regex {
-    static ONCE: OnceLock<Regex> = OnceLock::new();
-    ONCE.get_or_init(|| {
+/// credential, GitLab's session cookie anywhere, and a parameter right after `?`, `&`, `;`, `#`
+/// or a line's start (so `signature=verified` in prose passes) named as a credential is: any
+/// name that ends in `token` (`feed_token`, `X-Amz-Security-Token`), `secret`, `password`,
+/// `passwd` or `api_key`/`apikey`, but for the paging names `page_token`, `next_page_token` and
+/// `continuation_token`; a signature (`sig`, `signature`, `urlsignature`, `hmac`) or a `jwt`;
+/// and `code`, `key` or `auth` with a value of eight characters or more (so `?key=value` and an
+/// empty `?code=` pass). After a blank, in prose, a name of the first kind is refused only with a
+/// value that looks like a credential (`password=hunter2hunter2`).
+fn signed_query(text: &str) -> bool {
+    static FIXED: OnceLock<Regex> = OnceLock::new();
+    static PARAM: OnceLock<Regex> = OnceLock::new();
+    let fixed = FIXED.get_or_init(|| {
         Regex::new(concat!(
             r"(?i)x-amz-signature|x-amz-credential|x-goog-signature|x-goog-credential",
             r"|_gitlab_session=",
-            r"|(?:^|[?&;#])(?:sig|signature|urlsignature|token|access_token|private_token",
-            r"|refresh_token|id_token|jwt|code|client_secret|password|key)=",
         ))
         .expect("a pattern this module wrote")
-    })
+    });
+    let param = PARAM.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?im)(?:^|[?&;#]|(?P<blank>[ \t]))",
+            r"(?P<name>[a-z0-9_-]*(?:token|secret|password|passwd|api_?key)",
+            r"|sig|signature|urlsignature|hmac|jwt|code|key|auth)",
+            r#"=(?P<value>[^&#;\s"'<>]*)"#,
+        ))
+        .expect("a pattern this module wrote")
+    });
+    fixed.is_match(text)
+        || param.captures_iter(text).any(|caps| {
+            let name = caps["name"].to_ascii_lowercase();
+            let value = &caps["value"];
+            let paging = ["page_token", "next_page_token", "continuation_token"];
+            let signature = ["sig", "signature", "urlsignature", "hmac", "jwt"];
+            let short = ["code", "key", "auth"];
+            if paging.contains(&name.as_str()) {
+                false
+            } else if short.contains(&name.as_str()) {
+                caps.name("blank").is_none() && value.chars().count() >= 8
+            } else if signature.contains(&name.as_str()) {
+                caps.name("blank").is_none()
+            } else {
+                caps.name("blank").is_none() || looks_like_a_credential(value)
+            }
+        })
 }
 
-/// A URL with a password in it: `scheme://user:pass@`.
+/// A URL with a password in it: `scheme://user:pass@`. Neither part holds `"`, `,` or `;`, so
+/// a URL with a port followed, in the same text, by an `@` (`"http://localhost:3000","remote":
+/// "git@…"`) is not read as one.
 fn userinfo() -> &'static Regex {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     ONCE.get_or_init(|| {
-        Regex::new(r"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")
+        Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@",;]+:[^/\s@",;]+@"#)
             .expect("a pattern this module wrote")
     })
 }
@@ -625,13 +799,14 @@ fn is_credential_header(key: &str) -> bool {
 }
 
 /// An address, in any script: the local part takes letters, marks and digits of any script and
-/// RFC 5322's symbols, the domain an IDN's labels.
-fn email() -> &'static Regex {
+/// RFC 5322's symbols (`=` among them), or is quoted (`"jane doe"@`); the `@` may be the
+/// fullwidth or the small one; the domain takes an IDN's labels.
+fn email_address() -> &'static Regex {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     ONCE.get_or_init(|| {
         Regex::new(concat!(
-            r"(?P<local>[\p{L}\p{M}\p{N}._%+!#$'*^`{|}~\[\]-]+)",
-            r"@(?P<domain>[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+)",
+            r#"(?P<local>"[^"\r\n]{1,64}"|[\p{L}\p{M}\p{N}._%+!#$'*^`{|}~=\[\]-]+)"#,
+            r"[@\x{FF20}\x{FE6B}](?P<domain>[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+)",
         ))
         .expect("a pattern this module wrote")
     })
@@ -639,51 +814,81 @@ fn email() -> &'static Regex {
 
 /// Whether an address may be written:
 ///
-/// - what only looks like one: a version (`actions/checkout@v4.1.7`, `react@18.2.0`), whose
-///   last label holds no letter;
+/// - what only looks like one: a version (`actions/checkout@v4.1.7`, `react@18.2.0`), or any
+///   name whose last label is not two letters or more (an IDN's `xn--` label aside). A number
+///   after a domain is a sentence's, not a version's: an address at `realcorp.io` followed by
+///   `.2026` (a year at a sentence's end) is still the address;
 /// - the `git@` of an SSH remote with its path (`git@host:owner/repo.git`,
 ///   `ssh://git@host/owner/repo.git`), which is no one's address;
-/// - a forge's noreply address (`users.noreply.github.com`, `users.noreply.gitlab.com`);
-/// - what `purlis_core::secretshape::names_nobody` says names nobody: a `noreply` local part, a
-///   domain or TLD reserved by RFC 2606 and 6761 (as the actual TLD, never a real domain with
-///   `.test` after it), `.internal`, `.local`, or an image's scale suffix (`@2x.png`).
+/// - a local part that is `noreply` or `no-reply` (never one that only starts so:
+///   `noreplyjane@` is somebody), and a forge's noreply domain (`users.noreply.github.com`,
+///   `noreply.github.com`, `users.noreply.gitlab.com`);
+/// - a domain RFC 2606 reserves (`example.com`, `.net`, `.org`), and a TLD RFC 2606 and 6761
+///   reserve as the actual TLD, never a real domain with `.test` after it (`.io.test`);
+/// - an image's scale suffix (`logo@2x.png`).
+///
+/// `.local` and `.internal` are not reserved here: git writes `name@Host.local` as a commit's
+/// author, a person's name and machine.
 fn may_be_written(text: &str, caps: &regex::Captures<'_>) -> bool {
+    static SCALE: OnceLock<Regex> = OnceLock::new();
     let whole = caps.get(0).expect("group 0 is always set on a match");
     let local = caps["local"].to_lowercase();
-    let domain = caps["domain"].to_lowercase();
-    let labels: Vec<&str> = domain.split('.').collect();
-    let tld = labels.last().copied().unwrap_or("");
-    if !tld.chars().any(char::is_alphabetic) {
+    let mut domain = caps["domain"].to_lowercase();
+    let a_word = |label: &str| label.chars().count() >= 2 && label.chars().all(char::is_alphabetic);
+    let labels: Vec<String> = domain.split('.').map(str::to_owned).collect();
+    let tld = labels.last().map_or("", String::as_str);
+    if tld.chars().all(|c| c.is_ascii_digit())
+        && labels.len() > 2
+        && a_word(labels[labels.len() - 2].as_str())
+    {
+        domain = labels[..labels.len() - 1].join(".");
+    } else if !(a_word(tld) || tld.starts_with("xn--")) {
         return true;
     }
+    let labels: Vec<&str> = domain.split('.').collect();
+    let tld = labels.last().copied().unwrap_or("");
     if local == "git" {
         return a_remote(text, whole.start(), whole.end());
     }
-    // Somebody's address with a reserved name after it (`.io.test`).
-    let reserved = [
-        "test",
-        "invalid",
-        "localhost",
-        "localdomain",
-        "example",
-        "local",
-        "internal",
+    if local == "noreply" || local == "no-reply" {
+        return true;
+    }
+    let forge_noreply = [
+        "users.noreply.github.com",
+        "noreply.github.com",
+        "users.noreply.gitlab.com",
     ];
-    if reserved.contains(&tld) && labels.len() > 2 {
-        let before = labels[labels.len() - 2];
+    let documentation = ["example.com", "example.net", "example.org"];
+    if forge_noreply.contains(&domain.as_str())
+        || documentation
+            .iter()
+            .any(|d| domain == *d || domain.ends_with(&format!(".{d}")))
+    {
+        return true;
+    }
+    let reserved = ["test", "invalid", "localhost", "localdomain", "example"];
+    if reserved.contains(&tld) {
+        // Somebody's address with a reserved name after it (`.io.test`).
+        let before = labels
+            .get(labels.len().wrapping_sub(2))
+            .copied()
+            .unwrap_or("");
         let public = [
             "com", "net", "org", "edu", "gov", "io", "dev", "app", "info", "biz",
         ];
-        if public.contains(&before)
-            || (before.len() == 2 && before.chars().all(char::is_alphabetic))
-        {
-            return false;
-        }
+        let behind_a_real_domain = labels.len() > 2
+            && (public.contains(&before)
+                || (before.len() == 2 && before.chars().all(char::is_alphabetic)));
+        return !behind_a_real_domain;
     }
-    let forge_noreply = ["users.noreply.github.com", "users.noreply.gitlab.com"]
-        .iter()
-        .any(|d| domain == *d);
-    forge_noreply || purlis_core::secretshape::names_nobody(whole.as_str())
+    SCALE
+        .get_or_init(|| {
+            Regex::new(
+                r"\A[0-9]+(?:\.[0-9]+)?x\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|heic)\z",
+            )
+            .expect("a pattern this module wrote")
+        })
+        .is_match(&domain)
 }
 
 /// Whether the `git@host` between `start` and `end` of `text` is an SSH remote: `:` and a path
@@ -724,10 +929,18 @@ fn percent_decoded(text: &str) -> Option<String> {
     decoded.then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
+/// `text` with its escapes decoded, when it has one: its `%XX` escapes, then its character
+/// escapes.
+fn unescaped(text: &str) -> Option<String> {
+    let percent = percent_decoded(text);
+    let characters = characters_unescaped(percent.as_deref().unwrap_or(text));
+    characters.or(percent)
+}
+
 /// `text` with its character escapes decoded, when it has one: a JSON or JavaScript `\uXXXX`
 /// and an HTML entity, numeric (`&#64;`, `&#x40;`) or one of the few named ones an address or
 /// a URL hides behind.
-fn unescaped(text: &str) -> Option<String> {
+fn characters_unescaped(text: &str) -> Option<String> {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     let escape = ONCE.get_or_init(|| {
         Regex::new(concat!(
@@ -799,12 +1012,16 @@ fn decoded(bytes: &[u8]) -> Decoded {
 ///
 /// Base64 is read in either alphabet, padded or not, at each of the four offsets a run may start
 /// at (so `blob_`, `id-` or `refs/` before it, all characters of its alphabet, do not misalign
-/// it), and split at `/`, `-` and `_` too (so a run that mixes the two alphabets is read). A text
-/// with blanks is read again with them taken out, so base64 wrapped across lines (60 columns in
-/// GitHub's contents API, 76 in MIME) is read whole. Hex is read at both offsets.
+/// it), and split at `/`, `-` and `_` too (so a run that mixes the two alphabets is read). A
+/// text is read again with what wraps lines taken out, so base64 wrapped across lines (60
+/// columns in GitHub's contents API, 76 in MIME) is read whole: blanks, a literal `\n`, `\r` or
+/// `\t` (a JSON string's escape, in text that is not JSON), a source file's `" +` between quoted
+/// lines, and a mail's `>` quote marks. Hex is read at both offsets, and as pairs joined by `:`.
 fn decodings(text: &str) -> Vec<Decoded> {
     static BASE64: OnceLock<Regex> = OnceLock::new();
     static HEX: OnceLock<Regex> = OnceLock::new();
+    static HEX_PAIRS: OnceLock<Regex> = OnceLock::new();
+    static WRAPS: OnceLock<Regex> = OnceLock::new();
     static ENGINES: OnceLock<[GeneralPurpose; 2]> = OnceLock::new();
     let base64 = BASE64.get_or_init(|| {
         Regex::new(r"[A-Za-z0-9+/_-]{8,}={0,2}").expect("a pattern this module wrote")
@@ -820,9 +1037,16 @@ fn decodings(text: &str) -> Vec<Decoded> {
             GeneralPurpose::new(&alphabet::URL_SAFE, config),
         ]
     });
-    let joined: Option<String> = text
-        .contains(char::is_whitespace)
-        .then(|| text.split_whitespace().collect());
+    let hex_pairs = HEX_PAIRS.get_or_init(|| {
+        Regex::new(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){7,}").expect("a pattern this module wrote")
+    });
+    let wraps = WRAPS.get_or_init(|| {
+        Regex::new(r#""[ \t]*\+\s*"|\\[nrt]|(?m:^[ \t]*>)|\s"#)
+            .expect("a pattern this module wrote")
+    });
+    let joined: Option<String> = wraps
+        .is_match(text)
+        .then(|| wraps.replace_all(text, "").into_owned());
     let mut runs: Vec<&str> = Vec::new();
     for text in std::iter::once(text).chain(joined.as_deref()) {
         for run in base64.find_iter(text) {
@@ -863,37 +1087,50 @@ fn decodings(text: &str) -> Vec<Decoded> {
     }
     for run in hex.find_iter(text) {
         for offset in 0..2 {
-            let part = &run.as_str()[offset..];
-            let bytes: Vec<u8> = part
-                .as_bytes()
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .filter_map(|pair| {
-                    std::str::from_utf8(pair)
-                        .ok()
-                        .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                })
-                .collect();
-            keep(bytes, &mut out);
+            keep(hex_bytes(&run.as_str()[offset..]), &mut out);
         }
+    }
+    for run in hex_pairs.find_iter(text) {
+        keep(hex_bytes(&run.as_str().replace(':', "")), &mut out);
     }
     out
 }
 
-/// Reads a capture's file: the check over the document and over its raw text (a duplicate key's
-/// first value is in the text and not in the parsed document), then the shape, with any field or
-/// header it does not know refused.
+/// The bytes a run of hex digits spells, two digits to a byte.
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|pair| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
+        .collect()
+}
+
+/// A file's text as a JSON document, held to [`check`], with a duplicate key refused (its first
+/// value is in the text and not in the parsed document).
+fn check_text(text: &str, token: Option<&str>) -> Result<Value, Refusal> {
+    let value = match parse(text) {
+        Parsed::Json(value) => value,
+        Parsed::DuplicateKey => return Err(refusal("", Why::DuplicateKey)),
+        Parsed::NotJson => return Err(refusal("", Why::NotJson)),
+    };
+    check(&value, token)?;
+    Ok(value)
+}
+
+/// Reads a capture's file: a duplicate key refused, the check over the document, then the shape,
+/// with any field or header it does not know refused.
 ///
 /// # Errors
 ///
-/// What [`check`] refuses, text that is not JSON, or a document not in a capture's shape.
+/// What [`check`] refuses, text that is not JSON or holds a duplicate key, or a document not in
+/// a capture's shape.
 pub fn check_capture_text(text: &str, token: Option<&str>) -> Result<Capture, Refusal> {
-    let value: Value = serde_json::from_str(text).map_err(|_| refusal("", Why::NotJson))?;
-    check(&value, token)?;
-    if let Some(why) = rule(text, token) {
-        return Err(refusal("", why));
-    }
+    let value = check_text(text, token)?;
     // serde's message can quote a value; the shape is named instead.
     let capture: Capture = serde_json::from_value(value).map_err(|_| {
         refusal(
@@ -1026,10 +1263,7 @@ pub fn check_tree(root: &Path) -> Checked {
                     Why::Shape("a file that is neither a recording nor the suite's code".into()),
                 ))
             } else {
-                serde_json::from_str(&text)
-                    .map_err(|_| refusal("", Why::NotJson))
-                    .and_then(|value| check(&value, None))
-                    .and_then(|()| rule(&text, None).map_or(Ok(()), |why| Err(refusal("", why))))
+                check_text(&text, None).map(|_| ())
             };
             if let Err(why) = verdict {
                 checked.refused.push(format!("{name}: {why}"));

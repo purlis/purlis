@@ -680,11 +680,12 @@ fn a_value_under_a_key_that_names_a_secret_is_refused_whatever_its_shape() {
         json!({ "token": { "expires_at": "2026" } }),
         // A fixture's stand-in, as the contract recordings of an installation token hold it.
         json!({ "token": "minted-for-api-and-web" }),
+        // An empty value holds nothing: GitHub's repository answer has `temp_clone_token: ""`.
+        json!({ "token": "" }),
     ] {
         check(&fine, None).unwrap_or_else(|r| panic!("{fine}: {r}"));
     }
     for value in [
-        "",
         "opaque",
         "xYz1AbC2dEf3GhI4jKl5",
         "0123456789abcdef",
@@ -764,7 +765,7 @@ fn a_duplicate_key_cannot_hide_a_secret_from_the_check() {
         r#"{{"captured":{{"date":"d","host":"h","run_id":"1","api_version":"v"}},"steps":[{{"step":"s","status":200,"headers":{{}},"body":"{token}","body":null}}]}}"#
     );
     let refusal = check_capture_text(&text, None).expect_err("refused");
-    assert!(matches!(refusal.why, Why::Token(_)), "{refusal}");
+    assert_eq!(refusal.why, Why::DuplicateKey, "{refusal}");
 }
 
 #[test]
@@ -944,8 +945,6 @@ fn a_word_that_holds_a_token_prefix_passes() {
 fn a_name_that_looks_like_an_address_passes() {
     for text in [
         at("logo", "2x.png"),
-        format!("pushed to {}", at("user", "host.docker.internal")),
-        at("foo", "bar.local"),
         format!("uses: {}", at("actions/checkout", "v4.1.7")),
         format!(
             "Bump {} to {}",
@@ -982,4 +981,225 @@ fn a_parameter_named_like_a_signature_passes() {
     ] {
         passes(text);
     }
+}
+
+// Round 3 (#8836 re-review): one test per finding, each seen red on 7d1f9560 first.
+
+/// A seeded xorshift, so a noise test reads the same values on every run.
+/// How many of each random value the noise test reads.
+const NOISE: usize = 20_000;
+
+struct Seeded(u64);
+
+impl Seeded {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn pick(&mut self, set: &[u8], n: usize) -> String {
+        (0..n)
+            .map(|_| char::from(set[usize::try_from(self.next() >> 24).expect("fits") % set.len()]))
+            .collect()
+    }
+
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.next().to_le_bytes()[3]).collect()
+    }
+}
+
+#[test]
+fn clean_random_values_and_a_binary_blob_are_never_refused() {
+    let mut rng = Seeded(0x9E37_79B9_7F4A_7C15);
+    let hex = b"0123456789abcdef";
+    let id = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut refused = Vec::new();
+    for _ in 0..NOISE {
+        for value in [rng.pick(hex, 40), rng.pick(hex, 64), rng.pick(id, 24)] {
+            if let Err(refusal) = check(&json!({ "v": value }), None) {
+                refused.push(format!("{value}: {refusal}"));
+            }
+        }
+    }
+    // A binary file as the contents API answers it, and the same bytes unwrapped.
+    let blob = STANDARD.encode(rng.bytes(1 << 20));
+    for content in [wrapped(&blob, 60, "\n"), blob] {
+        if let Err(refusal) = check(&json!({ "content": content, "encoding": "base64" }), None) {
+            refused.push(format!("a binary blob: {refusal}"));
+        }
+    }
+    assert_eq!(refused, Vec::<String>::new());
+}
+
+#[test]
+fn a_forge_token_glued_to_a_word_is_refused_from_twenty_characters() {
+    let body = "Zx9Q2mVb7Lk4Rt8Yw1Nc6Hp3Jd5Fs0Ga2Ue";
+    let ghp = fake(&["gh", "p_"].concat());
+    for text in [
+        format!("x{}{}", ["gl", "pat-"].concat(), &body[..20]),
+        format!("x{}{}", ["GR", "1348941"].concat(), &body[..20]),
+        format!("x{}", &ghp[..24]),
+        format!("x{}", &ghp[..33]),
+        format!("TOKEN{}", &ghp[..24]),
+    ] {
+        assert!(
+            matches!(refuses(&text, None).why, Why::Token(_)),
+            "{}",
+            &text[..7]
+        );
+    }
+}
+
+#[test]
+fn a_query_parameter_named_like_a_token_is_refused_but_a_page_token_passes() {
+    let value = "xYz91AbC2dEf3GhI4jKl";
+    for name in [
+        "feed_token",
+        "rss_token",
+        "job_token",
+        "oauth_token",
+        "registration_token",
+        "authenticity_token",
+        "runner_token",
+        "X-Amz-Security-Token",
+        "api_key",
+        "apikey",
+        "passwd",
+    ] {
+        let url = format!("https://h.test/p?x=1&{name}={value}");
+        assert_eq!(refuses(&url, None).why, Why::SignedUrl, "{name}");
+    }
+    for text in [
+        format!("a=1\ntoken={value}\n"),
+        "login with password=hunter2hunter2 please".to_owned(),
+    ] {
+        assert_eq!(refuses(&text, None).why, Why::SignedUrl, "{text}");
+    }
+    for name in ["page_token", "next_page_token", "continuation_token"] {
+        passes(&format!("https://h.test/p?x=1&{name}={value}"));
+    }
+}
+
+#[test]
+fn an_empty_or_placeholder_value_under_a_telling_key_passes() {
+    for fine in [
+        json!({ "id": 1, "temp_clone_token": "" }),
+        json!({ "next_page_token": "" }),
+        json!({ "variables": { "token": "$TOKEN" } }),
+        json!({ "has_secret": "false" }),
+    ] {
+        check(&fine, None).unwrap_or_else(|r| panic!("{fine}: {r}"));
+    }
+}
+
+#[test]
+fn a_local_url_beside_a_remote_is_no_url_password() {
+    passes(r#"{"url":"http://localhost:3000","remote":"git@github.com:o/r.git"}"#);
+    passes("see http://localhost:8080,cc:@octocat");
+    passes("proxy=http://127.0.0.1:8080;owner=@purlis-fixture");
+}
+
+#[test]
+fn an_escape_deep_in_a_document_costs_no_layer_for_the_rest() {
+    let three =
+        json!({ "b": json!({ "c": json!({ "d": "a%20b" }).to_string() }).to_string() }).to_string();
+    let four = json!({ "a": three.clone() }).to_string();
+    let entity =
+        json!({ "a": json!({ "b": json!({ "c": json!({ "d": "a&amp;b" }).to_string() }).to_string() }).to_string() })
+            .to_string();
+    for text in [three, four, entity] {
+        passes(&text);
+    }
+}
+
+#[test]
+fn a_secret_under_a_telling_key_in_a_list_an_object_or_a_fragment_is_refused() {
+    let opaque = "AABBCCDDEEFFGGHHIIJJKKLLMMNNO";
+    for value in [
+        json!({ "tokens": [opaque] }),
+        json!({ "token": { "value": opaque } }),
+        json!({ "api_key": opaque }),
+        json!({ "secret_key": opaque }),
+        json!({ "token_value": opaque }),
+        json!(format!(r#"reply {{"token":"{opaque}"}} ok"#)),
+    ] {
+        assert_eq!(refused(&value, None).why, Why::SecretKey, "{value}");
+    }
+}
+
+#[test]
+fn a_duplicate_key_is_refused_whatever_its_first_value() {
+    let token = fake(&["gh", "p_"].concat());
+    let head = r#"{"captured":{"date":"d","host":"h","run_id":"1","api_version":"v"},"steps":[{"step":"s","status":200,"headers":{},"#;
+    for body in [
+        format!(r#""body":"{}","body":null"#, STANDARD.encode(&token)),
+        r#""body":{"token":"AABBCCDDEEFFGGHHIIJJKKLLMMNNO","token":null}"#.to_owned(),
+        r#""body":{"a":1,"a":1}"#.to_owned(),
+    ] {
+        let text = format!("{head}{body}}}]}}");
+        check_capture_text(&text, None).expect_err(&body);
+    }
+    // Inside a string that holds a JSON document, too.
+    let inner = r#"{"token":"AABBCCDDEEFFGGHHIIJJKKLLMMNNO","token":null}"#;
+    refuses(inner, None);
+}
+
+#[test]
+fn base64_wrapped_by_an_escape_a_quote_or_a_mail_quote_and_hex_with_colons_are_refused() {
+    let token = fake(&["gh", "p_"].concat());
+    let file = format!(
+        "{}{token}\nrest of the file, some more text here\n",
+        "x".repeat(43)
+    );
+    let b64 = STANDARD.encode(&file);
+    for text in [
+        format!(r#"log: {{"content":"{}"}} end"#, wrapped(&b64, 60, "\\n")),
+        wrapped(&b64, 60, "\" +\n  \""),
+        wrapped(&b64, 60, "\n> "),
+        token
+            .bytes()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(":"),
+    ] {
+        assert!(
+            matches!(refuses(&text, None).why, Why::Token(_)),
+            "{}",
+            &text[..12]
+        );
+    }
+}
+
+#[test]
+fn a_commit_authors_host_a_lookalike_noreply_and_an_odd_local_part_are_refused() {
+    for text in [
+        at("jane.doe", "Janes-MacBook-Pro.local"),
+        at("jdoe", "build7.corp.internal"),
+        format!("pushed to {}", at("user", "host.docker.internal")),
+        at("noreplyjane", "realcorp.io"),
+        at("jane", "realcorp.io.2"),
+        format!("reach {} was the year", at("jane", "realcorp.io.2026")),
+        at("\"jane doe\"", "realcorp.io"),
+        at("jane=", "realcorp.io"),
+        "jane\u{ff20}realcorp.io".to_owned(),
+    ] {
+        assert_eq!(refuses(&text, None).why, Why::Email, "{text}");
+    }
+}
+
+#[test]
+fn a_code_or_key_parameter_shorter_than_eight_characters_passes() {
+    for text in [
+        "https://gitlab.com/api/v4/projects?search=a&key=value",
+        "https://github.com/login/device?code=",
+        "Use `?code=...` from the callback",
+    ] {
+        passes(text);
+    }
+    assert_eq!(
+        refuses("https://h.test/t?key=AAAABBBB", None).why,
+        Why::SignedUrl
+    );
 }
