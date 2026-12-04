@@ -154,7 +154,7 @@ pub(super) fn old_files_row(files: &[String], imported: Imported) -> Option<Row>
         String::new()
     } else {
         format!(
-            "Keep {}: purlis still reads them (the dispatch check reads the nevers, this \
+            "Keep {}: they are still read (the dispatch check reads the nevers, this \
              machine's sandbox file holds its confirmed hosts and grants, and the inbox's rules \
              file holds Rules I made).",
             join(&kept)

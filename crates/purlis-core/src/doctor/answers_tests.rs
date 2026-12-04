@@ -129,7 +129,7 @@ fn doctor_calls_only_the_files_purlis_no_longer_reads_safe_to_delete() {
             assert!(!safe.contains(name), "{name} in {}", row.detail);
             assert!(kept.contains(name), "{name} kept in {}", row.detail);
         }
-        assert!(kept.contains("still reads"), "{}", row.detail);
+        assert!(kept.contains("still read"), "{}", row.detail);
     }
     // Where it is the only file there is nothing to delete.
     let only = old_files_row(&files[1..2], Imported::Yes).expect("a row");
