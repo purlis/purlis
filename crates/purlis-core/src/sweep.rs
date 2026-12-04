@@ -1725,7 +1725,8 @@ pub mod said {
             // Gone before step 13 or deleted by it: its tip is kept by the hidden ref alone.
             super::BranchFate::Deleted | super::BranchFate::Gone => format!(
                 "Its branch was deleted. To bring its commits back: `git branch {branch} \
-                 refs/purlis/removed/{mark}`."
+                 {}`.",
+                crate::worktree::standing::hidden_ref(mark)
             ),
         };
         format!("Removed {named}{sized}. {back}")
