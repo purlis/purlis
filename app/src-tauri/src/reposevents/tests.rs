@@ -80,6 +80,7 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
         busy: None,
         words: RowWords::default(),
         working: None,
+        stale: false,
     }
 }
 
@@ -407,7 +408,7 @@ fn rows_and_head_go_only_to_a_window_holding_the_view_open() {
             [MAIN, tab],
             "both hold the plane"
         );
-        app.state::<Viewers>().holds(MAIN, &ours);
+        app.state::<Viewers>().holds(MAIN, &ours, || {});
 
         let clock = model::a_clock();
         let source = Source::of(a_model(folders, None));
@@ -435,7 +436,7 @@ fn with_no_window_holding_the_plane_the_event_goes_nowhere() {
     // every window; this event goes to none, even a window that once asked for its model.
     let ours = plane("ours");
     let (app, counts) = windows_hearing(&[MAIN, "window-2"]);
-    app.state::<Viewers>().holds(MAIN, &ours);
+    app.state::<Viewers>().holds(MAIN, &ours, || {});
     assert!(app.state::<Showing>().window_set(&ours).is_empty());
 
     let clock = model::a_clock();
@@ -494,7 +495,7 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
         },
     );
     showing.tab_window_made(tab, &ours, 1);
-    app.state::<Viewers>().holds(MAIN, &ours);
+    app.state::<Viewers>().holds(MAIN, &ours, || {});
     let glances: Vec<Arc<Mutex<Vec<serde_json::Value>>>> = [MAIN, tab]
         .iter()
         .map(|label| {
@@ -575,11 +576,11 @@ fn a_window_that_closes_the_view_no_longer_holds_it() {
     // stay.
     let (ours, theirs) = (plane("ours"), plane("theirs"));
     let viewers = Viewers::default();
-    viewers.holds(MAIN, &ours);
-    viewers.holds(MAIN, &theirs);
-    viewers.holds("tab-1", &ours);
+    viewers.holds(MAIN, &ours, || {});
+    viewers.holds(MAIN, &theirs, || {});
+    viewers.holds("tab-1", &ours, || {});
 
-    viewers.closes(MAIN, &ours);
+    viewers.closes(MAIN, &ours, || {});
     assert!(!viewers.is_holding(MAIN, &ours), "the view it closed");
     assert!(
         viewers.is_holding(MAIN, &theirs),
@@ -587,8 +588,8 @@ fn a_window_that_closes_the_view_no_longer_holds_it() {
     );
     assert!(viewers.is_holding("tab-1", &ours), "another window's view");
 
-    viewers.closes("tab-1", &ours);
-    viewers.closes("tab-1", &ours);
+    viewers.closes("tab-1", &ours, || {});
+    viewers.closes("tab-1", &ours, || {});
     assert!(
         !viewers.is_holding("tab-1", &ours),
         "closed twice is closed"

@@ -128,6 +128,25 @@ export function paneClosed(session: number, terminal: Terminal): void {
   if (open.get(terminal)?.session === session) open.delete(terminal);
 }
 
+/**
+ * The artifact frames whose page is open over them: the core answered the open, and its webview
+ * is laid there (`ArtifactFrame`). The page is a native webview the window cannot see into, so
+ * this is as far as the window can tell it is shown.
+ */
+const pages = new WeakSet<Element>();
+
+/** An artifact's page, open over `frame` (#8795). */
+export function pageOpened(frame: Element): void {
+  if (!measuring) return;
+  pages.add(frame);
+}
+
+/** An artifact's page, closed: its tab went behind another, or the page was made again. */
+export function pageClosed(frame: Element): void {
+  if (!measuring) return;
+  pages.delete(frame);
+}
+
 /** What the pane's renderer turned out to be. */
 export function paneDrawing(terminal: Terminal, drawing: Drawing): void {
   if (!measuring) return;
@@ -243,24 +262,101 @@ const TABS = '[data-strip="Tabs"]';
 const DROP_TAB = "data-drop-tab";
 /** What marks a pane's frame with its pane (`paneHeld.ts`'s `PANE`). */
 const DROP_PANE = "data-drop-pane";
+/** What holds a terminal in its pane (`paneHeld.ts`'s `TERMINAL_HOLDER`). */
+const TERMINAL_HOLDER = "data-pane-terminal";
+
+/** Whether `element` takes room in the window: a tab behind the one in front is not drawn. */
+function laidOut(element: Element): boolean {
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.height > 0;
+}
+
+/** The tab whose id on the strip is `id`: the `role="tab"` in its cell, which carries the id. */
+function stripTabOf(id: string): HTMLElement | null {
+  const cell = document.querySelector(`${TABS} [${DROP_TAB}="${id}"]:not([${DROP_PANE}])`);
+  return cell?.matches('[role="tab"]')
+    ? (cell as HTMLElement)
+    : (cell?.querySelector<HTMLElement>('[role="tab"]') ?? null);
+}
+
+/**
+ * **Whether the tab whose id is `tab` is back whole** (#8795): marked in front, and every pane
+ * of its layout laid out with what it shows: an empty pane once it is laid out, a view once it
+ * has read, an artifact's once its page is open, a terminal's once its terminal is in it. And
+ * every one of `sentinels` shown in one of its terminals.
+ * Answers what is still missing, or how many panes it has and the terminals among them that
+ * printed a sentinel anew (`printed`), whose draw the switch waits for.
+ */
+function layoutShown(
+  tab: string,
+  sentinels: string[],
+): { panes: number; printed: Terminal[] } | string {
+  if (stripTabOf(tab)?.getAttribute("aria-selected") !== "true")
+    return "its tab is not marked in front";
+  const frames = [...document.querySelectorAll(`[${DROP_PANE}][${DROP_TAB}="${tab}"]`)];
+  if (frames.length === 0) return "no pane of it is drawn";
+  const terminals: Pane[] = [];
+  for (const frame of frames) {
+    const pane = `pane ${frame.getAttribute(DROP_PANE)}`;
+    if (!laidOut(frame)) return `${pane} is not laid out`;
+    if (frame.querySelector('[data-testid="empty-pane"]') !== null) continue;
+    if (frame.querySelector('[data-testid="view-pane-artifact"]') !== null) {
+      // An artifact's tab is back once its page is open over its frame (`pageOpened`): the
+      // window draws only the tab in front, so its webview is made again on each switch to it.
+      const page = frame.querySelector('[data-testid="artifact-frame"]');
+      if (page === null || !pages.has(page)) return `${pane}'s page is not open`;
+      continue;
+    }
+    const view = frame.querySelector("section.view-pane");
+    if (view !== null) {
+      // A view is back once it has read what it shows (`aria-busy`, as the view says it).
+      if (!laidOut(view)) return `${pane}'s view is not laid out`;
+      if (view.querySelector('[aria-busy="true"]') !== null) return `${pane}'s view is reading`;
+      continue;
+    }
+    if (frame.querySelector(`[${TERMINAL_HOLDER}]`) !== null) {
+      // A chat's or a shell's pane is back once its terminal is in it, in the window.
+      const one = [...open.values()].find(
+        (each) => inTheWindow(each) && frame.contains(each.terminal.element ?? null),
+      );
+      if (one === undefined) return `${pane}'s terminal is not back`;
+      terminals.push(one);
+      continue;
+    }
+    return `${pane} shows nothing yet`;
+  }
+  // Each text on screen in a pane of the tab. A kept terminal comes back drawn
+  // (`paneShownAgain`); one made again has printed it anew, and its draw is waited for.
+  const printed: Terminal[] = [];
+  for (const needle of sentinels) {
+    const one = terminals.find((each) => holds(each.terminal, needle));
+    if (one === undefined) return `no pane of it shows ${needle}`;
+    if (!one.shownAgain) printed.push(one.terminal);
+  }
+  return { panes: frames.length, printed };
+}
 /** A placement mode target (`paneDrag.tsx`): its pane's key, then its place. */
 const PLACE_TARGET = "data-place-target";
 
 /** The project tabs, in the title bar (ADR 0054). */
 const PROJECTS = '[data-strip="Projects"]';
 
+/** What a tab's name is drawn in (`tabPart("label")`): its words, and nothing a split tab's
+ *  picture adds after them for a screen reader (`TabPicture`'s `, split, 2 panes`). */
+const TAB_LABEL = '[data-scope="tabs"][data-part="label"]';
+
 /** The name of the tab in front. */
 function selectedTab(): string | undefined {
-  return (
-    document.querySelector(`${TABS} [role="tab"][aria-selected="true"]`)?.textContent?.trim() ??
-    undefined
-  );
+  const tab = document.querySelector(`${TABS} [role="tab"][aria-selected="true"]`);
+  // By its label, as `tabButton` finds it: a name answered here is one a later job passes back.
+  return (tab?.querySelector(TAB_LABEL) ?? tab)?.textContent?.trim() || undefined;
 }
 
-/** The tab button a person would read as `name`. */
+/** The tab button a person would read as `name`: by its label, so a tab found by its name is
+ *  found still once a pane is moved beside it (main's budget run, job 144264854885). */
 function tabButton(name: string): HTMLElement {
   const found = [...document.querySelectorAll(`${TABS} [role="tab"]`)].find(
-    (one) => one.textContent?.trim() === name,
+    (one) => (one.querySelector(TAB_LABEL) ?? one).textContent?.trim() === name,
   );
   if (!found) throw new Error(`no tab called ${name}`);
   return found as HTMLElement;
@@ -491,8 +587,27 @@ export type Plan =
   | { kind: "painted"; sentinel: string; bytes: number; type?: string; patienceMs?: number }
   /** `count` keystrokes, each waiting for the harness to echo it back, one at a time. */
   | { kind: "keystrokes"; count: number; session?: number }
-  /** Press a tab, and measure until the pane it brings back has painted. */
+  /** Press a tab of one pane, and measure until that pane is back and has painted. A tab of
+   *  any layout is `layout switch`'s. */
   | { kind: "switch"; tab: string; sentinel: string }
+  /**
+   * **A tab switch to a whole layout** (L2, #8795): press the tab whose id on the strip is
+   * `tabId` (`window.ts`'s `tabInFront`: a name is no key, as every empty tab is called alike),
+   * and measure until the frame
+   * after everything it holds is back (`layoutShown`). A tab holds a layout (#4758), not one
+   * chat: empty panes, several panes, a view, an artifact's page. `sentinels` are text a pane of
+   * the tab has to show as well, one each: what a pane with a terminal printed. `patienceMs`, 30 s
+   * unless said, is how long it waits. `switch` above stays as it is, for the series it records.
+   */
+  | { kind: "layout switch"; tabId: string; sentinels?: string[]; patienceMs?: number }
+  /**
+   * **Waits, pressing nothing, until the tab whose id is `tabId` is in front and shown whole**
+   * (`layoutShown`, as `layout switch` ends), for getting somewhere and not timing it: an
+   * artifact's tab just opened, whose page is opened a moment later. Another tab opened before
+   * that is opened while the page's first open is still in flight (main's budget run, #8795).
+   * `patienceMs`, 30 s unless said.
+   */
+  | { kind: "layout shown"; tabId: string; sentinels?: string[]; patienceMs?: number }
   /** Press a tab and wait only for its pane to open: for getting somewhere, not timing it.
    *  A session whose output has no sentinel in it has nothing a `switch` could wait for. */
   | { kind: "select tab"; tab: string }
@@ -568,7 +683,8 @@ async function work(plan: Plan): Promise<unknown> {
       if (plan.press) button(plan.press).click();
       if (plan.press === NEW_TAB) await pressInTheEmptyPane(NEW_SHELL);
       const session = await Promise.race([opened, sleep(30_000).then(() => undefined)]);
-      if (session === undefined) throw new Error("no pane opened");
+      if (session === undefined)
+        throw new Error(`no pane opened (in front: ${selectedTab() ?? "no tab"})`);
       return { session, tab: selectedTab() };
     }
 
@@ -797,6 +913,50 @@ async function work(plan: Plan): Promise<unknown> {
       ]);
       if (at === undefined) throw new Error(`the pane never painted ${plan.sentinel}`);
       return { session, tab, ms: at - from };
+    }
+
+    case "layout shown": {
+      let left = "nothing drawn yet";
+      const back = await until(
+        () => {
+          const now = layoutShown(plan.tabId, plan.sentinels ?? []);
+          if (typeof now !== "string") return now;
+          left = now;
+          return undefined;
+        },
+        plan.patienceMs ?? 30_000,
+        () => `tab ${plan.tabId} was never shown whole: ${left}`,
+      );
+      return { tabId: plan.tabId, panes: back.panes };
+    }
+
+    case "layout switch": {
+      const pressed = stripTabOf(plan.tabId);
+      if (pressed === null) throw new Error(`no tab ${plan.tabId} is on the strip`);
+      // A kept terminal is put back by the press: a mark left from before it says nothing.
+      for (const one of open.values()) one.shownAgain = false;
+      let left = "nothing drawn yet";
+      const from = performance.now();
+      pressed.click();
+      const back = await until(
+        () => {
+          const now = layoutShown(plan.tabId, plan.sentinels ?? []);
+          if (typeof now !== "string") return now;
+          left = now;
+          return undefined;
+        },
+        plan.patienceMs ?? 30_000,
+        () => `tab ${plan.tabId} never came back whole: ${left}`,
+      );
+      // **The frame after it**: the next, for what the window has drawn; for a terminal that was
+      // made again and printed its text anew, its own next draw or two frames, as `heldOnScreen`.
+      const at =
+        back.printed.length === 0
+          ? await framesOn(1)
+          : await Promise.all(
+              back.printed.map((terminal) => Promise.race([drawn(terminal), framesOn(2)])),
+            ).then((all) => Math.max(...all));
+      return { tabId: plan.tabId, ms: at - from, panes: back.panes };
     }
 
     case "move beside": {

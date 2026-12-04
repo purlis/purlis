@@ -18,6 +18,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 use purlis_same_user::HeldDirectory;
 
 /// **Whether another disk is mounted at a folder or below it.**
@@ -69,6 +70,7 @@ pub fn kept(mounts: &dyn Mounts, folder: &Path) -> Option<Kept> {
 
 /// The mounts of this machine, as this system reads them: [`MountInfo`] on Linux, a
 /// [`DeviceWalk`] elsewhere.
+#[cfg(unix)]
 pub fn on_this_machine() -> Box<dyn Mounts> {
     #[cfg(target_os = "linux")]
     {
@@ -80,6 +82,7 @@ pub fn on_this_machine() -> Box<dyn Mounts> {
     }
 }
 
+#[cfg(unix)]
 /// **Linux's mount table**, `/proc/self/mountinfo`: each line's fifth field is a mount point,
 /// with a space, a tab, a newline and a backslash written as the kernel's octal escapes.
 #[derive(Debug)]
@@ -87,9 +90,11 @@ pub struct MountInfo {
     points: io::Result<Vec<PathBuf>>,
 }
 
+#[cfg(unix)]
 /// `/proc/self/mountinfo`.
 pub const MOUNTINFO: &str = "/proc/self/mountinfo";
 
+#[cfg(unix)]
 impl MountInfo {
     /// The mount points `text` lists, each as the kernel's own bytes: a name that is not UTF-8
     /// is kept as it is, never spelled lossily. A line that is not a mount line is passed by.
@@ -118,6 +123,7 @@ impl MountInfo {
     }
 }
 
+#[cfg(unix)]
 impl Mounts for MountInfo {
     fn below(&self, folder: &Path) -> io::Result<Option<PathBuf>> {
         let points = self
@@ -131,6 +137,7 @@ impl Mounts for MountInfo {
     }
 }
 
+#[cfg(unix)]
 /// A mount point as the kernel escapes it (`\040` for a space, `\011` a tab, `\012` a newline,
 /// `\134` a backslash), read back.
 fn unescaped(bytes: &[u8]) -> PathBuf {
@@ -154,21 +161,25 @@ fn unescaped(bytes: &[u8]) -> PathBuf {
     PathBuf::from(std::ffi::OsString::from_vec(out))
 }
 
+#[cfg(unix)]
 /// **Which device a held folder is on**, a seam a test fakes to put one folder on another disk.
 pub trait Devices {
     fn device(&self, dir: &HeldDirectory) -> io::Result<u64>;
 }
 
+#[cfg(unix)]
 /// The device the disk says, from the held descriptor (`fstat`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DiskDevices;
 
+#[cfg(unix)]
 impl Devices for DiskDevices {
     fn device(&self, dir: &HeldDirectory) -> io::Result<u64> {
         dir.identity().map(|(dev, _)| dev)
     }
 }
 
+#[cfg(unix)]
 /// **Mounts found by walking the folder** (see the module): the folder itself, where it is on
 /// another device than its parent, or else the first folder below it on another device than its
 /// own. Nothing but folders is opened, each `O_NOFOLLOW` through its parent's
@@ -178,6 +189,7 @@ pub struct DeviceWalk<D = DiskDevices> {
     devices: D,
 }
 
+#[cfg(unix)]
 impl DeviceWalk<DiskDevices> {
     /// The walk, with the devices the disk says.
     pub fn on_disk() -> Self {
@@ -187,6 +199,7 @@ impl DeviceWalk<DiskDevices> {
     }
 }
 
+#[cfg(unix)]
 impl<D: Devices> DeviceWalk<D> {
     /// The walk, with the devices `devices` says.
     pub fn with(devices: D) -> Self {
@@ -194,6 +207,7 @@ impl<D: Devices> DeviceWalk<D> {
     }
 }
 
+#[cfg(unix)]
 impl<D: Devices> Mounts for DeviceWalk<D> {
     fn below(&self, folder: &Path) -> io::Result<Option<PathBuf>> {
         // The folder as its parent holds it: on another device than the parent's, it is a mount
@@ -229,6 +243,7 @@ impl<D: Devices> Mounts for DeviceWalk<D> {
     }
 }
 
+#[cfg(unix)]
 /// Whether an open of a folder failed because what is there is no folder: `ENOTDIR`, or `ELOOP`
 /// for a link, which is never followed.
 fn not_a_folder(why: &io::Error) -> bool {

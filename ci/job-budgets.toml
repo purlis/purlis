@@ -74,8 +74,20 @@ id = "parity"
 p50 = 26
 
 [[job]]
+id = "remote-parity-build"
+p50 = 22  # #8822 split the one job: its build was 19.6 min at the median of 15 full runs on 2026-12-02 and 03, plus the archives' upload; estimated, not measured, until a week of runs
+
+[[job]]
+id = "remote-parity-routes"
+p50 = 20  # #8822: the SSH, TLS, context, doctor, Podman, install and host steps (~12.4 min in the one job) with its own setup, images and machines (~6); estimated until a week of runs
+
+[[job]]
+id = "remote-parity-faults"
+p50 = 22  # #8822: the fault suite (8.6 min) and the behaviour suite (3.9) with its own setup, images and machines (~7); estimated until a week of runs
+
+[[job]]
 id = "remote-parity"
-p50 = 52  # raised from 33 by #8348 (#7836), from its passing run 46346497143 (51.5 min): the second machine adds ~0.5 min to `up.sh` and B5, run alone, ~1.5 to the behaviour step; main's runs 46342719156 and 46341762566 already took 44 and 47, the rest is the build step's spread
+p50 = 1  # lowered from 52 by #8822: the job is now the check that reads the build and both halves, one shell test on a bare runner
 
 [[job]]
 id = "remote-faults-notice"

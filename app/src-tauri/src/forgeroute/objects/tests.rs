@@ -214,7 +214,7 @@ fn the_forges_answer_is_read_as_the_repo_it_names_and_nothing_else_names_one() {
 
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
-use purlis_core::forge::proxy::{ForgeProxy, Inbound, Outcome, RequestHead, TokenKind};
+use purlis_core::forge::proxy::{ForgeProxy, Inbound, Outcome, Refusal, RequestHead, TokenKind};
 use purlis_core::secrets::keyring::Secret;
 
 struct Person;
@@ -232,6 +232,11 @@ impl CredentialSource for Person {
 /// `mode`, where the forge places `PR_mine` in that repo, `PR_theirs` in another and nothing
 /// else.
 fn sent(mode: Mode, mutation: &str) -> (Outcome, usize) {
+    sent_with(mode, mutation, serde_json::json!({}))
+}
+
+/// [`sent`], with `variables` beside the document.
+fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outcome, usize) {
     let lookup = Answers::of(&[
         ("PR_mine", Ok(Some("acme/widgets"))),
         ("PR_theirs", Ok(Some("someone/else"))),
@@ -246,7 +251,8 @@ fn sent(mode: Mode, mutation: &str) -> (Outcome, usize) {
     let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/widgets", "main").unwrap();
     let sentinel = proxy.enrol(&chat, vec![repo]);
     let body =
-        serde_json::to_vec(&serde_json::json!({ "query": mutation, "variables": {} })).unwrap();
+        serde_json::to_vec(&serde_json::json!({ "query": mutation, "variables": variables }))
+            .unwrap();
     let head = RequestHead::new("POST", "api.github.com", 443, "/graphql");
     let headers = vec![
         (
@@ -273,16 +279,32 @@ fn by_id(name: &str, id: &str) -> String {
 /// The head a pinned merge names (#8712).
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
-/// `name` on `id`, with a merge now pinned to [`HEAD`] as `gh pr merge` pins it: a merge is
-/// carried only pinned to its head (#8712), and the other acts take no pin.
-fn pinned(name: &str, id: &str) -> String {
-    if name == "mergePullRequest" {
-        format!(
-            "mutation{{ {name}(input:{{pullRequestId:\"{id}\",expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
-        )
-    } else {
-        by_id(name, id)
+/// `name` on `id`, as a document and its variables, with a merge or an enqueue pinned to
+/// [`HEAD`]: each is carried only pinned to its head by a whole commit id (#8712, #8716). A merge
+/// pins it inline, as `gh pr merge` does; an enqueue as a variable, as
+/// `work-handoff/land-direct.sh` sends it. The other acts take no pin.
+fn pinned(name: &str, id: &str) -> (String, serde_json::Value) {
+    match name {
+        "mergePullRequest" => (
+            format!(
+                "mutation{{ {name}(input:{{pullRequestId:\"{id}\",expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+            ),
+            serde_json::json!({}),
+        ),
+        "enqueuePullRequest" => (
+            format!(
+                "mutation($id:ID!,$sha:GitObjectID!){{ {name}(input:{{pullRequestId:$id,expectedHeadOid:$sha}}){{ mergeQueueEntry{{ position state }} }} }}"
+            ),
+            serde_json::json!({ "id": id, "sha": HEAD }),
+        ),
+        _ => (by_id(name, id), serde_json::json!({})),
     }
+}
+
+/// [`sent`] with [`pinned`]'s document and variables.
+fn sent_pinned(mode: Mode, name: &str, id: &str) -> (Outcome, usize) {
+    let (mutation, variables) = pinned(name, id);
+    sent_with(mode, &mutation, variables)
 }
 
 const BY_ID: [&str; 4] = [
@@ -295,14 +317,27 @@ const BY_ID: [&str; 4] = [
 #[test]
 fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     for mode in [Mode::Log, Mode::Off] {
-        for name in &BY_ID[..3] {
-            let (out, asked) = sent(mode, &pinned(name, "PR_mine"));
+        for name in ["mergePullRequest", "enqueuePullRequest"] {
+            let (out, asked) = sent_pinned(mode, name, "PR_mine");
             assert!(
                 matches!(out, Outcome::Forward(_)),
                 "{name} {mode:?}: {out:?}"
             );
             assert_eq!(asked, 1, "{name}: the forge was asked for the id");
         }
+    }
+}
+
+/// Auto-merge would merge later, whatever the checks and the head are by then, so it is held in
+/// every merge mode (#8766), on the chat's own pull request too.
+#[test]
+fn an_auto_merge_by_node_id_on_the_recorded_repo_is_refused_under_log_and_off() {
+    for mode in [Mode::Log, Mode::Off] {
+        let (out, _) = sent_pinned(mode, "enablePullRequestAutoMerge", "PR_mine");
+        assert!(
+            matches!(out, Outcome::Refused(Refusal::Merge)),
+            "{mode:?}: {out:?}"
+        );
     }
 }
 
@@ -314,10 +349,29 @@ fn a_merge_by_node_id_that_does_not_pin_its_head_is_never_forwarded() {
     }
 }
 
+/// An enqueue is pinned as a merge is (#8716): without `expectedHeadOid`, or with a short one,
+/// the queue would merge whatever the head is when the pull request reaches its front.
+#[test]
+fn an_enqueue_by_node_id_that_does_not_pin_its_head_by_a_whole_commit_id_is_refused_under_log() {
+    let unpinned = by_id("enqueuePullRequest", "PR_mine");
+    let (out, _) = sent(Mode::Log, &unpinned);
+    assert!(
+        matches!(out, Outcome::Refused(Refusal::Merge)),
+        "unpinned: {out:?}"
+    );
+    let (mutation, _) = pinned("enqueuePullRequest", "PR_mine");
+    let short = serde_json::json!({ "id": "PR_mine", "sha": &HEAD[..12] });
+    let (out, _) = sent_with(Mode::Log, &mutation, short);
+    assert!(
+        matches!(out, Outcome::Refused(Refusal::Merge)),
+        "short: {out:?}"
+    );
+}
+
 #[test]
 fn a_merge_by_node_id_is_held_under_enforce_and_never_forwarded() {
     for name in &BY_ID[..3] {
-        let (out, _) = sent(Mode::Enforce, &pinned(name, "PR_mine"));
+        let (out, _) = sent_pinned(Mode::Enforce, name, "PR_mine");
         assert!(!matches!(out, Outcome::Forward(_)), "{name}: {out:?}");
     }
 }
@@ -334,7 +388,7 @@ fn a_node_id_of_another_repo_an_unplaced_id_and_a_forge_that_failed_are_refused_
     for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
         for name in BY_ID {
             for id in ["PR_theirs", "U_user", "PR_down", "PR_unknown"] {
-                let (out, _) = sent(mode, &pinned(name, id));
+                let (out, _) = sent_pinned(mode, name, id);
                 assert!(
                     !matches!(out, Outcome::Forward(_)),
                     "{name} {id} {mode:?}: {out:?}"

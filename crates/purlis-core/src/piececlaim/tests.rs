@@ -736,3 +736,100 @@ fn a_claim_is_let_go_of_only_under_the_claims_lock() {
     );
     assert_eq!(released(&root), 1);
 }
+
+/// A2.4, delta review: a removal judges who holds a folder by who is open read just before the
+/// claims lock. A chat whose claim was logged after that read began opened since, so it counts
+/// live whatever the read said; one logged before it counts only where the read says so.
+#[test]
+fn a_chat_that_claimed_after_who_is_open_was_read_counts_as_live() {
+    let (_dir, root) = a_plane();
+    take_as(&root, &chat(3, Some(FIRST)), Some(&[])).unwrap();
+    let since = claims_logged(&root, "alpha");
+    take(
+        &root,
+        &folder("other"),
+        &chat(4, Some(SECOND)),
+        Some(&[]),
+        Act::Commit,
+        now(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        Some(vec![live(SECOND, 4)]),
+        "the chat that claimed since, and not the one before it"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(vec![live(SECOND, 4)]), &since),
+        Some(vec![live(SECOND, 4)]),
+        "a chat the read had open is named once"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", None, &since),
+        None,
+        "where no app said who is open, every claimed folder is kept"
+    );
+    std::fs::remove_file(pieces::log_path(&root, "alpha", "box")).unwrap();
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        None,
+        "a log that lost a line it held when read cannot say what came after"
+    );
+}
+
+#[test]
+fn a_claim_that_sorts_before_another_device_s_line_logged_earlier_still_counts_as_live() {
+    let (_dir, root) = a_plane();
+    // Another device's line, synced in before the read, stamped later than the claim to come:
+    // its clock runs ahead, or it wrote in the same second.
+    let desk = Who {
+        log: "desk".into(),
+        host: "desk".into(),
+        ..chat(9, Some(FIRST))
+    };
+    pieces::record(
+        &root,
+        "alpha",
+        Event::Claimed,
+        "api",
+        "elsewhere",
+        None,
+        &desk,
+        now() + jiff::SignedDuration::from_hours(1),
+    )
+    .unwrap();
+    let since = claims_logged(&root, "alpha");
+    take(
+        &root,
+        &folder("other"),
+        &chat(4, Some(SECOND)),
+        Some(&[]),
+        Act::Commit,
+        now(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        Some(vec![live(SECOND, 4)]),
+        "the claim since the read is found wherever the logs' merge puts it"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_piece_log_that_cannot_be_read_after_who_is_open_was_read_counts_every_claim_as_live() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = a_plane();
+    let since = claims_logged(&root, "alpha");
+    let desk = dir_for(&root, "alpha").join("desk.jsonl");
+    std::fs::write(&desk, "").unwrap();
+    std::fs::set_permissions(&desk, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        None,
+        "a claim in a log that is not read may be one taken since"
+    );
+}
