@@ -1483,6 +1483,9 @@ pub(crate) mod pretend {
         /// Every input, resize and view of a terminal, in the order it reached the host
         /// ([`Pretend::terminal`], #4734).
         terminal: Mutex<Vec<String>>,
+        /// Each name the window told the host a chat by ([`Pretend::known`], #8926): kept apart
+        /// from [`Pretend::terminal`], as it is no input, resize or view of a pane's.
+        known: Mutex<Vec<String>>,
         /// How long each input, resize and view takes ([`Pretend::terminal_takes`]).
         terminal_taking: Mutex<Duration>,
         /// Wakes every input, resize and view still taking its time ([`Pretend::terminal_answers`]).
@@ -1945,6 +1948,11 @@ pub(crate) mod pretend {
             lock(&self.seen.terminal).clone()
         }
 
+        /// Each name the window told the host a chat by, as `known <id> as <chat>` (#8926).
+        pub fn known(&self) -> Vec<String> {
+            lock(&self.seen.known).clone()
+        }
+
         /// Each input, resize and view takes `long` from now on, as a host far away does.
         pub fn terminal_takes(&self, long: Duration) {
             *lock(&self.seen.terminal_taking) = long;
@@ -2268,7 +2276,7 @@ pub(crate) mod pretend {
             lock(&self.seen.terminal).push(format!("noted strays {id}"));
         }
         fn known_as(&self, id: u32, chat: &str) {
-            lock(&self.seen.terminal).push(format!("known {id} as {chat}"));
+            lock(&self.seen.known).push(format!("known {id} as {chat}"));
         }
         fn hold(&self, id: u32, still: bool) {
             let said = if still { "held" } else { "let go" };
