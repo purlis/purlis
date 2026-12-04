@@ -506,6 +506,8 @@ test("no file that holds the repository's root reads an agent's steering file by
 // it is named here as walking only code whose changes run every scope (`crates/`,
 // `app/src-tauri/`; not `app/src/`, which runs no Rust since #3596).
 const WALK_ONLY_CODE = {
+  "app/src-tauri/src/forgewiring/journey_j4.rs":
+    "crates/ and app/src-tauri/src, for a journey or smoke file naming a gate that passes all",
   "app/src-tauri/src/savefix/tests.rs":
     "crates/ and app/src-tauri/ sources; its app/src walk is in WINDOW_WALK_MISSES (#3609)",
   "app/src-tauri/src/tests.rs": "reads LICENSE and NOTICE, which run everything",
