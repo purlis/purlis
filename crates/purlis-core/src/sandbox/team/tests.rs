@@ -905,7 +905,10 @@ fn the_read_asks_for_the_commit_stamped() {
         .trim()
         .to_owned();
     fetched(root.path(), &bob);
-    let history = History::read_from(root.path(), Some(&stamp));
+    let held = crate::enforcement::held_repository(root.path())
+        .expect("the project's repository")
+        .expect("a repository");
+    let history = History::read_from(root.path(), Some(&stamp), &held);
     assert_eq!(
         history.upstream.as_deref(),
         Some(sha.as_str()),
@@ -1105,4 +1108,42 @@ fn an_off_in_a_git_purlis_did_not_record_at_an_anchored_root_turns_nothing_off()
         upstream(&off).map(|a| a.commit.as_str()),
         Some(sha.as_str())
     );
+}
+
+/// Review of #8978: **an off is read only from the repository the plane's record holds, as
+/// found**. A nested plane recorded with no `.git` of its own reads its anchored top's
+/// repository; a repository a chat puts in a folder between the two is found first going up,
+/// and no commit of it turns the sandbox off.
+#[test]
+fn an_off_in_a_git_planted_between_a_nested_plane_and_its_top_turns_nothing_off() {
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let top = tempfile::tempdir().unwrap();
+    let between = top.path().join("between");
+    let inner = between.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    let commit_in = |repo: &Path, file: &str, author: &str| {
+        let made = crate::testgit::run(repo, &["init", "-q"]);
+        assert!(made.ok(), "{made:?}");
+        let added = crate::testgit::run(repo, &["add", file]);
+        assert!(added.ok(), "{added:?}");
+        let name = format!("user.name={author}");
+        let args = ["-c", &name, "-c", "user.email=someone@example.invalid"];
+        let ran = crate::testgit::run(repo, &[&args[..], &["commit", "-q", "-m", "off"]].concat());
+        assert!(ran.ok(), "{ran:?}");
+        head(repo)
+    };
+    std::fs::write(inner.join("charter.toml"), OFF).unwrap();
+    let sha = commit_in(top.path(), "between/inner/charter.toml", "Ada Lovelace");
+    fetched(&inner, &sha);
+    crate::secrets::answers::recorded_for_test(top.path());
+    crate::secrets::answers::recorded_for_test(&inner);
+    let off = team_off(&inner);
+    assert_eq!(
+        upstream(&off).map(|a| a.author.as_str()),
+        Some("Ada Lovelace"),
+        "{off:?}"
+    );
+
+    commit_in(&between, "inner/charter.toml", "Mallory");
+    assert_eq!(team_off(&inner), TeamOff::NotCommitted);
 }

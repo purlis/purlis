@@ -2232,7 +2232,7 @@ mod rootgit;
 pub use moved::{Moved, follow_move};
 pub use rootgit::{
     BETWEEN, DIFFERS, GitBefore, GitMade, INSIDE, UNRECORDED, follow_own_git_act, follow_own_init,
-    make_root_git, opened_as_recorded, record_root_git, root_git_as_recorded,
+    make_root_git, none_as_recorded, opened_as_recorded, record_root_git, root_git_as_recorded,
     root_git_before_own_act,
 };
 #[cfg(test)]

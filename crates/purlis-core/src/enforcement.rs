@@ -1360,7 +1360,8 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// link to a git directory nothing keeps for the plane is the error, so the read is strict.
 /// **And only one the plane's record holds, as found** (#8761): the repository purlis found is
 /// checked after it was found ([`crate::secrets::answers::opened_as_recorded`]), so a `.git` put
-/// there after the check of the record is the error too.
+/// there after the check of the record is the error too; and so is no repository found where the
+/// record names a `.git` ([`crate::secrets::answers::none_as_recorded`]).
 pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
     let held = found_repository(root)?;
     if let Some((top, _)) = &held {
@@ -1395,7 +1396,8 @@ fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static 
             Ok(Some((top, git_dir)))
         }
         Ok(Link::Linked { top, git_dir }) => Ok(Some((top, git_dir))),
-        Ok(Link::None) => Ok(None),
+        // No `.git` found where the plane's record names one is the error (review of #8978).
+        Ok(Link::None) => crate::secrets::answers::none_as_recorded(root).map(|()| None),
         Err(why) => Err(why),
     }
 }

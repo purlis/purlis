@@ -95,6 +95,14 @@ pub fn root_git_as_recorded(root: &Path) -> Result<(), &'static str> {
     records.match_now(&word(now.as_deref()))
 }
 
+/// **Whether "no repository at or above the plane root `root`", as a walk found it, agrees with
+/// the plane's record** (review of #8978): where the plane's own records name a `.git`, a walk
+/// that found none contradicts them ([`DIFFERS`]): it was taken away after the record was
+/// checked, or the walk did not see it. `Ok` where no record of the plane's own names one.
+pub fn none_as_recorded(root: &Path) -> Result<(), &'static str> {
+    records_of(root)?.match_now(NONE)
+}
+
 /// What the list of anchored planes holds for the plane root `root`.
 struct Records {
     /// Each record the plane's own files hold: `None` for a file of its own with no record, or

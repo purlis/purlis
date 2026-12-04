@@ -112,17 +112,31 @@ pub fn of(dir: &Path, check: Check) -> Result<Link, &'static str> {
 /// **[`of`], where a folder purlis cannot look into is never one in no repository** (#8978):
 /// [`Link::None`] only where `dir` is not there, or where it resolved and a `.git` was looked for
 /// at it and at every folder above, from the folder itself, and was not there. A folder that
-/// cannot be searched, or one moved while it was looked at, is [`UNSEEN`]. For a guard that skips
-/// its check where there is no repository: what it cannot see, it does not skip.
+/// cannot be searched, or one moved while it was looked at, is the error ([`UNSEEN`],
+/// [`UNSEEN_ABOVE`], [`MOVED_AWAY`], [`MOVED_ABOVE`]). For a guard that skips its check where there
+/// is no repository: what it cannot see, it does not skip. On unix the walk holds each folder
+/// open ([`Held`]); elsewhere (Windows) it looks each `.git` up by its path, as [`of`] does.
 pub fn of_seen(dir: &Path, check: Check) -> Result<Link, &'static str> {
     of_seen_in(dir, check, &crate::plane::is_plane)
 }
 
-/// What [`of_own`] and [`of_seen`] say where their walk could not look for a `.git` at every
-/// folder up from `dir`: the folder did not resolve or open, a lookup failed other than for "not
-/// there", or a folder held was no longer the one its path names (moved during the walk, #8978).
+/// What [`of_own`] and [`of_seen`] say where their walk could not look for a `.git` in the folder
+/// itself: it did not resolve or open, or a lookup there failed other than for "not there".
 pub(crate) const UNSEEN: &str =
-    "purlis could not look for this folder's git link, so it is not reading it";
+    "purlis could not open this folder to look for its git link, so it is not reading it";
+
+/// [`UNSEEN`], of a folder above `dir` (#8978).
+pub(crate) const UNSEEN_ABOVE: &str = "purlis could not open a folder above this one to look for \
+     its git link, so it is not reading it";
+
+/// What [`of_own`] and [`of_seen`] say where the folder the walk held was no longer the one its
+/// path names: moved while purlis looked (#8978).
+pub(crate) const MOVED_AWAY: &str =
+    "this folder was moved while purlis looked for its git link, so it is not reading it";
+
+/// [`MOVED_AWAY`], of a folder above `dir`.
+pub(crate) const MOVED_ABOVE: &str = "a folder above this one was moved while purlis looked for \
+     this folder's git link, so it is not reading it";
 
 /// How a walk answers where it could not look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,8 +183,7 @@ impl Kind {
 /// as no `.git`. Each folder held is checked to be the one its path names before it is looked
 /// in, so a folder moved during the walk is never read as the place it was.
 ///
-/// A folder is opened for reading, so a walk that holds one needs to read every folder from
-/// `dir` up, as listing a folder does: one it cannot open is not seen.
+/// Unix only. Elsewhere (Windows) the walks look each `.git` up by its path, as before #8978.
 #[cfg(unix)]
 struct Held {
     fd: rustix::fd::OwnedFd,
@@ -180,9 +193,25 @@ struct Held {
 
 #[cfg(unix)]
 impl Held {
+    /// A folder held to look in and climb from, never to list (review of #8978): `O_PATH` on
+    /// Linux and `O_SEARCH` on macOS, so a folder that may be searched and not listed (mode
+    /// 0311) is held, as git looks through it; never through a link.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const FLAGS: rustix::fs::OFlags = rustix::fs::OFlags::PATH
+        .union(rustix::fs::OFlags::DIRECTORY)
+        .union(rustix::fs::OFlags::CLOEXEC)
+        .union(rustix::fs::OFlags::NOFOLLOW);
+    /// rustix names no `O_SEARCH` on Apple's systems; it is `O_EXEC | O_DIRECTORY` there.
+    #[cfg(target_vendor = "apple")]
+    const FLAGS: rustix::fs::OFlags = rustix::fs::OFlags::from_bits_retain(libc::O_SEARCH as u32)
+        .union(rustix::fs::OFlags::DIRECTORY)
+        .union(rustix::fs::OFlags::CLOEXEC)
+        .union(rustix::fs::OFlags::NOFOLLOW);
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
     const FLAGS: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
         .union(rustix::fs::OFlags::DIRECTORY)
-        .union(rustix::fs::OFlags::CLOEXEC);
+        .union(rustix::fs::OFlags::CLOEXEC)
+        .union(rustix::fs::OFlags::NOFOLLOW);
 
     /// The folder `here`, as the kernel names it, held open.
     fn open(here: &Path) -> Option<Self> {
@@ -191,18 +220,27 @@ impl Held {
     }
 
     /// What stands where `.git` goes in `top`, the folder held (the one `here` names, then each
-    /// one above it in turn); none where nothing does. The error where the folder held is not
-    /// the one `top` names, or it cannot be opened or looked in.
-    fn git_at(&mut self, top: &Path) -> Result<Option<Kind>, ()> {
+    /// one above it in turn); none where nothing does. The error, the sentence that says which
+    /// folder and why, where the folder held is not the one `top` names (it was moved), or it
+    /// cannot be opened or looked in.
+    fn git_at(&mut self, top: &Path) -> Result<Option<Kind>, &'static str> {
         use rustix::fs::{AtFlags, FileType, Mode};
+        let (unseen, moved) = match self.looked {
+            false => (UNSEEN, MOVED_AWAY),
+            true => (UNSEEN_ABOVE, MOVED_ABOVE),
+        };
         if std::mem::replace(&mut self.looked, true) {
-            self.fd =
-                rustix::fs::openat(&self.fd, "..", Self::FLAGS, Mode::empty()).map_err(|_| ())?;
+            self.fd = rustix::fs::openat(&self.fd, "..", Self::FLAGS, Mode::empty())
+                .map_err(|_| unseen)?;
         }
-        let held = rustix::fs::fstat(&self.fd).map_err(|_| ())?;
-        let named = rustix::fs::lstat(top).map_err(|_| ())?;
+        let held = rustix::fs::fstat(&self.fd).map_err(|_| unseen)?;
+        let named = match rustix::fs::lstat(top) {
+            Ok(named) => named,
+            Err(rustix::io::Errno::NOENT) => return Err(moved),
+            Err(_) => return Err(unseen),
+        };
         if (held.st_dev, held.st_ino) != (named.st_dev, named.st_ino) {
-            return Err(());
+            return Err(moved);
         }
         match rustix::fs::statat(&self.fd, ".git", AtFlags::SYMLINK_NOFOLLOW) {
             Ok(found) => Ok(Some(match FileType::from_raw_mode(found.st_mode) {
@@ -211,7 +249,7 @@ impl Held {
                 _ => Kind::Other,
             })),
             Err(rustix::io::Errno::NOENT) => Ok(None),
-            Err(_) => Err(()),
+            Err(_) => Err(unseen),
         }
     }
 }
@@ -263,7 +301,7 @@ fn walk(
         let entry = top.join(".git");
         #[cfg(unix)]
         let found = match held.as_mut() {
-            Some(held) => held.git_at(top).map_err(|()| UNSEEN)?,
+            Some(held) => held.git_at(top)?,
             None => looked_by_path(&entry, mode)?,
         };
         #[cfg(not(unix))]
@@ -718,7 +756,33 @@ mod tests {
         let own = of_own_in(&plane, &a_project);
         crate::secrets::answers::rootgit_seam::set(None);
         assert!(away.join(".git").is_dir(), "the seam moved the folder");
-        assert_eq!(own, Err(UNSEEN));
+        assert_eq!(own, Err(MOVED_AWAY));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_looks_up_through_a_folder_it_may_search_but_not_list() {
+        // Review of #8978: a folder above the plane that may be searched and not listed (mode
+        // 0311) is one git looks through. The walks that hold folders open answer there as the
+        // walk by path does, never that they could not look.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let holder = dir.path().join("holder");
+        let plane = holder.join("plane");
+        std::fs::create_dir_all(&plane).expect("the plane");
+        let set = |mode: u32| {
+            std::fs::set_permissions(&holder, std::fs::Permissions::from_mode(mode)).expect("mode")
+        };
+        set(0o311);
+        let by_path = of(&plane, Check::Whole);
+        let (own, seen) = (
+            of_own_in(&plane, &a_project),
+            of_seen_in(&plane, Check::Whole, &a_project),
+        );
+        set(0o700);
+        assert!(by_path.is_ok(), "{by_path:?}");
+        assert_eq!(own, by_path);
+        assert_eq!(seen, by_path);
     }
 
     #[test]

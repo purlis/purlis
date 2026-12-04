@@ -4313,6 +4313,28 @@ fn plant_at(point: &'static str, at: &Path, committed: &'static str) {
 const OPEN: &str = "[policy]\ntemplate = \"open\"\n";
 
 #[test]
+fn a_recorded_git_taken_away_between_the_check_and_the_walk_is_never_no_repository() {
+    // Review of #8978: the record names the `.git` at the root, and it stands there at the check.
+    // A chat takes it away before the walk: the walk's "no repository" contradicts the record, so
+    // it is the error, never a plane with none.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"strict\"\n", None);
+    committed_repository(root.path());
+    crate::secrets::answers::recorded_for_test(root.path());
+    let dot_git = root.path().join(".git");
+    let mut taken = false;
+    crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |here| {
+        if here == "open" && !taken {
+            taken = true;
+            std::fs::remove_dir_all(&dot_git).expect("taken away");
+        }
+    })));
+    let held = held_repository(root.path());
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert_eq!(held, Err(crate::secrets::answers::DIFFERS));
+}
+
+#[test]
 fn a_git_put_at_the_root_between_the_check_and_the_open_is_never_read() {
     // #8761: the record says no `.git` stood at the root, and none stands at the check. A chat
     // puts one there before the open: what was opened is checked, not what the check saw, so
