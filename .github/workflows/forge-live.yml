@@ -24,6 +24,13 @@ name: forge-live
 # fixture holds. A forge not yet provisioned says so in the run's summary and stops, green:
 # nothing about the forge was tested, nothing claims it, and the nightly's issue is left as is.
 #
+# **The enforcement probe** opens every GitHub night (A5, #8835): the token pushes a branch
+# outside `live/**` and a tag to `api` and `queue`, and the fixture's rulesets must refuse all
+# four. An accepted push turns the night red and the nightly's issue names the ref. A forge the
+# probe cannot reach is `forge-unavailable`: like an unprovisioned one, nothing is tested and the
+# issue is left as is. From 14 days before the token expires, the summary and the issue say by
+# when to renew it.
+#
 # `crates/release-manifest/tests/it/the_forge_nightly_runs_live_with_least_privilege.rs` holds this
 # file to those rules.
 
@@ -84,18 +91,34 @@ jobs:
         if: steps.provisioned.outputs.ready == 'true'
         with:
           persist-credentials: false
+      # The night's first proof (A5, #8835): the token pushes `probe/<run_id>` and the tag
+      # `probe-<run_id>` to `api` and to `queue`, and a ruleset must refuse all four. An accepted
+      # push turns the night red and names the ref; a forge it cannot reach is
+      # `forge-unavailable`, and no case runs. It also warns from 14 days before the token
+      # expires. The token reaches git through a credential helper read from the environment,
+      # never a file or an argument (`tools/forge-live-probe.mjs`). GitHub's only: GitLab's
+      # fixture has no rulesets yet (A5b).
+      - name: The rulesets still refuse the token outside live/**
+        id: probe
+        if: steps.provisioned.outputs.ready == 'true' && matrix.forge == 'github'
+        env:
+          TOKEN: ${{ secrets.FORGE_LIVE_TOKEN }}
+          OWNER: ${{ vars.FORGE_LIVE_OWNER }}
+          RUN_ID: ${{ github.run_id }}
+          OUTCOME: ${{ runner.temp }}/outcome
+        run: node tools/forge-live-probe.mjs
       - uses: ./.github/actions/rust-toolchain
-        if: steps.provisioned.outputs.ready == 'true'
+        if: steps.provisioned.outputs.ready == 'true' && (matrix.forge != 'github' || steps.probe.outputs.go == 'true')
       # Built before the token is handed over, so it is not in any build script's environment.
       # That is all this ordering buys: code running in this job can still read the runner's
       # memory, which is why the token lives in an environment only `main` may deploy to. No
       # cache: this job holds a token, and a cache is written by whichever job saved it last.
       - name: Build the contract suite
-        if: steps.provisioned.outputs.ready == 'true'
+        if: steps.provisioned.outputs.ready == 'true' && (matrix.forge != 'github' || steps.probe.outputs.go == 'true')
         run: cargo test -p purlis-core --locked --test it --no-run
       # One thread: the cases share one fixture, and the scene is read once per run.
       - name: Every contract case, against the real forge
-        if: steps.provisioned.outputs.ready == 'true'
+        if: steps.provisioned.outputs.ready == 'true' && (matrix.forge != 'github' || steps.probe.outputs.go == 'true')
         env:
           TOKEN: ${{ secrets.FORGE_LIVE_TOKEN }}
           OWNER: ${{ vars.FORGE_LIVE_OWNER }}
@@ -159,11 +182,17 @@ jobs:
             --template '{{range .}}{{.number}} {{.title}}{{"\n"}}{{end}}' > "$RUNNER_TEMP/issues.txt"
           EXISTING="$(awk -v t="$TITLE" \
             '{n=$1; $1=""; sub(/^ /,""); if ($0 == t) {print n; exit}}' "$RUNNER_TEMP/issues.txt")"
-          if [ "$LIVE" = success ]; then
+          # What each forge's probe found (`<forge>.said`): an accepted ref, a token to renew.
+          SAID="$(cat outcome/*.said 2>/dev/null || true)"
+          # A token within 14 days of expiry keeps the night from being clean, so the issue
+          # says by when to renew it even on a night that passed.
+          RENEW="$(printf '%s\n' "$SAID" | grep -E '^- (Renew by|The token expired)' || true)"
+          if [ "$LIVE" = success ] && [ -z "$RENEW" ]; then
             untested=""
             for forge in github gitlab; do
-              if [ "$(cat "outcome/$forge" 2>/dev/null || echo untested)" != tested ]; then
-                untested="${untested:+$untested and }$forge"
+              outcome="$(cat "outcome/$forge" 2>/dev/null || echo untested)"
+              if [ "$outcome" != tested ]; then
+                untested="${untested:+$untested and }$forge ($outcome)"
               fi
             done
             if [ -n "$untested" ]; then
@@ -180,12 +209,23 @@ jobs:
           {
             echo "Last run: $RUN_URL"
             echo
-            echo "The contract suite failed against a real forge (\`live\`: $LIVE). The run's summary"
-            echo "names the forge; its log names the case. A case that fails here and passes on its"
-            echo "recording means the recording no longer says what the forge answers: re-record it"
-            echo "and say in the PR which contract moved and why (ADR 0046). A fixture that no longer"
-            echo "matches \`crates/purlis-core/docs/forges.md\`, \"The live nightly\", fails before"
-            echo "any case runs, and says what it lacks."
+            if [ "$LIVE" = success ]; then
+              echo "Nothing failed, but the fixture's token is due for renewal."
+            else
+              echo "The contract suite or the enforcement probe failed against a real forge"
+              echo "(\`live\`: $LIVE). The run's summary names the forge; its log names the case."
+              echo "A case that fails here and passes on its recording means the recording no"
+              echo "longer says what the forge answers: re-record it and say in the PR which"
+              echo "contract moved and why (ADR 0046). A fixture that no longer matches"
+              echo "\`crates/purlis-core/docs/forges.md\`, \"The live nightly\", fails before any"
+              echo "case runs, and says what it lacks."
+            fi
+            if [ -n "$SAID" ]; then
+              echo
+              echo "What the enforcement probe found:"
+              echo
+              printf '%s\n' "$SAID"
+            fi
           } > "$BODY_FILE"
           if [ -n "$EXISTING" ]; then
             gh issue edit "$EXISTING" --body-file "$BODY_FILE"
