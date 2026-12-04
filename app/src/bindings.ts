@@ -14742,6 +14742,12 @@ export type Piece = {
 	path: string,
 	branch: string | null,
 	/**
+	 *  What the folder is called: its Repos row's `RowWords.name`, made by the one rule
+	 *  (`reposmodel::folder_name`, D28.37), which the narrowed head draws (#8804). The window
+	 *  cleans no name of its own.
+	 */
+	name: string,
+	/**
 	 *  Whether charter's harness layer is in this tree.
 	 * 
 	 *  Since M1.x a worktree charter cuts is wired as it is cut, so `false` now means a tree

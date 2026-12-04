@@ -57,6 +57,7 @@ const ONE: Piece = {
   piece: "one",
   path: "/plane/workspaces/alpha/.worktrees/svc/one",
   branch: "fix/one",
+  name: "fix/one",
   wired: true,
   stale: false,
   said: "",

@@ -152,6 +152,10 @@ pub struct Piece {
     pub piece: String,
     pub path: String,
     pub branch: Option<String>,
+    /// What the folder is called: its Repos row's `RowWords.name`, made by the one rule
+    /// (`reposmodel::folder_name`, D28.37), which the narrowed head draws (#8804). The window
+    /// cleans no name of its own.
+    pub name: String,
     /// Whether charter's harness layer is in this tree.
     ///
     /// Since M1.x a worktree charter cuts is wired as it is cut, so `false` now means a tree
@@ -255,7 +259,7 @@ pub async fn worktree_list(
 /// The listing itself, against a root the registry has already vouched for: each folder by
 /// name, none of them read (#5321). What a folder has uncommitted is [`states_of`]'s, asked
 /// after this answer, so sixty folders are named as fast as one.
-fn pieces_of(plane: &Path, workspace: &str, repo: &str) -> Result<Vec<Piece>, String> {
+pub(crate) fn pieces_of(plane: &Path, workspace: &str, repo: &str) -> Result<Vec<Piece>, String> {
     let now = jiff::Timestamp::now();
     worktree::list(plane, workspace, repo)
         .map(|pieces| {
@@ -264,6 +268,12 @@ fn pieces_of(plane: &Path, workspace: &str, repo: &str) -> Result<Vec<Piece>, St
             pieces
                 .into_iter()
                 .map(|p| Piece {
+                    // No title: the listing has none, nor yet the Repos row (D28.37).
+                    name: purlis_core::reposmodel::folder_name(
+                        None,
+                        p.branch.as_deref(),
+                        Some(&p.piece),
+                    ),
                     said: purlis_core::pieces::said(plane, workspace, repo, &p.piece, now),
                     unclaimed: unclaimed.remove(&p.piece),
                     uncommitted: None,

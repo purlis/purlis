@@ -893,3 +893,55 @@ fn text_anyone_could_write_loses_every_character_drawn_as_nothing() {
         );
     }
 }
+
+/// **A 120-character hyphenated branch, as a chat's cut names it** (#8804): its ticket, its words
+/// parted by hyphens, its id tail.
+pub(in crate::reposmodel) const A_LONG_HYPHENATED_BRANCH: &str = "8804-when-a-person-clicks-a-branch-in-the-repos-view-the-sidebar-file-list-opens-narrowed-to-that-branch-folder-g0kzqdjs";
+
+#[test]
+fn a_folder_is_named_as_its_row_with_a_title_without_one_and_on_a_long_branch() {
+    // D28.37: the listing the Explorer reads names a folder by the rule its row is named by.
+    let titled = FolderRow {
+        title: Some("Prototype the narrowed file list 7998".to_owned()),
+        ..a_row("7998-narrow-the-explorer-t7dxtpke", FolderState::Unfinished)
+    };
+    let plain = a_row("7998-narrow-the-explorer-t7dxtpke", FolderState::Unfinished);
+    let long = a_row(A_LONG_HYPHENATED_BRANCH, FolderState::Unfinished);
+    let detached = FolderRow {
+        branch: None,
+        ..a_row("repos-view-rows-0000", FolderState::Unfinished)
+    };
+    for row in [&titled, &plain, &long, &detached] {
+        assert_eq!(
+            folder_name(
+                row.title.as_deref(),
+                row.branch.as_deref(),
+                row.piece.as_deref()
+            ),
+            said(row).name,
+            "{:?}",
+            row.branch
+        );
+    }
+    assert_eq!(said(&titled).name, "Prototype the narrowed file list");
+    assert_eq!(said(&plain).name, "Narrow the explorer");
+}
+
+#[test]
+fn a_long_hyphenated_branch_is_named_in_words_that_end_at_a_word() {
+    let name = said(&a_row(A_LONG_HYPHENATED_BRANCH, FolderState::Unfinished)).name;
+    assert_eq!(
+        name,
+        "When a person clicks a branch in the repos view the sidebar file list opens…"
+    );
+}
+
+#[test]
+fn the_narrowed_head_s_story_reads_the_long_branch_s_name_as_core_makes_it() {
+    // The story draws the name core makes, never one cleaned in the window (#8804).
+    let name = said(&a_row(A_LONG_HYPHENATED_BRANCH, FolderState::Unfinished)).name;
+    crate::reposmodel::tests::assert_snapshot(
+        "../../app/src/aLongBranchNamed.json",
+        &serde_json::json!({ "branch": A_LONG_HYPHENATED_BRANCH, "name": name }),
+    );
+}
