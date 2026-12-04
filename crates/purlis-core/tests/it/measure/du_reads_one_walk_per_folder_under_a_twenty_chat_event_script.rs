@@ -46,8 +46,10 @@ fn du_reads_one_walk_per_folder_under_a_twenty_chat_event_script() {
         });
         clock.advance(SECOND);
     }
-    // The last mark was a second ago: 29 s more is the quiet.
-    clock.advance(28 * SECOND);
+    // Folder n's last mark is at second 55 + n, so it is due 30 s later, at 85 + n. At 84 none
+    // is due, so the worker, waiting for 85, cannot have walked one whatever it is doing: a bare
+    // advance is safe here, and `then_idle` would wait for ever, since no wait ends.
+    clock.advance(24 * SECOND);
     for piece in &PIECES[..5] {
         assert_eq!(
             measure.walks_of(&p.plane, piece),
@@ -55,7 +57,22 @@ fn du_reads_one_walk_per_folder_under_a_twenty_chat_event_script() {
             "{piece}: not yet quiet"
         );
     }
-    advance_to_its_due(&clock, SECOND);
+    // Each second from 85 to 89 ends the worker's wait and makes one more folder due.
+    for (n, due) in PIECES[..5].iter().enumerate() {
+        advance_to_its_due(&clock, SECOND);
+        assert_eq!(
+            measure.walks_of(&p.plane, due),
+            2,
+            "{due}: walked once it is quiet"
+        );
+        for piece in &PIECES[n + 1..5] {
+            assert_eq!(
+                measure.walks_of(&p.plane, piece),
+                1,
+                "{piece}: not yet quiet when {due} is due"
+            );
+        }
+    }
 
     for piece in &PIECES[..5] {
         assert_eq!(
