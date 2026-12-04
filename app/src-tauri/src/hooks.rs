@@ -2813,7 +2813,7 @@ impl Hooks {
                     // A tool its own run began while the board has its turn ended: the turn's
                     // prompt was missed, and the turn begins now, before its line is drawn
                     // (#8904). Never recorded, so nothing is left to write.
-                    let _ = &told_of;
+                    let _ = (&told_of, a_prompt_it_missed(&board, &said));
                     // Activity of the chat's own run, for a task's quiet stretch (#1981).
                     if said.agent.is_none()
                         && held_board(&board).spoken_by(said.chat, &said.speaker)
