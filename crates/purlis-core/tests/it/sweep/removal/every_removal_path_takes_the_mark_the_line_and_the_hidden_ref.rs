@@ -294,3 +294,33 @@ fn every_sweep_path_moves_the_folder_through_the_trash() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// **The terminal's remove and a chat's brokered removal leave nothing in the trash** (A4.2,
+/// #8980): they stay on today's guarded removal until #8980 moves them onto the steps, so each
+/// deletes its folder where it stands, `git_removing` and no `moved`, and its app state's trash
+/// holds no entry that nothing would empty.
+#[test]
+fn the_terminal_remove_and_a_chat_s_removal_leave_nothing_in_the_trash() {
+    purlis_core::unsteered!();
+    let paths: [(&str, RemovalPath); 2] = [
+        ("the terminal's remove --delete-branch", Box::new(terminal)),
+        ("a chat's removal the app brokers", Box::new(brokered)),
+    ];
+    for (path, run) in paths {
+        let (f, _, left) = run();
+        assert!(left.steps.contains(&StepKind::GitRemoving), "{path}: {left:?}");
+        assert!(!left.steps.contains(&StepKind::Moved), "{path}: {left:?}");
+        let state = purlis_core::appstate::dir(&f.plane).expect("the state");
+        let project = purlis_core::names::state(&f.plane);
+        for trash in [state.join("trash"), project.join("trash")] {
+            let entries: Vec<_> = std::fs::read_dir(&trash)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.file_name())
+                .filter(|name| ulid::Ulid::from_string(&name.to_string_lossy()).is_ok())
+                .collect();
+            assert!(entries.is_empty(), "{path}: {} holds {entries:?}", trash.display());
+        }
+    }
+}
