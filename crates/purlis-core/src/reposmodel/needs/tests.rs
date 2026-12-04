@@ -448,7 +448,8 @@ fn the_badge_counts_needs_you_and_failed_clones_in_one_place() {
 
 /// **The needs smoke cases run in Rust** (R-286, R-454): the prototype's `needsAction`, each
 /// needs-you kind's one act and its verb, is [`NeedsAct`]'s; its `needsCount`, "4 things need
-/// you" for the failed-clone fixture, is [`badge`]'s.
+/// you" for the failed-clone fixture, is [`badge`]'s. Ported by hand: the prototype's files are
+/// not in the tree past `2a4fe37d6b`, so there is no file here to read them from.
 #[test]
 fn the_needs_smoke_cases_run_in_rust() {
     use crate::reposmodel::NeedsAct;

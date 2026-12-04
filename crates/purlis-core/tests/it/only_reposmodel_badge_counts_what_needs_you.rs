@@ -5,6 +5,9 @@
 //! `needs_you` plus failed clones, made by `reposmodel::badge` alone. No other file of core, the
 //! app or the window adds the needs-you count to anything, or counts failed clones itself:
 //! every caller reads `badge`.
+//!
+//! A tripwire, not a proof: it reads each line for an addition beside the first mention of the
+//! count, and misses a sum spelled as `.sum()` or `reduce` over it.
 
 use std::path::{Path, PathBuf};
 

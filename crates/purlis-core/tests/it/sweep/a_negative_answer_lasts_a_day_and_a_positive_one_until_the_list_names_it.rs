@@ -119,9 +119,5 @@ fn a_fresh_sweeps_forge_asks_on_a_miss_once_and_a_cache_only_one_never() {
 
 /// An open request, as `by_head` answers one.
 fn open(number: u64) -> Request {
-    Request::Open {
-        number,
-        mergeable: purlis_core::forge::pr::Mergeable::Unknown,
-        checks: purlis_core::reposmodel::Checks::None,
-    }
+    Request::open(number)
 }

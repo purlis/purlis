@@ -124,7 +124,7 @@ impl Status for Asks {
         folders: &[purlis_core::sweep::ListedFolder],
     ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::NeedsRead>
     {
-        crate::reposmodel::needs_read(plane, folders, self.1.wall() / 1000)
+        crate::reposmodel::needs_read(plane, folders, self.1.wall_seconds())
     }
 }
 

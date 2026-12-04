@@ -334,19 +334,18 @@ fn needs_of(
 /// **What needs the person in a workspace's `folders`, beyond the sweep's reading** (M2,
 /// R-287, R-288), as [`crate::sweeper::Asks`] answers [`Status::needs`]: each folder's
 /// pipeline as the forge cache last recorded it for its branch, as Changes reads it
-/// (`cistate`), and its layers against the plane's (`guest::want`). The open request is the
+/// (`cistate`), and its layers against the plane's (`guest::layers`). The open request is the
 /// RequestCache's, added by the sweeper's own status. Asked on the sweeper's thread after every
-/// run, the view open or closed (D28.35); it reads the forge cache and the plane's
-/// layer documents once, looks for each layer's files in each folder, and starts no process.
+/// run, the view open or closed (D28.35), with every workspace's folders at once; it reads the
+/// forge cache and the plane's layer names once, looks for each layer's files in each folder,
+/// and starts no process.
 ///
 /// The forge cache's entries are aged against `now`, in seconds on the sweeper's clock, never
 /// the real one (R-606), and served as Changes serves them: two hours at most.
 ///
-/// **The layers** are what the plane wants wired into a checkout (`guest::want`), read once per
-/// round: each generated document is a layer, and each mirrored folder (`.claude/agents`,
-/// `.claude/skills`) is one, never a fact per file. A folder lacks a layer where a file of it is
-/// not there. The machine-local document is left out: a wire may hold it back on purpose
-/// (`withheld`), and Wire again would not write it.
+/// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
+/// document, and each mirrored root as one, never a fact per file, named without reading any
+/// file's text. A folder lacks a layer where a file of it is not there.
 ///
 /// [`Status::needs`]: purlis_core::sweep::sweeper::Status::needs
 pub(crate) fn needs_read(
@@ -357,7 +356,7 @@ pub(crate) fn needs_read(
     use purlis_core::cistate::{self, Reading as Ci};
     use purlis_core::reposmodel::{NeedsRead, RecordedCi};
     let cache = cistate::read_at(plane, now).ok();
-    let layers = layers_of(plane);
+    let layers = purlis_core::guest::layers(plane);
     let plane_layers: Vec<String> = layers.keys().cloned().collect();
     folders
         .iter()
@@ -393,25 +392,6 @@ pub(crate) fn needs_read(
             (listed.folder.clone(), read)
         })
         .collect()
-}
-
-/// **The plane's layers**, each by its name, with the paths a checkout holds of it.
-fn layers_of(plane: &Path) -> BTreeMap<String, Vec<String>> {
-    let mut layers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for rel in purlis_core::guest::want(plane).into_keys() {
-        if rel == purlis_core::guest::LOCAL_SETTINGS {
-            continue;
-        }
-        // A mirrored file is its folder's: `.claude/skills/x/SKILL.md` is `.claude/skills`.
-        let parts: Vec<&str> = rel.split('/').collect();
-        let layer = if parts.len() > 2 {
-            parts[..2].join("/")
-        } else {
-            rel.clone()
-        };
-        layers.entry(layer).or_default().push(rel);
-    }
-    layers
 }
 
 /// **The Repos view's model of the project, as known** (R-308, class `Model`). The asking

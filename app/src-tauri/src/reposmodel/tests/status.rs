@@ -142,7 +142,7 @@ impl Status for Spy {
         if !self.reads_needs {
             return BTreeMap::new();
         }
-        let now = self.asks.1.wall() / 1000;
+        let now = self.asks.1.wall_seconds();
         let (read, counts) = purlis_core::forklock::counting::counted(|| {
             crate::reposmodel::needs_read(plane, folders, now)
         });

@@ -17,6 +17,20 @@ fn pull(number: u64, state: State) -> Pull {
     }
 }
 
+/// **An open request said by its number alone** knows nothing of how it merges or of its checks
+/// (M2, D28.32): what a test or a caller that only has the number builds.
+#[test]
+fn an_open_request_by_its_number_alone_says_nothing_of_how_it_merges() {
+    assert_eq!(
+        Request::open(12),
+        Request::Open {
+            number: 12,
+            mergeable: crate::forge::pr::Mergeable::Unknown,
+            checks: crate::reposmodel::Checks::None,
+        }
+    );
+}
+
 #[test]
 fn an_open_request_carries_its_number_and_no_request_reads_none() {
     // Dormancy needs to tell an open request from none (design §6.1, R-269).

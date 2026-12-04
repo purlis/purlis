@@ -45,8 +45,8 @@ pub struct RecordedCi {
 }
 
 /// **What the sweeper read of a folder's wiring and pipeline** (R-287, R-288): asked on its
-/// thread in the StateCache's round, only while a window holds the Repos view open (M5's
-/// rule), so the badge every window draws adds no read of its own.
+/// thread after every run, the Repos view open or closed (D28.35), from files and memory only,
+/// so the badge counts while the view is closed and the reading starts no process.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NeedsRead {
     /// The RequestCache's open request of its branch ([`open_request`]).
@@ -162,7 +162,8 @@ pub fn in_urgency_order(needs: &mut [FolderNeedsYou]) {
     needs.sort_by_key(urgency);
 }
 
-/// A kind's place in the urgency order, most urgent first.
+/// A kind's place in the urgency order, most urgent first (design §2.2). Ordinals, not limits;
+/// `FolderNeedsYou` declares its kinds in this order too: a new kind goes in both, in step.
 fn urgency(need: &FolderNeedsYou) -> u8 {
     match need {
         FolderNeedsYou::Conflict { .. } => 0,

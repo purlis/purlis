@@ -262,7 +262,8 @@ impl Cache {
             .get("ts")
             .and_then(Value::as_f64)
             .filter(|ts| ts.is_finite() && *ts >= 0.0)?;
-        jiff::Timestamp::from_millisecond(ts_millis(ts)?).ok()
+        // `as` saturates, and a time out of range is refused here.
+        jiff::Timestamp::from_millisecond((ts * 1000.0).round() as i64).ok()
     }
 
     /// The entry for one checkout, by the path it is keyed under **or by where that path
@@ -312,12 +313,6 @@ impl Cache {
             .unwrap_or(0.0) as u64;
         self.now.saturating_sub(stamped)
     }
-}
-
-/// A `ts` in seconds as whole milliseconds, where it fits.
-fn ts_millis(ts: f64) -> Option<i64> {
-    let millis = (ts * 1000.0).round();
-    (millis < 9.0e15).then_some(millis as i64)
 }
 
 /// The change id, taken only when it is a whole number above zero.

@@ -380,8 +380,29 @@ pub fn want(plane: &Path) -> BTreeMap<String, String> {
 /// it. Read without any file's text: the Repos view's sweep asks after every run (D28.35), and
 /// [`want`]'s text is the wire's business. The machine-local document is left out, as a wire
 /// may hold it back on purpose (`withheld`).
-pub fn layers(_plane: &Path) -> BTreeMap<String, Vec<String>> {
-    BTreeMap::new()
+pub fn layers(plane: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    if layer::settings_document(plane).is_some() {
+        out.insert(SETTINGS.to_owned(), vec![SETTINGS.to_owned()]);
+    }
+    for sub in mirrors(plane) {
+        let dir = plane.join(sub);
+        let paths: Vec<String> = match dir.symlink_metadata() {
+            Ok(meta) if !meta.file_type().is_dir() => vec![sub.to_owned()],
+            Ok(_) => walk(&dir)
+                .iter()
+                .filter_map(|found| {
+                    let rel = found.strip_prefix(&dir).ok()?.to_str()?;
+                    Some(format!("{sub}/{rel}"))
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        if !paths.is_empty() {
+            out.insert(sub.to_owned(), paths);
+        }
+    }
+    out
 }
 
 /// The plane's own `.claude/agents`, and its `.claude/skills` until the project's skills moved
@@ -2894,7 +2915,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             "{layers:?}"
         );
-        assert!(!layers.keys().any(|layer| layer.starts_with(".claude/other")));
+        assert!(
+            !layers
+                .keys()
+                .any(|layer| layer.starts_with(".claude/other"))
+        );
         assert_eq!(layers[".claude/agents"], [".claude/agents/one.md"]);
         let every: Vec<&String> = layers.values().flatten().collect();
         for rel in want(plane).keys().filter(|rel| *rel != LOCAL_SETTINGS) {

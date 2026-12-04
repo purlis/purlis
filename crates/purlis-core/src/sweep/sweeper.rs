@@ -59,7 +59,8 @@ pub trait WhoIsOpen: Send + Sync {
 }
 
 /// **The StateCache, as the model asks it** (M5, R-281, design §7.1): what `changed` is read
-/// from, asked on the sweeper's thread only, and only while a window holds the Repos view open.
+/// from, asked on the sweeper's thread only, and only while a window holds the Repos view open;
+/// a folder's needs, which start no process, after every run (D28.35).
 /// The app's is its one process-wide cache (`STATES`); a test hands its own.
 pub trait Status: Send + Sync {
     /// **One full round of a repo's whole listing**, in order: each folder's uncommitted count,
@@ -85,7 +86,8 @@ pub trait Status: Send + Sync {
     ) -> Option<BTreeMap<String, crate::reposmodel::RepoHead>> {
         Some(BTreeMap::new())
     }
-    /// **What needs the person in each of a workspace's `folders`**, beyond the sweep's own
+    /// **What needs the person in each of `folders`**, every listed workspace's at once, beyond
+    /// the sweep's own
     /// reading (M2, R-287, R-288): each folder's open request, its forge-cache CI state and its
     /// layers against the plane's, asked after every run, the view open or closed (D28.35), so
     /// it reads files only and starts no process. A folder it could not read is left out. None
@@ -1114,12 +1116,15 @@ fn needs_of(
     seen: &Mutex<Seen>,
     plane: &Path,
 ) -> BTreeMap<Folder, crate::reposmodel::NeedsRead> {
-    let listed = listed_folders(&lock(seen));
-    let mut needs = BTreeMap::new();
-    for (_, folders) in listed {
-        needs.extend(status.needs(plane, &folders));
+    // Every workspace's folders in one ask, so the plane's layers are read once a sweep.
+    let folders: Vec<ListedFolder> = listed_folders(&lock(seen))
+        .into_iter()
+        .flat_map(|(_, folders)| folders)
+        .collect();
+    if folders.is_empty() {
+        return BTreeMap::new();
     }
-    needs
+    status.needs(plane, &folders)
 }
 
 /// Each listed workspace, with the folders its listing names that are there.

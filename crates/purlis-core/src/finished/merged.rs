@@ -53,6 +53,18 @@ pub enum Request {
     Unasked(String),
 }
 
+impl Request {
+    /// **An open request by its number alone**: how it merges unknown and its checks unsaid,
+    /// as a caller or a test that has only the number builds it (D28.32).
+    pub fn open(number: u64) -> Self {
+        Request::Open {
+            number,
+            mergeable: crate::forge::pr::Mergeable::Unknown,
+            checks: crate::reposmodel::Checks::None,
+        }
+    }
+}
+
 /// How the forge is asked of a repo's branch: [`Forge::of_the_plane`]'s answer for a real
 /// plane, or a test's own. Each folder of a prune is read on a thread of its own, so it is
 /// shared between them.
