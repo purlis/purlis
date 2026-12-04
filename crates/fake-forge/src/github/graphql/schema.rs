@@ -13,14 +13,15 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use graphql_parser::schema::{
-    Definition, Document, EnumValue, Field, InputValue, Type, TypeDefinition, TypeExtension,
+    Definition, DirectiveDefinition, Document, EnumValue, Field, InputValue, Type, TypeDefinition,
+    TypeExtension,
 };
 
 /// The schema's text, as the census reads it.
 const GITHUB: &str = include_str!("../../../../purlis-core/src/forge/github/schema.graphql");
 
-/// The specification's introspection types, and `__QueryRoot`: the fields every query root has
-/// besides its own, which [`Schema::field`] looks in for `Query`.
+/// The specification's introspection types, its directives, and `__QueryRoot`: the fields every
+/// query root has besides its own, which [`Schema::field`] looks in for `Query`.
 const INTROSPECTION: &str = r#"
 type __QueryRoot {
   __schema: __Schema!
@@ -77,6 +78,10 @@ type __Directive {
   args(includeDeprecated: Boolean = false): [__InputValue!]!
 }
 enum __TypeKind { SCALAR OBJECT INTERFACE UNION ENUM INPUT_OBJECT LIST NON_NULL }
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+directive @deprecated(reason: String = "No longer supported") on FIELD_DEFINITION | ARGUMENT_DEFINITION | INPUT_FIELD_DEFINITION | ENUM_VALUE
+directive @specifiedBy(url: String!) on SCALAR
 enum __DirectiveLocation { QUERY MUTATION SUBSCRIPTION FIELD FRAGMENT_DEFINITION FRAGMENT_SPREAD INLINE_FRAGMENT VARIABLE_DEFINITION SCHEMA SCALAR OBJECT FIELD_DEFINITION ARGUMENT_DEFINITION INTERFACE UNION ENUM ENUM_VALUE INPUT_OBJECT INPUT_FIELD_DEFINITION }
 "#;
 
@@ -116,6 +121,7 @@ pub(crate) type FieldDef = Field<'static, &'static str>;
 pub(crate) type ArgDef = InputValue<'static, &'static str>;
 pub(crate) type EnumDef = EnumValue<'static, &'static str>;
 pub(crate) type TypeRef = Type<'static, &'static str>;
+pub(crate) type DirectiveDef = DirectiveDefinition<'static, &'static str>;
 
 /// The schema, indexed by type name.
 pub(crate) struct Schema {
@@ -126,6 +132,8 @@ pub(crate) struct Schema {
     fields: HashMap<&'static str, Vec<&'static FieldDef>>,
     /// Each interface's object types.
     implementors: HashMap<&'static str, Vec<&'static str>>,
+    /// The directives `__schema { directives }` lists: GitHub's own, then the specification's.
+    directives: Vec<&'static DirectiveDef>,
 }
 
 /// What kind of type a name is.
@@ -170,6 +178,7 @@ pub(crate) fn schema() -> &'static Schema {
             names: Vec::new(),
             fields: HashMap::new(),
             implementors: HashMap::new(),
+            directives: Vec::new(),
         };
         let mut extensions = Vec::new();
         for doc in docs {
@@ -197,6 +206,9 @@ pub(crate) fn schema() -> &'static Schema {
                     }
                     Definition::TypeExtension(TypeExtension::Object(extension)) => {
                         extensions.push(extension);
+                    }
+                    Definition::DirectiveDefinition(directive) => {
+                        schema.directives.push(directive);
                     }
                     _ => {}
                 }
@@ -267,6 +279,11 @@ impl Schema {
     /// Every type name the schema has, built-in scalars first.
     pub(crate) fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         BUILT_IN.iter().copied().chain(self.names.iter().copied())
+    }
+
+    /// Every directive the schema defines, the specification's included.
+    pub(crate) fn directives(&self) -> &[&'static DirectiveDef] {
+        &self.directives
     }
 
     /// The kind of type `name` is, or `None` for a name the schema does not have.

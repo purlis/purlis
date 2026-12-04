@@ -12,7 +12,8 @@
 //!
 //! A fragment that spreads itself is refused before execution ([`super::validate`]); as a
 //! defence in depth, execution also stops [`MAX_DEPTH`] objects down with an error, so no
-//! document can run the executor out of stack.
+//! document can run the executor out of stack, and stops after [`MAX_FIELDS`] fields with one
+//! error, so no document can make it work for hours through aliases that fan out.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -71,6 +72,14 @@ pub(crate) enum Fail {
 /// GitHub's own documents go nowhere near it; it is there so that a document the validation
 /// let through cannot overflow the stack.
 pub(crate) const MAX_DEPTH: usize = 64;
+
+/// How many fields one execution resolves before it answers one error and stops. Depth does not
+/// bound work: aliases spreading acyclic fragments double it at each level, so a document well
+/// inside [`MAX_DEPTH`] can ask for billions of fields. GitHub's own documents resolve a few
+/// thousand at most; graphql-js's full `IntrospectionQuery` resolves about 120,000 against the
+/// vendored schema, so the budget sits well above that. Introspection is counted like any other
+/// field, not exempt: aliased `ofType` spreads fan out as well as any other field does.
+pub(crate) const MAX_FIELDS: usize = 1_000_000;
 
 /// GitHub's error types for a connection's paging. Unverified: the types wait for a capture
 /// (A7c); the messages are GitHub's as its documentation and clients show them.
@@ -169,6 +178,8 @@ pub(crate) struct Cx<'q> {
     errors: RefCell<Vec<Value>>,
     /// How many objects deep execution is now.
     depth: Cell<usize>,
+    /// How many fields this execution has resolved, against [`MAX_FIELDS`].
+    resolved: Cell<usize>,
     /// Each pull request read in full in this execution, as REST's `pulls/{n}` reads it: a
     /// mutation clears it.
     pub(crate) pulls: RefCell<HashMap<u64, Value>>,
@@ -195,6 +206,7 @@ impl<'q> Cx<'q> {
             variables,
             errors: RefCell::new(Vec::new()),
             depth: Cell::new(0),
+            resolved: Cell::new(0),
             pulls: RefCell::new(HashMap::new()),
         }
     }
@@ -380,6 +392,22 @@ impl<'q> Cx<'q> {
         path: &mut Vec<Value>,
     ) -> Option<Value> {
         let f = group[0];
+        // Past the budget, every field stops at once, and only the first says why: its `None`
+        // empties each object it is in, so the rest of the document is never walked.
+        let resolved = self.resolved.get() + 1;
+        self.resolved.set(resolved);
+        if resolved > MAX_FIELDS {
+            if resolved == MAX_FIELDS + 1 {
+                // Unverified: the fake's own words, as GitHub limits a document by its cost
+                // before it runs (A7c). Not modelled, so an unknown row names it.
+                self.not_modelled(
+                    &format!("a document that resolves more than {MAX_FIELDS} fields"),
+                    path,
+                    f.position,
+                );
+            }
+            return None;
+        }
         let def = self
             .schema
             .field(runtime, f.name)
@@ -591,6 +619,8 @@ pub(crate) struct Page {
     pub(crate) total: usize,
     pub(crate) has_next: bool,
     pub(crate) has_previous: bool,
+    /// Fields a connection has besides these (a rollup's `checkRunCount`), by name.
+    pub(crate) extra: Vec<(&'static str, Out)>,
 }
 
 /// The cursor of the item at 1-based place `n`. **A cursor is a position**, not an item's
@@ -649,5 +679,6 @@ pub(crate) fn page(all: Vec<Out>, args: &Args) -> Result<Page, Fail> {
         total,
         has_next,
         has_previous,
+        extra: Vec::new(),
     })
 }

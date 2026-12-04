@@ -31,9 +31,9 @@ use serde_json::{Map, Value, json};
 
 use crate::{FakeForge, Reply};
 
-mod exec;
+pub(super) mod exec;
 mod mutate;
-mod resolve;
+pub(super) mod resolve;
 mod schema;
 mod validate;
 

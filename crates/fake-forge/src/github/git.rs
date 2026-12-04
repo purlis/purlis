@@ -151,6 +151,32 @@ pub(crate) fn commit(bare: &Path, tree: &str, parents: &[&str], message: &str) -
     git_in(bare, &args, b"")
 }
 
+/// The tree `tree` with the blob `blob` at the path of `parts` (its folders, then its file's
+/// name), each folder on the way written anew, as a commit that writes one file makes it.
+pub(crate) fn with_blob(bare: &Path, tree: &str, parts: &[&str], blob: &str) -> String {
+    let Some((name, rest)) = parts.split_first() else {
+        return tree.to_owned();
+    };
+    let entries = ls_tree(bare, tree, false);
+    let (mode, kind, sha) = if rest.is_empty() {
+        ("100644", "blob", blob.to_owned())
+    } else {
+        let under = entries
+            .iter()
+            .find(|e| e.path == *name && e.kind == "tree")
+            .map_or(EMPTY_TREE, |e| e.sha.as_str());
+        ("040000", "tree", with_blob(bare, under, rest, blob))
+    };
+    let mut lines: Vec<String> = entries
+        .iter()
+        .filter(|e| e.path != *name)
+        .map(|e| format!("{} {} {}\t{}", e.mode, e.kind, e.sha, e.path))
+        .collect();
+    lines.push(format!("{mode} {kind} {sha}\t{name}"));
+    let input = lines.iter().map(|l| format!("{l}\0")).collect::<String>();
+    git_in(bare, &["mktree", "-z"], input.as_bytes())
+}
+
 /// Whether `ancestor` is `of` or one of its ancestors.
 pub(crate) fn is_ancestor(bare: &Path, ancestor: &str, of: &str) -> bool {
     run(bare, &["merge-base", "--is-ancestor", ancestor, of]).0 == Some(0)
