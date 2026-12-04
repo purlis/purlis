@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796415763274,
+  "lastUpdate": 1796417049064,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -8826,6 +8826,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 120, 130, 128, 143, 114, 121, 123, 127, 127 ms; worst 143 ms; commit f1546a7b57654339a5550365e19439ee28921597, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4ee0ebd339ac6703c2e7f635b7832925d02c2a50",
+          "message": "Pool setup: a dev desktop finds its own runner image, and Sign-ins offers Update runner (#8650) (#8709)\n\n* Pool setup: a dev desktop finds its own runner image, and Sign-ins offers Update runner (#8650)\n\nEach dev build also publishes its manifest as dev-<version>.json on the dev\nrelease, and Channel::release_endpoint points there, so a desktop the channel\nhas moved past still finds its own version's runner image. The follow and a\nnew pool's image both read it first. tools/dev-runner-assets.mjs prunes them\nwith the runner binaries.\n\nA sign-in refused because the pool's runner runs an older purlis names the\npool (runner_behind), and the strip offers Update runner, which runs the\nside-by-side follow and signs in again; where no image of this version is\nknown, it says why.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* Merge main into pool-setup-dev-runner-follows-its-own-ve-fqa12gv6\n\n* Review of #8709: Replace the runner…, asked first, in the sign-in strip; a week of dev builds kept (#8650)\n\n- The strip offers the existing Replace the runner…/Replacing… through the same ReplaceRunner\n  dialog, which asks first and says what it costs running chats; Update runner is gone.\n- Stories for the strip's ready, replacing and not-replaced states, and the step's dialog.\n- A failed question about the runner says purlis could not ask, not the raw error.\n- tools/dev-runner-assets.mjs keeps the last 20 dev builds, about a week of them.\n- The older-runner help is the core's own exported constants; one ended() helper in\n  coreSentence.ts; runner_update's no-Docker-pool branch says what it means.\n- pool_setup_runner_update is listed as the window's alone; the strip's refusal line is listed in\n  the Notice guard.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* Regenerate the bindings for #8709's review: pool_setup_runner_update is the window's alone (#8650)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* SignInsStep's RunnerOfAnotherVersionAsked reads the dialog's words, not their visibility while it fades in (#8650)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n* Story baselines for #8709's runner stories, drawn by its stories run 47350576448 (#8650)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8V39K3D2SDA8PW93SZ8XC67\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T18:59:36Z",
+          "tree_id": "f9521fb4ccb4d9f151d44433a9cfc1dc47fb70f1",
+          "url": "https://github.com/purlis/purlis/commit/4ee0ebd339ac6703c2e7f635b7832925d02c2a50"
+        },
+        "date": 1796417038843,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 40, 40, 42, 42, 45, 42, 39, 40 ms; worst 47 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 45, 44, 43, 44, 42, 42, 50, 42 ms; worst 54 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 52, 50, 50, 52, 52, 49, 51, 51, 51 ms; worst 55 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 55, 49, 51, 49, 51, 46, 47, 46, 51 ms; worst 55 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 46, 52, 40, 37, 53, 41, 43, 43 ms; worst 53 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 313.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 316, 312, 312, 306, 328, 314, 313, 307, 322, 322 ms; worst 328 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 52, 37, 54, 40, 47, 37, 45, 52, 46 ms; worst 60 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 147, 128, 128, 126, 127, 128, 128, 125, 124, 141 ms; worst 147 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 41, 38, 39, 37, 41, 41, 39, 41 ms; worst 46 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 40, 39, 38, 39, 38, 39, 39, 38, 37 ms; worst 40 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 44, 42, 43, 42, 43, 50, 41, 43, 44 ms; worst 50 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 33, 39, 42, 37, 44, 40, 43, 45, 41 ms; worst 45 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 37, 43, 41, 41, 39, 44, 38, 42, 35 ms; worst 49 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 260.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 263, 258, 263, 276, 257, 254, 266, 253, 280, 257 ms; worst 280 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 50, 41, 47, 43, 43, 38, 49, 40, 45 ms; worst 50 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 134, 125, 119, 140, 124, 125, 142, 129, 127 ms; worst 142 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
