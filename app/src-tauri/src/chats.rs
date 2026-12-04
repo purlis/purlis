@@ -5745,13 +5745,10 @@ impl Chats {
                 self.started_afresh(id);
             }
         }
-        // A person's own opt-out of a chat the runner composes (#2446).
-        let runner_without_sandbox = unsandboxed.is_some_and(|lifted| {
-            matches!(
-                lifted.by,
-                purlis_core::sandbox::By::Person | purlis_core::sandbox::By::YourLevel(_)
-            )
-        });
+        // A person's own opt-out of a chat the runner composes (#2446), as the run recorded it
+        // where it is put back (#8734).
+        let runner_without_sandbox =
+            runner_runs_it_without_sandbox(reattaching, chat.unsandboxed, unsandboxed);
         // Only a chat its runner composes in the sandbox is wired to its doors (#8734).
         #[cfg(feature = "forge-wiring")]
         let runner_sandbox = if runner_without_sandbox {
@@ -6830,18 +6827,8 @@ impl Chats {
         // route that cannot be read is let go of here, so it holds no place of its runner's.
         #[cfg(feature = "forge-wiring")]
         let (route, forge) = match route {
-            Some(route) if on_the_runner && route.params().is_some() => {
-                match route.params().map(crate::forgeroute::forwarded::start_of) {
-                    Some(Ok(forge)) => (Some(route), Some(forge)),
-                    Some(Err(why)) => {
-                        tracing::warn!(
-                            "purlis: a runner chat's forge route could not be read ({why}); it \
-                             keeps its token connections"
-                        );
-                        (None, None)
-                    }
-                    None => (Some(route), None),
-                }
+            Some(route) if on_the_runner => {
+                crate::forgeroute::forwarded::read_into_its_start(route)
             }
             route => (route, None),
         };
@@ -7188,7 +7175,9 @@ impl Chats {
         }
         // A route its runner's host did not read is let go of: it holds a place of its runner's.
         #[cfg(feature = "forge-wiring")]
-        if let Some(route) = route.filter(|_| !forge_ignored) {
+        if let Some(route) = route.and_then(|route| {
+            crate::forgeroute::forwarded::unless_its_host_ignored(route, forge_ignored)
+        }) {
             // **A chat put back whose program holds the old app's sentinel** (#7962; ADR 0128,
             // amended 2026-11-27): its own git and gh are refused until a start hands it a route,
             // so it is owed a restart on its conversation, which the window takes at its next
@@ -11619,6 +11608,26 @@ fn start_named_or_minted() -> Option<purlis_session_protocol::steps::Starting> {
     steps::start_id()
         .is_none()
         .then(|| steps::starting(steps::StartId::mint()))
+}
+
+/// **Whether a chat's runner runs it without the sandbox** (#2446, #8734): at a start, where the
+/// person lifted it, by their own hand or their level, which the runner is told; never where only
+/// this machine has no sandbox, which the runner's own does not share. A chat put back is the
+/// run it was, so `recorded`, what that run started under, says, whatever a start would
+/// decide now.
+fn runner_runs_it_without_sandbox(
+    reattaching: bool,
+    recorded: bool,
+    lifted: Option<&purlis_core::sandbox::Lifted>,
+) -> bool {
+    use purlis_core::sandbox::By;
+    if reattaching {
+        // Its record holds any lift; only this machine's want of a sandbox, which holds now as
+        // it did then, was none of the runner's.
+        let only_here = lifted.is_some_and(|lifted| matches!(lifted.by, By::NoBackend(_)));
+        return recorded && !only_here;
+    }
+    lifted.is_some_and(|lifted| matches!(lifted.by, By::Person | By::YourLevel(_)))
 }
 
 #[cfg(test)]

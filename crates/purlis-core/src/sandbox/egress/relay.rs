@@ -131,12 +131,13 @@ fn serve(mut client: TcpStream, route: &ForgeRoute, pin: &dyn Pin, idle: Duratio
     if !method.eq_ignore_ascii_case("CONNECT") {
         return answer(&mut client, "405 Method Not Allowed", super::ONLY_CONNECT);
     }
+    // Read as every forge door reads it, in the same words.
     let Some((host, port)) = target
         .rsplit_once(':')
         .and_then(|(host, port)| Some((host.to_ascii_lowercase(), port.parse::<u16>().ok()?)))
         .filter(|(host, _)| !host.is_empty() && !host.starts_with('['))
     else {
-        return answer(&mut client, "400 Bad Request", "not a host and port");
+        return answer(&mut client, "400 Bad Request", super::NOT_A_HOST_AND_PORT);
     };
     // The administrator's pin, read for this connection, before the door is dialled.
     if let Some(said) = pinned_forge(pin, &host, port) {

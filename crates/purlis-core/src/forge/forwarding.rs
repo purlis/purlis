@@ -442,8 +442,11 @@ pub(crate) fn serve_plain<C: Duplex>(mut client: C, opens: &Opens, slot: &Slot) 
     match opens(Door::Plain) {
         Ok(mut window) => {
             slot.ends(&window);
-            if window.write_all(head.as_bytes()).is_ok() {
-                pipe(client, window);
+            // A stream that opened and takes no head carried nothing: said as one that did not
+            // open.
+            match window.write_all(head.as_bytes()) {
+                Ok(()) => pipe(client, window),
+                Err(_) => answer(&mut client, "502 Bad Gateway", NO_WINDOW, None),
             }
         }
         Err(_) => answer(&mut client, "502 Bad Gateway", NO_WINDOW, None),

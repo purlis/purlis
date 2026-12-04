@@ -3663,6 +3663,56 @@ fn a_runner_chat_on_a_project_with_some_repos_pinned_gets_a_route_serving_only_t
 }
 
 #[test]
+fn a_runner_route_its_start_cannot_read_is_let_go_of_and_holds_no_place() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route");
+    std::fs::remove_file(&guard.params().expect("handed to its start").ca).unwrap();
+
+    let (route, forge) = forwarded::read_into_its_start(guard);
+
+    assert!(route.is_none() && forge.is_none(), "nothing carried");
+    assert!(!scene.routes.is_live("job-1"), "and the route let go of");
+}
+
+#[test]
+fn a_runner_route_its_host_ignored_is_let_go_of_and_holds_no_place() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route");
+
+    let kept = forwarded::unless_its_host_ignored(guard, true);
+
+    assert!(kept.is_none());
+    assert!(!scene.routes.is_live("job-1"), "the route let go of");
+}
+
+#[test]
+fn a_runner_route_its_host_read_is_kept() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route");
+
+    let (route, forge) = forwarded::read_into_its_start(guard);
+    let kept = forwarded::unless_its_host_ignored(route.expect("read"), false);
+
+    assert!(forge.is_some() && kept.is_some());
+    assert!(scene.routes.is_live("job-1"));
+}
+
+#[test]
 fn a_runner_chat_put_back_and_owed_a_restart_has_a_route_carried_on_its_restarts_start() {
     let scene = Scene::new();
     lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));

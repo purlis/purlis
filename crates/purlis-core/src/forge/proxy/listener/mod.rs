@@ -589,7 +589,7 @@ fn serve_connect(wiring: &Wiring, ca: &ChatCa, stream: TcpStream, slot: Slot) {
         let _ = answer_proving(
             &mut framed.stream,
             400,
-            &message("not a host and port"),
+            &message(crate::sandbox::egress::NOT_A_HOST_AND_PORT),
             &proof,
         );
         return;

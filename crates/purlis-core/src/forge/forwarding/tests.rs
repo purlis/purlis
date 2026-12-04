@@ -444,3 +444,23 @@ fn a_head_on_gh_s_socket_past_its_most_is_answered_400_and_reaches_no_window() {
     assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
     assert!(told.try_recv().is_err(), "no stream opened");
 }
+
+#[test]
+fn a_connection_to_gh_s_socket_whose_stream_takes_no_head_is_answered_502() {
+    // A stream that opened and went at once: its far end is gone before the head is written.
+    let opens: Opens = std::sync::Arc::new(|_| {
+        let (near, far) = UnixStream::pair()?;
+        drop(far);
+        Ok(near)
+    });
+    let (mut client, door) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || serve_plain(door, &opens, &a_place()));
+    client
+        .write_all(b"GET /user HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
+        .unwrap();
+
+    let answer = all_of(client);
+
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer:?}");
+    assert!(answer.ends_with(&body(NO_WINDOW)), "{answer:?}");
+}

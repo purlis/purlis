@@ -17,7 +17,10 @@ its link", which this is pull request B of (#8734). Decided in implementation by
    pool's own runner names no project in its pairing (pull request C). The project is the one
    the fresh runner's pairing names, which is the checkout this window wrote into it when it made
    the runner for this chat, so it is the project the chat was started in. A chat the person
-   runs there without the sandbox gets none: nothing on the runner would be wired to it.
+   runs there without the sandbox gets none: nothing on the runner would be wired to it. One put
+   back is read by what its run started under, not by what a start would decide now, so the
+   person's one-run opt-out holds past a relaunch, and a level changed since takes nothing from
+   the run it was. This machine having no sandbox of its own is no lift of the runner's.
    **A project whose every repo is on a forge the administrator pinned (D3g) is refused**: the
    chat is not started, since on the runner it would reach those forges with the runner's own
    tokens. That holds with or without the sandbox: one run without it is refused as well. A
@@ -45,11 +48,13 @@ its link", which this is pull request B of (#8734). Decided in implementation by
    (`with_forge_route`). Each connection to a door is carried to the window on a forge stream of
    the link its start came on, under its run; a connection the link cannot carry is answered
    `502`, in the same words whichever door it came in by, and a stream that does not open
-   within its deadline is answered the same. The `CONNECT` door checks the run's hand-off and
-   refuses a host the route does not serve before any stream is opened, and passes the window's
-   answer back with the door's proof. The doors are held with the chat's confinement and go
-   with it: they end every connection they still carry before they stop accepting, and one
-   accepted as they go is ended as it is named, so none outlives their folder.
+   within its deadline, or that takes no head once open, is answered the same. The app's own
+   relay reads a `CONNECT` target as the doors do, in their words. The `CONNECT` door checks
+   the run's hand-off and refuses a host the route does not serve before any stream is opened,
+   and passes the window's answer back with the door's proof. The doors are held with the
+   chat's confinement and go with it: they end every connection they still carry before they
+   stop accepting, and one accepted as they go is ended as it is named, so none outlives their
+   folder.
 5. **A runner holds at most 64 forge connections per chat at once (D-8734-10).**
    `MOST_CONNECTIONS`, a security limit beside the head limits (`MOST_HEAD`, and `HEAD_WITHIN`,
    one deadline for a whole head however slowly it comes): a connection past it is ended, and

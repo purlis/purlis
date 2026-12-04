@@ -1497,6 +1497,47 @@ fn the_apps_relay_answers_a_pinned_forge_and_its_api_host_with_the_pin_and_dials
     );
 }
 
+/// **The app's relay reads a `CONNECT` target as every forge door does** (#8734): port 0 and a
+/// host of bytes no host has are no host and port, answered `400` in the doors' words, and no door
+/// is dialled for them.
+#[test]
+fn the_apps_relay_answers_400_to_what_no_forge_door_reads_as_a_host_and_port() {
+    purlis_core::unsteered!();
+    use std::io::Read;
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    door.set_nonblocking(true).unwrap();
+    let world = World::new();
+    let relay = app_relay(door.local_addr().unwrap(), &world, Arc::new(PinsNothing));
+    for target in ["github.com:0", "github.com/x:443", "git_hub.com:443"] {
+        let mut client = std::net::TcpStream::connect(relay.addr()).unwrap();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            client,
+            "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n"
+        )
+        .unwrap();
+        let mut said = String::new();
+        let _ = client.read_to_string(&mut said);
+        assert!(said.starts_with("HTTP/1.1 400"), "{target}: {said}");
+        assert!(
+            said.contains(purlis_core::sandbox::egress::NOT_A_HOST_AND_PORT),
+            "{target}: {said}"
+        );
+    }
+    assert!(door.accept().is_err(), "a door was dialled");
+}
+
+/// No forge pinned.
+struct PinsNothing;
+
+impl Pin for PinsNothing {
+    fn pinned(&self, _: &str, _: u16) -> Option<String> {
+        None
+    }
+}
+
 /// The pin as the policy answers it: `github.com` pinned, so its forge's other names are too.
 struct PinsAllOfGithub;
 
