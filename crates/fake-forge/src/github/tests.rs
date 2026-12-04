@@ -1420,7 +1420,8 @@ fn the_merge_queue_is_a_static_empty_one() {
     assert_eq!(answer.status, 200);
     assert_eq!(
         answer.body["data"]["repository"]["mergeQueue"]["entries"],
-        json!({"totalCount": 0, "nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}})
+        json!({"totalCount": 0, "nodes": []}),
+        "what the document selects, and nothing else"
     );
     fx.no_unknown();
 }

@@ -29,6 +29,9 @@
 //! which GraphQL's `search` shares), `compare/{base}...{head}`, `contents/{path}`,
 //! `git/trees/{sha}`, `commits`, `commits/{sha}` and a static `rate_limit`.
 //!
+//! **GraphQL** ([`graphql`], #8830): `POST /graphql` executed by selection against GitHub's public
+//! schema, over this same model, so a GraphQL read and a REST read of one object agree.
+//!
 //! The merge itself and the merge queue are ticket A2e: `PUT pulls/{n}/merge` is still the
 //! listener test's stub, and the queue is a static empty one (`mergeQueue` in GraphQL).
 
@@ -40,6 +43,7 @@ use serde_json::{Value, json};
 use crate::{FakeForge, Reply, git_ok, receive};
 
 pub(crate) mod git;
+mod graphql;
 pub(crate) mod model;
 mod reads;
 pub(crate) mod search;

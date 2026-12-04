@@ -38,7 +38,7 @@ const COMMITS: &str = "commits/commits#list-commits";
 const COMMIT: &str = "commits/commits#get-a-commit";
 
 /// The search's `422` for a `repo:` or `author:` GitHub cannot find. Unverified (A7c).
-const UNSEARCHABLE: &str = "The listed users and repositories cannot be searched either because \
+pub(super) const UNSEARCHABLE: &str = "The listed users and repositories cannot be searched either because \
                             the resources do not exist or you do not have permission to view them.";
 
 /// `text` with its `%XX` escapes read, as a path segment holds them (a `+` stays a `+`).
