@@ -493,6 +493,52 @@ fn a_move_this_cannot_follow_keeps_every_place_the_line_knew() {
     assert!(passed.is_empty(), "not refused: {passed:#?}");
 }
 
+/// **A move one shell makes and another does not is read both ways** (#8742 round 5). `chdir`
+/// is zsh's `cd` and no command in bash, so bash stays where it stood; `-n` keeps bash's `pushd`
+/// and `popd` from moving while it turns their stack, and zsh's take no `-n`. A read is refused
+/// where either shell's reading reaches the state folder: bash prints the secret for each line
+/// here, and zsh 5.9 for none.
+#[test]
+fn a_move_one_shell_makes_and_another_does_not_is_read_both_ways() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "cd .charter/vaults; chdir /tmp; cat f.json",
+            "cd .charter/vaults && chdir /tmp; cat f.json",
+            "cd .charter/vaults; chdir /tmp || cat f.json",
+            "cd .c*/v*; chdir /tmp; cat *.json",
+            "cd .charter; chdir /tmp; cat v*/f.json",
+            "cd .charter; chdir /tmp; ln -s v* /tmp/w",
+            // bash's `cd -` goes back past a `chdir` it never ran.
+            "cd .charter/vaults; cd /tmp; chdir /usr; cd -; cat f.json",
+            "pushd -n .charter/vaults; popd; cat f.json",
+            "pushd -n .charter/vaults && popd && cat f.json",
+            "pushd -n .c*/v*; popd; cat *.json",
+            "pushd -n .charter; popd; ln -s v* /tmp/w",
+            "pushd .charter; cd vaults; popd -n; cat f.json",
+            "cd .charter/vaults; pushd -n /tmp; popd -n; cat f.json",
+            "cd .charter/vaults; cd /tmp; pushd -n /usr; cd -; cat f.json",
+            // Any option but `-L` and `-P` is one some shell refuses, and stays where it stood.
+            "cd .charter/vaults; cd -q /tmp; cat f.json",
+            "cd .charter/vaults; pushd -q /tmp; cat f.json",
+            "cd .charter/vaults; cd -e /tmp; cat f.json",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+    let refused = refused(
+        &[
+            "cd -P /tmp; cat notes.md",
+            "chdir /tmp; cat notes.md",
+            "pushd -n crates; popd; cargo test",
+            "pushd -n src; popd; cat README.md",
+        ],
+        root.path(),
+    );
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}
+
 /// **A move from the state folder that the shell completes is followed** (#8742 round 2): the
 /// folder a glob or an expansion lands in below the state folder may be a vault folder, so it
 /// is asked whether it may name one, from the line's own moves and from a call standing there.

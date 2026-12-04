@@ -61,6 +61,8 @@
 //!   and `pushd` go back to the places the line made, and where a place was made before the
 //!   line, a later word that names a secret from the state folder, or from the folder written
 //!   after the part the shell decides, is refused, and every place known is kept beside it. A
+//!   move one shell makes and another does not (`chdir`, zsh's alone, or an option one of
+//!   them refuses or takes without moving) is read both ways (round 5). A
 //!   `git -C` moves git's words the same way, a link to a secret or to the state folder itself
 //!   is refused, and an expansion or a brace below the state folder on a line that spells a
 //!   `..` path segment may climb to the vaults (#8742, round 2). A link made earlier is the
@@ -127,7 +129,8 @@ const READERS: [&str; 16] = [
 /// place the line made, which is followed ([`Moves`]); where the place was made before the line,
 /// the shell may stand in [`UNKNOWN_DIR`] too, and a later read is asked as if from the state
 /// folder (#8742). Every place known is kept beside it (round 2): forgetting `here` there, as
-/// the Python did, was the fail-OPEN direction.
+/// the Python did, was the fail-OPEN direction. `chdir` is zsh's alone, so the shell may also
+/// stay where it stood (round 5, [`Moves::follow`]).
 const CHDIR_BUILTINS: [&str; 4] = ["cd", "pushd", "popd", "chdir"];
 
 /// Where the shell stands after a move to a place made before the line (`cd -`, `popd`): the
@@ -2477,6 +2480,9 @@ struct Moves {
     lost: bool,
     /// The shell has moved since where it stands was last noted.
     fresh: bool,
+    /// A `pushd` or `popd` turned the stack one shell's way and not another's (#8742 round 5):
+    /// a later move back may go to any place on it.
+    mixed: bool,
 }
 
 impl Moves {
@@ -2500,6 +2506,7 @@ impl Moves {
             copies: bytes.saturating_mul(4).saturating_add(4096),
             lost: false,
             fresh: false,
+            mixed: false,
         }
     }
 
@@ -2518,9 +2525,29 @@ impl Moves {
         Some(self.now.clone())
     }
 
+    /// A copy of where the shell stands whatever moves the line holds, paid for as
+    /// [`Self::copy`]'s is. `None` where it is not paid for.
+    fn keep(&mut self) -> Option<Spot> {
+        let size = self.now.size();
+        if self.lost || size > self.copies {
+            self.lost = true;
+            return None;
+        }
+        self.copies -= size;
+        Some(self.now.clone())
+    }
+
     /// Follows one `cd`, `chdir`, `pushd` or `popd` whose words are `argv`, adding each place
     /// the shell may stand in beside the one it moves to to `moved`. False where it moves back
-    /// to a place not kept.
+    /// to a place not kept, or a place it may stay in is too big to keep.
+    ///
+    /// A move one shell makes and another does not is read both ways (#8742 round 5): the shell
+    /// may stand where it moved to or where it stood, and `$OLDPWD` may be either's. `chdir` is
+    /// zsh's `cd` and no command in bash; and an option other than `-L` and `-P` is one bash or
+    /// zsh refuses, and stays where it stood (`-q` is zsh's alone), or takes without moving
+    /// (bash's `pushd -n` and `popd -n` turn the stack in place, and zsh's take no `-n`): such
+    /// a `pushd` or `popd` leaves a stack the two shells read apart, so a later move back may
+    /// go to any place on it.
     fn follow(
         &mut self,
         base: &str,
@@ -2530,6 +2557,7 @@ impl Moves {
     ) -> bool {
         let mut dest: Option<&str> = None;
         let mut turn = false;
+        let mut both = base == "chdir";
         let mut words = argv.iter().skip(1);
         while let Some(word) = words.next() {
             if word == "--" {
@@ -2553,26 +2581,60 @@ impl Moves {
                 dest = Some(word);
                 break;
             }
+            both = both || !word[1..].bytes().all(|b| matches!(b, b'L' | b'P'));
         }
-        let pushes = base == "pushd";
-        if turn {
-            let size: usize = self.stack.iter().map(Spot::size).sum();
-            if self.lost || size > self.copies {
+        if !both {
+            return self.go_by(base, dest, turn, sources, moved);
+        }
+        let Some(stay) = self.keep() else {
+            return false;
+        };
+        // Where `$OLDPWD` stands for the shell that does not move, where the line reads it.
+        let was = match &self.before {
+            _ if !self.backs => None,
+            Some(before) if before.size() > self.copies => {
                 self.lost = true;
                 return false;
             }
-            self.copies -= size;
-            let mut others = self.stack.clone();
-            others.push(Spot::unknown(self.now.wheres.bound));
-            self.before = self.copy();
-            for other in others {
-                self.unite(other, sources, moved);
+            Some(before) => {
+                self.copies -= before.size();
+                Some(before.clone())
             }
-            return true;
+            None => Some(Spot::unknown(self.now.wheres.bound)),
+        };
+        if !self.go_by(base, dest, turn, sources, moved) {
+            return false;
         }
+        self.unite(stay, sources, moved);
+        if let Some(mut was) = was {
+            let mut before = self
+                .before
+                .take()
+                .unwrap_or_else(|| Spot::unknown(self.now.wheres.bound));
+            before.wheres.unite(&mut was.wheres, sources);
+            self.before = Some(before);
+        }
+        self.mixed = self.mixed || matches!(base, "pushd" | "popd");
+        true
+    }
+
+    /// Moves as one `cd`, `chdir`, `pushd` or `popd` to `dest` moves where every shell takes it,
+    /// or turns the stack where `turn`. False where it moves back to a place not kept.
+    fn go_by(
+        &mut self,
+        base: &str,
+        dest: Option<&str>,
+        turn: bool,
+        sources: &Sources,
+        moved: &mut Vec<pypath::Normalised>,
+    ) -> bool {
+        let pushes = base == "pushd";
         match dest {
+            _ if turn => self.anywhere(sources, moved),
             // `cd` alone goes home, which is not followed.
             None if !pushes && base != "popd" => true,
+            // `popd`, and `pushd` alone, after a stack the shells read apart.
+            None if self.mixed => self.anywhere(sources, moved),
             // `popd`, and `pushd` alone, which swaps the top two.
             None => {
                 if self.lost {
@@ -2613,6 +2675,25 @@ impl Moves {
                 true
             }
         }
+    }
+
+    /// A move to some place on the stack, or one made before the line (`pushd +N`): the shell
+    /// may stand in any of them, or, where the move fails, where it stands. False where the
+    /// stack is too big to copy.
+    fn anywhere(&mut self, sources: &Sources, moved: &mut Vec<pypath::Normalised>) -> bool {
+        let size: usize = self.stack.iter().map(Spot::size).sum();
+        if self.lost || size > self.copies {
+            self.lost = true;
+            return false;
+        }
+        self.copies -= size;
+        let mut others = self.stack.clone();
+        others.push(Spot::unknown(self.now.wheres.bound));
+        self.before = self.copy();
+        for other in others {
+            self.unite(other, sources, moved);
+        }
+        true
     }
 
     /// Moves to `to`, a place kept.
@@ -4282,6 +4363,38 @@ mod tests {
             "cd .c*/a/b/c/d/e; cd ../..; cd ../..; cd ..; cat vaults/f.json",
             "cd .c*/a/b/c/d/e/f/g; cd ../..; cd ../..; cd ../..; cd ..; cat vaults/f.json",
             "cd .c*/a/b/c/d/e/f; cd ../../..; cd ../..; cd ..; cat vaults/f.json",
+        ] {
+            assert!(
+                read_by_the_arms(cmd, "", Path::new("/nonexistent-plane-state")).is_some(),
+                "{cmd}"
+            );
+        }
+    }
+
+    /// **The arms refuse a read after a move one shell makes and another does not** (#8742
+    /// round 5): `chdir` moves zsh and is no command in bash, and `-n` keeps bash's `pushd` and
+    /// `popd` from moving while it turns their stack, where zsh's take no `-n`. Each line is
+    /// read both ways, and bash prints the secret for each.
+    #[test]
+    fn a_read_after_a_move_one_shell_makes_is_refused_by_the_arms() {
+        for cmd in [
+            "cd .charter/vaults; chdir /tmp; cat f.json",
+            "cd .charter/vaults && chdir /tmp; cat f.json",
+            "cd .charter/vaults; chdir /tmp || cat f.json",
+            "cd .c*/v*; chdir /tmp; cat *.json",
+            "cd .charter; chdir /tmp; cat v*/f.json",
+            "cd .charter; chdir /tmp; ln -s v* /tmp/w",
+            "cd .charter/vaults; cd /tmp; chdir /usr; cd -; cat f.json",
+            "pushd -n .charter/vaults; popd; cat f.json",
+            "pushd -n .charter/vaults && popd && cat f.json",
+            "pushd -n .c*/v*; popd; cat *.json",
+            "pushd -n .charter; popd; ln -s v* /tmp/w",
+            "pushd .charter; cd vaults; popd -n; cat f.json",
+            "cd .charter/vaults; pushd -n /tmp; popd -n; cat f.json",
+            "cd .charter/vaults; cd /tmp; pushd -n /usr; cd -; cat f.json",
+            "cd .charter/vaults; cd -q /tmp; cat f.json",
+            "cd .charter/vaults; pushd -q /tmp; cat f.json",
+            "cd .charter/vaults; cd -e /tmp; cat f.json",
         ] {
             assert!(
                 read_by_the_arms(cmd, "", Path::new("/nonexistent-plane-state")).is_some(),

@@ -284,6 +284,15 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "moves deep below an expansion and climbs back two at a time, each before a read",
             Box::new(|b| fill("cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ", b)),
         ),
+        // A move one shell makes and another does not, read both ways (#8742 round 5).
+        (
+            "moves only zsh makes, each before a read",
+            Box::new(|b| fill("chdir a; cat b; ", b)),
+        ),
+        (
+            "stack pushes that do not move, each with a move back and a read",
+            Box::new(|b| fill("pushd -n a; popd; cat b; ", b)),
+        ),
         (
             "a program a default writes, again and again",
             Box::new(|b| fill("${x:-git} status; ", b)),
@@ -1075,6 +1084,14 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "below an expansion, two climbs at a time",
             "cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ",
         ),
+        // A move one shell makes and another does not, read both ways (#8742 round 5).
+        ("a move only zsh makes", "chdir a; cat b; "),
+        ("a move only zsh makes, and back", "chdir a; cd ..; cat b; "),
+        (
+            "a stack turned without a move, and back",
+            "pushd -n a; popd; cat b; ",
+        ),
+        ("an option one shell refuses", "cd -q a; cd ..; cat b; "),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));

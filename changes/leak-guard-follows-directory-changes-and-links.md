@@ -7,7 +7,10 @@
   that a glob or an expansion completes. `cd -`, `popd` and `pushd` go back to the places the
   line made; where a place was made before the line, a later read that would name a vault from
   the state folder, or from the folder written after the part the shell decides, is refused, and
-  the places known stay where the shell may stand. A call that already stands inside the state
+  the places known stay where the shell may stand. A move one shell makes and another does not
+  (`chdir`, which is zsh's alone, or a `cd`, `pushd` or `popd` option other than `-L` and `-P`,
+  which one of them refuses or, as bash's `-n`, takes without moving) is read both ways: the
+  shell may stand where it moved to or where it stood. A call that already stands inside the state
   folder reads its relative paths from there, and `~-`, `$OLDPWD`, `~+` and `$PWD` from where
   the shell stood or stands, not from a wrapper's `-C`. A long run of moves is read in time
   proportional to the line. Moves back up from deep below a folder a glob or an expansion
