@@ -94,6 +94,10 @@ impl Project {
             .env("PATH", "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
             .env("USER", "tester")
             .env("NO_COLOR", "1")
+            // The machine's store in the test's own tree: with `home` the account's real one,
+            // the fence refuses its `~/.config` (it guards the person's store, not the data
+            // home the child needs).
+            .env(purlis_core::machine::HOME_VAR, self.base.join("config"))
             .env(purlis_core::fence::VAR, fence)
             .envs(IDENTITY);
         if let Some(data) = data {
