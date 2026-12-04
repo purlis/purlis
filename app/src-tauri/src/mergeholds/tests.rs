@@ -1011,3 +1011,42 @@ fn a_held_merges_refusals_end_with_a_period() {
         assert!(said.ends_with('.'), "{said}");
     }
 }
+
+/// #9023: where the forge refuses a press, the refusal's own words reach the window, and the ask
+/// waits once, as it was, so the next press is made on the one row that stands.
+#[test]
+fn a_press_the_forge_refuses_says_the_forges_words_and_keeps_one_ask() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let mut exchanges = a_github_merge_at_head();
+    let merge = exchanges.last_mut().expect("the merge call");
+    merge["reply"] = serde_json::json!({
+        "code": 1,
+        "out": "{\"message\":\"Head branch was modified\",\"status\":\"409\"}",
+        "err": "gh: Head branch was modified. Review and try the merge again. (HTTP 409)",
+        "status": 409
+    });
+    let transport = recorded(exchanges);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+    let said = super::press(
+        &project.holds,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &backend_of,
+    )
+    .expect_err("the forge refused");
+    assert!(
+        said.starts_with("the forge did not merge it: ")
+            && said.contains("Head branch was modified"),
+        "{said}"
+    );
+    assert_eq!(project.holds.every().len(), 1, "one ask waits");
+}

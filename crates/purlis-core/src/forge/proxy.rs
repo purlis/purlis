@@ -997,7 +997,12 @@ impl ForgeProxy {
                     && let Some(named) = policy.held_graphql_merge(&head, inbound.body, objects)
                 {
                     let said = match named {
-                        Ok(requested) => sink.ask(chat, &requested),
+                        Ok(requested) => self.held_merge_said(
+                            sink.ask(chat, &requested),
+                            &requested,
+                            "`expectedHeadOid` (GitLab: `sha`)",
+                            || policy.lacks_only_its_pin(&head, inbound.body, objects),
+                        ),
                         // Held only because this machine has not accepted the policy (#8647):
                         // said, so the chat can tell the person what to press.
                         Err(why) if self.merges.unaccepted() => format!(
@@ -1018,7 +1023,8 @@ impl ForgeProxy {
                 // Only a chat that proved itself asks, and only for a held route.
                 if sentinel.is_ok()
                     && held::is_a_held_route(refusal)
-                    && let Some(told) = self.held_answer(chat, &policy, &head, inbound.body)
+                    && let Some(told) =
+                        self.held_answer(chat, &policy, &head, inbound.body, objects)
                 {
                     self.audit
                         .record(chat, inbound.head, None, Verdict::Refused(refusal));
@@ -1171,13 +1177,48 @@ impl ForgeProxy {
         policy: &ChatPolicy,
         head: &RequestHead,
         body: &[u8],
+        objects: &dyn ObjectRepo,
     ) -> Option<String> {
         use crate::heldact::{Recognised, said};
         let sink = self.held.as_ref()?;
         match policy.held_reading(head, body)? {
-            Recognised::Hold(requested) => Some(sink.ask(chat, &requested)),
+            Recognised::Hold(requested) => {
+                let said = sink.ask(chat, &requested);
+                Some(self.held_merge_said(said, &requested, "`sha`", || {
+                    policy.lacks_only_its_pin(head, body, objects)
+                }))
+            }
             Recognised::Refuse(why) => Some(said::refused_request(&why)),
             Recognised::Other => None,
+        }
+    }
+
+    /// **What a chat is told of a merge or enqueue held under `log` or `off`** (#9023): the
+    /// hold's sentence, and that the same request, pinned by `field` to the head's full commit id,
+    /// is carried without an ask, as `log` and `off` carry only a pinned one
+    /// ([`ChatPolicy::decide_merging`]). Said only where the pin is all it lacks
+    /// (`lacks_only_its_pin`): one refused for anything else, a merge command in its text say,
+    /// would be held pinned too. Under `enforce`, and where this machine has not accepted the
+    /// policy, a pin carries nothing, so nothing is added; nor to any other held act.
+    fn held_merge_said(
+        &self,
+        said: String,
+        requested: &crate::heldact::Requested,
+        field: &str,
+        lacks_only_its_pin: impl FnOnce() -> bool,
+    ) -> String {
+        let mode = self.merges.mode();
+        if matches!(mode, Mode::Log | Mode::Off)
+            && !self.merges.unaccepted()
+            && matches!(requested, crate::heldact::Requested::Merge(_))
+            && lacks_only_its_pin()
+        {
+            format!(
+                "{said} {}",
+                crate::mergehold::pinned_is_carried(mode.word(), field)
+            )
+        } else {
+            said
         }
     }
 

@@ -625,6 +625,9 @@ export function Ask({
   const id = useId();
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** **A press of its held merge is with the forge** (#9023): its answers wait, as a busy
+   *  row's do, until the forge answers and the row is told again. */
+  const performing = ask.answer.via === "merge-hold" && ask.answer.facts.performing;
   /** Choose…'s boxes are open under the row, on Trust these clones (R-337). */
   const [choosing, setChoosing] = useState(false);
   /** Why the person keeps it blocked, if they say: told to the chat with the answer. */
@@ -744,6 +747,7 @@ export function Ask({
    *  the form drew other words), a second press of it takes the question back, and every other
    *  answer acts. */
   const answerOrAsk = (option: Offered, given?: () => SecretAskGiven, said = option.label) => {
+    if (performing) return;
     if (twice && option.allows) {
       if (asking?.option.id === option.id || ask.answer.via !== "merge-hold") {
         setAsking(
@@ -912,8 +916,8 @@ export function Ask({
                   grants(option) ? "grants" : option.preselected === true ? "primary" : "secondary"
                 }
                 className={option.allows ? "inbox-answer allows" : "inbox-answer"}
-                aria-disabled={busy || undefined}
-                aria-busy={busy || undefined}
+                aria-disabled={busy || performing || undefined}
+                aria-busy={busy || performing || undefined}
                 aria-expanded={twice && option.allows ? asking?.option.id === option.id : undefined}
                 onPress={() => answerOrAsk(option)}
               >

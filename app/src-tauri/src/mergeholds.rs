@@ -575,19 +575,27 @@ fn reread_shown(
     head: &str,
 ) -> Result<MergeReread, String> {
     let (now, facts, _) = reread(held, session, repo, number, head, Reread::AsksOnceMore)?;
-    let (look, pushed_here, act) = looked(held.merge_holds(), session, &now);
+    let (look, pushed_here, performing, act) = looked(held.merge_holds(), session, &now);
     Ok(MergeReread {
         head: now.head.as_str().to_owned(),
-        facts: MergeShown::of(&facts, now.base.as_str(), look, pushed_here, act),
+        facts: MergeShown::of(
+            &facts,
+            now.base.as_str(),
+            look,
+            pushed_here,
+            performing,
+            act,
+        ),
     })
 }
 
-/// What the person has seen of chat `session`'s ask at `key`, and whether its chat pushed it.
+/// What the person has seen of chat `session`'s ask at `key`, whether its chat pushed it, and
+/// whether a press of it is with the forge.
 fn looked(
     holds: &MergeHolds,
     session: u32,
     key: &MergeKey,
-) -> (mergehold::Look, bool, mergehold::LandAs) {
+) -> (mergehold::Look, bool, bool, mergehold::LandAs) {
     holds
         .every()
         .into_iter()
@@ -596,9 +604,10 @@ fn looked(
             (
                 mergehold::Look::NotViewed { since: None },
                 false,
+                false,
                 mergehold::LandAs::Merge,
             ),
-            |one| (one.look, one.pushed_here, one.act),
+            |one| (one.look, one.pushed_here, one.performing, one.act),
         )
 }
 
@@ -705,9 +714,10 @@ fn key_at(was: &MergeKey, at: &purlis_core::forge::pr::HeadAt) -> Result<MergeKe
 /// **Merge**, pressed on chat `session`'s merge ask: the app reads the request from the forge
 /// again, then asks it, with its own login, to merge request `number` of `repo` at exactly
 /// `head`, only while the ruleset state the row showed (`ruleset`) is the one it read (R-150),
-/// and the ask shows the facts `digest` is of (T1-41). The ask is answered at the press, so a
-/// second press merges nothing; where the forge refuses, it waits again and the refusal is
-/// said.
+/// and the ask shows the facts `digest` is of (T1-41). From the press until the forge answers,
+/// the ask stays listed as being put through (#9023): a second press, or Don't merge, does
+/// nothing and says so. A merge made answers the ask; where the forge refuses, the ask waits
+/// again, pressable, and the refusal is said.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
@@ -892,13 +902,12 @@ pub fn dont_merge_held_request(
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     let (key, _) = waiting(held.merge_holds(), session, &repo, number, &head)?;
-    if !held
-        .merge_holds()
+    // A press with the forge keeps its ask (#9023): it is being put through, not gone, and is
+    // said so, as the core reads it under the lock that would withdraw it.
+    held.merge_holds()
         .holds
         .dont_merge(session, &key, the_window()?)
-    {
-        return Err(mergehold::NotMerged::NotHeld.to_string());
-    }
+        .map_err(|why| why.to_string())?;
     answered(&*held, session, false);
     held.merge_holds().prune();
     held.chats().asks_may_have_moved();

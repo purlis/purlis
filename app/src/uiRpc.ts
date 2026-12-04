@@ -9756,6 +9756,11 @@ export type MergeShown = {
 	 */
 	pushed_here: boolean,
 	/**
+	 *  **A press of it is with the forge** (#9023): its answers wait, and its Merge or Enqueue
+	 *  says it is being put through, until the forge answers.
+	 */
+	performing: boolean,
+	/**
 	 *  The digest of what these facts show (`purlis_core::mergehold::Facts::digest`): Merge
 	 *  hands it back, and merges only while the ask shows the same.
 	 */

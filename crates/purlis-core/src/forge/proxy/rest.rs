@@ -1325,6 +1325,7 @@ pub(crate) fn decide(
     owns: OwnsHead<'_>,
     listed: Dispatches<'_>,
     merging: bool,
+    pin_asked: bool,
 ) -> Result<Class, Refusal> {
     if let Some(refusal) = named_refusal(kind, method, rel, target, merging) {
         return Err(refusal);
@@ -1353,7 +1354,8 @@ pub(crate) fn decide(
     check_body(kind, method, rel, target, body, repo, merging)?;
     // A merge the merge routes carry names the head it merges (#8712): one without it would merge
     // whatever the head is when the forge reads it. It falls back to the hold.
-    if merging && merges_now(kind, method, rel) && !pins_its_head(kind, body) {
+    // `pin_asked` is false only to learn whether the pin is all a merge lacks (#9023).
+    if merging && pin_asked && merges_now(kind, method, rel) && !pins_its_head(kind, body) {
         return Err(Refusal::Merge);
     }
     // Nor does it ask the forge to merge later (#8766): GitLab's merge when the pipeline succeeds

@@ -1630,6 +1630,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         asked: false,
         look: purlis_core::mergehold::Look::NotViewed { since: None },
         pushed_here: false,
+        performing: false,
     }
 }
 
@@ -1684,6 +1685,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 approved_by: None,
                 since_viewed: None,
                 pushed_here: false,
+                performing: false,
                 digest: a_held_merge(3)
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
@@ -4229,4 +4231,21 @@ fn asks_waiting_once_reads_the_project_again_for_an_ask_after_a_change() {
     )
     .expect("its manifest");
     assert_eq!(persona_asks(), 1, "an answer from before the ask");
+}
+
+/// #9023: while a press of a held merge is with the forge, its row says so: its Merge reads
+/// Being put through, and its facts carry it, so the window holds its answers.
+#[test]
+fn a_held_merge_being_put_through_says_so_on_its_row() {
+    let mut waits = a_held_merge(3);
+    waits.performing = true;
+    let ask = merge_hold(&waits);
+    assert_eq!(ask.options[0].id, MERGE);
+    assert_eq!(ask.options[0].label, BEING_PUT_THROUGH);
+    assert_eq!(ask.options[1].label, "Don't merge");
+    let AnswerPath::MergeHold { facts, .. } = &ask.answer else {
+        panic!("a merge row: {:?}", ask.answer);
+    };
+    assert!(facts.performing);
+    assert_eq!(merge_hold(&a_held_merge(3)).options[0].label, "Merge");
 }

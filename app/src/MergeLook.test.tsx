@@ -40,6 +40,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   approved_by: null,
   since_viewed: null,
   pushed_here: true,
+  performing: false,
   digest: "d-passed",
   ...shown,
 });

@@ -278,6 +278,9 @@ pub struct MergeShown {
     /// Whether purlis recorded the asking chat pushing its head (R-124). A head it did not is
     /// flagged.
     pub pushed_here: bool,
+    /// **A press of it is with the forge** (#9023): its answers wait, and its Merge or Enqueue
+    /// says it is being put through, until the forge answers.
+    pub performing: bool,
     /// The digest of what these facts show (`purlis_core::mergehold::Facts::digest`): Merge
     /// hands it back, and merges only while the ask shows the same.
     pub digest: String,
@@ -332,12 +335,14 @@ impl From<RulesetShown> for purlis_core::mergehold::Seen {
 
 impl MergeShown {
     /// What a merge row shows of `facts`, read for a request into `base`, with what the person
-    /// has seen of its head (`look`) and whether its chat pushed it.
+    /// has seen of its head (`look`), whether its chat pushed it, and whether a press of it is
+    /// with the forge.
     pub fn of(
         facts: &purlis_core::mergehold::Facts,
         base: &str,
         look: purlis_core::mergehold::Look,
         pushed_here: bool,
+        performing: bool,
         act: purlis_core::mergehold::LandAs,
     ) -> Self {
         use purlis_core::mergehold::Look;
@@ -357,6 +362,7 @@ impl MergeShown {
             approved_by,
             since_viewed,
             pushed_here,
+            performing,
             digest: facts.digest(act),
         }
     }
@@ -2175,6 +2181,8 @@ pub fn workspace_removal(
 pub const MERGE: &str = "merge";
 /// The option id of a held merge's Don't merge.
 pub const DONT_MERGE: &str = "dont-merge";
+/// What a held merge's Merge or Enqueue says while a press of it is with the forge (#9023).
+pub const BEING_PUT_THROUGH: &str = "Being put through";
 
 /// The key of chat `session`'s merge ask for `key`'s request at its head (Q242): a moved head
 /// is another ask, so nothing the window held for the row at the old head carries over.
@@ -2217,7 +2225,9 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
         options: vec![
             Offered {
                 id: MERGE.to_owned(),
+                // While a press is with the forge, the row's answers wait (#9023).
                 label: match waits.act {
+                    _ if waits.performing => BEING_PUT_THROUGH,
                     LandAs::Merge => "Merge",
                     LandAs::Enqueue => "Enqueue",
                 }
@@ -2239,6 +2249,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
                 key.base.as_str(),
                 waits.look.clone(),
                 waits.pushed_here,
+                waits.performing,
                 waits.act,
             ),
         },

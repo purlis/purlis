@@ -53,6 +53,7 @@ const FACTS: MergeShown = {
   approved_by: null,
   since_viewed: null,
   pushed_here: true,
+  performing: false,
   digest: "d-passed",
 };
 
