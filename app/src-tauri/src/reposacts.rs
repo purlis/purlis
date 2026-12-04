@@ -25,32 +25,85 @@
 
 use std::path::Path;
 
+use purlis_core::forge::pr::{self, AutoMerge};
+use purlis_core::hookwire::UpdateStep;
 use purlis_core::repocmd::Say;
+use purlis_core::{pieceupdate, provenance, repofolder, worktree};
 
 use crate::planes::{PlaneId, Planes};
 
-/// [`repo_folder_push`], without a runtime.
-pub(crate) fn push_in(root: &Path, ws: &str, repo: &str, piece: &str) -> Result<Vec<String>, String> {
-    let _ = (root, ws, repo, piece);
-    Err("not built".to_owned())
+/// [`repo_folder_push`], without a runtime: `purlis worktree push` for the folder, in its
+/// repo's turn, with the window's own forge login. It runs no `commit`, no `add` and no
+/// `stash`, so the folder's uncommitted changes are left as they are.
+pub(crate) fn push_in(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<Vec<String>, String> {
+    let _turn = crate::worktrees::turn(root, ws, repo)?;
+    let folder = pieceupdate::Piece {
+        root,
+        ws,
+        repo,
+        piece,
+    };
+    let mut said = Vec::new();
+    let code = crate::forgeaccounts::window_git(|| {
+        pieceupdate::push(&folder, &pieceupdate::Reach::default(), &mut |line| {
+            said.push(line);
+        })
+    });
+    said_of(code, said)
 }
 
-/// [`repo_clone_pull`], without a runtime.
+/// [`repo_clone_pull`], without a runtime: `purlis worktree update` standing in the repo's
+/// clone, in its turn. Refused over uncommitted changes, as that verb is.
 pub(crate) fn pull_in(root: &Path, ws: &str, repo: &str) -> Result<Vec<String>, String> {
-    let _ = (root, ws, repo);
-    Err("not built".to_owned())
+    let _turn = crate::worktrees::turn(root, ws, repo)?;
+    let clone = pieceupdate::CloneAt { root, ws, repo };
+    let mut said = Vec::new();
+    let code = crate::forgeaccounts::window_git(|| {
+        pieceupdate::update_clone(
+            &clone,
+            &UpdateStep::Start { base: None },
+            &pieceupdate::Reach::default(),
+            &mut |line| said.push(line),
+        )
+    });
+    said_of(code, said)
 }
 
-/// [`repo_folder_wire_again`], without a runtime.
+/// [`repo_folder_wire_again`], without a runtime: the project's layer written into the folder
+/// the plane places, as a cut writes it. A layer that could not be written whole is refused
+/// with the sentence that names the path and the repair.
 pub(crate) fn wire_in(root: &Path, ws: &str, repo: &str, piece: &str) -> Result<String, String> {
-    let _ = (root, ws, repo, piece);
-    Err("not built".to_owned())
+    let _turn = crate::worktrees::turn(root, ws, repo)?;
+    let folder = worktree::path_for(root, ws, repo, piece).map_err(|why| why.in_window())?;
+    if folder.symlink_metadata().is_err() {
+        return Err(format!(
+            "The folder of '{piece}' is not there, so there is nothing to wire."
+        ));
+    }
+    let wired = purlis_core::guest::wire(root, &folder);
+    if wired.complete() {
+        Ok("This folder has the project's ask rules again.".to_owned())
+    } else {
+        Err(wired.refusal(&folder))
+    }
 }
 
-/// [`repo_check_page`], without a runtime.
-pub(crate) fn check_page_in(root: &Path, ws: &str, repo: &str, request: u64) -> Result<String, String> {
-    let _ = (root, ws, repo, request);
-    Err("not built".to_owned())
+/// [`repo_check_page`], without a runtime: the page of request `request`'s checks on the forge
+/// the plane declares for the clone's origin.
+pub(crate) fn check_page_in(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    request: u64,
+) -> Result<String, String> {
+    let clone = repofolder::folder(root, ws, repo).map_err(|why| why.to_string())?;
+    let on = pr::Repo::of_clone(root, &clone)?;
+    Ok(pr::checks_page(&on.forge, &on.path, request))
 }
 
 /// [`repo_branch_merge_when_checks_pass`], without a runtime: the refusal for a change's
@@ -62,8 +115,62 @@ pub(crate) fn merge_when_checks_pass_in(
     branch: &str,
     forge: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
-    let _ = (root, ws, repo, branch);
+    if let Some(refused) = provenance::merge_alone_refused(root, ws, repo, branch) {
+        return Err(refused);
+    }
     forge()
+}
+
+/// **The forge asked to merge `branch`'s open request once its checks pass**, pinned to the
+/// head the forge has on it now, so a commit pushed later is never merged unseen
+/// ([`purlis_core::forge::backend::Requests::request_auto_merge`]).
+fn merge_when_checks_pass_on_the_forge(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+) -> Result<String, String> {
+    let clone = repofolder::folder(root, ws, repo).map_err(|why| why.to_string())?;
+    let on = pr::Repo::of_clone(root, &clone)?;
+    let kind = on.forge.kind;
+    let caller = purlis_core::forge::Caller::window();
+    let forge = on.backend();
+    let open = forge
+        .by_head(&caller, &on.path, branch)
+        .map_err(|why| why.to_string())?
+        .filter(|request| request.state == pr::State::Open)
+        .ok_or_else(|| {
+            format!(
+                "No open {} merges {branch}, so there is nothing to merge when checks pass.",
+                kind.request_noun()
+            )
+        })?;
+    let named = format!("{}{}", pr::request_mark(kind), open.number);
+    let request = pr::Pr {
+        number: open.number,
+        url: open.url,
+    };
+    let head = forge
+        .head(&caller, &on.path, &request)
+        .map_err(|why| why.to_string())?;
+    match forge
+        .request_auto_merge(&caller, &on.path, &request, &head.sha)
+        .map_err(|why| why.to_string())?
+    {
+        AutoMerge::Queued => Ok(format!(
+            "{named} merges once its checks pass, at the commit it is at now."
+        )),
+        AutoMerge::JoinedTrain => Ok(format!(
+            "{named} joined its merge train, and merges in its turn once the train's checks pass."
+        )),
+        AutoMerge::NotQueued(why) => Err(format!(
+            "{named} was not set to merge: {why}. Nothing was merged."
+        )),
+        AutoMerge::Unavailable(_) => Err(format!(
+            "The forge offers no merge when checks pass for this repo: its setting is off, or \
+             its plan has none. Nothing was asked of {named}."
+        )),
+    }
 }
 
 /// The lines a verb said, as the window is told them.
@@ -155,7 +262,7 @@ pub(crate) async fn repo_branch_merge_when_checks_pass(
         "asking the forge to merge when checks pass",
         move || {
             merge_when_checks_pass_in(&root, &workspace, &repo, &branch, || {
-                Err("not built".to_owned())
+                merge_when_checks_pass_on_the_forge(&root, &workspace, &repo, &branch)
             })
         },
     )
@@ -174,11 +281,15 @@ pub(crate) async fn repo_branch_change(
     branch: String,
 ) -> Result<Option<String>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::answer("repo_branch_change", "reading the branch's change", move || {
-        Ok(purlis_core::provenance::change_of_branch(
-            &root, &workspace, &repo, &branch,
-        ))
-    })
+    crate::answer(
+        "repo_branch_change",
+        "reading the branch's change",
+        move || {
+            Ok(purlis_core::provenance::change_of_branch(
+                &root, &workspace, &repo, &branch,
+            ))
+        },
+    )
     .await
 }
 

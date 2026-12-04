@@ -50,7 +50,15 @@ function row(more: Partial<FolderRow> = {}): FolderRow {
     changed: 1,
     settling: null,
     busy: null,
-    words: { name: "fix login", short: null, second: null, trail: null, tip: [], act: null, clamp: 1 },
+    words: {
+      name: "fix login",
+      short: null,
+      second: null,
+      trail: null,
+      tip: [],
+      act: null,
+      clamp: 1,
+    },
     working: null,
     stale: false,
     ...more,
@@ -68,13 +76,18 @@ const at = (more: Partial<FolderRow> = {}): ReposActAt => ({
 async function pressed(act: string, where: ReposActAt) {
   const { doing, carrier } = spies();
   const does = reposActDoes(act, where);
-  expect(does, `${act} is carried`).toBeDefined();
-  const offer: Offer = { id: act, title: act, available: true, reason: "", does: does! };
+  if (does === undefined) throw new Error(`${act} is carried by nothing`);
+  const offer: Offer = { id: act, title: act, available: true, reason: "", does };
   await perform(offer, doing);
   return carrier;
 }
 
-const cut = { workspace: "alpha", repo: "api", piece: "fix-login", branch: "purlis/alpha/fix-login" };
+const cut = {
+  workspace: "alpha",
+  repo: "api",
+  piece: "fix-login",
+  branch: "purlis/alpha/fix-login",
+};
 
 describe("each_act_calls_its_carrier (R-300, design §7.1's act table)", () => {
   it("Merge on a branch folder calls mergeWorktree with its folder", async () => {

@@ -530,8 +530,7 @@ pub fn not_merged_alone(change: &str) -> String {
 /// `mergeWorktree` and the task's merge meet it in [`crate::worktree::merge_at`], and
 /// Merge when checks pass before it asks the forge.
 pub fn merge_alone_refused(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
-    let _ = (plane, ws, repo, branch);
-    None
+    change_of_branch(plane, ws, repo, branch).map(|change| not_merged_alone(&change))
 }
 
 /// What a commit's trailers claim for one of the provenance keys, read by the one rule every

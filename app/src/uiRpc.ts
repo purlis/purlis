@@ -2714,6 +2714,12 @@ export const commands = {
 	 */
 	changeLandQuestion: (plane: PlaneId, workspace: string, change: string, repo: string) => typedError<LandQuestion, string>(__TAURI_INVOKE("change_land_question", { plane, workspace, change, repo })),
 	changeLand: __WINDOW_ONLY_RESULT,
+	repoFolderPush: __WINDOW_ONLY_RESULT,
+	repoClonePull: __WINDOW_ONLY_RESULT,
+	repoFolderWireAgain: __WINDOW_ONLY_RESULT,
+	repoCheckPage: __WINDOW_ONLY_RESULT,
+	repoBranchMergeWhenChecksPass: __WINDOW_ONLY_RESULT,
+	repoBranchChange: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Every row `charter doctor` would print for this plane, run inside the app.
 	 * 

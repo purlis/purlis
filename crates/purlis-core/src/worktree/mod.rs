@@ -2228,6 +2228,15 @@ pub fn merge_at(
             });
         }
     };
+    // A branch of a cross-repo change lands with the change, in order, and never alone
+    // (R-611): `mergeWorktree` and a task's merge both come through here.
+    if let Some(refused) = crate::provenance::merge_alone_refused(plane, ws, repo, &branch) {
+        return Err(Refusal::Stuck {
+            what: "merge".into(),
+            terminal: refused.clone(),
+            window: refused,
+        });
+    }
 
     // `--get-all`, never `--get`: a key can hold more than one value, `--get` returns the
     // LAST with exit 0 and no warning, and `.git/config` is writable by anything in the

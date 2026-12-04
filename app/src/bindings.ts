@@ -6028,6 +6028,24 @@ export const commands = {
 	 *  On a blocking thread: it asks the forge to merge.
 	 */
 	changeLand: (plane: PlaneId, workspace: string, change: string, confirmed: LandQuestion, squash: boolean) => typedError<string[], string>(__TAURI_INVOKE("change_land", { plane, workspace, change, confirmed, squash })),
+	/**  **Push N commits**: the folder's own branch pushed to its remote. Never a commit. */
+	repoFolderPush: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<string[], string>(__TAURI_INVOKE("repo_folder_push", { plane, workspace, repo, piece })),
+	/**  **Pull N commits**: the repo's clone brought up to the remote branch it follows. */
+	repoClonePull: (plane: PlaneId, workspace: string, repo: string) => typedError<string[], string>(__TAURI_INVOKE("repo_clone_pull", { plane, workspace, repo })),
+	/**  **Wire again**: the project's layer written into the folder again. */
+	repoFolderWireAgain: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<string, string>(__TAURI_INVOKE("repo_folder_wire_again", { plane, workspace, repo, piece })),
+	/**  **See check**: the page of request `request`'s checks on the repo's forge. */
+	repoCheckPage: (plane: PlaneId, workspace: string, repo: string, request: number) => typedError<string, string>(__TAURI_INVOKE("repo_check_page", { plane, workspace, repo, request })),
+	/**
+	 *  **Merge when checks pass**: the forge asked to merge `branch`'s open request once its checks
+	 *  pass, at the head it has now. Refused for a change's branch (R-611).
+	 */
+	repoBranchMergeWhenChecksPass: (plane: PlaneId, workspace: string, repo: string, branch: string) => typedError<string, string>(__TAURI_INVOKE("repo_branch_merge_when_checks_pass", { plane, workspace, repo, branch })),
+	/**
+	 *  **The change `branch` belongs to**, which Land the change… lands: `None` where none names
+	 *  it. Read from the change records alone, as the row's act and the refusal read it.
+	 */
+	repoBranchChange: (plane: PlaneId, workspace: string, repo: string, branch: string) => typedError<string | null, string>(__TAURI_INVOKE("repo_branch_change", { plane, workspace, repo, branch })),
 	/**
 	 *  Every row `charter doctor` would print for this plane, run inside the app.
 	 * 

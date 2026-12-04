@@ -44,7 +44,10 @@ fn plane() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     std::fs::write(clone.join("README.md"), "one\n").unwrap();
     git(&clone, &["add", "-A"]);
     git(&clone, &["commit", "-q", "-m", "one"]);
-    git(&clone, &["remote", "add", "origin", &origin.display().to_string()]);
+    git(
+        &clone,
+        &["remote", "add", "origin", &origin.display().to_string()],
+    );
     git(&clone, &["push", "-q", "-u", "origin", "main"]);
     (dir, root, clone, origin)
 }
@@ -96,8 +99,12 @@ fn push_never_creates_a_commit() {
 /// A change `billing-v2` in `alpha` whose members are `thing` and `web`, each on
 /// `change/billing-v2`.
 fn a_change(root: &Path) {
-    let mut record =
-        purlis_core::change::Record::new("billing-v2", "one bill", "steward", "2026-10-02T00:00:00Z");
+    let mut record = purlis_core::change::Record::new(
+        "billing-v2",
+        "one bill",
+        "steward",
+        "2026-10-02T00:00:00Z",
+    );
     for repo in ["thing", "web"] {
         record.members.push(purlis_core::change::Member {
             repo: repo.into(),
@@ -118,7 +125,8 @@ fn a_change_s_branch_offers_land_the_change_and_refuses_merge_alone() {
     use purlis_core::dispatchplace;
     let (_dir, root, clone, _origin) = plane();
     a_change(&root);
-    let member = worktree::add(&root, "alpha", "thing", "member", Some("change/billing-v2")).unwrap();
+    let member =
+        worktree::add(&root, "alpha", "thing", "member", Some("change/billing-v2")).unwrap();
     commit(&member.path, "bill");
     let alone = worktree::add(&root, "alpha", "thing", "alone", Some("alone")).unwrap();
     commit(&alone.path, "solo");
@@ -137,10 +145,12 @@ fn a_change_s_branch_offers_land_the_change_and_refuses_merge_alone() {
             .as_deref(),
         Some("billing-v2")
     );
-    let mut words = purlis_core::reposmodel::RowWords::default();
-    words.act = Some(purlis_core::reposmodel::Act::Offer(
-        purlis_core::reposmodel::NeedsAct::MergeWorktree.offer("row"),
-    ));
+    let mut words = purlis_core::reposmodel::RowWords {
+        act: Some(purlis_core::reposmodel::Act::Offer(
+            purlis_core::reposmodel::NeedsAct::MergeWorktree.offer("row"),
+        )),
+        ..Default::default()
+    };
     purlis_core::reposmodel::needs::in_change(&mut words, "row", Some("billing-v2"));
     assert_eq!(
         words.act,
@@ -152,7 +162,7 @@ fn a_change_s_branch_offers_land_the_change_and_refuses_merge_alone() {
 
     // mergeWorktree.
     assert_eq!(
-        crate::worktrees::merge_piece(&root, "alpha", "thing", "member"),
+        crate::worktrees::merge_piece(&root, "alpha", "thing", "member").map(|m| m.now),
         Err(refused.clone())
     );
     assert_eq!(main(), was, "mergeWorktree merged nothing");
@@ -224,7 +234,10 @@ fn pull_brings_the_clone_up_to_its_remote_and_never_over_uncommitted_changes() {
     let (dir, root, clone, origin) = plane();
     // Somebody else pushes a commit to main.
     let other = dir.path().join("other");
-    git(dir.path(), &["clone", "-q", &origin.display().to_string(), "other"]);
+    git(
+        dir.path(),
+        &["clone", "-q", &origin.display().to_string(), "other"],
+    );
     commit(&other, "theirs");
     git(&other, &["push", "-q", "origin", "main"]);
     let theirs = git(&other, &["rev-parse", "HEAD"]);
@@ -237,7 +250,10 @@ fn pull_brings_the_clone_up_to_its_remote_and_never_over_uncommitted_changes() {
     commit(&other, "more");
     git(&other, &["push", "-q", "origin", "main"]);
     std::fs::write(clone.join("README.md"), "mine, not committed\n").unwrap();
-    assert!(pull_in(&root, "alpha", "thing").is_err(), "refused over uncommitted changes");
+    assert!(
+        pull_in(&root, "alpha", "thing").is_err(),
+        "refused over uncommitted changes"
+    );
     assert_eq!(git(&clone, &["rev-parse", "HEAD"]), theirs);
     assert_eq!(
         std::fs::read_to_string(clone.join("README.md")).unwrap(),

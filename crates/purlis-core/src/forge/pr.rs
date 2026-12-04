@@ -169,8 +169,15 @@ pub fn request_page_between(kind: Kind) -> &'static str {
 /// declares for the clone's origin. Only built from the forge's host, the repository's path and
 /// the number: nothing a chat or a cache wrote reaches it.
 pub fn checks_page(forge: &Forge, path: &str, number: u64) -> String {
-    let _ = (forge, path, number);
-    String::new()
+    let checks = match forge.kind {
+        Kind::GitHub => "checks",
+        Kind::GitLab => "pipelines",
+    };
+    format!(
+        "https://{}/{path}{}{number}/{checks}",
+        forge.host,
+        request_page_between(forge.kind)
+    )
 }
 
 /// Whether `name` is a picture name browser proof writes: `browser-proof-<digits>.png`.
