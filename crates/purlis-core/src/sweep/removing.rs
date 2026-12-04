@@ -1792,5 +1792,7 @@ pub(super) fn gone_branches(
 
 #[cfg(unix)]
 pub(in crate::sweep) mod moving;
+#[cfg(unix)]
+pub(in crate::sweep) mod recovering;
 #[cfg(test)]
 mod tests;

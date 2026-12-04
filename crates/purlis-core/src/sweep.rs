@@ -449,8 +449,17 @@ pub fn recover(
     with: &Recovering<'_>,
     now: jiff::Timestamp,
 ) -> Recovered {
-    let _ = (plane, workspaces, with, now);
-    Recovered::default()
+    #[cfg(unix)]
+    {
+        removing::recovering::recover(plane, workspaces, with, now)
+    }
+    #[cfg(not(unix))]
+    {
+        // Off unix no removal goes through the trash (R-622): its marks are the guarded
+        // removal's, which a run's own roll-forward settles.
+        let _ = (plane, workspaces, with, now);
+        Recovered::default()
+    }
 }
 
 /// What `clear` cleared of build outputs (phase 4's D4).

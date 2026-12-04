@@ -427,7 +427,7 @@ fn set_aside(
 }
 
 /// [`set_aside`], in `records`: what the deleting child sets aside with, which has no run.
-fn set_aside_in(
+pub(super) fn set_aside_in(
     records: &dyn super::super::Records,
     mark: &Mark,
     now: jiff::Timestamp,
@@ -679,10 +679,20 @@ fn roll_forward(
         }
     }
     let line = if has(StepKind::Removed) {
-        marked.removed_line(
+        let line = marked.removed_line(
             mark.id,
             super::last_branch(&steps).map_or(super::super::BranchFate::Kept, |o| o.fate()),
-        )
+        );
+        // `removed` is written: its Removed line is checked for, and written from the record
+        // where it is not there (design §3.5's `removed` row).
+        let written = match records.has_removed(mark) {
+            Ok(written) => written,
+            Err(why) => return Rolled::Stopped(read(StepKind::Removed)(why)),
+        };
+        if !written && let Err(why) = records.removed(&line) {
+            return Rolled::Stopped(read(StepKind::Removed)(why));
+        }
+        line
     } else {
         let mut wait = worktree::standing::patiently();
         match finish_checked(plane, asked, mark, marked, who, now, &mut wait, say) {

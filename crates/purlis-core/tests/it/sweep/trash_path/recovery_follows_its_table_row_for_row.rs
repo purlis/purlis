@@ -83,11 +83,17 @@ fn crashed(after: bool) -> (Fixture, PathBuf, Memory, Bench) {
     (f, done, records, bench)
 }
 
-/// Fresh records holding `steps` of one mark, as a run wrote them.
-fn holding(steps: &[(Mark, Step)]) -> Memory {
+/// Fresh records holding `steps` of one mark, as a run wrote them, and the tree manifests
+/// `first` kept.
+fn holding(first: &Memory, steps: &[(Mark, Step)]) -> Memory {
     let records = Memory::new().unwrap();
     for (mark, step) in steps {
         Records::step(&records, mark, step.clone()).unwrap();
+    }
+    for (id, lines) in first.manifests() {
+        let (mark, _) = &steps[0];
+        assert_eq!(mark.id, id);
+        Records::keep_manifest(&records, mark, &lines).unwrap();
     }
     records
 }
@@ -99,10 +105,6 @@ fn kept_steps(records: &Memory, keep: &[StepKind]) -> Vec<(Mark, Step)> {
         .into_iter()
         .filter(|(mark, step)| mark.folder.piece == "done" && keep.contains(&step.kind()))
         .collect()
-}
-
-fn line(step: Step) -> Step {
-    step
 }
 
 fn set_aside(at: PlaceRoot, path: String, why: SetAsideWhy) -> Step {
@@ -139,7 +141,9 @@ fn in_place() -> (Fixture, PathBuf, Memory, Bench) {
     let (f, done) = plane_and_folder("done");
     let bench = Bench::new(&f, Scripted::default().exdev(2));
     let records = Memory::new().unwrap();
-    bench.deleter.failing(Some(std::io::ErrorKind::PermissionDenied));
+    bench
+        .deleter
+        .failing(Some(std::io::ErrorKind::PermissionDenied));
     let _ = removed_by_you(&f, "done", &records, &bench);
     assert!(
         kinds_of(&records, "done").contains(&StepKind::InPlace),
@@ -166,9 +170,15 @@ fn recovery_follows_its_table_row_for_row() {
         let mark = mark_of(&records, "done");
         assert!(bench.entry(mark.id, "done").is_dir(), "in the trash");
         let did = recover(&f, &records, &bench);
-        assert!(done.join("README.md").is_file(), "marked, in the trash: back");
+        assert!(
+            done.join("README.md").is_file(),
+            "marked, in the trash: back"
+        );
         assert!(!bench.entry(mark.id, "done").exists());
-        assert!(!locked_by_purlis(&f, "done"), "marked, in the trash: unlocked");
+        assert!(
+            !locked_by_purlis(&f, "done"),
+            "marked, in the trash: unlocked"
+        );
         assert_eq!(written_after(&records, 1), [StepKind::Released]);
         assert_eq!(did.settled, [mark.id.to_string()]);
     }
@@ -179,7 +189,10 @@ fn recovery_follows_its_table_row_for_row() {
         let mark = mark_of(&records, "done");
         let did = recover(&f, &records, &bench);
         assert!(done.join("README.md").is_file());
-        assert!(!locked_by_purlis(&f, "done"), "marked, at its place: unlocked");
+        assert!(
+            !locked_by_purlis(&f, "done"),
+            "marked, at its place: unlocked"
+        );
         assert_eq!(written_after(&records, 1), [StepKind::Released]);
         assert_eq!(did.settled, [mark.id.to_string()]);
 
@@ -232,7 +245,7 @@ fn recovery_follows_its_table_row_for_row() {
         let did = recover(&f, &records, &bench);
         assert_eq!(
             written_after(&records, 4),
-            [StepKind::Removed, StepKind::Deleted],
+            [StepKind::Removed, StepKind::Deleting, StepKind::Deleted],
             "branch, in the trash"
         );
         assert!(!bench.entry(mark.id, "done").exists());
@@ -251,16 +264,19 @@ fn recovery_follows_its_table_row_for_row() {
         let mark = steps[0].0.clone();
         steps.push((
             mark.clone(),
-            line(Step::Removed {
+            Step::Removed {
                 ts: "2025-11-24T16:00:00Z".to_owned(),
-            }),
+            },
         ));
-        let records = holding(&steps);
+        let records = holding(&first, &steps);
         assert!(records.lines().is_empty());
         recover(&f, &records, &bench);
         assert_eq!(records.lines().len(), 1, "removed, in the trash: its line");
         assert_eq!(records.lines()[0].id, mark.id);
-        assert_eq!(written_after(&records, 4), [StepKind::Deleted]);
+        assert_eq!(
+            written_after(&records, 4),
+            [StepKind::Deleting, StepKind::Deleted]
+        );
         assert!(!bench.entry(mark.id, "done").exists());
     }
 
@@ -288,7 +304,10 @@ fn recovery_follows_its_table_row_for_row() {
     // `deleted`.
     {
         let (f, done, first, bench) = in_place();
-        let records = holding(&kept_steps(&first, &[StepKind::Marked, StepKind::InPlace]));
+        let records = holding(
+            &first,
+            &kept_steps(&first, &[StepKind::Marked, StepKind::InPlace]),
+        );
         recover(&f, &records, &bench);
         assert!(!done.exists(), "in_place, at its place: deleted");
         let kinds = kinds_of(&records, "done");
@@ -299,25 +318,28 @@ fn recovery_follows_its_table_row_for_row() {
     // `deleting`, at its place for an `in_place` mark: the delete finished.
     {
         let (f, done, first, bench) = in_place();
-        let records = holding(&kept_steps(
+        let records = holding(
             &first,
-            &[StepKind::Marked, StepKind::InPlace, StepKind::Deleting],
-        ));
+            &kept_steps(
+                &first,
+                &[StepKind::Marked, StepKind::InPlace, StepKind::Deleting],
+            ),
+        );
         recover(&f, &records, &bench);
         assert!(!done.exists(), "deleting, at its place: finished");
-        assert_eq!(
-            kinds_of(&records, "done").last(),
-            Some(&StepKind::Deleted)
-        );
+        assert_eq!(kinds_of(&records, "done").last(), Some(&StepKind::Deleted));
     }
 
     // `in_place`, `deleting` or `emptied`, at neither place: steps 12-15, then `deleted`.
     {
         let (f, done, first, bench) = in_place();
-        let records = holding(&kept_steps(
+        let records = holding(
             &first,
-            &[StepKind::Marked, StepKind::InPlace, StepKind::Deleting],
-        ));
+            &kept_steps(
+                &first,
+                &[StepKind::Marked, StepKind::InPlace, StepKind::Deleting],
+            ),
+        );
         std::fs::remove_dir_all(&done).unwrap();
         recover(&f, &records, &bench);
         let kinds = kinds_of(&records, "done");
@@ -390,11 +412,7 @@ fn recovery_follows_its_table_row_for_row() {
         let before = if asked { 3 } else { 2 };
         assert_eq!(
             kinds[before..],
-            [
-                StepKind::Branch,
-                StepKind::Removed,
-                StepKind::Deleted
-            ],
+            [StepKind::Branch, StepKind::Removed, StepKind::Deleted],
             "delete_asked {asked}: {kinds:?}"
         );
         assert!(!locked_by_purlis(&f, "done"), "its registration cleared");
