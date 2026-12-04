@@ -1386,18 +1386,12 @@ fn who_a_chat_is_is_told_to_the_host_it_runs_in() {
     world.sessions.known_as(there, "01J9ONAPOOL000000000000000");
     world.sessions.known_as(here, "01J9HERE000000000000000000");
 
-    let known = |host: &Pretend| {
-        host.terminal()
-            .into_iter()
-            .filter(|line| line.starts_with("known "))
-            .collect::<Vec<_>>()
-    };
     assert_eq!(
-        known(&world.builds),
+        world.builds.known(),
         [format!("known {there} as 01J9ONAPOOL000000000000000")]
     );
     assert_eq!(
-        known(&world.here),
+        world.here.known(),
         [format!("known {here} as 01J9HERE000000000000000000")]
     );
 }
