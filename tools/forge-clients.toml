@@ -7,8 +7,26 @@
 # version and fails when it is older than `minimum`, never when it is newer. The minimum is the
 # git of Ubuntu 24.04 LTS, the oldest a person's machine is likely to run a chat with.
 #
-# `gh` and `glab` join this file, pinned by the sha256 of their release tarballs, with J1 and the
-# usage smoke (ticket A3).
+# `gh` is pinned below by the sha256 of its release archives (J1 and the usage smoke, #8834);
+# `glab` joins it with the journey that runs it.
 
 [git]
 minimum = "2.43.0"
+
+# The `gh` J1 and the usage smoke run (#8834): installed from its release tarball, its sha256
+# checked against the line for the runner's platform, cached, never `go install`. A test that runs
+# `gh` skips, saying why, where the `gh` on PATH is not this version, unless
+# `PURLIS_FORGE_CLIENTS_PINNED` is set, which CI sets once it installs this pin.
+[gh]
+version = "2.69.0"
+
+# The sha256 of each platform's release archive (`gh_<version>_<platform>.tar.gz`, or `.zip` on
+# macOS), from the release's `gh_<version>_checksums.txt`. Each still reads `TODO(#8834)`: the
+# person copies them in, as a chat could not fetch the release's checksums. While any does, the
+# install refuses to run (`.github/actions/pinned-gh`) and a test that runs `gh` refuses to treat
+# this pin as installed (`gh_route::have_pinned_gh`).
+[gh.sha256]
+linux_amd64 = "TODO(#8834)"
+linux_arm64 = "TODO(#8834)"
+macOS_amd64 = "TODO(#8834)"
+macOS_arm64 = "TODO(#8834)"

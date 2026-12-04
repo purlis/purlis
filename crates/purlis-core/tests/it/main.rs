@@ -311,6 +311,7 @@ mod every_first_party_source_file_carries_its_licence_header;
 mod every_git_call_goes_through_the_runner;
 mod every_guard_reads_a_hostile_command_in_linear_time;
 mod every_inventory_row_maps_to_exactly_one_family;
+mod every_journey_bug_maps_to_a_step_or_a_covering_test;
 mod every_judgement_for_a_chat_takes_its_chain_floor;
 mod every_named_limit_on_a_runners_path_is_sorted;
 mod every_new_store_is_bounded;
@@ -326,6 +327,8 @@ mod forge_accounts;
 mod forge_contract;
 mod forge_device_sign_in;
 mod forge_one_start_asks_the_keychain_once;
+#[cfg(all(unix, feature = "forge-wiring"))]
+mod forge_smoke;
 mod forge_state_is_read_from_a_cache_and_never_fetched;
 mod gh_auth_status_and_own_repo_issue_search_are_answered_on_the_chats_repo;
 mod gh_milestone_is_carried_on_the_chats_repo;
@@ -333,6 +336,8 @@ mod gh_pr_create_and_update_branch_are_answered_on_the_chats_repo;
 mod gh_pr_edit_is_carried_on_the_chats_repo;
 mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_chats_repo;
 mod harness_profiles;
+#[cfg(all(unix, feature = "forge-wiring"))]
+mod journey_j1_a_chat_uses_gh_on_its_repo;
 mod measure;
 mod no_automatic_read_takes_the_index_lock;
 mod no_count_says_thing_s;
