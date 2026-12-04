@@ -543,6 +543,7 @@ impl FakeForge {
                     &tree,
                     &[&base, &head],
                     &format!("{subject}\n\n{body}"),
+                    now,
                 ))
             }
             None => Merge::Conflict,
@@ -834,6 +835,7 @@ impl FakeForge {
             &tree,
             &[&head_sha, &base_sha],
             &format!("Merge branch '{base}' into {head}"),
+            self.clock.now(),
         );
         let before = self.tips();
         git_ok(

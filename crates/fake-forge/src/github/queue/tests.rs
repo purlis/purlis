@@ -304,7 +304,7 @@ fn an_enqueued_pull_request_merges_once_its_group_is_green() {
 
     fx.wait(1);
     let entries = queue.entries("main");
-    let branch = format!("gh-readonly-queue/main/pr-1-{head}");
+    let branch = format!("gh-readonly-queue/main/pr-1-{before}");
     assert_eq!(entries[0].state, "AWAITING_CHECKS");
     assert_eq!(entries[0].group_branch.as_deref(), Some(branch.as_str()));
     let group = fx.forge.tip(&branch).expect("the merge group's branch");
@@ -343,12 +343,12 @@ fn a_red_group_drops_its_pull_request_with_the_reason_on_the_timeline() {
     let fx = Fx::new();
     fx.queue_on_main(Conclusion::Failure, 30);
     let before = fx.forge.tip("main").unwrap();
-    let head = fx.branch("fix", "fix.txt", "fixed");
+    fx.branch("fix", "fix.txt", "fixed");
     fx.open_pull("fix");
     fx.forge.merge_queue().enqueue(1).unwrap();
     fx.wait(1);
     let queue = fx.forge.merge_queue();
-    let branch = format!("gh-readonly-queue/main/pr-1-{head}");
+    let branch = format!("gh-readonly-queue/main/pr-1-{before}");
     assert!(fx.forge.tip(&branch).is_some() || !queue.entries("main").is_empty());
 
     fx.wait(60);
@@ -390,12 +390,23 @@ fn a_dequeue_removes_the_entry_the_rest_renumber_and_their_groups_are_written_an
             .iter()
             .all(|e| e.state == "AWAITING_CHECKS" && e.group_branch.is_some())
     );
+    // A group's branch is named for the commit it was built on: the base's tip, or the group
+    // before it.
     let group_of = |n: u64| {
-        fx.forge.tip(&format!(
-            "gh-readonly-queue/main/pr-{n}-{}",
-            fx.forge.tip(&format!("p{n}")).unwrap()
-        ))
+        let entries = queue.entries("main");
+        let branch = entries.iter().find(|e| e.pr == n)?.group_branch.clone()?;
+        fx.forge.tip(&branch)
     };
+    let main = fx.forge.tip("main").unwrap();
+    let names: Vec<String> = before
+        .iter()
+        .map(|e| e.group_branch.clone().unwrap())
+        .collect();
+    assert_eq!(names[0], format!("gh-readonly-queue/main/pr-1-{main}"));
+    assert_eq!(
+        names[1],
+        format!("gh-readonly-queue/main/pr-2-{}", group_of(1).unwrap())
+    );
     assert_eq!(
         fx.parents(&group_of(3).unwrap())[0],
         group_of(2).unwrap(),
@@ -538,6 +549,16 @@ fn a_head_that_moves_or_a_pull_that_closes_leaves_the_queue_and_a_moved_base_reg
     fx.wait(1);
     let entries = queue.entries("main");
     assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].group_branch.as_deref(),
+        Some(format!("gh-readonly-queue/main/pr-3-{new_main}").as_str()),
+        "a regrouped entry's branch is named for its new parent"
+    );
+    assert_ne!(entries[0].group_branch.as_deref(), Some(old_group.as_str()));
+    assert!(
+        fx.forge.tip(&old_group).is_none(),
+        "the old group's branch is gone"
+    );
     let new_sha = fx
         .forge
         .tip(entries[0].group_branch.as_ref().unwrap())
@@ -732,4 +753,237 @@ fn auto_merge_stays_unmodelled_with_an_unknown_row_that_says_why() {
     }
     assert_eq!(fx.forge.unknown().len(), 2, "{:?}", fx.forge.unknown());
     assert_eq!(fx.get("pulls/1").body["auto_merge"], Value::Null);
+}
+
+// ---- review round 2 (#9034) ----
+
+impl Fx {
+    /// A pull request from `head` to `base`.
+    fn open_pull_on(&self, head: &str, base: &str) -> u64 {
+        let made = self.call(
+            "POST",
+            "pulls",
+            &json!({"title": format!("Pull {head}"), "head": head, "base": base}),
+        );
+        assert_eq!(made.status, 201, "{}", made.body);
+        made.body["number"].as_u64().unwrap()
+    }
+
+    /// `#1` from `low` to `main`, and `#2` stacked on it, from `top` to `low`.
+    fn stacked(&self) {
+        let low = self.branch("low", "low.txt", "low");
+        assert_eq!(self.open_pull("low"), 1);
+        let top = self.commit(&low, "top.txt", "top");
+        self.set("top", &top);
+        assert_eq!(self.open_pull_on("top", "low"), 2);
+        let pull = self.get("pulls/2").body;
+        assert_eq!(pull["base"]["ref"], "low");
+        assert_eq!(
+            self.get("pulls/2/commits").body.as_array().unwrap().len(),
+            1
+        );
+    }
+
+    /// What pull request #2 reads as now: its base, its files and commits, and its
+    /// `mergeable` once computed.
+    fn stacked_reads(&self) -> (Value, Vec<String>, usize, Value) {
+        let base = self.get("pulls/2").body["base"]["ref"].clone();
+        let files = self.get("pulls/2/files").body;
+        let files = files
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["filename"].as_str().unwrap().to_owned())
+            .collect();
+        let commits = self.get("pulls/2/commits").body.as_array().unwrap().len();
+        self.wait(1);
+        let mergeable = self.get("pulls/2").body["mergeable"].clone();
+        (base, files, commits, mergeable)
+    }
+
+    fn author_and_committer_times(&self, sha: &str) -> Vec<String> {
+        let out = purlis_core::worktree::git::run_with_input(
+            self.forge.bare(),
+            &["--git-dir=.", "cat-file", "commit", sha],
+            Vec::new(),
+            Duration::from_secs(60),
+        )
+        .expect("git ran");
+        String::from_utf8_lossy(&out.out)
+            .lines()
+            .filter(|l| l.starts_with("author ") || l.starts_with("committer "))
+            .map(|l| {
+                let words: Vec<&str> = l.split(' ').collect();
+                words[words.len() - 2..].join(" ")
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn a_merge_that_deletes_the_head_retargets_the_pulls_stacked_on_it_to_its_base() {
+    let fx = Fx::new();
+    fx.forge.set_delete_branch_on_merge(true);
+    fx.stacked();
+
+    assert_eq!(fx.merge(1, &json!({})).status, 200);
+    assert_eq!(fx.forge.tip("low"), None, "the head branch is deleted");
+    let (base, files, commits, mergeable) = fx.stacked_reads();
+    assert_eq!(base, "main", "retargeted to the merged pull's base");
+    assert_eq!(files, ["top.txt"], "the diff against main, which has #1");
+    assert_eq!(commits, 1);
+    assert_eq!(mergeable, true);
+    let events = fx.events_of(2);
+    let changed = events
+        .iter()
+        .find(|e| e["event"] == "base_ref_changed")
+        .expect("a base_ref_changed event");
+    assert_eq!(changed["actor"]["login"], "octocat");
+    assert_eq!(
+        fx.event_names(1),
+        ["merged", "closed"],
+        "none on the merged one"
+    );
+    fx.no_unknown();
+}
+
+#[test]
+fn a_queue_merge_that_deletes_the_head_retargets_the_pulls_stacked_on_it() {
+    let fx = Fx::new();
+    fx.forge.set_delete_branch_on_merge(true);
+    fx.queue_on_main(Conclusion::Success, 5);
+    fx.stacked();
+
+    fx.forge.merge_queue().enqueue(1).unwrap();
+    fx.wait(1);
+    assert_eq!(fx.forge.merge_queue().entries("main").len(), 1, "grouped");
+    fx.wait(60);
+    assert_eq!(fx.get("pulls/1").body["merged"], true);
+    assert_eq!(fx.forge.tip("low"), None);
+    let (base, files, commits, mergeable) = fx.stacked_reads();
+    assert_eq!(base, "main");
+    assert_eq!(files, ["top.txt"]);
+    assert_eq!(commits, 1);
+    assert_eq!(mergeable, true);
+    assert!(
+        fx.event_names(2).contains(&"base_ref_changed".to_owned()),
+        "{:?}",
+        fx.event_names(2)
+    );
+}
+
+#[test]
+fn a_merge_that_keeps_the_head_leaves_the_pulls_stacked_on_it_where_they_are() {
+    let fx = Fx::new();
+    fx.stacked();
+    assert_eq!(fx.merge(1, &json!({})).status, 200);
+    assert!(fx.forge.tip("low").is_some());
+    assert_eq!(fx.get("pulls/2").body["base"]["ref"], "low");
+    assert!(!fx.event_names(2).contains(&"base_ref_changed".to_owned()));
+}
+
+#[test]
+fn a_closed_pull_stacked_on_a_deleted_head_keeps_its_base() {
+    let fx = Fx::new();
+    fx.forge.set_delete_branch_on_merge(true);
+    fx.stacked();
+    let closed = fx.call("PATCH", "pulls/2", &json!({"state": "closed"}));
+    assert_eq!(closed.status, 200, "{}", closed.body);
+    assert_eq!(fx.merge(1, &json!({})).status, 200);
+    assert_eq!(fx.get("pulls/2").body["base"]["ref"], "low");
+    assert!(!fx.event_names(2).contains(&"base_ref_changed".to_owned()));
+}
+
+#[test]
+fn a_merge_whose_sha_is_not_a_string_is_refused_with_an_unknown_row_and_merges_nothing() {
+    for sha in [json!(123), Value::Null] {
+        let fx = Fx::new();
+        fx.pull_from("fix", "fix.txt");
+        let main = fx.forge.tip("main").unwrap();
+        let refused = fx.merge(1, &json!({"sha": sha}));
+        assert_eq!(refused.status, 422, "{sha}: {}", refused.body);
+        assert_eq!(fx.forge.tip("main").unwrap(), main, "{sha}: nothing merged");
+        assert_eq!(fx.get("pulls/1").body["merged"], false);
+        assert_eq!(
+            fx.forge.unknown(),
+            ["PUT api.github.com/repos/acme/app/pulls/1/merge?sha"],
+            "{sha}"
+        );
+    }
+}
+
+#[test]
+fn a_git_read_settles_the_queue_so_a_fetch_sees_the_group_and_the_merge() {
+    let fx = Fx::new();
+    fx.queue_on_main(Conclusion::Success, 5);
+    let before = fx.forge.tip("main").unwrap();
+    fx.pull_from("fix", "fix.txt");
+    fx.forge.merge_queue().enqueue(1).unwrap();
+    fx.wait(1);
+
+    let refs = fx.send(
+        "GET",
+        "https://github.com/acme/app.git/info/refs?service=git-upload-pack",
+        vec![],
+        b"",
+    );
+    assert_eq!(refs.status, 200);
+    let said = refs.body.as_str().unwrap().to_owned();
+    assert!(
+        said.contains(&format!("refs/heads/gh-readonly-queue/main/pr-1-{before}")),
+        "ls-remote sees the group: {said}"
+    );
+
+    fx.wait(60);
+    let pack = fx.send(
+        "POST",
+        "https://github.com/acme/app.git/git-upload-pack",
+        vec![],
+        b"0000",
+    );
+    assert_eq!(pack.status, 200, "{}", pack.body);
+    assert_ne!(
+        fx.forge.tip("main").unwrap(),
+        before,
+        "a fetch's upload-pack settles the queue first"
+    );
+}
+
+#[test]
+fn a_plan_can_run_a_group_as_a_merge_group_event_and_push_is_the_default() {
+    for (plan, event) in [
+        (Plan::new("queue").merge_group(), "merge_group"),
+        (Plan::new("queue"), "push"),
+    ] {
+        let fx = Fx::new();
+        fx.forge.merge_queue().require("main");
+        fx.forge.ci().on_push(
+            "gh-readonly-queue/*",
+            plan.job(Job::new("check", Conclusion::Success).takes(Duration::from_secs(600))),
+        );
+        fx.pull_from("fix", "fix.txt");
+        fx.forge.merge_queue().enqueue(1).unwrap();
+        fx.wait(1);
+        assert_eq!(fx.forge.merge_queue().entries("main").len(), 1, "grouped");
+        fx.wait(30);
+        let runs = fx.get(&format!("actions/runs?event={event}"));
+        assert_eq!(runs.status, 200, "{}", runs.body);
+        assert_eq!(runs.body["total_count"], 1, "{event}: {}", runs.body);
+        assert_eq!(runs.body["workflow_runs"][0]["event"], event);
+        fx.no_unknown();
+    }
+}
+
+#[test]
+fn the_commits_a_merge_writes_are_dated_by_the_fakes_clock() {
+    // 2026-01-01 UTC, the fake's epoch, in seconds since 1970.
+    const EPOCH: u64 = 1_767_225_600;
+    let fx = Fx::new();
+    fx.pull_from("fix", "fix.txt");
+    fx.wait(100);
+    let merged = fx.merge(1, &json!({}));
+    assert_eq!(merged.status, 200, "{}", merged.body);
+    let sha = merged.body["sha"].as_str().unwrap();
+    let at = format!("{} +0000", EPOCH + 100);
+    assert_eq!(fx.author_and_committer_times(sha), [at.clone(), at]);
 }

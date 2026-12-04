@@ -220,6 +220,8 @@ pub struct Plan {
     jobs: Vec<Job>,
     statuses: Vec<String>,
     artifacts: Vec<(String, Files)>,
+    /// The event a push runs it as: `push`, or `merge_group`.
+    event: &'static str,
 }
 
 /// The files of a zip: each path, and its bytes.
@@ -235,12 +237,22 @@ impl Plan {
             jobs: Vec::new(),
             statuses: Vec::new(),
             artifacts: Vec::new(),
+            event: "push",
         }
     }
 
     #[must_use]
     pub fn job(mut self, job: Job) -> Self {
         self.jobs.push(job);
+        self
+    }
+
+    /// Runs as a `merge_group` event, as a workflow `on: merge_group` runs on the merge queue's
+    /// groups, in place of `push` (the default). The plan's pattern still says which branches
+    /// it runs on: `gh-readonly-queue/*` for the queue's.
+    #[must_use]
+    pub fn merge_group(mut self) -> Self {
+        self.event = "merge_group";
         self
     }
 
@@ -1159,6 +1171,7 @@ impl FakeForge {
             .map(|(_, plan)| plan.clone())
             .collect();
         for plan in plans {
+            let event = if event == "push" { plan.event } else { event };
             model
                 .ci
                 .start(plan, branch, sha, event, held, now, commit.clone());
@@ -1212,7 +1225,9 @@ impl FakeForge {
     fn runs(&self, req: &Req) -> Reply {
         let sha = req.query.get("head_sha");
         let branch = req.query.get("branch");
-        let event = req.query.one_of("event", &["push", "pull_request"]);
+        let event = req
+            .query
+            .one_of("event", &["push", "pull_request", "merge_group"]);
         let status = req.query.one_of(
             "status",
             &[

@@ -14,9 +14,11 @@
 //! **The queue.** Entries are kept per base branch, in order. An entry is first `QUEUED`; once
 //! the clock has moved past its enqueueing, the queue writes its **merge group**: a commit of
 //! the entry's head merged (by the queue's method) onto the group of the entry before it, or onto the
-//! base, on the branch `gh-readonly-queue/<base>/pr-<n>-<head sha>`. That branch is a push as
-//! far as the scripted CI is concerned, so a plan for `gh-readonly-queue/*` runs on it
-//! (`AWAITING_CHECKS`). When the entry at the front has a group whose checks are all green it
+//! base, on the branch `gh-readonly-queue/<base>/pr-<n>-<sha>`, whose `<sha>` is the commit the
+//! group was built on (the base's tip, or the group before it), so an entry grouped anew gets a
+//! branch of a new name. That branch is a push as far as the scripted CI is concerned, so a plan
+//! for `gh-readonly-queue/*` runs on it (`AWAITING_CHECKS`), as a `push` event or, where the
+//! plan says so ([`crate::Plan::merge_group`]), a `merge_group` one. When the entry at the front has a group whose checks are all green it
 //! is merged: the base moves to the group's commit and the entries behind it, whose groups
 //! were built on that commit, stay (`MERGEABLE` while they wait). A red group drops its entry
 //! with `CI_FAILURE`; a merge conflict at group time with `MERGE_CONFLICT`; a dequeue with
@@ -27,8 +29,13 @@
 //!
 //! The queue moves **when it is read**, by the clock, as the scripted CI does: every REST
 //! request and GraphQL document settles it first, so a drop or a merge is stamped with the time
-//! of the first read after it happened. Unverified: the reason words, the refusal messages and
-//! the `405` of a direct merge wait for a capture (A7c). GitHub has no REST route for the queue:
+//! of the first read after it happened; a git read (`info/refs`, `git-upload-pack`) settles it
+//! too, so a fetch or an `ls-remote` sees the merges and the groups' branches. Unverified: the
+//! reason words, the refusal messages, the `405` of a direct merge, the group branch's suffix
+//! and the `422` of a `sha` that is not a string wait for a capture (A7c).
+//!
+//! **A merge's commits are dated by the fake's clock**, author and committer alike, so the same
+//! merges at the same times write the same shas. GitHub has no REST route for the queue:
 //! it is GraphQL's `enqueuePullRequest` and `dequeuePullRequest`, and the Rust handle
 //! [`FakeForge::merge_queue`] for a test.
 
@@ -264,14 +271,15 @@ impl FakeForge {
         text: &(String, String),
     ) -> Option<String> {
         let bare = &self.bare;
+        let now = self.clock.now();
         match method {
             MergeMethod::Merge => {
                 let tree = git::merge_tree(bare, base, head)?;
-                Some(git::commit(bare, &tree, &[base, head], &message(text)))
+                Some(git::commit(bare, &tree, &[base, head], &message(text), now))
             }
             MergeMethod::Squash => {
                 let tree = git::merge_tree(bare, base, head)?;
-                Some(git::commit(bare, &tree, &[base], &message(text)))
+                Some(git::commit(bare, &tree, &[base], &message(text), now))
             }
             MergeMethod::Rebase => {
                 if git::has_merge_commits(bare, base, head) {
@@ -283,7 +291,7 @@ impl FakeForge {
                     let parent = c["parents"][0]["sha"].as_str()?;
                     let tree = git::merge_tree_based(bare, parent, &onto, sha)?;
                     let said = c["commit"]["message"].as_str().unwrap_or_default();
-                    onto = git::commit(bare, &tree, &[&onto], said.trim_end());
+                    onto = git::commit(bare, &tree, &[&onto], said.trim_end(), now);
                 }
                 Some(onto)
             }
@@ -292,7 +300,8 @@ impl FakeForge {
 
     /// **Lands `sha`**, the commit a merge of pull request `number` made: its base branch moves
     /// to it, the pull request is merged and closed with its two timeline events, and its head
-    /// branch is deleted where the repository says so.
+    /// branch is deleted where the repository says so. A deleted head takes the open pull
+    /// requests based on it to the merged one's base ([`Self::retarget`]).
     fn land(&self, number: u64, sha: &str) {
         let now = self.clock.now();
         let (base, head, base_before, delete) = {
@@ -338,7 +347,30 @@ impl FakeForge {
             );
         });
         if delete {
+            self.retarget(&head, &base);
             self.delete_branches(&[head]);
+        }
+    }
+
+    /// **The open pull requests based on `from` are based on `to` from now**, each with a
+    /// `base_ref_changed` event, as GitHub retargets the pull requests stacked on a head that a
+    /// merge deletes. Their files, commits and `mergeable` then read against `to`.
+    fn retarget(&self, from: &str, to: &str) {
+        let now = self.clock.now();
+        let mut model = self.model();
+        let repo = &mut model.github;
+        let stacked: Vec<u64> = repo
+            .items
+            .values()
+            .filter(|i| i.state == State::Open)
+            .filter(|i| i.pull.as_ref().is_some_and(|p| p.base == from))
+            .map(|i| i.number)
+            .collect();
+        for number in stacked {
+            if let Some(pull) = repo.items.get_mut(&number).and_then(|i| i.pull.as_mut()) {
+                to.clone_into(&mut pull.base);
+            }
+            repo.event(number, now, EventKind::BaseRefChanged);
         }
     }
 
@@ -389,6 +421,22 @@ impl FakeForge {
         }
         if !open || draft {
             return error(405, "Pull Request is not mergeable", PULL_MERGE, None);
+        }
+        // A `sha` that is not a string is GitHub's schema refusal, and pins nothing. Unverified:
+        // the status and words wait for a capture (A7c).
+        if let Some(sha) = body.get("sha")
+            && !sha.is_string()
+        {
+            self.note_unknown(format!(
+                "PUT api.github.com/repos/acme/app/{}?sha",
+                req.rest
+            ));
+            return error(
+                422,
+                &format!("Invalid request.\n\nFor 'properties/sha', {sha} is not a string."),
+                PULL_MERGE,
+                None,
+            );
         }
         if body["sha"].as_str().is_some_and(|sha| sha != head_sha) {
             return error(409, HEAD_MODIFIED, PULL_MERGE, None);
@@ -695,10 +743,8 @@ impl FakeForge {
                 self.queue_drop(base, i, "MERGE_CONFLICT");
                 return true;
             };
-            let branch = format!(
-                "gh-readonly-queue/{base}/pr-{}-{}",
-                entry.number, entry.head_sha
-            );
+            // Unverified: that the suffix is the commit the group was built on (A7c).
+            let branch = format!("gh-readonly-queue/{base}/pr-{}-{parent}", entry.number);
             self.moving_refs(|| {
                 git_ok(
                     &self.bare,

@@ -419,7 +419,10 @@ impl FakeForge {
             ("GET", "gitlab.com/api/v4/projects/group%2Fproj") => Self::json(
                 r#"{"id":42,"name":"proj","path_with_namespace":"group/proj","default_branch":"main"}"#,
             ),
+            // A git read settles the merge queue first, as a REST read does: a fetch sees what
+            // the clock has merged.
             ("GET", "github.com/acme/app.git/info/refs") => {
+                self.settle_queue();
                 if url.ends_with("service=git-receive-pack") {
                     self.git("git-receive-pack", true, b"")
                 } else {
@@ -427,6 +430,7 @@ impl FakeForge {
                 }
             }
             ("POST", "github.com/acme/app.git/git-upload-pack") => {
+                self.settle_queue();
                 self.git("git-upload-pack", false, &request.body)
             }
             ("POST", "github.com/acme/app.git/git-receive-pack") => self.receive(&request.body),
@@ -466,11 +470,17 @@ impl FakeForge {
             "message": format!("the fake forge has no {row}"),
             "unknown": row,
         });
+        self.note_unknown(row);
+        Reply::new(404, "application/json", body.to_string().into_bytes())
+    }
+
+    /// Keeps `row` (`METHOD host/path`) among [`Self::unknown`]'s, for a request answered
+    /// some other way.
+    pub(crate) fn note_unknown(&self, row: String) {
         self.unknown
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(row);
-        Reply::new(404, "application/json", body.to_string().into_bytes())
     }
 }
 

@@ -7,6 +7,7 @@
 //! a blob, a history.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -165,7 +166,7 @@ pub(crate) fn merge_tree_based(bare: &Path, merge_base: &str, a: &str, b: &str) 
         return merge_tree(bare, a, b);
     }
     let tree = resolve(bare, a, "tree")?;
-    let stand_in = commit(bare, &tree, &[a, merge_base], "merge base");
+    let stand_in = commit(bare, &tree, &[a, merge_base], "merge base", Duration::ZERO);
     merge_tree(bare, &stand_in, b)
 }
 
@@ -184,14 +185,37 @@ pub(crate) fn has_merge_commits(bare: &Path, base: &str, head: &str) -> bool {
     out.trim() != "0"
 }
 
-/// A merge commit of `tree` with `parents`, written into the bare repo.
-pub(crate) fn commit(bare: &Path, tree: &str, parents: &[&str], message: &str) -> String {
-    let mut args = vec!["commit-tree", tree];
+/// The fake's epoch, 2026-01-01 UTC, in seconds since 1970.
+const EPOCH_SECS: u64 = 1_767_225_600;
+
+/// A commit of `tree` with `parents`, written into the bare repo, by the forge's own author and
+/// committer, both dated `at` on the fake's clock: the same commit at the same time has the
+/// same sha. `git commit-tree` would date it by the wall, so the object is written whole.
+pub(crate) fn commit(
+    bare: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+    at: Duration,
+) -> String {
+    let who = format!(
+        "t <t{}example.invalid> {} +0000",
+        '@',
+        EPOCH_SECS + at.as_secs()
+    );
+    let mut text = format!("tree {tree}\n");
     for parent in parents {
-        args.extend(["-p", parent]);
+        text.push_str(&format!("parent {parent}\n"));
     }
-    args.extend(["-m", message]);
-    git_in(bare, &args, b"")
+    text.push_str(&format!("author {who}\ncommitter {who}\n\n{message}"));
+    if !message.is_empty() && !message.ends_with('\n') {
+        text.push('\n');
+    }
+    git_in(
+        bare,
+        &["hash-object", "-t", "commit", "-w", "--stdin"],
+        text.as_bytes(),
+    )
 }
 
 /// The tree `tree` with the blob `blob` at the path of `parts` (its folders, then its file's
