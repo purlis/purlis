@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796420067025,
+  "lastUpdate": 1796424219675,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -9186,6 +9186,126 @@ window.BENCHMARK_DATA = {
             "value": 132.5,
             "unit": "ms",
             "extra": "median of 10 switches: 134, 131, 121, 126, 145, 142, 127, 143, 146, 127 ms; worst 146 ms; commit d082e07f6e0cc0514de4c8fc60bf76d991847dbd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59",
+          "message": "Guard linear-time test: the whole verdict held to its length by a CPU-time ratio, not to 20 s of a runner's clock (#8868) (#8925)\n\n* Guard linear-time test: the whole verdict held to its length by CPU-time ratio, not to 20 s of a runner's wall clock (#8868)\n\nThe whole-verdict test held every shape at 124 KB to an absolute 20 s in a debug\nbuild. On #8868 it failed by 18 ms on a runner where no guard had grown worse\nthan linear: measured at #8793, #8802 and #8870 (main), the slowest shape's verdict\ndoubles when the command does at every commit; #8802 made it about 1.5 times\nslower by a constant factor.\n\nNow, on every PR: each hostile shape's whole verdict at 16 KB and 32 KB, compared\nby the asking thread's CPU time, the larger held to 3 times the smaller (linear 2,\nsquare 4), with a 60 s wall-clock hang guard. Seen red against a quadratic leak\nguard mutation (1.23 s -> 4.62 s). About 85 s locally against the old 200 s.\n\nThe absolute budget (1 s at the cap, optimised) becomes an #[ignore]d test that\nstress.yml runs nightly in dev-release, evidence first.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZC1VNBBK5NE4MJERFM22WA\nPurlis-Persona: steward\n\n* Merge main into ci-guard-linear-time-test-flakes-at-20s-q4868gtj\n\n* Guard linear-time tests: each verdict timed cold on a thread of its own; 16 KB against 64 KB at 6x; the budget test names every shape over it\n\nThe guards keep what they read on the thread that read it, keyed by the text,\nso a second run on one thread read the first's: the min-of-two in the family\ntest and the retake in the whole-verdict test timed cache hits. Each verdict\nand each family's reading is now timed cold on its own thread.\n\nCommit-message heredocs one after another read in the square of their length\ncold (1.55 s at 16 KB, 6.07 s at 32 KB, debug): left out of both ratio tests\nand on the budget test's known-over list, citing #8941. The backquoted heredoc\nis left out of the ratio test, citing #7838. Nested arithmetic is known over\nthe budget, citing #2681; a listed shape back inside it fails the test.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZC1VNBBK5NE4MJERFM22WA\nPurlis-Persona: steward\n\n* Whole-verdict budget test: fail only on a shape over the bound that no issue names; groups piped into shells listed (#8960)\n\nA listed shape back inside the bound is a line in the job's summary, not a\nfailure: cold, several shapes sit near 1 s, and a list held both ways fails\non runners of one speed or the other. Groups piped into shells, one after\nanother, was over in three of three cold runs on a loaded Mac (1.10 to\n1.17 s), its growth linear: listed with #8960.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZC1VNBBK5NE4MJERFM22WA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T20:35:04Z",
+          "tree_id": "336e16271f142545dbd6208c73a1de2df2394501",
+          "url": "https://github.com/purlis/purlis/commit/46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59"
+        },
+        "date": 1796424209175,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 62, 41, 44, 38, 39, 40, 44, 42, 40, 45 ms; worst 62 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 48, 46, 44, 45, 45, 58, 43, 42, 43 ms; worst 58 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 74, 48, 50, 51, 67, 52, 47, 50, 68, 50 ms; worst 74 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 55, 49, 51, 50, 59, 47, 52, 51, 54 ms; worst 59 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 38, 43, 42, 42, 40, 41, 43, 40, 33 ms; worst 43 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312,
+            "unit": "ms",
+            "extra": "median of 10 switches: 330, 319, 308, 306, 315, 306, 308, 316, 309, 316 ms; worst 330 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 46, 42, 35, 52, 42, 44, 42, 41 ms; worst 52 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 129, 140, 136, 129, 120, 143, 125, 125, 128 ms; worst 143 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 39, 41, 40, 41, 40, 41, 40, 43 ms; worst 45 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 42, 38, 40, 37, 40, 39, 39, 39 ms; worst 42 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 39, 43, 40, 45, 40, 43, 41, 42 ms; worst 45 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 36, 42, 41, 43, 40, 39, 43, 43, 40 ms; worst 43 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 59, 42, 37, 44, 48, 43, 42, 42, 43 ms; worst 59 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 259.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 267, 260, 252, 273, 254, 259, 263, 268, 258, 259 ms; worst 273 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 46, 46, 53, 63, 50, 69, 51, 48, 49 ms; worst 69 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 127, 131, 141, 128, 150, 126, 129, 145, 122 ms; worst 150 ms; commit 46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
