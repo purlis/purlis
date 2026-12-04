@@ -2223,7 +2223,10 @@ checksum = "c942e64b20ecd39933d5ff938ca4fdb6ef0d298cc3855b231179a5ef0b24948d"
 name = "fake-forge"
 version = "0.5.2"
 dependencies = [
+ "base64 0.23.1",
  "purlis-core",
+ "regex",
+ "serde",
  "serde_json",
  "tempfile",
 ]
