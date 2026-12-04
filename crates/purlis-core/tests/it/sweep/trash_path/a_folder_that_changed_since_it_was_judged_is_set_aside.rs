@@ -9,7 +9,8 @@
 //! - a write inside `target/`, a build's output beside its `Cargo.toml`: no effect, removed;
 //! - a `git gc` in the clone between M0 and M1: the folder is back whole, and it is no failure.
 //!
-//! The case after `removed` and before the delete is A4.1's (R-511's later part).
+//! - a write in the trash entry after `removed` and before the deleting child's walk (A4.1,
+//!   R-511's later part, B-16): set aside as `ChangedAfterRemoval`, and nothing is deleted.
 
 use std::path::{Path, PathBuf};
 
@@ -105,4 +106,22 @@ fn a_folder_that_changed_since_it_was_judged_is_set_aside() {
     assert!(swept.removed.is_empty(), "back, not removed: {seen}");
     assert!(kept_as_changed(&swept), "{seen}");
     assert_eq!(every_path(&done), paths, "back whole: {seen}");
+
+    // After `removed`, before the child's walk: set aside, nothing deleted.
+    let bench = super::super::deleting::Bench::new(&["done"]);
+    let (swept, mark) = bench.remove("done");
+    assert_eq!(swept.removed.len(), 1, "{swept:?}");
+    let entry = bench.entry(mark, "done");
+    write_late(&entry);
+    let paths = every_path(&entry);
+    let out = bench.child(mark);
+    assert_eq!(
+        out.ended,
+        Some(purlis_core::sweep::Ended::SetAside(
+            purlis_core::sweep::SetAsideWhy::ChangedAfterRemoval
+        )),
+        "{out:?}"
+    );
+    assert_eq!(every_path(&entry), paths, "nothing deleted");
+    assert!(!bench.kinds(mark).contains(&StepKind::Deleting));
 }

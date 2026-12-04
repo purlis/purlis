@@ -64,6 +64,27 @@ pub fn cut(f: &support::Fixture, name: &str) -> PathBuf {
     super::cut(&f.plane, &f.ws, &f.repo, name)
 }
 
+/// `f`'s folder `piece` claimed by a chat no app names as open: one a chat with no id open
+/// could have made, so such a chat keeps it (#8867).
+pub fn claimed_by_a_chat_not_open(f: &support::Fixture, piece: &str) {
+    purlis_core::piececlaim::take(
+        &f.plane,
+        &purlis_core::worktree::Located {
+            workspace: f.ws.clone(),
+            repo: f.repo.clone(),
+            piece: piece.to_owned(),
+        },
+        &purlis_core::pieces::Who {
+            chat: Some("01NOTOPENBYID".to_owned()),
+            ..purlis_core::pieces::Who::here(None, None, None)
+        },
+        None,
+        purlis_core::piececlaim::Act::Update,
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+    )
+    .expect("the chat claims it");
+}
+
 /// Every folder of `f`'s workspace.
 pub fn every(f: &support::Fixture) -> Scope {
     Scope::Every {

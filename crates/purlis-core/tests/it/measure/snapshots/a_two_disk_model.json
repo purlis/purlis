@@ -30,5 +30,6 @@
     "kind": "not_yet"
   },
   "generation": 0,
-  "view_is_mounted": false
+  "view_is_mounted": false,
+  "badge": 0
 }

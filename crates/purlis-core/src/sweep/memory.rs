@@ -40,6 +40,8 @@ struct Kept {
     markers: BTreeMap<Folder, ulid::Ulid>,
     /// Each `branch_for`, in order.
     corrected: Vec<(ulid::Ulid, BranchFate)>,
+    /// The `freed_for` lines, each mark's id and its bytes (A4.1).
+    freed: Vec<(ulid::Ulid, u64)>,
     /// The marks a Restore has begun on.
     restoring: Vec<ulid::Ulid>,
     /// Whether every read of a mark fails, as a record that cannot be read does.
@@ -183,6 +185,11 @@ impl Memory {
     /// Every `branch_for` held, in the order written.
     pub fn corrected(&self) -> Vec<(ulid::Ulid, BranchFate)> {
         self.kept().corrected.clone()
+    }
+
+    /// The `freed_for` lines written, each mark's id and the bytes it freed (A4.1).
+    pub fn freed_lines(&self) -> Vec<(ulid::Ulid, u64)> {
+        self.kept().freed.clone()
     }
 
     /// The open markers standing, by folder.
@@ -355,6 +362,13 @@ impl Records for Memory {
         let mut kept = self.kept();
         self.write(&mut kept)?;
         kept.corrected.push((mark.id, fate));
+        Ok(())
+    }
+
+    fn freed(&self, mark: &Mark, bytes: u64, _: jiff::Timestamp) -> io::Result<()> {
+        let mut kept = self.kept();
+        self.write(&mut kept)?;
+        kept.freed.push((mark.id, bytes));
         Ok(())
     }
 
