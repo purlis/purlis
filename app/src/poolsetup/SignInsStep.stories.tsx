@@ -286,13 +286,12 @@ export const RunnerOfAnotherVersionAsked: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: "Sign in 1 profile" }));
     await userEvent.click(await canvas.findByRole("button", { name: "Replace the runner…" }));
-    const asked = within(
-      await within(document.body).findByRole("alertdialog", {
-        name: "Replace pool dev-box's runner?",
-      }),
-    );
-    await expect(asked.getByText(/carry on on the old runner until they end/u)).toBeVisible();
-    await expect(asked.getByRole("button", { name: "Replace the runner" })).toBeVisible();
+    const dialog = await within(document.body).findByRole("alertdialog", {
+      name: "Replace pool dev-box's runner?",
+    });
+    // Its words, not their visibility: the dialog is still fading in (as PoolLimits' ReplaceAsksFirst).
+    await expect(dialog.textContent).toContain("carry on on the old runner until they end");
+    await within(dialog).findByRole("button", { name: "Replace the runner" });
   },
 };
 
