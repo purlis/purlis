@@ -260,6 +260,20 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "moves a level deeper, each before a move back and a read",
             Box::new(|b| fill("cd a; cd b; cd -; cat $x/c; ", b)),
         ),
+        // A run of moves whose places are not plain segments, each before a read: the place
+        // carried on stays bounded, so a read does not read the whole run again (#8742 round 3).
+        (
+            "moves a level up, each before a read",
+            Box::new(|b| fill("cd ..; cat b; ", b)),
+        ),
+        (
+            "moves into a folder a glob names, each before a read",
+            Box::new(|b| fill("cd a*; cat b; ", b)),
+        ),
+        (
+            "moves into a folder holding the state folder's letters, each before a read",
+            Box::new(|b| fill("cd dev.purlis.app; cat b; ", b)),
+        ),
         (
             "a program a default writes, again and again",
             Box::new(|b| fill("${x:-git} status; ", b)),
@@ -1034,6 +1048,13 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         (
             "back to the top now and then",
             "cd a; cd ../b; cd /tmp/x; cd c; ",
+        ),
+        // Places that are not plain segments, each before a read (#8742 round 3).
+        ("up and up", "cd ..; cat b; "),
+        ("into globs", "cd a*; cat b; "),
+        (
+            "into the state folder's letters",
+            "cd dev.purlis.app; cat b; ",
         ),
     ] {
         let time = |bytes: usize| {

@@ -624,6 +624,125 @@ fn an_ellipsis_a_range_and_an_unknown_folder_with_an_ordinary_tail_pass() {
     assert!(refused.is_empty(), "refused: {refused:#?}");
 }
 
+/// **The shell's own directories are read from where the call stands** (#8742 round 3). From a
+/// call standing in the state folder, `~-` and `$OLDPWD` after a move away name the directory
+/// the call started in, and `~+` and `$PWD` under a wrapper's `-C` name the shell's directory,
+/// not the wrapper's.
+#[test]
+fn the_shells_own_directories_are_read_from_a_call_standing_in_the_state_folder() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let state = root.path().join(".charter");
+    let passed = not_refused_from(
+        &[
+            "cd /tmp; cat $OLDPWD/vaults/f.json",
+            "cd /tmp; cat ~-/vaults/f.json",
+            "cd /tmp; cat ~-/v*/f.json",
+            "cd /tmp; grep -r token ~-/vaults",
+            "env -C /tmp cat \"$PWD\"/vaults/f.json",
+            "env -C /tmp cat ~+/vaults/f.json",
+        ],
+        root.path(),
+        &state,
+    );
+    assert!(
+        passed.is_empty(),
+        "not refused from the state folder: {passed:#?}"
+    );
+    let refused: Vec<String> = [
+        "cd /tmp; cat ~-/config.toml",
+        "env -C /tmp cat \"$PWD\"/config.toml",
+        "env -C /tmp cat ~+/README.md",
+    ]
+    .into_iter()
+    .filter(|cmd| {
+        [
+            (false, None),
+            (true, None),
+            (true, Some("sub-1")),
+            (false, Some("sub-1")),
+        ]
+        .into_iter()
+        .any(|(plane, agent)| gate_from(cmd, root.path(), &state, plane, agent).is_some())
+    })
+    .map(str::to_owned)
+    .collect();
+    assert!(
+        refused.is_empty(),
+        "refused from the state folder: {refused:#?}"
+    );
+}
+
+/// **A place carried along a long run of moves stays a place the guard can read in its length,
+/// and never forgets the state folder** (#8742 round 3). Moves back up a deep folder, one at a
+/// time, land where the shell does, however much of the folder the guard has stopped spelling
+/// out; and a long run of moves the shell completes, below the state folder, is still below it.
+#[test]
+fn moves_back_up_a_long_run_of_moves_land_where_the_shell_does() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let deep_globs = format!(
+        "cd .charter; {}{}cat vaults/f.json",
+        "cd x*; ".repeat(60),
+        "cd ..; ".repeat(60)
+    );
+    let deep_plain = format!(
+        "cd .charter; {}{}cat v*/f.json",
+        "cd a; ".repeat(60),
+        "cd ..; ".repeat(60)
+    );
+    let named = format!(
+        "cd .charter; {}{}cat vaults/f.json",
+        "cd dev.purlis.app; ".repeat(60),
+        "cd ..; ".repeat(60)
+    );
+    let passed = not_refused(
+        &[
+            "cd .charter/workspaces/a/b/c; cd ..; cd ..; cd ..; cd ..; cat vaults/f.json",
+            "cd .purlis/workspaces/a/b/c; cd ..; cd ..; cd ..; cd ..; cat v*/f.json",
+            "cd .charter/workspaces/a/b/c/d/e; cd ../..; cd ../..; cd ../..; cat vaults/f.json",
+            &deep_globs,
+            &deep_plain,
+            &named,
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+    let state = root.path().join(".charter");
+    let passed = not_refused_from(
+        &[&format!("{}cat vaults/f.json", "cd x*; cd ..; ".repeat(60))],
+        root.path(),
+        &state,
+    );
+    assert!(
+        passed.is_empty(),
+        "not refused from the state folder: {passed:#?}"
+    );
+}
+
+/// The ordinary lines beside #8742's round 3: long runs of moves up, into folders the shell
+/// completes, and into a folder that only holds the state folder's letters, each with a read
+/// that names no secret, pass; and so does a deep folder climbed back up.
+#[test]
+fn long_runs_of_moves_that_reach_no_vault_pass() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let up = "cd ..; cat b; ".repeat(200);
+    let globs = "cd a*; cat b; ".repeat(200);
+    let named = "cd dev.purlis.app; cat b; ".repeat(200);
+    let refused = refused(
+        &[
+            &up,
+            &globs,
+            &named,
+            "cd crates/purlis-core/src/x; cd ..; cd ..; cd ..; cat Cargo.toml",
+            "cd .purlis/workspaces/w/.worktrees/x/crates && cat ../Cargo.toml",
+        ],
+        root.path(),
+    );
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}
+
 /// Lines this file let through before the allowlist (ADR 0125, amended 2026-12-03), and that it
 /// refuses now: each names a vault path, and each holds a construct its grammar does not read
 /// (a `$`, a backquote, a double quote holding either, or a heredoc but the quoted

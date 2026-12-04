@@ -1602,9 +1602,23 @@ struct Line<'a> {
     /// may then climb back to its vault folder (`.charter/workspaces/$ws/f.json`,
     /// `ws=../vaults`).
     climbs: bool,
+    /// What [`bounded`] keeps of a place.
+    bound: Bound,
+}
+
+/// What [`bounded`] keeps of a place the shell may stand in (#8742 rounds 2 and 3).
+#[derive(Clone, Copy)]
+struct Bound {
     /// How many plain segments at the end of a place are kept ([`shortened`]): one more than
     /// the longest run of `..` segments the line spells, so no word climbs past them.
     keep: usize,
+    /// How many `..` segments a relative place may begin with: as many as climb out of the
+    /// call's own directory where it stands in the state folder, and [`Self::keep`] more. Every
+    /// further climb lands where the last one did, at the root, or above a directory no question
+    /// reads.
+    climbs: usize,
+    /// The call stands in the state folder, so a place below it may be inside it too.
+    in_state: bool,
 }
 
 impl<'a> Line<'a> {
@@ -1615,10 +1629,19 @@ impl<'a> Line<'a> {
                 .any(|name| seg.eq_ignore_ascii_case(name))
         });
         let run = longest_climb(cmd);
+        let depth = if in_state {
+            cwd.split('/').filter(|seg| !seg.is_empty()).count()
+        } else {
+            0
+        };
         Line {
             cwd_in_state: in_state.then_some(cwd),
             climbs: run > 0,
-            keep: run + 1,
+            bound: Bound {
+                keep: run + 1,
+                climbs: run + 1 + depth,
+                in_state,
+            },
         }
     }
 }
@@ -1853,7 +1876,7 @@ fn reason_in(
     heres: &mut Vec<String>,
 ) -> Option<String> {
     // Where the shell stands, and the places a move back may go to.
-    let mut moves = Moves::of(start, segments, line.keep);
+    let mut moves = Moves::of(start, segments, line.bound);
     // Kept normalised, so `cd x; cd ..` is one directory and not two. One past `RELOCATIONS` is
     // all a caller needs to know, and no more is kept. The normalised place is carried from
     // one relocation to the next, never spelt again from the start, and noted only when it
@@ -2114,6 +2137,24 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
     // folder opens a relative path from each of them (#8742).
     let places: Vec<String> = wheres.iter().flat_map(|w| words(w)).collect();
     let heres: Vec<&String> = places.iter().filter(|here| !here.is_empty()).collect();
+    // Where the shell itself stands, for `~+` and `$PWD`: a wrapper's `-C` moves the program,
+    // and the shell fills these in before it runs (#8742 round 3). Spelt only where a word
+    // names one under such a wrapper.
+    let mut shell: Option<Vec<String>> = None;
+    // A word read from each of `bases`, and, from a call standing in the state folder, from
+    // each of them joined onto its directory. A place that begins with an expansion is most
+    // often a whole path (`cd "$(git rev-parse --show-toplevel)"`), and is not read from the
+    // call's own directory.
+    let from_each = |opened: &Opened<'_>, bases: &[String]| {
+        bases.iter().any(|base| opened.from(base, false))
+            || line.cwd_in_state.is_some_and(|cwd| {
+                !pypath::is_abs(opened.word)
+                    && bases
+                        .iter()
+                        .filter(|base| !base.starts_with(['$', '`']))
+                        .any(|base| opened.from(&pypath::join(cwd, base), true))
+            })
+    };
     for path in paths {
         let spellings = match sources.spelt(path) {
             Ok(spellings) => spellings,
@@ -2125,8 +2166,9 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
             for word in words(spelling) {
                 for (word, completed, braced) in made_by_braces(&word, completed) {
                     // `~+` and `$PWD` stand where the shell does, `~-` and `$OLDPWD` where it
-                    // stood before (#8742 round 2).
-                    let (word, before) = past_a_named_place(&word);
+                    // stood before (#8742 round 2), each read from the call's own directory
+                    // too where it stands in the state folder (round 3).
+                    let (word, named) = past_a_named_place(&word);
                     let opened = Opened {
                         word,
                         completed,
@@ -2134,26 +2176,31 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
                         guess,
                         link,
                     };
-                    let hit = if before {
-                        oldpwd.iter().any(|old| opened.from(old, false))
-                    } else {
-                        names_a_vault_path(word)
-                            || (link && completed && crate::plainlead::could_be_the_state_folder(word))
-                            || (braced && completed && crate::plainlead::could_name_a_secret(word))
-                            || (completed
-                                && line.climbs
-                                && crate::plainlead::expands_below_state(word))
-                            || heres.iter().any(|here| opened.from(here, false))
-                            // A place that begins with an expansion is most often a whole path
-                            // (`cd "$(git rev-parse --show-toplevel)"`), and is not read from
-                            // the call's own directory.
-                            || line.cwd_in_state.is_some_and(|cwd| {
-                                !pypath::is_abs(word)
-                                    && places
-                                        .iter()
-                                        .filter(|here| !here.starts_with(['$', '`']))
-                                        .any(|here| opened.from(&pypath::join(cwd, here), true))
-                            })
+                    let hit = match named {
+                        Named::Before => from_each(&opened, oldpwd),
+                        Named::Now if !dirs.chdir.is_empty() => {
+                            if shell.is_none() {
+                                shell = Some(match dirs.wheres.now(sources) {
+                                    Ok(spelt) => spelt.iter().flat_map(|w| words(w)).collect(),
+                                    Err(why) => return Some(unread(*why)),
+                                });
+                            }
+                            from_each(&opened, shell.as_deref().unwrap_or_default())
+                        }
+                        Named::Now | Named::No => {
+                            names_a_vault_path(word)
+                                || (link
+                                    && completed
+                                    && crate::plainlead::could_be_the_state_folder(word))
+                                || (braced
+                                    && completed
+                                    && crate::plainlead::could_name_a_secret(word))
+                                || (completed
+                                    && line.climbs
+                                    && crate::plainlead::expands_below_state(word))
+                                || heres.iter().any(|here| opened.from(here, false))
+                                || (line.cwd_in_state.is_some() && from_each(&opened, &places))
+                        }
                     };
                     if hit {
                         return Some(READ_REASON.to_string());
@@ -2181,27 +2228,38 @@ fn made_by_braces(word: &str, completed: bool) -> Vec<(String, bool, bool)> {
     vec![(word.to_owned(), completed, false)]
 }
 
+/// Which of the shell's own directories a word begins with ([`past_a_named_place`]).
+#[derive(Clone, Copy)]
+enum Named {
+    /// Neither.
+    No,
+    /// Where the shell stands (`~+`, `$PWD`).
+    Now,
+    /// Where it stood before (`~-`, `$OLDPWD`).
+    Before,
+}
+
 /// `word` past a name of where the shell stands (`~+`, `$PWD`) or stood before (`~-`,
-/// `$OLDPWD`), which the shell fills in, and whether it was the second: what is left is opened
-/// from there. `word` itself where it begins with neither.
-fn past_a_named_place(word: &str) -> (&str, bool) {
-    for (name, before) in [
-        ("~+", false),
-        ("~-", true),
-        ("${PWD}", false),
-        ("$PWD", false),
-        ("${OLDPWD}", true),
-        ("$OLDPWD", true),
+/// `$OLDPWD`), which the shell fills in, and which it was: what is left is opened from there.
+/// `word` itself where it begins with neither.
+fn past_a_named_place(word: &str) -> (&str, Named) {
+    for (name, named) in [
+        ("~+", Named::Now),
+        ("~-", Named::Before),
+        ("${PWD}", Named::Now),
+        ("$PWD", Named::Now),
+        ("${OLDPWD}", Named::Before),
+        ("$OLDPWD", Named::Before),
     ] {
         if let Some(rest) = word.strip_prefix(name) {
             match rest.strip_prefix('/') {
-                Some(rest) if !rest.is_empty() => return (rest, before),
-                _ if rest.is_empty() || rest == "/" => return (".", before),
+                Some(rest) if !rest.is_empty() => return (rest, named),
+                _ if rest.is_empty() || rest == "/" => return (".", named),
                 _ => {}
             }
         }
     }
-    (word, false)
+    (word, Named::No)
 }
 
 /// A word a command opens, as [`opens`] asks where it lands (#8742).
@@ -2227,6 +2285,14 @@ impl Opened<'_> {
     /// (round 2). Where `here` is spelt through an expansion or a glob (`cd "$x"`, `cd -`), the
     /// part of it written out after the last such (`cd "$x"/vaults`) is the folder the word is
     /// opened from, and that folder may stand in the state folder (round 2).
+    ///
+    /// **The known cost of the guess** (#8742 round 3): from a folder that cannot be known, a
+    /// word whose first folder is the whole name of a secret entry of the state folder
+    /// (`cd "$x"; cat browser/README.md`, `cd -; cat vaults/README.md`) is refused, though the
+    /// folder is most often an ordinary one, because it may be the state folder. That is the
+    /// price of reading the folder as one that may be the state folder: refusing the other way,
+    /// every read from it, would refuse every `cd "$x" && cat "$f"`, and allowing it would let a
+    /// lost `cd -` back into the state folder read its vaults.
     ///
     /// From the call's own directory (`inside`), the state folder itself is not a path this
     /// refuses: a walk of it is [`walks_into_guarded_state`]'s to answer, and its reason says so.
@@ -2348,23 +2414,23 @@ struct Spot {
 }
 
 impl Spot {
-    fn of(start: &str, keep: usize) -> Self {
+    fn of(start: &str, bound: Bound) -> Self {
         Spot {
             here: start.to_owned(),
             place: pypath::Normalised::of(start),
-            wheres: Wheres::of(start, keep),
+            wheres: Wheres::of(start, bound),
         }
     }
 
     /// A place made before the line ([`UNKNOWN_DIR`]).
-    fn unknown(keep: usize) -> Self {
+    fn unknown(bound: Bound) -> Self {
         Spot {
             here: UNKNOWN_DIR.to_owned(),
             place: pypath::Normalised::of(UNKNOWN_DIR),
             wheres: Wheres {
                 spelt: Ok(vec![UNKNOWN_DIR.to_owned()]),
                 moves: Vec::new(),
-                keep,
+                bound,
             },
         }
     }
@@ -2414,7 +2480,7 @@ struct Moves {
 }
 
 impl Moves {
-    fn of(start: &str, segments: &[Vec<String>], keep: usize) -> Self {
+    fn of(start: &str, segments: &[Vec<String>], bound: Bound) -> Self {
         let mut bytes = 0usize;
         let mut backs = false;
         for word in segments.iter().flatten() {
@@ -2427,7 +2493,7 @@ impl Moves {
                 || word.contains("OLDPWD");
         }
         Moves {
-            now: Spot::of(start, keep),
+            now: Spot::of(start, bound),
             before: None,
             stack: Vec::new(),
             backs,
@@ -2497,7 +2563,7 @@ impl Moves {
             }
             self.copies -= size;
             let mut others = self.stack.clone();
-            others.push(Spot::unknown(self.now.wheres.keep));
+            others.push(Spot::unknown(self.now.wheres.bound));
             self.before = self.copy();
             for other in others {
                 self.unite(other, sources, moved);
@@ -2560,7 +2626,7 @@ impl Moves {
     /// fails, where it stands.
     fn forgets(&mut self, sources: &Sources, moved: &mut Vec<pypath::Normalised>) {
         self.before = self.copy();
-        self.unite(Spot::unknown(self.now.wheres.keep), sources, moved);
+        self.unite(Spot::unknown(self.now.wheres.bound), sources, moved);
     }
 
     /// Adds `other` to the places the shell may stand in.
@@ -2594,17 +2660,17 @@ struct Wheres {
     spelt: Result<Vec<String>, paramword::Unread>,
     /// The directories moved to since [`Self::spelt`] was last brought up to date.
     moves: Vec<String>,
-    /// How many plain segments at the end of a place are kept ([`Line::keep`]).
-    keep: usize,
+    /// What [`bounded`] keeps of each spelling.
+    bound: Bound,
 }
 
 impl Wheres {
     /// The spellings of `start`, a directory a substitution or a function is read from.
-    fn of(start: &str, keep: usize) -> Self {
+    fn of(start: &str, bound: Bound) -> Self {
         Self {
             spelt: spelt(start, &[]),
             moves: Vec::new(),
-            keep,
+            bound,
         }
     }
 
@@ -2649,7 +2715,7 @@ impl Wheres {
     /// Every spelling of where the shell stands now.
     fn now(&mut self, sources: &Sources) -> &Result<Vec<String>, paramword::Unread> {
         for dest in std::mem::take(&mut self.moves) {
-            self.spelt = joined(&self.spelt, &dest, sources, self.keep);
+            self.spelt = joined(&self.spelt, &dest, sources, self.bound);
         }
         &self.spelt
     }
@@ -2685,21 +2751,26 @@ impl Dirs<'_> {
             if chdir.is_empty() {
                 here.clone()
             } else {
-                joined(here, chdir, sources, line.keep)
+                joined(here, chdir, sources, line.bound)
             }
         })
     }
 }
 
-/// `heres`, each moved to every spelling of `dest` as `cd` moves.
+/// `heres`, each moved to every spelling of `dest` as `cd` moves, each kept as [`bounded`]
+/// keeps it. A `dest` that holds one of the characters [`ELIDED`] and [`CUT`] are made of, which
+/// no shell word holds, is not read.
 fn joined(
     heres: &Result<Vec<String>, paramword::Unread>,
     dest: &str,
     sources: &Sources,
-    keep: usize,
+    bound: Bound,
 ) -> Result<Vec<String>, paramword::Unread> {
     let heres = heres.as_ref().map_err(|why| *why)?;
     let dests = sources.spelt(dest)?;
+    if dests.iter().any(|dest| dest.contains(['\u{0}', ELIDED])) {
+        return Err(paramword::Unread::Unknown);
+    }
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for here in heres {
@@ -2719,9 +2790,9 @@ fn joined(
             {
                 joined
             } else {
-                pypath::normpath(&joined)
+                normalised(&joined)
             };
-            let joined = shortened(joined, keep);
+            let joined = bounded(joined, bound);
             if seen.insert(joined.clone()) {
                 out.push(joined);
             }
@@ -2733,30 +2804,163 @@ fn joined(
     Ok(out)
 }
 
+/// The first character of a segment that stands for a run of plain segments [`shortened`]
+/// took out, followed by how many: no shell word holds it, so no folder is named this way.
+const ELIDED: char = '\u{1}';
+
+/// The segment that stands for the start of a place [`bounded`] stopped spelling out: an
+/// expansion, so that the place is one the shell decides and a word is read from it as from a
+/// folder that cannot be known ([`Opened::from`]). No shell word holds its second character.
+const CUT: &str = "$\u{0}";
+
+/// How many segments a place may hold past [`Bound::climbs`] before [`bounded`] cuts it.
+const PLACE_SEGMENTS: usize = 32;
+
+/// How many segments past [`Bound::keep`] [`bounded`] keeps at the end of a place it cuts.
+const PLACE_KEPT: usize = 16;
+
+/// How many plain segments `seg` stands for, where it stands for a run [`shortened`] took out.
+fn elided(seg: &str) -> Option<usize> {
+    seg.strip_prefix(ELIDED)?.parse().ok()
+}
+
+/// `path` as `normpath` spells it, a run [`shortened`] took out read as the plain segments it
+/// stands for (#8742 round 3): a `..` climbs out of one of them, not out of the whole run, so a
+/// run of `cd ..` after a deep move lands where the shell does.
+fn normalised(path: &str) -> String {
+    if !path.contains(ELIDED) {
+        return pypath::normpath(path);
+    }
+    let slashes = if path.starts_with("//") && !path.starts_with("///") {
+        2
+    } else {
+        usize::from(path.starts_with('/'))
+    };
+    let mut comps: Vec<String> = Vec::new();
+    for comp in path.split('/') {
+        match comp {
+            "" | "." => {}
+            ".." => match comps.last_mut() {
+                Some(last) if let Some(n) = elided(last) => {
+                    if n > 1 {
+                        *last = format!("{ELIDED}{}", n - 1);
+                    } else {
+                        comps.pop();
+                    }
+                }
+                Some(last) if last != ".." => {
+                    comps.pop();
+                }
+                _ if slashes == 0 => comps.push("..".to_owned()),
+                _ => {}
+            },
+            _ => comps.push(comp.to_owned()),
+        }
+    }
+    let out = format!("{}{}", "/".repeat(slashes), comps.join("/"));
+    if out.is_empty() { ".".to_owned() } else { out }
+}
+
+/// `place` as [`joined`] keeps it, so that a long run of moves with a read after each does not
+/// grow the place each read is joined onto, and a read costs no more than the place it reads
+/// (#8742 round 3): its last run of plain segments [`shortened`]; a run of `..` it begins with
+/// no longer than [`Bound::climbs`], since a further climb lands where the last one did; and,
+/// past [`PLACE_SEGMENTS`] more segments, its start replaced by [`CUT`], so a word is read from
+/// it as from a folder that cannot be known. Where the start it stops spelling may hold the
+/// state folder (a part the shell decides, a name of the state folder, or a call standing in
+/// it), [`CUT`] stands below a name of the state folder, and a word read from it is asked as one
+/// that may be a secret of the state folder: the guard never forgets that a place could be
+/// inside it.
+fn bounded(place: String, bound: Bound) -> String {
+    let place = shortened(place, bound.keep);
+    let lead = place.split('/').take_while(|seg| *seg == "..").count();
+    let place = if lead > bound.climbs {
+        place
+            .splitn(lead - bound.climbs + 1, '/')
+            .last()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        place
+    };
+    if place.split('/').count() <= bound.climbs + PLACE_SEGMENTS {
+        return place;
+    }
+    let segments: Vec<&str> = place.split('/').collect();
+    let (gone, kept) = segments.split_at(segments.len() - (bound.keep + PLACE_KEPT));
+    let mut out = String::new();
+    if bound.in_state || gone.iter().any(|seg| could_hold_the_state_folder(seg)) {
+        out.push_str(
+            crate::names::STATE_DIR
+                .spellings()
+                .next()
+                .unwrap_or(".purlis"),
+        );
+        out.push('/');
+    }
+    out.push_str(CUT);
+    for seg in kept {
+        out.push('/');
+        out.push_str(seg);
+    }
+    out
+}
+
+/// Whether a place below `seg` may be inside the state folder: `seg` is a part the shell
+/// decides and may make anything of, a name of the state folder ([`names_a_vault_path`]), or a
+/// glob that completes into one. What [`bounded`] and [`shortened`] put in a place stands for
+/// nothing that could.
+fn could_hold_the_state_folder(seg: &str) -> bool {
+    seg != CUT
+        && elided(seg).is_none()
+        && (seg.contains(['$', '`', '{'])
+            || names_a_vault_path(seg)
+            || crate::plainlead::could_be_the_state_folder(seg))
+}
+
 /// `place` with the plain segments in the middle of its last run of them taken out, the first
-/// and the last `keep` kept (#8742 round 2): a run of `cd a` with a read after each then does
-/// not grow the place each read is joined onto. A segment is plain where nothing in it is the
-/// shell's to decide, it is no `.` or `..`, and it holds no name of the state folder. A word
-/// climbs at most `keep - 1` segments ([`Line::keep`]), so it lands where it would have, but
-/// for plain segments, which no question asked of the place reads: the folder the run starts
-/// below, and the run's first segment, which is what follows the state folder's name, are kept.
+/// and the last `keep` kept, and the ones between written as one segment that says how many
+/// ([`ELIDED`], #8742 rounds 2 and 3): a run of `cd a` with a read after each then does not grow
+/// the place each read is joined onto. A segment is plain where nothing in it is the shell's to
+/// decide, it is no `.` or `..`, and it holds no name of the state folder. A word climbs at most
+/// `keep - 1` segments ([`Bound::keep`]), so it lands where it would have, but for plain
+/// segments, which no question asked of the place reads: the folder the run starts below, and
+/// the run's first segment, which is what follows the state folder's name, are kept. A run of
+/// moves up climbs the segments taken out one at a time ([`normalised`]), so it lands where the
+/// shell does.
 fn shortened(place: String, keep: usize) -> String {
     let segments: Vec<&str> = place.split('/').collect();
     let plain = |seg: &&&str| {
-        !matches!(**seg, "" | "." | "..")
-            && !seg.contains(SHELL_DECIDES)
-            && !crate::names::STATE_DIR
-                .spellings()
-                .chain([".edm"])
-                .any(|name| seg.to_lowercase().contains(&name.to_lowercase()))
+        elided(seg).is_some()
+            || (!matches!(**seg, "" | "." | "..")
+                && !seg.contains(SHELL_DECIDES)
+                && !crate::names::STATE_DIR
+                    .spellings()
+                    .chain([".edm"])
+                    .any(|name| seg.to_lowercase().contains(&name.to_lowercase())))
     };
     let run = segments.iter().rev().take_while(plain).count();
     if run <= keep + 1 {
         return place;
     }
     let first = segments.len() - run;
-    let mut out: Vec<&str> = segments[..=first].to_vec();
-    out.extend(&segments[segments.len() - keep..]);
+    // The run's first segment is kept, unless it stands for segments taken out before.
+    let from = if elided(segments[first]).is_some() {
+        first
+    } else {
+        first + 1
+    };
+    let to = segments.len() - keep;
+    if to - from == 1 && elided(segments[from]).is_some() {
+        return place;
+    }
+    let taken: usize = segments[from..to]
+        .iter()
+        .map(|seg| elided(seg).unwrap_or(1))
+        .sum();
+    let mut out: Vec<String> = segments[..from].iter().map(|s| (*s).to_owned()).collect();
+    out.push(format!("{ELIDED}{taken}"));
+    out.extend(segments[to..].iter().map(|s| (*s).to_owned()));
     out.join("/")
 }
 
