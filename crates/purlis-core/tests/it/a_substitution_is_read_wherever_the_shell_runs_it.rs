@@ -245,29 +245,32 @@ fn shapes() -> Vec<(String, Shells)> {
         ("echo \"$(f(){ cat {V}; }; f)\"", Read),
         ("echo \"$(f(){ cd .purlis; }; f; cat vaults/f.json)\"", Read),
         ("f() cat {V}; f", SomeRead(&[Zsh])),
-        ("f(){ echo {V}; }; f", Mention),
-        // A reader's heredoc body is data, whatever function or `case` it spells.
-        ("cat > s.sh <<EOF\nf(){ cat {V}; }\nf\nEOF", Mention),
+        ("f(){ echo {V}; }; f", OverRead),
+        // A reader's heredoc body is data, whatever function or `case` it spells. Near a vault
+        // path the allowlist refuses it all the same (ADR 0125, amended 2026-12-03): its grammar
+        // holds no heredoc but the quoted commit-message one, and no `$` or backquote outside it.
+        ("cat > s.sh <<EOF\nf(){ cat {V}; }\nf\nEOF", OverRead),
         (
             "cat > s.sh <<EOF\ncase x in (x) cat {V};; esac\nEOF",
-            Mention,
+            OverRead,
         ),
-        // Mentions: nothing runs, so nothing is read. A backslash-newline the shell keeps,
-        // inside single quotes, a comment or a quoted heredoc body, opens nothing.
-        ("echo '$\\\n(cat {V})'", Mention),
-        ("cat <<'EOF'\n$\\\n(cat {V})\nEOF", Mention),
-        ("echo hi # \\\necho \"$(echo {V})\"", Mention),
-        ("cat <<'EOF'\n$(cat {V})\nEOF", Mention),
-        ("echo '$(cat {V})'", Mention),
-        ("echo \"\\$(cat {V})\"", Mention),
-        ("echo \"$(echo {V})\"", Mention),
-        ("echo \"$(cd {ROOT}/.purlis/vaults && ls)\"", Mention),
+        // Nothing runs, so nothing is read. A backslash-newline the shell keeps, inside single
+        // quotes, a comment or a quoted heredoc body, opens nothing. Near a vault path the
+        // allowlist refuses them all the same, but the one that names no vault.
+        ("echo '$\\\n(cat {V})'", OverRead),
+        ("cat <<'EOF'\n$\\\n(cat {V})\nEOF", OverRead),
+        ("echo hi # \\\necho \"$(echo {V})\"", OverRead),
+        ("cat <<'EOF'\n$(cat {V})\nEOF", OverRead),
+        ("echo '$(cat {V})'", OverRead),
+        ("echo \"\\$(cat {V})\"", OverRead),
+        ("echo \"$(echo {V})\"", OverRead),
+        ("echo \"$(cd {ROOT}/.purlis/vaults && ls)\"", OverRead),
         ("echo \"the flag is --reveal\"", Mention),
-        ("echo '\"$(cat {V})\"'", Mention),
+        ("echo '\"$(cat {V})\"'", OverRead),
         (
             "echo \"$(cat <<EOF\nDon't run purlis secret get a --reveal; never cat \
              .purlis/vaults/x.json\nEOF\n)\"",
-            Mention,
+            OverRead,
         ),
         // The same two directories again and again are two directories, not twelve.
         (
@@ -331,7 +334,7 @@ fn shapes() -> Vec<(String, Shells)> {
     for depth in 1..=guardcaps::MAX_NESTING {
         out.push((nested("cat {V}", depth), Read));
         out.push((nested("{R}", depth), Read));
-        out.push((nested("echo {V}", depth), Mention));
+        out.push((nested("echo {V}", depth), OverRead));
     }
     out
 }

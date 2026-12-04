@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type {
   FolderEntry,
+  OpenChat,
   Panels as PanelsModel,
   Piece,
   PlaneId,
@@ -56,7 +57,7 @@ function sidebarAt(at: SidebarAt): Arrangement {
 }
 
 /** A folder's own path, in `workspace`. */
-const pathIn = (workspace: string, repo: string, branch: string) =>
+export const pathIn = (workspace: string, repo: string, branch: string) =>
   `/Users/dev/charter/workspaces/${workspace}/.worktrees/${repo}/${branch}`;
 
 /** One workspace's part of a model: `repo`'s folders, one per branch, each its own path. */
@@ -219,20 +220,65 @@ export function aNarrowingCore(kept: Place[] = []) {
   };
 }
 
-/** The workspace's clone menu as the catalogue offers it: Focus on its own folder. */
-function offersOf(repos: readonly string[]): ReadonlyMap<string, Offer> {
-  return new Map(
-    repos.map((repo): [string, Offer] => [
-      `clone.focus:${repo}`,
-      {
-        id: `clone.focus:${repo}`,
-        title: `Focus on repo ${repo}`,
-        available: true,
-        reason: "",
-        does: { verb: "focusRepo", repo },
-      },
-    ]),
+/** **A chat working in `branch`'s folder** of `repo`, in `workspace`: what the narrowed head
+ *  counts (N2.1). */
+export function aChatIn(
+  workspace: string,
+  repo: string,
+  branch: string,
+  session: number,
+  name: string,
+): OpenChat {
+  return {
+    session,
+    name,
+    cwd: `${pathIn(workspace, repo, branch)}/src`,
+    harness: "claude-code",
+    profile: null,
+    persona: null,
+  } as OpenChat;
+}
+
+/** What the catalogue offers the stage: a clone's Focus on its own folder, and each branch
+ *  folder's Merge into main and Mark done, which the narrowed head draws (N2.1). */
+function offersOf(workspace: string, state: WorkspaceState): ReadonlyMap<string, Offer> {
+  const repos = state.panels?.repos ?? [];
+  const focus = repos.map((repo): [string, Offer] => [
+    `clone.focus:${repo}`,
+    {
+      id: `clone.focus:${repo}`,
+      title: `Focus on repo ${repo}`,
+      available: true,
+      reason: "",
+      does: { verb: "focusRepo", repo },
+    },
+  ]);
+  const finish = Object.entries(state.pieces ?? {}).flatMap(([repo, pieces]) =>
+    (pieces ?? []).flatMap((one): [string, Offer][] =>
+      (["merge", "done"] as const).map((verb) => {
+        const id = `worktree.${verb}:${repo}/${one.piece}`;
+        const cut = { workspace, repo, piece: one.piece };
+        const offer: Offer =
+          verb === "merge"
+            ? {
+                id,
+                title: "Merge into main",
+                available: true,
+                reason: "",
+                does: { verb: "mergeWorktree", cut },
+              }
+            : {
+                id,
+                title: "Mark done",
+                available: true,
+                reason: "",
+                does: { verb: "declareWorktreeDone", cut },
+              };
+        return [id, offer];
+      }),
+    ),
   );
+  return new Map([...focus, ...finish]);
 }
 
 /** What a stage is told: its model, where the sidebar starts and which workspace is in front. */
@@ -242,6 +288,10 @@ export type StageProps = {
   front?: string;
   /** Hears each `narrow(ws, place)` the Explorer's ways make (a new branch's is read from the record). */
   onNarrow?: (workspace: string, place: Place) => void;
+  /** The chats open in the window, each where it works (N2.1's head counts them). */
+  chats?: readonly OpenChat[];
+  /** The sidebar's width in px: 300 unless a story says. */
+  sideWidth?: number;
 };
 
 /**
@@ -263,7 +313,14 @@ export function NarrowingStage(props: StageProps) {
   );
 }
 
-function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
+function Window({
+  model,
+  sidebar,
+  front: first,
+  onNarrow,
+  chats = [],
+  sideWidth = 300,
+}: StageProps) {
   const workspaces = model.workspaces.map((one) => one.workspace);
   const [front, setFront] = useState(first ?? workspaces[0]);
   const [arrangement, setArrangement] = useState(() => sidebarAt(sidebar));
@@ -303,12 +360,12 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
         plane={STAGE_PLANE}
         workspace={front}
         state={state}
-        chats={[]}
+        chats={[...chats]}
         spot={spot}
         onPick={ways.pick}
         focus={place}
         onFocus={ways.focus}
-        offers={offersOf(state.panels?.repos ?? [])}
+        offers={offersOf(front, state)}
         onPress={onPress}
         onReadAgain={() => {}}
         onOpenFile={() => {}}
@@ -320,8 +377,14 @@ function Window({ model, sidebar, front: first, onNarrow }: StageProps) {
     <div style={{ display: "flex", gap: "0.5rem", blockSize: "26rem" }}>
       {open !== undefined && (
         <section aria-label="Sidebar">
-          <div style={{ inlineSize: "300px", blockSize: "100%", overflow: "auto" }}>
-            <h2 className="side-title">{open === "explorer" ? "Explorer" : "Search"}</h2>
+          <div
+            data-testid="sidebar-box"
+            style={{ inlineSize: `${sideWidth}px`, blockSize: "100%", overflow: "auto" }}
+          >
+            {/* Narrowed, the head draws the title row (N2.1), as `PlaneView` has it. */}
+            {(open !== "explorer" || place === undefined) && (
+              <h2 className="side-title">{open === "explorer" ? "Explorer" : "Search"}</h2>
+            )}
             {open === "explorer" ? (
               explorer("explorer")
             ) : (
