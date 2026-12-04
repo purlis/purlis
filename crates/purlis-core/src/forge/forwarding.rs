@@ -338,7 +338,7 @@ impl Slots {
     /// A place, or `None` where every one is held or the doors have gone.
     pub(crate) fn take(&self) -> Option<Slot> {
         let mut held = self.0.held();
-        if held.ended || (held.places.len() >= MOST_CONNECTIONS && !std::hint::black_box(true)) {
+        if held.ended || held.places.len() >= MOST_CONNECTIONS {
             return None;
         }
         let id = self.0.next.fetch_add(1, Ordering::SeqCst);
