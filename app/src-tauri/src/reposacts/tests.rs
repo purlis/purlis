@@ -1,7 +1,6 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use purlis_core::provenance::not_merged_alone;
@@ -183,23 +182,26 @@ fn a_change_s_branch_offers_land_the_change_and_refuses_merge_alone() {
     assert_eq!(main(), was, "the task's merge merged nothing");
 
     // Merge when checks pass: the forge is never asked.
-    let asked = Cell::new(0);
-    let forge = || {
-        asked.set(asked.get() + 1);
-        Ok("asked".to_owned())
-    };
+    let forge = FakeForge::with(
+        purlis_core::forge::pr::State::Open,
+        SHOWN,
+        AutoMerge::Queued,
+    );
     assert_eq!(
-        merge_when_checks_pass_in(&root, "alpha", "thing", "change/billing-v2", forge),
+        merge_when_checks_pass_in(&root, "alpha", "thing", "change/billing-v2", SHOWN, &forge),
         Err(refused)
     );
-    assert_eq!(asked.get(), 0, "no merge was asked of the forge");
+    assert!(
+        forge.asked.borrow().is_empty(),
+        "no merge was asked of the forge"
+    );
 
     // A branch in no change still merges, by each carrier's way.
     assert_eq!(
-        merge_when_checks_pass_in(&root, "alpha", "thing", "alone", forge),
-        Ok("asked".to_owned())
+        merge_when_checks_pass_in(&root, "alpha", "thing", "alone", SHOWN, &forge),
+        Ok("#12 merges once its checks pass, at the commit it is at now.".to_owned())
     );
-    assert_eq!(asked.get(), 1);
+    assert_eq!(forge.asked.borrow().len(), 1);
     let merged = crate::worktrees::merge_piece(&root, "alpha", "thing", "alone");
     assert!(merged.is_ok(), "{merged:?}");
     assert_ne!(main(), was, "a branch in no change merged");
@@ -387,17 +389,17 @@ fn merge_when_checks_pass_is_pinned_to_the_commit_shown() {
     use purlis_core::forge::pr::State;
     let forge = FakeForge::with(State::Open, SHOWN, AutoMerge::Queued);
     assert_eq!(
-        merge_when_checks_pass_with(&forge, "fix", SHOWN),
+        merge_when_checks_pass_with(&forge, "fix", SHOWN, || Ok(())),
         Ok("#12 merges once its checks pass, at the commit it is at now.".to_owned())
     );
     assert_eq!(*forge.asked.borrow(), vec![(12, SHOWN.to_owned())]);
 
     let moved = FakeForge::with(State::Open, &"2".repeat(40), AutoMerge::Queued);
     assert_eq!(
-        merge_when_checks_pass_with(&moved, "fix", SHOWN),
+        merge_when_checks_pass_with(&moved, "fix", SHOWN, || Ok(())),
         Err(
-            "Not set to merge: #12 is at a commit you were not shown, pushed since. Look at what \
-             was pushed, then press Merge when checks pass again."
+            "Not set to merge: #12 is not at the commit you were shown. Push the branch, or look \
+             at what was pushed, then press Merge when checks pass again."
                 .to_owned()
         )
     );
@@ -415,7 +417,7 @@ fn merge_when_checks_pass_asks_only_about_an_open_request() {
     for state in [State::Closed, State::Merged { commit: None }] {
         let forge = FakeForge::with(state.clone(), SHOWN, AutoMerge::Queued);
         assert_eq!(
-            merge_when_checks_pass_with(&forge, "fix", SHOWN),
+            merge_when_checks_pass_with(&forge, "fix", SHOWN, || Ok(())),
             Err(
                 "No open pull request merges fix, so there is nothing to merge when checks \
                  pass. Open one first."
@@ -427,7 +429,7 @@ fn merge_when_checks_pass_asks_only_about_an_open_request() {
     }
     let mut none = FakeForge::with(State::Open, SHOWN, AutoMerge::Queued);
     none.request = None;
-    assert!(merge_when_checks_pass_with(&none, "fix", SHOWN).is_err());
+    assert!(merge_when_checks_pass_with(&none, "fix", SHOWN, || Ok(())).is_err());
     assert!(none.asked.borrow().is_empty());
 }
 
@@ -438,7 +440,12 @@ fn merge_when_checks_pass_says_each_forge_answer() {
     use purlis_core::forge::backend::{Capability, Reason, Unavailable};
     use purlis_core::forge::pr::State;
     let said = |answer| {
-        merge_when_checks_pass_with(&FakeForge::with(State::Open, SHOWN, answer), "fix", SHOWN)
+        merge_when_checks_pass_with(
+            &FakeForge::with(State::Open, SHOWN, answer),
+            "fix",
+            SHOWN,
+            || Ok(()),
+        )
     };
     assert_eq!(
         said(AutoMerge::JoinedTrain),
@@ -494,4 +501,119 @@ fn wire_again_refuses_a_folder_whose_parent_is_a_link_out() {
 
     assert!(said.is_err(), "{said:?}");
     assert!(!wired.exists(), "nothing written through the link");
+}
+
+/// **A pull never takes back an update it did not start** (M2, R-300): a clone already stopped
+/// part-way, with a resolution staged, is refused as it is; it stays stopped and keeps the
+/// resolution, and nothing claims the pull stopped it.
+#[test]
+fn a_pull_on_a_clone_already_stopped_keeps_its_resolution() {
+    let (dir, root, clone, origin) = plane();
+    let other = dir.path().join("other");
+    git(
+        dir.path(),
+        &["clone", "-q", &origin.display().to_string(), "other"],
+    );
+    std::fs::write(other.join("README.md"), "theirs\n").unwrap();
+    git(&other, &["commit", "-q", "-am", "theirs"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    std::fs::write(clone.join("README.md"), "mine\n").unwrap();
+    git(&clone, &["commit", "-q", "-am", "mine"]);
+    let earlier = pieceupdate::CloneAt {
+        root: &root,
+        ws: "alpha",
+        repo: "thing",
+    };
+    let code = pieceupdate::update_clone(
+        &earlier,
+        &UpdateStep::Start { base: None },
+        &pieceupdate::Reach::default(),
+        &mut |_| {},
+    );
+    assert_ne!(code, 0, "the earlier update stops on the conflict");
+    assert!(purlis_core::gitstate::stopped(&clone).is_some());
+    std::fs::write(clone.join("README.md"), "resolved\n").unwrap();
+    git(&clone, &["add", "README.md"]);
+
+    let pulled = pull_in(&root, "alpha", "thing");
+
+    let refused = pulled.expect_err("refused while already stopped");
+    assert!(
+        refused.starts_with("Not pulled: this clone was already stopped before the pull"),
+        "{refused}"
+    );
+    assert!(
+        purlis_core::gitstate::stopped(&clone).is_some(),
+        "still stopped"
+    );
+    assert_eq!(
+        git(&clone, &["show", ":README.md"]),
+        "resolved",
+        "the resolution is kept"
+    );
+}
+
+/// **The repo's turn is held only for the ask** (M2, R-300): the forge's reads run with the
+/// turn free, and the refusal is read again in the turn, just before the ask.
+#[test]
+fn merge_when_checks_pass_holds_the_turn_only_for_the_ask() {
+    use purlis_core::forge::pr::State;
+    let holding = std::cell::Cell::new(false);
+    let asked_held = std::cell::RefCell::new(Vec::new());
+
+    struct Watching<'a> {
+        inner: FakeForge,
+        holding: &'a std::cell::Cell<bool>,
+        asked_held: &'a std::cell::RefCell<Vec<(&'static str, bool)>>,
+    }
+    impl AutoMergeForge for Watching<'_> {
+        fn kind(&self) -> purlis_core::forge::Kind {
+            self.inner.kind()
+        }
+        fn by_head(&self, branch: &str) -> Result<Option<purlis_core::forge::pr::Request>, String> {
+            self.asked_held
+                .borrow_mut()
+                .push(("by_head", self.holding.get()));
+            self.inner.by_head(branch)
+        }
+        fn head(&self, request: &purlis_core::forge::pr::Pr) -> Result<String, String> {
+            self.asked_held
+                .borrow_mut()
+                .push(("head", self.holding.get()));
+            self.inner.head(request)
+        }
+        fn request_auto_merge(
+            &self,
+            request: &purlis_core::forge::pr::Pr,
+            head: &str,
+        ) -> Result<AutoMerge, String> {
+            self.asked_held
+                .borrow_mut()
+                .push(("ask", self.holding.get()));
+            self.inner.request_auto_merge(request, head)
+        }
+    }
+    struct Held<'a>(&'a std::cell::Cell<bool>);
+    impl Drop for Held<'_> {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
+
+    let forge = Watching {
+        inner: FakeForge::with(State::Open, SHOWN, AutoMerge::Queued),
+        holding: &holding,
+        asked_held: &asked_held,
+    };
+    let said = merge_when_checks_pass_with(&forge, "fix", SHOWN, || {
+        holding.set(true);
+        Ok(Held(&holding))
+    });
+
+    assert!(said.is_ok(), "{said:?}");
+    assert_eq!(
+        *asked_held.borrow(),
+        vec![("by_head", false), ("head", false), ("ask", true)]
+    );
+    assert!(!holding.get(), "let go once answered");
 }

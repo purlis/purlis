@@ -63,6 +63,18 @@ pub(crate) fn push_in(
 pub(crate) fn pull_in(root: &Path, ws: &str, repo: &str) -> Result<Vec<String>, String> {
     let _turn = crate::worktrees::turn(root, ws, repo)?;
     let clone = pieceupdate::CloneAt { root, ws, repo };
+    // Stopped before this press, by an update of the person's or a chat's: never this pull's
+    // to put back, which would throw away a resolution in progress. Start refuses it as it is.
+    if let Some(stopped) = repofolder::folder(root, ws, repo)
+        .ok()
+        .and_then(|folder| purlis_core::gitstate::stopped(&folder))
+    {
+        return Err(format!(
+            "Not pulled: this clone was already stopped before the pull ({}). Nothing was \
+             changed. Finish it in a chat in the clone, or from a terminal, then pull again.",
+            stopped.why()
+        ));
+    }
     let mut said = Vec::new();
     let code = crate::forgeaccounts::window_git(|| {
         pieceupdate::update_clone(
@@ -83,8 +95,9 @@ pub(crate) fn pull_in(root: &Path, ws: &str, repo: &str) -> Result<Vec<String>, 
 }
 
 /// **A pull the window starts never leaves the clone stopped part-way** (the window has no
-/// Continue or Abort for it): where git stopped in the clone, its update is taken back.
-/// Answers whether it was.
+/// Continue or Abort for it): where git stopped in the clone, its update is taken back. Called
+/// only for a clone that was not stopped before the pull ([`pull_in`]), so the update taken back
+/// is the pull's own. Answers whether it was.
 fn put_back_if_stopped(root: &Path, ws: &str, repo: &str, clone: &pieceupdate::CloneAt) -> bool {
     let Ok(folder) = repofolder::folder(root, ws, repo) else {
         return false;
@@ -112,8 +125,8 @@ pub(crate) fn wire_in(root: &Path, ws: &str, repo: &str, piece: &str) -> Result<
     let folder = worktree::confined(root, ws, repo, piece).map_err(|why| why.in_window())?;
     if !folder.is_dir() {
         return Err(format!(
-            "The folder of '{piece}' is not there, so there is nothing to wire. Use New folder \
-             to cut it again."
+            "The folder of '{piece}' is not there, so there is nothing to wire. Cut the branch's \
+             folder again, then wire it."
         ));
     }
     let wired = purlis_core::guest::wire(root, &folder);
@@ -177,22 +190,26 @@ impl AutoMergeForge for OnTheForge {
     }
 }
 
-/// [`repo_branch_merge_when_checks_pass`], without a runtime: the refusal for a change's
-/// branch first, then `forge`, which asks the forge, only where nothing refused.
+/// [`repo_branch_merge_when_checks_pass`], without a runtime, on `forge`: refused for a change's
+/// branch (R-611) before the forge is read, and again in the repo's turn, which is held only
+/// for the ask itself ([`merge_when_checks_pass_with`]), so a change written for this branch
+/// meanwhile waits for it, while Push, Pull, Merge and Wire again never wait on the forge's reads.
 pub(crate) fn merge_when_checks_pass_in(
     root: &Path,
     ws: &str,
     repo: &str,
     branch: &str,
-    forge: impl FnOnce() -> Result<String, String>,
+    seen: &str,
+    forge: &dyn AutoMergeForge,
 ) -> Result<String, String> {
-    // In the repo's turn, the refusal and the forge's answer both: a change written for this
-    // branch meanwhile waits for it, as it does for a merge (`merge_piece`).
-    let _turn = crate::worktrees::turn(root, ws, repo)?;
-    if let Some(refused) = provenance::merge_alone_refused(root, ws, repo, branch) {
-        return Err(refused);
-    }
-    forge()
+    let in_turn = || {
+        let turn = crate::worktrees::turn(root, ws, repo)?;
+        match provenance::merge_alone_refused(root, ws, repo, branch) {
+            Some(refused) => Err(refused),
+            None => Ok(turn),
+        }
+    };
+    merge_when_checks_pass_with(forge, branch, seen, in_turn)
 }
 
 /// **The forge asked to merge `branch`'s open request once its checks pass, at `seen`**, the
@@ -201,11 +218,15 @@ pub(crate) fn merge_when_checks_pass_in(
 /// task's merge refuses a branch that moved). The ask names that commit to the forge
 /// ([`purlis_core::forge::backend::Requests::request_auto_merge`]), so a later push is not
 /// taken either. A request that is not open is never asked about.
-pub(crate) fn merge_when_checks_pass_with(
+/// `held` is what may refuse, and what is held across the ask: it is asked once before the
+/// forge is read, and again just before the ask, whose answer it outlives.
+pub(crate) fn merge_when_checks_pass_with<Held>(
     forge: &dyn AutoMergeForge,
     branch: &str,
     seen: &str,
+    held: impl Fn() -> Result<Held, String>,
 ) -> Result<String, String> {
+    drop(held()?);
     let kind = forge.kind();
     let open = forge
         .by_head(branch)?
@@ -224,11 +245,14 @@ pub(crate) fn merge_when_checks_pass_with(
     };
     let head = forge.head(&request)?;
     if head != seen {
+        // The row's commit is the folder's: the forge may be behind it (not pushed yet) or
+        // ahead of it (pushed from elsewhere). Which is not known here, so both are said.
         return Err(format!(
-            "Not set to merge: {named} is at a commit you were not shown, pushed since. Look \
-             at what was pushed, then press Merge when checks pass again."
+            "Not set to merge: {named} is not at the commit you were shown. Push the branch, or \
+             look at what was pushed, then press Merge when checks pass again."
         ));
     }
+    let _held = held()?;
     match forge.request_auto_merge(&request, &head)? {
         AutoMerge::Queued => Ok(format!(
             "{named} merges once its checks pass, at the commit it is at now."
@@ -264,7 +288,7 @@ fn merge_when_checks_pass_on_the_forge(
         backend,
         caller: purlis_core::forge::Caller::window(),
     };
-    merge_when_checks_pass_with(&forge, branch, seen)
+    merge_when_checks_pass_in(root, ws, repo, branch, seen, &forge)
 }
 
 /// The lines a verb said, as the window is told them.
@@ -358,11 +382,7 @@ pub(crate) async fn repo_branch_merge_when_checks_pass(
     crate::answer(
         "repo_branch_merge_when_checks_pass",
         "asking the forge to merge when checks pass",
-        move || {
-            merge_when_checks_pass_in(&root, &workspace, &repo, &branch, || {
-                merge_when_checks_pass_on_the_forge(&root, &workspace, &repo, &branch, &seen)
-            })
-        },
+        move || merge_when_checks_pass_on_the_forge(&root, &workspace, &repo, &branch, &seen),
     )
     .await
 }

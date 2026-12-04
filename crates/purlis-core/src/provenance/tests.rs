@@ -927,7 +927,7 @@ fn a_change_store_that_cannot_be_listed_refuses_the_merge() {
     );
     assert!(
         merge_alone_refused(plane.path(), "ws", "api", "a-branch-in-no-change").is_some(),
-        "any branch: an unread store can't say it is in none"
+        "any branch: an unread store cannot say it is in none"
     );
     assert_eq!(
         change_of_branch(plane.path(), "ws", "api", "change/billing-v2"),
@@ -958,4 +958,26 @@ fn a_member_s_branch_is_refused_in_the_spec_s_words_and_no_other() {
             "{ws} {repo} {branch}"
         );
     }
+}
+
+/// **A change record that cannot be read refuses the merge** (M2, R-611): it may be the record
+/// that names this branch, so it is never read as "no change"; the refusal names the file.
+#[test]
+fn a_change_record_that_cannot_be_read_refuses_the_merge() {
+    let (plane, _clone) = project_with_a_change("main");
+    let bad = crate::change::store::dir(plane.path(), "ws").join("broken.json");
+    std::fs::write(&bad, "{ not a record").unwrap();
+
+    let refused = merge_alone_refused(plane.path(), "ws", "api", "a-branch-in-no-change")
+        .expect("refused while a record cannot be read");
+    assert!(
+        refused.starts_with("Not merged: purlis could not read the change record "),
+        "{refused}"
+    );
+    assert!(refused.contains(&bad.display().to_string()), "{refused}");
+    assert_eq!(
+        change_of_branch(plane.path(), "ws", "api", "change/billing-v2"),
+        None,
+        "the row offers no landing it cannot vouch for"
+    );
 }

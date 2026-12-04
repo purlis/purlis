@@ -515,16 +515,27 @@ pub fn change_of_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Opt
         .flatten()
 }
 
-/// [`change_of_branch`], or why the workspace's change records could not be listed.
+/// Why the workspace's change records cannot say which change a branch is in: they could not
+/// be listed, or one of them could not be read. Either may hold the change, so neither is "none".
+enum Unknown {
+    Unread(crate::change::store::Unread),
+    /// A record file the store would not act on, by its slug, and why.
+    Refused(String, String),
+}
+
+/// [`change_of_branch`], or why the workspace's change records cannot say.
 fn change_of_branch_read(
     plane: &Path,
     ws: &str,
     repo: &str,
     branch: &str,
-) -> Result<Option<String>, crate::change::store::Unread> {
+) -> Result<Option<String>, Unknown> {
     let listing = crate::change::store::read_all(plane, ws);
     if let Some(unread) = listing.unread {
-        return Err(unread);
+        return Err(Unknown::Unread(unread));
+    }
+    if let Some((slug, why)) = listing.refused.into_iter().next() {
+        return Err(Unknown::Refused(slug, why));
     }
     Ok(listing
         .records
@@ -554,12 +565,21 @@ pub fn not_merged_alone(change: &str) -> String {
 pub fn merge_alone_refused(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
     match change_of_branch_read(plane, ws, repo, branch) {
         Ok(change) => change.map(|change| not_merged_alone(&change)),
-        // Fails closed: a store that cannot be listed may hold the change this branch is in.
-        Err(unread) => Some(format!(
+        // Fails closed: a store that cannot be listed, or a record that cannot be read, may hold
+        // the change this branch is in.
+        Err(Unknown::Unread(unread)) => Some(format!(
             "Not merged: purlis could not read this workspace's changes ({}), so it cannot tell \
              whether this branch is part of one. Make {} readable, then merge again.",
             unread.why,
             unread.path.display()
+        )),
+        Err(Unknown::Refused(slug, why)) => Some(format!(
+            "Not merged: purlis could not read the change record {} ({why}), so it cannot tell \
+             whether this branch is part of that change. Fix or remove that file, then merge \
+             again.",
+            crate::change::store::dir(plane, ws)
+                .join(format!("{slug}.json"))
+                .display()
         )),
     }
 }

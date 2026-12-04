@@ -2172,12 +2172,36 @@ pub fn merge(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Merged, 
 
 /// **The folder of `piece`, confined for a caller that writes into it** (the contract
 /// [`crate::guest::wire`] states): no relocated worktrees, inside workspace `ws`, and reached
-/// through no link, the same checks [`merge_at`] makes. Answers the path that was checked, which
-/// is the one to write through.
+/// through no link, the same checks [`merge_at`] makes. And the git directory the folder's
+/// `.git` names, through its `gitdir` and then `commondir` (where [`crate::guest::wire`] writes
+/// `info/exclude`), must be the workspace clone's own `.git`, itself confined: a `.git` file
+/// pointing anywhere else is refused. Answers the path that was checked, which is the one to
+/// write through.
+///
+/// A check before the write, as [`merge_at`]'s is: a folder swapped for a link between this
+/// answer and the write is not caught here (`guest::wire` confines each path below the folder
+/// as it opens it, not the folder itself). The answer is not a held handle.
 pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<PathBuf, Refusal> {
     relocation_refusal(plane)?;
     let path = path_for(plane, ws, repo, piece)?;
-    Ok(within_workspace(plane, ws, &path)?)
+    let path = within_workspace(plane, ws, &path)?;
+    let own = within_workspace(plane, ws, &clone_folder(plane, ws, repo)?.join(".git"))?;
+    let common = crate::guest::exclude_file(&path)
+        .and_then(|exclude| exclude.parent()?.parent().map(Path::to_path_buf));
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    match common {
+        Some(common) if same(&common, &own) => Ok(path),
+        other => Err(Refusal::Outside(confine::Outside::NotInWorkspace {
+            path: other
+                .unwrap_or_else(|| path.join(".git"))
+                .display()
+                .to_string(),
+            ws: ws.to_string(),
+        })),
+    }
 }
 
 /// Whether `commit` is a full commit id as git prints one: 40 or 64 lowercase hex digits.
