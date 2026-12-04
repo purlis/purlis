@@ -2224,6 +2224,7 @@ name = "fake-forge"
 version = "0.5.2"
 dependencies = [
  "base64 0.23.1",
+ "graphql-parser",
  "purlis-core",
  "regex",
  "serde",

@@ -23,6 +23,10 @@ base64 = "0.23"
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
+# GitHub's GraphQL (`github::graphql`): a document is parsed and executed by selection against
+# the public schema purlis-core vendors, never matched as text. The version purlis-core takes,
+# so it adds no crate to the tree.
+graphql-parser = "0.4"
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -89,6 +89,8 @@ pub(crate) enum EventKind {
     Commented(u64),
     /// Another issue or pull request mentioned this one, by its number.
     CrossReferenced(u64),
+    /// A draft pull request was marked ready for review.
+    ReadyForReview,
 }
 
 /// An issue, or the issue half of a pull request.
@@ -252,6 +254,30 @@ impl Repo {
             item.timeline.push(Event { id, at, kind });
             item.updated_at = at;
         }
+    }
+
+    /// Marks pull request `number` ready for review, with its timeline event, as GraphQL's
+    /// `markPullRequestReadyForReview` does (REST has no route for it). It changes nothing where
+    /// the pull request is not open, or not a draft. Unverified: GitHub's two messages wait for a
+    /// capture (A7c).
+    pub(crate) fn ready_for_review(&mut self, number: u64, at: Duration) -> Result<(), String> {
+        let item = self
+            .items
+            .get_mut(&number)
+            .filter(|i| i.pull.is_some())
+            .ok_or_else(|| {
+                format!("Could not resolve to a PullRequest with the number of {number}.")
+            })?;
+        if item.state != State::Open {
+            return Err("Pull request is closed".to_owned());
+        }
+        let pull = item.pull.as_mut().expect("a pull request");
+        if !pull.draft {
+            return Err("Pull request is not a draft".to_owned());
+        }
+        pull.draft = false;
+        self.event(number, at, EventKind::ReadyForReview);
+        Ok(())
     }
 
     /// Sets an item's labels to `names`, with a timeline event for each label added or taken.
@@ -560,6 +586,7 @@ impl Repo {
                 e
             }
             EventKind::Reopened => base("reopened"),
+            EventKind::ReadyForReview => base("ready_for_review"),
             EventKind::Renamed { from, to } => {
                 let mut e = base("renamed");
                 e["rename"] = json!({"from": from, "to": to});
