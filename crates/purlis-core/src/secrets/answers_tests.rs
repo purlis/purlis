@@ -2203,7 +2203,7 @@ fn the_persons_press_records_the_git_standing_at_the_root() {
     std::fs::create_dir(root.path().join(".git")).expect("their own git init");
     assert_eq!(root_git_as_recorded(root.path()), Err(DIFFERS));
     record_root_git(&press(), root.path()).expect("recorded");
-    // #8892: strict until the chats running at the press have restarted, and the app says so.
+    // #8892: strict until the app has looked again, and the app says so.
     assert_eq!(root_git_as_recorded(root.path()), Err(SETTLING));
     let since = root_git_settling(root.path()).expect("settling");
     root_git_settled(root.path(), since).expect("settled");

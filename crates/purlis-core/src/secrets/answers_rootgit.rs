@@ -14,15 +14,16 @@
 //!   makes or removes the root's `.git` ([`follow_own_git_act`], Publish), only where the record
 //!   held the `.git` that stood there before; and on the person's press ([`record_root_git`]).
 //!   Never on an open: a record taken away stays away until the press.
-//! - **Settling** (#8892): a chat's sandbox holds the root's `.git` only where it stood when the
-//!   chat started. The app writes a record of a `.git` only once every chat of the plane running
-//!   then holds it (Publish restarts them first; the person's press is refused until they have),
-//!   and every such write marks the record settling, with when it was written. While the mark
-//!   stands the committed read of the plane is strict for every reader, the hook's and the CLI's
-//!   too, which know nothing of which chats run. The app takes the mark away
-//!   ([`root_git_settled`]) once every chat running holds the `.git`, and only while the `.git`
-//!   standing there is still the one recorded: the mark is crash safety, so a record written by
-//!   an app that quit before it looked again stays strict until one does.
+//! - **Settling** (#8892): every chat's sandbox holds the root's `.git` whether or not it stood
+//!   when the chat started ([`crate::sandbox`]), so the app writes a record of a `.git` only
+//!   where no chat runs that it cannot vouch for (one kept running from before its window
+//!   opened); the person's press and Publish are refused while one does. Every such write marks
+//!   the record settling, with a count one past every mark before it. While the mark stands the
+//!   committed read of the plane is strict for every reader, the hook's and the CLI's too, which
+//!   know nothing of which chats run. The app takes the mark away ([`root_git_settled`]) at once
+//!   after, and only while the `.git` standing there is still the one recorded: the mark is
+//!   crash safety, so a record written by an app that quit before it looked again stays strict
+//!   until one does.
 
 use super::{Press, anchored_folder, store_lock, write_file};
 use crate::sandbox::local::{anchor_key, root_git_identity};
@@ -52,12 +53,10 @@ pub const BETWEEN: &str = "the repository this project's folder is in is not one
      recorded for it, or a .git stands between the folder and that repository, so purlis reads \
      none of the policy committed there and the project is strict";
 
-/// What the committed read says while the chats that were running when the record of the root's
-/// `.git` was written have not all restarted (#8892).
-pub const SETTLING: &str = "purlis recorded the .git at the project's folder and restarts the \
-     chats that were running then, so that their sandbox keeps them from writing it; until \
-     they have restarted, purlis reads none of the policy committed there and the project is \
-     strict";
+/// What the committed read says while the app has not looked again since it wrote the record of
+/// the root's `.git` (#8892).
+pub const SETTLING: &str = "purlis recorded the .git at the project's folder and has not yet \
+     checked it again, so it reads none of the policy committed there and the project is strict";
 
 /// What the committed read says where the root's `.git` cannot be looked at.
 const UNSEEN: &str = "purlis could not look at the .git at the project's folder, so it reads none \
@@ -75,11 +74,15 @@ pub(super) struct Shadow {
     /// The record of the root's `.git`: its identity, or [`NONE`]. Absent where there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) git: Option<String>,
-    /// When the record was last written, in milliseconds since the Unix epoch, where the chats
-    /// running then may not all have restarted yet (#8892): the committed read is strict while it
-    /// stands. Absent where it was taken away, or never set.
+    /// The mark of the record's last write, where the app has not looked again since (#8892):
+    /// the committed read is strict while it stands. Absent where it was taken away, or never
+    /// set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) settling: Option<u64>,
+    /// The highest mark this file was ever written with (#8892), which a settle leaves, so the
+    /// next write's mark is later than every look before it. Absent where never written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) marked: Option<u64>,
 }
 
 /// A plane's file, read: the JSON this build writes, or the bare path an earlier one wrote, which
@@ -89,48 +92,22 @@ pub(super) fn parse(text: &str) -> Option<Shadow> {
         root: PathBuf::from(text.trim()),
         git: None,
         settling: None,
+        marked: None,
     });
     shadow.root.is_absolute().then_some(shadow)
 }
 
-/// The time a record is written at, for its settling mark.
-fn now_ms() -> u64 {
-    #[cfg(test)]
-    if let Some(at) = clock::now() {
-        return at;
-    }
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-/// **The settling mark a write of the record makes, after a mark `before`** (#8892): the time
-/// now, and never earlier than one past the mark it follows, so a clock stepped back can never
-/// make a later write's mark one an earlier settle takes away.
-fn next_mark(before: Option<u64>) -> u64 {
-    let now = now_ms();
-    before.map_or(now, |before| now.max(before.saturating_add(1)))
-}
-
-/// A test's clock for the settling mark: the time [`now_ms`] answers while one is set.
-#[cfg(test)]
-pub(crate) mod clock {
-    use std::cell::Cell;
-
-    thread_local! {
-        static AT: Cell<Option<u64>> = const { Cell::new(None) };
-    }
-
-    /// Answers `at` for the time now, until it is set again.
-    pub(crate) fn set(at: Option<u64>) {
-        AT.with(|now| now.set(at));
-    }
-
-    pub(super) fn now() -> Option<u64> {
-        AT.with(Cell::get)
-    }
+/// **The settling mark a write of the record makes** (#8892): one past the highest mark any of
+/// the plane's files holds, settling or not, so it is later than every look before it. A count,
+/// never the time: no clock stepped back makes it one an earlier look takes away.
+fn next_mark(files: &[(PathBuf, Option<Shadow>)]) -> u64 {
+    files
+        .iter()
+        .filter_map(|(_, shadow)| shadow.as_ref())
+        .flat_map(|shadow| [shadow.settling, shadow.marked])
+        .flatten()
+        .max()
+        .map_or(1, |highest| highest.saturating_add(1))
 }
 
 /// How the record spells what stands at the root now.
@@ -291,18 +268,20 @@ pub(super) fn at_registration(root: &Path, first: bool) -> io::Result<()> {
         Err(gone) if gone.kind() == io::ErrorKind::NotFound => None,
         Err(why) => return Err(why),
     };
-    let (git, settling) = match &had {
+    let (git, settling, marked) = match &had {
         None if first => (
             root_git_identity(root).ok().map(|now| word(now.as_deref())),
             None,
+            None,
         ),
-        Some(Some(shadow)) => (shadow.git.clone(), shadow.settling),
-        _ => (None, None),
+        Some(Some(shadow)) => (shadow.git.clone(), shadow.settling, shadow.marked),
+        _ => (None, None, None),
     };
     let want = Shadow {
         root: crate::sandbox::real(root),
         git,
         settling,
+        marked,
     };
     if had.flatten().as_ref() == Some(&want) {
         return Ok(());
@@ -347,10 +326,20 @@ fn own_files(root: &Path) -> io::Result<Vec<(PathBuf, Option<Shadow>)>> {
 /// at `root` records the `.git` standing at its root now (or `none`), and the plane's own file is
 /// written where it is missing. The window's command layer alone makes it, on the person's press
 /// in the Notice that says the read is strict; a chat's request is never that press, and the
-/// window refuses it while a chat of the plane runs without the `.git` held (#8892). The record
-/// is settling ([`SETTLING`]) until the app has looked again ([`root_git_settled`]).
+/// window refuses it while a chat of the plane runs that it cannot vouch for (#8892). The record
+/// is settling ([`SETTLING`]) until the app has looked again ([`root_git_settled`]). **Only a
+/// `.git` folder is recorded** (#8892): a file or a link names a repository elsewhere, which is
+/// not the plane's to vouch for, and the press is refused.
 pub fn record_root_git(_press: &Press, root: &Path) -> io::Result<()> {
     let _turn = store_lock()?;
+    if std::fs::symlink_metadata(crate::sandbox::real(root).join(".git"))
+        .is_ok_and(|meta| !meta.is_dir())
+    {
+        return Err(io::Error::other(
+            "the .git at the project's folder is not a folder (a file or a link names a \
+             repository elsewhere), so purlis does not record it",
+        ));
+    }
     let now = root_git_identity(root).map_err(|()| {
         io::Error::other("purlis could not look at the .git at the project's folder")
     })?;
@@ -360,15 +349,17 @@ pub fn record_root_git(_press: &Press, root: &Path) -> io::Result<()> {
     if !files.iter().any(|(path, _)| *path == own) {
         files.push((own, None));
     }
-    let before = files
+    let mark = next_mark(&files);
+    let marked = files
         .iter()
-        .filter_map(|(_, shadow)| shadow.as_ref()?.settling)
+        .filter_map(|(_, shadow)| shadow.as_ref()?.marked)
         .max();
     let shadow = Shadow {
         root: crate::sandbox::real(root),
         git: Some(word(now.as_deref())),
-        // A record of none has nothing for a chat to hold, so nothing to settle.
-        settling: now.is_some().then(|| next_mark(before)),
+        // A record of none has nothing for a chat to write, so nothing to settle.
+        settling: now.is_some().then_some(mark),
+        marked: if now.is_some() { Some(mark) } else { marked },
     };
     for (path, _) in files {
         write(&path, &shadow)?;
@@ -401,17 +392,20 @@ pub fn follow_own_git_act(root: &Path, before: &GitBefore) -> io::Result<()> {
         return Ok(());
     };
     let now = word(now.as_deref());
-    for (path, shadow) in own_files(root)? {
+    let files = own_files(root)?;
+    let mark = next_mark(&files);
+    for (path, shadow) in files {
         if let Some(shadow) = shadow
             && shadow.git.as_deref() == Some(before.as_str())
             && before != now
         {
-            let settling = (now != NONE).then(|| next_mark(shadow.settling));
+            let settling = (now != NONE).then_some(mark);
             write(
                 &path,
                 &Shadow {
                     git: Some(now.clone()),
                     settling,
+                    marked: settling.or(shadow.marked),
                     ..shadow
                 },
             )?;
@@ -561,6 +555,7 @@ pub(crate) fn listed_for_test(root: &Path, git: Option<&str>) {
             root: crate::sandbox::real(root),
             git: git.map(str::to_owned),
             settling: None,
+            marked: None,
         },
     )
     .expect("the plane's file of the list");
@@ -797,25 +792,48 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_stepped_back_never_makes_a_later_mark_one_an_earlier_look_settles() {
-        // #8892: the record is written at 1000 and the app looks at it; the clock steps back
-        // before the next write, which must still read as later than that look.
+    fn a_mark_written_after_a_settle_is_later_than_every_look_before_it() {
+        // #8892: the mark is a count kept in the plane's file, never the time, so a later write
+        // is later than any look before it whatever the clock says, a write after a settle too.
         let _home = OwnConfigHome::new();
         let root = a_plane();
         std::fs::create_dir(root.path().join(".git")).expect("a .git");
-        clock::set(Some(1_000));
         record_root_git(&press(), root.path()).expect("recorded");
         let looked = root_git_settling(root.path()).expect("settling");
-        assert_eq!(looked, 1_000);
-        clock::set(Some(500));
+        root_git_settled(root.path(), looked).expect("settled");
+        assert_eq!(root_git_settling(root.path()), None);
         record_root_git(&press(), root.path()).expect("recorded again");
-        clock::set(None);
-        assert_eq!(root_git_settling(root.path()), Some(1_001));
+        let later = root_git_settling(root.path()).expect("settling again");
+        assert!(later > looked, "{later} after {looked}");
         // The look at the first write takes nothing of the second away.
         root_git_settled(root.path(), looked).expect("an earlier look");
         assert_eq!(root_git_as_recorded(root.path()), Err(SETTLING));
-        root_git_settled(root.path(), 1_001).expect("settled");
+        root_git_settled(root.path(), later).expect("settled");
         assert_eq!(root_git_as_recorded(root.path()), Ok(()));
+    }
+
+    #[test]
+    fn a_root_git_that_is_a_file_or_a_link_is_never_recorded() {
+        // #8892: purlis records only a `.git` folder at the root; a file or a link names a
+        // repository elsewhere, which is not the plane's to vouch for.
+        let _home = OwnConfigHome::new();
+        let root = a_plane();
+        at_registration(root.path(), true).expect("registered with none");
+        std::fs::write(root.path().join(".git"), "gitdir: /elsewhere/.git\n").expect("a file");
+        let refused = record_root_git(&press(), root.path()).expect_err("a file");
+        assert!(refused.to_string().contains("not a folder"), "{refused}");
+        assert_eq!(root_git_as_recorded(root.path()), Err(DIFFERS));
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(root.path().join(".git")).expect("gone");
+            let elsewhere = a_plane();
+            std::fs::create_dir(elsewhere.path().join(".git")).expect("a repository elsewhere");
+            std::os::unix::fs::symlink(elsewhere.path().join(".git"), root.path().join(".git"))
+                .expect("a link");
+            let refused = record_root_git(&press(), root.path()).expect_err("a link");
+            assert!(refused.to_string().contains("not a folder"), "{refused}");
+            assert_eq!(root_git_as_recorded(root.path()), Err(DIFFERS));
+        }
     }
 
     #[test]

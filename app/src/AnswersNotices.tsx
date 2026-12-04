@@ -33,12 +33,13 @@ export const ROOT_GIT_UNRECORDED_SAYS =
   "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. A chat may have made it, so look at the folder's .git before you record it. If you made or removed it yourself, for example with git init, press Record this repository: what the .git holds when you press is what purlis trusts from then on, and no chat can change it after. If you did not, put the folder back as it was: the project stays strict until it matches.";
 
 /**
- * What the Notice says where the repository is not the one recorded and chats that started
- * before it run on, able to write it (#8892): Record this repository is refused until each has
- * restarted with it held.
+ * What the Notice says where the repository is not the one recorded and chats kept running from
+ * before this window opened, whose sandbox purlis cannot vouch for, may write it (#8892): Record
+ * this repository is refused until each has restarted. Every chat purlis starts now is kept from
+ * writing the repository, whether or not it was there as the chat started.
  */
 export const ROOT_GIT_UNHELD_SAYS =
-  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. Chats that started before it can still write to it, so purlis records it only once each has restarted. Press Restart chats: each restarts when its turn ends. Then look at the folder's .git and press Record this repository. What it holds when you press is what purlis trusts from then on.";
+  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. Some chats kept running from before this window opened, and purlis cannot tell that they cannot write to it, so purlis records it only once each has restarted. Press Restart chats: each restarts when its turn ends. Then look at the folder's .git and press Record this repository. What it holds when you press is what purlis trusts from then on. If a chat may have left a program running, restart purlis first.";
 
 /** The press that restarts those chats: the Notice's first way out (#8892). */
 export const RESTART_CHATS = "Restart chats";
@@ -47,11 +48,12 @@ export const RESTART_CHATS = "Restart chats";
 export const RECORD_ROOT_GIT = "Record this repository";
 
 /**
- * What the Notice says while the chats that were running when the repository was recorded have
- * not all restarted (#8892): the committed policy reads strict until they have.
+ * What the Notice says while purlis has not looked again since it recorded the repository
+ * (#8892): crash safety, so a record purlis wrote just before it quit stays strict until it looks.
+ * The look waits only for chats kept running from before this window opened.
  */
 export const ROOT_GIT_SETTLING_SAYS =
-  "purlis recorded the repository at this project's folder but has not yet seen every chat start with it held, so purlis reads none of the policy committed there and the project runs as strict. A chat that started before the repository can still write to it. Press Restart chats if it is offered: each restarts when its turn ends, and the project reads its committed policy again once all have. A chat you end counts too.";
+  "purlis recorded the repository at this project's folder and has not yet checked it again, so purlis reads none of the policy committed there and the project runs as strict. It checks once no chat runs that kept running from before this window opened. Press Restart chats if it is offered: each restarts when its turn ends. A chat you end counts too.";
 
 /**
  * What the Notice says where the project's folder is inside a repository purlis did not record,
@@ -242,7 +244,7 @@ export function AnswersNotices({
     lines.push({
       cause: "answers-root-git-settling",
       tone: "attention",
-      label: "Chats restarting",
+      label: "Repository being checked",
       text: ROOT_GIT_SETTLING_SAYS,
       ...(restart !== undefined ? { fixes: [restart] as const } : {}),
     });

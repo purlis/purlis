@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use purlis_core::engine::Size;
@@ -1002,12 +1002,6 @@ pub struct Chats {
     open: Mutex<HashMap<u32, Running>>,
     /// The open chats whose program has ended, their tabs still open (#4202).
     ended: Mutex<std::collections::HashSet<u32>>,
-    /// **How many starts are under way** (#8892): from before a start reads whether the
-    /// project's root `.git` stands until it is listed as open, or refused. A record of that
-    /// `.git` is never settled while one is ([`Self::settle_root_git`]), and Publish waits for
-    /// them ([`Self::unheld_root_git`]), so a chat whose sandbox was compiled before the `.git`
-    /// stood is never missed between its compile and its listing.
-    starts_under_way: AtomicUsize,
     front: Mutex<Option<u32>>,
     /// Chats a launch could not start, and why. They are kept because the record has to
     /// keep them: a workspace directory that has moved, or a harness mid-reinstall, must
@@ -1729,40 +1723,6 @@ fn no_conversation(session: u32) -> String {
     )
 }
 
-/// What a chat restarted so that its sandbox holds its project's root `.git` is told (#8892).
-pub const GIT_RECORDED: &str = "⬢ purlis: the project's repository (`.git`) — held; this \
-     chat restarted so that its sandbox keeps it from writing there.";
-
-/// **Why a chat's start is refused where the project's root `.git` came to stand after its
-/// sandbox was compiled** (#8892): that sandbox does not hold it.
-pub const GIT_APPEARED: &str = "purlis did not start this chat: the project's repository (.git) \
-     appeared while it was starting, and the sandbox made for it does not keep it from writing \
-     there. Start it again.";
-
-/// **Whether a sandbox compiled holding `roots_git` misses the `.git` that stands at the root
-/// of `project` now** (#8892): one stands there, a real folder, and the sandbox does not hold
-/// it, because it was compiled before it stood.
-fn misses_the_root_git(project: &Path, roots_git: Option<&Path>) -> bool {
-    let dot_git = project.join(".git");
-    roots_git != Some(dot_git.as_path()) && purlis_core::worktree::is_own_git_dir(&dot_git)
-}
-
-/// **One start counted under way** ([`Chats::starts_under_way`]) until it is dropped.
-struct UnderWay<'a>(&'a AtomicUsize);
-
-impl<'a> UnderWay<'a> {
-    fn new(count: &'a AtomicUsize) -> Self {
-        count.fetch_add(1, Ordering::SeqCst);
-        Self(count)
-    }
-}
-
-impl Drop for UnderWay<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 /// What a chat that ran without the sandbox is told on its tab when a restart puts it back in
 /// one (#1428): a person's opt-out is for one start, never inherited (ADR 0067 §7).
 pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox until this restart. It runs \
@@ -2048,7 +2008,6 @@ impl Chats {
             shipped: crate::Shipped::default(),
             open: Mutex::new(HashMap::new()),
             ended: Mutex::new(std::collections::HashSet::new()),
-            starts_under_way: AtomicUsize::new(0),
             front: Mutex::new(None),
             would_not_start: Mutex::new(Vec::new()),
             coming: Mutex::new(Vec::new()),
@@ -3796,37 +3755,41 @@ impl Chats {
         serving
     }
 
-    /// **The chats of the project whose program runs without its root `.git` held** (#8892), by
-    /// number: each harness chat open, its program running and not hibernated, whose sandbox
-    /// was not compiled holding the `.git` at the project's root
-    /// ([`purlis_core::sandbox::Confines::roots_git`]) or that runs without the sandbox. A
-    /// sandbox holds that `.git` only where it stood as the chat started, so these are the
-    /// chats that can still write it. None where no `.git` folder stands there: there is
-    /// nothing to hold. A shell is the person's own, and not among them.
+    /// **The chats of the project whose sandbox purlis cannot vouch for** (#8892), by number:
+    /// each harness chat open, its program running and not hibernated, that runs in a sandbox
+    /// (or whose host's record of how it runs cannot be read, which is taken as one) whose start
+    /// this window did not record denying the project's root `.git`
+    /// ([`purlis_core::sandbox::Confines::roots_git`]). Every sandbox this build compiles denies
+    /// that `.git` whether or not it stands, so these are the chats kept running from before
+    /// this window opened ([`Self::put_back`]): perhaps started by an earlier purlis, which
+    /// denied it only where it stood. Whatever stands at the root now, so a `.git` moved aside
+    /// never takes one off the list.
+    ///
+    /// Left out, each on purpose: a shell, which is the person's own; a chat run without the
+    /// sandbox, which the person let write anything, this machine's record of the `.git`
+    /// among it, so holding the `.git` would vouch for nothing; and a runner's chat, which works
+    /// in the runner's own copy of the project, sent by git, never in this folder (ADR 0078).
     pub fn unheld_root_git(&self) -> Vec<u32> {
         let dot_git = self.project.join(".git");
-        if !purlis_core::worktree::is_own_git_dir(&dot_git) {
-            return Vec::new();
-        }
         // Each read on its own: a lock is never taken while another of these is held.
         let ended = lock(&self.ended).clone();
         let mut unheld: Vec<u32> = lock(&self.open)
             .iter()
             .filter(|(session, one)| {
-                one.harness.is_some() && one.chat.hibernated.is_none() && !ended.contains(session)
+                one.harness.is_some()
+                    && one.chat.hibernated.is_none()
+                    && !ended.contains(session)
+                    && !one.composed_by_its_host
+                    && !matches!(
+                        one.ran,
+                        Some(purlis_session_protocol::session::RunSandbox::Off)
+                    )
             })
             .filter(|(_, one)| {
-                let sandboxed = one.confines.is_some()
-                    && matches!(
-                        one.ran,
-                        Some(purlis_session_protocol::session::RunSandbox::By(_))
-                    );
-                !(sandboxed
-                    && one
-                        .confines
-                        .as_ref()
-                        .and_then(|confines| confines.roots_git.as_deref())
-                        == Some(dot_git.as_path()))
+                one.confines
+                    .as_ref()
+                    .and_then(|confines| confines.roots_git.as_deref())
+                    != Some(dot_git.as_path())
             })
             .map(|(session, _)| *session)
             .collect();
@@ -3834,44 +3797,19 @@ impl Chats {
         unheld
     }
 
-    /// **Whether a start is under way** (#8892): between reading whether the project's root
-    /// `.git` stands and being listed as open, so not yet among [`Self::unheld_root_git`]'s.
-    pub fn starts_under_way(&self) -> bool {
-        self.starts_under_way.load(Ordering::SeqCst) > 0
-    }
-
-    /// **Owes every chat in [`Self::unheld_root_git`] a restart on its conversation** (#8892),
-    /// as a sandbox Allow does ([`Self::owe_restart`]): started again, its sandbox holds the
-    /// `.git`. A chat owed one already, or restarting, is owed nothing more. The chats owed it.
-    pub fn owe_restart_for_root_git(&self) -> Vec<u32> {
-        let unheld = self.unheld_root_git();
-        let restarting = lock(&self.restarting).clone();
-        let owed: std::collections::HashSet<u32> = lock(&self.owed).keys().copied().collect();
-        for session in &unheld {
-            if !owed.contains(session) && !restarting.contains(session) {
-                self.owe_restart(*session, GIT_RECORDED.to_owned());
-            }
-        }
-        unheld
-    }
-
-    /// **The settling mark of the project's root `.git` is taken away once every chat of the
-    /// project holds it** (#8892): no chat runs without it held ([`Self::unheld_root_git`]) and
-    /// no start is under way. The core takes it away only while the `.git` standing there is the
-    /// one recorded ([`purlis_core::secrets::answers::root_git_settled`]). Asked as each chat's
-    /// run is ended (after its session is), as each program ends, as each start is listed, and
-    /// as the window reads the project's answers.
-    ///
-    /// **What "ended" holds** (#8892): a run's close drops its session, which ends its program
-    /// and everything in its process group on a thread of its own, hanging up first and killing
-    /// what is left half a second later (`purlis_terminal`'s `HANGUP_GRACE`); it does not wait
-    /// for that. So a run replaced by a restart counts as gone once its close returns, and what
-    /// it left in its group may outlive that by up to that grace.
+    /// **The settling mark of the project's root `.git` is taken away** (#8892) where no chat
+    /// runs whose sandbox purlis cannot vouch for ([`Self::unheld_root_git`]). The mark is crash
+    /// safety alone: the record is written only where none does, so this takes it away at once,
+    /// and an app that quit first takes it away at its next look. The core takes it away only
+    /// while the `.git` standing there is the one recorded
+    /// ([`purlis_core::secrets::answers::root_git_settled`]). Asked after a record is written,
+    /// as each chat's run is ended (after its session is), as each program ends, as each start
+    /// is listed, and as the window reads the project's answers.
     pub fn settle_root_git(&self) {
         let Some(since) = purlis_core::secrets::answers::root_git_settling(&self.project) else {
             return;
         };
-        if self.starts_under_way() || !self.unheld_root_git().is_empty() {
+        if !self.unheld_root_git().is_empty() {
             return;
         }
         if let Err(why) = purlis_core::secrets::answers::root_git_settled(&self.project, since) {
@@ -5667,7 +5605,8 @@ impl Chats {
             }
             return Err(refused);
         }
-        // A settle held back while it started may go now (#8892).
+        // A settle held back while a chat ran that purlis could not vouch for may go now
+        // (#8892).
         self.settle_root_git();
         Ok(session)
     }
@@ -5808,20 +5747,6 @@ impl Chats {
         // its folder in the meantime is refused, and a folder that is going is no place to
         // start one (#1472).
         let _starting = self.going.starting_in(chat.cwd.as_deref())?;
-        // **Counted under way before the project's root `.git` is looked at, until it is listed
-        // as open** (#8892), so Publish and a settle that look after a `.git` was made see this
-        // start, whichever came first. A sandboxed chat whose sandbox was compiled before that
-        // `.git` stood does not hold it: refused here, before its program runs, rather than
-        // started able to write it. A chat put back running is the run it was, and is left to
-        // the restart that holds it.
-        let _under_way = UnderWay::new(&self.starts_under_way);
-        if harness.is_some()
-            && !self.reattaches(chat, why)
-            && let Some(applied) = sandbox
-            && misses_the_root_git(&self.project, applied.confines().roots_git.as_deref())
-        {
-            return Err(GIT_APPEARED.to_owned());
-        }
         // **The id of this Start** (#7864): every step it makes on this thread, or hands on in
         // a step's context, names it, and so does the runner's `harness_spawn`, told it in the
         // start (session protocol 1.98), so the two diagnostic logs' lines join up.
@@ -6577,9 +6502,11 @@ impl Chats {
                 // The plan is its network's alone, and says nothing of the files its start
                 // denied: whether that start held the project's git is not on record, so the
                 // chat saves and updates the project with its own git, as one this window did
-                // not compile does. What it held of the pools is on record with its program, as
-                // the window that started it said; where the host kept none, what a start holds
-                // now stands in, and the chat is marked as not known ([`Running::pools_unknown`]).
+                // not compile does, and Record this repository and Publish wait for it to
+                // restart ([`Chats::unheld_root_git`], #8892). What it held of the pools is on
+                // record with its program, as the window that started it said; where the host
+                // kept none, what a start holds now stands in, and the chat is marked as not
+                // known ([`Running::pools_unknown`]).
                 (now == then)
                     .then(|| {
                         sandbox.map(|applied| purlis_core::sandbox::Confines {
@@ -7505,8 +7432,7 @@ impl Chats {
             purlis_core::secrets::handedto::forget(&self.project, session);
         }
         let closed = self.sessions.close(session);
-        // Only now that its session is ended may its root `.git` count as held by every chat
-        // (#8892): a restart's old run stays open until here.
+        // A chat whose sandbox purlis could not vouch for is gone once its session is (#8892).
         self.settle_root_git();
         self.write_it_down();
         // Its own runner goes with it, what it holds back here first (#3818, #4569). Not as the

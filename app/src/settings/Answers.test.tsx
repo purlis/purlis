@@ -264,7 +264,7 @@ describe("the sealed answers' Notices", () => {
     expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull();
   });
 
-  it("a_recorded_repository_says_the_project_is_strict_until_its_chats_hold_it", async () => {
+  it("a_recorded_repository_says_the_project_is_strict_until_purlis_checks_it_again", async () => {
     // #8892: a record left settling (an app that quit before it looked again) says why the
     // project is still strict, with no press that would record it again.
     mockIPC((cmd) => {
@@ -282,15 +282,16 @@ describe("the sealed answers' Notices", () => {
       expect(found).not.toBeNull();
       return found as HTMLElement;
     });
-    expect(settling).toHaveTextContent("has not yet seen every chat start with it held");
+    expect(settling).toHaveTextContent("has not yet checked it again");
     expect(settling).toHaveTextContent("the project runs as strict");
     expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
   });
 
   it("a_repository_chats_can_still_write_offers_restart_chats_before_record", async () => {
-    // #8892: while a chat that started before the repository runs on, Record is not offered:
-    // Restart chats is, and it restarts exactly those chats.
+    // #8892: while a chat kept running from before this window opened runs on, Record is not
+    // offered: Restart chats is, and it restarts exactly those chats. The one limit purlis
+    // does not look for, a program a chat left running, is said with what to do.
     mockIPC((cmd) => {
       if (cmd === "answers_shown") return ROOT_GIT_UNHELD;
       throw new Error(`unexpected ${cmd}`);
@@ -304,7 +305,10 @@ describe("the sealed answers' Notices", () => {
       expect(found).not.toBeNull();
       return found as HTMLElement;
     });
-    expect(notice).toHaveTextContent("Chats that started before it can still write to it");
+    expect(notice).toHaveTextContent("kept running from before this window opened");
+    expect(notice).toHaveTextContent(
+      "If a chat may have left a program running, restart purlis first",
+    );
     expect(notice).toHaveTextContent("What it holds when you press is what purlis trusts");
     expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Restart chats" }));

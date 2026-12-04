@@ -115,13 +115,19 @@ fn writes(profile: &str, path: &Path) -> bool {
 /// Whether `profile` holds the folder `path` and what is below it from being written, by the
 /// rules Seatbelt is handed for it.
 fn holds(profile: &str, path: &Path) -> bool {
+    holds_spelled(profile, path, false)
+}
+
+/// [`holds`], under every spelling of `path` where `any_case`: the rules Seatbelt is handed for
+/// a folder that may not be there yet on a disk that compares names in either case (#8892).
+fn holds_spelled(profile: &str, path: &Path, any_case: bool) -> bool {
     seatbelt::denial_rules(&Denial {
         class: Class::LaterCode,
         path: path.to_path_buf(),
         access: Access::Write,
         named: None,
         reach: Reach::AndBelow,
-        any_case: false,
+        any_case,
     })
     .is_ok_and(|rules| !rules.is_empty() && rules.iter().all(|rule| profile.contains(rule)))
 }
@@ -141,7 +147,10 @@ fn a_wrapped_chat_anywhere_in_the_project_never_writes_the_project_roots_git_fol
         let applied = project.started(harness, Os::MacOs);
         for cwd in &chats {
             let profile = profile_in(&applied, cwd);
-            assert!(holds(&profile, &held), "{harness:?} in {cwd:?}");
+            assert!(
+                holds_spelled(&profile, &held, true),
+                "{harness:?} in {cwd:?}"
+            );
         }
         let applied = project.started(harness, Os::Linux);
         for cwd in &chats {
@@ -161,6 +170,39 @@ fn a_wrapped_chat_anywhere_in_the_project_never_writes_the_project_roots_git_fol
             writes(&profile, &project.root.join("notes.md")),
             "{harness:?}"
         );
+    }
+}
+
+#[test]
+fn a_wrapped_chat_never_makes_the_project_roots_git_folder_where_none_stood_as_it_started() {
+    // #8892, round 3: a project with no `.git` yet. The profile each wrapped harness starts
+    // under, built through the start's own compile, holds the root's `.git` all the same: a
+    // `.git` Publish or the person makes later is one no chat could have written.
+    let project = Project::new();
+    std::fs::remove_dir_all(project.root.join(".git")).unwrap();
+    let held = project.root.join(".git");
+    for harness in WRAPPED {
+        for cwd in [project.root.clone(), project.workspace.clone()] {
+            let mac = profile_in(&project.started(harness, Os::MacOs), &cwd);
+            assert!(holds_spelled(&mac, &held, true), "{harness:?} in {cwd:?}");
+            let linux = profile_in(&project.started(harness, Os::Linux), &cwd);
+            for inside in [
+                "HEAD",
+                "config",
+                "refs/heads/main",
+                "objects/info/alternates",
+            ] {
+                assert!(
+                    !writes(&linux, &held.join(inside)),
+                    "{harness:?} in {cwd:?}: {inside}"
+                );
+            }
+            // What a chat writes in its own folder is still its own.
+            assert!(
+                writes(&linux, &cwd.join("notes.md")),
+                "{harness:?} in {cwd:?}"
+            );
+        }
     }
 }
 

@@ -945,7 +945,7 @@ fn made_with(root: &Path, at: impl FnMut(&'static str, &Path) + 'static) -> Resu
     made_holding(root, None, at).map(drop)
 }
 
-/// [`made_with`], with `hold` standing for the window's wait for the project's chats.
+/// [`made_with`], with `hold` standing for the window's word on the project's chats.
 fn made_holding(
     root: &Path,
     hold: Option<&Hold>,
@@ -960,9 +960,9 @@ fn made_holding(
 }
 
 #[test]
-fn publish_has_every_chat_hold_the_git_it_made_before_git_fills_it() {
-    // #8892: the hold runs once the `.git` stands, empty, and before `git init`: a chat
-    // restarted then starts with it held.
+fn publish_asks_the_window_about_its_chats_once_the_git_stands_and_before_git_fills_it() {
+    // #8892: the window's word is asked once the `.git` stands, empty, and before `git init`,
+    // so a chat it cannot vouch for that was put back before the make is seen.
     let _home = crate::sandbox::local::OwnConfigHome::new();
     let dir = tempfile::tempdir().unwrap();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -983,17 +983,17 @@ fn publish_has_every_chat_hold_the_git_it_made_before_git_fills_it() {
 }
 
 #[test]
-fn a_chat_that_does_not_come_back_holding_the_git_stops_publish_and_takes_it_back() {
-    // #8892: the window's wait names the chat; nothing is filled or recorded, and a Retry
+fn a_chat_the_window_cannot_vouch_for_stops_publish_and_takes_the_git_back() {
+    // #8892: the window's word names the chat; nothing is filled or recorded, and a Retry
     // makes the `.git` again.
     let _home = crate::sandbox::local::OwnConfigHome::new();
     let dir = tempfile::tempdir().unwrap();
-    let hold: Hold = Box::new(|_| Err("chat 3 did not start again holding it".to_owned()));
+    let hold: Hold = Box::new(|_| Err("chat 3 kept running from before".to_owned()));
     let refused = made_holding(dir.path(), Some(&hold), |point, _| {
         panic!("git ran ({point}) though a chat did not hold the .git");
     })
     .expect_err("refused");
-    assert!(refused.contains("chat 3 did not start again"), "{refused}");
+    assert!(refused.contains("chat 3 kept running"), "{refused}");
     assert!(
         !dir.path().join(".git").exists(),
         "the .git purlis made was left"
@@ -1002,9 +1002,10 @@ fn a_chat_that_does_not_come_back_holding_the_git_stops_publish_and_takes_it_bac
 }
 
 #[test]
-fn a_chat_that_wrote_the_git_before_it_held_it_refuses_the_init() {
-    // #8892: a chat running unheld writes into the `.git` before its restart; the hold then
-    // succeeds, but the `.git` is no longer empty, so git never fills it.
+fn a_git_written_before_the_init_refuses_it() {
+    // #8892: something outside every sandbox purlis vouches for writes into the `.git` before
+    // the init; the window's word is yes, but the `.git` is no longer empty, so git never
+    // fills it.
     let _home = crate::sandbox::local::OwnConfigHome::new();
     let dir = tempfile::tempdir().unwrap();
     let hold: Hold = Box::new(|root| {
@@ -1044,29 +1045,88 @@ fn the_config_git_init_wrote_is_found_unchanged_before_the_commit_and_the_push()
 #[test]
 fn the_config_of_a_repository_made_holds_exactly_what_git_init_writes() {
     // #8892: a key of git init's alone, each once, the two every init writes there, and a
-    // repository that is not bare.
-    let macos = "core.repositoryformatversion=0\ncore.filemode=true\ncore.bare=false\n\
-                 core.logallrefupdates=true\ncore.ignorecase=true\ncore.precomposeunicode=true\n";
-    only_inits_keys(macos).expect("macOS's init");
-    only_inits_keys("core.repositoryformatversion=0\ncore.bare=false\n").expect("the least");
-    for (listed, named) in [
-        (format!("{macos}user.name=someone\n"), "user.name"),
-        (format!("{macos}core.filemode=false\n"), "core.filemode"),
+    // repository that is not bare. Read as `git config --list -z` lists it: a key, a newline,
+    // its value, a NUL, so a value holding a newline or an equals sign reads as one entry.
+    let listed = |pairs: &[(&str, &str)]| -> String {
+        pairs
+            .iter()
+            .map(|(key, value)| format!("{key}\n{value}\0"))
+            .collect()
+    };
+    let macos = [
+        ("core.repositoryformatversion", "0"),
+        ("core.filemode", "true"),
+        ("core.bare", "false"),
+        ("core.logallrefupdates", "true"),
+        ("core.ignorecase", "true"),
+        ("core.precomposeunicode", "true"),
+    ];
+    only_inits_keys(&listed(&macos)).expect("macOS's init");
+    only_inits_keys(&listed(&[
+        ("core.repositoryformatversion", "0"),
+        ("core.bare", "false"),
+    ]))
+    .expect("the least");
+    let with = |more: (&'static str, &'static str)| {
+        let mut all = macos.to_vec();
+        all.push(more);
+        listed(&all)
+    };
+    for (listing, named) in [
+        (with(("user.name", "someone")), "user.name"),
+        (with(("core.filemode", "false")), "core.filemode"),
         (
-            "core.repositoryformatversion=0\ncore.bare=true\n".to_owned(),
+            listed(&[("core.repositoryformatversion", "0"), ("core.bare", "true")]),
             "core.bare = true",
         ),
         (
-            "core.bare=false\n".to_owned(),
+            listed(&[("core.bare", "false")]),
             "core.repositoryformatversion",
         ),
-        (
-            format!("{macos}remote.origin.url=/x\n"),
-            "remote.origin.url",
-        ),
+        (with(("remote.origin.url", "/x")), "remote.origin.url"),
     ] {
-        let said = only_inits_keys(&listed).expect_err(named);
+        let said = only_inits_keys(&listing).expect_err(named);
         assert!(said.contains(named), "{named}: {said}");
+    }
+    // A value that spans lines is one value, never a second key: here a bare value that is
+    // not `false`.
+    let spans = listed(&[
+        ("core.repositoryformatversion", "0"),
+        ("core.bare", "false\ncore.filemode=true"),
+    ]);
+    let said = only_inits_keys(&spans).expect_err("a value over two lines");
+    assert!(said.contains("core.bare"), "{said}");
+    // A key git init does not write may come from the person's own git settings (a template
+    // folder, say), and the refusal says so.
+    let said = only_inits_keys(&with(("user.name", "someone"))).expect_err("user.name");
+    assert!(said.contains("your own git settings"), "{said}");
+}
+
+#[test]
+fn the_git_it_made_holds_only_what_git_init_writes() {
+    // #8892: a file git init never writes, that would send git to another repository's
+    // objects or settings, found in the `.git` right after the init, refuses it, and the `.git`
+    // is taken away.
+    for (name, text) in [
+        ("commondir", "/tmp/other/.git\n"),
+        ("config.worktree", "[core]\n\tbare = false\n"),
+        ("objects/info/alternates", "/tmp/other/.git/objects\n"),
+    ] {
+        let _home = crate::sandbox::local::OwnConfigHome::new();
+        let dir = tempfile::tempdir().unwrap();
+        let refused = made_with(dir.path(), move |point, root| {
+            if point == "config" {
+                let at = root.join(".git").join(name);
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(at, text).unwrap();
+            }
+        });
+        let said = refused.expect_err(name);
+        assert!(said.contains(name), "{name}: {said}");
+        assert!(
+            !dir.path().join(".git").exists(),
+            "{name}: the .git purlis made was left"
+        );
     }
 }
 

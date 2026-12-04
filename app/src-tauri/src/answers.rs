@@ -17,12 +17,14 @@
 //! - [`record_root_git`] is the person's press of "Record this repository" (#8761): the Notice's way out
 //!   where the project's committed policy reads strict because the `.git` at its folder is not the
 //!   one purlis recorded. The window's alone for the same reason. **Refused while a chat of the
-//!   project runs without that `.git` held** (#8892, [`crate::chats::Chats::unheld_root_git`]):
-//!   the Notice offers Restart chats first, then the press. What the `.git` holds when the person
-//!   presses is theirs to vouch for, as in #8761; after it no chat can write it.
-//! - [`chats_hold_root_git`] is Publish's wait (#8892): with the `.git` it made standing, empty,
-//!   each chat of the project running without it held is restarted at its next pause, and
-//!   Publish goes on to `git init` only once every chat holds it.
+//!   project runs whose sandbox purlis cannot vouch for** (#8892,
+//!   [`crate::chats::Chats::unheld_root_git`]): every chat this build starts is denied the `.git`
+//!   whether or not it stands, but one put back running from a session host is the run it was,
+//!   perhaps started by an earlier purlis that denied it only where it stood. The Notice offers
+//!   Restart chats first, then the press. What the `.git` holds when the person presses is theirs
+//!   to vouch for, as in #8761; after it no chat can write it.
+//! - [`refused_while_unheld`] is also Publish's check (#8892), with the `.git` it made standing,
+//!   before `git init` fills it.
 
 use purlis_core::secrets::answers::{self, Device, Import, State};
 
@@ -62,12 +64,14 @@ pub struct AnswersShown {
     /// recorded (#8761): the project's committed policy reads strict until the person records it.
     pub root_git_unrecorded: bool,
     /// Whether the record of the `.git` at the project's folder was written and purlis has not
-    /// yet seen every chat of the project hold it since (#8892): the committed policy reads
-    /// strict until it has.
+    /// yet looked again since (#8892): crash safety, cleared once no chat runs whose sandbox
+    /// purlis cannot vouch for. The committed policy reads strict until it is.
     pub root_git_settling: bool,
-    /// **The chats of the project, by number, whose program runs without the `.git` at its
-    /// folder held** (#8892): they could still write it, so Record this repository is refused
-    /// until each has restarted, and the Notice's Restart chats restarts them.
+    /// **The chats of the project, by number, whose sandbox purlis cannot vouch for** (#8892):
+    /// each kept running from before this window opened, perhaps started by an earlier purlis
+    /// that held the `.git` at its folder only where it stood. Record this repository and
+    /// Publish are refused until each has restarted, and the Notice's Restart chats restarts
+    /// them.
     pub root_git_unheld: Vec<u32>,
     /// Whether the repository the project's folder is in, above it, is not one purlis recorded,
     /// or a `.git` stands between the folder and it (#8892): the committed policy reads strict,
@@ -241,11 +245,11 @@ pub(crate) async fn record_root_git(
         "record_root_git",
         "recording the project's .git",
         move || {
-            refused_while_unheld(held.chats())?;
+            refused_while_unheld(held.chats(), "purlis did not record the repository")?;
             answers::record_root_git(&press, &root).map_err(|why| {
                 format!("purlis could not record the project's .git, so nothing changed: {why}")
             })?;
-            // Every chat holds it: the mark goes at once.
+            // Every chat running holds it: the mark, crash safety alone, goes at once.
             held.chats().settle_root_git();
             Ok(read(&root, held.chats()))
         },
@@ -253,26 +257,30 @@ pub(crate) async fn record_root_git(
     .await
 }
 
-/// **Why the person's press of Record this repository is refused now, if it is** (#8892): a chat
-/// of the project runs without the `.git` at its folder held, or one is starting. Nothing is
-/// recorded then.
-pub(crate) fn refused_while_unheld(chats: &crate::chats::Chats) -> Result<(), String> {
+/// **Why the person's press of Record this repository, or Publish, is refused now, if it is**
+/// (#8892): a chat of the project runs whose sandbox purlis cannot vouch for
+/// ([`crate::chats::Chats::unheld_root_git`]). Nothing is recorded then. The sentence, after
+/// `lead` ("purlis did not record the repository"), names each chat and says to restart it; it
+/// ends with the one limit purlis does not look for: a program a chat left running keeps the
+/// sandbox it started in.
+pub(crate) fn refused_while_unheld(chats: &crate::chats::Chats, lead: &str) -> Result<(), String> {
     let unheld = chats.unheld_root_git();
-    if !unheld.is_empty() {
-        return Err(format!(
-            "purlis did not record the repository: {} started before it and can still write \
-             to it. Press Restart chats, and record it once they have started again.",
-            chats_named(&unheld)
-        ));
+    if unheld.is_empty() {
+        return Ok(());
     }
-    if chats.starts_under_way() {
-        return Err(
-            "purlis did not record the repository: a chat of this project is starting. Try \
-             again once it has started."
-                .to_owned(),
-        );
-    }
-    Ok(())
+    let one = unheld.len() == 1;
+    let (they, them, have) = if one {
+        ("it", "it", "it has")
+    } else {
+        ("they", "them", "they have")
+    };
+    Err(format!(
+        "{lead}: {} kept running from before this window opened, so purlis cannot tell that \
+         {they} cannot write the project's repository. Restart {them} (Restart chats), or end \
+         {them}, and try again once {have} started again. If a chat may have left a program \
+         running, restart purlis first.",
+        chats_named(&unheld),
+    ))
 }
 
 /// The chats numbered `sessions`, as a sentence names them: "chat 3", "chats 3 and 5",
@@ -283,92 +291,6 @@ fn chats_named(sessions: &[u32]) -> String {
         [] => "no chat".to_owned(),
         [one] => format!("chat {one}"),
         [first @ .., last] => format!("chats {} and {last}", first.join(", ")),
-    }
-}
-
-/// **How long Publish waits for the project's chats to hold the `.git` it made** (#8892): a chat
-/// restarts at its next pause, so one in a long turn may not come back in it, and Publish then
-/// stops and takes the `.git` back rather than fill one a chat can still write.
-pub(crate) const HOLD_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// How long a restart's old run may still have programs left once its close returned: its
-/// process group is hung up at the close and killed half a second later (`purlis_terminal`'s
-/// `HANGUP_GRACE`), on a thread of its own. Waited out once after any restart, before Publish
-/// goes on.
-const OLD_RUNS_GONE: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// How often Publish looks again while it waits.
-const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
-
-/// What Publish's wait ([`chats_hold_root_git`]) does with the project's chats: the window's own
-/// acts, a test's stand-ins.
-pub(crate) struct Restarts<'a> {
-    /// Whether chat `session` is at a pause between turns, where a restart cuts nothing off.
-    pub(crate) at_a_pause: &'a dyn Fn(u32) -> bool,
-    /// Restarts chat `session` on its conversation: the new run's number, or none where it is
-    /// not restarted yet and still owed it.
-    pub(crate) restart: &'a dyn Fn(u32) -> Result<Option<u32>, String>,
-    /// Whether the person called Publish off.
-    pub(crate) called_off: &'a dyn Fn() -> bool,
-}
-
-/// **Every chat of the project holds its root `.git`, or Publish stops** (#8892): each chat that
-/// runs without it held ([`crate::chats::Chats::unheld_root_git`]) is owed a restart and
-/// restarted at its next pause, and this waits, at most `wait`, until none runs without it and no
-/// start is under way, then the old runs' process groups' grace. The error, the sentence
-/// Publish says, names the chats that did not come back holding it.
-pub(crate) fn chats_hold_root_git(
-    chats: &crate::chats::Chats,
-    how: &Restarts<'_>,
-    wait: std::time::Duration,
-) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + wait;
-    let mut old_runs_gone_at: Option<std::time::Instant> = None;
-    let mut trouble: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
-    loop {
-        if (how.called_off)() {
-            return Err("you cancelled it".to_owned());
-        }
-        let unheld = chats.owe_restart_for_root_git();
-        if unheld.is_empty() && !chats.starts_under_way() {
-            match old_runs_gone_at {
-                Some(at) if std::time::Instant::now() < at => {}
-                _ => return Ok(()),
-            }
-        }
-        for session in &unheld {
-            if !(how.at_a_pause)(*session) {
-                continue;
-            }
-            match (how.restart)(*session) {
-                Ok(Some(_)) => {
-                    trouble.remove(session);
-                    old_runs_gone_at = Some(std::time::Instant::now() + OLD_RUNS_GONE);
-                }
-                Ok(None) => {}
-                Err(why) => {
-                    trouble.insert(*session, why);
-                }
-            }
-        }
-        if std::time::Instant::now() >= deadline {
-            let mut said = if unheld.is_empty() {
-                "a chat of this project was still starting".to_owned()
-            } else {
-                format!(
-                    "{} did not start again with the project's .git held within {} seconds, so \
-                     it could still write it",
-                    chats_named(&unheld),
-                    wait.as_secs()
-                )
-            };
-            for (session, why) in trouble.iter().filter(|(one, _)| unheld.contains(one)) {
-                said.push_str(&format!(" (chat {session}: {why})"));
-            }
-            said.push_str(". Let each chat finish its turn, or end it, then Retry");
-            return Err(said);
-        }
-        std::thread::sleep(LOOK_AGAIN);
     }
 }
 

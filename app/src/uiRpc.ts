@@ -3525,14 +3525,16 @@ export type AnswersShown = {
 	root_git_unrecorded: boolean,
 	/**
 	 *  Whether the record of the `.git` at the project's folder was written and purlis has not
-	 *  yet seen every chat of the project hold it since (#8892): the committed policy reads
-	 *  strict until it has.
+	 *  yet looked again since (#8892): crash safety, cleared once no chat runs whose sandbox
+	 *  purlis cannot vouch for. The committed policy reads strict until it is.
 	 */
 	root_git_settling: boolean,
 	/**
-	 *  **The chats of the project, by number, whose program runs without the `.git` at its
-	 *  folder held** (#8892): they could still write it, so Record this repository is refused
-	 *  until each has restarted, and the Notice's Restart chats restarts them.
+	 *  **The chats of the project, by number, whose sandbox purlis cannot vouch for** (#8892):
+	 *  each kept running from before this window opened, perhaps started by an earlier purlis
+	 *  that held the `.git` at its folder only where it stood. Record this repository and
+	 *  Publish are refused until each has restarted, and the Notice's Restart chats restarts
+	 *  them.
 	 */
 	root_git_unheld: number[],
 	/**
@@ -14479,8 +14481,7 @@ export type RequestRef = {
 
 /**
  *  **A chat the core started again, or ended, because its project's Claude Code settings no
- *  longer pass**, as the window redraws it. Also a chat Publish started again so that its
- *  sandbox holds the `.git` Publish made (#8892).
+ *  longer pass**, as the window redraws it.
  */
 export type Rescreened = {
 	plane: PlaneId,

@@ -14222,165 +14222,74 @@ fn running_in(chats: &Chats, session: u32, project: &Path, holds: bool) {
     ));
 }
 
-/// #8892: only a chat whose sandbox holds the project's root `.git` counts as holding it; one
-/// started without the sandbox, a shell, and every chat where no `.git` stands are left out.
+/// #8892, round 3: every sandbox this build compiles denies the project's root `.git`, so only a
+/// sandboxed chat whose start this window did not record holding it (one kept running from
+/// before the window opened) is unheld, and whatever stands at the root now: a `.git` moved
+/// aside, or none yet, never takes it off the list. A shell, a chat run without the sandbox and
+/// a runner's chat are left out, each on purpose.
 #[test]
-fn a_chat_counts_as_holding_the_root_git_only_where_its_sandbox_holds_it() {
+fn only_a_chat_whose_start_is_not_on_record_holding_the_root_git_is_unheld() {
     let project = tempfile::tempdir().expect("a project");
     let chats = Chats::new().in_project(project.path());
+    // Put back running: its start's hold is not on record.
     running_in(&chats, 1, project.path(), false);
+    // Started by this window: its sandbox denies the `.git`.
     running_in(&chats, 2, project.path(), true);
+    // Put back from a host whose record cannot be read: taken as sandboxed, and not vouched for.
     open_without_a_program(&chats, 3);
-    lock(&chats.open).get_mut(&3).expect("open").confines = None;
+    // A shell.
     open_without_a_program(&chats, 4);
     lock(&chats.open).get_mut(&4).expect("open").harness = None;
-    assert!(
-        chats.unheld_root_git().is_empty(),
-        "no .git: nothing to hold"
-    );
+    // Run without the sandbox, by the person's opt-out.
+    running_in(&chats, 5, project.path(), false);
+    lock(&chats.open).get_mut(&5).expect("open").ran =
+        Some(purlis_session_protocol::session::RunSandbox::Off);
+    // A runner's chat, in the runner's own copy of the project.
+    running_in(&chats, 6, project.path(), false);
+    lock(&chats.open)
+        .get_mut(&6)
+        .expect("open")
+        .composed_by_its_host = true;
+
+    assert_eq!(chats.unheld_root_git(), [1, 3], "no .git stands yet");
     std::fs::create_dir(project.path().join(".git")).expect("a .git");
     assert_eq!(chats.unheld_root_git(), [1, 3]);
+    std::fs::rename(project.path().join(".git"), project.path().join("aside")).expect("aside");
+    assert_eq!(chats.unheld_root_git(), [1, 3], "the .git moved aside");
     chats.its_program_ended(1);
     assert_eq!(
         chats.unheld_root_git(),
         [3],
         "a program that ended writes nothing"
     );
-    for session in [1, 2, 3, 4] {
+    for session in [1, 2, 3, 4, 5, 6] {
         chats.close(session).ok();
     }
 }
 
-/// #8892, the review's second finding: a chat moves the `.git` aside during its turn, its
-/// replacement is compiled while none stands and so holds nothing, and the `.git` comes back.
-/// The replacement is unheld, so nothing settles and the press is refused.
+/// #8892, round 3: a chat kept running from before the window opened refuses the press of
+/// Record this repository and Publish, each naming it and saying to restart it, until a run the
+/// window started holding the `.git` replaces it.
 #[test]
-fn a_replacement_that_starts_unheld_does_not_settle() {
+fn a_chat_kept_running_from_before_the_window_refuses_record_and_publish_until_it_restarts() {
     let project = tempfile::tempdir().expect("a project");
-    let dot_git = project.path().join(".git");
-    std::fs::create_dir(&dot_git).expect("a .git");
-    let chats = Chats::new().in_project(project.path());
-    running_in(&chats, 1, project.path(), false);
-    assert_eq!(chats.unheld_root_git(), [1]);
-
-    std::fs::rename(&dot_git, project.path().join("aside")).expect("moved aside");
-    // Its replacement starts: compiled with no `.git` there, so it holds none.
-    running_in(&chats, 2, project.path(), false);
-    chats.close(1).ok();
-    std::fs::rename(project.path().join("aside"), &dot_git).expect("moved back");
-
-    assert_eq!(
-        chats.unheld_root_git(),
-        [2],
-        "the replacement does not hold it"
-    );
-    let refused = crate::answers::refused_while_unheld(&chats).expect_err("refused");
-    assert!(refused.contains("chat 2"), "{refused}");
-    assert!(refused.contains("Press Restart chats"), "{refused}");
-
-    // Only a replacement compiled with the `.git` standing holds it.
-    running_in(&chats, 3, project.path(), true);
-    chats.close(2).ok();
-    assert!(chats.unheld_root_git().is_empty());
-    crate::answers::refused_while_unheld(&chats).expect("every chat holds it");
-    chats.close(3).ok();
-}
-
-/// #8892: a start whose sandbox was compiled before the `.git` stood is counted under way, and
-/// while one is, nothing settles and the press is refused; one that would start unheld is
-/// refused before its program runs.
-#[test]
-fn a_start_under_way_is_counted_and_one_compiled_before_the_git_stood_is_refused() {
-    let project = tempfile::tempdir().expect("a project");
-    let chats = Chats::new().in_project(project.path());
-    {
-        let _under_way = UnderWay::new(&chats.starts_under_way);
-        assert!(chats.starts_under_way());
-        let refused = crate::answers::refused_while_unheld(&chats).expect_err("a start");
-        assert!(refused.contains("is starting"), "{refused}");
-    }
-    assert!(!chats.starts_under_way());
-    crate::answers::refused_while_unheld(&chats).expect("nothing under way");
-
-    assert!(!misses_the_root_git(project.path(), None), "none stands");
     std::fs::create_dir(project.path().join(".git")).expect("a .git");
-    assert!(misses_the_root_git(project.path(), None));
-    assert!(!misses_the_root_git(
-        project.path(),
-        Some(&project.path().join(".git"))
-    ));
-}
-
-/// The stand-ins for the window's restart in Publish's wait: chat `session` restarted is closed
-/// and its new run, numbered ten more, started holding the `.git`.
-fn restarted_holding(chats: &Chats, project: &Path, session: u32) -> Result<Option<u32>, String> {
-    let told = lock(&chats.owed).remove(&session).unwrap_or_default();
-    assert_eq!(told, [GIT_RECORDED], "owed its restart for the .git");
-    running_in(chats, session + 10, project, true);
-    chats.close(session).ok();
-    Ok(Some(session + 10))
-}
-
-/// #8892: Publish end to end on the chats' side: a chat running without the `.git` held is
-/// owed a restart, restarted at its pause, and Publish goes on only once its new run holds it.
-#[test]
-fn publish_restarts_a_running_chat_and_goes_on_once_it_holds_the_git() {
-    let project = tempfile::tempdir().expect("a project");
-    std::fs::create_dir(project.path().join(".git")).expect("the .git Publish made");
     let chats = Chats::new().in_project(project.path());
-    running_in(&chats, 1, project.path(), false);
-    running_in(&chats, 2, project.path(), true);
-    let restarted = std::cell::RefCell::new(Vec::new());
-    let held = crate::answers::chats_hold_root_git(
-        &chats,
-        &crate::answers::Restarts {
-            at_a_pause: &|_| true,
-            restart: &|session| {
-                restarted.borrow_mut().push(session);
-                restarted_holding(&chats, project.path(), session)
-            },
-            called_off: &|| false,
-        },
-        std::time::Duration::from_secs(10),
-    );
-    assert_eq!(held, Ok(()));
-    assert_eq!(*restarted.borrow(), [1], "only the unheld chat");
-    assert!(chats.unheld_root_git().is_empty());
-    for session in [2, 11] {
-        chats.close(session).ok();
+    running_in(&chats, 4, project.path(), false);
+    for lead in [
+        "purlis did not record the repository",
+        "purlis did not publish the project",
+    ] {
+        let refused = crate::answers::refused_while_unheld(&chats, lead).expect_err(lead);
+        assert!(refused.starts_with(lead), "{refused}");
+        assert!(refused.contains("chat 4"), "{refused}");
+        assert!(refused.contains("Restart chats"), "{refused}");
+        assert!(refused.contains("restart purlis first"), "{refused}");
     }
-}
-
-/// #8892: a chat that stays in its turn is never restarted mid-turn, and Publish stops once its
-/// wait is over, naming it; Cancel stops it too.
-#[test]
-fn publish_stops_naming_a_chat_that_does_not_come_back_holding_the_git() {
-    let project = tempfile::tempdir().expect("a project");
-    std::fs::create_dir(project.path().join(".git")).expect("the .git Publish made");
-    let chats = Chats::new().in_project(project.path());
-    running_in(&chats, 3, project.path(), false);
-    let said = crate::answers::chats_hold_root_git(
-        &chats,
-        &crate::answers::Restarts {
-            at_a_pause: &|_| false,
-            restart: &|_| panic!("restarted mid-turn"),
-            called_off: &|| false,
-        },
-        std::time::Duration::from_millis(300),
-    )
-    .expect_err("stopped");
-    assert!(said.contains("chat 3 did not start again"), "{said}");
-    assert!(said.contains("then Retry"), "{said}");
-    let said = crate::answers::chats_hold_root_git(
-        &chats,
-        &crate::answers::Restarts {
-            at_a_pause: &|_| true,
-            restart: &|_| Ok(None),
-            called_off: &|| true,
-        },
-        std::time::Duration::from_secs(10),
-    )
-    .expect_err("called off");
-    assert_eq!(said, "you cancelled it");
-    chats.close(3).ok();
+    // Its restart: a run this window started, whose sandbox denies the `.git`.
+    running_in(&chats, 7, project.path(), true);
+    chats.close(4).ok();
+    crate::answers::refused_while_unheld(&chats, "purlis did not record the repository")
+        .expect("every chat running holds it");
+    chats.close(7).ok();
 }

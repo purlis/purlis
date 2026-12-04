@@ -1,17 +1,17 @@
 ### Security
 
-- **purlis records a project's repository only once no chat can write it.** A chat's sandbox
-  keeps it from writing the project's repository only where that repository was there when the
-  chat started. Publish now makes the repository's folder first, restarts each chat of the
-  project that started before it (at its next pause), and fills and records the repository only
-  once every chat holds it; a chat that does not come back within two minutes stops Publish,
-  which takes the folder away again and names the chat. Record this repository is refused while
-  such a chat runs: its notice offers Restart chats first. A chat whose start began before the
-  repository appeared is refused and started again with it held.
+- **No chat can write a project's repository, even one made after the chat started.** Every
+  sandboxed chat is kept from the `.git` at the project's folder whether or not it was there
+  when the chat started, so the repository Publish makes, or one you make yourself, is never
+  one a chat wrote. Record this repository and Publish are refused while a chat kept running
+  from before the window opened runs, naming it; its notice offers Restart chats. A program a
+  chat left running keeps its sandbox: if one may be, restart purlis before you publish.
+  Record this repository refuses a `.git` that is a file or a link.
 - **Publish makes a repository only of the empty folder it made.** It checks that nothing was
-  put in that folder before git fills it, that the repository's config holds exactly what
-  `git init` writes, and that the config is unchanged right before the commit and the push. A
-  failed or refused start takes the folder away again, so Retry works.
+  put in that folder before git fills it, that the repository holds only what `git init`
+  writes, its config exactly the keys `git init` writes, and that the config is unchanged right
+  before the commit and the push, which names the new repository's address itself. A failed or
+  refused Publish takes the folder away again, so Retry works.
 - **A project inside a repository purlis did not record says so.** Where a .git stands between
   the project's folder and the repository it is in, or that repository is not one purlis
   recorded, the project's notice says why it runs as strict and what to do.

@@ -5409,20 +5409,30 @@ write into this folder cannot make its own text arrive as the person's.
   the press. Save and update keep the root's `.git` folder as it is, so they leave the record
   alone. The cost: a person's own `git init` at a plane's root after it was registered reads
   strict, with a Notice, until they press.
+- **Who can write the root's `.git`** (#8892): every sandbox purlis compiles for a chat, of
+  every harness, denies writing the plane root's `.git` and what is below it, whether a `.git`
+  stands there as the chat starts or not, and whatever it is (a folder, a file, a link), and on
+  macOS under every spelling of its name. So a `.git` made at the root later, by Publish or the
+  person, is one no chat started by this build could have written. A chat kept running from
+  before the window opened (from a session host, perhaps started by an earlier purlis that
+  denied the `.git` only where it stood) is not vouched for: while one runs, the press and
+  Publish are refused, naming it. A program a chat left running keeps the sandbox it started
+  in; purlis does not look for one, and says to restart purlis first where one may be.
+- **Recorded only as a folder** (#8892): the press refuses a root `.git` that is a file or a
+  link, which names a repository elsewhere.
 - **Settling** (#8892): every write of the record of a `.git` after registration (Publish's
-  init, the press) also writes `settling`, in milliseconds since the Unix epoch: the time it was
-  written, and never less than one past the mark the file held, so a clock stepped back cannot
-  make a later mark one an earlier look takes away. A record of `none` (Publish's take-back)
-  writes none. A chat's sandbox holds the root's `.git` only where it stood when the chat
-  started, so the app writes such a record only once every chat of the plane running then holds
-  it: Publish restarts them between making the `.git` and `git init`, and the press is refused
-  until they have restarted. While `settling` stands the committed read is **strict** for every
-  reader. The field is crash safety: the app takes it away (`answers::root_git_settled`) only
-  once every chat running holds the `.git`, no start is under way, and the `.git` standing at
-  the root is still the one recorded; a mark written later than the one it looked at stays. A
-  mark left by an app that quit first is looked at again at the window's next read of the
-  plane's answers. The field is absent where nothing settles; a registration keeps whatever the
-  file held.
+  init, the press) also writes `settling`, a mark one past the highest the plane's files hold in
+  `settling` or `marked`, and the same number in `marked`, which a settle leaves: so a write is
+  later than every look before it, whatever the clock says. Marks written by a build that
+  counted milliseconds since the Unix epoch are larger than any count, and the count goes on
+  from them. A record of `none` (Publish's take-back) writes no `settling`. While `settling`
+  stands the committed read is **strict** for every reader. The field is crash safety: the app
+  writes a record only where no chat runs that it cannot vouch for, and takes the mark away
+  (`answers::root_git_settled`) at once after, where none does and the `.git` standing at the
+  root is still the one recorded; a mark written later than the one it looked at stays. A mark
+  left by an app that quit first is looked at again at the window's next read of the plane's
+  answers. Both fields are absent where never written; a registration keeps whatever the file
+  held.
 - **Status:** **internal** — **purlis only**.
 - **Tier:** Machine, device-bound — never synced. **The list is rebuildable** (the app writes a
   plane's path again at the next commit or open that registers it); **the record of the root's
@@ -5430,8 +5440,8 @@ write into this folder cannot make its own text arrive as the person's.
   reads strict until the person's press records the `.git` again.
 - **Written by:** `purlis_core::secrets::answers::register`, in the app's own process alone,
   after the registry holds the plane, and `answers::record_root_git` (the person's press) and
-  `answers::follow_own_git_act` (Publish), and `answers::root_git_settled` (the app, once the
-  chats have restarted). **Read by:** `answers::anchored_roots`, by the hook;
+  `answers::follow_own_git_act` (Publish), and `answers::root_git_settled` (the app, once no
+  chat it cannot vouch for runs). **Read by:** `answers::anchored_roots`, by the hook;
   `answers::root_git_as_recorded`, by every committed read (`worktree::link::of_own`,
   `enforcement::committed_files`).
 

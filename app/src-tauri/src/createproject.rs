@@ -359,7 +359,7 @@ pub async fn publish_project(
     let kind = Kind::from(ask.forge);
     let off = start_running()?;
     let stopped = Arc::clone(&off);
-    let hold = chats_hold_what_publish_makes(&held, planes.restarted_teller(), &plane, &off);
+    let hold = chats_hold_what_publish_makes(&held);
     let answer = tauri::async_runtime::spawn_blocking(move || {
         let Some((host, backend)) = forge_for(kind, "publish")? else {
             return Err(format!(
@@ -416,8 +416,8 @@ pub async fn publish_project(
             Ok(Created::CalledOff { kept, .. }) => keep(asked, kept.as_ref()),
             Err(refused) => keep(asked, refused.kept.as_deref()),
         }
-        // Its chats were made to hold the `.git` before it was recorded (#8892): the record
-        // settles now, where every chat still holds it.
+        // No chat could write the `.git` it recorded (#8892): the mark, crash safety alone,
+        // goes now.
         held.chats().settle_root_git();
         Ok(made)
     })
@@ -445,44 +445,18 @@ pub fn cancel_create_project() {
     }
 }
 
-/// **What makes every chat of the project `held` hold the `.git` Publish makes** (#8892): each
-/// that runs without it is restarted at its next pause by the window's own restart, and the
-/// window is told to redraw it as after any restart the core made
-/// ([`crate::projectsettings::Rescreened`]); Publish waits for them
-/// ([`crate::answers::chats_hold_root_git`]), and stops where the person calls it off (`off`).
+/// **The check Publish makes of the project `held`'s chats** (#8892), with the `.git` it made
+/// standing and before `git init` fills it: every chat this build starts is denied that `.git`
+/// whether or not it stood, so only a chat kept running from before this window opened, whose
+/// sandbox purlis cannot vouch for, refuses it ([`crate::answers::refused_while_unheld`]).
+/// Nothing is restarted or waited for: the sentence names the chats, and Publish takes the
+/// `.git` back.
 fn chats_hold_what_publish_makes(
     held: &Arc<crate::planes::Held>,
-    told: crate::projectsettings::Teller,
-    plane: &PlaneId,
-    off: &Arc<AtomicBool>,
 ) -> purlis_core::publishproject::Hold {
-    let (held, plane, off) = (Arc::clone(held), plane.clone(), Arc::clone(off));
+    let held = Arc::clone(held);
     Box::new(move |_root| {
-        let restart = |session: u32| {
-            let size = held.chats().last_size(session);
-            match held.restart_chat(session, size, crate::planes::When::AtAPause)? {
-                crate::planes::Restarted::Started(started) => {
-                    told(crate::projectsettings::Rescreened {
-                        plane: plane.clone(),
-                        session,
-                        chat: crate::drawn(&held, started).ok(),
-                        notices: held.chats().start_notes(started),
-                        ended: None,
-                    });
-                    Ok(Some(started))
-                }
-                crate::planes::Restarted::NotYet(_) => Ok(None),
-            }
-        };
-        crate::answers::chats_hold_root_git(
-            held.chats(),
-            &crate::answers::Restarts {
-                at_a_pause: &|session| !held.board().glance(session).in_its_turn(),
-                restart: &restart,
-                called_off: &|| off.load(Ordering::SeqCst),
-            },
-            crate::answers::HOLD_WAIT,
-        )
+        crate::answers::refused_while_unheld(held.chats(), "purlis did not publish the project")
     })
 }
 

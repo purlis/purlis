@@ -82,6 +82,13 @@ it started when the folder was none. A repo GitHub would not delete is kept, emp
 says so with a link to its settings, and **Retry** pushes into it. Once published, the line is
 gone.
 
+No chat can write the repository Publish makes: every sandboxed chat is kept from the project's
+`.git`, whether or not it was there when the chat started. A chat kept running from before the
+window opened (one an earlier purlis may have started) refuses Publish, which names it: restart
+it or end it, then **Retry**. One limit purlis does not look for: a program a chat started and
+left running keeps the sandbox it started in. If a chat may have left something running,
+restart purlis before you publish.
+
 Under **On this machine**, the page shows which harnesses it found and whether each is signed
 in.
 
