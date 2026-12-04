@@ -270,7 +270,10 @@ impl Schedule {
     /// #8868): a merge told while a run is out, with the shown timer due, would otherwise ask
     /// `by_head` of every ahead branch whose answer the cache lacks. Joined, they run cache
     /// only, and the merge's folders, still due until a fresh run answers them, are handed on
-    /// again at the repo's next read.
+    /// again at the repo's next read. The rule is any fresh `Folders` part's, not only a
+    /// merge's: a `ChatClosed`, `You` or `Prune` on a folder folded into the shown timer's
+    /// sweep runs cache only too, and is asked of at the timer's next fresh run, at most one
+    /// interval later. The shown timer alone still asks of every ahead folder the cache lacks.
     fn queue(&mut self, pending: Pending, at: Timestamp) {
         self.queued = Some(match self.queued.take() {
             None => Queued { pending, at },

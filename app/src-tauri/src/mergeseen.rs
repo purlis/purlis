@@ -40,7 +40,7 @@ use purlis_core::forge::poll::WatchKey;
 use purlis_core::forge::pr::Polled;
 use purlis_core::forge::{Caller, ForgeError};
 use purlis_core::sweep::merges::Watermark;
-use purlis_core::sweep::{Folder, Scope, Trigger};
+use purlis_core::sweep::{Folder, Limits, Scope, Trigger};
 
 use crate::mergewatch::{CloneAt, Hears, MergeWatches, Read};
 
@@ -70,7 +70,7 @@ pub(crate) struct MergesSeen {
     fetches: Fetches,
     /// The shared clock a failing fetch's next try is read on.
     time: Arc<dyn Time>,
-    limits: purlis_core::sweep::Limits,
+    limits: Limits,
     watches: OnceLock<Weak<MergeWatches>>,
     state: Mutex<State>,
 }
@@ -125,25 +125,27 @@ fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl MergesSeen {
+    /// `limits` are the sweepers': a failing fetch waits by their `merge_fetch_retry`.
     pub(crate) fn new(
         heads: Arc<dyn Heads>,
         fetches: Fetches,
         time: Arc<dyn Time>,
+        limits: Limits,
     ) -> Arc<MergesSeen> {
         Arc::new(MergesSeen {
             heads,
             fetches,
             time,
-            limits: purlis_core::sweep::Limits::default(),
+            limits,
             watches: OnceLock::new(),
             state: Mutex::default(),
         })
     }
 
     /// **The app's**: the forge's own `by_head`, and `fetch_remote` of the clone's `origin`,
-    /// on the app's one clock `time`.
-    pub(crate) fn for_the_app(time: Arc<dyn Time>) -> Arc<MergesSeen> {
-        Self::new(Arc::new(OfTheForge), Arc::new(fetch_origin), time)
+    /// on the app's one clock `time`, with the sweepers' `limits`.
+    pub(crate) fn for_the_app(time: Arc<dyn Time>, limits: Limits) -> Arc<MergesSeen> {
+        Self::new(Arc::new(OfTheForge), Arc::new(fetch_origin), time, limits)
     }
 
     /// What the merge watches tell: each read, heard here.
@@ -320,6 +322,8 @@ impl MergesSeen {
         };
         for at in due {
             let fetched = (self.fetches)(&at);
+            // The next try counts from the fetch's end: a fetch may take `git::NETWORK`.
+            let now = self.time.monotonic();
             let mut state = lock(&self.state);
             match fetched {
                 Ok(()) => {

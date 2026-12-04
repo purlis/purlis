@@ -46,12 +46,12 @@ impl Heads for NoRequest {
 /// Each fetch made, by clone.
 type Fetched = Arc<Mutex<Vec<CloneAt>>>;
 
-/// A fetch that counts each clone it fetches and answers `ok`.
-fn fetching(fetched: &Fetched, ok: bool) -> Fetches {
-    let fetched = Arc::clone(fetched);
+/// A fetch that counts each clone it fetches and answers as `ok` says at the time.
+fn fetching(fetched: &Fetched, ok: &Arc<Mutex<bool>>) -> Fetches {
+    let (fetched, ok) = (Arc::clone(fetched), Arc::clone(ok));
     Arc::new(move |at: &CloneAt| {
         fetched.lock().unwrap().push(at.clone());
-        if ok {
+        if *ok.lock().unwrap() {
             Ok(())
         } else {
             Err("origin did not answer".to_owned())
@@ -114,6 +114,8 @@ struct Bench {
     seen: Arc<MergesSeen>,
     watches: Arc<MergeWatches>,
     fetched: Fetched,
+    /// Whether the fake fetch succeeds.
+    ok: Arc<Mutex<bool>>,
     handed: Handed,
     asked: Asked,
     /// The sweeper's hold of `PLANE` in the watches, and its registration with the consumer.
@@ -127,11 +129,13 @@ impl Bench {
         let clock = Arc::new(VirtualClock::new(1_800_000_000_000, 0));
         let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
         let fetched = Fetched::default();
+        let ok = Arc::new(Mutex::new(fetch_ok));
         let asked = Asked::default();
         let seen = MergesSeen::new(
             Arc::new(NoRequest(Arc::clone(&asked))),
-            fetching(&fetched, fetch_ok),
+            fetching(&fetched, &ok),
             Arc::clone(&clock) as Arc<dyn purlis_core::forge::budget::Time>,
+            Limits::default(),
         );
         seen.attach(&watches);
         let handed = Handed::default();
@@ -142,6 +146,7 @@ impl Bench {
             seen,
             watches,
             fetched,
+            ok,
             handed,
             asked,
             held,
@@ -357,6 +362,45 @@ fn one_match_or_three_fetch_the_base_once() {
     unchanged();
     assert_eq!(failing.fetches(), 3);
     assert!(failing.handed().is_empty(), "{:?}", failing.handed());
+
+    // The wait stops doubling at the cap: past it, one read inside a cap fetches nothing and
+    // the first read after a cap fetches again, however many failures came before.
+    let cap = u64::try_from(Limits::default().merge_fetch_retry_cap.as_millis()).unwrap();
+    for _ in 0..8 {
+        failing.clock.advance(cap);
+        unchanged();
+    }
+    let at_cap = failing.fetches();
+    failing.clock.advance(cap - 1);
+    unchanged();
+    assert_eq!(failing.fetches(), at_cap, "no fetch inside the cap");
+    failing.clock.advance(1);
+    unchanged();
+    assert_eq!(
+        failing.fetches(),
+        at_cap + 1,
+        "the wait is the cap, no longer"
+    );
+
+    // A fetch that succeeds clears the backoff: the next failure waits the first step again.
+    let ok = Arc::clone(&failing.ok);
+    *ok.lock().unwrap() = true;
+    failing.clock.advance(cap);
+    unchanged();
+    assert!(
+        failing.seen.due().is_empty(),
+        "the fetch made hands them on"
+    );
+    *ok.lock().unwrap() = false;
+    failing.hear(vec![closed(20, "one", true, "2026-12-01T12:00:00Z")]);
+    let failed_again = failing.fetches();
+    failing.clock.advance(retry);
+    unchanged();
+    assert_eq!(
+        failing.fetches(),
+        failed_again + 1,
+        "after a success, the first step again"
+    );
 }
 
 #[test]
@@ -405,10 +449,35 @@ fn a_project_held_again_asks_by_head_once_for_a_merge() {
     // The old sweeper ends, as `TellsTheWatches` lets go.
     bench.watches.let_go(Path::new(PLANE), old.0);
     bench.seen.let_go(Path::new(PLANE), old.1);
-    // The new sweeper's next listing.
-    bench
-        .watches
-        .listed(Path::new(PLANE), "alpha", &listing(&["lane"]));
+    // Its end let go of nothing the new sweeper holds (review of #8868, round 2): the watches
+    // still hand out the new sweeper's cache, and its clone is still watched.
+    assert!(
+        Arc::ptr_eq(&bench.watches.cache(Path::new(PLANE)), &cache),
+        "the stale end removed the cache the new sweeper reads"
+    );
+    let api = CloneAt {
+        plane: PathBuf::from(PLANE),
+        ws: "alpha".into(),
+        repo: "api".into(),
+    };
+    assert!(
+        bench.watches.key_of(&api).is_some(),
+        "the stale end unwatched the new sweeper's clone"
+    );
+    // The new sweeper's next listing, with a repo first listed after the stale end.
+    let mut both = listing(&["lane"]);
+    both.repos.push("web".into());
+    both.folders.push(ListedFolder {
+        folder: Folder {
+            ws: "alpha".into(),
+            repo: "web".into(),
+            piece: "side".into(),
+        },
+        branch: Some("side".to_owned()),
+        path: PathBuf::from(format!("{PLANE}/alpha/web/side")),
+        gone: false,
+    });
+    bench.watches.listed(Path::new(PLANE), "alpha", &both);
 
     let run_again = |from: usize| {
         let handed = again.lock().unwrap().clone();
@@ -428,4 +497,30 @@ fn a_project_held_again_asks_by_head_once_for_a_merge() {
     );
     assert_eq!(handed.len(), 1, "one trigger: {handed:?}");
     assert_eq!(asked.len(), 1, "one by_head: {asked:?}");
+
+    // A merge on the repo first listed after the stale end: its clone binds into the new
+    // sweeper's cache, so its answer is kept where the next reads look, and it is asked once.
+    let web = WatchKey {
+        path: "acme/web".into(),
+        ..octocat_api()
+    };
+    let before = again.lock().unwrap().len();
+    bench.seen.heard(
+        &web,
+        &Ok(Polled::Changed(vec![closed(
+            9,
+            "side",
+            true,
+            "2026-12-01T11:00:00Z",
+        )])),
+    );
+    run_again(before);
+    for _ in 0..2 {
+        let before = again.lock().unwrap().len();
+        bench.seen.heard(&web, &Ok(Polled::Unchanged));
+        run_again(before);
+    }
+    let asked = bench.asked.lock().unwrap().clone();
+    let side = asked.iter().filter(|(branch, _)| branch == "side").count();
+    assert_eq!(side, 1, "one by_head for the later repo's merge: {asked:?}");
 }
