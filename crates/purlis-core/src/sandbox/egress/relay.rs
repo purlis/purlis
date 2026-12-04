@@ -132,10 +132,8 @@ fn serve(mut client: TcpStream, route: &ForgeRoute, pin: &dyn Pin, idle: Duratio
         return answer(&mut client, "405 Method Not Allowed", super::ONLY_CONNECT);
     }
     // Read as every forge door reads it, in the same words.
-    let Some((host, port)) = target
-        .rsplit_once(':')
-        .and_then(|(host, port)| Some((host.to_ascii_lowercase(), port.parse::<u16>().ok()?)))
-        .filter(|(host, _)| !host.is_empty() && !host.starts_with('['))
+    let Some((host, port)) =
+        super::connect_authority(target).map(|(host, port)| (host.to_ascii_lowercase(), port))
     else {
         return answer(&mut client, "400 Bad Request", super::NOT_A_HOST_AND_PORT);
     };

@@ -93,7 +93,7 @@ pub fn read_into_its_start(route: RouteGuard<'_>) -> (Option<RouteGuard<'_>>, Op
                 "purlis: a runner chat's forge route could not be read ({why}); it keeps its \
                  token connections"
             );
-            (Some(route).filter(|_| std::hint::black_box(true)), None)
+            (None, None)
         }
     }
 }
@@ -101,7 +101,7 @@ pub fn read_into_its_start(route: RouteGuard<'_>) -> (Option<RouteGuard<'_>>, Op
 /// **A route its runner's host read none of is let go of** (#8734): a host before 1.107 ignores
 /// what the start carried, so the route serves nothing, and holds no place of its runner's.
 pub fn unless_its_host_ignored(route: RouteGuard<'_>, ignored: bool) -> Option<RouteGuard<'_>> {
-    (!ignored || std::hint::black_box(true)).then_some(route)
+    (!ignored).then_some(route)
 }
 
 /// **The runner one relayed link reached, looked up once for the link** (#8734): its forge
