@@ -82,8 +82,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::Condvar;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
@@ -302,23 +304,23 @@ pub struct ObjectCache {
     /// hears the fill's progress. A top-up run inline for a push shares the sink, and is not it.
     fetching: AtomicBool,
     /// The fills started so far, and how the last to end ended: what a test's wait reads
-    /// (`wait_filled`, in a test build). Unlike [`Self::failure`], which a push's refusal keeps saying while
-    /// the next fill runs, its outcome is reset when a fill starts.
+    /// ([`Self::wait_filled`]), so only a test build keeps it. Unlike [`Self::failure`], which a
+    /// push's refusal keeps saying while the next fill runs, its outcome is reset when a fill
+    /// starts.
+    #[cfg(any(test, feature = "test-support"))]
     fills: Mutex<Fills>,
     /// Told, under [`Self::fills`]' lock, each time a fill on the cache's thread ends.
+    #[cfg(any(test, feature = "test-support"))]
     settled: Condvar,
 }
 
-/// The fills of one cache, counted as they start.
+/// The fills of one cache, counted as they start: a test build's alone.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 struct Fills {
     started: u64,
     /// The number of the fill that ended last, and how it ended; `None` from the moment a fill
     /// starts until it ends.
-    #[cfg_attr(
-        not(any(test, feature = "test-support")),
-        allow(dead_code, reason = "only a test's wait reads it")
-    )]
     ended: Option<(u64, Result<(), String>)>,
 }
 
@@ -329,12 +331,14 @@ struct Fills {
 pub struct FillMark(u64);
 
 /// Resets [`ObjectCache::filling`] when the cache's thread ends, however it ends: a panic or an
-/// early return must not leave every later push refused as "still reading". It records how fill
-/// number `number` ended: `outcome`, which the thread sets as it ends, and is a failure where it
-/// never got that far (it panicked, or never started).
+/// early return must not leave every later push refused as "still reading". In a test build it
+/// records how fill number `number` ended: `outcome`, which the thread sets as it ends, and is a
+/// failure where it never got that far (it panicked, or never started).
 struct Filling {
     cache: Arc<ObjectCache>,
+    #[cfg(any(test, feature = "test-support"))]
     number: u64,
+    #[cfg(any(test, feature = "test-support"))]
     outcome: Result<(), String>,
 }
 
@@ -352,9 +356,12 @@ impl Drop for Filling {
         cache.filling.store(false, Ordering::Release);
         // Under the lock a waiter checks by, so a waiter that saw the fill running is waiting
         // when it is told.
-        let mut fills = cache.fills.lock().unwrap_or_else(PoisonError::into_inner);
-        fills.ended = Some((self.number, std::mem::replace(&mut self.outcome, Ok(()))));
-        cache.settled.notify_all();
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let mut fills = cache.fills.lock().unwrap_or_else(PoisonError::into_inner);
+            fills.ended = Some((self.number, std::mem::replace(&mut self.outcome, Ok(()))));
+            cache.settled.notify_all();
+        }
     }
 }
 
@@ -433,7 +440,9 @@ impl ObjectCache {
                     progress: Mutex::new(None),
                     part: Mutex::new(None),
                     fetching: AtomicBool::new(false),
+                    #[cfg(any(test, feature = "test-support"))]
                     fills: Mutex::new(Fills::default()),
+                    #[cfg(any(test, feature = "test-support"))]
                     settled: Condvar::new(),
                 })
             })
@@ -486,12 +495,26 @@ impl ObjectCache {
         )
     }
 
-    /// **Waits until a fill started after `since` has ended**, for at most `within`: `Ok` once the
-    /// cache is filled and no fill runs, else how that fill ended. A fill that ended before
-    /// `since` is no answer, so a wait begun before its fill starts waits for it, never answering
-    /// an earlier fill's failure. Where no fill starts, it waits all of `within`: a fill a thread
-    /// of its own starts may start at any moment. Nothing waits on it in the app, where a push
-    /// that finds the cache filling is refused at once: a test build alone has it.
+    /// Counts a fill as it starts, and returns its number: the last one's outcome is no answer
+    /// for this one.
+    #[cfg(any(test, feature = "test-support"))]
+    fn fill_started(&self) -> u64 {
+        let mut fills = self.fills.lock().unwrap_or_else(PoisonError::into_inner);
+        fills.started += 1;
+        fills.ended = None;
+        fills.started
+    }
+
+    /// **Waits until a fill started after `since` has ended**, for at most `within`, and answers
+    /// how that fill ended. A fill that ended before `since` is no answer, so a wait begun before
+    /// its fill starts waits for it, never answering an earlier fill's failure. Once a fill after
+    /// `since` has started, only its end answers: a top-up that fails says so, though the cache
+    /// it leaves is still filled. Until one starts, a cache that is filled, with no fill running,
+    /// answers `Ok` at once, because [`Self::start_fill`] starts no fill on a filled cache; so a
+    /// wait for a top-up must begin after the top-up has started. Where neither holds, it waits
+    /// all of `within`: a fill a thread of its own starts may start at any moment. Nothing waits
+    /// on it in the app, where a push that finds the cache filling is refused at once: a test
+    /// build alone has it.
     ///
     /// # Errors
     ///
@@ -501,13 +524,15 @@ impl ObjectCache {
         let deadline = Instant::now() + within;
         let mut fills = self.fills.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            if !self.is_filling() && self.is_filled() {
-                return Ok(());
-            }
             if let Some((number, outcome)) = &fills.ended
                 && *number > since.0
             {
                 return outcome.clone();
+            }
+            // A fill after the mark that has started and not yet said how it ended is waited on,
+            // even where the cache an earlier fill left is filled.
+            if fills.started == since.0 && !self.is_filling() && self.is_filled() {
+                return Ok(());
             }
             let left = deadline
                 .checked_duration_since(Instant::now())
@@ -822,24 +847,23 @@ impl ObjectCache {
         // The last fill's figures and start are not this one's, and a push refused before it says
         // anything must not be told them.
         self.clear_progress();
-        // Counted, and the last one's outcome is no answer for this one.
-        let number = {
-            let mut fills = self.fills.lock().unwrap_or_else(PoisonError::into_inner);
-            fills.started += 1;
-            fills.ended = None;
-            fills.started
-        };
         // Moved into the thread; dropped with the closure where the thread does not start.
         let ending = Filling {
             cache: self.clone(),
-            number,
+            #[cfg(any(test, feature = "test-support"))]
+            number: self.fill_started(),
+            #[cfg(any(test, feature = "test-support"))]
             outcome: Err("the read stopped before it ended".to_owned()),
         };
         let cache = self.clone();
         let started = std::thread::Builder::new()
             .name("object-cache-fill".to_owned())
             .spawn(move || {
+                // Held until the thread ends; a test build also tells it the outcome.
+                #[cfg(any(test, feature = "test-support"))]
                 let mut ending = ending;
+                #[cfg(not(any(test, feature = "test-support")))]
+                let _ending = ending;
                 let done = {
                     let _held = cache.lock.lock().unwrap_or_else(PoisonError::into_inner);
                     // No lease of this thread's own: one held is another push's quarantine.
@@ -856,7 +880,10 @@ impl ObjectCache {
                         Ok(())
                     })
                 };
-                ending.outcome = done.clone();
+                #[cfg(any(test, feature = "test-support"))]
+                {
+                    ending.outcome = done.clone();
+                }
                 match done {
                     Ok(()) => {
                         *cache.failure.lock().unwrap_or_else(PoisonError::into_inner) = None;

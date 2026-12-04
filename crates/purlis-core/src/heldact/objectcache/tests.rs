@@ -199,7 +199,8 @@ fn a_wait_begun_before_its_fill_starts_answers_for_that_fill_not_the_failed_one_
 }
 
 /// #8959: the outcome a wait reads is reset when a fill starts: a wait on the running fill is
-/// told how that one ends, not how the one before it ended.
+/// told how that one ends, not how the one before it ended. The wait looks while the fill is still
+/// held (#9033), so the order is fixed: without the reset it answers at once with the old failure.
 #[test]
 fn a_wait_on_a_running_fill_after_a_failed_one_is_told_how_the_running_one_ends() {
     let parent = tempfile::tempdir().unwrap();
@@ -212,15 +213,47 @@ fn a_wait_on_a_running_fill_after_a_failed_one_is_told_how_the_running_one_ends(
 
     let (go, gate) = std::sync::mpsc::channel();
     cache.start_fill(held_fetch(gate, Err("the forge said no".to_owned())));
-    let said = {
-        let cache = cache.clone();
-        std::thread::spawn(move || cache.wait_filled(first, Duration::from_secs(120)))
-    };
+    assert!(cache.is_filling(), "the second fill is held");
+    let looked = cache.wait_filled(first, Duration::from_millis(100));
+    assert!(
+        looked
+            .as_ref()
+            .is_err_and(|why| why.contains("was not filled within")),
+        "a wait on a running fill answered before it ended: {looked:?}"
+    );
     go.send(()).unwrap();
-    let said = said.join().unwrap();
+    let said = cache.wait_filled(first, Duration::from_secs(120));
     assert!(
         said.as_ref()
             .is_err_and(|why| why.contains("the forge said no")),
         "{said:?}"
     );
+}
+
+/// #9033: on a filled cache, a top-up that has started is waited on, and one that fails says so,
+/// though the cache it leaves is still filled.
+#[test]
+fn a_wait_on_a_top_up_of_a_filled_cache_is_told_how_the_top_up_ends() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/topped");
+    let (go, gate) = std::sync::mpsc::channel();
+    let first = cache.fills();
+    cache.start_fill(held_fetch(gate, Ok(())));
+    go.send(()).unwrap();
+    assert_eq!(cache.wait_filled(first, Duration::from_secs(120)), Ok(()));
+    assert!(cache.is_filled());
+
+    let since = cache.fills();
+    let (go, gate) = std::sync::mpsc::channel();
+    cache
+        .fill_in_background(held_fetch(gate, Err("the top-up was cut off".to_owned())))
+        .unwrap();
+    go.send(()).unwrap();
+    let said = cache.wait_filled(since, Duration::from_secs(120));
+    assert!(
+        said.as_ref()
+            .is_err_and(|why| why.contains("the top-up was cut off")),
+        "{said:?}"
+    );
+    assert!(cache.is_filled(), "a failed top-up leaves the cache filled");
 }
