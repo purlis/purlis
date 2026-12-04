@@ -65,6 +65,7 @@ pub(crate) fn every_held_project(
     time: Arc<dyn Time>,
     sends: crate::reposevents::Sends,
     watches: Arc<crate::mergewatch::MergeWatches>,
+    seen: Arc<crate::mergeseen::MergesSeen>,
 ) -> Starts {
     let clock = Arc::clone(&time);
     starting(
@@ -78,6 +79,7 @@ pub(crate) fn every_held_project(
             sends: Some(sends),
             measuring: Some(Measuring::real()),
             watches: Some(watches),
+            seen: Some(seen),
             ..Hands::default()
         },
     )
@@ -153,6 +155,9 @@ pub(crate) struct Hands {
     pub(crate) measuring: Option<Measuring>,
     /// The merge watches its listings tell and its RequestCache comes from (C2).
     pub(crate) watches: Option<Arc<crate::mergewatch::MergeWatches>>,
+    /// What a changed list makes due (C3.1): it hands this sweeper its `PrMergeSeen`, and its
+    /// fresh runs ask the forge through it. `None` asks no forge.
+    pub(crate) seen: Option<Arc<crate::mergeseen::MergesSeen>>,
 }
 
 /// **A test's**: on `time`, counting its work in `counts`, with its app state in `state`, and
@@ -352,10 +357,35 @@ fn starting(
         // A round of the StateCache moves the model too (R-281): its event follows (V2.5).
         // Its project's RequestCache (R-087, R-222), and the listings its merge watch learns
         // the clones with folders from; a project with no merge watch answers from an empty one.
+        // Held first, then its cache taken: an older sweeper of the plane that ends meanwhile
+        // lets go of nothing this one holds.
+        let holding = hands.watches.as_ref().map(|watches| watches.holding(&root));
         let cache = hands.watches.as_ref().map_or_else(
             || Arc::new(purlis_core::finished::RequestCache::new(Arc::clone(&time))),
             |watches| watches.cache(&root),
         );
+        // A fresh run asks the forge through what a changed list makes due (C3.1), which hands
+        // this project's sweeper its merges; with none, it asks nothing.
+        let mut handing = None;
+        let ask: crate::mergeseen::Asks = match &hands.seen {
+            Some(seen) => {
+                let held = Arc::downgrade(held);
+                handing = Some(seen.handing(
+                    &root,
+                    Arc::new(move |trigger, scope| {
+                        if let Some(held) = held.upgrade() {
+                            held.hand_to_sweeper(trigger, scope);
+                        }
+                    }),
+                    // The cache its runs read: the one a list's match forgets in.
+                    Arc::clone(&cache),
+                ));
+                seen.asks(root.clone())
+            }
+            None => Arc::new(|ws: &str, repo: &str, branch: &str| {
+                purlis_core::finished::Forges::unasked()(ws, repo, branch)
+            }),
+        };
         let status = hands.status.clone().map(|inner| {
             Arc::new(TellingStatus {
                 inner,
@@ -366,6 +396,8 @@ fn starting(
         let listed = hands.watches.as_ref().map(|watches| {
             let told = TellsTheWatches {
                 watches: Arc::clone(watches),
+                holding: holding.unwrap_or_default(),
+                seen: hands.seen.clone().zip(handing),
                 plane: root.clone(),
             };
             Arc::new(
@@ -390,6 +422,7 @@ fn starting(
                     state,
                     measure: real_measure.clone(),
                     cache: Arc::clone(&cache),
+                    ask: Arc::clone(&ask),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),
@@ -485,12 +518,19 @@ impl Status for TellingStatus {
 /// its project is let go of, and none of its clones is watched.
 struct TellsTheWatches {
     watches: Arc<crate::mergewatch::MergeWatches>,
+    /// The token it holds the plane under in the watches.
+    holding: u64,
+    /// What a changed list makes due, and the token its sweeper was registered under there.
+    seen: Option<(Arc<crate::mergeseen::MergesSeen>, u64)>,
     plane: std::path::PathBuf,
 }
 
 impl Drop for TellsTheWatches {
     fn drop(&mut self) {
-        self.watches.let_go(&self.plane);
+        self.watches.let_go(&self.plane, self.holding);
+        if let Some((seen, token)) = &self.seen {
+            seen.let_go(&self.plane, *token);
+        }
     }
 }
 
