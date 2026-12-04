@@ -299,8 +299,9 @@ fn head_commit(root: &Path) -> Tip {
     let Ok(held) = crate::enforcement::held_repository(root) else {
         return Tip::Unread;
     };
-    // No `.git` at or above the plane: git is not asked, so it never finds one put there since
-    // (#8761).
+    // No `.git` at or above the plane, as purlis's own walk found it: git is not asked, so it
+    // never finds one put there since (#8761). A folder the walk could not look into was the
+    // error above, unread.
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("git");
     if held.is_none() {

@@ -9,8 +9,8 @@
 //! - **`answers device id`**: whether `context.machine` is set. Only the app reads the registry,
 //!   so a doctor run elsewhere says it did not check, never "unset".
 //! - **`answers store`**: which state the project's answers are in, and why where denied.
-//! - **`answers old files`**: the files an earlier build kept, safe to delete once their nevers
-//!   are imported (Q320).
+//! - **`answers old files`**: the files an earlier build kept (Q320): only those purlis no longer
+//!   reads are called safe to delete.
 //! - **`answers moved plane`**: the declared gap: a project moved to another filesystem with no
 //!   link left is not yet seen (slice 11's).
 //!
@@ -25,8 +25,6 @@ const DEVICE: &str = "answers device id";
 const STORE: &str = "answers store";
 const OLD_FILES: &str = "answers old files";
 
-/// The old file the dispatch family still reads: never called safe to delete.
-const READ_STILL: &str = "app/dispatch-never.json";
 const MOVED: &str = "answers moved plane";
 
 /// **The declared seal gap** (Q309 point 4, Q319 C6, Q320a N1 and N4), as the research words it.
@@ -127,57 +125,58 @@ pub(super) enum Imported {
 }
 
 /// **The old files row**: the files an earlier build kept that the sealed store replaces (Q320).
-/// Nothing is said where none is there. Where the nevers are imported they are safe to delete;
-/// where they are not, deleting them would lose a never, so the row says so instead.
+/// Nothing is said where none is there. Only the files purlis no longer reads
+/// ([`answers::NO_LONGER_READ`]) are called safe to delete; the others are kept, since each still
+/// has a reader (R-M2). Where the nevers are not imported yet, the row says so.
 pub(super) fn old_files_row(files: &[String], imported: Imported) -> Option<Row> {
     if files.is_empty() {
         return None;
     }
-    let named = files.join(", ");
-    // The nevers file has a reader still: the dispatch family reads it, and a never said or lifted
-    // is written to it as well as to the store, until that family's migration removes the reader.
-    let (kept, others): (Vec<&String>, Vec<&String>) =
-        files.iter().partition(|file| file.starts_with(READ_STILL));
-    let others = others
+    let (safe, kept): (Vec<&String>, Vec<&String>) = files
         .iter()
-        .map(|file| file.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let keep = if kept.is_empty() {
-        ""
+        .partition(|file| answers::NO_LONGER_READ.contains(&file.as_str()));
+    let join = |files: &[&String]| {
+        files
+            .iter()
+            .map(|file| file.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let safe = if safe.is_empty() {
+        String::new()
     } else {
-        " Keep app/dispatch-never.json: the dispatch check still uses it, and deleting it makes purlis refuse a \
-         dispatch between personas until you say never again."
+        format!(
+            "safe to delete: {}, which purlis no longer reads.",
+            join(&safe)
+        )
+    };
+    let keep = if kept.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Keep {}: they are still read (the dispatch check reads the nevers, this \
+             machine's sandbox file holds its confirmed hosts and grants, and the inbox's rules \
+             file holds Rules I made).",
+            join(&kept)
+        )
+    };
+    let said = |first: &str, second: &str| {
+        [first, second]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     };
     Some(match imported {
-        Imported::Yes => Row::ok(
+        Imported::No if !kept.is_empty() => Row::warn(
             OLD_FILES,
-            if others.is_empty() {
-                keep.trim_start().to_owned()
-            } else {
-                format!(
-                    "safe to delete: {others}. Their nevers are sealed in the answer store, and \
-                     grants are not carried over.{keep}"
-                )
-            },
+            said(
+                &format!("{}: the nevers in them are not imported yet;", join(&kept)),
+                &safe,
+            ),
+            "Keep them. Purlis's app imports the nevers once, as it opens the project.",
         ),
-        Imported::No => Row::warn(
-            OLD_FILES,
-            format!("{named}: the nevers in them are not imported yet"),
-            "Keep them. Purlis's app imports the nevers once, at its first start of this build; \
-             open the project in the window.",
-        ),
-        Imported::Unknown => Row::ok(
-            OLD_FILES,
-            if others.is_empty() {
-                keep.trim_start().to_owned()
-            } else {
-                format!(
-                    "{others}: safe to delete once purlis's app has imported the nevers in them, \
-                     which only the app can say.{keep}"
-                )
-            },
-        ),
+        _ => Row::ok(OLD_FILES, said(&safe, &keep)),
     })
 }
 

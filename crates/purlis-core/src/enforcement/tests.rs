@@ -1119,6 +1119,112 @@ fn a_team_off_answer_the_project_never_committed_never_lowers_the_accepted_level
 }
 
 #[test]
+fn a_committed_policy_sandbox_never_lowers_sandbox_mode_on_a_machine_that_never_accepted() {
+    // The M1 review: `[policy] sandbox` wins over `[sandbox] mode` (M75-11), and a purlis that
+    // did not read it ran `[sandbox] mode = "on"` at the full sandbox. Before any press, a chat
+    // starts and a hook reads the level at full; lowering it waits for the press.
+    for word in ["floor", "off"] {
+        let _home = OwnConfigHome::new();
+        let root = a_committed_plane(&format!(
+            "[sandbox]\nmode = \"on\"\n\n[policy]\nsandbox = \"{word}\"\n"
+        ));
+        assert_eq!(
+            crate::sandbox::local::policy_accepted_record(root.path()),
+            crate::sandbox::local::PolicyAccepted::Never,
+            "{word}"
+        );
+        assert_eq!(
+            committed(root.path()).level(),
+            SandboxLevel::of_policy_word(word).expect("a level")
+        );
+        assert_eq!(accepted(root.path()).level(), SandboxLevel::Full, "{word}");
+        assert_eq!(at_start(root.path()).level(), SandboxLevel::Full, "{word}");
+        assert_eq!(in_force(root.path()).level(), SandboxLevel::Full, "{word}");
+        assert_eq!(
+            sandbox_level(root.path(), || SandboxLevel::Floor),
+            SandboxLevel::Full,
+            "{word}"
+        );
+        let standing = standing(root.path());
+        assert_eq!(
+            standing.level,
+            Some((
+                SandboxLevel::Full,
+                SandboxLevel::of_policy_word(word).expect("a level")
+            )),
+            "{word}"
+        );
+        assert!(standing.waits(), "{word}");
+        // The person's press accepts the lower level.
+        press(root.path(), &standing.digest).expect("pressed");
+        assert_eq!(
+            at_start(root.path()).level(),
+            SandboxLevel::of_policy_word(word).expect("a level"),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn on_a_machine_that_never_accepted_a_committed_policy_sandbox_still_raises_the_level() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[sandbox]\nmode = \"on\"\n\n[policy]\nsandbox = \"full\"\n");
+    assert_eq!(at_start(root.path()).level(), SandboxLevel::Full);
+    let raised = a_committed_plane("[policy]\nsandbox = \"full\"\n");
+    assert_eq!(at_start(raised.path()).level(), SandboxLevel::Full);
+    // With no `[sandbox] mode`, the shipped floor is what a lower level is held to, as before.
+    let lowered = a_committed_plane("[policy]\nsandbox = \"off\"\n");
+    assert_eq!(at_start(lowered.path()).level(), SandboxLevel::Floor);
+}
+
+#[test]
+fn keep_it_on_for_me_keeps_the_accepted_dispatchable_workflows() {
+    // The M1 review: `at_level` rebuilt the policy and dropped the workflows the person accepted,
+    // so a kept team-off answer (Accept, which is its press, or Keep it on for me) refused every
+    // dispatch.
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane(&format!(
+        "[sandbox]\nmode = \"off\"\npolicy = \"local\"\n\n{DISPATCH}"
+    ));
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    let want = ["acme/app:ci.yml", "acme/app:stories.yaml"];
+    assert_eq!(dispatchable_workflows_in_force(root.path()), want);
+    crate::sandbox::local::answer_team_off(
+        root.path(),
+        crate::sandbox::local::TeamOffAnswer { accepted: false },
+    )
+    .expect("Keep it on for me written beside the seal");
+    assert_eq!(accepted(root.path()).dispatchable_workflows(), want);
+    assert_eq!(dispatchable_workflows_in_force(root.path()), want);
+}
+
+#[test]
+fn a_level_moved_keeps_the_press_and_the_workflows_and_never_widens_them() {
+    let listed = Resolved::of(&said(DISPATCH), &Locks::none()).with_pressed(true);
+    for level in SandboxLevel::ALL {
+        let moved = listed.clone().at_level(level);
+        assert_eq!(moved.level(), level);
+        assert!(moved.pressed(), "{}", level.word());
+        assert_eq!(
+            moved.dispatchable_workflows(),
+            listed.dispatchable_workflows()
+        );
+    }
+    // A pressed answer under its start keeps both, at the start's level or above.
+    let started = Resolved::of(&said("[sandbox]\nmode = \"on\"\n"), &Locks::none());
+    let run = under_start(listed.clone(), &started);
+    assert!(run.pressed());
+    assert_eq!(run.level(), SandboxLevel::Full);
+    assert_eq!(
+        run.dispatchable_workflows(),
+        listed.dispatchable_workflows()
+    );
+    // Without the press, the start's policy (which lists none) narrows the list to nothing.
+    let unpressed = under_start(listed.clone().with_pressed(false), &started);
+    assert!(unpressed.dispatchable_workflows().is_empty());
+}
+
+#[test]
 fn a_broken_acceptance_runs_the_full_sandbox_never_the_floor() {
     // The review of #7105: a broken acceptance is never looser than the full sandbox it may have
     // kept.
@@ -2224,6 +2330,106 @@ fn a_repository_that_is_gone_reads_strict_never_as_no_repository() {
         );
         assert_reads_strict(root.path());
     }
+}
+
+#[test]
+fn a_plane_whose_folder_is_gone_reads_strict_never_as_no_repository() {
+    // #8761: where purlis finds no `.git`, git is not asked; a folder that is not there is still
+    // unread, as git's answer for it was, never a plane with no repository and the default.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    let gone = root.path().join("gone");
+    let read = committed_text(&gone, &manifest_names());
+    assert!(matches!(read, Committed::Unread { .. }), "{read:?}");
+    assert!(crate::policy::force::Version::head_sha(&gone).is_none());
+    assert_eq!(
+        committed_text(root.path(), &manifest_names()),
+        Committed::NoHead { repository: false },
+        "the folder that is there still reads as no repository"
+    );
+}
+
+#[test]
+fn a_plane_folder_gone_from_the_walk_and_back_before_git_reads_strict() {
+    // Review of #8899 round 2: "no repository" is the walk's own answer, bound to it. A folder
+    // that is not there when purlis walks up from it, and is there again by the time git would
+    // be asked, is no plane with no repository: the read is strict, never the working file.
+    let _home = OwnConfigHome::new();
+    let holder = tempfile::tempdir().expect("a folder");
+    let root = holder.path().join("plane");
+    let aside = holder.path().join("aside");
+    std::fs::create_dir(&root).expect("the plane");
+    std::fs::write(root.join("charter.toml"), OPEN).expect("its working file");
+
+    let back_at_git = || {
+        let (root, aside) = (root.clone(), aside.clone());
+        crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |here| {
+            if here == "git" && aside.exists() {
+                std::fs::rename(&aside, &root).expect("put back");
+            }
+        })));
+    };
+
+    // Where the walk's error stops the read before git would be asked, the seam is never
+    // reached: the folder is put back after it.
+    let back_if_still_aside = || {
+        if aside.exists() {
+            std::fs::rename(&aside, &root).expect("put back after");
+        }
+    };
+
+    std::fs::rename(&root, &aside).expect("moved aside");
+    back_at_git();
+    let read = committed_text(&root, &manifest_names());
+    crate::secrets::answers::rootgit_seam::set(None);
+    back_if_still_aside();
+    assert!(matches!(read, Committed::Unread { .. }), "{read:?}");
+
+    std::fs::rename(&root, &aside).expect("moved aside again");
+    back_at_git();
+    let head = crate::policy::force::Version::at_head(&root);
+    crate::secrets::answers::rootgit_seam::set(None);
+    back_if_still_aside();
+    assert!(
+        matches!(head, crate::policy::force::Head::Unread),
+        "{head:?}"
+    );
+
+    assert_eq!(
+        committed_text(&root, &manifest_names()),
+        Committed::NoHead { repository: false },
+        "the folder that stays there still reads as no repository"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plane_root_purlis_cannot_look_into_reads_strict_never_as_no_repository() {
+    // Review of #8899 round 2: a `.git` purlis could not look for (the root's search permission
+    // taken away) is not a `.git` that is not there. Only a lookup that found nothing at every
+    // folder reads as no repository.
+    use std::os::unix::fs::PermissionsExt;
+    let _home = OwnConfigHome::new();
+    let root = plane(OPEN, None);
+    let set = |mode: u32| {
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(mode))
+            .expect("the root's mode");
+    };
+    set(0o600);
+    let looked = std::fs::symlink_metadata(root.path().join(".git"));
+    if !matches!(&looked, Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied) {
+        // Run where a mode holds no one back (as root): there is nothing to see.
+        set(0o700);
+        return;
+    }
+    let read = committed_text(root.path(), &manifest_names());
+    let head = crate::policy::force::Version::at_head(root.path());
+    set(0o700);
+    assert!(matches!(read, Committed::Unread { .. }), "{read:?}");
+    assert!(
+        matches!(head, crate::policy::force::Head::Unread),
+        "{head:?}"
+    );
 }
 
 #[test]

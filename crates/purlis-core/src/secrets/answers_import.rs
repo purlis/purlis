@@ -12,12 +12,18 @@
 //! # It fails closed
 //!
 //! - **Until it has run, the old files are authoritative and the plane is in the deny state**
-//!   ([`Deny::NeversNotImported`]): a never that cannot be imported (the file does not read, a
-//!   sealed never was taken away, the keyring cannot seal) is never read as "no nevers".
+//!   ([`Deny::NeversNotImported`]): a never that cannot be imported (the keyring cannot seal) is
+//!   never read as "no nevers". Old files that do not read (or a sealed never taken away) are
+//!   not imported either, and refuse every dispatch between personas through the dispatch check
+//!   that still reads them, as they did before the store; they never deny the whole plane (R-M2).
+//! - **It runs as the app opens the project**, before any chat of it starts or is put back, and
+//!   again as the window reads the answers (R-M2).
 //! - **Idempotent**: once the manifest holds the mark, a second call changes nothing.
 //! - **Nothing is imported into a plane that is in the deny state for another cause**: the person's
 //!   press mends that first ([`recommit`]).
-//! - The old files are left as they are, and are safe to delete once this has run.
+//! - The old files are left as they are. They still have readers (the dispatch check, this
+//!   machine's confirmed hosts and grants, Rules I made), so none is called safe to delete:
+//!   only [`NO_LONGER_READ`] is.
 
 use super::*;
 
@@ -107,8 +113,8 @@ pub fn import_nevers(root: &Path) -> io::Result<Import> {
         crate::dispatchnever::Left::Unread => {
             return Err(io::Error::other(
                 "purlis could not read the nevers you said before, so it did not import them: \
-                 they stay in their old file, which still holds, and nothing is allowed until \
-                 they are imported. Restore app/dispatch-never.json as purlis last wrote it",
+                 they stay in their old file, and no dispatch between personas is allowed \
+                 until it reads. Restore app/dispatch-never.json as purlis last wrote it",
             ));
         }
         crate::dispatchnever::Left::Pairs(pairs) => pairs,
@@ -144,8 +150,7 @@ pub fn import_nevers(root: &Path) -> io::Result<Import> {
         manifest_of(&found).map_or(0, |m| m.counter),
     )?;
     let notice = format!(
-        "purlis sealed the {} you said before: {}. They hold as they did. The old files they were \
-         in are safe to delete, and doctor lists them.",
+        "purlis sealed the {} you said before: {}. They hold as they did.",
         if nevers.len() == 1 {
             "never".to_owned()
         } else {
@@ -168,12 +173,17 @@ fn file_has_more(left: &crate::dispatchnever::Left, entries: &[Entry]) -> bool {
 /// nevers are not imported, or one was said in the file after the import and the store's write
 /// did not follow. Either way the file is what holds, so the plane reads as the deny state until
 /// [`import_nevers`] or the person's press ([`recommit`]) seals it.
+///
+/// **Old files that do not read are not this cause** (R-M2): what they refused is unknown, and
+/// the dispatch check, which still reads them, refuses every dispatch between personas for it
+/// ([`crate::dispatchgrant::Covers::Unread`]), as it did before the store. That is all a never
+/// ever refused, so denying the whole plane on top of it took away every other answer, with no
+/// press that mends it, for nothing a never could say.
 pub(super) fn nevers_unsettled(root: &Path, found: &Found) -> bool {
     let marked = manifest_of(found).is_some_and(|m| m.imported_nevers);
     let left = crate::dispatchnever::left_behind(root);
     match left {
-        crate::dispatchnever::Left::Nothing => false,
-        crate::dispatchnever::Left::Unread => !marked,
+        crate::dispatchnever::Left::Nothing | crate::dispatchnever::Left::Unread => false,
         crate::dispatchnever::Left::Pairs(_) => !marked || file_has_more(&left, &found.entries),
     }
 }
@@ -252,10 +262,18 @@ pub(crate) fn nevers_in_step(root: &Path, step: Step<'_>) -> io::Result<bool> {
     Ok(true)
 }
 
+/// **The old files purlis no longer reads**, as [`old_files`] names them: only these are safe to
+/// delete. The project's `app/sandbox.json` has had no reader since the operator's decision of
+/// 2026-10-12 ([`crate::sandbox::local`]). The others [`old_files`] names are still read: the
+/// nevers file by the dispatch check, `sandbox-grants/<clone key>.json` for this machine's
+/// confirmed hosts and grants, and `inbox/rules.json` for Rules I made.
+pub const NO_LONGER_READ: &[&str] = &[crate::sandbox::local::IN_STATE];
+
 /// **The files of an earlier build that the sealed store replaces** (Q320), as they exist for the
 /// project at `root`: `app/sandbox.json`, `app/dispatch-never.json`, this machine's
 /// `sandbox-grants/<clone key>.json` and the machine's `inbox/rules.json`, each as it exists, named
-/// as the project, the config folder or the data folder names it.
+/// as the project, the config folder or the data folder names it. Only those in
+/// [`NO_LONGER_READ`] are safe to delete.
 pub fn old_files(root: &Path) -> Vec<String> {
     let mut named = Vec::new();
     let state = crate::names::state(root);

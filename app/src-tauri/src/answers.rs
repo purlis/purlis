@@ -5,8 +5,10 @@
 //! the open project's answers are in, the nevers imported from the old files, and the device id
 //! the person confirms. The window draws them; slice 07b refuses on the state.
 //!
-//! - [`answers_shown`] registers the project at its first open, **imports the person's old
-//!   nevers once** (Q320), and reads where the answers stand. It is the window's alone.
+//! - [`settle_at_open`] registers the project and **imports the person's old nevers once**
+//!   (Q320) as it opens, before any chat of it starts or is put back (R-M2).
+//! - [`answers_shown`] does the same again (it changes nothing the second time) and reads where
+//!   the answers stand. It is the window's alone.
 //! - [`confirm_device_id`] is **the person's press**: the one place this app makes an
 //!   [`answers::Press`]. It names the id the window showed, so an id that changed since is never
 //!   confirmed unseen. It is the window's alone, never a link's: a chat's request is not the
@@ -25,6 +27,9 @@
 //!   to vouch for, as in #8761; after it no chat can write it.
 //! - [`refused_while_unheld`] is also Publish's check (#8892), with the `.git` it made standing,
 //!   before `git init` fills it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use purlis_core::secrets::answers::{self, Device, Import, State};
 
@@ -47,10 +52,10 @@ pub struct AnswersShown {
     pub state: String,
     /// Why the answers are in the deny state, one sentence each; empty otherwise.
     pub deny: Vec<String>,
-    /// The nevers imported from the old files, each as `asking -> target`, while those files
-    /// are still there to delete.
+    /// The nevers an import just sealed from the old files, each as `asking -> target`: told
+    /// once, by the first read after the import.
     pub imported: Vec<String>,
-    /// The old files that are safe to delete.
+    /// The files an earlier build kept that purlis no longer reads, so are safe to delete.
     pub old_files: Vec<String>,
     /// What the import could not do, said for the person; none when it went through or had
     /// nothing to do.
@@ -112,28 +117,52 @@ fn device_shown() -> DeviceShown {
     }
 }
 
-/// Everything [`answers_shown`] reads, for the project at `root`, after registering it and
-/// importing its old nevers.
-fn read(root: &std::path::Path, chats: &crate::chats::Chats) -> AnswersShown {
+/// The nevers an import sealed that the window has not shown yet, by project: an import made as
+/// the project opened is told by the window's first read after it, once.
+static UNTOLD: std::sync::Mutex<BTreeMap<PathBuf, Vec<String>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+fn untold() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, Vec<String>>> {
+    UNTOLD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// **Registers the project at `root` and imports its old nevers, once** (Q320), answering what
+/// the import could not do. Run as the project opens, before it is held, so no chat starts or is
+/// put back before it (R-M2: until then its answers are in the deny state), and again by the
+/// window's read, where it changes nothing ([`answers::import_nevers`] is idempotent).
+pub(crate) fn settle_at_open(root: &Path) {
+    let _ = settle(root);
+}
+
+fn settle(root: &Path) -> Option<String> {
     // First open: registered before anything is sealed, so a process inside is never plane-less.
     let _ = answers::register(root);
-    let refused = purlis_core::enforcement::root_git_refused(root);
-    let import_failed = match answers::import_nevers(root) {
-        Ok(Import::Nothing | Import::Already | Import::NotKept | Import::Imported(_)) => None,
+    match answers::import_nevers(root) {
+        Ok(Import::Imported(done)) => {
+            untold()
+                .entry(root.to_path_buf())
+                .or_default()
+                .extend(done.nevers);
+            None
+        }
+        Ok(Import::Nothing | Import::Already | Import::NotKept) => None,
         Err(why) => Some(why.to_string()),
-    };
+    }
+}
+
+/// Everything [`answers_shown`] reads, for the project at `root`, after registering it and
+/// importing its old nevers.
+fn read(root: &Path, chats: &crate::chats::Chats) -> AnswersShown {
+    let import_failed = settle(root);
+    let refused = purlis_core::enforcement::root_git_refused(root);
     let standing = answers::standing(root);
-    let old_files = answers::old_files(root);
-    let imported = if old_files.is_empty() || answers::imported_nevers(root) != Some(true) {
-        Vec::new()
-    } else {
-        standing
-            .entries
-            .iter()
-            .filter(|entry| entry.kind == answers::NEVER)
-            .map(|entry| entry.text.clone())
-            .collect()
-    };
+    let imported = untold().remove(root).unwrap_or_default();
+    let old_files = answers::old_files(root)
+        .into_iter()
+        .filter(|file| answers::NO_LONGER_READ.contains(&file.as_str()))
+        .collect();
     AnswersShown {
         state: state_word(&standing.state).to_owned(),
         deny: standing.causes().iter().map(answers::Deny::said).collect(),

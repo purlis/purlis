@@ -1328,3 +1328,45 @@ fn the_vaults_granted_here_hold_while_a_field_beside_them_is_off_its_shape() {
         }]
     );
 }
+
+// -------------------------------------------------------------------------------------
+// A read never lands half-way through a keep (#8801's scenario host)
+// -------------------------------------------------------------------------------------
+
+#[test]
+fn a_read_made_half_way_through_a_keep_waits_for_it_and_reads_it_held() {
+    // A keep writes the keyring's anchor before the record. A read between the two found an
+    // anchor with no record to match, Broken, and a chat that started on it ran strict for its
+    // life. Here the read is made on another thread at that very moment, over the same keyring
+    // and config home, as the app's threads share them.
+    let _home = OwnConfigHome::new();
+    let project = a_project("schema = 1\n");
+    let was = std::collections::BTreeMap::from([("template".to_owned(), "watch".to_owned())]);
+    let now = std::collections::BTreeMap::from([("template".to_owned(), "hold".to_owned())]);
+    accept_policy(project.path(), was).expect("accepted");
+    let (said, heard) = std::sync::mpsc::channel();
+    let root = project.path().to_owned();
+    run_just_before_for_this_test(Keep::Record, move || {
+        let home = TEST_CONFIG_HOME.with(|home| home.borrow().clone());
+        let kept = crate::secrets::seal::kept_for_this_test();
+        let reader = std::thread::spawn(move || {
+            TEST_CONFIG_HOME.with(|at| *at.borrow_mut() = home);
+            crate::secrets::seal::set_kept_for_this_test(kept);
+            policy_accepted_record(&root)
+        });
+        // Time for a read that does not wait to be made before the record is written. How long
+        // it took is never what is asserted: a read made later finds the record written.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while !reader.is_finished() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        said.send(reader).expect("the test hears the reader");
+    });
+    accept_policy(project.path(), now.clone()).expect("accepted again");
+    let read = heard
+        .recv()
+        .expect("the keep reached its record")
+        .join()
+        .expect("the read");
+    assert_eq!(read, PolicyAccepted::Held(now));
+}

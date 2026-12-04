@@ -17,7 +17,9 @@
 //! **Every act is judged before any is spent.** The route asks about each act twice: first
 //! foreseeing ([`Pass::Foresee`]: a Once grant that would serve is shown serving, and stays unspent),
 //! then, only when every act was allowed, deciding ([`Pass::Spend`]), which spends the grants that
-//! serve. A request refused for any act never uses up a grant another act would have spent.
+//! serve. A request refused for any act never uses up a grant another act would have spent. An act
+//! the request names twice is judged once, and the policy is asked after every other check that
+//! can refuse the request (its credential's), so nothing refuses it once a grant is spent (#8755).
 //!
 //! **An ask is not raised here yet**: a rule that asks the person about a forge operation refuses
 //! it, and the chat is told to ask the person (#7804 and #7806 raise the ask and hold the request).

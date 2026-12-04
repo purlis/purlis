@@ -24,6 +24,10 @@ thiserror.workspace = true
 # safe wrapper, so no `unsafe` here. `fs` is for `openat`, `renameat` and `unlinkat`, which write a
 # credential through the directory descriptor that was checked (#992).
 nix = { version = "0.31", default-features = false, features = ["dir", "feature", "fs", "process", "socket", "user"] }
+# `renameat_with(RENAME_NOREPLACE)`, `renameatx_np(RENAME_EXCL)` on macOS, for the trash's move
+# back, which must never replace what came to stand at the folder's name (#8158): nix has the
+# Linux half only. The version the tree already links, so it gains no crate.
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 
 [target."cfg(windows)".dependencies]
 # The Win32 calls of the one audited module, `win_ffi` (D27.4, 2026-11-30, #8278): a SID from a

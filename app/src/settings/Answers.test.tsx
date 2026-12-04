@@ -99,7 +99,9 @@ describe("the sealed answers' Notices", () => {
       return found as HTMLElement;
     });
     expect(notice).toHaveTextContent("steward -> devops, qa -> prod");
-    expect(notice).toHaveTextContent("safe to delete");
+    // The files they came from are still read (the dispatch check, this machine's confirmed
+    // hosts): the Notice never calls them safe to delete.
+    expect(notice).not.toHaveTextContent("delete");
     fireEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
     await waitFor(() =>
       expect(document.querySelector('[data-cause^="answers-imported"]')).toBeNull(),

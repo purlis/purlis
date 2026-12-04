@@ -211,7 +211,8 @@ export const commands = {
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
-	 *  no longer, until it asks [`repos_model`] again. In memory, under `Viewers`' lock. It does
+	 *  no longer, until it asks [`repos_model`] again, and where no window holds it now its
+	 *  sweeper asks the StateCache nothing (M5, R-281, D28.21). In memory, under `Viewers`' lock. It does
 	 *  not wait for an ask still out: [`repos_model`] answers off the window's thread and this on
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
@@ -3500,11 +3501,11 @@ export type AnswersShown = {
 	/**  Why the answers are in the deny state, one sentence each; empty otherwise. */
 	deny: string[],
 	/**
-	 *  The nevers imported from the old files, each as `asking -> target`, while those files
-	 *  are still there to delete.
+	 *  The nevers an import just sealed from the old files, each as `asking -> target`: told
+	 *  once, by the first read after the import.
 	 */
 	imported: string[],
-	/**  The old files that are safe to delete. */
+	/**  The files an earlier build kept that purlis no longer reads, so are safe to delete. */
 	old_files: string[],
 	/**
 	 *  What the import could not do, said for the person; none when it went through or had
@@ -7810,6 +7811,11 @@ export type FolderRow = {
 	words: RowWords,
 	/**  Working's three sub-groups. */
 	working: WorkingKind | null,
+	/**
+	 *  Its state is a reading kept from an earlier launch, not read again yet (M5, R-078,
+	 *  D28.21): drawn as it was, while the open sweep reads behind it.
+	 */
+	stale: boolean,
 };
 
 /**

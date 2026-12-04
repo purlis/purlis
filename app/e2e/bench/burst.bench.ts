@@ -1,26 +1,37 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Plan } from "../../src/bench.ts";
+import { iconFor } from "../artifactTabs.js";
 import { nextLoad, scrollingLines, synchronizedFrame } from "../load.js";
 import { roomForTwoPanes } from "../paneRoom.js";
+import { focusWorkspace, runFromThePalette } from "../reach.js";
 import {
   CORPUS_BYTES,
   closeEverything,
+  closeTab,
   corpus,
   frame,
   frames,
   job,
+  openEmptyTab,
   openTab,
   paneOf,
+  planeOpen,
   ready,
   record,
   sleep,
+  tabInFront,
+  tabInFrontHolding,
   type,
   watchFrames,
 } from "./window.js";
 
 /**
- * One visible pane under a burst, and the moves a person makes between panes.
+ * One visible pane under a burst, and the moves a person makes between tabs and between panes.
+ * A tab holds a layout (#4758): one pane or several, empty, a view or an artifact's page.
  *
  * Spec limits: 2 MB and 13 MB bursts never freeze the UI, and input and other panes stay
  * responsive · tab or pane switch ≤ 100 ms · a `?2026` animation stays ≥ 30 fps.
@@ -29,7 +40,7 @@ describe("bursts and switches", () => {
   const results: Record<string, unknown> = {};
 
   before(ready);
-  // Every test opens the sessions it needs: none may outlive it, least of all the animations,
+  // Every test opens the tabs and panes it needs: none may outlive it, least of all the animations,
   // which run for as long as anything lets them.
   afterEach(closeEverything);
   after(() => record("burst", results));
@@ -171,6 +182,9 @@ describe("bursts and switches", () => {
     });
   }
 
+  // L2's first case: tabs of one shell each, a light one and one with its whole history, each
+  // switch timed until that one pane is back. Kept as it is, so its series goes on (#8795): the
+  // tab switches to whole layouts are the cases after the pane switch.
   it("tab switch: back to a light tab, and to one with its whole history", async () => {
     nextLoad(["--synthetic", "4096", "--sentinel", "LIGHT-TAB", "--interactive"]);
     const light = await openTab();
@@ -253,6 +267,111 @@ describe("bursts and switches", () => {
     };
   });
 
+  // **L2 across layouts** (#8795). A tab holds a layout (#4758), not one chat, and a switch hides
+  // one layout and shows another whole: what it costs follows what the tab holds. Each case below
+  // opens the tab it measures and an away tab of one light shell, then switches to the tab and
+  // back ten times, timing each switch to it (`layout switch`) to the frame after all it holds is
+  // back. Each closes the tabs that hold no chat as it ends: `closeEverything` ends chats only.
+
+  it("tab switch: to an empty tab, the baseline", async () => {
+    const empty = await openEmptyTab();
+    try {
+      const away = await awayTab("AWAY-EMPTY");
+      results["tab switch to an empty tab"] = summary(
+        await switchesTo({ tabId: empty }, { tabId: away, sentinels: ["AWAY-EMPTY"] }),
+      );
+    } finally {
+      await closeTab(empty);
+    }
+  });
+
+  // Three panes in one tab, one with its whole history: the heavy one first, in a tab of its own,
+  // then two light shells, each opened in a tab of its own and moved in beside it (placement mode,
+  // #4764), as the pane switch above has it. Not split: this plane declares no harness.
+  it("tab switch: to a tab of three panes, one with its whole history", async () => {
+    const history = scrollingLines(6000);
+    nextLoad(
+      ["--corpus", history.path, "--wait-for-input", "--sentinel", "PANES-HEAVY"].concat([
+        "--interactive",
+      ]),
+    );
+    const heavy = await openTab();
+    // Its id, read while it is in front: the panes moved in beside it leave it the same tab.
+    const panes = await tabInFront();
+    await frame(heavy.session);
+    await sleep(500);
+    await job({ kind: "painted", sentinel: "PANES-HEAVY", bytes: history.bytes, type: "\r" });
+
+    nextLoad(["--synthetic", "4096", "--sentinel", "PANES-LIGHT-1", "--interactive"]);
+    const right = await openTab();
+    // Two panes side by side need the room a split does, or the drop beside is refused.
+    await roomForTwoPanes();
+    await job({ kind: "move beside", session: right.session, tab: heavy.tab });
+    nextLoad(["--synthetic", "4096", "--sentinel", "PANES-LIGHT-2", "--interactive"]);
+    const below = await openTab();
+    await job({
+      kind: "move beside",
+      session: below.session,
+      tab: heavy.tab,
+      beside: right.session,
+      place: "bottom",
+    });
+
+    const away = await awayTab("AWAY-PANES");
+    results["tab switch to a tab of three panes, one with 5000 lines of history"] = {
+      ...summary(
+        await switchesTo(
+          { tabId: panes, sentinels: ["PANES-HEAVY", "PANES-LIGHT-1", "PANES-LIGHT-2"] },
+          { tabId: away, sentinels: ["AWAY-PANES"] },
+        ),
+      ),
+      historyLinesWritten: 6000,
+    };
+  });
+
+  // A view in a tab of its own: Dispatches, which reads only the plane, needs no harness and no
+  // workspace, and says so when there is none (`no-blank-view.e2e.ts` opens it the same way).
+  it("tab switch: to a view tab, Dispatches", async () => {
+    await runFromThePalette("Open dispatches", "dispatches.show");
+    const view = await tabInFrontHolding(
+      'section.view-pane[aria-label="Dispatches"]',
+      "Dispatches",
+    );
+    try {
+      const away = await awayTab("AWAY-VIEW");
+      results["tab switch to a view tab"] = summary(
+        await switchesTo({ tabId: view }, { tabId: away, sentinels: ["AWAY-VIEW"] }),
+      );
+    } finally {
+      await closeTab(view);
+    }
+  });
+
+  // An artifact's page in a tab of its own, pinned as `artifacts.e2e.ts` pins one: its files
+  // written into workspace alpha of the bench's plane, and that workspace focused, so its icon is
+  // on the left bar. The window draws only the tab in front, so the page's webview is closed as
+  // its tab goes behind and made again as it comes back: the switch ends once the core has opened
+  // it over its frame (`pageOpened`). Last of these, since it leaves alpha focused.
+  it("tab switch: to an artifact's tab, its page made again", async () => {
+    const artifacts = pinAnArtifact(await planeOpen());
+    let page: string | undefined;
+    try {
+      await focusWorkspace("alpha");
+      await (await iconFor(ARTIFACT)).click();
+      page = await tabInFrontHolding('[data-testid="artifact-frame"]', ARTIFACT);
+      // Its page open before another tab is: the away tab opened while the page's first open was
+      // in flight never showed the shell started in it (main's budget run, job 144264854885).
+      await job({ kind: "layout shown", tabId: page });
+      const away = await awayTab("AWAY-PAGE");
+      results["tab switch to an artifact's tab"] = summary(
+        await switchesTo({ tabId: page }, { tabId: away, sentinels: ["AWAY-PAGE"] }),
+      );
+    } finally {
+      if (page !== undefined) await closeTab(page);
+      rmSync(artifacts, { recursive: true, force: true });
+    }
+  });
+
   // **Not measured** (#8367): the split command itself, which no budget names. A split asks for a
   // harness, always (`PlaneView`'s `ask`): in this plane, which declares none, the harness setup
   // tab (FR-29c, D-963-2), which opens no pane; in one that declares a harness, the picker, which
@@ -286,4 +405,45 @@ function summary(samples: number[]) {
     worst: sorted[sorted.length - 1],
     samples_ms: samples,
   };
+}
+
+type LayoutSwitch = Omit<Extract<Plan, { kind: "layout switch" }>, "kind">;
+
+/** Opens a tab of one light shell that prints `sentinel`, to switch away to, and answers its id. */
+async function awayTab(sentinel: string): Promise<string> {
+  nextLoad(["--synthetic", "4096", "--sentinel", sentinel, "--interactive"]);
+  await openTab();
+  return tabInFront();
+}
+
+/** Ten switches to `to`, each followed by one back to `away`: the time of each switch to `to`. */
+async function switchesTo(to: LayoutSwitch, away: LayoutSwitch): Promise<number[]> {
+  const samples: number[] = [];
+  for (let n = 0; n < 10; n++) {
+    const there = await job<{ ms: number }>({ kind: "layout switch", ...to });
+    samples.push(there.ms);
+    await job({ kind: "layout switch", ...away });
+  }
+  return samples;
+}
+
+/** The artifact the artifact tab's case pins: a page of plain HTML, with no script to approve. */
+const ARTIFACT = "Bench page";
+
+/**
+ * Writes {@link ARTIFACT} into workspace alpha of `plane`, pinned, as `artifacts.e2e.ts` does, and
+ * answers the folder it wrote, for the test to remove.
+ */
+function pinAnArtifact(plane: string): string {
+  const at = join(plane, "workspaces", "alpha", "artifacts");
+  mkdirSync(join(at, "bench-page"), { recursive: true });
+  writeFileSync(
+    join(at, "bench-page", "index.html"),
+    `<!doctype html><title>${ARTIFACT}</title><h1>Open issues: 12</h1>`,
+  );
+  writeFileSync(
+    join(at, "pins.toml"),
+    `version = 1\npin = [\n  { id = "bench0000001", folder = "bench-page", name = "${ARTIFACT}", icon = "chart", order = 1 },\n]\n`,
+  );
+  return at;
 }

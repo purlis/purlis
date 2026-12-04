@@ -438,6 +438,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/removing/`](#dataapp-stateclone-keyremoving)
   - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
   - [`<data>/app-state/<clone key>/trash/` and `<project>/<state folder>/trash/`](#dataapp-stateclone-keytrash-and-projectstate-foldertrash)
+  - [`<data>/app-state/<clone key>/trash/<mark>.manifest`](#dataapp-stateclone-keytrashmarkmanifest)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -10176,6 +10177,26 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Written by:** the app's measure worker alone (`measure::sizes`). No chat reads or writes it.
 - **Git:** outside every project, in the data home.
 
+### `<data>/folder-readings/<clone key>.json` — each branch folder's last reading, for the Repos view
+- **Format:** one JSON object per project clone (#8150, design §3.2 of map #7990), `{"v": 1,
+  "workspaces": [...]}`, one entry per workspace the project's sweeper reads: `{"ws", "at",
+  "repos", "folders"}`, where `at` is when git listed it and `folders` is that listing, in git's
+  order, each `{"ws", "repo", "piece", "branch", "path", "gone"}` and, where its last reading
+  ended, `"said"` (`{"finished": <how it stands>}` or `{"kept": <why>}`, as the sweep says it) and
+  `"said_at"`. `<clone key>` is `plane::CloneKey`. Read on the sweeper's thread as a project
+  opens, so `repos_model` answers each row at once in its kept state, marked `stale`, before any
+  git, while the open sweep reads behind it; written there after each run. **Bounded to the
+  folders git lists**: a workspace's entries are its last listing's, and a folder that listing
+  no longer names loses its entry and its answer (`sweep::kept::Readings::listed`). The folder is
+  `0700` and the file `0600`, written through `purlis-same-user`'s checked directory and replaced
+  whole, and read to at most 4 MiB; one that is not this user's alone, is longer, is of another
+  `v`, or does not read, is read as none and logged. Not kept on Windows yet (phase 4's G1).
+  Phase 3's B5 adds each folder's stamps with its base tip.
+- **Status:** **purlis only**.
+- **Tier:** Machine, device-bound, rebuildable — the open sweep reads every folder again.
+- **Written by:** the app's sweeper alone (`sweep::kept`). No chat reads or writes it.
+- **Git:** outside every project, in the data home.
+
 ### `<data>/app-state/<clone key>/` — the app's own state of a project
 - **Format:** one folder per project clone (#3718; ADR 0067 as amended 2026-10-28), named by its
   clone key (`plane::CloneKey`), in the data home `<data>`, `0700`, as `<data>/app-state` is. It holds
@@ -10624,7 +10645,24 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `why`, `trigger` with `trigger_request` for a merge seen, `title`, `by`, `writer.pid`),
     `git_removing` (`ts`), `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`,
     `in_place`, `deleting`, `emptied`, `forward_failed`, `delete_asked`, `clearing`,
-    `clearing_entry` and `cleared`. `git_removing` (A2.2) is written before today's guarded
+    `clearing_entry` and `cleared`. Through the trash (A3b.2): `moved` (`ts`, `trash`: its place
+    as `{"at":"State"|"Project","path":"trash/<mark>/<piece>"}`, the entry's `dev` and `ino`,
+    `manifest`: `{"tree":"sha256:…","record":"sha256:…"}`, M1's two digests, and `entries`, the
+    count its walk found); `in_place` for a folder on another disk (`ts`, the root's `dev` and
+    `ino`, M0's `manifest` and `entries`); `deleting` (`ts`), appended before the first unlink;
+    `emptied` (`ts`, `bytes`) once an `in_place` folder is gone; `deleted` (`ts`, `bytes`),
+    `bytes` 0 where the folder was found gone and what it freed is not known;
+    `forward_failed` (`ts`, `why`: a `FailWhy`, `{"kind":"in_use"}` or
+    `{"kind":"no_permission","of":"…"}` and the like), never for a full disk; and `set_aside`
+    (`ts`, `where`: a place as `moved`'s, its `at` also `"Plane"` for a folder set aside where
+    it stands, its path then below the project's root: a plain relative path, no `..`, never
+    absolute, reached part by part by a held walk, `O_NOFOLLOW`, so a link on the way is
+    refused (`sweep::Place::open_held`); and `why`: `{"kind":"changed_after_removal"}`,
+    `could_not_put_back`, `could_not_delete` or `could_not_finish` with a `FailWhy` as `of`,
+    `unreadable` or `unexpected`). Nothing automatic acts on a mark whose last step, a
+    `forward_failed` aside, is `set_aside`; three `forward_failed` lines after the last
+    `set_aside`, or after `marked` where there is none, set it aside as `could_not_finish`.
+    `git_removing` (A2.2) is written before today's guarded
     removal runs git on the folder, the stand-in for steps 7 to 11 until A3b's `moved`: where it
     cannot be written, git is not run. A mark whose last step is `git_removing` is never
     released by recovery; the next run that can take its lock finishes it from step 12 where
@@ -10648,7 +10686,19 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `{"v":1,"mark":<id>,"step":<kind>, …}`. A2.2 reads it and writes none: a line whose `step`
     is `restoring` or `restored` ends the mark's `pending` delete as `kept`, a line of another
     `step` is passed over, a torn tail is dropped, and a whole line that does not parse makes
-    it unreadable, so the delete stays owed. Its writer is Restore's.
+    it unreadable, so the delete stays owed. Its writer is Restore's (R2.1,
+    `sweep::restore`), under the newline rule and synced as a mark's file is: `restoring`
+    (`ts`, `makes_branch`: whether Restore recreates the branch, false where the branch was there
+    before) once Restore's checks pass, then `restored` (`ts`), or `stopped` (`ts`, `why`, the
+    window's sentence). A `restoring` with no `restored` or `stopped` after it is a Restore cut
+    short, which `restore::recover` settles: it finishes one whose folder git lists at its place
+    and writes `restored`; where nothing is at the place it deletes the branch only where
+    `makes_branch` and the branch is still at the line's commit, and writes `stopped`; anything
+    else it leaves alone, with `stopped`. A line of these three that does not read stops Restore,
+    and nothing is decided on it.
+  - `<mark>.restore.lock`, an empty file whose `flock` a Restore of the mark, or its recovery,
+    holds while it acts: Restore never takes the mark's own lock, so a deletion in flight and a
+    Restore do not wait on each other.
   - `<mark>.lock`, an empty file whose `flock` whichever process acts on the mark holds for as
     long as it acts. Liveness is this lock alone: `writer.pid` is for `purlis doctor` only, and no
     clock is read.
@@ -10667,12 +10717,15 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   phase 3. A2.2 writes steps 1 to 6 and 12 to 15: `marked` under the workspace's claims lock,
   `released` where step 6 finds a holder, a task or a link, `git_removing` before git acts, then
   `branch` and `removed`. The steps between (`moved` and the trash) and recovery's full table
-  are A3b's to A4.2's.
+  are A3b's to A4.2's: A3b.2 writes `moved`, `in_place`, `deleting`, `emptied`, `deleted`,
+  `forward_failed` and `set_aside` where a run is given the trash path, which only tests give
+  until A4.2's switch; production writes `git_removing` as before.
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
   `settle_marker`) and `sweep::intent::recover`: only the person's processes. The restore
-  record is Restore's to write.
+  record and its lock are Restore's (`sweep::restore::folder_restore` and `recover`, through
+  `StateRecords::restore_step` and `lock_restore`).
 - **Removed by:** nothing yet: expiry of whole mark files that ended more than 30 days ago,
   with their `<mark>.lock`, is R1.2's.
 - **Git:** outside every project, in the data home.
@@ -10682,12 +10735,17 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   line where it is not there (design §3.4, *A full disk*). A write of the intent record or Removed
   that fails for `ENOSPC` deletes it and is tried once more; one that still fails stops the mark
   where it is, for recovery. No new mark is taken until it is made again. Its twin,
-  `<project>/<state folder>/reserve`, comes with the project's trash place (A3b).
+  `<project>/<state folder>/reserve`, the same 1 MB, `0600`, created exclusively and never
+  through a link, is made where the project's trash place is first used (A3b.2), best-effort;
+  a mark folder in that place that cannot be made for `ENOSPC` deletes it and is tried once
+  more.
 - **Status:** **internal**.
 - **Tier:** Machine, device-bound, transient — room kept back on this disk; losing it loses
   nothing, and it is made again.
-- **Written by:** `sweep::intent::StateRecords::ready`.
-- **Git:** outside every project, in the data home.
+- **Written by:** `sweep::intent::StateRecords::ready`; the project's twin by
+  `sweep::trash::move_in`, and deleted by it to free room.
+- **Git:** outside every project, in the data home; the project's twin is in the project's state
+  folder, which git does not track.
 
 ### `<data>/app-state/<clone key>/trash/` and `<project>/<state folder>/trash/`
 - **Format:** each removal's trash place (map #7990, design §3.5, A3a #8146): a folder of mark
@@ -10712,14 +10770,50 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `removed-folders/`. The project's is denied to reads and writes under every spelling of the
   state folder and where `$PURLIS_HOME` puts it, as the vaults rows are. Neither is a pattern, so
   every backend holds both.
-- **Status:** **internal**. The places and the move (`sweep::trash::move_in`) are built; the
-  first caller is the removal's step 10 (A3b.2), and the deleter of entries is A4.1's.
+- **Status:** **internal**. The places and the move (`sweep::trash::move_in`) are built, and the
+  removal's step 10 moves into them where a run is given the trash path (A3b.2): only tests do
+  until A4.2's switch. Step 11 renames a folder that changed back to its place
+  (`sweep::trash::move_back`), and an empty mark folder goes with it or with its deleted entry.
+  The real deleter of entries is A4.1's; tests delete through the `Deleter` seam
+  (`sweep::deleter`).
 - **Tier:** Machine, device-bound, transient — a removed folder between its move and its
   deletion; nothing rebuilds it, and a project's copy or backup carries none of it.
 - **Written by:** `sweep::trash::move_in`, only the person's processes.
-- **Removed by:** the deleter of trash entries (A4.1); nothing yet.
+- **Removed by:** the deleter of trash entries, after the mark's `removed`, through the
+  `Deleter` seam (A3b.2), whose real deleter is A4.1's; nothing in production yet.
 - **Git:** the app state's is outside every project, in the data home; the project's is in the
   project's state folder, which git does not track.
+
+### `<data>/app-state/<clone key>/trash/<mark>.manifest`
+- **Format:** the tree manifest of a folder being removed (map #7990, design §3.4 step 8, A3b.1
+  #8157), named by its mark's ULID: one JSON object per line, in name order, with no header. The
+  first line is the folder's root, `{"root":{"dev":…,"ino":…}}`. Each entry below it is
+  `{"p":"<relative path>","k":"d|f|l|o","s":<size>,"i":<inode>,"c":"<change time, ns>","m":"<modification time, ns>"}`,
+  with `"dev"` added for a folder on another device (a mount point, recorded and never walked
+  into). A build output (R-008) is `{"p":"<relative path>","out":{"dev":…,"ino":…}}`, read by
+  identity only, and only while it is one: a later walk asks again, with no git, so a folder
+  that stopped being one is read whole. The walk goes by held descriptor, `O_NOFOLLOW`, one
+  open folder per level and no deeper than `Limits::manifest_depth` (64), and reads a link as
+  itself; a folder held deeper is not read, and keeps its folder.
+  The file's `sha256:<hex>` is the `tree` digest a later `moved` line carries
+  (`sweep::manifest::digest`), and reading it back checks it against that digest, so a changed
+  file is refused (`sweep::trash::kept_manifest`, `sweep::manifest::bound`). The git record's
+  lines are not kept: their digest alone (`record`) is compared.
+- **Private:** made in the app state's trash folder, with that folder's checks; created
+  exclusively (`O_EXCL`), synced, `0600`. Unix only.
+- **Sandbox:** under the app state's trash read and write denial
+  (`sandbox::app_state_trash_held`), so no chat reads the list of a folder's paths.
+- **Status:** **internal**. Written at step 8 of every removal that reaches it
+  (`sweep::removing`). Read back, against its digest, before a trash entry or an `in_place`
+  folder is deleted (`Records::kept_manifest`, A3b.2), and kept for an entry set aside, so
+  **Delete it…** can list what changed.
+- **Tier:** Machine, device-bound, transient — a removal's own record of what it saw, kept as
+  long as its mark; nothing rebuilds it.
+- **Written by:** `sweep::trash::keep_manifest`, only the person's processes.
+- **Removed by:** `sweep::trash::forget_manifest` when its mark is released before its folder
+  moved; otherwise it expires with its mark, by the deleter of trash entries (A4.1), nothing
+  yet.
+- **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate
 - **Format:** the forge proxy's listener (one login, slice A2; ADR 0128 D3a to D3c) makes, for each

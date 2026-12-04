@@ -15,6 +15,7 @@
 //!   is read before its judge (#8048, R-056).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::dispatchplace::{self, InFolder};
 use crate::finished::{self, Commits, NotFinished};
@@ -123,6 +124,10 @@ pub(super) struct Candidate {
     pub(super) tip: Option<String>,
     /// The branch it is on, as git's listing names it.
     pub(super) branch: Option<String>,
+    /// **The claims its workspace's piece logs held before the run first read who is open
+    /// there** (R-070): a claim logged since is a chat's that opened since, counted live at
+    /// each judgement of who holds it, whatever a read of who is open said.
+    pub(super) claims: Arc<crate::piececlaim::ClaimsLogged>,
 }
 
 /// **A workspace read**: what may go, the links between its folders, the folders that are
@@ -145,6 +150,21 @@ pub(super) struct Reading {
 pub(super) enum AfterReading {
     Propose,
     Remove,
+}
+
+/// **Whether a run settles the marks it can take before it reads** (R-117, R-119): one that
+/// removes ([`AfterReading::Remove`]) with an intent record. A caller that settles them itself
+/// asks this first, so no mark is rolled forward, or its failure counted, twice a run.
+pub(super) fn settles_owned(asked: &Asked<'_>) -> bool {
+    asked.records.unrecorded().is_none()
+        && matches!(
+            asked.mode,
+            Mode::Auto
+                | Mode::You {
+                    judge: super::Judge::Finished
+                }
+                | Mode::Prune { dry_run: false, .. }
+        )
 }
 
 /// **[`super::run`], through `broker`.**
@@ -199,7 +219,7 @@ pub(crate) fn run_through(
     for ws in asked.scope.workspaces() {
         // Before it reads: the marks this run can take that stopped after their folder went are
         // finished, and a `pending` branch delete retried (R-117, R-583).
-        if matches!(act, AfterReading::Remove) && asked.records.unrecorded().is_none() {
+        if settles_owned(asked) {
             // purlis's leftover registration locks of marks that have ended (R-131).
             super::removing::unlock_ended(plane, ws, asked.records);
             super::removing::settle_owned(
@@ -412,6 +432,9 @@ fn read_workspace(
     heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> Option<Reading> {
+    // Before any read of who is open in this workspace: a claim logged after it is a chat's
+    // that opened since, however late the host says so.
+    let claims = Arc::new(crate::piececlaim::claims_logged(plane, ws));
     let listed = match finished::folders(plane, ws) {
         Ok(listed) => listed,
         Err(why) => {
@@ -567,6 +590,7 @@ fn read_workspace(
                 commits,
                 gone: item.gone,
                 tip: read.tip,
+                claims: Arc::clone(&claims),
             }),
             Some(Judged::Held { by, why }) => held.push((item.folder.clone(), by, why)),
             Some(Judged::Stays(why)) => kept.push((item.folder.clone(), why)),

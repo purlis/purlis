@@ -565,6 +565,12 @@ pub struct Settings {
     /// `[sandbox] mode` and wins over it where a file has both. Apart from [`Self::sandbox`] so
     /// your own file's `[sandbox] mode` is never read as a tightening of the project's level.
     policy_sandbox: Option<SandboxLevel>,
+    /// **What the committed file's `[sandbox] mode` alone says of the level**
+    /// ([`SandboxLevel::of_sandbox_mode`]), before `[policy] sandbox` replaces it: the level a
+    /// purlis that did not read `[policy] sandbox` ran the project at. A machine that never
+    /// accepted holds the project to it until the press ([`never_accepted`]), so a committed
+    /// `[policy] sandbox` can raise the level there, never lower it.
+    sandbox_mode: Option<SandboxLevel>,
     /// What the table holds that purlis could not read, one sentence each, for the window's
     /// Notice. Each was taken in the strict direction.
     pub refused: Vec<String>,
@@ -710,6 +716,7 @@ impl Settings {
         let Some(table) = top.get(TABLE).cloned() else {
             return Self {
                 sandbox,
+                sandbox_mode: sandbox,
                 protected,
                 dispatchable,
                 ..Self::default()
@@ -717,6 +724,7 @@ impl Settings {
         };
         let mut said = Self {
             sandbox,
+            sandbox_mode: sandbox,
             protected,
             dispatchable,
             ..Self::default()
@@ -865,6 +873,7 @@ impl Settings {
                             overrides: BTreeMap::new(),
                             sandbox: None,
                             policy_sandbox: None,
+                            sandbox_mode: None,
                             refused: vec![
                                 "purlis could not read the project's settings file, so its \
                                  [policy] is enforced"
@@ -890,6 +899,7 @@ impl Settings {
                 // No level of its own: what this person accepted holds, never a looser one.
                 sandbox: None,
                 policy_sandbox: None,
+                sandbox_mode: None,
                 refused: vec![
                     "git could not read the project's last commit, so its [policy] is enforced"
                         .to_owned(),
@@ -1068,8 +1078,9 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
     };
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("git");
-    // No `.git` at or above the plane, as purlis read it: git is not asked, so it never finds
-    // one put there since (#8761).
+    // No `.git` at or above the plane, as purlis's own walk found it (a folder that resolved, and
+    // no `.git` at any folder up from it): git is not asked, so it never finds one put there
+    // since (#8761). A folder the walk could not look into never reads so; it was the error.
     if held.is_none() {
         return every(Committed::NoHead { repository: false });
     }
@@ -1337,7 +1348,8 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// top and its git directory, to which every git call of a committed read is held, so git never
 /// reads another `.git` than the first one purlis finds up from `root` (git skips one that is
 /// no repository, an empty folder, and goes on up). None where no `.git` stands at or above
-/// `root`; the error where purlis will not follow the folder's link.
+/// `root`, as the walk that looked found it ([`crate::worktree::link::of_own`]); the error where
+/// purlis will not follow the folder's link, or could not look.
 ///
 /// **A clone is one git itself finds and reads at its top**: naming a git directory outright
 /// skips git's ownership check (`safe.directory`), so git is first asked unpinned where its git
@@ -2333,11 +2345,14 @@ impl Resolved {
     /// This, at `level` where that is looser or stricter: what the team's answer to its off
     /// makes of an acceptance ([`accepted`]).
     /// Only the level and the mode it gives the sandbox move: the merge opt-in, lineage, the
-    /// protected branches and what is unaccepted stay as they were.
+    /// protected branches, the dispatchable workflows, what is unaccepted and the press stay as
+    /// they were.
     fn at_level(self, level: SandboxLevel) -> Self {
         Self {
             lineage: self.lineage,
             protected: self.protected,
+            dispatchable: self.dispatchable,
+            pressed: self.pressed,
             unaccepted: self.unaccepted,
             unaccepted_denies: self.unaccepted_denies,
             ..Self::of_modes(self.modes, level, self.template, self.denies, self.merges)
@@ -2393,7 +2408,14 @@ pub(crate) fn in_force_for_test(committed: &Resolved, accepted: &Resolved) -> Re
 /// committed and still says, and Keep it on for me never below the floor. A broken acceptance is
 /// never loosened by it, and runs the full sandbox.
 pub fn accepted(root: &Path) -> Resolved {
-    accepted_of(root, crate::sandbox::local::policy_accepted_record(root))
+    let record = crate::sandbox::local::policy_accepted_record(root);
+    // The project's file is read only where its `[sandbox] mode` can count ([`never_accepted`]).
+    let settings = if record == crate::sandbox::local::PolicyAccepted::Never {
+        Settings::read(root)
+    } else {
+        Settings::default()
+    };
+    accepted_of(root, record, &settings)
 }
 
 /// **What the shipped default accepts** ([`accepted`] where nothing was ever kept): `watch`,
@@ -2403,12 +2425,33 @@ pub fn shipped() -> Resolved {
     Resolved::of(&Settings::default(), &crate::sandbox::policy::Locks::none())
 }
 
-/// [`accepted`] for the project at `root`, of the acceptance `record` read for it once.
-fn accepted_of(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
+/// **What a machine that never accepted holds the project at `committed` to** ([`accepted`]
+/// where nothing was ever kept): the shipped default, at the level the committed file's
+/// `[sandbox] mode` sets where that is higher ([`Settings::sandbox_mode`]). `[policy] sandbox`
+/// replaces `[sandbox] mode` and wins over it (M75-11), so without this a commit of
+/// `[policy] sandbox = "floor"` beside `[sandbox] mode = "on"` would lower the full sandbox to
+/// the floor on a machine nobody pressed Accept on; a committed level the person has not
+/// accepted can only raise the level, and lowering it waits for the press, as it does where an
+/// acceptance is kept.
+fn never_accepted(committed: &Settings) -> Resolved {
+    let shipped = shipped();
+    match committed.sandbox_mode {
+        Some(level) if level > shipped.level() => shipped.at_level(level),
+        _ => shipped,
+    }
+}
+
+/// [`accepted`] for the project at `root`, of the acceptance `record` read for it once, with
+/// `committed` the project's file as read with it (counted only where nothing was ever kept).
+fn accepted_of(
+    root: &Path,
+    record: crate::sandbox::local::PolicyAccepted,
+    committed: &Settings,
+) -> Resolved {
     use crate::sandbox::local::PolicyAccepted;
     let kept = match record {
         PolicyAccepted::Held(kept) => Resolved::of_kept(&kept),
-        PolicyAccepted::Never => shipped(),
+        PolicyAccepted::Never => never_accepted(committed),
         // Every family enforced, and the full sandbox: never the floor, which would loosen a
         // full sandbox that was kept (the review of #7105).
         PolicyAccepted::Broken => return broken_accepted(),
@@ -2517,15 +2560,23 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
     // The counter of the record read here, so a tightening decided over it is kept only over it
     // (the review of #8700).
     let (record, counter) = crate::sandbox::local::policy_accepted_as_read(root);
-    let accepted = accepted_of(root, record);
     let settings = Settings::read(root);
+    // What is kept is weighed apart from the committed `[sandbox] mode` that holds a machine that
+    // never accepted ([`never_accepted`]): that level is the file's, so it is a tightening to
+    // keep, or taking `mode` out of the file would lower the level with no press.
+    let kept = if record == crate::sandbox::local::PolicyAccepted::Never {
+        Some(accepted_of(root, record.clone(), &Settings::default()))
+    } else {
+        None
+    };
+    let accepted = accepted_of(root, record, &settings);
     let resolved = Resolved::accepting(
         &Resolved::of(&settings, &crate::sandbox::policy::Locks::of(root)),
         &accepted,
     );
     // A `HEAD` git could not read is strict for now and never kept (#7073): a git that timed out
     // once is no tightening the project made, and would need a press to undo.
-    if resolved != accepted
+    if resolved != *kept.as_ref().unwrap_or(&accepted)
         && !settings.unread
         && let Err(why) = crate::sandbox::local::keep_tightening(root, resolved.as_kept(), counter)
     {
@@ -2721,7 +2772,7 @@ pub fn standing(root: &Path) -> Standing {
     let record = crate::sandbox::local::policy_accepted_record(root);
     let broken = record == crate::sandbox::local::PolicyAccepted::Broken;
     let nothing_kept = record == crate::sandbox::local::PolicyAccepted::Never;
-    let accepted = accepted_of(root, record);
+    let accepted = accepted_of(root, record, &settings);
     Standing {
         broken,
         nothing_kept,

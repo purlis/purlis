@@ -1429,7 +1429,9 @@ fn imported_nevers_are_listed_in_a_notice_and_marked_in_the_manifest() {
     assert_eq!(imported_nevers(&root), Some(false));
     let done = imported(import_nevers(&root).unwrap());
     assert!(done.notice.contains("steward -> devops"), "{}", done.notice);
-    assert!(done.notice.contains("safe to delete"), "{}", done.notice);
+    // The files they came from are still read (the dispatch check reads the nevers file, and
+    // this machine's sandbox file holds its confirmed hosts): never called safe to delete.
+    assert!(!done.notice.contains("delete"), "{}", done.notice);
     assert_eq!(imported_nevers(&root), Some(true));
 }
 
@@ -1520,18 +1522,36 @@ fn nevers_still_in_their_old_file_are_the_deny_state_until_they_are_imported() {
     assert_eq!(standing(&m.plane("clean")).state, State::Fresh);
 }
 
+/// Whether a dispatch from `asking` to `target` in the project at `root` reads as one whose
+/// nevers are unknown: what main refused for an old file that does not read, and all it refused.
+fn dispatch_reads_the_nevers_as_unknown(root: &Path, asking: &str, target: &str) -> bool {
+    crate::dispatchgrant::covers(
+        Some(asking),
+        target,
+        &crate::dispatchgrant::InForce::read(root, Vec::new()),
+        &crate::sandbox::policy::Locks::none(),
+    ) == crate::dispatchgrant::Covers::Unread
+}
+
 #[test]
-fn an_old_file_that_does_not_read_is_not_imported_and_the_plane_stays_denied() {
+fn an_old_file_that_does_not_read_is_not_imported_and_refuses_only_dispatch_between_personas() {
     let m = machine();
     let root = m.plane("p");
     old_nevers(&root, &[("steward", "devops")]);
     let path = crate::dispatchnever::path(&root);
     std::fs::write(&path, r#"{"never":[{"asking":"steward"}]}"#).unwrap();
     assert!(import_nevers(&root).is_err());
-    assert!(denied_by(&standing(&root), |c| matches!(
-        c,
-        Deny::NeversNotImported
-    )));
+    // As on main: what the person refused is unknown, so every dispatch between personas is
+    // refused (or asked, with someone at the chat), and nothing else is (R-M2, suspicion 2).
+    let here = standing(&root);
+    assert!(
+        !here.is_deny(),
+        "the whole plane is never denied for it: {here:?}"
+    );
+    assert!(dispatch_reads_the_nevers_as_unknown(
+        &root, "steward", "devops"
+    ));
+    assert!(dispatch_reads_the_nevers_as_unknown(&root, "qa", "prod"));
     assert!(
         !store_exists(&plane_place(&root).unwrap()),
         "nothing sealed"
@@ -1543,17 +1563,18 @@ fn an_old_file_that_does_not_read_is_not_imported_and_the_plane_stays_denied() {
 }
 
 #[test]
-fn a_sealed_never_taken_from_the_old_file_is_not_imported_and_stays_denied() {
+fn a_sealed_never_taken_from_the_old_file_is_not_imported_and_refuses_dispatch_between_personas() {
     let m = machine();
     let root = m.plane("p");
     // The nevers the earlier build sealed as a set, then the file taken away.
     crate::dispatchnever::add(&root, "steward", "devops").unwrap();
     std::fs::remove_file(crate::dispatchnever::path(&root)).unwrap();
     assert!(import_nevers(&root).is_err());
-    assert!(denied_by(&standing(&root), |c| matches!(
-        c,
-        Deny::NeversNotImported
-    )));
+    let here = standing(&root);
+    assert!(!here.is_deny(), "{here:?}");
+    assert!(dispatch_reads_the_nevers_as_unknown(
+        &root, "steward", "devops"
+    ));
     assert!(!store_exists(&plane_place(&root).unwrap()));
 }
 
@@ -1915,17 +1936,18 @@ fn an_import_with_a_locked_key_changes_nothing_and_goes_through_when_it_opens() 
 }
 
 #[test]
-fn a_legacy_key_that_does_not_read_is_not_imported_and_stays_denied() {
+fn a_legacy_key_that_does_not_read_is_not_imported_and_refuses_dispatch_between_personas() {
     let m = machine();
     let root = m.plane("p");
     let grants = crate::sandbox::local::path(&root);
     std::fs::create_dir_all(grants.parent().unwrap()).unwrap();
     std::fs::write(&grants, r#"{"dispatch_never":5}"#).unwrap();
     assert!(import_nevers(&root).is_err());
-    assert!(denied_by(&standing(&root), |c| matches!(
-        c,
-        Deny::NeversNotImported
-    )));
+    let here = standing(&root);
+    assert!(!here.is_deny(), "{here:?}");
+    assert!(dispatch_reads_the_nevers_as_unknown(
+        &root, "steward", "devops"
+    ));
     assert!(!store_exists(&plane_place(&root).unwrap()));
     // Mended by taking the key away: nothing is left to import.
     std::fs::write(&grants, "{}").unwrap();
@@ -2153,7 +2175,7 @@ fn a_recommit_refused_on_the_counter_leaves_the_registry_as_it_was() {
 }
 
 /// Old nevers files that do not read may hold what purlis cannot see, so a press does not mark them
-/// imported: the plane stays denied until they read or are gone (#7251, item 3).
+/// imported until they read (#7251, item 3), and refuse only dispatch between personas (R-M2).
 #[test]
 fn a_recommit_does_not_mark_nevers_imported_while_the_old_files_do_not_read() {
     let m = machine();
@@ -2162,18 +2184,25 @@ fn a_recommit_does_not_mark_nevers_imported_while_the_old_files_do_not_read() {
     let old = crate::dispatchnever::path(&root);
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     std::fs::write(&old, "not json").unwrap();
-    assert!(
-        denied_by(&standing(&root), |c| matches!(c, Deny::NeversNotImported)),
-        "unread old files and no mark: the plane is denied"
-    );
+    // Unread old files refuse dispatch between personas, never the whole plane (R-M2).
+    assert!(holds(&standing(&root)), "{:?}", standing(&root));
+    assert!(dispatch_reads_the_nevers_as_unknown(
+        &root, "steward", "devops"
+    ));
     recommit(&root, &press(), &[]).expect("the press goes through");
-    assert!(
-        denied_by(&standing(&root), |c| matches!(c, Deny::NeversNotImported)),
+    assert_eq!(
+        imported_nevers(&root),
+        Some(false),
         "the press did not mark what it could not read"
     );
-    // Once the file is gone there is nothing hidden, and the press settles it.
-    std::fs::remove_file(&old).unwrap();
-    recommit(&root, &press(), &[]).expect("the press goes through");
+    assert!(holds(&standing(&root)), "{:?}", standing(&root));
+    // Once the file reads, what it holds is the deny state until it is imported, and then holds.
+    old_nevers(&root, &[("steward", "devops")]);
+    assert!(denied_by(&standing(&root), |c| matches!(
+        c,
+        Deny::NeversNotImported
+    )));
+    imported(import_nevers(&root).unwrap());
     assert!(holds(&standing(&root)), "{:?}", standing(&root));
 }
 

@@ -109,15 +109,48 @@ pub fn of(dir: &Path, check: Check) -> Result<Link, &'static str> {
     of_in(dir, check, &crate::plane::is_plane)
 }
 
+/// What [`of_own`] says where its walk could not look for a `.git` at every folder up from
+/// `dir`: the folder did not resolve, or a lookup failed other than for "not there".
+const UNSEEN: &str = "purlis could not look for this folder's git link, so it is not reading it";
+
+/// How a walk answers where it could not look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// A folder that does not resolve, or a `.git` that cannot be looked at, counts as none
+    /// there: the runner's git then discovers for itself, and refuses what it cannot read. For
+    /// [`of`] and what it serves, none of which reads "no repository" as a plane's answer.
+    Lenient,
+    /// "No repository" only where the folder resolved and every `.git` up from it was looked
+    /// for and was not there; anything else is [`UNSEEN`]. For [`of_own`], whose "no
+    /// repository" decides a plane's committed policy, so it is the walk's own answer and never
+    /// a second look's (review of #8899 round 2).
+    Bound,
+}
+
 /// [`of`], where `is_project` says which folders are a project's top.
 fn of_in(dir: &Path, check: Check, is_project: IsProject<'_>) -> Result<Link, &'static str> {
-    let Ok(here) = std::fs::canonicalize(dir) else {
-        return Ok(Link::None);
+    walk(dir, check, is_project, Walk::Lenient)
+}
+
+/// [`of_in`], answering as `mode` says where it could not look.
+fn walk(
+    dir: &Path,
+    check: Check,
+    is_project: IsProject<'_>,
+    mode: Walk,
+) -> Result<Link, &'static str> {
+    let here = match std::fs::canonicalize(dir) {
+        Ok(here) => here,
+        Err(_) if mode == Walk::Lenient => return Ok(Link::None),
+        Err(_) => return Err(UNSEEN),
     };
     for top in here.ancestors() {
         let entry = top.join(".git");
-        let Ok(found) = std::fs::symlink_metadata(&entry) else {
-            continue;
+        let found = match std::fs::symlink_metadata(&entry) {
+            Ok(found) => found,
+            Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) if mode == Walk::Lenient => continue,
+            Err(_) => return Err(UNSEEN),
         };
         if found.file_type().is_dir() {
             return Ok(Link::Clone {
@@ -282,6 +315,11 @@ fn temp_folders() -> Vec<PathBuf> {
 /// at `dir` is anchored, a `.git` at `dir` that is not the one recorded, or no record at all, is
 /// the error ([`crate::secrets::answers::root_git_as_recorded`]), so a `.git` a chat made at a
 /// nested or un-versioned plane's root never reads as the plane's repository.
+///
+/// **No repository is the walk's own answer**: [`Link::None`] only where `dir` resolved and a
+/// `.git` was looked for at it and at every folder above and was not there. A folder that does
+/// not resolve, or a lookup that fails for any other reason (a folder that cannot be searched),
+/// is the error, never a plane with no repository.
 pub fn of_own(dir: &Path) -> Result<Link, &'static str> {
     crate::secrets::answers::root_git_as_recorded(dir)?;
     #[cfg(test)]
@@ -291,7 +329,7 @@ pub fn of_own(dir: &Path) -> Result<Link, &'static str> {
 
 /// [`of_own`], where `is_project` says which folders are a project's top.
 fn of_own_in(dir: &Path, is_project: IsProject<'_>) -> Result<Link, &'static str> {
-    let link = of_in(dir, Check::Whole, is_project)?;
+    let link = walk(dir, Check::Whole, is_project, Walk::Bound)?;
     // A `commondir` moves where git reads refs and objects; only a worktree's entry has one,
     // checked by [`of`] to name its own clone (review of #8634).
     let no_commondir = |git_dir: &Path| {
@@ -504,6 +542,41 @@ mod tests {
         // refusal would be wrong here.
         assert!(of(&plain, Check::Whole).is_ok());
         assert_eq!(of(&plain.join("missing"), Check::Whole), Ok(Link::None));
+    }
+
+    #[test]
+    fn a_plane_s_own_walk_says_no_repository_only_where_it_looked_everywhere() {
+        // Review of #8899 round 2: [`of`] lets git answer where it could not look; [`of_own`]'s
+        // "no repository" decides a plane's committed policy, so a folder that does not resolve
+        // is its error, never [`Link::None`].
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let missing = dir.path().join("missing");
+        assert_eq!(of(&missing, Check::Whole), Ok(Link::None));
+        assert_eq!(of_own_in(&missing, &a_project), Err(UNSEEN));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plane_s_own_walk_that_cannot_search_a_folder_is_the_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let shut = dir.path().join("shut");
+        std::fs::create_dir_all(&shut).expect("a folder");
+        let set = |mode: u32| {
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(mode)).expect("mode")
+        };
+        set(0o600);
+        let looked = std::fs::symlink_metadata(shut.join(".git"));
+        let kept_out =
+            matches!(&looked, Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied);
+        let (lenient, own) = (of(&shut, Check::Whole), of_own_in(&shut, &a_project));
+        set(0o700);
+        if !kept_out {
+            // Run where a mode holds no one back (as root): there is nothing to see.
+            return;
+        }
+        assert!(lenient.is_ok(), "{lenient:?}");
+        assert_eq!(own, Err(UNSEEN));
     }
 
     #[test]

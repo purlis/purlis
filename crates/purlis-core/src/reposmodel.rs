@@ -29,6 +29,15 @@ use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
+pub mod words;
+
+/// Text anyone could write, said as one plain line (D28.14): the one helper.
+pub use crate::finished::held::one_line;
+pub use words::words;
+pub use words::{
+    NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, gb_said,
+    put_away_stays, remove_stays, second_line, still_here, time_said, trail_words, working_kind,
+};
 
 /// **The model the Repos view draws** (design §7.1).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -284,6 +293,21 @@ pub enum Checks {
     Failing,
 }
 
+impl Checks {
+    /// **A branch's checks, from the CI cell Changes reads** ([`crate::cistate::CI_STATES`]):
+    /// passing, failing, or running while any is still to run. One held by hand, cancelled or
+    /// skipped, or none recorded, says nothing either way.
+    pub fn of_ci(state: Option<&str>) -> Self {
+        match state {
+            Some("success") => Checks::Passing,
+            Some("failed") => Checks::Failing,
+            Some("running" | "pending") => Checks::Running,
+            // "manual", "canceled", "skipped", and no cell at all.
+            _ => Checks::None,
+        }
+    }
+}
+
 /// **How the forge of a repo answers**, per repo (design §4.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -328,6 +352,9 @@ pub struct FolderRow {
     pub words: RowWords,
     /// Working's three sub-groups.
     pub working: Option<WorkingKind>,
+    /// Its state is a reading kept from an earlier launch, not read again yet (M5, R-078,
+    /// D28.21): drawn as it was, while the open sweep reads behind it.
+    pub stale: bool,
 }
 
 /// **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for
@@ -830,6 +857,8 @@ fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind))
         Kept::Held(_) => add(ReasonKind::Held),
         Kept::Linked(_) => add(ReasonKind::LinkedInto),
         Kept::Locked(_) => add(ReasonKind::Locked),
+        Kept::GitLock(_) => add(ReasonKind::GitBusy),
+        Kept::Mounted(_) => add(ReasonKind::Mount),
         Kept::Not(not) => not_kinds(not, open_request, add),
     }
 }
@@ -978,7 +1007,8 @@ impl FirstReadings {
 /// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
 /// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
 /// sweep), and so is `bytes`, whatever that row's kept size (D28.20): it may turn out to be
-/// removing or set aside.
+/// removing or set aside. A `stale` row, a kept reading the open sweep has not read again yet,
+/// leaves them `None` the same way, though it is counted in the state it is drawn in (D28.23).
 /// `dormant` and its figures are phase 4's E1 and E2.
 ///
 /// [`Kind::Harness`]: crate::measure::Kind::Harness
@@ -1026,6 +1056,12 @@ pub fn tally<'a>(
         };
         if let Some(count) = count {
             *count += 1;
+        }
+        // A kept reading not read again yet (M5, D28.23): counted as it is drawn, but like a
+        // row not read yet it may turn out to be removing or set aside, so no size total is
+        // known until the open sweep reads it.
+        if row.stale {
+            not_read = true;
         }
         totals.folders += 1;
         // A removing row is drawn, but its bytes are out of the totals and its size is not

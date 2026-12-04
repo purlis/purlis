@@ -878,6 +878,74 @@ fn a_grant_given_for_the_merge_hold_serves_a_chat_the_floor_enforces_it_for() {
 }
 
 #[test]
+fn a_forge_route_foreseeing_its_act_shows_a_once_grant_serving_and_never_spends_it() {
+    // #8755: the route foresees every act of a request (`spend` false) before it spends any, so a
+    // foresight that spent would lose the grant of a request later refused.
+    use crate::enforcement::Resolved;
+    use crate::policy::decide::ChatFacts;
+    let facts = ChatFacts {
+        workspace: Some("web".to_owned()),
+        persona: None,
+        sandboxed: false,
+        level: None,
+        attended: true,
+        harness_mode: None,
+    };
+    let floor = Resolved::parse("guards.merge=enforce");
+    let mut context = base();
+    context["via"] = "route".into();
+    context["owner"] = "none".into();
+    let merge = request("merge", ("Branch", "acme/web#main"), context);
+    let m = machine();
+    let root = plane(&m, &[("purlis.toml", STRICT)]);
+    answers::register(&root).expect("registered");
+    let given = grant("guards-merge-hold", &merge, Scope::Once, Some(ULID));
+    answers::commit(&root, |draft| {
+        draft.add(&press(), answers::GRANT, &given.text)
+    })
+    .expect("sealed");
+    let held = || {
+        answers::standing(&root)
+            .entries
+            .iter()
+            .any(|entry| entry.text == given.text)
+    };
+    let route = |spend: bool| {
+        let sealed = Sealed {
+            chat: Some(ULID.to_owned()),
+            ..Sealed::of(&root)
+        };
+        decide::for_chats_route(
+            &root,
+            4,
+            Some(&facts),
+            &floor,
+            &sealed,
+            None,
+            "merge",
+            ("Branch", "acme/web#main"),
+            spend,
+        )
+        .expect("a chat that is open")
+    };
+    // Foreseen as often as it is asked, the grant serves and stays.
+    for _ in 0..2 {
+        let foreseen = route(false);
+        assert_eq!(foreseen.after_mode, Outcome::Allow, "{foreseen:?}");
+        assert!(held(), "foreseeing spent the Once grant");
+    }
+    // Deciding spends it, once.
+    let decided = route(true);
+    assert_eq!(decided.after_mode, Outcome::Allow, "{decided:?}");
+    assert!(!held(), "deciding did not spend the Once grant");
+    assert_eq!(
+        route(true).after_mode,
+        Outcome::Ask,
+        "a Once grant served twice"
+    );
+}
+
+#[test]
 fn a_grant_of_a_rule_an_uncommitted_edit_took_from_the_tree_is_not_taken_out_of_the_store() {
     // F8: the purge reads the versions a decision reads. A workspace folder removed from the tree
     // (uncommitted) breaks the tree's reading of the project, while HEAD still holds the rule.
