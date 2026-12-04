@@ -442,9 +442,11 @@ jobs:
     # `main`: `dev-release` shares no cache, so each run builds cold.
     #
     # The test names every shape over the bound. Those known to be over are listed in it, each
-    # with its issue: nested arithmetic (#2681) and commit-message heredocs one after another
-    # (#8941). It fails for a shape over the bound that the list does not name, and for a listed
-    # one back inside it, so the list is cleaned up as each issue lands. Evidence first, as
+    # with its issue: nested arithmetic (#2681), commit-message heredocs one after another
+    # (#8941) and groups piped into shells one after another (#8960). It fails for a shape over
+    # the bound that the list does not name. A listed one back inside it is a line in this job's
+    # summary, not a failure, so a runner faster or slower than the one that drew the list does
+    # not turn it red; the line says to take that shape off the list. Evidence first, as
     # `event-log-throughput` above, until a week of nights shows this runner agrees with the list.
     name: whole verdict inside the hook's budget (dev-release, ubuntu-24.04)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

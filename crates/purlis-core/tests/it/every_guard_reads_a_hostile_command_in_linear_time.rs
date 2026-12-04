@@ -1104,23 +1104,30 @@ const WHOLE_VERDICT: Duration = Duration::from_secs(1);
 
 /// The shapes whose whole verdict is over [`WHOLE_VERDICT`] at the cap in an optimised build,
 /// each with the issue that makes it fit. Each is the guard's to fix, not the bound's to widen.
-/// A shape here that comes in under the bound in every verdict fails the test too, so the list
-/// only ever holds what is over.
+/// A shape here that comes in under the bound is reported, in the job's summary where there is
+/// one, and does not fail the test: on a faster runner a shape near the bound comes in under it,
+/// and a list held both ways would fail on runners of one speed or the other. A shape over the
+/// bound that is not here fails it.
 ///
 /// - Nested arithmetic: 1.18 s and 1.02 s on `macos-latest` (#2681), 1.2 to 1.3 s on a loaded
 ///   developer's Mac on 2026-12-04, the same before #8793 as after #8870.
 /// - Commit-message heredocs, one after another: read in the square of its length, cold
 ///   ([`COMMIT_HEREDOCS`]).
-const KNOWN_OVER_BUDGET: [(&str, &str); 2] =
-    [("nested arithmetic", "#2681"), (COMMIT_HEREDOCS, "#8941")];
+/// - Groups piped into shells, one after another: 1.10 to 1.17 s in `default`, cold, in each of
+///   three runs on a loaded developer's Mac on 2026-12-04, its growth linear (#8960).
+const KNOWN_OVER_BUDGET: [(&str, &str); 3] = [
+    ("nested arithmetic", "#2681"),
+    (COMMIT_HEREDOCS, "#8941"),
+    ("groups piped into shells, one after another", "#8960"),
+];
 
 /// The whole verdict at the largest command and the deepest nesting stays inside the hook's
 /// budget, as an optimised build reads it, cold, by the wall clock the hook waits on. A debug
 /// build on a shared runner, its speed different from one run to the next, cannot say it: there
 /// it failed merges by milliseconds with nothing grown worse than linear (#8868). `stress.yml`
 /// runs it each night in `dev-release`, optimised as the shipped build is. It names every shape
-/// over the bound, and fails for one [`KNOWN_OVER_BUDGET`] does not name, or for one it names
-/// that is no longer over.
+/// over the bound, and fails for one [`KNOWN_OVER_BUDGET`] does not name; one it names that is
+/// no longer over is reported in the job's summary.
 #[test]
 #[ignore = "an optimised build's time: cargo test -p purlis-core --profile dev-release --test it -- --ignored the_whole_verdict_at_the_largest"]
 fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget() {
@@ -1166,12 +1173,26 @@ fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_bu
     for (_, said) in &over {
         println!("over the budget: {said}");
     }
+    for said in &back_inside {
+        println!("{said}");
+    }
+    // Where the job keeps a summary (GitHub Actions), the listed shapes back inside are said
+    // there, so the list is cleaned up as each issue lands.
+    if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(summary)
+            .expect("the job's summary");
+        for said in &back_inside {
+            writeln!(file, "- {said}: take it off `KNOWN_OVER_BUDGET`").expect("the job's summary");
+        }
+    }
     assert!(
-        unknown.is_empty() && back_inside.is_empty(),
-        "whole verdicts over {WHOLE_VERDICT:?} that no issue names:\n{}\nand shapes named as \
-         over that are not:\n{}",
-        unknown.join("\n"),
-        back_inside.join("\n")
+        unknown.is_empty(),
+        "whole verdicts over {WHOLE_VERDICT:?} that no issue names:\n{}",
+        unknown.join("\n")
     );
 }
 
