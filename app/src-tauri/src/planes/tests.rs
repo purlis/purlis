@@ -910,6 +910,34 @@ fn another_open_project_answers_while_one_project_is_slow_to_open() {
     assert_eq!(planes.open_now(), all);
 }
 
+/// **The old nevers are imported as the project opens, before it is held** (R-M2, suspicion 1):
+/// no chat can be started or put back in it before the import ran, so none is held in the deny
+/// state's sandbox for its whole life because the window had not read the answers yet. Once per
+/// open: an open of a project already held imports nothing again.
+#[test]
+fn the_old_nevers_are_imported_as_a_project_opens_before_any_chat_can_start() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path().canonicalize().expect("resolved");
+    let steps: Arc<Mutex<Vec<(&'static str, PathBuf)>>> = Arc::default();
+    let planes = planes()
+        .settling_answers_with(Arc::new({
+            let steps = Arc::clone(&steps);
+            move |root: &Path| steps.lock().unwrap().push(("import", root.to_path_buf()))
+        }))
+        .building_with(Arc::new({
+            let steps = Arc::clone(&steps);
+            move |root: &Path| steps.lock().unwrap().push(("build", root.to_path_buf()))
+        }));
+    let id = planes.open(&root);
+    assert_eq!(
+        *steps.lock().unwrap(),
+        [("import", root.clone()), ("build", root.clone())],
+        "imported before the project is built and held"
+    );
+    assert_eq!(planes.open(&root), id);
+    assert_eq!(steps.lock().unwrap().len(), 2, "imported once");
+}
+
 /// #5320: with the registry free while a project is built, a second open of the same project
 /// still waits for the first and builds nothing: the project is opened once.
 #[test]

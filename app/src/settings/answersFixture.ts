@@ -23,7 +23,7 @@ export const WAITING_FOR_CONFIRM: AnswersShown = {
 export const IMPORTED: AnswersShown = {
   ...HOLDS,
   imported: ["steward -> devops", "qa -> prod"],
-  old_files: ["app/dispatch-never.json"],
+  old_files: ["app/sandbox.json"],
 };
 
 export const DENIED: AnswersShown = {

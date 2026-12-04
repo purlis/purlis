@@ -3931,6 +3931,9 @@ pub struct Planes {
     /// Collects a plane's month-old per-session files as it opens (SC-7):
     /// [`purlis_core::retention::on_open`], or a test's stand-in.
     sweep: Sweep,
+    /// Registers a plane's sealed answers and imports its old nevers as it opens, before it is
+    /// held (R-M2): [`crate::answers::settle_at_open`], or a test's stand-in.
+    settle_answers: Sweep,
     /// Called as an open builds the project it holds, after its sweep (#5320): a test's way to
     /// make one project's opening slow.
     #[cfg(test)]
@@ -4227,6 +4230,7 @@ impl Planes {
             sweep: Arc::new(|root| {
                 purlis_core::retention::on_open(root, std::time::SystemTime::now());
             }),
+            settle_answers: Arc::new(crate::answers::settle_at_open),
             #[cfg(test)]
             building: Arc::new(|_| {}),
             warm: Arc::new(crate::poolwarm::warm_on_open),
@@ -4284,6 +4288,14 @@ impl Planes {
     #[cfg(test)]
     pub(crate) fn sweeping_with(mut self, sweep: Sweep) -> Self {
         self.sweep = sweep;
+        self
+    }
+
+    /// Settles each plane's sealed answers as it opens with `settle` in place of the keyring's:
+    /// for a test of when an open imports the old nevers (R-M2).
+    #[cfg(test)]
+    pub(crate) fn settling_answers_with(mut self, settle: Sweep) -> Self {
+        self.settle_answers = settle;
         self
     }
 
@@ -4727,6 +4739,11 @@ impl Planes {
         // data home, once (#3718): before any chat is put back, so what arms them reads it
         // there, and outside the registry's lock, as the sweep is.
         let _ = purlis_core::appstate::move_out_of_the_plane(&root);
+        // **The person's old nevers are sealed before the plane is held** (R-M2): until they are,
+        // its answers are in the deny state, and a chat started or put back meanwhile would run
+        // its whole life in that state's sandbox. Once only: an open of a held plane returned
+        // above, and the import itself changes nothing a second time.
+        (self.settle_answers)(&root);
         // **Everything from here to the insert is built outside the registry's lock too**
         // (#5320): every command for every other project asks the registry for its plane first,
         // so a lock held while this project is built made each of them wait on it. The turn

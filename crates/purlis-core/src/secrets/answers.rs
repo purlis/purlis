@@ -903,8 +903,9 @@ pub enum Deny {
     /// A keyring that did not start where a store is kept.
     KeyringDidNotStart,
     /// The nevers an earlier build kept are still in their old files and were not imported into
-    /// the store (Q320), or do not read: what the person refused is unknown, so the old files stay
-    /// authoritative and the plane stays denied until [`import_nevers`] has run.
+    /// the store (Q320): the old files stay authoritative and the plane stays denied until
+    /// [`import_nevers`] has run, which the app does as it opens the project. Old files that do
+    /// not read are not this cause: they refuse dispatch between personas only (R-M2).
     NeversNotImported,
 }
 
@@ -1864,7 +1865,8 @@ pub fn recommit(root: &Path, press: &Press, entries: &[Entry]) -> io::Result<u64
         }
         crate::dispatchnever::Left::Nothing => draft.mark_nevers_imported(),
         // Old files that do not read may hold nevers purlis cannot see: the mark is not set, so
-        // the plane stays denied until they read or are gone (#7251, item 3).
+        // they are imported once they read (#7251, item 3). Meanwhile the dispatch check refuses
+        // every dispatch between personas for them, and the plane is not denied (R-M2).
         crate::dispatchnever::Left::Unread => {}
     }
     if manifest_is_current(&place, &last) {
@@ -2228,7 +2230,7 @@ fn write_file(path: &Path, text: &str) -> io::Result<()> {
 
 #[path = "answers_import.rs"]
 mod import;
-pub use import::{Import, Imported, import_nevers, imported_nevers, old_files};
+pub use import::{Import, Imported, NO_LONGER_READ, import_nevers, imported_nevers, old_files};
 pub(crate) use import::{Step, nevers_in_step};
 #[path = "answers_move.rs"]
 mod moved;
