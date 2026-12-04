@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796396680017,
+  "lastUpdate": 1796398188711,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68670,6 +68670,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0899585,
             "unit": "ms",
             "extra": "median of 5 runs: 101.602, 101.899, 102.090, 102.236, 102.326 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4b402c305757ed146e98680a66a90d2ece82b3ac",
+          "message": "Repos view C3.1: a newly merged request makes its folders due: the match, one fetch and the trigger (#8166) (#8868)\n\n* C3.1 (#8166): the five tests, red, over a consumer that does nothing yet\n\nR-216 only_a_new_own_entry_makes_its_folder_due, R-217 one_match_or_three_fetch_the_base_once,\nR-218 a_match_sends_one_trigger_for_the_due_folders, R-221\na_cached_merged_answer_off_the_local_tip_finishes_nothing, R-534\nforge_data_cannot_finish_a_folder. The consumer's interface (MergesSeen) is stubbed, and a fresh\nrun's forge ask is threaded through Run and Real, so the tests compile and fail on their\nassertions.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n* C3.1 (#8166): the new test and module files of the red commit\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n* C3.1 (#8166): a newly merged request makes its folders due: the match, one fetch and the trigger\n\nThe merge watch's one consumer, mergeseen.rs: on a changed closed list, each own entry newer\nthan the repo's watermark (in memory until C3.2) makes due each held folder whose branch is\nexactly its head ref, and drops that branch's RequestCache answer; the list entry is never kept\nas an answer. Each clone with a folder due fetches origin once with fetch_remote; a failed\nfetch is counted and keeps its folders due for the repo's next read. Each project's due folders\nare handed to its sweeper as one PrMergeSeen scoped to them, and that fresh run asks by_head\non a cache miss through Run::ask, background, as the account the watch reads the clone as.\nfinished.rs still decides: nothing here reaches InMergedRequest.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n* C3.1 (#8166): review fixes: a handed folder stays due until a fresh run answers it, one sweeper's end lets go only of its own registration\n\nA PrMergeSeen merged into a cache-only run asks nothing, so its folders are handed on again at\nthe repo's next read until the cache holds an answer for the branch. Registrations carry a\ntoken, so a project held again keeps its sweeper when the old one ends. A plane let go of gets\nno cache made again. A failing fetch is warned of once per clone. Changelog fragment added.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n* C3.1 (#8166): changelog fragment\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n* C3.1 (#8166): a run main added since names Run's ask\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n* C3.1 (#8166): review of #8868: one hold per plane, a backoff for a failing fetch, the watermark's second, and a merge that does not widen a fresh sweep\n\n- MergeWatches::holding/let_go(plane, token): an older sweeper's end lets go of nothing a\n  project held again holds; the sweeper's own RequestCache is registered with its hand, and a\n  match forgets in it and looks for answers in it.\n- A failing fetch waits Limits::merge_fetch_retry, doubling to merge_fetch_retry_cap, on the\n  shared clock; a fetch made clears it.\n- The watermark keeps the numbers handled at its second: a request closed in that second is new.\n- A fresh Folders part joined to a fresh Every part runs cache only (schedule::widens).\n- Core tests: fetch_the_base over a bare origin; R-534's reopened, newer-open and other-repo\n  cases each shown red by a mutation of what holds them.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n* C3.1 (#8166): round-2 review of #8868: pin the token guard by itself, the backoff's cap and its clear\n\n- a_project_held_again_asks_by_head_once_for_a_merge: right after the stale end, the watches\n  still hand out the new sweeper's cache and its clone is still watched; a repo first listed\n  after the stale end gets one by_head for its merge. Red with only the guard reverted.\n- The backoff test reaches the cap and a success, each red without its line.\n- MergesSeen takes the sweepers' Limits; the next try counts from the fetch's end.\n- schedule::queue's doc says widens is any fresh Folders part's rule.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPTYVMV1VSHMQVVK2N7Z62\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T14:44:58Z",
+          "tree_id": "a1e4cfd126fd556df89d136e989f6f90e7586405",
+          "url": "https://github.com/purlis/purlis/commit/4b402c305757ed146e98680a66a90d2ece82b3ac"
+        },
+        "date": 1796398177920,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.572961,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.569, 0.570, 0.573, 0.574, 0.585 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2964925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.287, 16.289, 16.296, 16.308, 16.465 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.4972065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.035, 100.303, 100.497, 100.791, 102.297 ms"
           }
         ]
       }
