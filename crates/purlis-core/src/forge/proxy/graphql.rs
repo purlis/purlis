@@ -150,7 +150,7 @@ impl Vars<'_> {
 }
 
 /// The mutations a chat may make, per forge. Everything else is refused.
-fn mutation_allowed(kind: Kind, name: &str) -> bool {
+pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
     // The mutations that take only label ids (`addLabelsToLabelable`, `mergeRequestSetLabels`,
     // `issueSetLabels`…) are not on the list: the proxy cannot read a label's name from its id.
     const GITHUB: &[&str] = &[
@@ -196,7 +196,7 @@ fn mutation_allowed(kind: Kind, name: &str) -> bool {
 /// The mutations that merge, which `guards.merge` = `log` or `off` puts on the list: a merge, auto
 /// merge on or off, and the merge queue on or off. `mergeBranch` merges with no pull request and
 /// stays refused.
-fn merge_mutation(kind: Kind, name: &str) -> bool {
+pub(super) fn merge_mutation(kind: Kind, name: &str) -> bool {
     match kind {
         Kind::GitHub => matches!(
             name,
