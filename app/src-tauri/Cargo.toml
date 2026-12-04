@@ -191,6 +191,10 @@ tauri = { version = "2", features = ["test", "tray-icon", "unstable"] }
 # crate's tests — and the one named in charter-app#129.
 purlis-core = { workspace = true, features = ["fenced", "test-support"] }
 stand-in.workspace = true
+# The fake forge journey J4 pushes to, behind the real listener and push gate
+# (`forgewiring/journey_j4.rs`, #8828). A test's dependency only: `tools/release-features.mjs`
+# fails if a build that ships resolves it.
+fake-forge.workspace = true
 # An event's id at a chosen time, for the tests of a question's trail (#4567).
 ulid = "3"
 # What the app's tracing says, as a test hears it: the answer spans and the watch's own lateness

@@ -59,7 +59,8 @@ pub trait WhoIsOpen: Send + Sync {
 }
 
 /// **The StateCache, as the model asks it** (M5, R-281, design §7.1): what `changed` is read
-/// from, asked on the sweeper's thread only, and only while a window holds the Repos view open.
+/// from, asked on the sweeper's thread only, and only while a window holds the Repos view open;
+/// a folder's needs, which start no process, after every run (D28.35).
 /// The app's is its one process-wide cache (`STATES`); a test hands its own.
 pub trait Status: Send + Sync {
     /// **One full round of a repo's whole listing**, in order: each folder's uncommitted count,
@@ -84,6 +85,19 @@ pub trait Status: Send + Sync {
         _ws: &str,
     ) -> Option<BTreeMap<String, crate::reposmodel::RepoHead>> {
         Some(BTreeMap::new())
+    }
+    /// **What needs the person in each of `folders`**, every listed workspace's at once, beyond
+    /// the sweep's own
+    /// reading (M2, R-287, R-288): each folder's open request, its forge-cache CI state and its
+    /// layers against the plane's, asked after every run, the view open or closed (D28.35), so
+    /// it reads files only and starts no process. A folder it could not read is left out. None
+    /// asked by default.
+    fn needs(
+        &self,
+        _plane: &Path,
+        _folders: &[ListedFolder],
+    ) -> BTreeMap<Folder, crate::reposmodel::NeedsRead> {
+        BTreeMap::new()
     }
     /// A round's answers are kept in [`Seen::changed`]: what follows the model is told here.
     fn asked(&self) {}
@@ -390,6 +404,9 @@ pub struct Run<'a> {
     pub stopped: &'a (dyn Fn() -> bool + Sync),
     /// The RequestCache it answers from (R-087, R-222).
     pub cache: &'a crate::finished::RequestCache,
+    /// **How a fresh run asks the forge on a cache miss** (C3.1, R-218): `by_head` of a
+    /// workspace's repo's branch. A cache-only run never asks it.
+    pub ask: &'a (dyn Fn(&str, &str, &str) -> crate::finished::Request + Sync),
 }
 
 /// **Who is open, not known** (R-069): every folder is kept, and no claim is judged.
@@ -402,7 +419,7 @@ pub fn not_known() -> OpenChats {
 }
 
 /// **One step of the sweeper** (R-627): `pending` run as `sweep::run` in `Mode::Propose`, with a
-/// forge that answers only from the cache. Every per-run count is taken here, in the caller's
+/// forge that answers from the cache, and, for a fresh run, asks [`Run::ask`] on a miss. Every per-run count is taken here, in the caller's
 /// scope: the sweeper's thread enters its handed scope around it.
 pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
     run_once_heard(pending, with, &|_| {})
@@ -448,10 +465,9 @@ pub fn run_once_through(
         },
         who: &who,
         isolation: with.isolation,
-        // A fresh run answers from the cache and asks no forge on a miss until C3.1 brings the
-        // one it asks; a cache-only run answers from the cache alone, which the merge watches
-        // fill (C2).
-        forge: pending.forges(crate::finished::Forges::unasked(), with.cache),
+        // A fresh run answers from the cache and asks `with.ask` on a miss, keeping what it
+        // heard (C3.1); a cache-only run answers from the cache alone (C2).
+        forge: pending.forges(with.ask, with.cache),
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
@@ -577,6 +593,10 @@ pub trait Steps: Send + Sync {
     }
 }
 
+/// **How a fresh run asks the forge** of a workspace's repo's branch (C3.1): [`Run::ask`],
+/// shared.
+pub type Asks = Arc<dyn Fn(&str, &str, &str) -> crate::finished::Request + Send + Sync>;
+
 /// **The real steps**: [`run_once`] over the project's folders.
 pub struct Real {
     pub plane: PathBuf,
@@ -585,6 +605,8 @@ pub struct Real {
     pub state: PathBuf,
     /// The RequestCache its runs answer from (R-222, R-087): the app's merge watches fill it.
     pub cache: Arc<crate::finished::RequestCache>,
+    /// How its fresh runs ask the forge on a cache miss (C3.1): [`Run::ask`].
+    pub ask: Asks,
     /// The project's measure worker (D2); none where it did not start.
     pub measure: Option<Arc<crate::measure::worker::Worker>>,
 }
@@ -608,11 +630,14 @@ impl Steps for Real {
             &Run {
                 plane: &self.plane,
                 open: &*self.open,
+                // No project root: a run's own marks tell no one ([`crate::marksmoved`]); the
+                // next run's read, as it begins, hears them.
                 records: &StateRecords::at(&self.state),
                 isolation: &self.isolation,
                 limits: &limits,
                 stopped,
                 cache: &self.cache,
+                ask: &*self.ask,
             },
             heard,
         )
@@ -659,6 +684,77 @@ pub struct Seen {
     /// Each workspace's repo heads, by repo, from the last round while the view was open
     /// ([`Status::heads`], R-299); none while it is closed.
     pub heads: Heads,
+    /// Each folder's open removal mark, as each workspace's last [`Heard::Marks`] said
+    /// (#8803, R-033): the Repos view reads such a folder as Removing, or set aside.
+    pub marks: BTreeMap<Folder, crate::reposmodel::Marked>,
+    /// Which read each workspace's marks are from ([`MarksReads`]): a read begun before it is
+    /// never kept over it.
+    pub marks_read: BTreeMap<String, u64>,
+    /// What needs the person in each folder beyond the sweep's reading, read after the last
+    /// run, the view open or closed ([`Status::needs`], R-287, D28.35).
+    pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
+}
+
+/// **The reads of the open marks, in order** (#8803; the #8929 review's Must 2): every read of a
+/// workspace's open marks, a run's and each one a mark's telling asks for, takes its number
+/// before it scans, and is kept only over a read begun before it. So whatever order reads end
+/// and are applied in, the marks kept are from the read begun last: a mark written and told
+/// while an older read is out is never dropped by it, and a released one never brought back.
+/// No lock is held while the marks are scanned.
+#[derive(Debug, Default)]
+pub struct MarksReads {
+    begun: std::sync::atomic::AtomicU64,
+}
+
+impl MarksReads {
+    /// **Reads `wss`' open marks with `scan`, one scan for them all, and keeps each workspace's
+    /// in `seen` at `at`**, unless a read begun after this one kept that workspace's first.
+    /// Whether any workspace's marks changed. A scan that fails keeps nothing: the marks last
+    /// read stand.
+    pub fn read(
+        &self,
+        seen: &Mutex<Seen>,
+        wss: &[String],
+        scan: impl FnOnce() -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>>,
+        at: jiff::Timestamp,
+    ) -> bool {
+        let number = self.begun.fetch_add(1, Ordering::SeqCst) + 1;
+        let marks = match scan() {
+            Ok(marks) => marks,
+            Err(why) => {
+                tracing::warn!(%why, "purlis: the open removal marks were not read for the Repos view");
+                return false;
+            }
+        };
+        let mut seen = lock(seen);
+        let mut changed = false;
+        for ws in wss {
+            if seen.marks_read.get(ws).is_some_and(|kept| *kept > number) {
+                continue;
+            }
+            seen.marks_read.insert(ws.clone(), number);
+            let of_ws: Vec<_> = marks
+                .iter()
+                .filter(|(folder, _)| folder.ws == *ws)
+                .cloned()
+                .collect();
+            let before: Vec<_> = seen
+                .marks
+                .iter()
+                .filter(|(folder, _)| folder.ws == *ws)
+                .map(|(folder, mark)| (folder.clone(), mark.clone()))
+                .collect();
+            changed |= before != of_ws;
+            seen.heard(
+                Heard::Marks {
+                    ws: ws.clone(),
+                    marks: of_ws,
+                },
+                at,
+            );
+        }
+        changed
+    }
 }
 
 /// **A workspace's listing, as the sweeper heard it** (V2.4).
@@ -712,6 +808,10 @@ impl Seen {
                     );
                 }
             }
+            Heard::Marks { ws, marks } => {
+                self.marks.retain(|folder, _| folder.ws != ws);
+                self.marks.extend(marks);
+            }
         }
     }
 
@@ -757,6 +857,63 @@ impl Seen {
     }
 }
 
+/// **The marks' thread** (#8803): each workspace a mark's telling names, and every other one
+/// named meanwhile, read in one scan ([`read_marks`]), until the sweeper is let go of.
+fn reading_marks(
+    shared: &Shared,
+    time: &dyn Time,
+    told: &std::sync::mpsc::Receiver<Option<String>>,
+) {
+    while let Ok(Some(first)) = told.recv() {
+        let mut wss = vec![first];
+        loop {
+            match told.try_recv() {
+                Ok(Some(ws)) => {
+                    if !wss.contains(&ws) {
+                        wss.push(ws);
+                    }
+                }
+                Ok(None) => return,
+                Err(_) => break,
+            }
+        }
+        read_marks(shared, time, &wss);
+    }
+}
+
+/// **Reads `wss`' open marks, one scan, in order with every other read** ([`MarksReads`]),
+/// and tells the model where they changed. Nothing before the app state is made: the first run
+/// reads them.
+fn read_marks(shared: &Shared, time: &dyn Time, wss: &[String]) {
+    let Some(state) = lock(&shared.state).clone() else {
+        return;
+    };
+    let changed = shared
+        .reads
+        .read(&shared.seen, wss, || scan_marks(&state, wss), wall(time));
+    if changed && let Some(moved) = lock(&shared.marks_moved).clone() {
+        moved();
+    }
+}
+
+/// `wss`' open marks in the intent record in `state`, in one scan (F1.2's `view_marks`).
+/// Windows records no removal yet (D27.2), so none is open there.
+fn scan_marks(
+    state: &Path,
+    wss: &[String],
+) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+    #[cfg(unix)]
+    {
+        let wss: Vec<&str> = wss.iter().map(String::as_str).collect();
+        super::intent::StateRecords::at(state).view_marks_of(&wss)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, wss);
+        Ok(Vec::new())
+    }
+}
+
 /// The wall time `time` reads now.
 fn wall(time: &dyn Time) -> jiff::Timestamp {
     i64::try_from(time.wall())
@@ -774,7 +931,17 @@ struct Shared {
     viewed: AtomicBool,
     handed: Mutex<Vec<(Trigger, Scope)>>,
     seen: Mutex<Seen>,
+    /// The project's app state once made, where the open marks are read (#8803).
+    state: Mutex<Option<PathBuf>>,
+    /// Every read of the open marks, in order (#8803).
+    reads: MarksReads,
+    /// Told each time a read changes the marks kept, so the Repos view's model follows
+    /// ([`Sweeper::marks_teller`]).
+    marks_moved: Mutex<Option<MarksMoved>>,
 }
+
+/// What a sweeper tells when a read changed the open marks it keeps (#8803).
+pub type MarksMoved = Arc<dyn Fn() + Send + Sync>;
 
 /// **What a sweeper is started with.**
 pub struct Built {
@@ -810,6 +977,10 @@ pub struct Sweeper {
     time: Arc<dyn Time>,
     measure: Option<Arc<crate::measure::worker::Worker>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Where a mark's telling hands a workspace's name to the marks' thread; `None` stops it.
+    marks: std::sync::mpsc::Sender<Option<String>>,
+    /// The thread that reads a workspace's marks when a mark's telling names it (#8803).
+    marks_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Sweeper {
@@ -832,15 +1003,33 @@ impl Sweeper {
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
             seen: Mutex::default(),
+            state: Mutex::default(),
+            reads: MarksReads::default(),
+            marks_moved: Mutex::default(),
         });
         let time = Arc::clone(&built.time);
         let measure = built.measure.clone();
         let limits = built.limits.clone();
+        let (marks, told) = std::sync::mpsc::channel();
+        let marks_thread = {
+            let (shared, time) = (Arc::clone(&shared), Arc::clone(&time));
+            std::thread::Builder::new()
+                .name("purlis-sweeper-marks".into())
+                .spawn(move || reading_marks(&shared, &*time, &told))?
+        };
         let thread = {
             let shared = Arc::clone(&shared);
             std::thread::Builder::new()
                 .name("purlis-sweeper".into())
-                .spawn(move || sweeping(built, &shared, &counts))?
+                .spawn(move || sweeping(built, &shared, &counts))
+        };
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(why) => {
+                let _ = marks.send(None);
+                let _ = marks_thread.join();
+                return Err(why);
+            }
         };
         Ok(Sweeper {
             shared,
@@ -848,6 +1037,8 @@ impl Sweeper {
             time,
             measure,
             thread: Some(thread),
+            marks,
+            marks_thread: Some(marks_thread),
         })
     }
 
@@ -883,6 +1074,21 @@ impl Sweeper {
         &self.limits
     }
 
+    /// **Who a mark's telling tells, for this sweeper's project** (#8803,
+    /// [`crate::marksmoved`]): it hands the workspace's name to the sweeper's marks thread and
+    /// returns, taking no lock, so it may be told under a workspace's claims lock (R-113). That
+    /// thread reads the workspace's open marks, in order with every other read
+    /// ([`MarksReads`]), and tells `moved` where they changed. `moved` is told the same way when
+    /// a run's read changes them.
+    pub fn marks_teller(&self, moved: MarksMoved) -> crate::marksmoved::Told {
+        *lock(&self.shared.marks_moved) = Some(moved);
+        let marks = self.marks.clone();
+        Arc::new(move |ws: &str| {
+            // Gone only once the sweeper is: nothing is read for it any more.
+            let _ = marks.send(Some(ws.to_owned()));
+        })
+    }
+
     /// What it has seen so far.
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
@@ -898,6 +1104,12 @@ impl Drop for Sweeper {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::SeqCst);
         self.time.wake();
+        let _ = self.marks.send(None);
+        if let Some(thread) = self.marks_thread.take()
+            && thread.thread().id() != std::thread::current().id()
+        {
+            let _ = thread.join();
+        }
         if let Some(thread) = self.thread.take() {
             // Dropped on its own thread (the last hold of what owns it let go there): it ends
             // when this returns, and cannot wait for itself.
@@ -1043,7 +1255,7 @@ pub fn kept_heads(
 
 /// **One round of the StateCache**: each repo's whole listing, a repo at a time, its answers
 /// kept in [`Seen::changed`], then each listed workspace's repo heads, kept in [`Seen::heads`].
-/// Nothing of the sweeper's is locked while either reads. A round cut short by a stop or a
+/// Nothing of the sweeper's is locked while any reads. A round cut short by a stop or a
 /// closed view keeps nothing.
 fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
     let (repos, listed) = {
@@ -1090,6 +1302,38 @@ fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
     status.asked();
 }
 
+/// **What needs the person in each listed folder** (M2, R-287, D28.35), read after every run,
+/// the view open or closed: the badge is there to draw the person in while it is closed. The
+/// reading is files only ([`Status::needs`] starts no process), so M5's rule, which keeps git
+/// for an open view, does not bind it.
+fn needs_of(
+    status: &dyn Status,
+    seen: &Mutex<Seen>,
+    plane: &Path,
+) -> BTreeMap<Folder, crate::reposmodel::NeedsRead> {
+    // Every workspace's folders in one ask, so the plane's layers are read once a sweep.
+    let folders: Vec<ListedFolder> = listed_folders(&lock(seen))
+        .into_iter()
+        .flat_map(|(_, folders)| folders)
+        .collect();
+    if folders.is_empty() {
+        return BTreeMap::new();
+    }
+    status.needs(plane, &folders)
+}
+
+/// Each listed workspace, with the folders its listing names that are there.
+fn listed_folders(seen: &Seen) -> Vec<(String, Vec<ListedFolder>)> {
+    seen.workspaces
+        .iter()
+        .filter_map(|ws| {
+            let listing = seen.listings.get(ws)?;
+            let there = listing.folders.iter().filter(|listed| !listed.gone);
+            Some((ws.clone(), there.cloned().collect()))
+        })
+        .collect()
+}
+
 /// **Writes what the sweeper has seen to the kept readings** (R-078), bounded to the folders
 /// git lists, unless they are what was last written. A failure is logged: the next open then
 /// reads every folder before it answers. Where they are not kept yet (Windows before G1), it
@@ -1112,6 +1356,7 @@ fn keep(shared: &Shared, data: &Path, plane: &Path, last: &mut Option<super::kep
 fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let stopped = || shared.stopped.load(Ordering::SeqCst);
     let mut state = (built.state)();
+    *lock(&shared.state) = state.as_ref().ok().cloned();
     let mut held = Lock::try_in(state.as_deref().map_err(String::as_str));
     let mut steps = None;
     let limiter = built.measure.as_ref().map_or_else(
@@ -1183,7 +1428,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 let at = wall(time);
                 let ws = match &one {
                     Heard::Listed { ws, .. } => Some(ws.clone()),
-                    Heard::Read { .. } => None,
+                    Heard::Read { .. } | Heard::Marks { .. } => None,
                 };
                 let mut seen = lock(&shared.seen);
                 seen.heard(one, at);
@@ -1195,13 +1440,30 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             };
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
+                // Every workspace's open marks, once recovery has settled what it settles, in
+                // one scan (#8803): a mark not seen written, an earlier launch's or another
+                // process's, is heard before the run's first listing.
+                let wss: Vec<String> = pending
+                    .scope
+                    .workspaces()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                read_marks(shared, time, &wss);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
                 steps.measure(&pending, &swept, &limiter);
                 swept
             });
             schedule.ran(&swept, Timestamp::read(time));
+            let needs = built
+                .status
+                .as_ref()
+                .map(|status| counts.enter(|| needs_of(&**status, &shared.seen, &built.plane)));
             {
                 let mut seen = lock(&shared.seen);
+                if let Some(needs) = needs {
+                    seen.needs = needs;
+                }
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }
@@ -1234,6 +1496,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 // The app state too, where it could not be made before.
                 if state.is_err() {
                     state = (built.state)();
+                    *lock(&shared.state) = state.as_ref().ok().cloned();
                 }
                 held = Lock::try_in(state.as_deref().map_err(String::as_str));
                 note(&held, &state, &mut stamp);

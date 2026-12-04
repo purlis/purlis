@@ -632,6 +632,19 @@ pub trait Beside {
     fn not_there(&self, not: session::SkillsNotThere) {
         let _ = not;
     }
+    /// **What opens forge streams for the chat being composed** (1.107, #8734): where its start
+    /// carried its forge route on the desktop, each stream reaches the window that started it,
+    /// under its run. `None` where this host opens none, and the chat's sandbox is wired to no
+    /// route.
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        None
+    }
+    /// **Keeps `held` for as long as the chat's confinement** (#8734): its doors on a runner.
+    /// Held before its confinement is started; a host that keeps nothing lets it go at once.
+    fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
+        drop(held);
+    }
 }
 
 /// A start, as the host hands it to be composed.
@@ -902,6 +915,38 @@ fn not_there_of(not: crate::skills::NotHere) -> session::SkillsNotThere {
     }
 }
 
+/// **The forge route of a chat started on a runner** (#8734): its doors opened in this machine's
+/// forge route root, held by its host, and what its sandbox is wired from; `None` where its start
+/// carried none, it has no sandbox to wire, its host opens no forge streams, or its doors could
+/// not open, and then it keeps the token connections it had.
+#[cfg(unix)]
+fn forwarded_route(
+    start: &StartProgram,
+    sandboxed: bool,
+    beside: &dyn Beside,
+) -> Option<crate::forgewire::Inputs> {
+    let forwarded = start.forge.as_ref().filter(|_| sandboxed)?;
+    let opens = beside.forge_streams()?;
+    let opened = crate::forgewire::route_root(&crate::sandbox::Machine::this())
+        .ok_or_else(|| std::io::Error::other("this machine has no forge route folder"))
+        .and_then(|root| {
+            crate::forge::forwarding::route_for(forwarded, opens, &root, std::env::current_exe()?)
+        });
+    match opened {
+        Ok((doors, inputs)) => {
+            beside.hold(Box::new(doors));
+            Some(inputs)
+        }
+        Err(why) => {
+            tracing::warn!(
+                "purlis: a runner chat's forge doors did not open ({why}); it keeps its token \
+                 connections"
+            );
+            None
+        }
+    }
+}
+
 /// [`compose`] from what [`crate::start::ready`] decided for it: the seam a test hands a sandbox
 /// compiled for another machine through.
 pub fn compose_ready(
@@ -919,6 +964,16 @@ pub fn compose_ready(
         applied
             .hold_kit(kit.armed_with(), &cwd, &ready.env)
             .map_err(|refused| refused.to_string())?;
+    }
+    // **A chat started on a runner with its forge route on the desktop** (#8734): its doors here,
+    // which carry each of its forge connections to the window, held with its confinement, and
+    // its sandbox wired to them as a desktop chat's is to the desktop's.
+    #[cfg(unix)]
+    if let Some(inputs) = forwarded_route(start, ready.sandbox.is_some(), beside) {
+        ready.sandbox = ready
+            .sandbox
+            .take()
+            .map(|applied| applied.with_forge_route(inputs));
     }
     let persona = persona_of(&ready.env, root);
     let sandbox = ready.sandbox.as_ref();

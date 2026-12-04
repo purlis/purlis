@@ -1421,26 +1421,16 @@ impl purlis_host::Compose for Composes {
             },
             starting.size,
             &self.0,
-            &(
-                |plan: &purlis_host::protocol::session::ConfinePlan| beside.confine(plan),
-                |entry| beside.record(entry),
+            &ToTheHost {
+                host: beside,
                 // A chat's router extension, asked at its start with this program's own
                 // executor (SK-15b).
-                std::sync::Arc::new(
+                router: std::sync::Arc::new(
                     purlis_core::skills::router::OnThisMachine::with_this_programs(
                         starting.project_path,
                     ),
-                ) as std::sync::Arc<dyn purlis_core::skills::router::AskRouter>,
-                // The chat's confinement as it is now, which its tool's runs here are held to
-                // (#3407).
-                |confinement: &str| beside.reach_of(confinement),
-                // The skills it was armed with, which the host answers its start and a window
-                // that takes it back with (#4218).
-                |skills| beside.armed(skills),
-                // The skills its persona names that it starts without here, which the host
-                // answers its start with (#2977).
-                |not| beside.not_there(not),
-            ),
+                ),
+            },
         )
     }
 
@@ -1456,6 +1446,59 @@ impl purlis_host::Compose for Composes {
             confined,
             purlis_core::sandbox::Os::this(),
         )
+    }
+}
+
+/// **What the core's composition asks of `purlis serve`'s host**: each of its calls is the
+/// host's own, and a chat's router extension is asked with this program's executor (SK-15b).
+#[cfg(unix)]
+struct ToTheHost<'a> {
+    host: &'a dyn purlis_host::Beside,
+    router: std::sync::Arc<dyn purlis_core::skills::router::AskRouter>,
+}
+
+#[cfg(unix)]
+impl purlis_core::hoststart::Beside for ToTheHost<'_> {
+    fn confine(
+        &self,
+        plan: &purlis_host::protocol::session::ConfinePlan,
+    ) -> Result<purlis_host::protocol::session::Confined, String> {
+        self.host.confine(plan)
+    }
+
+    fn record(&self, entry: serde_json::Value) -> Result<(), String> {
+        self.host.record(entry)
+    }
+
+    fn router(&self) -> Option<std::sync::Arc<dyn purlis_core::skills::router::AskRouter>> {
+        Some(std::sync::Arc::clone(&self.router))
+    }
+
+    /// The chat's confinement as it is now, which its tool's runs here are held to (#3407).
+    fn reach_of(&self, confinement: &str) -> Option<purlis_core::hostedchats::Live> {
+        self.host.reach_of(confinement)
+    }
+
+    /// The skills it was armed with, which the host answers its start and a window that takes
+    /// it back with (#4218).
+    fn armed(&self, skills: Vec<purlis_host::protocol::session::ArmedSkill>) {
+        self.host.armed(skills);
+    }
+
+    /// The skills its persona names that it starts without here, which the host answers its
+    /// start with (#2977).
+    fn not_there(&self, not: purlis_host::protocol::session::SkillsNotThere) {
+        self.host.not_there(not);
+    }
+
+    /// What opens its forge streams to the window, where its start carried a forge route (#8734).
+    fn forge_streams(&self) -> Option<purlis_host::protocol::forge::Opens> {
+        self.host.forge_streams()
+    }
+
+    /// Its doors, held with its confinement (#8734).
+    fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
+        self.host.hold(held);
     }
 }
 
@@ -5547,6 +5590,15 @@ fn main() -> ExitCode {
     // Started by a chat's ssh as its route's `ProxyCommand` (#3536): carry one connection
     // through the chat's SOCKS port and exit. Nothing else of the command runs.
     if let Some(code) = purlis_core::sandbox::sshproxy::proxy_if_asked() {
+        std::process::exit(code);
+    }
+    // Started by the sweep's queue as a deleting child (A4.1, #8159): the hidden
+    // `purlis _delete-removed <mark>`, with its environment cleared. It takes the mark's lock,
+    // deletes what the mark's record allows, and exits, before anything else of the command
+    // runs; before the panic exit below too, whose 70 the queue reads as the background
+    // wrapper's refusal.
+    #[cfg(unix)]
+    if let Some(code) = purlis_core::sweep::child::delete_if_asked() {
         std::process::exit(code);
     }
     // FIRST, before anything that could panic, argv and clap included: a guard that crashed

@@ -40,12 +40,29 @@ pub enum Request {
         head: String,
         head_ref: String,
     },
-    /// It is open, and this is its number (R-269).
-    Open { number: u64 },
+    /// It is open, and this is its number (R-269), with how it merges and its checks as the
+    /// answer said them (M2, R-287): `by_head` reads no checks, so they say nothing yet.
+    Open {
+        number: u64,
+        mergeable: crate::forge::pr::Mergeable,
+        checks: crate::reposmodel::Checks,
+    },
     /// No request has the branch as its head.
     None,
     /// The forge could not be asked, and why: offline, or no forge for the clone.
     Unasked(String),
+}
+
+impl Request {
+    /// **An open request by its number alone**: how it merges unknown and its checks unsaid,
+    /// as a caller or a test that has only the number builds it (D28.32).
+    pub fn open(number: u64) -> Self {
+        Request::Open {
+            number,
+            mergeable: crate::forge::pr::Mergeable::Unknown,
+            checks: crate::reposmodel::Checks::None,
+        }
+    }
 }
 
 /// How the forge is asked of a repo's branch: [`Forge::of_the_plane`]'s answer for a real
@@ -312,6 +329,17 @@ pub fn repo_of(plane: &Path, ws: &str, repo: &str) -> Result<Repo, String> {
     Repo::of_clone(plane, &clone)
 }
 
+/// **Fetches the base's remote of clone `repo` of `ws`** (C3.1, R-217; design §4.2 step 3):
+/// `origin`, the remote the merge watch reads the closed list of, whole and once, with
+/// [`crate::repocmd::sync::fetch_remote`], so the base's upstream moves and the finished test
+/// sees the merge commit. Never a ref at a time: `fetch_ref` fetches the one ref it names. It
+/// prunes too, so once the forge deletes a merged head its `origin/<branch>` goes, and a judge
+/// that reads the branch's upstream finds none, which keeps the folder.
+pub fn fetch_the_base(plane: &Path, ws: &str, repo: &str) -> Result<(), String> {
+    let clone = worktree::clone_dir(plane, ws, repo).map_err(|why| why.to_string())?;
+    crate::repocmd::sync::fetch_remote(plane, &clone, "origin", None)
+}
+
 /// The forge of each clone of every workspace of the plane, as [`of_the_plane`] asks it.
 pub fn of_every_workspace<'a>(
     plane: &'a Path,
@@ -336,7 +364,7 @@ pub fn of_the_plane<'a>(
             Ok(found) => found,
             Err(why) => return Request::Unasked(why),
         };
-        read(
+        answered(
             found.forge.kind,
             found.forge.backend().by_head(caller, &found.path, branch),
         )
@@ -344,8 +372,9 @@ pub fn of_the_plane<'a>(
 }
 
 /// **What a forge of `kind` answered of a branch's newest request**, as a [`Request`]: its
-/// state, with the number and the head a merged or closed one carries.
-fn read(
+/// state, with the number and the head a merged or closed one carries. An error is
+/// [`Request::Unasked`]: no answer.
+pub fn answered(
     kind: crate::forge::Kind,
     answered: Result<Option<crate::forge::pr::Request>, crate::forge::ForgeError>,
 ) -> Request {
@@ -364,6 +393,8 @@ fn read(
             },
             State::Open => Request::Open {
                 number: request.number,
+                mergeable: request.mergeable,
+                checks: crate::reposmodel::Checks::None,
             },
         },
         Ok(None) => Request::None,

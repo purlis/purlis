@@ -681,3 +681,69 @@ fn a_retry_joining_a_put_back_with_no_chat_known_yet_says_nothing_of_how_far_it_
     *super::lock_put_back(&held) = super::PutBack::Done { wanted: 0 };
     planes.let_go_of_all();
 }
+
+/// **A project's chats without a program are known only once its record has been read into its
+/// chats** (#8926): not before a put back is asked, and not where its record could not be read,
+/// whatever its chats hold meanwhile. While its chats are put back, and once they are, they are.
+#[cfg(unix)]
+#[test]
+fn a_project_s_chats_without_a_program_are_known_only_once_its_record_is_read() {
+    use crate::planes::{PutBack, lock_put_back};
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 1);
+    let (planes, told) = telling_ready(planes_on(
+        &[&Pretend::default()],
+        &dir.path().join("config"),
+    ));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say it is ready", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let held = planes.held(&plane).expect("held");
+    assert_eq!(
+        held.without_a_program(),
+        Some(Vec::new()),
+        "its one chat runs"
+    );
+
+    // Its chats hold what they would answer; the put back's state alone says it is not known.
+    for (name, state, known) in [
+        ("not asked", PutBack::NotAsked, false),
+        ("unread", PutBack::Unread, false),
+        ("going", PutBack::Going { wanted: 1 }, true),
+        ("done", PutBack::Done { wanted: 1 }, true),
+    ] {
+        *lock_put_back(&held) = state;
+        assert_eq!(held.without_a_program().is_some(), known, "{name}");
+    }
+    planes.let_go_of_all();
+}
+
+/// **A project whose record is refused does not know its chats without a program** (#8926's
+/// review): the empty record put back in its place registers no chat it held, so its chats say
+/// so as well as its put back's state, from the first half of the put back on.
+#[cfg(unix)]
+#[test]
+fn a_project_whose_record_is_refused_does_not_know_its_chats_without_a_program() {
+    use crate::planes::{PutBack, lock_put_back};
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 2);
+    let record = reopen::path(&root);
+    std::fs::remove_file(&record).expect("the record is taken away");
+    std::fs::create_dir(&record).expect("a folder stands in its place");
+    let (planes, told) = telling_ready(planes_on(
+        &[&Pretend::default()],
+        &dir.path().join("config"),
+    ));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say it failed", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let held = planes.held(&plane).expect("held");
+
+    assert_eq!(held.chats().without_a_program(), None);
+    // As its put back is while it goes.
+    *lock_put_back(&held) = PutBack::Going { wanted: 0 };
+    assert_eq!(held.without_a_program(), None);
+    planes.let_go_of_all();
+}

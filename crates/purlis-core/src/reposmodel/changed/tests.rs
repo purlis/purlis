@@ -77,6 +77,7 @@ fn model(workspaces: Vec<WorkspaceRepos>) -> ReposModel {
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: false,
+        badge: 0,
     }
 }
 

@@ -174,6 +174,44 @@ pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String
     StateRecords::at(state).marker_of(folder)
 }
 
+/// **Whether a mark expires now** (R-121, design §3.4, §3.6): its id's time more than
+/// `keep_for` before `now`, and the mark ended: its last step (a `forward_failed` aside) is
+/// `deleted` or `released`, or `set_aside` with its entry gone. A set-aside mark, and with it its
+/// kept manifest, never expires while its entry exists, at any age; nor does a mark still under
+/// way (a delete waiting on a full disk or a held lock), whose record the child still needs.
+/// R1.2's expiry asks this of each mark; an entry with no mark is never one, and stays for the
+/// person ([`super::trash::leftovers`]).
+pub fn mark_expires(
+    mark: ulid::Ulid,
+    steps: &[Step],
+    entry_there: bool,
+    now: jiff::Timestamp,
+    keep_for: std::time::Duration,
+) -> bool {
+    let Ok(born) = i64::try_from(mark.timestamp_ms()).map(jiff::Timestamp::from_millisecond) else {
+        return false;
+    };
+    let Ok(born) = born else {
+        return false;
+    };
+    let Ok(keep_for) = jiff::SignedDuration::try_from(keep_for) else {
+        return false;
+    };
+    if now.duration_since(born) <= keep_for {
+        return false;
+    }
+    match steps
+        .iter()
+        .rev()
+        .find(|step| step.kind() != StepKind::ForwardFailed)
+        .map(Step::kind)
+    {
+        Some(StepKind::Deleted | StepKind::Released) => true,
+        Some(StepKind::SetAside) => !entry_there,
+        _ => false,
+    }
+}
+
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].
 #[derive(Clone)]
 pub struct StateRecords {
@@ -182,6 +220,9 @@ pub struct StateRecords {
     project: Option<PathBuf>,
     /// The project's root, which a [`PlaceRoot::Plane`] place is relative to.
     plane: Option<PathBuf>,
+    /// Who is told a workspace's open marks moved (#8803), as the registry had it when
+    /// [`Self::with_plane`] named the project: none for records with no project root.
+    told: Option<crate::marksmoved::Told>,
     volume: Arc<dyn Volume>,
     reserve: u64,
 }
@@ -208,6 +249,7 @@ impl StateRecords {
             state: state.to_path_buf(),
             project: None,
             plane: None,
+            told: None,
             volume,
             reserve,
         }
@@ -222,7 +264,12 @@ impl StateRecords {
 
     /// The same records, with the project's root `plane`, which an entry set aside where it
     /// stands ([`PlaceRoot::Plane`], A3b.2) is read against.
+    ///
+    /// They also take who holds the project now ([`crate::marksmoved`]): each line that starts
+    /// or ends a mark tells it the workspace, with no lock and no read while the line is
+    /// written, which may be under the workspace's claims lock (R-113).
     pub fn with_plane(mut self, plane: &Path) -> Self {
+        self.told = crate::marksmoved::told_of(plane);
         self.plane = Some(plane.to_path_buf());
         self
     }
@@ -401,6 +448,16 @@ impl StateRecords {
     /// R-629). A mark that cannot be read, where it names its folder, reads as that folder's
     /// open removal, never the person's (review of #8604).
     pub fn view_marks(&self, ws: &str) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        self.view_marks_of(&[ws])
+    }
+
+    /// **[`Self::view_marks`] of each of `wss`, in one scan** (#8803): the open marks of every
+    /// workspace named, read once however many there are.
+    pub fn view_marks_of(
+        &self,
+        wss: &[&str],
+    ) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        crate::forklock::counting::note_a_mark_scan();
         Ok(self
             .marks()?
             .into_iter()
@@ -420,11 +477,26 @@ impl StateRecords {
                     )
                 }),
             })
-            .filter(|(folder, _)| folder.ws == ws)
+            .filter(|(folder, _)| wss.contains(&folder.ws.as_str()))
             .collect())
     }
 
-    /// One mark's lines as the view reads them; `None` where it is no open removal.
+    /// **Tells whoever holds the project that `ws`'s open marks moved** (#8803,
+    /// [`crate::marksmoved`]), where a line of `kind` changes what [`Self::view_mark`] reads.
+    /// Only the name: no lock is taken and nothing is read, since a `marked` line is written
+    /// under the workspace's claims lock (R-113). Nothing where these records know no project
+    /// root or nobody held it when they were built.
+    fn tell_marks(&self, ws: &str, kind: StepKind) {
+        if !changes_the_view(kind) {
+            return;
+        }
+        if let Some(told) = &self.told {
+            told(ws);
+        }
+    }
+
+    /// One mark's lines as the view reads them; `None` where it is no open removal. What it
+    /// reads moves only with a line [`changes_the_view`] names: keep the two together.
     fn view_mark(&self, lines: &[IntentLine]) -> Option<(Folder, crate::reposmodel::Marked)> {
         let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
             return None;
@@ -588,6 +660,26 @@ impl StateRecords {
         self.lock_named(&format!("{id}.lock"))
     }
 
+    /// **Mark `id`'s lock, tried, by its id alone** (A4.1): what the deleting child takes before
+    /// it reads the mark's record. `None` where another holds it; `Err` where it cannot be
+    /// tried, a chat's sandbox denying the write among them.
+    pub fn lock_id(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock(id)
+    }
+
+    /// **Whether mark `id`'s record can be appended to** (A4.1, B-3): its file there, a
+    /// regular file this user's, opened to append through no link, nothing written. A chat's
+    /// sandbox denies it, so a child a chat starts acts on nothing.
+    pub fn appendable(&self, id: ulid::Ulid) -> io::Result<()> {
+        let dir = self.removing(false)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "there is no intent record here")
+        })?;
+        if dir.entry(&mark_file(id))?.kind != purlis_same_user::EntryKind::File {
+            return Err(io::Error::other("the mark's record is not a regular file"));
+        }
+        dir.append_file(&mark_file(id)).map(drop)
+    }
+
     /// **Appends one line to mark `id`'s restore record** (R-173, design §3.7):
     /// `<state>/removing/<mark>.restore.jsonl`, under the newline rule, synced, the reserve
     /// spent on a full disk as a mark's line is. Never the mark's own file.
@@ -654,7 +746,8 @@ impl Records for StateRecords {
     /// is taken on a disk with no room for it (R-134). Then its open marker is made or removed
     /// as its lines now say (R-106).
     fn step(&self, mark: &Mark, step: Step) -> io::Result<()> {
-        let first = matches!(step.kind(), StepKind::Marked | StepKind::Clearing);
+        let kind = step.kind();
+        let first = matches!(kind, StepKind::Marked | StepKind::Clearing);
         if first {
             self.ready()?;
         }
@@ -664,6 +757,9 @@ impl Records for StateRecords {
             step,
         };
         self.spending_reserve(|| self.append(&line))?;
+        // Written: whoever holds the project hears its open marks, where this line starts or
+        // ends one (#8803), whatever its marker comes to below.
+        self.tell_marks(&mark.folder.ws, kind);
         match self.read(mark.id)? {
             Some(MarkFile::Lines(lines)) => self.mark_as(mark.id, &lines),
             // The line is written, and a torn tail before it now reads as a whole line that
@@ -800,6 +896,11 @@ impl Records for StateRecords {
         self.spending_reserve(|| removed.branch_for(&mark.folder.ws, mark.id, fate, now))
     }
 
+    fn freed(&self, mark: &Mark, bytes: u64, now: jiff::Timestamp) -> io::Result<()> {
+        let removed = super::removed::Removed::at(&self.state);
+        self.spending_reserve(|| removed.freed(&mark.folder.ws, mark.id, bytes, now))
+    }
+
     /// Restore's own record, read as the intent record is: a torn tail dropped, a whole line
     /// that does not parse an error, so no branch is deleted on what cannot be read.
     fn restoring(&self, mark: &Mark) -> io::Result<bool> {
@@ -851,6 +952,31 @@ impl Records for StateRecords {
 }
 
 /// The folder a mark's lines name: its `marked`'s or its `clearing`'s.
+/// **Whether a line of `kind` changes what the Repos view reads of its mark**
+/// (`StateRecords::view_mark`'s rules, #8803): `marked` opens it, a `removed` anywhere or a
+/// last `released` or `deleted` ends it, and `set_aside` gives it its note. Every other line
+/// leaves it as it was, and tells no one.
+pub fn changes_the_view(kind: StepKind) -> bool {
+    match kind {
+        StepKind::Marked
+        | StepKind::Removed
+        | StepKind::Released
+        | StepKind::Deleted
+        | StepKind::SetAside => true,
+        StepKind::GitRemoving
+        | StepKind::Moved
+        | StepKind::Branch
+        | StepKind::InPlace
+        | StepKind::Deleting
+        | StepKind::Emptied
+        | StepKind::ForwardFailed
+        | StepKind::DeleteAsked
+        | StepKind::Clearing
+        | StepKind::ClearingEntry
+        | StepKind::Cleared => false,
+    }
+}
+
 fn folder_of(lines: &[IntentLine]) -> Option<Folder> {
     match &lines.first()?.step {
         Step::Marked(marked) => Some(marked.folder()),

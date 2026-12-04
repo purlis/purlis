@@ -4779,6 +4779,13 @@ export const commands = {
 	 */
 	poolSetupMoveRunner: (pool: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_move_runner", { pool })),
 	/**
+	 *  **Whether pool `pool`'s runner can be moved to this desktop's version from the window**
+	 *  (#8650): asked where a sign-in was refused because its runner runs another version, so the
+	 *  strip offers Replace the runner, or says why not. It reads the release as
+	 *  [`pool_setup_move_runner`] does, and changes nothing.
+	 */
+	poolSetupRunnerUpdate: (pool: string) => typedError<RunnerUpdate, string>(__TAURI_INVOKE("pool_setup_runner_update", { pool })),
+	/**
 	 *  **This machine's profiles against pool `pool`'s limits**, the ones in use in `plane` marked:
 	 *  measured as a send measures them, with no file read, and held to what its runner takes where
 	 *  one link can tell (#4719). It changes nothing.
@@ -6367,6 +6374,10 @@ export const CLOSE_HANDED = "theme-drafts-close-handed" as const;
 export const ENGINE_DOWNLOAD = "engine-download" as const;
 
 export const ENGINE_SANDBOX_NEEDED = "engine-sandbox-needed" as const;
+
+export const OLDER_RUNNER_CLUSTER = "Ask whoever looks after this pool in the cluster to put its runner on the current image." as const;
+
+export const OLDER_RUNNER_OWN_IMAGE = "purlis never moves your team's image: build it from this version of purlis, remove the pool, then add it again." as const;
 
 export const PERSONA_SCOPE_KEY = "persona/" as const;
 
@@ -12625,6 +12636,13 @@ export type LimitRefused = {
 	 *  it beside this refusal ([`purlis_core::profilesignin::attempt`]), never read from words.
 	 */
 	secret_ask?: StartSecretAsk | null,
+	/**
+	 *  **The pool a sign-in was to run on, where its runner runs an older purlis than this
+	 *  desktop** (#8650): nothing started, and the window asks whether it can update the runner
+	 *  (`pool_setup_runner_update`). Only where this machine found it so ([`runner_behind`]),
+	 *  never read from words. Absent for every other refusal.
+	 */
+	runner_behind?: RunnerBehind | null,
 };
 
 /**  A range of lines, as the window names one: both ends counted from 1 and included. */
@@ -17657,7 +17675,7 @@ export type ReportSamples = {
  *  **What a window without the Repos view is sent** (R-258, R-305, design §7.2): no rows and
  *  no head, only the disks under pressure, for the Repos icon's dot, and each workspace's disk
  *  notices, for the title bar's workspace chip. Sent only when it changes; one with both lists
- *  empty withdraws them. The badge count joins it with U1.
+ *  empty withdraws them. The badge count is the model's own (`ReposModel::badge`, R-293).
  */
 export type ReposGlance = {
 	plane: string,
@@ -17665,6 +17683,8 @@ export type ReposGlance = {
 	pressure: DiskPressure[],
 	/**  Each workspace with a disk notice, and its notices. */
 	notices: WorkspaceNotices[],
+	/**  The Repos badge, as `reposmodel::badge_of` counts it (R-293). */
+	badge: number,
 };
 
 /**  **The model the Repos view draws** (design §7.1). */
@@ -17681,6 +17701,11 @@ export type ReposModel = {
 	 *  keeps no constant of its own (R-625, D24.4).
 	 */
 	view_is_mounted: boolean,
+	/**
+	 *  The Repos badge: every workspace's needs-you rows and failed clones, as
+	 *  `reposmodel::badge_of` counts them (R-293).
+	 */
+	badge: number,
 };
 
 /**
@@ -18487,6 +18512,11 @@ export type RunnerAway = {
 	ended: RunEndedOnARunner[],
 };
 
+/**  **A sign-in's pool whose runner runs an older purlis than this desktop** (#8650). */
+export type RunnerBehind = {
+	pool: string,
+};
+
 /**  One branch of a pool's runner, as this machine last fetched it (#2046). */
 export type RunnerBranch = {
 	pool: string,
@@ -18623,6 +18653,19 @@ export type RunnerStanding = { state: "running" } |
  *  is not known.
  */
 { state: "unanswered" };
+
+/**
+ *  **Whether the window offers Replace the runner on a pool whose runner is not this desktop's
+ *  version** (#8650), and why not where it does not.
+ */
+export type RunnerUpdate = 
+/**
+ *  The pool is of purlis's own image, and this version's runner image is known: Update
+ *  runner moves the pool to it ([`pool_setup_move_runner`]).
+ */
+{ state: "offered" } | 
+/**  Neither, and why, in words a sentence is made of. */
+{ state: "not_offered"; why: string };
 
 /**
  *  **A held write whole, as its own tab draws it**: what it would do with every text whole, and

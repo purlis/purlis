@@ -158,8 +158,9 @@ export function aWorkspace(
   };
 }
 
-/** **The whole model**, at `generation`. */
-export function aModel(workspaces: WorkspaceRepos[], generation = 0): ReposModel {
+/** **The whole model**, at `generation`. Its `badge` is given, as the app gives it: the window
+ *  never counts it (R-293, `reposmodel::badge`). */
+export function aModel(workspaces: WorkspaceRepos[], generation = 0, badge = 0): ReposModel {
   return {
     workspaces,
     disks: [],
@@ -167,6 +168,7 @@ export function aModel(workspaces: WorkspaceRepos[], generation = 0): ReposModel
     merge_watch: { kind: "not_yet" },
     generation,
     view_is_mounted: false,
+    badge,
   };
 }
 

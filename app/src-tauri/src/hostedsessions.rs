@@ -153,9 +153,22 @@ const HOST_LINK: &str = "the session host's link";
 const HOST_ANSWER: &str = "the session host's answer";
 
 /// **Who is open, as the host answered it** (H1.1): each chat it runs that has not ended, by its
-/// own id, holds what it claimed, and one whose id the host minted holds what no claim names, so
-/// every folder is kept; every chat, ended or not, stands in its folder until its tab closes.
-fn who_is_open_in(chats: Vec<session::OpenChat>) -> OpenChats {
+/// own id, holds what it claimed; every chat, ended or not, stands in its folder until its tab
+/// closes. The host names a chat only where its start did: one the window composed it names by
+/// the window's id where `known` has it by its number (#8926). One neither names may have made
+/// any claim whose chat is not open by its id, so each folder such a claim names is kept
+/// (#8867).
+fn who_is_open_in(
+    chats: Vec<session::OpenChat>,
+    known: impl Fn(u32) -> Option<String>,
+) -> OpenChats {
+    let chats: Vec<session::OpenChat> = chats
+        .into_iter()
+        .map(|chat| session::OpenChat {
+            chat: chat.chat.or_else(|| known(chat.number)),
+            ..chat
+        })
+        .collect();
     let running = || chats.iter().filter(|chat| !chat.ended);
     OpenChats {
         live: Some(
@@ -554,6 +567,15 @@ pub struct Connection {
     ending_browsers: Mutex<Option<EndingBrowsers>>,
 }
 
+/// **Whether a start's forge route goes unread by a host of `version`** (#8734): one before
+/// [`session::CARRIES_FORGE_ROUTE`] ignores it, and the route made for it serves nothing.
+fn ignores_its_forge_route(
+    version: purlis_session_protocol::version::Version,
+    carried: bool,
+) -> bool {
+    carried && version < session::CARRIES_FORGE_ROUTE
+}
+
 /// **Whether a host lists every program it holds for the window on a link** (`ProgramsOf`,
 /// #8805): one of `version` 1.39 or later (#2025), to a link not `relayed`, or `named` to it.
 /// A host lists no browser to an older link and nothing to an unnamed relayed one.
@@ -594,23 +616,76 @@ async fn told_off_the_runtime(tell: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// **What says whether a link's end is for good** ([`HostLink::ended_for_good`], #8805): the
-/// link's own flags, shared, read once it has ended. It holds no link.
-struct EndsForGood {
-    ended: Arc<std::sync::atomic::AtomicBool>,
-    runner_gone: Arc<std::sync::atomic::AtomicBool>,
-    pool_forgotten: Arc<std::sync::atomic::AtomicBool>,
-    left_behind_in: Arc<Mutex<Option<String>>>,
+/// **Why a link ended, where the window ended it** (#8885): one for each [`HostLink`], shared
+/// whole with whatever reads it once the link has ended ([`HostLink::its_end`]), so no copy of
+/// it can drift from the link's. It holds no link. Only the link's own ends set it.
+#[derive(Default)]
+struct LinkEnd {
+    /// Whether the window ended it ([`HostLink::end`]): what hears it then runs to its end.
+    ended: std::sync::atomic::AtomicBool,
+    /// Whether it ended because its runner is gone for good ([`HostLink::end_with_its_runner`]):
+    /// its chats' conversations went with that runner's home (#4350).
+    runner_gone: std::sync::atomic::AtomicBool,
+    /// Whether it ended because its pool was forgotten here
+    /// ([`HostLink::end_with_its_pool_forgotten`], #7187).
+    pool_forgotten: std::sync::atomic::AtomicBool,
+    /// Where it ended because purlis left its runner behind on another Docker engine
+    /// ([`HostLink::end_off_its_runner`], #8473): that runner's home volume, and the container
+    /// it was left behind in (#8581).
+    left_behind: Mutex<Option<LeftBehind>>,
 }
 
-impl EndsForGood {
-    /// Whether the link ended for good: the window ended it, or its runner or pool went, or
-    /// purlis left that runner behind.
-    fn now(&self) -> bool {
+/// **A runner purlis left behind on another Docker engine** (#8473, #8581): its home volume,
+/// which still holds its chats' conversations, and the container it was left in.
+#[derive(Clone)]
+struct LeftBehind {
+    home: String,
+    container: String,
+}
+
+impl LinkEnd {
+    /// **Whether the link ended for good** (#8805): the window ended it, or its runner or pool
+    /// went, or purlis left that runner behind. Otherwise its host let the link go, and a program
+    /// may run on where the next link reaches it: a link down for a moment is no end (D-8733-3).
+    fn for_good(&self) -> bool {
         self.ended.load(Ordering::SeqCst)
             || self.runner_gone.load(Ordering::SeqCst)
             || self.pool_forgotten.load(Ordering::SeqCst)
-            || lock(&self.left_behind_in).is_some()
+            || lock(&self.left_behind).is_some()
+    }
+
+    /// What a chat that ended with the link's host was lost with, on the runner `on`.
+    fn lost_on(&self, on: Option<RunnerName>) -> LostChat {
+        LostChat {
+            with_the_runner: self.runner_gone.load(Ordering::SeqCst),
+            pool_forgotten: self.pool_forgotten.load(Ordering::SeqCst),
+            left_behind: lock(&self.left_behind).clone(),
+            on,
+        }
+    }
+}
+
+/// **A runner's name in its pool, as [`HostLink::reached_runner`] answers it** (#8885): never a
+/// pool's name, nor `<pool>/<runner>`. Made only from what a link reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunnerName(String);
+
+impl RunnerName {
+    /// The runner `link` reached, where its host said.
+    pub(crate) fn reached_by(link: &HostLink) -> Option<RunnerName> {
+        link.reached_runner()
+            .map(|runner| RunnerName(runner.to_owned()))
+    }
+
+    /// **The runner's name**, as its pool's list of runners names it.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// A runner named `runner`, as a test's host reaches it.
+    #[cfg(test)]
+    pub(crate) fn named(runner: &str) -> RunnerName {
+        RunnerName(runner.to_owned())
     }
 }
 
@@ -693,14 +768,24 @@ async fn whether_it_ended(client: Arc<Client>, shared: Arc<Shared>, asked: Asked
     }
 }
 
+/// **The browsers a host listed as the window first held the project** (#2025), and the runner
+/// the link it listed them over reached ([`HostLink::reached_runner`], #8875), where its host
+/// said: the one each of them runs on.
+#[derive(Default)]
+struct BrowsersListed {
+    on: Option<RunnerName>,
+    browsers: Vec<HeldProgram>,
+}
+
 /// What is told the link of a project open now, or else the next one opened (#8805): none, where
 /// no link of it will be opened again, as its pool was removed.
 pub(crate) type OnceLinked = Box<dyn FnOnce(Option<Arc<HostLink>>) + Send>;
 
 /// **Something that waits for a root's next link** ([`Connection::once_linked`], #8805), and the
-/// runner the link it had reached, where one did: told none as that runner goes, and only then.
+/// runner its program runs on, where that is known: the one the link it had reached, or else the
+/// one its listing reached (#8875). Told none as that runner goes, and only then.
 struct WaitsForALink {
-    runner: Option<String>,
+    runner: Option<RunnerName>,
     then: OnceLinked,
 }
 
@@ -743,13 +828,11 @@ struct LostChat {
     /// may be there still, but this machine no longer reaches them.
     pool_forgotten: bool,
     /// That host was a runner purlis left behind on another Docker engine, then or since
-    /// (#8473): its home volume, named here, still holds the chat's conversation, though purlis
-    /// never links to that runner again.
-    left_behind_in: Option<String>,
-    /// The container that runner was left behind in, beside `left_behind_in` (#8581).
-    left_behind_container: Option<String>,
-    /// The runner it ended on, as [`HostLink::reached_runner`] names it, where its host said.
-    on: Option<String>,
+    /// (#8473): its home volume still holds the chat's conversation, though purlis never links
+    /// to that runner again, and the container it was left in (#8581).
+    left_behind: Option<LeftBehind>,
+    /// The runner it ended on, where its host said.
+    on: Option<RunnerName>,
 }
 
 /// The chats of one project whose program ended with their host, by number.
@@ -766,14 +849,14 @@ type LostChats = Arc<Mutex<HashMap<u32, LostChat>>>;
 fn tell_lost_on_a_gone_runner(
     lost: &LostChats,
     ended: &Mutex<Option<Ends>>,
-    went: &dyn Fn(Option<&str>) -> Whereabouts,
+    went: &dyn Fn(Option<&RunnerName>) -> Whereabouts,
     recorded: Option<(&Path, &Path)>,
 ) {
     // Read off the lock: each reads this machine's store and its runners.
     let unnamed: Vec<u32> = lock(lost)
         .iter()
         .filter(|(_, chat)| {
-            !chat.with_the_runner && chat.left_behind_in.is_none() && chat.on.is_none()
+            !chat.with_the_runner && chat.left_behind.is_none() && chat.on.is_none()
         })
         .map(|(id, _)| *id)
         .collect();
@@ -789,9 +872,9 @@ fn tell_lost_on_a_gone_runner(
         });
     let marked: Vec<(u32, &'static str)> = lock(lost)
         .iter_mut()
-        .filter(|(_, chat)| !chat.with_the_runner && chat.left_behind_in.is_none())
+        .filter(|(_, chat)| !chat.with_the_runner && chat.left_behind.is_none())
         .filter_map(|(id, chat)| {
-            let now = match went(chat.on.as_deref()) {
+            let now = match went(chat.on.as_ref()) {
                 Whereabouts::Kept if chat.on.is_none() => {
                     by_record.get(id).cloned().unwrap_or(Whereabouts::Kept)
                 }
@@ -804,8 +887,7 @@ fn tell_lost_on_a_gone_runner(
                     Some((*id, ITS_RUNNER_WENT))
                 }
                 Whereabouts::LeftBehind { home, container } => {
-                    chat.left_behind_in = Some(home);
-                    chat.left_behind_container = Some(container);
+                    chat.left_behind = Some(LeftBehind { home, container });
                     Some((*id, ITS_RUNNER_LEFT_BEHIND))
                 }
             }
@@ -906,8 +988,9 @@ impl Connection {
             .runners_config()
             .map(|config| Roster::after_a_removal(&config))
             .unwrap_or_default();
-        let at =
-            |runner: Option<&str>| runner.map_or(Whereabouts::Gone, |runner| roster.of(runner));
+        let at = |runner: Option<&RunnerName>| {
+            runner.map_or(Whereabouts::Gone, |runner| roster.of(runner.as_str()))
+        };
         // No link of the pool is opened again: whoever waits for one is told so (#8805).
         for of_it in self.of_the_pool(pool) {
             of_it.no_link_comes_again();
@@ -916,7 +999,7 @@ impl Connection {
             if forgotten {
                 link.end_with_its_pool_forgotten();
             } else {
-                link.end_off_its_runner(at(link.reached_runner()));
+                link.end_off_its_runner(at(RunnerName::reached_by(&link).as_ref()));
             }
         }
         // Forgetting a pool is not its runner going: none of its chats is said to have ended
@@ -950,7 +1033,11 @@ impl Connection {
     /// earlier were on it** (#4421, #8473): `went` says which, by the runner each ended on, and,
     /// for one whose host named none, its record of where it started, in the runners kept under
     /// `config` (#8470). Each is marked and told once. Nothing resumes it now.
-    fn runner_went(&self, went: &dyn Fn(Option<&str>) -> Whereabouts, config: Option<&Path>) {
+    fn runner_went(
+        &self,
+        went: &dyn Fn(Option<&RunnerName>) -> Whereabouts,
+        config: Option<&Path>,
+    ) {
         let hearing: Vec<_> = lock(&self.hear_of_gone_runners)
             .iter()
             .filter_map(|one| Some((one.lost.upgrade()?, one.ended.upgrade()?, one.plane.clone())))
@@ -971,9 +1058,11 @@ impl Connection {
         let Some(roster) = Roster::read(config) else {
             return;
         };
-        let at =
-            |runner: Option<&str>| runner.map_or(Whereabouts::Kept, |runner| roster.of(runner));
-        let gone = |link: &Arc<HostLink>| at(link.reached_runner()) != Whereabouts::Kept;
+        let at = |runner: Option<&RunnerName>| {
+            runner.map_or(Whereabouts::Kept, |runner| roster.of(runner.as_str()))
+        };
+        let gone =
+            |link: &Arc<HostLink>| at(RunnerName::reached_by(link).as_ref()) != Whereabouts::Kept;
         let pools: Vec<(String, Arc<Connection>)> = lock(&self.pools)
             .iter()
             .map(|(pool, of_it)| (pool.clone(), Arc::clone(of_it)))
@@ -1002,7 +1091,7 @@ impl Connection {
             // A link to that runner is never opened again here: a connection to a draining
             // runner gone names it, and the pool's own reaches the runner made in its place.
             for link in ended {
-                link.end_off_its_runner(at(link.reached_runner()));
+                link.end_off_its_runner(at(RunnerName::reached_by(&link).as_ref()));
             }
             // Whoever waits for a link after one to a runner gone, whether or not this window
             // still held that link: a connection to a draining runner reaches that runner alone.
@@ -1215,12 +1304,12 @@ impl Connection {
     /// **No link to a runner `gone` names will be opened again** (#8805): whoever waits for a
     /// link after one to such a runner is told so. One that waits after a runner still kept, or
     /// with none known, waits on.
-    fn no_link_comes_again_to(&self, gone: impl Fn(Option<&str>) -> bool) {
+    fn no_link_comes_again_to(&self, gone: impl Fn(Option<&RunnerName>) -> bool) {
         let mut told = Vec::new();
         lock(&self.once_linked).retain(|_, waiting| {
             let (going, staying) = std::mem::take(waiting)
                 .into_iter()
-                .partition(|one| gone(one.runner.as_deref()));
+                .partition(|one| gone(one.runner.as_ref()));
             told.extend(going);
             *waiting = staying;
             !waiting.is_empty()
@@ -1232,20 +1321,42 @@ impl Connection {
 
     /// **`then` is told the link of the project at `root` open now, or else the next one
     /// opened** (#8805): one is never dialled or held for it. A link that ended is none.
-    /// `runner` is the one the link it waits after reached, where it did: told none as it goes.
-    pub(crate) fn once_linked(&self, root: &Path, runner: Option<String>, then: OnceLinked) {
+    /// `runner` is the one its program runs on, where known: told none as it goes (#8875), and at
+    /// once where it has gone already, since no sweep of the runners gone comes again for it
+    /// (#8906's review).
+    pub(crate) fn once_linked(&self, root: &Path, runner: Option<RunnerName>, then: OnceLinked) {
         let projects = lock(&self.projects);
-        match projects.get(root).filter(|link| !link.has_ended()) {
-            Some(link) => {
-                let link = Arc::clone(link);
-                drop(projects);
-                then(Some(link));
-            }
-            None => lock(&self.once_linked)
-                .entry(root.to_path_buf())
-                .or_default()
-                .push(WaitsForALink { runner, then }),
+        if let Some(link) = projects.get(root).filter(|link| !link.has_ended()) {
+            let link = Arc::clone(link);
+            drop(projects);
+            return then(Some(link));
         }
+        // Read under the waiters' lock: a sweep that reads the runner gone after this reads it
+        // kept tells this waiter, as it takes that lock to tell them.
+        let mut waiting = lock(&self.once_linked);
+        if runner
+            .as_ref()
+            .is_some_and(|runner| self.keeps_no_more(runner))
+        {
+            drop((waiting, projects));
+            return then(None);
+        }
+        waiting
+            .entry(root.to_path_buf())
+            .or_default()
+            .push(WaitsForALink { runner, then });
+    }
+
+    /// **Whether this machine keeps `runner` no more**, as [`Connection::links_to_gone_runners_end`]
+    /// reads it: gone for good or left behind, for a Docker pool with a runner to go to. A roster
+    /// that says nothing says it is kept.
+    fn keeps_no_more(&self, runner: &RunnerName) -> bool {
+        let (Some(config), Some(pool)) = (self.runners_config(), self.pool()) else {
+            return false;
+        };
+        purlis_core::runners::runner_for(&config, pool_named(pool)).is_ok()
+            && Roster::read(&config)
+                .is_some_and(|roster| roster.of(runner.as_str()) != Whereabouts::Kept)
     }
 
     /// **Whether something waits for the next link of the project at `root`**
@@ -2058,19 +2169,8 @@ pub struct HostLink {
     shared: Arc<Shared>,
     /// What hears the host on it, which keeps it open: the link closes once this ends.
     hearing: tokio::task::AbortHandle,
-    /// Whether the window ended it ([`HostLink::end`]): what hears it then runs to its end.
-    ended: Arc<std::sync::atomic::AtomicBool>,
-    /// Whether it ended because its runner is gone for good ([`HostLink::end_with_its_runner`]):
-    /// its chats' conversations went with that runner's home (#4350).
-    runner_gone: Arc<std::sync::atomic::AtomicBool>,
-    /// Whether it ended because its pool was forgotten here ([`HostLink::end_with_its_pool_forgotten`],
-    /// #7187).
-    pool_forgotten: Arc<std::sync::atomic::AtomicBool>,
-    /// Whether it ended because purlis left its runner behind on another Docker engine
-    /// ([`HostLink::end_off_its_runner`], #8473).
-    left_behind_in: Arc<Mutex<Option<String>>>,
-    /// The container that runner was left behind in, beside `left_behind_in` (#8581).
-    left_behind_container: Arc<Mutex<Option<String>>>,
+    /// Why it ended, where the window ended it (#8885).
+    how_it_ended: Arc<LinkEnd>,
     /// Why the host did not take the window's name on it, where it was named and did not
     /// (#2623): said by whoever opened it, never with the name.
     unnamed: Option<String>,
@@ -2097,7 +2197,7 @@ pub struct HostLink {
 /// them.
 impl Drop for HostLink {
     fn drop(&mut self) {
-        if !self.ended.load(Ordering::SeqCst) {
+        if !self.how_it_ended.ended.load(Ordering::SeqCst) {
             self.hearing.abort();
         }
     }
@@ -2701,11 +2801,7 @@ impl HostLink {
             runtime,
             shared,
             hearing,
-            ended: Arc::default(),
-            runner_gone: Arc::default(),
-            pool_forgotten: Arc::default(),
-            left_behind_in: Arc::default(),
-            left_behind_container: Arc::default(),
+            how_it_ended: Arc::default(),
             unnamed,
             most_bundle_bytes: purlis_session_protocol::code::MOST_BUNDLE_BYTES,
             pool: relaying.map(str::to_owned),
@@ -2737,7 +2833,7 @@ impl HostLink {
     /// **Whether this link ended**, or the window ended it ([`Self::end`]): no program's end is
     /// told over it any more but as one with its host (#8805).
     fn has_ended(&self) -> bool {
-        self.ended.load(Ordering::SeqCst) || self.shared.gone.load(Ordering::SeqCst)
+        self.how_it_ended.ended.load(Ordering::SeqCst) || self.shared.gone.load(Ordering::SeqCst)
     }
 
     /// `project` is held on this link now: where it was not before, its host is asked of each
@@ -2753,31 +2849,24 @@ impl HostLink {
         asks_whether_they_ended(&self.runtime, &self.client, &self.shared, to_ask);
     }
 
-    /// **Whether a program on this link, once the link has ended, ended with it for good**
-    /// (#8805): the window ended the link ([`Self::end`]), its runner or pool went, or purlis
-    /// left that runner behind. Otherwise its host let the link go, and a program may run on
-    /// where the next link reaches it: a link down for a moment is no end (D-8733-3).
-    fn ended_for_good(&self) -> EndsForGood {
-        EndsForGood {
-            ended: Arc::clone(&self.ended),
-            runner_gone: Arc::clone(&self.runner_gone),
-            pool_forgotten: Arc::clone(&self.pool_forgotten),
-            left_behind_in: Arc::clone(&self.left_behind_in),
-        }
+    /// **Why this link ended, read once it has** ([`LinkEnd`], #8805, #8885): shared whole, and
+    /// holding no link.
+    fn its_end(&self) -> Arc<LinkEnd> {
+        Arc::clone(&self.how_it_ended)
     }
 
     /// **Ends this link from the window's side, whoever still holds it**: the host sees it close,
     /// each program on it is told it ended with its host and each pane is told, as when the link
     /// goes, and every later call on it is refused.
     pub(crate) fn end(&self) {
-        self.ended.store(true, Ordering::SeqCst);
+        self.how_it_ended.ended.store(true, Ordering::SeqCst);
         self.client.end_link();
     }
 
     /// [`Self::end`], **its runner being gone for good**: each chat on it says it ended with that
     /// runner, not that nothing was lost (#4350).
     pub(crate) fn end_with_its_runner(&self) {
-        self.runner_gone.store(true, Ordering::SeqCst);
+        self.how_it_ended.runner_gone.store(true, Ordering::SeqCst);
         self.end();
     }
 
@@ -2788,8 +2877,7 @@ impl HostLink {
         match now {
             Whereabouts::Gone => self.end_with_its_runner(),
             Whereabouts::LeftBehind { home, container } => {
-                *lock(&self.left_behind_in) = Some(home);
-                *lock(&self.left_behind_container) = Some(container);
+                *lock(&self.how_it_ended.left_behind) = Some(LeftBehind { home, container });
                 self.end();
             }
             Whereabouts::Kept => self.end(),
@@ -2800,7 +2888,9 @@ impl HostLink {
     /// the pool was forgotten, and the link's chats are told so before it ends. The runner may
     /// be there still: its home is not lost, only no longer reached from here.
     pub(crate) fn end_with_its_pool_forgotten(&self) {
-        self.pool_forgotten.store(true, Ordering::SeqCst);
+        self.how_it_ended
+            .pool_forgotten
+            .store(true, Ordering::SeqCst);
         reconnect(&self.shared, Reconnect::PoolForgotten);
         self.end();
     }
@@ -2835,13 +2925,22 @@ impl HostLink {
     /// refuses it as a command it does not know: [`HostUnknown::HostTooOld`]. Any other failure
     /// is the link's or the hold's, the project not held on it any more included, as after the
     /// host's restart, or the host's refusal of a chat standing in a folder it cannot name:
-    /// [`HostUnknown::LinkLost`]. The asker bounds the wait.
-    pub(crate) fn ask_who_is_open(&self, project: &str, said: purlis_core::sweep::sweeper::Said) {
+    /// [`HostUnknown::LinkLost`]. The asker bounds the wait. A chat the host leaves unnamed is
+    /// named by the window's id for the program it runs under that number in `running`, as it
+    /// is once the answer comes ([`SessionHost::known_as`], #8926).
+    fn ask_who_is_open(
+        &self,
+        project: &str,
+        running: Arc<Mutex<HashMap<u32, Program>>>,
+        said: purlis_core::sweep::sweeper::Said,
+    ) {
         let client = Arc::clone(&self.client);
         let project = project.to_owned();
         self.runtime.spawn(async move {
             said(match client.open_chats_of(&project).await {
-                Ok(chats) => Ok(who_is_open_in(chats)),
+                Ok(chats) => Ok(who_is_open_in(chats, |number| {
+                    lock(&running).get(&number)?.chat.clone()
+                })),
                 Err(why) => Err(match why.refusal() {
                     Some(refused) if refused.code == session::UNKNOWN_COMMAND => {
                         HostUnknown::HostTooOld
@@ -4261,6 +4360,14 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 /// to), or refused.
 async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
+    // The runner this link reached, looked up at its first forge stream and kept for the link.
+    #[cfg(feature = "forge-wiring")]
+    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new(move || {
+        let config = purlis_core::machine::config_root()?;
+        crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+    }));
+    #[cfg(not(feature = "forge-wiring"))]
+    let link = reached;
     while let Ok(stream) = views.accept().await {
         let reader = match viewer.accept_any(stream).await {
             Ok(Opened::View(reader)) => reader,
@@ -4273,7 +4380,7 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
                 continue;
             }
             Ok(Opened::Forge(header, stream)) => {
-                serve_forge_stream(reached.clone(), header, stream);
+                serve_forge_stream(&link, header, stream);
                 continue;
             }
             Err(_) => continue,
@@ -4294,25 +4401,29 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
 }
 
 /// **A runner chat's forge call** (#8734): served on a task of its own through this window's
-/// routes, as sent by the runner `reached` names, or answered refused.
+/// routes, as sent by the runner `link` reached, or answered refused.
+#[cfg(feature = "forge-wiring")]
 fn serve_forge_stream(
-    reached: Option<String>,
+    link: &Arc<crate::forgeroute::forwarded::LinkPeer>,
     header: purlis_session_protocol::forge::Header,
     stream: purlis_session_protocol::link::Stream,
 ) {
-    #[cfg(feature = "forge-wiring")]
+    let link = Arc::clone(link);
     tokio::spawn(crate::forgeroute::forwarded::serve(
         crate::forgeroute::routes(),
-        move || {
-            let config = purlis_core::machine::config_root()?;
-            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
-        },
+        move || link.peer(),
         header,
         stream,
     ));
-    // Without the forge route in this build, the stream is dropped, which ends it for the runner.
-    #[cfg(not(feature = "forge-wiring"))]
-    let _ = (reached, header, stream);
+}
+
+/// Without the forge route in this build, the stream is dropped, which ends it for the runner.
+#[cfg(not(feature = "forge-wiring"))]
+fn serve_forge_stream(
+    _: &Option<String>,
+    _: purlis_session_protocol::forge::Header,
+    _: purlis_session_protocol::link::Stream,
+) {
 }
 
 /// Draw one stream of a view into its pane, each chunk handed over as the bytes it is (#4745),
@@ -4806,6 +4917,10 @@ struct Program {
     process: Option<u32>,
     /// The views the window has open on it, by the number the host gave each.
     views: Vec<u32>,
+    /// The window's own id for its chat, as told by [`SessionHost::known_as`] (#8926): what the
+    /// host's answer of who is open names it by where its start named none. Never carried to
+    /// another program under the same number: each start lists one of its own.
+    chat: Option<String>,
 }
 
 /// A project's chats, run in the session host (#1998): [`SessionHost`] over the window's link.
@@ -4842,7 +4957,7 @@ pub struct HostedSessions {
     keys_started: Mutex<HashMap<u32, Option<purlis_core::skillspan::PromptSalt>>>,
     /// Each browser the host still had for this project as the window first held it, from
     /// before this window, until the put back takes them (#2025): `None` until that first hold.
-    browsers_left: Arc<Mutex<Option<Vec<HeldProgram>>>>,
+    browsers_left: Arc<Mutex<Option<BrowsersListed>>>,
     /// Why the board the host kept could not be taken as the window held the project, where it
     /// could not (#2006).
     untaken: Arc<Mutex<Option<String>>>,
@@ -5551,7 +5666,10 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
                         .map(|program| (program.number, program))
                         .collect();
                 }
-                lock(browsers_left).get_or_insert(browsers);
+                lock(browsers_left).get_or_insert(BrowsersListed {
+                    on: RunnerName::reached_by(&link),
+                    browsers,
+                });
             }
             // Whether a chat runs there without the sandbox is not known: on a pool's runner it
             // counts as one that does (D-2050-27).
@@ -5851,7 +5969,7 @@ struct Holding {
     relayed: Arc<Mutex<Option<Arc<Relayed>>>>,
     opened: Arc<AtomicU32>,
     left: Arc<Mutex<HashMap<u32, HeldProgram>>>,
-    browsers_left: Arc<Mutex<Option<Vec<HeldProgram>>>>,
+    browsers_left: Arc<Mutex<Option<BrowsersListed>>>,
     /// Why the board the host kept could not be taken, where it could not (#2006).
     untaken: Arc<Mutex<Option<String>>>,
     root: PathBuf,
@@ -6541,7 +6659,9 @@ impl SessionHost for HostedSessions {
         };
         drop(held);
         match self.link_open_now() {
-            Some(link) if link.id == on => link.ask_who_is_open(&project, said),
+            Some(link) if link.id == on => {
+                link.ask_who_is_open(&project, Arc::clone(&self.running), said);
+            }
             _ => said(Err(HostUnknown::LinkLost)),
         }
     }
@@ -6662,6 +6782,8 @@ impl SessionHost for HostedSessions {
                 Vec::new()
             },
             confinement: confinement.clone(),
+            // Its forge route on this desktop, which its runner opens its doors from (#8734).
+            forge: named.forge.clone(),
             ..StartProgram::of(project, ProgramKind::Harness)
         };
         let unheard = |confinement: &Option<String>| {
@@ -6669,6 +6791,7 @@ impl SessionHost for HostedSessions {
                 link.unhear(confinement);
             }
         };
+        let forge_ignored = ignores_its_forge_route(link.version(), named.forge.is_some());
         // How the host applied the sandbox to the run it composed, by its own record (#2692).
         let Begun {
             id,
@@ -6698,6 +6821,7 @@ impl SessionHost for HostedSessions {
                 armed_skills,
                 skills_not_there,
                 runner,
+                forge_ignored,
             });
         };
         let held = HeldInTheHost::new(confinement, Arc::clone(&link), true);
@@ -6721,6 +6845,7 @@ impl SessionHost for HostedSessions {
             armed_skills,
             skills_not_there,
             runner,
+            forge_ignored,
         })
     }
 
@@ -6862,6 +6987,13 @@ impl SessionHost for HostedSessions {
         lock(&self.running).get(&id)?.process
     }
 
+    /// Kept on the program the window runs under `id` now, and only while it does.
+    fn known_as(&self, id: u32, chat: &str) {
+        if let Some(program) = lock(&self.running).get_mut(&id) {
+            program.chat = Some(chat.to_owned());
+        }
+    }
+
     /// Asked of a host of 1.80 or later only: one before refuses `note_strays`, and its chats'
     /// strays end only with an end it makes, as before.
     fn note_strays(&self, id: u32) {
@@ -6978,13 +7110,13 @@ impl SessionHost for HostedSessions {
     fn lost_left_behind(&self, id: u32) -> Option<String> {
         lock(&self.lost)
             .get(&id)
-            .and_then(|lost| lost.left_behind_in.clone())
+            .and_then(|lost| Some(lost.left_behind.as_ref()?.home.clone()))
     }
 
     fn lost_left_behind_container(&self, id: u32) -> Option<String> {
         lock(&self.lost)
             .get(&id)
-            .and_then(|lost| lost.left_behind_container.clone())
+            .and_then(|lost| Some(lost.left_behind.as_ref()?.container.clone()))
     }
 
     fn started_elsewhere(&self, id: u32) {
@@ -7111,7 +7243,7 @@ impl SessionHost for HostedSessions {
                 &self.lost,
                 &self.ended,
                 &|on| {
-                    if on == Some(runner.as_str()) {
+                    if on.map(RunnerName::as_str) == Some(runner.as_str()) {
                         now.clone()
                     } else {
                         Whereabouts::Kept
@@ -7500,13 +7632,15 @@ impl SessionHost for HostedSessions {
             return Vec::new();
         }
         let pool = self.connection.pool().map(str::to_owned);
-        lock(&self.browsers_left)
-            .replace(Vec::new())
-            .unwrap_or_default()
+        let BrowsersListed { on, browsers } = lock(&self.browsers_left)
+            .replace(BrowsersListed::default())
+            .unwrap_or_default();
+        browsers
             .into_iter()
             .map(|browser| crate::host::LeftBrowser {
                 pool: pool.clone(),
                 runner: None,
+                listed_on: on.clone(),
                 browser,
             })
             .collect()
@@ -7516,8 +7650,14 @@ impl SessionHost for HostedSessions {
     /// never held or dialled again for it (#8733): a hold may reach a runner the routing meant to
     /// leave. With none open, on the next one opened for the project (#8805), and again on the
     /// next where its host lets the link go, since a link down for a moment is no end
-    /// (D-8733-3, [`FollowedEnd`]).
-    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
+    /// (D-8733-3, [`FollowedEnd`]). Until it has followed over a link, it waits after the runner
+    /// `listed_on` names, and is told as that runner goes (#8875).
+    fn when_a_program_ends(
+        &self,
+        program: &str,
+        listed_on: Option<&RunnerName>,
+        tell: Box<dyn FnOnce() + Send>,
+    ) {
         let project = purlis_core::scaffold::planefile::id_to_hold_by(&self.root)
             .inspect_err(|why| {
                 tracing::warn!(
@@ -7532,7 +7672,9 @@ impl SessionHost for HostedSessions {
             stays_on: Arc::downgrade(&self.stays_on),
             project,
             program: program.to_owned(),
-            runner: None,
+            // A follower that has followed over no link yet waits after the runner the host
+            // that listed the program reached: its going is the program's end (#8875).
+            runner: listed_on.cloned(),
             tell: TellOnce::new(tell),
         }
         .over_the_link_open_now();
@@ -7656,25 +7798,28 @@ impl HostedSessions {
                 id: program.to_owned(),
                 process: pid,
                 views: Vec::new(),
+                chat: None,
             },
         );
         // No hook reports a program dying: the host says so, as the operating system told it.
         let tell = lock(&self.ended).clone();
         let running = Arc::clone(&self.running);
         let lost = Arc::clone(&self.lost);
-        let runner_gone = Arc::clone(&link.runner_gone);
-        let pool_forgotten = Arc::clone(&link.pool_forgotten);
-        let left_behind_in = Arc::clone(&link.left_behind_in);
-        let left_behind_container = Arc::clone(&link.left_behind_container);
-        let on = link.reached_runner().map(str::to_owned);
+        let its_end = link.its_end();
+        let on = RunnerName::reached_by(link);
         let ended = program.to_owned();
         link.when_it_ends(
             program,
             Box::new(move |ending| {
                 // Only the program that ended: a chat closed and put back under its number is
                 // another program, which runs on.
+                // Nor is it named any more: a host started again may deal its number to a
+                // program of another chat, which it must not answer by this one's id (#8926).
                 match lock(&running).get_mut(&id) {
-                    Some(chat) if chat.id == ended => chat.process = None,
+                    Some(chat) if chat.id == ended => {
+                        chat.process = None;
+                        chat.chat = None;
+                    }
                     _ => return,
                 }
                 if let Some(relayed) = &relayed {
@@ -7687,16 +7832,7 @@ impl HostedSessions {
                     }
                     // Its terminal closed with its host, which hangs its program up.
                     Ending::WithTheHost => {
-                        lock(&lost).insert(
-                            id,
-                            LostChat {
-                                with_the_runner: runner_gone.load(Ordering::SeqCst),
-                                pool_forgotten: pool_forgotten.load(Ordering::SeqCst),
-                                left_behind_in: lock(&left_behind_in).clone(),
-                                left_behind_container: lock(&left_behind_container).clone(),
-                                on: on.clone(),
-                            },
-                        );
+                        lock(&lost).insert(id, its_end.lost_on(on.clone()));
                         purlis_core::session::Exit::Signal(ENDED_WITH_THE_HOST.to_owned())
                     }
                 };
@@ -7719,9 +7855,9 @@ struct FollowedEnd {
     /// The project's id, which the host is asked whether it lists the program as ended by.
     project: Option<String>,
     program: String,
-    /// The runner the link it was last followed over reached, where one did: once no link is
-    /// open, its going is the program's end.
-    runner: Option<String>,
+    /// The runner the link it was last followed over reached, or else the one its listing
+    /// reached, where one did: once no link is open, its going is the program's end.
+    runner: Option<RunnerName>,
     /// Its follower, told once, by the link's word or by the host's list, whichever comes first.
     tell: Arc<TellOnce>,
 }
@@ -7777,11 +7913,11 @@ impl FollowedEnd {
     }
 
     /// Over `link`: its follower is told as the program ends, or as the link ends for good
-    /// ([`HostLink::ended_for_good`]), or as the host lists it ended. Where its host only let the
+    /// ([`LinkEnd::for_good`]), or as the host lists it ended. Where its host only let the
     /// link go, it is followed over the next.
     fn over(mut self, link: &HostLink) {
-        self.runner = link.reached_runner().map(str::to_owned);
-        let ended_for_good = link.ended_for_good();
+        self.runner = RunnerName::reached_by(link);
+        let its_end = link.its_end();
         let (program, project, tell) = (
             self.program.clone(),
             self.project.clone(),
@@ -7790,7 +7926,7 @@ impl FollowedEnd {
         link.when_it_ends_or_has(
             &program,
             Box::new(move |ending| match ending {
-                Ending::WithTheHost if !ended_for_good.now() => self.over_the_link_open_now(),
+                Ending::WithTheHost if !its_end.for_good() => self.over_the_link_open_now(),
                 _ => self.tell.tell(),
             }),
         );

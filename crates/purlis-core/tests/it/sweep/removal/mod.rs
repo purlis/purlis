@@ -31,6 +31,7 @@ mod a_re_cut_at_a_folder_git_is_removing_is_refused;
 mod a_re_cut_folder_s_claim_survives_a_roll_forward;
 mod a_record_that_cannot_be_read_keeps_the_folder;
 mod a_roll_forward_records_the_mark_s_own_actor;
+mod a_sibling_another_removal_is_taking_is_read_as_going;
 mod a_start_and_a_mark_never_both_proceed;
 mod an_older_purlis_tidies_beside_the_new_records;
 mod being_removed_refuses_a_chat_s_git;
@@ -62,6 +63,27 @@ pub fn folder(f: &support::Fixture, piece: &str) -> Folder {
 /// A plain folder `name` of `f`'s clone, cut from its HEAD: finished, on its base.
 pub fn cut(f: &support::Fixture, name: &str) -> PathBuf {
     super::cut(&f.plane, &f.ws, &f.repo, name)
+}
+
+/// `f`'s folder `piece` claimed by a chat no app names as open: one a chat with no id open
+/// could have made, so such a chat keeps it (#8867).
+pub fn claimed_by_a_chat_not_open(f: &support::Fixture, piece: &str) {
+    purlis_core::piececlaim::take(
+        &f.plane,
+        &purlis_core::worktree::Located {
+            workspace: f.ws.clone(),
+            repo: f.repo.clone(),
+            piece: piece.to_owned(),
+        },
+        &purlis_core::pieces::Who {
+            chat: Some("01NOTOPENBYID".to_owned()),
+            ..purlis_core::pieces::Who::here(None, None, None)
+        },
+        None,
+        purlis_core::piececlaim::Act::Update,
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+    )
+    .expect("the chat claims it");
 }
 
 /// Every folder of `f`'s workspace.

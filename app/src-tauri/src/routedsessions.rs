@@ -48,10 +48,11 @@ mod chatskept;
 use chatskept::KeptPlaces;
 use chatskept::{ChatsKept, OnThisMachine};
 
+use crate::host::DrainingRunner;
 use crate::host::{
     Composed, Ends, Named, Opening, Readiness, Reconnecting, SessionHost, Sink, Watching, Whole,
 };
-use crate::hostedsessions::pool_named;
+use crate::hostedsessions::{RunnerName, pool_named};
 
 /// Which pool a chat of a workspace runs on, with what its start chose (#4536), as this machine's
 /// store orders the levels now: `None` for this machine, or the refusal where the level that
@@ -1052,7 +1053,7 @@ impl RoutedSessions {
             .into_iter()
             .map(|browser| crate::host::LeftBrowser {
                 pool: Some(pool.to_owned()),
-                runner: runner.map(str::to_owned),
+                runner: runner.map(DrainingRunner::named),
                 ..browser
             })
             .collect();
@@ -1895,6 +1896,14 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    /// Told to the host the chat runs in, which answers who is open there.
+    fn known_as(&self, id: u32, chat: &str) {
+        match self.host_of(id) {
+            Some(host) => host.known_as(id, chat),
+            None => self.here.known_as(id, chat),
+        }
+    }
+
     fn note_strays(&self, id: u32) {
         match self.host_of(id) {
             Some(host) => host.note_strays(id),
@@ -2618,7 +2627,7 @@ impl SessionHost for RoutedSessions {
                 .into_iter()
                 .map(|browser| crate::host::LeftBrowser {
                     pool: Some(pool.to_owned()),
-                    runner: runner.map(str::to_owned),
+                    runner: runner.map(DrainingRunner::named),
                     ..browser
                 })
                 .collect::<Vec<_>>()
@@ -2688,7 +2697,10 @@ impl SessionHost for RoutedSessions {
             let mut over = lock(&self.shared.browsers_over);
             let ended = std::mem::take(&mut *lock(&self.shared.ended_meanwhile));
             over.extend(kept.iter().filter_map(|kept| {
-                let link = RunnerLink::to(kept.pool.as_deref()?, kept.runner.as_deref());
+                let link = RunnerLink::to(
+                    kept.pool.as_deref()?,
+                    kept.runner.as_ref().map(DrainingRunner::as_str),
+                );
                 let program = kept.browser.program.clone();
                 if ended.contains(&program) {
                     return None;
@@ -2733,21 +2745,22 @@ impl SessionHost for RoutedSessions {
     /// the routing's own host of that link, on a pool one still does, so no browser goes on over a
     /// link after it ended. One no host of its link is found for is not followed.
     fn follow_the_ends_of(&self, unfollowed: &[crate::host::LeftBrowser]) {
-        let followed: Vec<(String, Arc<dyn SessionHost>)> = unfollowed
+        let followed: Vec<(String, Option<RunnerName>, Arc<dyn SessionHost>)> = unfollowed
             .iter()
             .filter_map(|one| {
                 let pool = one.pool.as_deref()?;
-                let link = RunnerLink::to(pool, one.runner.as_deref());
+                let link = RunnerLink::to(pool, one.runner.as_ref().map(DrainingRunner::as_str));
                 let host = host_over(&self.shared, &link)?;
-                Some((one.browser.program.clone(), host))
+                Some((one.browser.program.clone(), one.listed_on.clone(), host))
             })
             .collect();
-        for (program, host) in followed {
+        for (program, listed_on, host) in followed {
             let shared = Arc::downgrade(&self.shared);
             let chats_kept = self.chats_kept.clone();
             let ended = program.clone();
             host.when_a_program_ends(
                 &program,
+                listed_on.as_ref(),
                 Box::new(move || {
                     if let Some(shared) = shared.upgrade() {
                         hear_a_browser_end(&shared, &chats_kept, &ended);

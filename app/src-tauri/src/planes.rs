@@ -507,6 +507,9 @@ pub struct Held {
     repos_events: Mutex<Option<Arc<crate::reposevents::Emitter>>>,
     /// Its telling of the folders a cut or a claim moved (D28.15), while it has a sweeper.
     folders_told: Mutex<Option<purlis_core::foldermoved::Telling>>,
+    /// Its telling of the open removal marks a mark's start or end moved (#8803), while it
+    /// has a sweeper.
+    marks_told: Mutex<Option<purlis_core::marksmoved::Telling>>,
     /// Its Repos view's count of events, the registry's for this project (R-304).
     repos_generation: Arc<std::sync::atomic::AtomicU64>,
     /// How many folders a cut or a claim had its sweeper read again: for a test to see the
@@ -1688,6 +1691,9 @@ impl Held {
         // one that cannot has ended by itself (#1513). **It reads the dispatch records as they
         // are now**: a conversion of those records (#1519) runs when the project is opened
         // (`Planes::open`), before this, and must stay there.
+        // A refused record registers no chat it held: which of them sleep is not known
+        // (#8926's review), and the sweeper keeps their claims.
+        self.chats.put_back_unread(refused.is_some());
         let begun = crate::restored::begin(self, &record);
         // **A chat its record marks hibernated comes back hibernated** (SC-4e, #7634): put back
         // with no program by the first half, it is hibernated as the act would have left it,
@@ -3007,6 +3013,13 @@ impl Held {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+        // Nor are its marks heard.
+        drop(
+            self.marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         // Its Repos view's events stop: nothing assembles the model past here. Its thread is
         // joined by whoever lets go of the emitter last.
         let events = self
@@ -3112,6 +3125,16 @@ impl Held {
             })
             .filter(|(_, busy)| !busy.is_empty())
             .collect()
+    }
+
+    /// **The chats it holds that no program of theirs runs for** (#8926,
+    /// [`crate::chats::Chats::without_a_program`]): `None` where its record has not been read
+    /// into its chats, not yet or not at all, so which of them sleep is not known.
+    pub(crate) fn without_a_program(&self) -> Option<Vec<crate::chats::NoProgram>> {
+        if matches!(*lock_put_back(self), PutBack::NotAsked | PutBack::Unread) {
+            return None;
+        }
+        self.chats.without_a_program()
     }
 
     /// **Whether its chats are back**: its record has been put back, every chat tried. Until
@@ -3350,9 +3373,7 @@ impl Held {
     }
 
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
-    /// has none.
-    // V2.4 reads it in the window; until then its tests do.
-    #[cfg(test)]
+    /// has none. A merge the watch saw hands it its `PrMergeSeen` (C3.1).
     pub fn hand_to_sweeper(
         &self,
         trigger: purlis_core::sweep::Trigger,
@@ -4761,6 +4782,26 @@ impl Planes {
                         }
                     }),
                 ));
+            // A mark's start or end reaches the Repos view's model (#8803): its line hands the
+            // workspace to the sweeper, which reads its marks in order and tells the model.
+            let told = Arc::downgrade(&held);
+            let teller = held
+                .sweeper
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|sweeper| {
+                    sweeper.marks_teller(Arc::new(move || {
+                        if let Some(held) = told.upgrade() {
+                            held.repos_model_moved();
+                        }
+                    }))
+                });
+            *held
+                .marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = teller
+                .map(|teller| purlis_core::marksmoved::tell_when_marks_move(held.root(), teller));
         }
         // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
         // plane closed meanwhile is not kept alive for it.
@@ -5302,13 +5343,15 @@ impl Planes {
                     // (T1-10). One held as an ask is one once its ask leaves
                     // (`Chats::write_stops_with`).
                     if crate::taskblocks::held_of(&told).is_none() {
+                        // It raised no ask, so neither the chat's Chat log nor the chat that
+                        // asked for it is told one was, and it waits on nobody (#8904).
                         blocked_at_once(&strong, &told);
-                    }
-                    // The chat now waits on the person for this Notice, until its turn moves
-                    // on: what the chat that asked for it is told (#1663). purlis's own block
-                    // is a bug to report, which the chat is not told to wait on, and neither is
-                    // a block it only read back (#1884), whose quiet line nobody has to answer.
-                    if !told.ours && told.quiet.is_none() {
+                    } else if !told.ours && told.quiet.is_none() {
+                        // The chat now waits on the person for this Notice, until its turn
+                        // moves on: what the chat that asked for it is told (#1663). purlis's
+                        // own block is a bug to report, which the chat is not told to wait on,
+                        // and neither is a block it only read back (#1884), whose quiet line
+                        // nobody has to answer.
                         // R-229: an ask raised, in the chat's Chat log.
                         crate::chatlog::raised(
                             strong.hooks(),
@@ -7086,6 +7129,7 @@ impl Planes {
             app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
+            marks_told: Mutex::new(None),
             repos_generation,
             #[cfg(test)]
             read_again: std::sync::atomic::AtomicUsize::new(0),

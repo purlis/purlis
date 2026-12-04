@@ -691,3 +691,446 @@ fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
         Some(WorkingKind::Idle { dormant_in_days: 7 })
     );
 }
+
+/// **A mark the app did not see taken is read with the listing** (#8803, R-033): one open
+/// before the project was held here, as an earlier launch's or another process's is, reads
+/// Removing once the open sweep has listed its workspace, never Finished.
+#[test]
+fn a_mark_taken_before_the_project_was_held_reads_removing_after_the_open_sweep() {
+    let project = a_project();
+    // The sweeper's state is the one every removal path writes its marks in.
+    let state = purlis_core::appstate::made(&project.root).expect("the app state");
+    let marking = purlis_core::prune::mark_removal(
+        &project.root,
+        &purlis_core::sweep::Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "on-base".to_owned(),
+        },
+        false,
+        false,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_764_000_100).expect("a time"),
+    )
+    .expect("marked")
+    .expect("recorded");
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .telling_sweeper(crate::sweeper::counted(
+            Arc::clone(&clock) as _,
+            scope,
+            state,
+            Some(Arc::new(Nobody)),
+        ));
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+
+    let model = asked(&app, &plane);
+    assert_eq!(
+        rows(&model),
+        [
+            (
+                "api".to_owned(),
+                Some("on-base".to_owned()),
+                FolderState::Removing { by_you: true }
+            ),
+            (
+                "web".to_owned(),
+                Some("dirty".to_owned()),
+                FolderState::Unfinished
+            ),
+        ],
+        "{model:#?}"
+    );
+    drop(app);
+    drop(marking);
+    drop(project.dir);
+}
+
+/// **A row's needs come from what its sweeper read, and the badge counts them** (M2, R-287,
+/// R-288, R-293): a folder whose forge-cache entry recorded a failed pipeline, and that lacks a
+/// layer the plane carries, reads `NeedsYou` with both facts in urgency order; a folder wired as
+/// the plane is, whose pipeline passed, needs nothing. The model's badge and the glance sent to
+/// a window without the view are `reposmodel::badge_of`'s count.
+#[test]
+fn a_row_s_needs_come_from_what_its_sweeper_read_and_the_badge_counts_them() {
+    use purlis_core::reposmodel::{FolderNeedsYou, FolderState, NeedsRead, RecordedCi};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str| ListedFolder {
+        folder: folder(piece),
+        branch: Some(piece.to_owned()),
+        path: PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
+        gone: false,
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
+    let layers = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let read = |ci: &str, folder_layers: &[&str]| NeedsRead {
+        request: None,
+        ci: Some(RecordedCi {
+            state: Some(ci.to_owned()),
+            request: Some(8005),
+            at,
+        }),
+        plane_layers: layers(&[".claude/settings.json"]),
+        folder_layers: layers(folder_layers),
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![listed("red"), listed("fine")],
+            },
+        )]
+        .into(),
+        answers: [
+            (folder("red"), unfinished.clone()),
+            (folder("fine"), unfinished),
+        ]
+        .into(),
+        needs: [
+            (folder("red"), read("failed", &[])),
+            (folder("fine"), read("success", &[".claude/settings.json"])),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+
+    let model = super::assembled(Some(&seen));
+
+    let rows = &model.workspaces[0].repos[0].folders;
+    assert_eq!(
+        rows[0].state,
+        FolderState::NeedsYou(vec![
+            FolderNeedsYou::CheckFailed {
+                request: 8005,
+                check: String::new(),
+                at,
+            },
+            FolderNeedsYou::Unwired {
+                layer: ".claude/settings.json".to_owned(),
+            },
+        ])
+    );
+    assert_eq!(rows[1].state, FolderState::Unfinished);
+    assert_eq!(model.workspaces[0].counts.needs_you, 1);
+    assert_eq!(model.badge, 1);
+    assert_eq!(
+        purlis_core::reposmodel::changed::glance("p".to_owned(), &model).badge,
+        1
+    );
+}
+
+/// **The needs reader finds a recorded failure and a missing layer** (M2, R-287, R-288): over a
+/// real project, a folder whose forge-cache entry recorded a failed pipeline for its branch is
+/// read with that state, the request the entry names and the time it was written, aged on the
+/// sweeper's clock; one the plane's ask rules were never wired into lacks that layer, and one
+/// wired as the plane is lacks none. An entry older than two hours on that clock is not read,
+/// as Changes would not show it.
+#[test]
+fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
+    use purlis_core::reposmodel::RecordedCi;
+    use purlis_core::sweep::{Folder, ListedFolder};
+    let project = a_project_of(&[("api", &["red", "fine"])]);
+    std::fs::create_dir_all(project.root.join(".claude")).unwrap();
+    std::fs::write(
+        project.root.join(".claude/settings.json"),
+        r#"{"permissions": {"deny": ["Bash(rm:*)"]}}"#,
+    )
+    .unwrap();
+    // Two mirrored agents: one layer, `.claude/agents`, never a fact per file.
+    std::fs::create_dir_all(project.root.join(".claude/agents")).unwrap();
+    for agent in ["one.md", "two.md"] {
+        std::fs::write(project.root.join(".claude/agents").join(agent), "# agent\n").unwrap();
+    }
+    let red = project.folder("api", "red");
+    let fine = project.folder("api", "fine");
+    purlis_core::guest::wire(&project.root, &fine);
+    let written = 1_764_000_000_u64;
+    let entry = |branch: &str, ci: &str| serde_json::json!({"branch": branch, "ts": written as f64, "change": 8005, "ci": ci, "sigil": "#"});
+    let cache = purlis_core::cistate::cache(&project.root);
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    std::fs::write(
+        &cache,
+        serde_json::json!({
+            red.display().to_string(): entry("red", "failed"),
+            fine.display().to_string(): entry("fine", "success"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let listed = |piece: &str, path: &Path| ListedFolder {
+        folder: Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: piece.to_owned(),
+        },
+        branch: Some(piece.to_owned()),
+        path: path.to_path_buf(),
+        gone: false,
+    };
+    let folders = [listed("red", &red), listed("fine", &fine)];
+
+    let (read, counts) = purlis_core::forklock::counting::counted(|| {
+        super::needs_read(&project.root, &folders, written + 60)
+    });
+    assert_eq!(counts.started, 0, "the reader starts no process");
+    let (_, control) = purlis_core::forklock::counting::counted(|| {
+        purlis_core::worktree::list(&project.root, "alpha", "api")
+    });
+    assert!(control.started >= 1, "a git read is counted: {control:?}");
+
+    let settings = ".claude/settings.json".to_owned();
+    let agents = ".claude/agents".to_owned();
+    let red_read = &read[&folders[0].folder];
+    assert_eq!(
+        red_read.ci,
+        Some(RecordedCi {
+            state: Some("failed".to_owned()),
+            request: Some(8005),
+            at: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        })
+    );
+    assert!(red_read.plane_layers.contains(&settings), "{red_read:?}");
+    assert!(red_read.plane_layers.contains(&agents), "{red_read:?}");
+    assert!(
+        red_read
+            .plane_layers
+            .iter()
+            .all(|layer| !layer.ends_with(".md")),
+        "a mirrored folder is one layer: {red_read:?}"
+    );
+    assert!(red_read.folder_layers.is_empty(), "{red_read:?}");
+    let fine_read = &read[&folders[1].folder];
+    assert_eq!(
+        fine_read.ci.as_ref().and_then(|ci| ci.state.as_deref()),
+        Some("success")
+    );
+    assert_eq!(
+        fine_read.folder_layers, fine_read.plane_layers,
+        "{fine_read:?}"
+    );
+    assert_eq!(
+        purlis_core::reposmodel::needs_you(&purlis_core::reposmodel::Sources {
+            request: None,
+            ci: fine_read.ci.clone(),
+            behind: None,
+            changed: None,
+            chat_in_it: false,
+            plane_layers: fine_read.plane_layers.clone(),
+            folder_layers: fine_read.folder_layers.clone(),
+        }),
+        vec![],
+        "a folder wired as the plane is, whose pipeline passed, needs nothing"
+    );
+
+    // Past two hours on the sweeper's clock the entry is not served.
+    let late = super::needs_read(&project.root, &folders, written + 3 * 60 * 60);
+    assert_eq!(late[&folders[0].folder].ci, None);
+}
+
+/// **The sweeper's status adds each folder's open request from the RequestCache** (M2, R-287,
+/// D28.32): beside what the reader found of a folder, its branch's open request as the cache
+/// keeps it, with how it merges; a folder whose branch has none, or a detached one, gets none.
+#[test]
+fn the_sweepers_status_adds_the_open_request_the_cache_keeps() {
+    use purlis_core::finished::{CacheKey, Request, RequestCache};
+    use purlis_core::forge::Kind;
+    use purlis_core::forge::pr::Mergeable;
+    use purlis_core::reposmodel::{Checks, NeedsRead, OpenRequest, RecordedCi};
+    use purlis_core::sweep::sweeper::Status;
+    use purlis_core::sweep::{Folder, ListedFolder};
+
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let recorded = RecordedCi {
+        state: Some("failed".to_owned()),
+        request: Some(12),
+        at,
+    };
+    struct Reads(RecordedCi);
+    impl Status for Reads {
+        fn round(&self, folders: &[PathBuf], _: &dyn Fn() -> bool) -> Vec<Option<u32>> {
+            vec![None; folders.len()]
+        }
+        fn watched(&self) -> bool {
+            true
+        }
+        fn needs(
+            &self,
+            _: &Path,
+            folders: &[ListedFolder],
+        ) -> std::collections::BTreeMap<Folder, NeedsRead> {
+            folders
+                .iter()
+                .map(|listed| {
+                    let read = NeedsRead {
+                        ci: Some(self.0.clone()),
+                        ..NeedsRead::default()
+                    };
+                    (listed.folder.clone(), read)
+                })
+                .collect()
+        }
+    }
+    let cache = Arc::new(RequestCache::default());
+    cache.bind("alpha", "api", Kind::GitLab, "gitlab.com", "acme/api");
+    cache.keep(
+        CacheKey::new(Kind::GitLab, "gitlab.com", "acme/api", "open"),
+        Request::Open {
+            number: 12,
+            mergeable: Mergeable::Conflicts,
+            checks: Checks::None,
+        },
+    );
+    let status = crate::sweeper::TellingStatus {
+        inner: Arc::new(Reads(recorded.clone())),
+        held: std::sync::Weak::new(),
+        cache,
+    };
+    let listed = |piece: &str, branch: Option<&str>| ListedFolder {
+        folder: Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: piece.to_owned(),
+        },
+        branch: branch.map(str::to_owned),
+        path: PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
+        gone: false,
+    };
+    let folders = [
+        listed("open", Some("open")),
+        listed("quiet", Some("quiet")),
+        listed("detached", None),
+    ];
+
+    let read = status.needs(Path::new("/plane"), &folders);
+
+    assert_eq!(
+        read[&folders[0].folder],
+        NeedsRead {
+            request: Some(OpenRequest {
+                number: 12,
+                mergeable: Mergeable::Conflicts,
+                checks: Checks::None,
+            }),
+            ci: Some(recorded.clone()),
+            ..NeedsRead::default()
+        }
+    );
+    for quiet in &folders[1..] {
+        assert_eq!(read[&quiet.folder].request, None, "{quiet:?}");
+        assert_eq!(read[&quiet.folder].ci, Some(recorded.clone()));
+    }
+}
+
+/// **A row whose branch belongs to a change carries Land the change, and one in none Merge**
+/// (M2, R-611, D21.1): the assembly reads the change records by the row's workspace, repo and
+/// branch (`provenance::change_of_branch`, the reading the merge refusal reads too), and a
+/// MergeWaiting row on a member's branch offers the change's landing in Merge's place.
+#[test]
+fn a_change_s_branch_carries_land_the_change_and_another_carries_merge() {
+    use purlis_core::reposmodel::{Act, NeedsAct, NeedsRead, OpenRequest};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let dir = tempfile::tempdir().unwrap();
+    let plane = dir.path().join("plane");
+    std::fs::create_dir_all(plane.join("workspaces/alpha")).unwrap();
+    std::fs::write(plane.join(purlis_core::plane::MANIFEST), "").unwrap();
+    let mut record = purlis_core::change::Record::new(
+        "billing-v2",
+        "one bill",
+        "steward",
+        "2026-10-02T00:00:00Z",
+    );
+    for repo in ["api", "web"] {
+        record.members.push(purlis_core::change::Member {
+            repo: repo.into(),
+            branch: "change/billing-v2".into(),
+            needs: Vec::new(),
+        });
+    }
+    purlis_core::change::store::write(&plane, "alpha", &record).unwrap();
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str, branch: &str| ListedFolder {
+        folder: folder(piece),
+        branch: Some(branch.to_owned()),
+        path: plane.join(format!(".worktrees/api/{piece}")),
+        gone: false,
+    };
+    let waiting = |number| NeedsRead {
+        request: Some(OpenRequest {
+            number,
+            mergeable: purlis_core::forge::pr::Mergeable::Clean,
+            checks: purlis_core::reposmodel::Checks::Passing,
+        }),
+        ..NeedsRead::default()
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: vec![
+                    listed("member", "change/billing-v2"),
+                    listed("alone", "alone"),
+                ],
+            },
+        )]
+        .into(),
+        answers: [
+            (folder("member"), unfinished.clone()),
+            (folder("alone"), unfinished),
+        ]
+        .into(),
+        needs: [
+            (folder("member"), waiting(1)),
+            (folder("alone"), waiting(2)),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+    let measured = super::Measured {
+        plane: Some(plane.clone()),
+        ..super::Measured::default()
+    };
+
+    let model = super::assembled_with(Some(&seen), &measured);
+
+    let rows = &model.workspaces[0].repos[0].folders;
+    assert_eq!(
+        rows[0].words.act,
+        Some(Act::Offer(NeedsAct::LandChange.offer(&rows[0].id))),
+        "the change's member lands the change"
+    );
+    assert_eq!(
+        rows[1].words.act,
+        Some(Act::Offer(NeedsAct::MergeWorktree.offer(&rows[1].id))),
+        "a branch in no change still carries Merge"
+    );
+}

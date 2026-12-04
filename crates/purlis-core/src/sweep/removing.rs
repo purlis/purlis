@@ -199,7 +199,8 @@ fn by(mode: &Mode) -> &'static str {
 }
 
 /// **Who holds `at`, as a kept reason**, among the chats `open`: `None` where nothing does. Not
-/// knowing who is open, a chat with no id, and claims that cannot be read each hold it.
+/// knowing who is open and claims that cannot be read each hold it; a chat with no id holds it
+/// only beside a claim whose chat is not open by its id (#8867).
 fn holder(
     plane: &Path,
     asked: &Asked<'_>,
@@ -549,7 +550,8 @@ fn links_into(
 ) -> Result<Vec<String>, String> {
     let ws = folder.ws.as_str();
     let listed = finished::folders(plane, ws)?;
-    let (mut unread, paths) = finished::linkable(plane, ws, &listed);
+    let going = |one: &finished::Folder| super::reading::going_away(plane, asked.records, ws, one);
+    let (mut unread, paths) = finished::linkable(plane, ws, &listed, &going);
     let there = paths
         .into_iter()
         .map(|(one, real)| {
@@ -568,7 +570,7 @@ fn links_into(
             (one, real, targets)
         })
         .collect();
-    finished::linked(there, &mut unread)
+    finished::linked(there, &mut unread, &going)
         .map(|links| finished::linking_into(&links, &plain(folder)))
         .map_err(|unread| finished::unread_links(&unread))
 }

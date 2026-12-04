@@ -506,11 +506,15 @@ test("no file that holds the repository's root reads an agent's steering file by
 // it is named here as walking only code whose changes run every scope (`crates/`,
 // `app/src-tauri/`; not `app/src/`, which runs no Rust since #3596).
 const WALK_ONLY_CODE = {
+  "app/src-tauri/src/forgewiring/journey_j4.rs":
+    "crates/ and app/src-tauri/src, for a journey or smoke file naming a gate that passes all",
   "app/src-tauri/src/savefix/tests.rs":
     "crates/ and app/src-tauri/ sources; its app/src walk is in WINDOW_WALK_MISSES (#3609)",
   "app/src-tauri/src/tests.rs": "reads LICENSE and NOTICE, which run everything",
   "app/src/community.test.ts": "root files and .github/, which run everything",
   "app/src/copy.rust.test.ts": "crates/purlis-core/src and app/src-tauri/src",
+  "crates/purlis-core/tests/it/only_reposmodel_badge_counts_what_needs_you.rs":
+    "crates/purlis-core/src, app/src-tauri/src and app/src's .ts/.tsx",
   "app/src/theme/themeIds.test.ts": "app/src and app/e2e (both run web)",
   "crates/purlis-cli/tests/it/every_command_charter_names_is_one_it_has.rs":
     "crates/*/src, app/src-tauri/src and the plugin's skills",
@@ -596,6 +600,8 @@ const WINDOW_WALK_MISSES = {
     "a unit test of the app crate, whose test build needs Tauri: one call site of mergeSaveRequest",
   "crates/purlis-core/src/theme/part_fills_tests.rs":
     "a unit test of the theme manifest, which reads its parts' private grounds: finds each part's stylesheet under app/src/ui (#5573)",
+  "crates/purlis-core/tests/it/only_reposmodel_badge_counts_what_needs_you.rs":
+    "joining WINDOW_SOURCE_GUARDS needs its line in ci.yml's whole-tree guards step, which a chat cannot push: as #8806 (#8168)",
   "crates/purlis-core/tests/it/the_repos_model_s_names_are_its_own.rs":
     "joining WINDOW_SOURCE_GUARDS needs its line in ci.yml's whole-tree guards step, which a chat cannot push: asked of the person on #8806",
 };
@@ -962,6 +968,7 @@ test("a job that only asks whether it is needed is not started on a pull request
       bench: false,
       "outcome-bars": false,
       "pool-setup": false,
+      "forge-journeys": false,
     },
   );
   const yes = (path, gate) =>
@@ -993,6 +1000,47 @@ test("a job that only asks whether it is needed is not started on a pull request
   for (const on of Object.values(gatesOf({ event: "pull_request", paths: [] }))) {
     assert.equal(on, true, "a change of no paths starts every job");
   }
+});
+
+// The forge journeys (spec-verified-forge §6.1, #8828): a ready pull request that touches the forge
+// route runs them, a draft never does, and the merge queue always does.
+test("the forge journeys run on a ready pull request that touches the forge route, and always in the merge group", () => {
+  const on = (path, draft = false) =>
+    gatesOf({ event: "pull_request", paths: [path], draft })["forge-journeys"];
+  for (const path of [
+    "crates/purlis-core/src/forge/proxy/policy.rs",
+    "crates/purlis-core/src/forge/proxy/listener/gitsay.rs",
+    "crates/purlis-core/src/heldact.rs",
+    "crates/purlis-core/src/heldact/quarantine.rs",
+    "crates/purlis-core/src/sandbox/egress.rs",
+    "crates/purlis-core/src/sandbox/egress/relay.rs",
+    "crates/fake-forge/src/lib.rs",
+    "crates/purlis-cli/src/main.rs",
+    "app/src-tauri/src/forgeroute/prod.rs",
+    "app/src-tauri/src/forgewiring.rs",
+    "app/src-tauri/src/forgewiring/journey_j4.rs",
+    "app/src-tauri/src/heldacts.rs",
+    "app/src-tauri/src/heldacts/ask.rs",
+    "tools/forge-clients.toml",
+    ".github/workflows/ci.yml",
+  ])
+    assert.equal(on(path), true, path);
+  for (const path of [
+    "crates/purlis-core/src/forgewire.rs",
+    "crates/purlis-core/src/heldactions.rs",
+    "crates/purlis-core/src/sandbox/egressed.rs",
+    "app/src-tauri/src/forgewiringx.rs",
+    "app/src-tauri/src/heldactsx.rs",
+    "app/src/App.tsx",
+    "docs/spec.md",
+  ])
+    assert.equal(on(path), false, path);
+  assert.equal(on("crates/purlis-core/src/forge/proxy/policy.rs", true), false, "a draft");
+  assert.equal(
+    gatesOf({ event: "merge_group", paths: ["docs/spec.md"] })["forge-journeys"],
+    true,
+    "the merge group",
+  );
 });
 
 // By the operator's choice of 2026-11-01: what the bars measure and the suite itself. A regression

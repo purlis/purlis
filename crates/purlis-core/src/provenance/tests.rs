@@ -228,6 +228,36 @@ fn a_commit_on_any_other_branch_or_outside_a_workspace_names_no_change() {
     );
 }
 
+/// **A branch's change is read from the change records alone** (M2, #8168; R-611): the row and
+/// the merge refusal read it by workspace, repo and branch, and no process is started for it,
+/// since the Repos view's model answers with none (R-279). A branch of another repo, another
+/// workspace or no member names no change.
+#[test]
+fn a_branch_s_change_is_read_from_the_records_and_starts_no_process() {
+    let (plane, clone) = project_with_a_change("main");
+    let ((), counts) = crate::forklock::counting::counted(|| {
+        assert_eq!(
+            change_of_branch(plane.path(), "ws", "api", "change/billing-v2").as_deref(),
+            Some("billing-v2")
+        );
+        for (ws, repo, branch) in [
+            ("ws", "api", "main"),
+            ("ws", "web", "change/billing-v2"),
+            ("other", "api", "change/billing-v2"),
+        ] {
+            assert_eq!(
+                change_of_branch(plane.path(), ws, repo, branch),
+                None,
+                "{ws} {repo} {branch}"
+            );
+        }
+    });
+    assert_eq!(counts.started, 0);
+    // The positive control: `change_of`, which asks git which branch a tree is on, is counted.
+    let (_, control) = crate::forklock::counting::counted(|| change_of(plane.path(), &clone));
+    assert!(control.started >= 1, "{control:?}");
+}
+
 #[test]
 fn a_process_inside_a_chat_finds_its_chat_by_the_number_the_app_set() {
     let plane = plane_with(vec![crate::reopen::Chat {
