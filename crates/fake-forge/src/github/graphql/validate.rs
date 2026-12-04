@@ -537,8 +537,40 @@ fn literal_problems<'a, 'b>(
     if let Gql::Variable(_) = value {
         return;
     }
+    // A variable inside the literal reads as null here; what would be said of that null is
+    // said, if at all, of the variable.
+    let mut at_variables = Vec::new();
+    variable_paths(value, &mut Vec::new(), &mut at_variables);
     let json = to_json(value, &Map::new());
-    input_problems(schema, ty, &json, &mut Vec::new(), problems);
+    let mut found = Vec::new();
+    input_problems(schema, ty, &json, &mut Vec::new(), &mut found);
+    problems.extend(
+        found
+            .into_iter()
+            .filter(|p| !at_variables.contains(&p.path)),
+    );
+}
+
+/// Where in literal `value` each variable stands, as a [`Problem`]'s path.
+fn variable_paths<'a>(value: &Gql<'a, &'a str>, at: &mut Vec<Value>, out: &mut Vec<Vec<Value>>) {
+    match value {
+        Gql::Variable(_) => out.push(at.clone()),
+        Gql::List(items) => {
+            for (i, item) in items.iter().enumerate() {
+                at.push(json!(i));
+                variable_paths(item, at, out);
+                at.pop();
+            }
+        }
+        Gql::Object(fields) => {
+            for (key, item) in fields {
+                at.push(json!(key));
+                variable_paths(item, at, out);
+                at.pop();
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What is wrong with input value `value`, at `at` in the whole, for type `ty`.

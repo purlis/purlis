@@ -1307,3 +1307,95 @@ fn a_document_that_reads_more_distinct_commits_than_the_budget_pays_for_stops() 
     );
     assert!(spawned > 100, "it did read: {spawned}");
 }
+
+// ---- what the real gh 2.106 sent through the listener (#9036) ----
+
+/// What gh 2.106 sent for `gh pr view 1`, as CI's listener job captured it.
+const GH_PR_VIEW: &str = r#"{"query":"\n\tquery PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tpullRequest(number: $pr_number) {url,number,title,state,body,author{login,...on User{id,name}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},isDraft,maintainerCanModify,mergeable,additions,deletions,commits{totalCount},baseRefName,headRefName,headRepositoryOwner{id,login,...on User{name}},headRepository{id,name,nameWithOwner},isCrossRepository,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},reviews(first: 100) {nodes {id,author{login},authorAssociation,submittedAt,body,state,commit{oid},reactionGroups{content,users{totalCount}}}pageInfo{hasNextPage,endCursor}totalCount},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},reactionGroups{content,users{totalCount}},createdAt,statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description},...on CheckRun {name,checkSuite{workflowRun{workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl}},pageInfo{hasNextPage,endCursor}}}}}},id}\n\t\t}\n\t}","variables":{"owner":"acme","pr_number":1,"repo":"app"}}"#;
+
+/// What gh 2.106 sent for `gh pr checks 1`'s first read, as CI's listener job captured it.
+const GH_PR_CHECKS: &str = r#"{"query":"\n\tquery PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tpullRequest(number: $pr_number) {number,headRefName,id}\n\t\t}\n\t}","variables":{"owner":"acme","pr_number":1,"repo":"app"}}"#;
+
+/// What gh 2.106 sent for `gh pr view 1`'s project items, as CI's listener job captured it.
+const GH_PR_PROJECT_ITEMS: &str = r#"{"query":"query PullRequestProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){pullRequest(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: \"Status\"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}","variables":{"endCursor":null,"name":"app","number":1,"owner":"acme"}}"#;
+
+/// What gh 2.106 sent for `gh issue view 1`, as CI's listener job captured it.
+const GH_ISSUE_VIEW: &str = r#"{"query":"\n\tquery IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\thasIssuesEnabled\n\t\t\tissue: issueOrPullRequest(number: $number) {\n\t\t\t\t__typename\n\t\t\t\t...on Issue{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},comments(last: 1) {nodes {author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}}},totalCount},stateReason,issueType{id,name,description,color},parent{id,number,title,url,state,repository{nameWithOwner}},subIssues(first:100){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},subIssuesSummary{total,completed,percentCompleted},blockedBy(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},blocking(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},id}\n\t\t\t\t...on PullRequest{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},comments(last: 1) {nodes {author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}}},totalCount},id}\n\t\t\t}\n\t\t}\n\t}","variables":{"number":1,"owner":"acme","repo":"app"}}"#;
+
+/// What gh 2.106 sent for `gh issue view 1`'s project items, as CI's listener job captured it.
+const GH_ISSUE_PROJECT_ITEMS: &str = r#"{"query":"query IssueProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){issue(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: \"Status\"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}","variables":{"endCursor":null,"name":"app","number":1,"owner":"acme"}}"#;
+
+/// What gh 2.106 sent for `gh release list`, as CI's listener job captured it.
+const GH_RELEASE_LIST: &str = r#"{"query":"query RepositoryReleaseList($direction:OrderDirection!$endCursor:String$name:String!$owner:String!$perPage:Int!){repository(owner: $owner, name: $name){releases(first: $perPage, orderBy: {field: CREATED_AT, direction: $direction}, after: $endCursor){nodes{name,tagName,isDraft,isLatest,isPrerelease,createdAt,publishedAt},pageInfo{hasNextPage,endCursor}}}}","variables":{"direction":"DESC","endCursor":null,"name":"app","owner":"acme","perPage":30}}"#;
+
+/// `sent`, a request body as `gh` sent it, posted to the fake: the answer's whole body.
+fn post(fx: &Fx, sent: &str) -> Value {
+    let sent: Value = serde_json::from_str(sent).expect("JSON");
+    fx.graphql(sent["query"].as_str().expect("a query"), &sent["variables"])
+}
+
+#[test]
+fn gh_2_106s_pr_view_checks_and_issue_view_read_a_pull_request_and_its_project_items() {
+    let fx = Fx::new();
+    fx.seeded();
+
+    for sent in [GH_PR_VIEW, GH_PR_CHECKS, GH_PR_PROJECT_ITEMS] {
+        let body = post(&fx, sent);
+        assert!(body.get("errors").is_none(), "{body:#}");
+        let pull = &body["data"]["repository"]["pullRequest"];
+        assert!(pull.is_object(), "{body:#}");
+    }
+    let view = post(&fx, GH_PR_VIEW);
+    assert_eq!(view["data"]["repository"]["pullRequest"]["number"], 1);
+    assert_eq!(
+        view["data"]["repository"]["pullRequest"]["headRefName"],
+        "fix"
+    );
+    // `gh issue view 1` of a pull request reads it through `issueOrPullRequest`.
+    let issue = post(&fx, GH_ISSUE_VIEW);
+    assert!(issue.get("errors").is_none(), "{issue:#}");
+    assert_eq!(
+        issue["data"]["repository"]["issue"]["__typename"],
+        "PullRequest"
+    );
+    // And of an issue, every field of gh's `...on Issue` fragment.
+    let mut sent: Value = serde_json::from_str(GH_ISSUE_VIEW).unwrap();
+    sent["variables"]["number"] = json!(2);
+    let issue = fx.graphql(sent["query"].as_str().unwrap(), &sent["variables"]);
+    assert!(issue.get("errors").is_none(), "{issue:#}");
+    assert_eq!(issue["data"]["repository"]["issue"]["__typename"], "Issue");
+    assert_eq!(issue["data"]["repository"]["issue"]["number"], 2);
+    let mut sent: Value = serde_json::from_str(GH_ISSUE_PROJECT_ITEMS).unwrap();
+    sent["variables"]["number"] = json!(2);
+    let items = fx.graphql(sent["query"].as_str().unwrap(), &sent["variables"]);
+    assert!(items.get("errors").is_none(), "{items:#}");
+    fx.no_unknown();
+}
+
+/// An input object written in the document may hold a variable: `{field: CREATED_AT,
+/// direction: $direction}` is checked where `$direction` is declared, never read as a null at
+/// the argument (gh 2.106's `gh release list`).
+#[test]
+fn an_input_object_literal_that_holds_a_variable_is_valid_and_gh_release_list_reads_none() {
+    let fx = Fx::new();
+
+    let body = post(&fx, GH_RELEASE_LIST);
+
+    assert!(body.get("errors").is_none(), "{body:#}");
+    assert_eq!(
+        body["data"]["repository"]["releases"]["nodes"],
+        json!([]),
+        "{body:#}"
+    );
+    // A literal that leaves the required field out is still refused, beside the variable.
+    let body = fx.graphql(
+        "query($d: OrderDirection!) { repository(owner: \"acme\", name: \"app\") { releases(first: 1, orderBy: {direction: $d}) { totalCount } } }",
+        &json!({"d": "DESC"}),
+    );
+    let message = first_error(&body)["message"].as_str().unwrap();
+    assert_eq!(
+        message,
+        "Argument 'orderBy' on Field 'releases' has an invalid value ({direction: $d}). Expected type 'ReleaseOrder'."
+    );
+    fx.no_unknown();
+}

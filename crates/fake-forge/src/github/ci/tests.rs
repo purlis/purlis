@@ -1161,3 +1161,31 @@ fn a_check_run_and_its_job_start_at_the_same_moment() {
     assert_eq!(check["started_at"], job["started_at"]);
     fx.no_unknown();
 }
+
+// ---- what the real gh 2.106 sent through the listener (#9036) ----
+
+/// `gh run view <id>` 2.106 reads the run with `exclude_pull_requests=true`: the run, with no
+/// pull requests, where without it the run names the open pull request it ran on.
+#[test]
+fn gh_run_views_read_of_one_run_with_exclude_pull_requests_leaves_its_pull_requests_out() {
+    let fx = Fx::new();
+    fx.forge.ci().on_push("fix", plan());
+    let head = fx.push("fix", "fix.txt", "fixed\n");
+    let pr = fx.open_pull("fix");
+    fx.advance(1);
+    let id = fx.run_on(&head)["id"].as_u64().unwrap();
+
+    let excluded = fx.get(&format!("actions/runs/{id}?exclude_pull_requests=true"));
+    let named = fx.get(&format!("actions/runs/{id}?exclude_pull_requests=false"));
+
+    assert_eq!(excluded.status, 200, "{}", excluded.body);
+    assert_eq!(excluded.body["id"], id);
+    assert_eq!(excluded.body["pull_requests"], json!([]));
+    assert_eq!(named.status, 200, "{}", named.body);
+    assert_eq!(named.body["pull_requests"][0]["number"], pr);
+    assert_eq!(
+        fx.get(&format!("actions/runs/{id}")).body["pull_requests"][0]["number"],
+        pr
+    );
+    fx.no_unknown();
+}

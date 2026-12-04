@@ -1191,7 +1191,7 @@ impl FakeForge {
         }
         Some(match (req.method, segments.as_slice()) {
             ("GET", ["actions", "runs"]) => self.runs(req),
-            ("GET", ["actions", "runs", id]) => self.run_get(number(id)?),
+            ("GET", ["actions", "runs", id]) => self.run_get(number(id)?, req),
             ("GET", ["actions", "runs", id, "jobs"]) => self.run_jobs(number(id)?, req),
             ("GET", ["actions", "runs", id, "logs"]) => self.run_logs(number(id)?),
             ("GET", ["actions", "runs", id, "artifacts"]) => self.run_artifacts(number(id)?, req),
@@ -1273,9 +1273,22 @@ impl FakeForge {
         listed(req, "workflow_runs", runs)
     }
 
-    fn run_get(&self, id: u64) -> Reply {
+    /// `GET actions/runs/{id}`, `exclude_pull_requests=true` leaving its pull requests out, as
+    /// on the list (what `gh run view` 2.106 sends).
+    fn run_get(&self, id: u64, req: &Req) -> Reply {
+        let exclude = req
+            .query
+            .one_of("exclude_pull_requests", &["true", "false"])
+            .as_deref()
+            == Some("true");
         self.view(|v| match v.ci.run(id).filter(|r| r.seen(v.now)) {
-            Some(run) => answer(200, &v.run_json(run)),
+            Some(run) => {
+                let mut json = v.run_json(run);
+                if exclude {
+                    json["pull_requests"] = json!([]);
+                }
+                answer(200, &json)
+            }
             None => not_found(RUN),
         })
     }
