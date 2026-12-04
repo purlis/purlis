@@ -171,7 +171,7 @@ impl Pool {
             old,
             new,
             old_browsers,
-            browsers_in: browsers_in,
+            browsers_in,
             followed,
             config,
             relays,
@@ -196,6 +196,16 @@ impl Pool {
             )
         });
         self.old_runner.starts_again(host);
+    }
+
+    /// How many times the old runner's host now was asked for a project's programs.
+    fn old_runner_listed(&self) -> u32 {
+        self.old_runner
+            .host
+            .lock()
+            .unwrap()
+            .listed
+            .load(Ordering::SeqCst)
     }
 
     /// The window starts again: a connection of its own, on the host that kept running, by the
@@ -239,6 +249,7 @@ fn a_runner_host(
         next_hold_takes: Arc::default(),
         holds: Arc::default(),
         code_taken: Arc::default(),
+        listed: Arc::default(),
     }
 }
 
@@ -2196,12 +2207,16 @@ fn a_driverless_browsers_end_is_heard_as_its_runner_starts_again_behind_the_rela
     let left = sessions.browsers_left();
     assert_eq!(left.len(), 1, "the browser reaches the put back");
     sessions.browsers_put_back(&left);
+    let listed = pool.old_runner_listed();
     sessions.follow_the_ends_of(&left);
     sessions.let_go_has_run();
     let linked = link_ids(&window, "builds", &root);
     assert_eq!(linked.len(), 1, "one link to the pool's runner");
-    // Time for the follower's first look at the host's list, which lists the browser running.
-    std::thread::sleep(Duration::from_millis(300));
+    // The follower's first look at the host's list is answered by the host before it starts
+    // again, which lists the browser running: only the look as the link comes back can end it.
+    until("the follower asks the host before it starts again", || {
+        pool.old_runner_listed() > listed
+    });
     sessions.let_go_has_run();
     assert!(sessions.a_browser_goes_over("builds"), "it runs on");
 
@@ -2978,6 +2993,8 @@ struct SlowToStart<H> {
     next_hold_takes: Arc<Mutex<Option<Duration>>>,
     holds: Arc<AtomicU32>,
     code_taken: Arc<AtomicU32>,
+    /// How many times a project's programs were asked for (#8851).
+    listed: Arc<AtomicU32>,
 }
 
 impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for SlowToStart<H> {
@@ -2997,6 +3014,9 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for SlowToS
             }
             session::Command::TakeCode { .. } => {
                 self.code_taken.fetch_add(1, Ordering::SeqCst);
+            }
+            session::Command::ProgramsOf { .. } => {
+                self.listed.fetch_add(1, Ordering::SeqCst);
             }
             session::Command::Close { program } => {
                 let takes = *self.close_takes.lock().unwrap();
@@ -3054,6 +3074,7 @@ fn a_host_slow_by(after: Duration, runtime: &tokio::runtime::Runtime) -> SlowToS
         next_hold_takes: Arc::default(),
         holds: Arc::default(),
         code_taken: Arc::default(),
+        listed: Arc::default(),
     }
 }
 
@@ -4524,8 +4545,9 @@ fn a_fetch_after_its_host_let_the_link_go_fetches_over_a_link_dialled_anew() {
     let (first, _) = host.link().expect("held");
     the_host_lets_the_link_go(&window, &root);
 
-    let _ = host.fetch_back("w", "builds");
+    let problems = host.fetch_back("w", "builds");
 
+    assert_eq!(problems, [] as [String; 0], "the fetch ran");
     let again = window
         .to_a_pool("builds")
         .held_link_of(&root)

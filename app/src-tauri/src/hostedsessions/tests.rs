@@ -5353,9 +5353,6 @@ fn a_host_that_refused_to_list_is_asked_again_as_the_link_comes_back() {
     until("the host is asked, and refuses", || {
         asked.load(Ordering::SeqCst) == 1
     });
-    // Time for the refusal to reach the window.
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(!told.load(Ordering::SeqCst), "a refusal says nothing");
     *listing.lock().unwrap() = Listing::These(Vec::new());
 
     pushes.send(session::Pushed::LinkBack {}).unwrap();
@@ -5363,6 +5360,60 @@ fn a_host_that_refused_to_list_is_asked_again_as_the_link_comes_back() {
     until("the follower is told the browser ended", || {
         told.load(Ordering::SeqCst)
     });
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "told by the ask as the link came back, the refusal having said nothing"
+    );
+}
+
+/// **A followed end is asked of the host again as its project is held anew after NotHeld**
+/// (#8851, D-8851-1): the runner that started again forgot the browser.
+#[test]
+fn a_followed_end_is_asked_again_as_its_project_is_held_anew_after_not_held() {
+    let runtime = a_runtime();
+    let host = Says::listing(
+        Hosting::running_with(ComposesNothing, StandIns::default()),
+        Listing::These(vec![a_listed_browser("browser", None)]),
+    );
+    let (listing, asked, pushes) = (
+        Arc::clone(&host.listing),
+        Arc::clone(&host.asked),
+        host.pushes.clone(),
+    );
+    let link = runtime
+        .block_on(a_link_to(host, || {}))
+        .expect("the window speaks to the host");
+    link.now_holds("project");
+    let told = Arc::new(AtomicBool::new(false));
+    link.told_if_it_ended(
+        "project".to_owned(),
+        "browser".to_owned(),
+        TellOnce::new(Box::new({
+            let told = Arc::clone(&told);
+            move || told.store(true, Ordering::SeqCst)
+        })),
+    );
+    until("the host is asked, and lists it running", || {
+        asked.load(Ordering::SeqCst) == 1
+    });
+    pushes
+        .send(session::Pushed::NotHeld {
+            project: "project".into(),
+            why: "the runner started again".into(),
+        })
+        .unwrap();
+    until("the project is held no more", || {
+        !lock(&link.shared.held).projects.contains("project")
+    });
+    *listing.lock().unwrap() = Listing::These(Vec::new());
+
+    link.now_holds("project");
+
+    until("the follower is told the browser ended", || {
+        told.load(Ordering::SeqCst)
+    });
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
 /// **A follower whose connection has gone is told its program ended** (#8851): no link of that
