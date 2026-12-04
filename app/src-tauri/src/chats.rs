@@ -1002,6 +1002,10 @@ pub struct Chats {
     open: Mutex<HashMap<u32, Running>>,
     /// The open chats whose program has ended, their tabs still open (#4202).
     ended: Mutex<std::collections::HashSet<u32>>,
+    /// **The record of the project's root `.git` written at this time, and the chats, by number,
+    /// that were running then and have not restarted or ended since** (#8892): the committed
+    /// read is strict until none is left ([`Self::restart_for_a_recorded_git`]).
+    git_settling: Mutex<Option<(u64, std::collections::HashSet<u32>)>>,
     front: Mutex<Option<u32>>,
     /// Chats a launch could not start, and why. They are kept because the record has to
     /// keep them: a workspace directory that has moved, or a harness mid-reinstall, must
@@ -1723,6 +1727,11 @@ fn no_conversation(session: u32) -> String {
     )
 }
 
+/// What a chat restarted because the record of its project's root `.git` was written is told
+/// (#8892).
+pub const GIT_RECORDED: &str = "⬢ purlis: the project's repository (`.git`) — recorded; this \
+     chat restarted so that its sandbox keeps it from writing there.";
+
 /// What a chat that ran without the sandbox is told on its tab when a restart puts it back in
 /// one (#1428): a person's opt-out is for one start, never inherited (ADR 0067 §7).
 pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox until this restart. It runs \
@@ -2008,6 +2017,7 @@ impl Chats {
             shipped: crate::Shipped::default(),
             open: Mutex::new(HashMap::new()),
             ended: Mutex::new(std::collections::HashSet::new()),
+            git_settling: Mutex::new(None),
             front: Mutex::new(None),
             would_not_start: Mutex::new(Vec::new()),
             coming: Mutex::new(Vec::new()),
@@ -3755,6 +3765,76 @@ impl Chats {
         serving
     }
 
+    /// **Every chat running now is owed a restart on its conversation, because the record of
+    /// the project's root `.git` was written at `since`** (#8892): a chat's sandbox holds that
+    /// `.git` only where it stood as the chat started, so each one running now restarts, as for
+    /// a sandbox Allow ([`Self::owe_restart`]), and starts again with it held. Until the last of
+    /// them has restarted or ended, the record stays settling and the project's committed
+    /// policy reads strict; then the mark is taken away ([`Self::settle_root_git`]). Where no
+    /// chat runs, at once. A record already settling at `since` or later changes nothing.
+    /// The chats owed it, by number.
+    pub fn restart_for_a_recorded_git(&self, since: u64) -> Vec<u32> {
+        let already = lock(&self.git_settling)
+            .as_ref()
+            .is_some_and(|(at, _)| *at >= since);
+        if already {
+            self.settle_root_git();
+            return Vec::new();
+        }
+        let running = self.running_now();
+        for session in &running {
+            self.owe_restart(*session, GIT_RECORDED.to_owned());
+        }
+        let mut owed: Vec<u32> = running.iter().copied().collect();
+        owed.sort_unstable();
+        *lock(&self.git_settling) = Some((since, running));
+        self.settle_root_git();
+        owed
+    }
+
+    /// The open chats whose program still runs, by number.
+    fn running_now(&self) -> std::collections::HashSet<u32> {
+        // Each read on its own: a lock is never taken while another of these is held.
+        let ended = lock(&self.ended).clone();
+        lock(&self.open)
+            .keys()
+            .filter(|session| !ended.contains(session))
+            .copied()
+            .collect()
+    }
+
+    /// **The settling mark of the project's root `.git` is taken away once every chat running
+    /// when it was written has restarted or ended** (#8892): asked as each chat closes (a
+    /// restart closes the run it replaces) and as each program ends.
+    fn settle_root_git(&self) {
+        let running = self.running_now();
+        let since = {
+            let mut settling = lock(&self.git_settling);
+            let Some((since, waiting)) = settling.as_mut() else {
+                return;
+            };
+            waiting.retain(|session| running.contains(session));
+            if !waiting.is_empty() {
+                return;
+            }
+            let since = *since;
+            *settling = None;
+            since
+        };
+        if let Err(why) = purlis_core::secrets::answers::root_git_settled(&self.project, since) {
+            tracing::warn!(
+                "purlis: the record of the project's .git stays settling, so its committed \
+                 policy reads strict ({why})"
+            );
+        }
+    }
+
+    /// Whether the record of the project's root `.git` waits for a chat to restart.
+    #[cfg(test)]
+    pub fn git_settling(&self) -> bool {
+        lock(&self.git_settling).is_some()
+    }
+
     pub fn owe_restart(&self, session: u32, told: String) {
         if !lock(&self.open).contains_key(&session) {
             return;
@@ -5267,6 +5347,7 @@ impl Chats {
                 self.studio_job_stopped(session);
             }
         }
+        self.settle_root_git();
         self.project_settings.forget(session);
         // Its forge route goes with its program, whether or not it was a restart's.
         #[cfg(feature = "forge-wiring")]
@@ -7273,6 +7354,7 @@ impl Chats {
         lock(&self.told).remove(&session);
         lock(&self.records).remove(&session);
         self.blocks.ended(session);
+        self.settle_root_git();
         // The GitHub App tokens minted for it are revoked, in the background (#3808).
         purlis_core::forge::apptoken::chat_ended(&self.project, session);
         let mut last_of = None;

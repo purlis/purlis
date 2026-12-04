@@ -354,7 +354,8 @@ pub async fn publish_project(
     progress: Channel<CreateProgress>,
 ) -> Result<Option<String>, String> {
     let _scope = host_scope()?;
-    let root = planes.held(&plane)?.root().to_path_buf();
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
     let kind = Kind::from(ask.forge);
     let off = start_running()?;
     let stopped = Arc::clone(&off);
@@ -379,7 +380,7 @@ pub async fn publish_project(
             name: ask.name.trim().to_string(),
             private: ask.private,
             template: None,
-            folder: root,
+            folder: root.clone(),
             kept: kept_for(&asked),
         };
         let stages: Vec<String> = purlis_core::publishproject::STAGES
@@ -414,6 +415,9 @@ pub async fn publish_project(
             Ok(Created::CalledOff { kept, .. }) => keep(asked, kept.as_ref()),
             Err(refused) => keep(asked, refused.kept.as_deref()),
         }
+        // Whatever became of it, a `.git` it made or took back restarts the project's chats
+        // running now, so their sandbox holds it (#8892).
+        crate::answers::restart_for_the_record(held.chats(), &root);
         Ok(made)
     })
     .await;

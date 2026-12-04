@@ -16,7 +16,9 @@
 //!   window's alone for the same reason.
 //! - [`record_root_git`] is the person's press of "Record this repository" (#8761): the Notice's way out
 //!   where the project's committed policy reads strict because the `.git` at its folder is not the
-//!   one purlis recorded. The window's alone for the same reason.
+//!   one purlis recorded. The window's alone for the same reason. A record written while chats
+//!   of the project run restarts each of them ([`crate::chats::Chats::restart_for_a_recorded_git`],
+//!   #8892), and the project reads strict until they have.
 
 use purlis_core::secrets::answers::{self, Device, Import, State};
 
@@ -55,6 +57,14 @@ pub struct AnswersShown {
     /// Whether the `.git` at the project's folder is not the one purlis recorded, or none is
     /// recorded (#8761): the project's committed policy reads strict until the person records it.
     pub root_git_unrecorded: bool,
+    /// Whether the record of the `.git` at the project's folder was written while chats of the
+    /// project ran, and some of them have not restarted yet (#8892): the committed policy reads
+    /// strict until they have.
+    pub root_git_settling: bool,
+    /// Whether the repository the project's folder is in, above it, is not one purlis recorded,
+    /// or a `.git` stands between the folder and it (#8892): the committed policy reads strict,
+    /// and recording this project's folder does not change that.
+    pub root_git_above: bool,
     /// The device id.
     pub device: DeviceShown,
 }
@@ -91,6 +101,7 @@ fn device_shown() -> DeviceShown {
 fn read(root: &std::path::Path) -> AnswersShown {
     // First open: registered before anything is sealed, so a process inside is never plane-less.
     let _ = answers::register(root);
+    let refused = purlis_core::enforcement::root_git_refused(root);
     let import_failed = match answers::import_nevers(root) {
         Ok(Import::Nothing | Import::Already | Import::NotKept | Import::Imported(_)) => None,
         Err(why) => Some(why.to_string()),
@@ -115,7 +126,10 @@ fn read(root: &std::path::Path) -> AnswersShown {
         import_failed,
         notices: standing.notices.clone(),
         owner_records_lost: standing.owner_records_lost(),
-        root_git_unrecorded: answers::root_git_as_recorded(root).is_err(),
+        root_git_unrecorded: refused
+            .is_some_and(|why| why != answers::SETTLING && why != answers::BETWEEN),
+        root_git_settling: refused == Some(answers::SETTLING),
+        root_git_above: refused == Some(answers::BETWEEN),
         device: device_shown(),
     }
 }
@@ -128,9 +142,12 @@ pub(crate) async fn answers_shown(
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: PlaneId,
 ) -> Result<AnswersShown, String> {
-    planes.held(&plane)?;
+    let held = planes.held(&plane)?;
     let root = plane.root().to_path_buf();
     crate::answer("answers_shown", "reading the sealed answers", move || {
+        // A record left settling (an earlier run of the app quit before its chats restarted)
+        // restarts the chats running now, so it settles (#8892).
+        restart_for_the_record(held.chats(), &root);
         Ok(read(&root))
     })
     .await
@@ -204,7 +221,7 @@ pub(crate) async fn record_root_git(
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: PlaneId,
 ) -> Result<AnswersShown, String> {
-    planes.held(&plane)?;
+    let held = planes.held(&plane)?;
     let root = plane.root().to_path_buf();
     let press = answers::Press::of_the_persons_press();
     crate::answer(
@@ -214,10 +231,20 @@ pub(crate) async fn record_root_git(
             answers::record_root_git(&press, &root).map_err(|why| {
                 format!("purlis could not record the project's .git, so nothing changed: {why}")
             })?;
+            restart_for_the_record(held.chats(), &root);
             Ok(read(&root))
         },
     )
     .await
+}
+
+/// **Every chat of the project at `root` running now restarts, where the record of its root
+/// `.git` is settling** (#8892): after the person's press, Publish's init or take-back, and any
+/// read that finds a mark left settling. Nothing where none is.
+pub(crate) fn restart_for_the_record(chats: &crate::chats::Chats, root: &std::path::Path) {
+    if let Some(since) = answers::root_git_settling(root) {
+        chats.restart_for_a_recorded_git(since);
+    }
 }
 
 #[cfg(test)]

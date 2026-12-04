@@ -442,27 +442,112 @@ fn scanned(root: &Path, head: &str, branch: &str) -> Result<(), String> {
     ))
 }
 
+/// **Makes the project at `root` a repository**, for Publish: its `.git` made here first, where
+/// none stands, so the one `git init` fills and the record follows is the app's own, never one
+/// put there before it (#8761). **A failed init takes back the `.git` purlis made** (#8892), so
+/// a Retry can make it again; one swapped in since is left as it is.
+fn made_a_repository(root: &Path) -> Result<(), String> {
+    let before = crate::secrets::answers::root_git_before_own_act(root);
+    let ours = crate::secrets::answers::make_root_git(root).map_err(|why| {
+        format!(
+            "purlis could not make the project a repository: a .git appeared at its folder, or \
+             could not be made ({why}). Look at the folder, then Retry"
+        )
+    })?;
+    let Err(why) = init_made(root, &before, &ours) else {
+        return Ok(());
+    };
+    Err(
+        match crate::secrets::answers::remove_made_root_git(root, &ours) {
+            Ok(()) => why,
+            Err(left) => format!(
+                "{why}. purlis could not remove the .git it made at {} ({left}): delete that \
+                 folder yourself, then Retry",
+                root.join(".git").display()
+            ),
+        },
+    )
+}
+
+/// **`git init` into the `.git` purlis just made at `root`** (#8892), and the record following
+/// it: refused where that `.git` holds anything before the init, or where the config the init
+/// leaves holds a key that would send git's reads or runs elsewhere ([`config_is_inits_own`]).
+fn init_made(
+    root: &Path,
+    before: &crate::secrets::answers::GitBefore,
+    ours: &crate::secrets::answers::GitMade,
+) -> Result<(), String> {
+    #[cfg(test)]
+    crate::secrets::answers::rootgit_seam::at("init");
+    if !crate::secrets::answers::made_root_git_still_empty(root, ours) {
+        return Err(
+            "purlis did not make the project a repository: the .git it made at the \
+             project's folder was changed before git could fill it. Look at the folder, then Retry"
+                .to_owned(),
+        );
+    }
+    git_in(
+        root,
+        &["init", "-q", "-b", BRANCH],
+        "make the project a repository",
+    )?;
+    #[cfg(test)]
+    crate::secrets::answers::rootgit_seam::at("config");
+    config_is_inits_own(root)?;
+    // The record of the root's `.git` follows this act of the app's own (#8761).
+    crate::secrets::answers::follow_own_init(root, before, ours)
+        .map_err(|why| format!("purlis could not record the repository it made: {why}"))
+}
+
+/// The keys of a repository's config that send git's reads or runs somewhere else than the
+/// repository: a work tree, a folder of hooks, another config file to read. `git init` writes
+/// none of them, so where one is there, someone else wrote it.
+fn sends_git_elsewhere(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key == "core.worktree"
+        || key == "core.hookspath"
+        || key.starts_with("include.")
+        || key.starts_with("includeif.")
+}
+
+/// **The config of the repository purlis just made at `root` holds only what `git init` wrote**
+/// (#8892), as far as it can send git elsewhere ([`sends_git_elsewhere`]). Read as a file, its
+/// includes not followed. The error, the sentence Publish says, anywhere else.
+fn config_is_inits_own(root: &Path) -> Result<(), String> {
+    let config = crate::sandbox::real(root).join(".git").join("config");
+    let refused = |why: &str| {
+        format!(
+            "purlis did not make the project a repository: {why}. Look at the folder, then Retry"
+        )
+    };
+    let config = config
+        .to_str()
+        .ok_or_else(|| refused("its config is at a path purlis cannot name"))?;
+    let run = git::run(
+        root,
+        &["config", "--file", config, "--list", "--name-only"],
+        git::READ,
+    )
+    .map_err(|unavailable| format!("purlis could not start git: {unavailable}"))?;
+    if !run.ok() {
+        return Err(refused(&format!(
+            "git could not read the config it wrote ({})",
+            git_words(&run)
+        )));
+    }
+    match run.out.lines().find(|key| sends_git_elsewhere(key)) {
+        Some(key) => Err(refused(&format!(
+            "the config of the .git it made holds {key}, which purlis did not write"
+        ))),
+        None => Ok(()),
+    }
+}
+
 impl Hands for OnThisMachine {
     fn commit(&self, root: &Path, plan: &Plan, author: &Author) -> Result<bool, String> {
         let made = !is_its_own_repo(root);
         if made {
-            let before = crate::secrets::answers::root_git_before_own_act(root);
-            // The `.git` is made here first, where none stands, so the one `git init` fills and
-            // the record follows is the app's own, never one put there before it (#8761).
-            let ours = crate::secrets::answers::make_root_git(root).map_err(|why| {
-                format!(
-                    "purlis could not make the project a repository: a .git appeared at its \
-                     folder, or could not be made ({why}). Look at the folder, then Retry"
-                )
-            })?;
-            git_in(
-                root,
-                &["init", "-q", "-b", BRANCH],
-                "make the project a repository",
-            )?;
-            // The record of the root's `.git` follows this act of the app's own (#8761).
-            crate::secrets::answers::follow_own_init(root, &before, &ours)
-                .map_err(|why| format!("purlis could not record the repository it made: {why}"))?;
+            made_a_repository(root)?;
         }
         let stages = crate::planegit::save_stages();
         let stages: Vec<&str> = stages.iter().map(String::as_str).collect();

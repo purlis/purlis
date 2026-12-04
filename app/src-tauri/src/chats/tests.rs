@@ -14176,3 +14176,66 @@ fn a_chat_reattached_from_a_host_that_recorded_no_start_reads_the_policy_in_forc
     chats.started_afresh(CHAT_ID);
     assert_eq!(chats.start_recorded(3), None);
 }
+
+/// A chat open as number `session`, as the window holds one, with no program started for it.
+fn open_without_a_program(chats: &Chats, session: u32) {
+    lock(&chats.open).insert(
+        session,
+        Running {
+            chat: Chat::default(),
+            how: Reopened::Resumed(SessionId::new(ID).expect("an id")),
+            harness: Some(Harness::ClaudeCode),
+            declared: None,
+            workspace: None,
+            confinement: None,
+            confines: None,
+            started_with: StartedWith::default(),
+            composed_by_its_host: false,
+            pools_unknown: false,
+            ran: None,
+            grants_as: None,
+            skills: None,
+            plane_skills: true,
+            skills_read: Default::default(),
+            last_prompt: None,
+            runs_as: None,
+            runners_word: None,
+            reports_verified: false,
+            clones_at_start: None,
+            prompt_key: None,
+        },
+    );
+}
+
+/// #8892: a record of the project's root `.git` written while chats run owes each of them a
+/// restart, as a sandbox Allow does, and stays settling until the last has restarted or ended;
+/// with no chat running it settles at once, and the same write learnt of again owes nothing.
+#[test]
+fn a_recorded_git_restarts_every_running_chat_and_settles_when_they_are_gone() {
+    let chats = Chats::new();
+    assert!(chats.restart_for_a_recorded_git(1).is_empty());
+    assert!(!chats.git_settling(), "no chat ran: settled at once");
+
+    open_without_a_program(&chats, 1);
+    open_without_a_program(&chats, 2);
+    assert_eq!(chats.restart_for_a_recorded_git(2), [1, 2]);
+    assert_eq!(chats.owed_restarts(), [1, 2]);
+    assert_eq!(lock(&chats.owed)[&1], [GIT_RECORDED]);
+    assert!(chats.git_settling());
+    assert!(chats.restart_for_a_recorded_git(2).is_empty());
+    assert_eq!(lock(&chats.owed)[&1], [GIT_RECORDED]);
+
+    // A chat started since holds the `.git`: it is owed nothing, and keeps nothing settling.
+    open_without_a_program(&chats, 3);
+    chats.its_program_ended(1);
+    assert!(chats.git_settling(), "chat 2 still runs");
+    // A restart ends the run it replaces with a close.
+    chats.close(2).ok();
+    assert!(
+        !chats.git_settling(),
+        "none of those running at the write is left"
+    );
+    assert!(!lock(&chats.owed).contains_key(&3));
+    chats.close(1).ok();
+    chats.close(3).ok();
+}

@@ -2229,9 +2229,10 @@ mod moved;
 mod rootgit;
 pub use moved::{Moved, follow_move};
 pub use rootgit::{
-    BETWEEN, DIFFERS, GitBefore, GitMade, INSIDE, UNRECORDED, follow_own_git_act, follow_own_init,
-    make_root_git, opened_as_recorded, record_root_git, root_git_as_recorded,
-    root_git_before_own_act,
+    BETWEEN, DIFFERS, GitBefore, GitMade, INSIDE, SETTLING, UNRECORDED, follow_own_git_act,
+    follow_own_init, made_root_git_still_empty, make_root_git, opened_as_recorded, record_root_git,
+    remove_made_root_git, root_git_as_recorded, root_git_before_own_act, root_git_settled,
+    root_git_settling,
 };
 #[cfg(test)]
 pub(crate) use rootgit::{listed_for_test, recorded_for_test, seam as rootgit_seam};

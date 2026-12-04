@@ -934,4 +934,94 @@ fn a_first_push_of_a_branch_gone_bad_sends_nothing_and_a_landed_one_follows_orig
     assert!(!in_the_remote(&bare, &["for-each-ref"]).trim().is_empty());
 }
 
+/// Makes the folder at `root` a repository as Publish does, running `at` at each point of the
+/// test seam (`"init"`: right before `git init`; `"config"`: right after it).
+fn made_with(root: &Path, at: impl FnMut(&'static str, &Path) + 'static) -> Result<(), String> {
+    let mut at = at;
+    let here = root.to_path_buf();
+    crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |point| at(point, &here))));
+    let made = made_a_repository(root);
+    crate::secrets::answers::rootgit_seam::set(None);
+    made
+}
+
+#[test]
+fn publish_inits_only_into_the_empty_git_it_made_and_takes_it_back_otherwise() {
+    // #8892: a file put into the `.git` purlis made, before `git init` fills it, refuses the
+    // init, and the `.git` is taken away so a Retry can make it again.
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let dir = tempfile::tempdir().unwrap();
+    let refused = made_with(dir.path(), |point, root| {
+        if point == "init" {
+            std::fs::write(root.join(".git/config"), "[core]\n\tworktree = /\n").unwrap();
+        }
+    });
+    assert!(
+        refused
+            .unwrap_err()
+            .contains("changed before git could fill it")
+    );
+    assert!(
+        !dir.path().join(".git").exists(),
+        "the .git purlis made was left"
+    );
+    made_with(dir.path(), |_, _| {}).expect("a Retry makes it");
+    assert!(dir.path().join(".git/HEAD").is_file());
+}
+
+#[test]
+fn publish_refuses_a_config_that_sends_git_elsewhere_after_its_init() {
+    // #8892: a key `git init` never writes, found in the config right after it, refuses the
+    // repository, and the `.git` is taken away.
+    for (key, line) in [
+        ("core.worktree", "[core]\n\tworktree = /"),
+        ("core.hookspath", "[core]\n\thooksPath = /tmp/elsewhere"),
+        ("include.path", "[include]\n\tpath = /tmp/other"),
+        (
+            "includeif.gitdir:/.path",
+            "[includeIf \"gitdir:/\"]\n\tpath = /tmp/other",
+        ),
+    ] {
+        let _home = crate::sandbox::local::OwnConfigHome::new();
+        let dir = tempfile::tempdir().unwrap();
+        let refused = made_with(dir.path(), move |point, root| {
+            if point == "config" {
+                let config = root.join(".git/config");
+                let mut text = std::fs::read_to_string(&config).unwrap();
+                text.push_str(line);
+                text.push('\n');
+                std::fs::write(&config, text).unwrap();
+            }
+        });
+        let said = refused.expect_err(key);
+        assert!(said.contains(key), "{key}: {said}");
+        assert!(
+            !dir.path().join(".git").exists(),
+            "{key}: the .git purlis made was left"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_git_init_takes_back_the_git_purlis_made() {
+    // #8892: git cannot fill the `.git` (here, one it may not write): it is taken away, so a
+    // Retry is not refused for the `.git` this one left.
+    use std::os::unix::fs::PermissionsExt;
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let dir = tempfile::tempdir().unwrap();
+    let refused = made_with(dir.path(), |point, root| {
+        if point == "init" {
+            std::fs::set_permissions(root.join(".git"), std::fs::Permissions::from_mode(0o500))
+                .unwrap();
+        }
+    });
+    assert!(refused.is_err());
+    assert!(
+        !dir.path().join(".git").exists(),
+        "the .git purlis made was left"
+    );
+    made_with(dir.path(), |_, _| {}).expect("a Retry makes it");
+}
+
 mod real_lfs;

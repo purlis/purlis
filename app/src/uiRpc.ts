@@ -3523,6 +3523,18 @@ export type AnswersShown = {
 	 *  recorded (#8761): the project's committed policy reads strict until the person records it.
 	 */
 	root_git_unrecorded: boolean,
+	/**
+	 *  Whether the record of the `.git` at the project's folder was written while chats of the
+	 *  project ran, and some of them have not restarted yet (#8892): the committed policy reads
+	 *  strict until they have.
+	 */
+	root_git_settling: boolean,
+	/**
+	 *  Whether the repository the project's folder is in, above it, is not one purlis recorded,
+	 *  or a `.git` stands between the folder and it (#8892): the committed policy reads strict,
+	 *  and recording this project's folder does not change that.
+	 */
+	root_git_above: boolean,
 	/**  The device id. */
 	device: DeviceShown,
 };

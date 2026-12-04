@@ -1057,11 +1057,14 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
     }
     // Where git does not find and read the `.git` purlis found (a `HEAD` that names nothing,
     // another user's repository, a link purlis will not follow), it does not read as the plane's.
-    let Ok(held) = held_repository(root) else {
-        return every(Committed::Unread {
-            file: None,
-            why: "git does not read the plane's .git as its repository".to_owned(),
-        });
+    let held = match held_repository(root) {
+        Ok(held) => held,
+        Err(why) => {
+            return every(Committed::Unread {
+                file: None,
+                why: why.to_owned(),
+            });
+        }
     };
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("git");
@@ -1345,12 +1348,34 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// **And only one the plane's record holds, as found** (#8761): the repository purlis found is
 /// checked after it was found ([`crate::secrets::answers::opened_as_recorded`]), so a `.git` put
 /// there after the check of the record is the error too.
-pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
-    let held = found_repository(root)?;
+///
+/// The error is the sentence the strict read says: the record's ([`crate::secrets::answers`]),
+/// a `.git` between the plane and its repository's top among them, or [`NOT_ITS_REPOSITORY`].
+pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
+    let held = found_repository(root).map_err(|()| NOT_ITS_REPOSITORY)?;
     if let Some((top, _)) = &held {
-        crate::secrets::answers::opened_as_recorded(root, top).map_err(|_| ())?;
+        crate::secrets::answers::opened_as_recorded(root, top)?;
     }
     Ok(held)
+}
+
+/// What the committed read says where git does not find and read the `.git` purlis found.
+const NOT_ITS_REPOSITORY: &str = "git does not read the plane's .git as its repository";
+
+/// **Why the committed policy of the plane root `root` reads strict for its repository** (#8761,
+/// #8892), or `None` where its repository is the one purlis recorded: the sentence the read says
+/// where the root's `.git` is not the one recorded, its record is settling, or the repository
+/// found for it is above it with a `.git` between or a top purlis did not record. What the
+/// window's Notice is drawn from, so a nested plane under a repository purlis did not record
+/// shows it too.
+pub fn root_git_refused(root: &Path) -> Option<&'static str> {
+    if let Err(why) = crate::secrets::answers::root_git_as_recorded(root) {
+        return Some(why);
+    }
+    match found_repository(root) {
+        Ok(Some((top, _))) => crate::secrets::answers::opened_as_recorded(root, &top).err(),
+        _ => None,
+    }
 }
 
 /// [`held_repository`], before the repository found is checked against the plane's record.

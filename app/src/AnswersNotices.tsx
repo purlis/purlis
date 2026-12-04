@@ -35,6 +35,20 @@ export const ROOT_GIT_UNRECORDED_SAYS =
 /** The press that records it: the Notice's way out (#8761). */
 export const RECORD_ROOT_GIT = "Record this repository";
 
+/**
+ * What the Notice says while the chats that were running when the repository was recorded have
+ * not all restarted (#8892): the committed policy reads strict until they have.
+ */
+export const ROOT_GIT_SETTLING_SAYS =
+  "purlis recorded the repository at this project's folder and restarts the chats that were running, so that their sandbox keeps them from writing it. Until each of them has restarted, purlis reads none of the policy committed there and the project runs as strict. A chat restarts when its turn ends, and one you end counts too.";
+
+/**
+ * What the Notice says where the project's folder is inside a repository purlis did not record,
+ * or a .git stands between them (#8892): recording this folder does not change it.
+ */
+export const ROOT_GIT_ABOVE_SAYS =
+  "This project's folder is inside a repository purlis did not record, or a .git stands between the folder and that repository, so purlis reads none of the policy committed there and the project runs as strict. Recording this folder does not change that. Open the repository's own folder as a project and record it there, or remove the .git between if you did not make it.";
+
 /** Whether `data` is the shape the core answers: a window under test may answer anything. */
 function readable(data: unknown): data is AnswersShown {
   const shown = data as Partial<AnswersShown> | null | undefined;
@@ -52,7 +66,8 @@ function readable(data: unknown): data is AnswersShown {
  * **What the sealed answers say at a project's window** (M75-07a, #7015): the nevers imported from
  * the old files (once, listed), the deny state and why, an owner record that is missing or was
  * changed (Q339.8, #7748), a repository at the project's folder that is not the one purlis
- * recorded (#8761), and what purlis can't do (no keyring). Each is a standing line with
+ * recorded (#8761), a repository above it purlis did not record or chats still restarting since
+ * one was recorded (#8892), and what purlis can't do (no keyring). Each is a standing line with
  * Dismiss, and the deny state's way out is Settings' Sealed answers, where the cause is told in
  * full and the device id confirmed. A lost owner record's way out is the person's press of Forget
  * the lost owner records, here, and a repository not recorded's is the person's press of Record
@@ -153,6 +168,23 @@ export function AnswersNotices({ plane }: { plane: PlaneId }) {
       label: "Repository not recorded",
       text: ROOT_GIT_UNRECORDED_SAYS,
       fixes: [{ label: RECORD_ROOT_GIT, onPress: record, busy: recording }],
+    });
+  }
+  if (shown.root_git_settling === true) {
+    lines.push({
+      cause: "answers-root-git-settling",
+      tone: "attention",
+      label: "Chats restarting",
+      text: ROOT_GIT_SETTLING_SAYS,
+    });
+  }
+  if (shown.root_git_above === true) {
+    lines.push({
+      cause: "answers-root-git-above",
+      tone: "trouble",
+      label: "Repository not recorded",
+      text: ROOT_GIT_ABOVE_SAYS,
+      link,
     });
   }
   if (recordFailed !== undefined) {

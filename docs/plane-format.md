@@ -5409,6 +5409,16 @@ write into this folder cannot make its own text arrive as the person's.
   the press. Save and update keep the root's `.git` folder as it is, so they leave the record
   alone. The cost: a person's own `git init` at a plane's root after it was registered reads
   strict, with a Notice, until they press.
+- **Settling** (#8892): every write of the record after registration (Publish's init or
+  take-back, the press) also writes `settling`, the time it was written in milliseconds since
+  the Unix epoch. A chat's sandbox holds the root's `.git` only where it stood when the chat
+  started, so the app restarts every chat of the plane running then on its conversation, as
+  for a sandbox Allow, and while `settling` stands the committed read is **strict** for every
+  reader. The app takes the field away (`answers::root_git_settled`) once each of those chats
+  has restarted or ended, and leaves a mark written later than the one it waited on. A mark
+  left by an app that quit first is found at the window's next read of the plane's answers,
+  which restarts the chats running then the same way. The field is absent where nothing
+  settles; a registration keeps whatever the file held.
 - **Status:** **internal** — **purlis only**.
 - **Tier:** Machine, device-bound — never synced. **The list is rebuildable** (the app writes a
   plane's path again at the next commit or open that registers it); **the record of the root's
@@ -5416,7 +5426,8 @@ write into this folder cannot make its own text arrive as the person's.
   reads strict until the person's press records the `.git` again.
 - **Written by:** `purlis_core::secrets::answers::register`, in the app's own process alone,
   after the registry holds the plane, and `answers::record_root_git` (the person's press) and
-  `answers::follow_own_git_act` (Publish). **Read by:** `answers::anchored_roots`, by the hook;
+  `answers::follow_own_git_act` (Publish), and `answers::root_git_settled` (the app, once the
+  chats have restarted). **Read by:** `answers::anchored_roots`, by the hook;
   `answers::root_git_as_recorded`, by every committed read (`worktree::link::of_own`,
   `enforcement::committed_files`).
 

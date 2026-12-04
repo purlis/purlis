@@ -13,6 +13,8 @@ import {
   IMPORTED,
   IMPORT_FAILED,
   OWNER_RECORDS_LOST,
+  ROOT_GIT_ABOVE,
+  ROOT_GIT_SETTLING,
   ROOT_GIT_UNRECORDED,
   WAITING_FOR_CONFIRM,
 } from "./answersFixture";
@@ -259,6 +261,49 @@ describe("the sealed answers' Notices", () => {
     });
     expect(failed).toHaveTextContent("could not record the project's .git");
     expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull();
+  });
+
+  it("a_recorded_repository_says_the_project_is_strict_until_its_chats_restart", async () => {
+    // #8892: the press answers with the record settling, and the Notice says why it is still
+    // strict, with no press that would record it again.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_UNRECORDED;
+      if (cmd === "record_root_git") return ROOT_GIT_SETTLING;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    await waitFor(() =>
+      expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Record this repository" }));
+    const settling = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-settling"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(settling).toHaveTextContent("restarts the chats that were running");
+    expect(settling).toHaveTextContent("the project runs as strict");
+    expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+  });
+
+  it("a_repository_above_the_project_not_recorded_says_so_with_a_way_out", async () => {
+    // #8892: a nested project under a repository purlis did not record, or with a .git between,
+    // is strict, and recording its own folder would not change that.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_ABOVE;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    const notice = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-above"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("Recording this folder does not change that");
+    expect(notice).toHaveTextContent("remove the .git between");
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show sealed answers" })).toBeTruthy();
   });
 
   it("answers_that_hold_say_nothing", async () => {
