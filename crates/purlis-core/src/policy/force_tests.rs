@@ -260,6 +260,27 @@ fn moving_head_back_keeps_a_sealed_tightening() {
 }
 
 #[test]
+fn a_head_with_no_commit_keeps_a_sealed_tightening() {
+    // The M1 review: a plane with no commit reads as the accepted copy or the shipped default,
+    // never `strict`. A chat that orphans the plane root's `HEAD` still drops no forbid the app
+    // has seen: the accepted floor holds it.
+    let m = machine();
+    let root = plane(&m, &[("purlis.toml", STRICT)]);
+    commit(
+        &root,
+        &[("policy.cedar", &forbid_merge("guards-merge-ban", ""))],
+    );
+    assert_eq!(host(&root, &merge(true)).after_mode, Outcome::Deny);
+    git(&root, &["checkout", "-q", "--orphan", "fresh"]);
+    git(&root, &["rm", "-rfq", "--cached", "."]);
+    std::fs::remove_file(root.join("policy.cedar")).expect("the rules gone");
+    assert!(matches!(Version::at_head(&root), Head::NoCommit));
+    let said = host(&root, &merge(true));
+    assert_eq!(said.after_mode, Outcome::Deny, "{said:?}");
+    assert_eq!(said.ids(), ["guards-merge-ban"], "{said:?}");
+}
+
+#[test]
 fn a_committed_broken_file_keeps_the_sealed_forbids() {
     let m = machine();
     let root = plane(&m, &[("purlis.toml", STRICT)]);
