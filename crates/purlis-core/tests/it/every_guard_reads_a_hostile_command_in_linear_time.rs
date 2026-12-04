@@ -10,9 +10,10 @@
 //! as long; a reading that grew with its square would take sixteen.
 //!
 //! Each shape here is built at the caps, so the guards themselves are measured, not the caps'
-//! refusal. And the whole verdict, every arm in both modes, is held well inside the hook's
-//! budget at the largest size and the deepest nesting a command may have, and one past it, as
-//! an optimised build reads it. The hook's budget stands behind all of this in `purlis-cli`.
+//! refusal. The whole verdict, every arm in both modes, grows no faster than the command on every
+//! shape too, at the deepest nesting a command may have and one past it. And, as an optimised
+//! build reads it each night, it stays well inside the hook's budget at the largest size. The
+//! hook's budget stands behind all of this in `purlis-cli`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -772,109 +773,248 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
     }
 }
 
-/// The most the whole verdict on one command may take in an optimised build: half the hook's
-/// two-second budget. Measured on the slowest shape here (#1355), every arm in an optimised
-/// build took about 0.6 s together, the release floor about half of it.
-const WHOLE_VERDICT: Duration = Duration::from_secs(1);
+/// The project root, the forges and the chat folder every whole verdict below is asked in.
+struct Ground {
+    _dir: tempfile::TempDir,
+    root: String,
+    state: std::path::PathBuf,
+    forges: Vec<Forge>,
+    chat_dir: String,
+}
 
-/// How much slower the debug build the tests run in reads these shapes than an optimised one:
-/// about ten times, measured on the same shapes (#1355), with room for a loaded CI runner. A
-/// debug run is held to the optimised bound times this, so a change that made the optimised
-/// verdict leave the budget fails here too.
-const DEBUG_SLOWDOWN: u32 = 20;
+impl Ground {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".git")).expect("the git directory");
+        std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
+        Self {
+            root: root.display().to_string(),
+            state: root.join(".charter"),
+            forges: vec![
+                Forge::default_of(Kind::GitHub),
+                Forge::default_of(Kind::GitLab),
+            ],
+            chat_dir: root.join("workspaces/x").display().to_string(),
+            _dir: dir,
+        }
+    }
 
-#[test]
-fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget() {
-    purlis_core::unsteered!();
-    let dir = tempfile::tempdir().expect("a directory");
-    let root = dir.path();
-    std::fs::create_dir_all(root.join(".git")).expect("the git directory");
-    std::fs::create_dir_all(root.join("workspaces/x")).expect("the chat folder");
-    std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
-    let r = root.display().to_string();
-    let state = root.join(".charter");
-    let forges = vec![
-        Forge::default_of(Kind::GitHub),
-        Forge::default_of(Kind::GitLab),
-    ];
-    let chat_dir = root.join("workspaces/x").display().to_string();
-    let plane = Plane {
-        root: &r,
-        forges: &forges,
-        session_dir: &r,
-        launched: Launched {
-            sandboxed: true,
-            chat_dir: Some(&chat_dir),
-            attendance: None,
-        },
-    };
-    // Just under the size cap, so every shape is read rather than refused for its size.
-    let size = guardcaps::MAX_COMMAND_BYTES - 4 * 1024;
-    let bound = if cfg!(debug_assertions) {
-        WHOLE_VERDICT * DEBUG_SLOWDOWN
-    } else {
-        WHOLE_VERDICT
-    };
-    let mut slowest = (Duration::ZERO, String::new());
-    // A shape that nests nothing is the same command at both depths, and is judged once: judged
-    // again it measured the same verdict twice, a third of this test's minutes (#2619).
+    /// How long the whole verdict, every arm, takes on `cmd` asked in `mode`, once: by the wall
+    /// clock, and on this thread's CPU ([`on_the_cpu`]).
+    fn verdict_time(&self, cmd: &str, mode: &str) -> Taken {
+        let plane = Plane {
+            root: &self.root,
+            forges: &self.forges,
+            session_dir: &self.root,
+            launched: Launched {
+                sandboxed: true,
+                chat_dir: Some(&self.chat_dir),
+                attendance: None,
+            },
+        };
+        let call = Call {
+            command: cmd,
+            cwd: &self.root,
+            state_dir: &self.state,
+            caller: Caller {
+                agent_id: None,
+                harness: Some("claude-code"),
+                permission_mode: Some(mode),
+            },
+        };
+        let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
+        let _ = toolgate::verdict(&call, Some(&plane));
+        Taken {
+            wall: began.elapsed(),
+            cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
+        }
+    }
+}
+
+/// How long one verdict took.
+#[derive(Clone, Copy)]
+struct Taken {
+    /// By the wall clock: what the hook waits.
+    wall: Duration,
+    /// On the CPU, by the thread that asked: the guards' own work, which time spent waiting for
+    /// the CPU on a loaded machine does not add to. The whole verdict runs on that one thread.
+    cpu: Duration,
+}
+
+/// The time this thread has spent on the CPU.
+#[cfg(unix)]
+fn on_the_cpu() -> Duration {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::new(
+        u64::try_from(t.tv_sec).unwrap_or_default(),
+        u32::try_from(t.tv_nsec).unwrap_or_default(),
+    )
+}
+
+/// Where no thread's CPU time is read here, the wall clock stands for it.
+#[cfg(not(unix))]
+fn on_the_cpu() -> Duration {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed()
+}
+
+/// The two permission modes a verdict is asked in: `bypassPermissions` runs arms `default`
+/// does not, and was the slower of the two on the shape that last came nearest the budget.
+const MODES: [&str; 2] = ["default", "bypassPermissions"];
+
+/// The release floor reads this one in about 3.5 s at the cap, on main as well (4e6396140c), so
+/// its whole verdict is over the budget for a reason of the floor's own, not #7709's. The family
+/// test above holds it to its length.
+const OVER_BUDGET_FOR_THE_FLOOR: &str = "a heredoc with a backquoted substitution on every line";
+
+/// The hostile shapes at both depths, each with its command made by `line`, less the one over
+/// the budget for the floor's reason, and less a shape that nests nothing one past the cap,
+/// where it is the same command as at the cap and would only measure the same verdict again
+/// (#2619). `at` is the size the two depths are compared at.
+fn both_depths(at: usize) -> Vec<(usize, Shape)> {
     let at_the_cap: std::collections::HashMap<&str, String> = shapes(MAX_NESTING)
         .into_iter()
-        .map(|(shape, line)| (shape, line(size)))
+        .map(|(shape, line)| (shape, line(at)))
         .collect();
     assert_eq!(
         at_the_cap.len(),
         shapes(MAX_NESTING).len(),
         "every shape has a name of its own"
     );
-    for deep in [MAX_NESTING, MAX_NESTING + 1] {
-        for (shape, line) in shapes(deep) {
-            // The release floor reads this one in about 3.5 s at the cap, on main as well
-            // (4e6396140c), so its whole verdict is over the budget for a reason of the floor's
-            // own, not #7709's. The family test above holds it to its length.
-            if shape == "a heredoc with a backquoted substitution on every line" {
-                continue;
+    [MAX_NESTING, MAX_NESTING + 1]
+        .into_iter()
+        .flat_map(|deep| shapes(deep).into_iter().map(move |shape| (deep, shape)))
+        .filter(|(deep, (shape, line))| {
+            *shape != OVER_BUDGET_FOR_THE_FLOOR
+                && (*deep == MAX_NESTING || at_the_cap.get(shape) != Some(&line(at)))
+        })
+        .collect()
+}
+
+/// The smaller of the two sizes the whole verdict is compared at. Not less: at 8 KB one shape
+/// (commit-message heredocs that never close) still costs less than its length says, 51 ms
+/// against 186 ms at 16 KB in a debug build, so 8 KB to 16 KB read as a near-square that is not
+/// one. From 16 KB to 124 KB every shape measured doubles when the command does.
+const SMALL: usize = 16 * 1024;
+
+/// How much larger the larger command is than [`SMALL`]: twice, so a reading in time
+/// proportional to the length takes twice as long and one in its square four times. Twice and
+/// not four times, since the larger size is most of what this test costs: 16 KB and 32 KB take
+/// about 85 s together in a debug build on a developer's Mac, where 16 KB and 64 KB would take
+/// about 140 s.
+const GROWTH: usize = 2;
+
+/// How many times as long the whole verdict on [`GROWTH`] times the command may take: three,
+/// halfway between the two of a linear reading and the four of a square one. On 2026-12-04,
+/// with the machine's load average at 35, every shape that took 200 ms or more measured 1.4 to
+/// 2.1 times; a miss is taken again before it counts. A ratio of two times on the same machine
+/// a moment apart, on the CPU ([`Taken::cpu`]), so neither how fast the runner is nor how
+/// loaded moves it much.
+const LINEAR_ALLOWANCE: u32 = 3;
+
+/// What the larger command may take whatever the smaller took: below it the clock and the
+/// scheduler, not the guards, decide the ratio (the family test's 100 ms).
+const TOO_QUICK_TO_COMPARE: Duration = Duration::from_millis(100);
+
+/// The longest one verdict may take here, by the wall clock, before the guard is called stuck.
+/// A hang guard, not a measure of speed: the slowest whole verdict at 32 KB took about 1.9 s in
+/// a debug build on a developer's Mac on 2026-12-04, and a loaded runner has read these shapes
+/// about four times slower than that, so this is some eight times that runner. Only a verdict
+/// that loops, or reads in far worse than the square, comes near it.
+const STUCK: Duration = Duration::from_secs(60);
+
+/// The whole verdict, every arm in both modes, grows no faster than the command on every
+/// hostile shape, at the nesting cap and one past it. A ratio of two sizes timed on the same
+/// machine, so the runner's speed does not decide it: held to an absolute 20 s at 124 KB in a
+/// debug build, it failed by 18 ms on a runner where nothing had grown worse than linear (#8868).
+/// How long an optimised build takes on the largest command is the budget test below.
+///
+/// Seen red on 2026-12-04 against a leak guard that read every character before each one:
+/// 16 KB took 1.23 s on the CPU, 32 KB 4.62 s.
+#[test]
+fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    let (small_bytes, large_bytes) = (SMALL, SMALL * GROWTH);
+    for (deep, (shape, line)) in both_depths(large_bytes) {
+        let (small, large) = (line(small_bytes), line(large_bytes));
+        for mode in MODES {
+            let within = |t_small: Duration, t_large: Duration| {
+                t_large < t_small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE
+            };
+            let (first_small, first_large) = (
+                ground.verdict_time(&small, mode),
+                ground.verdict_time(&large, mode),
+            );
+            assert!(
+                first_large.wall < STUCK,
+                "the whole verdict on {shape}, {deep} deep, {mode}, took {:?}: stuck",
+                first_large.wall
+            );
+            let (mut t_small, mut t_large) = (first_small.cpu, first_large.cpu);
+            // Taken again only on a miss, the less of two runs each, so a moment of load on the
+            // machine is not the measure and a pass costs one run.
+            if !within(t_small, t_large) {
+                t_small = t_small.min(ground.verdict_time(&small, mode).cpu);
+                t_large = t_large.min(ground.verdict_time(&large, mode).cpu);
             }
-            let cmd = line(size);
-            assert!(cmd.len() <= guardcaps::MAX_COMMAND_BYTES, "{shape}");
-            if deep > MAX_NESTING && at_the_cap.get(shape) == Some(&cmd) {
-                continue;
-            }
-            for mode in ["default", "bypassPermissions"] {
-                let call = Call {
-                    command: &cmd,
-                    cwd: &r,
-                    state_dir: &state,
-                    caller: Caller {
-                        agent_id: None,
-                        harness: Some("claude-code"),
-                        permission_mode: Some(mode),
-                    },
-                };
-                // The faster of two runs, as the family test takes, so a moment of load on the
-                // machine is not the measure. The faster is inside the bound exactly when the
-                // first is or the second is, so the second runs only when the first is not: the
-                // same verdict for half of this test's minutes.
-                let run = || {
-                    let began = Instant::now();
-                    let _ = toolgate::verdict(&call, Some(&plane));
-                    began.elapsed()
-                };
-                let first = run();
-                let took = if first < bound {
-                    first
-                } else {
-                    first.min(run())
-                };
-                if took > slowest.0 {
-                    slowest = (took, format!("{shape}, {deep} deep, {mode}"));
-                }
+            assert!(
+                within(t_small, t_large),
+                "the whole verdict on {shape}, {deep} deep, {mode}: {} KB took {t_small:?} on the \
+                 CPU, {} KB took {t_large:?}",
+                small.len() / 1024,
+                large.len() / 1024
+            );
+        }
+    }
+}
+
+/// The most the whole verdict on one command may take in an optimised build: half the hook's
+/// two-second budget. Measured on the slowest shape here (#1355), every arm in an optimised
+/// build took about 0.6 s together, the release floor about half of it. On 2026-12-04, in
+/// `dev-release` on a developer's Mac with its load average near 25, nested arithmetic took
+/// 1.2 to 1.3 s in `default` mode, the same before #8793 as after #8870, and expansions in front
+/// of programs in double-quoted substitutions 0.92 s in `bypassPermissions`, 0.59 s before #8802.
+const WHOLE_VERDICT: Duration = Duration::from_secs(1);
+
+/// The whole verdict at the largest command and the deepest nesting stays inside the hook's
+/// budget, as an optimised build reads it, by the wall clock the hook waits on. A debug build
+/// on a shared runner, its speed different from one run to the next, cannot say it: there it
+/// failed merges by milliseconds with nothing grown worse than linear (#8868). `stress.yml` runs
+/// it each night in `dev-release`, optimised as the shipped build is.
+#[test]
+#[ignore = "an optimised build's time: cargo test -p purlis-core --profile dev-release --test it -- --ignored the_whole_verdict_at_the_largest"]
+fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget() {
+    purlis_core::unsteered!();
+    if cfg!(debug_assertions) {
+        panic!("the budget is an optimised build's: run this with --profile dev-release");
+    }
+    let ground = Ground::new();
+    // Just under the size cap, so every shape is read rather than refused for its size.
+    let size = guardcaps::MAX_COMMAND_BYTES - 4 * 1024;
+    let mut slowest = (Duration::ZERO, String::new());
+    for (deep, (shape, line)) in both_depths(size) {
+        let cmd = line(size);
+        assert!(cmd.len() <= guardcaps::MAX_COMMAND_BYTES, "{shape}");
+        for mode in MODES {
+            // The faster of two runs, so a moment of load on the machine is not the measure.
+            // The faster is inside the bound exactly when either is, so the second runs only
+            // when the first is not.
+            let first = ground.verdict_time(&cmd, mode).wall;
+            let took = if first < WHOLE_VERDICT {
+                first
+            } else {
+                first.min(ground.verdict_time(&cmd, mode).wall)
+            };
+            if took > slowest.0 {
+                slowest = (took, format!("{shape}, {deep} deep, {mode}"));
             }
         }
     }
     let (took, which) = slowest;
     assert!(
-        took < bound,
+        took < WHOLE_VERDICT,
         "the slowest whole verdict, on {which}, took {took:?}"
     );
 }
