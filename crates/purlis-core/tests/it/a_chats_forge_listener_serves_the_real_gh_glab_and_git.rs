@@ -412,6 +412,48 @@ impl Setup {
     }
 }
 
+/// Pull request #1, from a branch `fix` one commit ahead of `main`, and issue #2, made on the
+/// fake's own side as earlier work would have left them, never through the listener: the fake
+/// answers only what its model holds (#9036). Answers #1's head.
+fn seed_a_pull_request_and_an_issue(forge: &FakeForge) -> String {
+    use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
+    let bare = forge.bare();
+    let out = purlis_core::forklock::output(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", &author_email()])
+            .args(["commit-tree", "main^{tree}", "-p", "main", "-m", "fix"])
+            .current_dir(bare)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1"),
+    )
+    .expect("git");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let head = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    git_ok(bare, &["update-ref", "refs/heads/fix", &head]);
+    for (path, body) in [
+        (
+            "pulls",
+            r#"{"title":"Fix","head":"fix","base":"main","body":"b"}"#,
+        ),
+        ("issues", r#"{"title":"An issue"}"#),
+    ] {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: format!("https://api.github.com/repos/acme/app/{path}"),
+                headers: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST {path}");
+    }
+    head
+}
+
 #[test]
 fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     purlis_core::unsteered!();
@@ -419,6 +461,21 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         return;
     }
     let s = setup();
+    seed_a_pull_request_and_an_issue(&s.forge);
+    // `gh pr status` asks whether its base's protection rule requires strict status checks
+    // (`baseRef { branchProtectionRule { requiresStrictStatusChecks } }`, gh 2.106), and a
+    // protection rule is the repo's administration, which a chat is not given (ADR 0128 D3e,
+    // `forge/proxy/schema.rs`): it is refused before it reaches the forge.
+    let before = s.refusals();
+    let (ok, text) = s.gh(&["pr", "status", "-R", "github.localhost/acme/app"]);
+    assert!(
+        !ok && text.contains("GraphqlFieldNotCarried") && s.refusals() > before,
+        "gh pr status: {text}"
+    );
+    assert!(
+        !s.forge_was_sent("PullRequestStatus"),
+        "gh pr status reached the forge"
+    );
     let mut outcomes = Vec::new();
     let mut refused = Vec::new();
     for args in [
@@ -428,9 +485,8 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         vec!["pr", "list", "-R", "github.localhost/acme/app"],
         vec!["pr", "view", "1", "-R", "github.localhost/acme/app"],
         vec!["pr", "checks", "1", "-R", "github.localhost/acme/app"],
-        vec!["pr", "status", "-R", "github.localhost/acme/app"],
         vec!["issue", "list", "-R", "github.localhost/acme/app"],
-        vec!["issue", "view", "1", "-R", "github.localhost/acme/app"],
+        vec!["issue", "view", "2", "-R", "github.localhost/acme/app"],
         vec!["release", "list", "-R", "github.localhost/acme/app"],
         vec!["repo", "view", "github.localhost/acme/app"],
     ] {
@@ -470,7 +526,10 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         "gh api user: ok",
         "gh api graphql -f query={ viewer { login } }: ok",
         "gh pr list -R github.localhost/acme/app: ok",
+        "gh pr view 1 -R github.localhost/acme/app: ok",
         "gh issue list -R github.localhost/acme/app: ok",
+        "gh issue view 2 -R github.localhost/acme/app: ok",
+        "gh release list -R github.localhost/acme/app: ok",
     ] {
         assert!(
             outcomes.iter().any(|o| o.starts_with(wanted)),
@@ -651,6 +710,8 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
         move |_, said| kept.lock().unwrap().push(said.to_owned()),
     );
     let s = setup_in(None, World::with_merge_stance(Arc::new(stance)));
+    // The fake merges only a pull request it holds, at its head (#9036).
+    let head = seed_a_pull_request_and_an_issue(&s.forge);
     if have_gh {
         let (ok, text) = s.gh(&[
             "api",
@@ -660,7 +721,7 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "-f",
             "merge_method=merge",
             "-f",
-            "sha=abc1234def5678abc1234def5678abc1234def56",
+            &format!("sha={head}"),
         ]);
         assert!(ok, "gh, a merge under log: {text}");
         assert!(s.forge_was_sent("pulls/1/merge"), "the merge was not sent");

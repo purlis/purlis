@@ -99,6 +99,10 @@ pub(crate) enum EventKind {
     /// `MERGE_CONFLICT`, `REMOVED_BY_USER`, `PULL_REQUEST_CLOSED`, `HEAD_BRANCH_PUSHED`).
     /// Unverified: the reason words wait for a capture (A7c).
     RemovedFromMergeQueue(String),
+    /// A pull request's base changed: a merge deleted the branch it was based on, and it now
+    /// reads against that merge's base. Unverified: the event's fields beyond its name wait
+    /// for a capture (A7c).
+    BaseRefChanged,
 }
 
 /// An issue, or the issue half of a pull request.
@@ -653,6 +657,7 @@ impl Repo {
             EventKind::Reopened => base("reopened"),
             EventKind::ReadyForReview => base("ready_for_review"),
             EventKind::AddedToMergeQueue => base("added_to_merge_queue"),
+            EventKind::BaseRefChanged => base("base_ref_changed"),
             EventKind::RemovedFromMergeQueue(reason) => {
                 let mut e = base("removed_from_merge_queue");
                 e["reason"] = json!(reason);
