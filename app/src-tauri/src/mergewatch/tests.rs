@@ -302,13 +302,13 @@ fn adding_and_forgetting_clones_adds_and_removes_watches() {
     fewer.folders.retain(|one| one.folder.repo == "api");
     bench.watches.listed(Path::new("/one"), "alpha", &fewer);
     assert_eq!(watched(&bench), ["acme/api"]);
-    bench.watches.let_go(Path::new("/one"));
+    bench.watches.let_go(Path::new("/one"), 0);
     assert_eq!(
         watched(&bench),
         ["acme/api"],
         "the other project still reads it"
     );
-    bench.watches.let_go(Path::new("/two"));
+    bench.watches.let_go(Path::new("/two"), 0);
     assert!(bench.watches.watched().is_empty(), "no watch is left");
     bench
         .watches

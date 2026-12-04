@@ -6443,6 +6443,7 @@ dependencies = [
  "cairo-rs",
  "changelog",
  "dunce",
+ "fake-forge",
  "getrandom 0.4.3",
  "jiff",
  "notify",

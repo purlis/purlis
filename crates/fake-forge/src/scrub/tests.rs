@@ -1203,3 +1203,75 @@ fn a_code_or_key_parameter_shorter_than_eight_characters_passes() {
         Why::SignedUrl
     );
 }
+
+// #8948 (the A6a review's follow-ups): one test per item, each seen red on 9ea6da59 first.
+
+#[test]
+fn an_address_with_a_suffix_glued_after_its_tld_is_refused() {
+    let mail = at("jane", "realcorp.io");
+    for text in [
+        format!("{mail}-notes"),
+        format!("fix/{mail}-2"),
+        format!("{mail}2"),
+    ] {
+        assert_eq!(refuses(&text, None).why, Why::Email, "{text}");
+    }
+    // A version or a digest after an `@` is still no address, nor is a reserved one glued.
+    for text in [
+        at("lib", "1.4.beta2"),
+        at("pkg", "2.0.0-rc1"),
+        at("blob", "objects.deadbeef0123"),
+        at("jane", "realcorp.example-notes"),
+        format!("{}-notes", at("jane", "example.com")),
+    ] {
+        passes(&text);
+    }
+}
+
+#[test]
+fn nested_percent_escapes_are_read_in_linear_time() {
+    // `%25` decodes to `%`, so each reading peels one `%25` off a 100 KB run of them.
+    let text = format!("%{}41", "25".repeat(50_000));
+    let started = std::time::Instant::now();
+    assert_eq!(refuses(&text, None).why, Why::TooDeep);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+}
+
+#[test]
+fn a_query_credential_after_a_quote_an_apostrophe_or_a_bracket_is_refused() {
+    let value = "xYz91AbC2dEf3GhI4jKl";
+    for text in [
+        format!(r#"curl -d "token={value}" https://h.test/"#),
+        format!("requests.post(url, data='api_key={value}')"),
+        format!("open(sig={value})"),
+    ] {
+        assert_eq!(refuses(&text, None).why, Why::SignedUrl, "{text}");
+    }
+}
+
+#[test]
+fn a_secret_under_a_single_quoted_yaml_or_nested_plaintext_key_is_refused() {
+    let opaque = "AABBCCDDEEFFGGHHIIJJKKLLMMNNO";
+    let hex = format!("${}", "DEADBEEF0123456789ABCDEF");
+    for value in [
+        json!(format!("got {{'token': '{opaque}'}} back")),
+        json!("deploy:\n  api_token: xYz91AbC2dEf3GhI4jKl\n"),
+        json!("- client_secret: \"xYz91AbC2dEf3GhI4jKl\"  # set"),
+        json!({ "secret": { "plaintext": opaque } }),
+        json!({ "token": { "data": { "plaintext": opaque } } }),
+        json!({ "token": hex }),
+        json!({ "token": "$A1B2C3D4E5F6A7B8" }),
+    ] {
+        assert_eq!(refused(&value, None).why, Why::SecretKey, "{value}");
+    }
+    for fine in [
+        json!({ "token": { "scopes": ["repo"], "expires_at": "2026-01-01" } }),
+        json!({ "token": "$GH_TOKEN_2" }),
+        json!("token: required for this endpoint"),
+        json!("env:\n  GH_TOKEN: ${{ secrets.GH_TOKEN }}\n  api_token: minted-for-api\n"),
+        json!("It's the 'token': 'it' of the docs"),
+    ] {
+        check(&fine, None).unwrap_or_else(|r| panic!("{fine}: {r}"));
+    }
+}

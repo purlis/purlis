@@ -23,7 +23,10 @@ use crate::worktree::{self, git, standing};
 
 pub(crate) mod held;
 pub mod merged;
-pub use merged::{CacheKey, Forge, Forges, Found, NEGATIVE_LASTS, Request, RequestCache, repo_of};
+pub use merged::{
+    CacheKey, Forge, Forges, Found, NEGATIVE_LASTS, Request, RequestCache, answered,
+    fetch_the_base, repo_of,
+};
 
 /// How a finished folder's commits stand against its base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

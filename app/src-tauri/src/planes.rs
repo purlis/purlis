@@ -1688,6 +1688,9 @@ impl Held {
         // one that cannot has ended by itself (#1513). **It reads the dispatch records as they
         // are now**: a conversion of those records (#1519) runs when the project is opened
         // (`Planes::open`), before this, and must stay there.
+        // A refused record registers no chat it held: which of them sleep is not known
+        // (#8926's review), and the sweeper keeps their claims.
+        self.chats.put_back_unread(refused.is_some());
         let begun = crate::restored::begin(self, &record);
         // **A chat its record marks hibernated comes back hibernated** (SC-4e, #7634): put back
         // with no program by the first half, it is hibernated as the act would have left it,
@@ -3114,6 +3117,16 @@ impl Held {
             .collect()
     }
 
+    /// **The chats it holds that no program of theirs runs for** (#8926,
+    /// [`crate::chats::Chats::without_a_program`]): `None` where its record has not been read
+    /// into its chats, not yet or not at all, so which of them sleep is not known.
+    pub(crate) fn without_a_program(&self) -> Option<Vec<crate::chats::NoProgram>> {
+        if matches!(*lock_put_back(self), PutBack::NotAsked | PutBack::Unread) {
+            return None;
+        }
+        self.chats.without_a_program()
+    }
+
     /// **Whether its chats are back**: its record has been put back, every chat tried. Until
     /// then who is open is not known (R-069).
     pub(crate) fn chats_are_back(&self) -> bool {
@@ -3350,9 +3363,7 @@ impl Held {
     }
 
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
-    /// has none.
-    // V2.4 reads it in the window; until then its tests do.
-    #[cfg(test)]
+    /// has none. A merge the watch saw hands it its `PrMergeSeen` (C3.1).
     pub fn hand_to_sweeper(
         &self,
         trigger: purlis_core::sweep::Trigger,
