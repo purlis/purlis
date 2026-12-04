@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796418583471,
+  "lastUpdate": 1796419513825,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69048,6 +69048,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7339065,
             "unit": "ms",
             "extra": "median of 5 runs: 100.535, 101.541, 101.734, 102.300, 102.997 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d88acbaf87a655b41ebfee2f49be722d97df4557",
+          "message": "Repos view: an open removal mark reaches the model, so a Removing row shows (#8803) (#8929)\n\n* Repos view: an open mark's start and end reach the model, tests first (#8803)\n\nRed tests for R-033 and R-301: a mark's start and end are told to its\nproject's holder, the sweeper keeps each workspace's open marks as last\nheard, and repos_model reads a marked row Removing with its bytes out of\nthe totals, then as before once the mark ends released.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n* Repos view: an open mark's start and end reach the model, so a Removing row shows (#8803)\n\nA removal's marked, released, removed, deleted and set_aside lines, written\nthrough records that know their project's root (every removal path's do),\ntell that root's holder the workspace's open marks as F1.2's view_marks\nreads them (core's marksmoved, in-process, as foldermoved is). The app\nhands them to the project's sweeper as Heard::Marks, kept in Seen.marks,\nand the Repos view's event follows (R-301). The assembly reads them into\neach row's mark, so a marked folder is Removing, in no count and with its\nbytes out of the totals, and reads as before once the mark ends released\n(R-033). Nothing polls.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n* Repos view: a mark not seen written is read with the listing (#8803, review)\n\nThe review found the marks a removal's line tells were the only ones heard:\na mark open before the project was held here, an earlier launch's or\nanother process's, read Finished, and could be offered for removal. Each\nlisting the sweeper hears now reads its workspace's open marks, outside\nthe lock and with no event of its own. marksmoved.rs, left out of the last\ncommit, is in this one, with a test of its letting go. A changelog\nfragment, and the docs say what the code does.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n* Repos view: a mark's telling hands on only its workspace, and every read of the marks is ordered (#8803, review)\n\nThe telling now scans nothing and takes no lock under the claims lock (R-113): records take\nthe teller when built, and a line that changes the view sends only the workspace's name to\nthe sweeper's marks thread. Every read of the open marks, a telling's and each run's, takes a\nnumber before it scans, and a read begun earlier is never kept over a later one (MarksReads),\nso a stale snapshot can neither drop a mark nor bring back a released one. A run reads every\nworkspace's marks in one scan, once recovery has settled. The telling kinds are one list next\nto view_mark (changes_the_view), and all five are tested.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T19:16:42Z",
+          "tree_id": "a4b6df95a540f55462bb50c948f6c441e15fa266",
+          "url": "https://github.com/purlis/purlis/commit/d88acbaf87a655b41ebfee2f49be722d97df4557"
+        },
+        "date": 1796419506008,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.699994,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.675, 0.690, 0.700, 0.705, 0.712 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.679574,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.492, 16.562, 16.680, 16.736, 16.746 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.605163,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.040, 101.019, 101.605, 101.867, 102.167 ms"
           }
         ]
       }
