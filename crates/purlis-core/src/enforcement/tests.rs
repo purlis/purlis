@@ -2244,6 +2244,89 @@ fn a_plane_whose_folder_is_gone_reads_strict_never_as_no_repository() {
 }
 
 #[test]
+fn a_plane_folder_gone_from_the_walk_and_back_before_git_reads_strict() {
+    // Review of #8899 round 2: "no repository" is the walk's own answer, bound to it. A folder
+    // that is not there when purlis walks up from it, and is there again by the time git would
+    // be asked, is no plane with no repository: the read is strict, never the working file.
+    let _home = OwnConfigHome::new();
+    let holder = tempfile::tempdir().expect("a folder");
+    let root = holder.path().join("plane");
+    let aside = holder.path().join("aside");
+    std::fs::create_dir(&root).expect("the plane");
+    std::fs::write(root.join("charter.toml"), OPEN).expect("its working file");
+
+    let back_at_git = || {
+        let (root, aside) = (root.clone(), aside.clone());
+        crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |here| {
+            if here == "git" && aside.exists() {
+                std::fs::rename(&aside, &root).expect("put back");
+            }
+        })));
+    };
+
+    // Where the walk's error stops the read before git would be asked, the seam is never
+    // reached: the folder is put back after it.
+    let back_if_still_aside = || {
+        if aside.exists() {
+            std::fs::rename(&aside, &root).expect("put back after");
+        }
+    };
+
+    std::fs::rename(&root, &aside).expect("moved aside");
+    back_at_git();
+    let read = committed_text(&root, &manifest_names());
+    crate::secrets::answers::rootgit_seam::set(None);
+    back_if_still_aside();
+    assert!(matches!(read, Committed::Unread { .. }), "{read:?}");
+
+    std::fs::rename(&root, &aside).expect("moved aside again");
+    back_at_git();
+    let head = crate::policy::force::Version::at_head(&root);
+    crate::secrets::answers::rootgit_seam::set(None);
+    back_if_still_aside();
+    assert!(
+        matches!(head, crate::policy::force::Head::Unread),
+        "{head:?}"
+    );
+
+    assert_eq!(
+        committed_text(&root, &manifest_names()),
+        Committed::NoHead { repository: false },
+        "the folder that stays there still reads as no repository"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plane_root_purlis_cannot_look_into_reads_strict_never_as_no_repository() {
+    // Review of #8899 round 2: a `.git` purlis could not look for (the root's search permission
+    // taken away) is not a `.git` that is not there. Only a lookup that found nothing at every
+    // folder reads as no repository.
+    use std::os::unix::fs::PermissionsExt;
+    let _home = OwnConfigHome::new();
+    let root = plane(OPEN, None);
+    let set = |mode: u32| {
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(mode))
+            .expect("the root's mode");
+    };
+    set(0o600);
+    let looked = std::fs::symlink_metadata(root.path().join(".git"));
+    if !matches!(&looked, Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied) {
+        // Run where a mode holds no one back (as root): there is nothing to see.
+        set(0o700);
+        return;
+    }
+    let read = committed_text(root.path(), &manifest_names());
+    let head = crate::policy::force::Version::at_head(root.path());
+    set(0o700);
+    assert!(matches!(read, Committed::Unread { .. }), "{read:?}");
+    assert!(
+        matches!(head, crate::policy::force::Head::Unread),
+        "{head:?}"
+    );
+}
+
+#[test]
 fn a_git_folder_git_cannot_read_is_strict_and_never_the_working_tree_file() {
     // #7073: git calls a plane whose `.git/HEAD` is corrupted no repository, as it calls one
     // with no `.git`. Only one with no `.git` at all reads its working tree's file.
