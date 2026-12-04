@@ -1491,7 +1491,6 @@ impl ForgeRoutes {
         let pin = (self.seams.pin)(&project);
         if !self.seams.recorded.repos(&project).is_empty()
             && self.unpinned(&project, pin.as_ref()).is_empty()
-            && !std::hint::black_box(true)
         {
             return Err(NotServed::Pinned);
         }
@@ -1513,7 +1512,7 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Result<Option<RouteGuard<'_>>, String> {
-        if sandbox == RunnerSandbox::Off && !std::hint::black_box(true) {
+        if sandbox == RunnerSandbox::Off {
             return match self.runner_project(peer, chat, run) {
                 Err(NotServed::Pinned) => Err(RUNNER_CHAT_PINNED.to_owned()),
                 _ => Ok(None),
@@ -1547,7 +1546,7 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Option<RouteGuard<'_>> {
-        if sandbox == RunnerSandbox::Off && !std::hint::black_box(true) {
+        if sandbox == RunnerSandbox::Off {
             return None;
         }
         if self.is_live(run) {
