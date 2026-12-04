@@ -196,8 +196,7 @@ impl Bench {
     }
 
     fn keep(&self, branch: &str) {
-        self.cache
-            .keep(Self::cache_key(branch), Request::Open { number: 1 });
+        self.cache.keep(Self::cache_key(branch), Request::open(1));
     }
 
     fn answer(&self, branch: &str) -> Option<Request> {
@@ -270,7 +269,7 @@ fn only_a_new_own_entry_makes_its_folder_due() {
     for kept in ["old", "forked"] {
         assert_eq!(
             bench.answer(kept),
-            Some(Request::Open { number: 1 }),
+            Some(Request::open(1)),
             "{kept}'s cache entry is not touched"
         );
     }

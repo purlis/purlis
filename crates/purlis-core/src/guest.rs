@@ -375,6 +375,36 @@ pub fn want(plane: &Path) -> BTreeMap<String, String> {
     out
 }
 
+/// **The layers the plane wires into a checkout** (M2, R-287): each generated document, by its
+/// path, and each mirrored root ([`mirrors`]) as one layer, with the paths a checkout holds of
+/// it. Read without any file's text: the Repos view's sweep asks after every run (D28.35), and
+/// [`want`]'s text is the wire's business. The machine-local document is left out, as a wire
+/// may hold it back on purpose (`withheld`).
+pub fn layers(plane: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    if layer::settings_document(plane).is_some() {
+        out.insert(SETTINGS.to_owned(), vec![SETTINGS.to_owned()]);
+    }
+    for sub in mirrors(plane) {
+        let dir = plane.join(sub);
+        let paths: Vec<String> = match dir.symlink_metadata() {
+            Ok(meta) if !meta.file_type().is_dir() => vec![sub.to_owned()],
+            Ok(_) => walk(&dir)
+                .iter()
+                .filter_map(|found| {
+                    let rel = found.strip_prefix(&dir).ok()?.to_str()?;
+                    Some(format!("{sub}/{rel}"))
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        if !paths.is_empty() {
+            out.insert(sub.to_owned(), paths);
+        }
+    }
+    out
+}
+
 /// The plane's own `.claude/agents`, and its `.claude/skills` until the project's skills moved
 /// ([`mirrors`]), as text, keyed by their path relative to the plane.
 ///
@@ -2853,6 +2883,49 @@ fn replace_block(text: &str, block: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A layer is a generated document, or a mirrored root with every path under it, however
+    /// deep** (M2, R-287): grouped by [`mirrors`], never by a path's depth, and no other folder
+    /// is a layer.
+    #[test]
+    fn a_plane_s_layers_are_its_documents_and_its_mirrored_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let plane = dir.path();
+        std::fs::create_dir_all(plane.join(".claude/agents")).unwrap();
+        std::fs::write(plane.join(".claude/agents/one.md"), "# one\n").unwrap();
+        std::fs::create_dir_all(plane.join(".claude/skills/deep/er")).unwrap();
+        std::fs::write(plane.join(".claude/skills/deep/er/SKILL.md"), "# s\n").unwrap();
+        std::fs::create_dir_all(plane.join(".claude/other/x")).unwrap();
+        std::fs::write(plane.join(".claude/other/x/y.md"), "# not a layer\n").unwrap();
+        std::fs::write(
+            plane.join(SETTINGS),
+            r#"{"permissions": {"deny": ["Bash(rm:*)"]}}"#,
+        )
+        .unwrap();
+
+        let layers = layers(plane);
+
+        assert_eq!(
+            layers.keys().map(String::as_str).collect::<Vec<_>>(),
+            [".claude/agents", SETTINGS, ".claude/skills"]
+                .into_iter()
+                .filter(|name| want(plane).keys().any(|rel| rel.starts_with(*name)))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "{layers:?}"
+        );
+        assert!(
+            !layers
+                .keys()
+                .any(|layer| layer.starts_with(".claude/other"))
+        );
+        assert_eq!(layers[".claude/agents"], [".claude/agents/one.md"]);
+        let every: Vec<&String> = layers.values().flatten().collect();
+        for rel in want(plane).keys().filter(|rel| *rel != LOCAL_SETTINGS) {
+            assert!(every.contains(&rel), "{rel} is in a layer: {layers:?}");
+        }
+    }
 
     /// The list [`shared_rels`] would hand [`rendered`] for `rels`: sorted, then the marker,
     /// then the unanchored temp glob — the order charter writes, which is what a plane wired

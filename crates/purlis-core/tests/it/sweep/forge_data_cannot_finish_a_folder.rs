@@ -106,8 +106,8 @@ fn forge_data_cannot_finish_a_folder() {
     // What the forge answers each miss with: the newest request whose head is the branch.
     let forge = |_: &str, repo: &str, branch: &str| match (repo, branch) {
         ("api", "forked") => merged(21, fork_head.clone()),
-        ("api", "reopened") => Request::Open { number: 31 },
-        ("api", "newer-open") => Request::Open { number: 42 },
+        ("api", "reopened") => Request::open(31),
+        ("api", "newer-open") => Request::open(42),
         ("api", "past-head") => merged(51, past_head.clone()),
         _ => Request::None,
     };

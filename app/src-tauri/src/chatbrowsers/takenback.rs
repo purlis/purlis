@@ -632,6 +632,7 @@ pub(crate) fn take_back_from(
             pool,
             runner,
             browser,
+            ..
         } = &one;
         let note = Note::read(browser.note.as_ref());
         // One whose engine ended while no window was there is gone.

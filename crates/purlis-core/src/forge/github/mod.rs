@@ -149,6 +149,8 @@ impl GitHub {
             state: state_of(record, &doing)?,
             head: head.to_string(),
             base: record["base"]["ref"].as_str().map(str::to_owned),
+            // GitHub's list of pull requests does not say (D28.32).
+            mergeable: super::pr::Mergeable::Unknown,
         }))
     }
 

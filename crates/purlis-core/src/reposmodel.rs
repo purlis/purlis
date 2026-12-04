@@ -29,10 +29,15 @@ use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
+pub mod needs;
 pub mod words;
 
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
 pub use crate::finished::held::one_line;
+pub use needs::{
+    Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, in_change,
+    in_urgency_order, needs_you, open_request,
+};
 pub use words::words;
 pub use words::{
     NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, gb_said,
@@ -54,6 +59,9 @@ pub struct ReposModel {
     /// [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
     /// keeps no constant of its own (R-625, D24.4).
     pub view_is_mounted: bool,
+    /// The Repos badge: every workspace's needs-you rows and failed clones, as
+    /// `reposmodel::badge_of` counts them (R-293).
+    pub badge: u32,
 }
 
 /// **One filesystem that holds folders** (design §5.4).
