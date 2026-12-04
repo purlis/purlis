@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 mod github;
+mod gitlab;
+pub use gitlab::ScriptedPipeline;
 pub mod scrub;
 
 use purlis_core::forge::proxy::listener::{
@@ -72,6 +74,8 @@ struct Model {
     token: Option<String>,
     /// `acme/app`'s pull requests, issues, labels and milestones.
     github: github::model::Repo,
+    /// `group/proj`'s merge requests, pipelines, jobs and protected branches.
+    gitlab: gitlab::model::Project,
 }
 
 impl FakeForge {
@@ -371,6 +375,9 @@ impl FakeForge {
         if let Some(reply) = self.github_rest(&request.method, url, &request.body) {
             return reply;
         }
+        if let Some(reply) = self.gitlab_rest(&request.method, url, &request.body) {
+            return reply;
+        }
         match (request.method.as_str(), path) {
             ("GET", "api.github.com/user") => Self::json(r#"{"login":"octocat","id":1}"#),
             ("GET", "api.github.com/repos/acme/app") => Self::json(
@@ -385,31 +392,6 @@ impl FakeForge {
             ("POST", "api.github.com/graphql") => Self::json(&graphql_answer(&body)),
             ("PUT", "api.github.com/repos/acme/app/pulls/1/merge") => Self::json(
                 r#"{"merged":true,"sha":"abc","message":"Pull Request successfully merged"}"#,
-            ),
-            ("PUT", "gitlab.com/api/v4/projects/group%2Fproj/merge_requests/1/merge") => {
-                Self::json(r#"{"iid":1,"state":"merged"}"#)
-            }
-            ("GET", "gitlab.com/api/v4/user") => Self::json(r#"{"id":1,"username":"tanuki"}"#),
-            ("GET", p)
-                if p.starts_with("gitlab.com/api/v4/projects/group%2Fproj/merge_requests") =>
-            {
-                Self::json("[]")
-            }
-            // What `glab ci` reads and retries.
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/pipelines") => Self::json(
-                r#"[{"id":9,"iid":3,"project_id":42,"status":"failed","ref":"main","sha":"abc","web_url":"https://gitlab.com/group/proj/-/pipelines/9"}]"#,
-            ),
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/jobs/5") => Self::json(JOB),
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/jobs/5/trace") => Reply::new(
-                200,
-                "text/plain",
-                b"Running with the runner\nJOBLOGLINE\n".to_vec(),
-            ),
-            ("POST", "gitlab.com/api/v4/projects/group%2Fproj/pipelines/9/retry") => {
-                Self::json(r#"{"id":9,"project_id":42,"status":"pending","ref":"main"}"#)
-            }
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj") => Self::json(
-                r#"{"id":42,"name":"proj","path_with_namespace":"group/proj","default_branch":"main"}"#,
             ),
             ("GET", "github.com/acme/app.git/info/refs") => {
                 if url.ends_with("service=git-receive-pack") {
@@ -500,9 +482,6 @@ pub fn authorization_carries(value: &str, token: &str) -> bool {
                     .is_some_and(|(_, password)| password == token)
             })
 }
-
-/// A finished job, as GitLab answers one.
-const JOB: &str = r#"{"id":5,"name":"build","stage":"test","status":"success","ref":"main","web_url":"https://gitlab.com/group/proj/-/jobs/5","pipeline":{"id":9,"project_id":42,"status":"success","ref":"main"}}"#;
 
 struct Reply {
     status: u16,

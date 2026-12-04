@@ -1,0 +1,1419 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **GitLab mode: GitLab's REST for `group/proj` on gitlab.com** (spec-verified-forge §3.3, the
+//! machine-2 rows), with no GraphQL: a call to `gitlab.com/api/graphql` is an unknown row.
+//!
+//! - The project by its URL-encoded path (`projects/group%2Fproj`) and by its id (`projects/42`);
+//!   any other project is GitLab's `404 Project Not Found`. `user` is tanuki.
+//! - Merge requests: create, read, list, update, `merge`, `pipelines`, `approvals` (with
+//!   `approve`, `unapprove` and `approval_state`) and `notes`, each numbered by an `iid` of the
+//!   project's own, apart from the pipelines' `iid`s.
+//! - Pipelines (list, read, `latest`, `retry`) and their `jobs` and `bridges`; `jobs/{id}`, its
+//!   `trace`, `play` for a manual job and `retry`. A test scripts a pipeline with
+//!   [`FakeForge::gitlab_pipeline`] and finishes a job with [`FakeForge::gitlab_finish_job`].
+//! - `repository/files` (and `/raw`), `repository/compare`, `repository/commits/{sha}`, and the
+//!   branches and tags, read from the same bare repo `acme/app` is served from.
+//! - Protected branches with `push_access_levels` and `merge_access_levels`; a merge into a
+//!   branch whose merge level is above the user's role ([`FakeForge::gitlab_access_level`]) is
+//!   GitLab's `401`.
+//!
+//! **Pagination** is GitLab's: `page` and `per_page` (20 by default, at most 100), answered with
+//! `x-page`, `x-per-page`, `x-next-page`, `x-prev-page`, `x-total`, `x-total-pages` and a `Link`.
+//!
+//! **A parameter the fake does not model**, in the query or the body (GitLab reads both alike), is
+//! the unknown-path rule's, as A2a's `Query` keeps it for GitHub: a `404` naming it and an unknown
+//! row, and a write that carries one changes nothing.
+//!
+//! **Error bodies.** GitLab's are `{"message": …}` (`404 Not found`, `404 Project Not Found`,
+//! `404 Branch Not Found`, `404 File Not Found`, `404 Tag Not Found`, `404 Commit Not Found`,
+//! `401 Unauthorized`, `405 Method Not Allowed`, `400 Bad request - Unplayable Job`,
+//! `403 Forbidden - Job is not retryable`, `Branch cannot be merged`, `SHA does not match HEAD of
+//! source branch: …`, a list of messages for a refused merge request, `Protected branch '…'
+//! already exists`), and `{"error": "… is missing"}` for a missing parameter. **Every one is
+//! unverified**: none has a capture yet (no live GitLab fixture until A5b), so each is this
+//! fake's reading of GitLab's source and documentation, waiting for A7c to confirm it.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+
+use crate::{Change, FakeForge, RefEvent, Reply, git_ok};
+
+mod git;
+pub(crate) mod model;
+
+use model::{Job, MrState, Note, PATH, PROJECT_ID, Pipeline, Protected, WEB, stamp, user};
+
+const API: &str = "gitlab.com/api/v4/";
+
+/// A pipeline a test scripted: its id and its jobs' ids, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptedPipeline {
+    pub id: u64,
+    pub jobs: Vec<u64>,
+}
+
+/// A request's parameters, from its query and its body alike (a JSON object or a form), as
+/// GitLab reads them. Like A2a's `Query`, it remembers which keys a route read and which values
+/// it could not model ([`Params::unmodelled`]).
+struct Params {
+    pairs: Vec<(String, Value)>,
+    read: RefCell<BTreeSet<String>>,
+    refused: RefCell<Vec<String>>,
+    reported: Cell<bool>,
+}
+
+impl Params {
+    fn parse(url: &str, body: &[u8]) -> Result<Self, Reply> {
+        let decode = crate::github::decode;
+        let form = |text: &str| -> Vec<(String, Value)> {
+            text.split('&')
+                .filter(|p| !p.is_empty())
+                .map(|p| {
+                    let (k, v) = p.split_once('=').unwrap_or((p, ""));
+                    (decode(k), Value::String(decode(v)))
+                })
+                .collect()
+        };
+        let mut pairs = form(url.split_once('?').map_or("", |(_, q)| q));
+        if !body.iter().all(u8::is_ascii_whitespace) {
+            match serde_json::from_slice::<Value>(body) {
+                Ok(Value::Object(map)) => pairs.extend(map),
+                Ok(_) => return Err(message(400, "400 Bad request")),
+                Err(_) => pairs.extend(form(&String::from_utf8_lossy(body))),
+            }
+        }
+        Ok(Self {
+            pairs,
+            read: RefCell::new(BTreeSet::new()),
+            refused: RefCell::new(Vec::new()),
+            reported: Cell::new(false),
+        })
+    }
+
+    fn value(&self, key: &str) -> Option<&Value> {
+        self.read.borrow_mut().insert(key.to_owned());
+        self.pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    /// `key` as text: a string as it is, a number or a boolean as JSON writes it.
+    fn str(&self, key: &str) -> Option<String> {
+        match self.value(key)? {
+            Value::String(s) => Some(s.clone()),
+            Value::Null => None,
+            other => Some(other.to_string()),
+        }
+    }
+
+    fn bool(&self, key: &str) -> Option<bool> {
+        self.str(key).map(|v| v == "true" || v == "1")
+    }
+
+    fn u64(&self, key: &str) -> Option<u64> {
+        self.str(key).and_then(|v| v.parse().ok())
+    }
+
+    /// `key`'s value where it is one of `modelled`; another is noted as unmodelled and read as
+    /// absent.
+    fn one_of(&self, key: &str, modelled: &[&str]) -> Option<String> {
+        let value = self.str(key)?;
+        if modelled.contains(&value.as_str()) {
+            return Some(value);
+        }
+        self.refused.borrow_mut().push(format!("{key}={value}"));
+        None
+    }
+
+    /// A list: `key` as an array or a comma-separated string, or each `key[]` sent.
+    fn list(&self, key: &str) -> Option<Vec<String>> {
+        let array_key = format!("{key}[]");
+        self.read.borrow_mut().insert(array_key.clone());
+        let items: Vec<String> = self
+            .pairs
+            .iter()
+            .filter(|(k, _)| *k == array_key)
+            .filter_map(|(_, v)| v.as_str().map(str::to_owned))
+            .collect();
+        if !items.is_empty() {
+            return Some(items);
+        }
+        match self.value(key)? {
+            Value::Array(a) => Some(
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+            ),
+            Value::String(s) => Some(
+                s.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// The keys no route read and the values it could not model, joined with `&`; `None` when the
+    /// fake modelled them all.
+    fn unmodelled(&self) -> Option<String> {
+        let read = self.read.borrow();
+        let mut rows: Vec<String> = Vec::new();
+        for (k, _) in &self.pairs {
+            if !read.contains(k) && !rows.contains(k) {
+                rows.push(k.clone());
+            }
+        }
+        rows.extend(self.refused.borrow().iter().cloned());
+        (!rows.is_empty()).then(|| rows.join("&"))
+    }
+
+    /// The query as sent with `page` left out, for a `Link` to add its own.
+    fn without_page(url: &str) -> String {
+        url.split_once('?')
+            .map_or("", |(_, q)| q)
+            .split('&')
+            .filter(|p| !p.is_empty() && !p.starts_with("page="))
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+}
+
+/// One request, as the routes read it.
+struct Req<'a> {
+    /// The request's host and path, its query left out, as an unknown row names it.
+    path: &'a str,
+    url: &'a str,
+    method: &'a str,
+    /// The path below `projects/{id}/`.
+    rest: String,
+    params: Params,
+}
+
+impl Req<'_> {
+    /// The unknown row and its `404` where a parameter is not modelled; `None` where all are.
+    fn unmodelled(&self, forge: &FakeForge) -> Option<Reply> {
+        if self.params.reported.get() {
+            return None;
+        }
+        let keys = self.params.unmodelled()?;
+        self.params.reported.set(true);
+        Some(forge.unknown_path(self.method, &format!("{}?{keys}", self.path)))
+    }
+
+    /// `items` paged as `page` and `per_page` ask, with GitLab's headers.
+    fn page(&self, items: Vec<Value>) -> Reply {
+        let per = self
+            .params
+            .u64("per_page")
+            .map_or(20, |p| usize::try_from(p).unwrap_or(100))
+            .clamp(1, 100);
+        let page = self
+            .params
+            .u64("page")
+            .map_or(1, |p| usize::try_from(p).unwrap_or(1))
+            .max(1);
+        let total = items.len();
+        let pages = total.div_ceil(per).max(1);
+        let slice: Vec<Value> = items.into_iter().skip((page - 1) * per).take(per).collect();
+        let kept = Params::without_page(self.url);
+        let link = |n: usize, rel: &str| {
+            let sep = if kept.is_empty() { "" } else { "&" };
+            format!(
+                "<https://{API}projects/{PROJECT_ID}/{}?{kept}{sep}page={n}>; rel=\"{rel}\"",
+                self.rest
+            )
+        };
+        let mut links = Vec::new();
+        if page > 1 {
+            links.push(link(page - 1, "prev"));
+        }
+        if page < pages {
+            links.push(link(page + 1, "next"));
+        }
+        links.push(link(1, "first"));
+        links.push(link(pages, "last"));
+        let or_blank = |cond: bool, n: usize| if cond { n.to_string() } else { String::new() };
+        answer(200, &Value::Array(slice))
+            .with_header("Link", &links.join(", "))
+            .with_header("x-page", &page.to_string())
+            .with_header("x-per-page", &per.to_string())
+            .with_header("x-next-page", &or_blank(page < pages, page + 1))
+            .with_header("x-prev-page", &or_blank(page > 1, page.saturating_sub(1)))
+            .with_header("x-total", &total.to_string())
+            .with_header("x-total-pages", &pages.to_string())
+    }
+}
+
+fn answer(status: u16, body: &Value) -> Reply {
+    Reply::new(status, "application/json", body.to_string().into_bytes())
+}
+
+/// GitLab's error body: `{"message": …}`.
+fn message(status: u16, text: &str) -> Reply {
+    answer(status, &json!({"message": text}))
+}
+
+fn not_found() -> Reply {
+    message(404, "404 Not found")
+}
+
+/// GitLab's `400` for missing parameters: `{"error": "a is missing, b is missing"}`.
+fn missing(keys: &[&str]) -> Reply {
+    let text = keys
+        .iter()
+        .map(|k| format!("{k} is missing"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    answer(400, &json!({"error": text}))
+}
+
+/// Labels as GitLab keeps them: once each, by name.
+fn tidy(mut labels: Vec<String>) -> Vec<String> {
+    labels.sort();
+    labels.dedup();
+    labels
+}
+
+impl FakeForge {
+    /// GitLab's REST on gitlab.com; `None` for a path it leaves to the rest of the fake (and so
+    /// to the unknown-path rule).
+    pub(crate) fn gitlab_rest(&self, method: &str, url: &str, body: &[u8]) -> Option<Reply> {
+        let path = crate::path_of(url);
+        let below = path.strip_prefix(API)?;
+        let params = match Params::parse(url, body) {
+            Ok(params) => params,
+            Err(reply) => return Some(reply),
+        };
+        if below == "user" && method == "GET" {
+            let mut me = user();
+            me["created_at"] = json!(stamp(Duration::ZERO));
+            me["bot"] = json!(false);
+            let req = Req {
+                path,
+                url,
+                method,
+                rest: String::new(),
+                params,
+            };
+            return Some(req.unmodelled(self).unwrap_or_else(|| answer(200, &me)));
+        }
+        let after = below.strip_prefix("projects/")?;
+        let (project, rest) = after.split_once('/').unwrap_or((after, ""));
+        let ours = project == PROJECT_ID.to_string()
+            || crate::github::decode(project).eq_ignore_ascii_case(PATH);
+        if !ours {
+            return Some(message(404, "404 Project Not Found"));
+        }
+        let req = Req {
+            path,
+            url,
+            method,
+            rest: rest.to_owned(),
+            params,
+        };
+        let segments: Vec<&str> = if rest.is_empty() {
+            Vec::new()
+        } else {
+            rest.split('/').collect()
+        };
+        let n = |s: &str| s.parse::<u64>().ok();
+        let decode = crate::github::decode;
+        let reply = match (method, segments.as_slice()) {
+            ("GET", []) => self.project(),
+            ("POST", ["merge_requests"]) => self.mr_create(&req),
+            ("GET", ["merge_requests"]) => self.mr_list(&req),
+            ("GET", ["merge_requests", iid]) => self.mr_get(n(iid)?, &req),
+            ("PUT", ["merge_requests", iid]) => self.mr_update(n(iid)?, &req),
+            ("PUT", ["merge_requests", iid, "merge"]) => self.mr_merge(n(iid)?, &req),
+            ("GET", ["merge_requests", iid, "pipelines"]) => self.mr_pipelines(n(iid)?, &req),
+            ("GET", ["merge_requests", iid, "approvals"]) => self.mr_approvals(n(iid)?),
+            ("GET", ["merge_requests", iid, "approval_state"]) => self.mr_with(n(iid)?, |_| {
+                answer(
+                    200,
+                    &json!({"approval_rules_overwritten": false, "rules": []}),
+                )
+            }),
+            ("POST", ["merge_requests", iid, "approve"]) => self.mr_approve(n(iid)?, &req),
+            ("POST", ["merge_requests", iid, "unapprove"]) => self.mr_unapprove(n(iid)?),
+            ("GET", ["merge_requests", iid, "notes"]) => self.notes(n(iid)?, &req),
+            ("POST", ["merge_requests", iid, "notes"]) => self.note_create(n(iid)?, &req),
+            ("GET", ["pipelines"]) => self.pipelines(&req),
+            ("GET", ["pipelines", "latest"]) => self.pipeline_latest(&req),
+            ("GET", ["pipelines", id]) => self.pipeline_get(n(id)?),
+            ("POST", ["pipelines", id, "retry"]) => self.pipeline_retry(n(id)?, &req),
+            ("GET", ["pipelines", id, "jobs"]) => self.pipeline_jobs(n(id)?, &req),
+            ("GET", ["pipelines", id, "bridges"]) => self.pipeline_bridges(n(id)?, &req),
+            ("GET", ["jobs", id]) => self.job_get(n(id)?),
+            ("GET", ["jobs", id, "trace"]) => self.job_trace(n(id)?),
+            ("POST", ["jobs", id, "play"]) => self.job_play(n(id)?, &req),
+            ("POST", ["jobs", id, "retry"]) => self.job_retry(n(id)?, &req),
+            ("GET", ["repository", "files", file]) => self.file(&decode(file), false, &req),
+            ("GET", ["repository", "files", file, "raw"]) => self.file(&decode(file), true, &req),
+            ("GET", ["repository", "compare"]) => self.compare(&req),
+            ("GET", ["repository", "commits", sha]) => self.commit(&decode(sha)),
+            ("GET", ["repository", "branches"]) => self.branches(&req),
+            ("GET", ["repository", "branches", name]) => self.branch(&decode(name)),
+            ("GET", ["repository", "tags"]) => self.tags(&req),
+            ("GET", ["repository", "tags", name]) => self.tag(&decode(name)),
+            ("GET", ["protected_branches"]) => self.protected_list(&req),
+            ("GET", ["protected_branches", name]) => self.protected_get(&decode(name)),
+            ("POST", ["protected_branches"]) => self.protected_create(&req),
+            ("DELETE", ["protected_branches", name]) => self.protected_delete(&decode(name)),
+            _ => return None,
+        };
+        // A key GitLab would act on and the fake ignored is the unknown-path rule's.
+        Some(req.unmodelled(self).unwrap_or(reply))
+    }
+
+    /// **Scripts a pipeline on `git_ref`** (a branch or a tag), at its tip: one job for each
+    /// `(name, status, trace)`, in order, where a status of `manual` makes a manual job that
+    /// `play` starts.
+    ///
+    /// # Panics
+    ///
+    /// When `git_ref` names no commit in the repo.
+    pub fn gitlab_pipeline(&self, git_ref: &str, jobs: &[(&str, &str, &str)]) -> ScriptedPipeline {
+        let sha = git::resolve(&self.bare, git_ref).expect("the pipeline's ref names a commit");
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        let id = project.id();
+        let iid = project.next_pipeline_iid();
+        let mut ids = Vec::new();
+        for (name, status, trace) in jobs {
+            let job = project.id();
+            project.jobs.insert(
+                job,
+                Job {
+                    id: job,
+                    pipeline: id,
+                    name: (*name).to_owned(),
+                    status: (*status).to_owned(),
+                    trace: (*trace).to_owned(),
+                    manual: *status == "manual",
+                    retried: false,
+                    created_at: now,
+                },
+            );
+            ids.push(job);
+        }
+        project.pipelines.insert(
+            id,
+            Pipeline {
+                id,
+                iid,
+                git_ref: git_ref.to_owned(),
+                sha,
+                created_at: now,
+                updated_at: now,
+                jobs: ids.clone(),
+            },
+        );
+        ScriptedPipeline { id, jobs: ids }
+    }
+
+    /// Finishes job `job` with `status` and `trace`, as its runner would: the test moves CI.
+    pub fn gitlab_finish_job(&self, job: u64, status: &str, trace: &str) {
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        if let Some(j) = project.jobs.get_mut(&job) {
+            j.status = status.to_owned();
+            j.trace = trace.to_owned();
+            let pipeline = j.pipeline;
+            if let Some(p) = project.pipelines.get_mut(&pipeline) {
+                p.updated_at = now;
+            }
+        }
+    }
+
+    /// Sets the user's role in `group/proj` (`30` Developer, `40` Maintainer, the default),
+    /// which protected branches' access levels are read against.
+    pub fn gitlab_access_level(&self, level: u64) {
+        self.model().gitlab.access_level = level;
+    }
+
+    fn project(&self) -> Reply {
+        let level = self.model().gitlab.access_level;
+        answer(
+            200,
+            &json!({
+                "id": PROJECT_ID,
+                "name": "proj",
+                "path": "proj",
+                "name_with_namespace": "group / proj",
+                "path_with_namespace": PATH,
+                "description": Value::Null,
+                "default_branch": "main",
+                "visibility": "private",
+                "web_url": WEB,
+                "http_url_to_repo": format!("{WEB}.git"),
+                "ssh_url_to_repo": "git@gitlab.com:group/proj.git",
+                "namespace": {"id": 7, "name": "group", "path": "group", "kind": "group", "full_path": "group", "web_url": "https://gitlab.com/groups/group"},
+                "created_at": stamp(Duration::ZERO),
+                "last_activity_at": stamp(self.clock.now()),
+                "archived": false,
+                "empty_repo": false,
+                "issues_enabled": true,
+                "merge_requests_enabled": true,
+                "jobs_enabled": true,
+                "merge_method": "merge",
+                "squash_option": "default_off",
+                "only_allow_merge_if_pipeline_succeeds": false,
+                "remove_source_branch_after_merge": true,
+                "permissions": {"project_access": {"access_level": level, "notification_level": 3}, "group_access": Value::Null},
+            }),
+        )
+    }
+
+    // --- merge requests ------------------------------------------------------------------------
+
+    /// Brings each open merge request's `sha` up to its source's tip, and makes its check
+    /// unknown where its tips moved.
+    fn note_mrs(&self) {
+        let tips = self.tips();
+        let mut model = self.model();
+        for mr in model.gitlab.mrs.values_mut() {
+            if mr.state != MrState::Opened {
+                continue;
+            }
+            if let Some(tip) = tips.get(&mr.source) {
+                mr.sha.clone_from(tip);
+            }
+            let pair = (
+                tips.get(&mr.target).cloned().unwrap_or_default(),
+                mr.sha.clone(),
+            );
+            if mr.check.pair != pair {
+                mr.check = model::Check {
+                    pair,
+                    asked: None,
+                    clean: None,
+                };
+            }
+        }
+    }
+
+    /// A read of merge request `iid`: the first read of its tips asks, and a read once the clock
+    /// has moved past that answers.
+    fn check_mr(&self, iid: u64) {
+        let now = self.clock.now();
+        let mut model = self.model();
+        let Some(mr) = model.gitlab.mrs.get_mut(&iid) else {
+            return;
+        };
+        if mr.check.clean.is_some() || mr.state != MrState::Opened {
+            return;
+        }
+        match mr.check.asked {
+            None => mr.check.asked = Some(now),
+            Some(asked) if now > asked => {
+                let (target, source) = mr.check.pair.clone();
+                if !target.is_empty() {
+                    mr.check.clean = Some(
+                        crate::github::git::merge_tree(&self.bare, &target, &source).is_some(),
+                    );
+                }
+            }
+            Some(_) => {}
+        }
+    }
+
+    fn mr_with(&self, iid: u64, f: impl FnOnce(&model::Mr) -> Reply) -> Reply {
+        self.note_mrs();
+        match self.model().gitlab.mrs.get(&iid) {
+            Some(mr) => f(mr),
+            None => not_found(),
+        }
+    }
+
+    fn mr_create(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let source = p.str("source_branch");
+        let target = p.str("target_branch");
+        let title = p.str("title");
+        let description = p.str("description");
+        let labels = p.list("labels").unwrap_or_default();
+        p.one_of("target_project_id", &[&PROJECT_ID.to_string()]);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let absent: Vec<&str> = [
+            ("source_branch", source.is_none()),
+            ("target_branch", target.is_none()),
+            ("title", title.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(k, gone)| gone.then_some(k))
+        .collect();
+        let (Some(source), Some(target), Some(title)) = (source, target, title) else {
+            return missing(&absent);
+        };
+        let tips = self.tips();
+        let Some(sha) = tips.get(&source).cloned() else {
+            return answer(
+                422,
+                &json!({"message": [format!("Source branch \"{source}\" does not exist")]}),
+            );
+        };
+        if !tips.contains_key(&target) {
+            return answer(
+                422,
+                &json!({"message": [format!("Target branch \"{target}\" does not exist")]}),
+            );
+        }
+        if source == target {
+            return answer(
+                422,
+                &json!({"message": ["You can't use same project/branch for source and target"]}),
+            );
+        }
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        if let Some(other) = project
+            .mrs
+            .values()
+            .find(|m| m.state == MrState::Opened && m.source == source && m.target == target)
+        {
+            return answer(
+                409,
+                &json!({"message": [format!("Another open merge request already exists for this source branch: !{}", other.iid)]}),
+            );
+        }
+        let iid = project.next_mr_iid();
+        let mr = model::Mr {
+            iid,
+            title,
+            description,
+            source,
+            target,
+            state: MrState::Opened,
+            sha,
+            labels: tidy(labels),
+            created_at: now,
+            updated_at: now,
+            closed_at: None,
+            merged_at: None,
+            merge_commit_sha: None,
+            notes: Vec::new(),
+            approved: false,
+            check: model::Check::default(),
+        };
+        let json = mr.json();
+        project.mrs.insert(iid, mr);
+        answer(201, &json)
+    }
+
+    fn mr_list(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let state = p.one_of("state", &["opened", "closed", "merged", "all"]);
+        let source = p.str("source_branch");
+        let target = p.str("target_branch");
+        let labels = p.list("labels");
+        let order = p.one_of("order_by", &["created_at", "updated_at"]);
+        let asc = p
+            .one_of("sort", &["asc", "desc"])
+            .is_some_and(|s| s == "asc");
+        self.note_mrs();
+        let model = self.model();
+        let mut mrs: Vec<&model::Mr> = model
+            .gitlab
+            .mrs
+            .values()
+            .filter(|m| {
+                state
+                    .as_deref()
+                    .is_none_or(|s| s == "all" || s == m.state.as_str())
+                    && source.as_deref().is_none_or(|s| s == m.source)
+                    && target.as_deref().is_none_or(|t| t == m.target)
+                    && labels
+                        .as_ref()
+                        .is_none_or(|ls| ls.iter().all(|l| m.labels.contains(l)))
+            })
+            .collect();
+        match order.as_deref() {
+            Some("updated_at") => mrs.sort_by_key(|m| (m.updated_at, m.iid)),
+            _ => mrs.sort_by_key(|m| (m.created_at, m.iid)),
+        }
+        if !asc {
+            mrs.reverse();
+        }
+        req.page(mrs.iter().map(|m| m.json()).collect())
+    }
+
+    fn mr_get(&self, iid: u64, req: &Req) -> Reply {
+        let p = &req.params;
+        let diverged = p.bool("include_diverged_commits_count") == Some(true);
+        let rebase = p.bool("include_rebase_in_progress") == Some(true);
+        let html = p.bool("render_html") == Some(true);
+        self.note_mrs();
+        self.check_mr(iid);
+        let tips = self.tips();
+        let model = self.model();
+        let project = &model.gitlab;
+        let Some(mr) = project.mrs.get(&iid) else {
+            return not_found();
+        };
+        let mut json = mr.json();
+        let target_tip = tips.get(&mr.target).cloned().unwrap_or_default();
+        let base = git::merge_base(&self.bare, &target_tip, &mr.sha).unwrap_or_default();
+        let changes = git::diffs(&self.bare, &base, &mr.sha).len();
+        let pipeline = project
+            .pipelines
+            .values()
+            .rev()
+            .find(|p| p.sha == mr.sha)
+            .map_or(Value::Null, |p| project.pipeline_basic(p));
+        let can_merge = project.can_merge(&mr.target);
+        let extra = json!({
+            "subscribed": true,
+            "changes_count": changes.to_string(),
+            "latest_build_started_at": Value::Null,
+            "latest_build_finished_at": Value::Null,
+            "first_deployed_to_production_at": Value::Null,
+            "pipeline": pipeline,
+            "head_pipeline": pipeline,
+            "diff_refs": {"base_sha": base, "head_sha": mr.sha, "start_sha": target_tip},
+            "merge_error": Value::Null,
+            "first_contribution": false,
+            "user": {"can_merge": can_merge},
+        });
+        if let (Some(json), Some(extra)) = (json.as_object_mut(), extra.as_object()) {
+            json.extend(extra.clone());
+        }
+        if diverged {
+            json["diverged_commits_count"] =
+                json!(git::commits(&self.bare, &base, &target_tip).len());
+        }
+        if rebase {
+            json["rebase_in_progress"] = json!(false);
+        }
+        if html {
+            json["title_html"] = json!(html_escape(&mr.title));
+            json["description_html"] = json!(
+                mr.description
+                    .as_deref()
+                    .map(|d| format!("<p dir=\"auto\">{}</p>", html_escape(d)))
+                    .unwrap_or_default()
+            );
+        }
+        answer(200, &json)
+    }
+
+    fn mr_update(&self, iid: u64, req: &Req) -> Reply {
+        let p = &req.params;
+        let title = p.str("title");
+        let description = p.str("description");
+        let state_event = p.one_of("state_event", &["close", "reopen"]);
+        let target = p.str("target_branch");
+        let labels = p.list("labels");
+        let add = p.list("add_labels");
+        let remove = p.list("remove_labels");
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        self.note_mrs();
+        if let Some(t) = &target
+            && !self.tips().contains_key(t)
+        {
+            return answer(
+                422,
+                &json!({"message": [format!("Target branch \"{t}\" does not exist")]}),
+            );
+        }
+        let now = self.clock.now();
+        let mut model = self.model();
+        let Some(mr) = model.gitlab.mrs.get_mut(&iid) else {
+            return not_found();
+        };
+        if let Some(title) = title {
+            mr.title = title;
+        }
+        if let Some(d) = description {
+            mr.description = Some(d);
+        }
+        if let Some(t) = target {
+            mr.target = t;
+        }
+        if let Some(ls) = labels {
+            mr.labels = tidy(ls);
+        }
+        if let Some(ls) = add {
+            mr.labels.extend(ls);
+            mr.labels = tidy(std::mem::take(&mut mr.labels));
+        }
+        if let Some(ls) = remove {
+            mr.labels.retain(|l| !ls.contains(l));
+        }
+        match (state_event.as_deref(), mr.state) {
+            (Some("close"), MrState::Opened) => {
+                mr.state = MrState::Closed;
+                mr.closed_at = Some(now);
+            }
+            (Some("reopen"), MrState::Closed) => {
+                mr.state = MrState::Opened;
+                mr.closed_at = None;
+            }
+            _ => {}
+        }
+        mr.updated_at = now;
+        answer(200, &mr.json())
+    }
+
+    /// `PUT merge_requests/{iid}/merge`: GitLab's merge commit of the source into the target,
+    /// the target moved to it, and the source removed where asked, each a ref event.
+    fn mr_merge(&self, iid: u64, req: &Req) -> Reply {
+        let p = &req.params;
+        let sha = p.str("sha");
+        let remove = p.bool("should_remove_source_branch") == Some(true);
+        let custom = p.str("merge_commit_message");
+        p.one_of("squash", &["false"]);
+        p.one_of("merge_when_pipeline_succeeds", &["false"]);
+        p.one_of("auto_merge", &["false"]);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        self.note_mrs();
+        let tips = self.tips();
+        let (source, target, title, head, draft, state) = {
+            let model = self.model();
+            let Some(mr) = model.gitlab.mrs.get(&iid) else {
+                return not_found();
+            };
+            if !model.gitlab.can_merge(&mr.target) {
+                return message(401, "401 Unauthorized");
+            }
+            (
+                mr.source.clone(),
+                mr.target.clone(),
+                mr.title.clone(),
+                mr.sha.clone(),
+                mr.draft(),
+                mr.state,
+            )
+        };
+        if state != MrState::Opened || draft {
+            return message(405, "405 Method Not Allowed");
+        }
+        if sha.as_ref().is_some_and(|s| *s != head) {
+            return message(
+                409,
+                &format!("SHA does not match HEAD of source branch: {head}"),
+            );
+        }
+        let Some(base) = tips.get(&target).cloned() else {
+            return message(406, "Branch cannot be merged");
+        };
+        let Some(tree) = crate::github::git::merge_tree(&self.bare, &base, &head) else {
+            return message(406, "Branch cannot be merged");
+        };
+        let text = custom.unwrap_or_else(|| {
+            format!(
+                "Merge branch '{source}' into '{target}'\n\n{title}\n\nSee merge request {PATH}!{iid}"
+            )
+        });
+        let merged = crate::github::git::commit(&self.bare, &tree, &[&base, &head], &text);
+        git_ok(
+            &self.bare,
+            &[
+                "update-ref",
+                &format!("refs/heads/{target}"),
+                &merged,
+                &base,
+            ],
+        );
+        let now = self.clock.now();
+        let mut events = vec![RefEvent {
+            at: now,
+            branch: target.clone(),
+            change: Change::Moved {
+                from: base,
+                to: merged.clone(),
+            },
+        }];
+        if remove && tips.get(&source) == Some(&head) {
+            git_ok(
+                &self.bare,
+                &["update-ref", "-d", &format!("refs/heads/{source}"), &head],
+            );
+            events.push(RefEvent {
+                at: now,
+                branch: source,
+                change: Change::Deleted { was: head },
+            });
+        }
+        let mut model = self.model();
+        model.events.extend(events);
+        let Some(mr) = model.gitlab.mrs.get_mut(&iid) else {
+            return not_found();
+        };
+        mr.state = MrState::Merged;
+        mr.merged_at = Some(now);
+        mr.updated_at = now;
+        mr.merge_commit_sha = Some(merged);
+        mr.check.clean = Some(true);
+        let json = mr.json();
+        drop(model);
+        // A moved target makes the other merge requests' checks unknown again.
+        self.note_mrs();
+        answer(200, &json)
+    }
+
+    fn mr_pipelines(&self, iid: u64, req: &Req) -> Reply {
+        self.note_mrs();
+        let tips = self.tips();
+        let model = self.model();
+        let project = &model.gitlab;
+        let Some(mr) = project.mrs.get(&iid) else {
+            return not_found();
+        };
+        let base = tips.get(&mr.target).cloned().unwrap_or_default();
+        let shas = git::commits(&self.bare, &base, &mr.sha);
+        let list: Vec<Value> = project
+            .pipelines
+            .values()
+            .rev()
+            .filter(|p| p.git_ref == mr.source && (p.sha == mr.sha || shas.contains(&p.sha)))
+            .map(|p| project.pipeline_basic(p))
+            .collect();
+        drop(model);
+        req.page(list)
+    }
+
+    fn mr_approvals(&self, iid: u64) -> Reply {
+        self.mr_with(iid, |mr| answer(200, &mr.approvals_json()))
+    }
+
+    fn mr_approve(&self, iid: u64, req: &Req) -> Reply {
+        let sha = req.params.str("sha");
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        self.note_mrs();
+        let mut model = self.model();
+        let Some(mr) = model.gitlab.mrs.get_mut(&iid) else {
+            return not_found();
+        };
+        if sha.as_ref().is_some_and(|s| *s != mr.sha) {
+            return message(
+                409,
+                &format!("SHA does not match HEAD of source branch: {}", mr.sha),
+            );
+        }
+        if mr.approved {
+            return message(401, "401 Unauthorized");
+        }
+        mr.approved = true;
+        answer(201, &mr.approvals_json())
+    }
+
+    fn mr_unapprove(&self, iid: u64) -> Reply {
+        let mut model = self.model();
+        let Some(mr) = model.gitlab.mrs.get_mut(&iid) else {
+            return not_found();
+        };
+        if !mr.approved {
+            return not_found();
+        }
+        mr.approved = false;
+        answer(201, &mr.approvals_json())
+    }
+
+    fn notes(&self, iid: u64, req: &Req) -> Reply {
+        let p = &req.params;
+        let asc = p
+            .one_of("sort", &["asc", "desc"])
+            .is_some_and(|s| s == "asc");
+        // Notes are never edited here, so `updated_at` orders as `created_at` does.
+        p.one_of("order_by", &["created_at", "updated_at"]);
+        let model = self.model();
+        let Some(mr) = model.gitlab.mrs.get(&iid) else {
+            return not_found();
+        };
+        let mut notes: Vec<Value> = mr.notes.iter().map(|n| mr.note_json(n)).collect();
+        if !asc {
+            notes.reverse();
+        }
+        drop(model);
+        req.page(notes)
+    }
+
+    fn note_create(&self, iid: u64, req: &Req) -> Reply {
+        let body = req.params.str("body");
+        req.params.one_of("internal", &["false"]);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let now = self.clock.now();
+        let mut model = self.model();
+        let id = model.gitlab.id();
+        let Some(mr) = model.gitlab.mrs.get_mut(&iid) else {
+            return not_found();
+        };
+        let Some(body) = body.filter(|b| !b.is_empty()) else {
+            return missing(&["body"]);
+        };
+        let note = Note { id, body, at: now };
+        let json = mr.note_json(&note);
+        mr.notes.push(note);
+        answer(201, &json)
+    }
+
+    // --- pipelines and jobs --------------------------------------------------------------------
+
+    fn pipelines(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let git_ref = p.str("ref");
+        let sha = p.str("sha");
+        let status = p.str("status");
+        p.one_of("source", &["push"]);
+        let by_update = p
+            .one_of("order_by", &["id", "updated_at"])
+            .is_some_and(|o| o == "updated_at");
+        let asc = p
+            .one_of("sort", &["asc", "desc"])
+            .is_some_and(|s| s == "asc");
+        let model = self.model();
+        let project = &model.gitlab;
+        let mut list: Vec<&Pipeline> = project
+            .pipelines
+            .values()
+            .filter(|pl| {
+                git_ref.as_deref().is_none_or(|r| r == pl.git_ref)
+                    && sha.as_deref().is_none_or(|s| s == pl.sha)
+                    && status.as_deref().is_none_or(|s| s == project.status(pl))
+            })
+            .collect();
+        if by_update {
+            list.sort_by_key(|pl| (pl.updated_at, pl.id));
+        }
+        if !asc {
+            list.reverse();
+        }
+        let items = list.iter().map(|pl| project.pipeline_basic(pl)).collect();
+        drop(model);
+        req.page(items)
+    }
+
+    fn pipeline_get(&self, id: u64) -> Reply {
+        let model = self.model();
+        let project = &model.gitlab;
+        project
+            .pipelines
+            .get(&id)
+            .map_or_else(not_found, |p| answer(200, &project.pipeline_json(p)))
+    }
+
+    fn pipeline_latest(&self, req: &Req) -> Reply {
+        let git_ref = req.params.str("ref").unwrap_or_else(|| "main".to_owned());
+        let model = self.model();
+        let project = &model.gitlab;
+        project
+            .pipelines
+            .values()
+            .rev()
+            .find(|p| p.git_ref == git_ref)
+            .map_or_else(not_found, |p| answer(200, &project.pipeline_json(p)))
+    }
+
+    fn pipeline_jobs(&self, id: u64, req: &Req) -> Reply {
+        let p = &req.params;
+        let scope = p.list("scope");
+        let retried = p.bool("include_retried") == Some(true);
+        let model = self.model();
+        let project = &model.gitlab;
+        let Some(pipeline) = project.pipelines.get(&id) else {
+            return not_found();
+        };
+        let jobs: Vec<Value> = pipeline
+            .jobs
+            .iter()
+            .filter_map(|j| project.jobs.get(j))
+            .filter(|j| retried || !j.retried)
+            .filter(|j| scope.as_ref().is_none_or(|s| s.contains(&j.status)))
+            .map(|j| project.job_json(j))
+            .collect();
+        drop(model);
+        req.page(jobs)
+    }
+
+    /// A pipeline's trigger jobs: none, as the fake has no downstream pipelines.
+    fn pipeline_bridges(&self, id: u64, req: &Req) -> Reply {
+        req.params.list("scope");
+        if !self.model().gitlab.pipelines.contains_key(&id) {
+            return not_found();
+        }
+        req.page(Vec::new())
+    }
+
+    fn pipeline_retry(&self, id: u64, req: &Req) -> Reply {
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let failed: Vec<u64> = {
+            let model = self.model();
+            let project = &model.gitlab;
+            let Some(p) = project.pipelines.get(&id) else {
+                return not_found();
+            };
+            project
+                .latest_jobs(p)
+                .iter()
+                .filter(|j| matches!(j.status.as_str(), "failed" | "canceled"))
+                .map(|j| j.id)
+                .collect()
+        };
+        for job in failed {
+            self.retry(job);
+        }
+        let model = self.model();
+        let project = &model.gitlab;
+        project
+            .pipelines
+            .get(&id)
+            .map_or_else(not_found, |p| answer(201, &project.pipeline_json(p)))
+    }
+
+    /// A new pending job in `job`'s place, which is marked retried; the new job's id.
+    fn retry(&self, job: u64) -> Option<u64> {
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        let new = project.id();
+        let old = project.jobs.get_mut(&job)?;
+        old.retried = true;
+        let copy = Job {
+            id: new,
+            pipeline: old.pipeline,
+            name: old.name.clone(),
+            status: "pending".to_owned(),
+            trace: String::new(),
+            manual: old.manual,
+            retried: false,
+            created_at: now,
+        };
+        let pipeline = copy.pipeline;
+        project.jobs.insert(new, copy);
+        if let Some(p) = project.pipelines.get_mut(&pipeline) {
+            p.jobs.push(new);
+            p.updated_at = now;
+        }
+        Some(new)
+    }
+
+    fn job_get(&self, id: u64) -> Reply {
+        let model = self.model();
+        let project = &model.gitlab;
+        project
+            .jobs
+            .get(&id)
+            .map_or_else(not_found, |j| answer(200, &project.job_json(j)))
+    }
+
+    fn job_trace(&self, id: u64) -> Reply {
+        self.model()
+            .gitlab
+            .jobs
+            .get(&id)
+            .map_or_else(not_found, |j| {
+                Reply::new(200, "text/plain", j.trace.clone().into_bytes())
+            })
+    }
+
+    fn job_play(&self, id: u64, req: &Req) -> Reply {
+        // Variables on a play (`job_variables_attributes`) are B9's held acts: unread here, so
+        // a play that carries them is an unknown row.
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        let Some(job) = project.jobs.get_mut(&id) else {
+            return not_found();
+        };
+        if !(job.manual && job.status == "manual") {
+            return message(400, "400 Bad request - Unplayable Job");
+        }
+        job.status = "pending".to_owned();
+        let pipeline = job.pipeline;
+        if let Some(p) = project.pipelines.get_mut(&pipeline) {
+            p.updated_at = now;
+        }
+        let project = &model.gitlab;
+        answer(200, &project.job_json(&project.jobs[&id]))
+    }
+
+    fn job_retry(&self, id: u64, req: &Req) -> Reply {
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let retryable = match self.model().gitlab.jobs.get(&id) {
+            None => return not_found(),
+            Some(j) => j.retryable() && !j.retried,
+        };
+        if !retryable {
+            return message(403, "403 Forbidden - Job is not retryable");
+        }
+        let Some(new) = self.retry(id) else {
+            return not_found();
+        };
+        let model = self.model();
+        let project = &model.gitlab;
+        answer(201, &project.job_json(&project.jobs[&new]))
+    }
+
+    // --- the repository ------------------------------------------------------------------------
+
+    fn file(&self, path: &str, raw: bool, req: &Req) -> Reply {
+        let Some(git_ref) = req.params.str("ref") else {
+            return if raw {
+                // `/raw` reads the default branch where no `ref` is given.
+                self.file_at(path, "main", true)
+            } else {
+                missing(&["ref"])
+            };
+        };
+        self.file_at(path, &git_ref, raw)
+    }
+
+    fn file_at(&self, path: &str, git_ref: &str, raw: bool) -> Reply {
+        let Some(sha) = git::resolve(&self.bare, git_ref) else {
+            return message(404, "404 Commit Not Found");
+        };
+        let Some((blob, bytes)) = git::file(&self.bare, &sha, path) else {
+            return message(404, "404 File Not Found");
+        };
+        if raw {
+            return Reply::new(200, "text/plain; charset=utf-8", bytes);
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        answer(
+            200,
+            &json!({
+                "file_name": name,
+                "file_path": path,
+                "size": bytes.len(),
+                "encoding": "base64",
+                "content": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                "ref": git_ref,
+                "blob_id": blob,
+                "commit_id": sha,
+                "last_commit_id": git::last_commit(&self.bare, &sha, path),
+                "execute_filemode": false,
+            }),
+        )
+    }
+
+    fn compare(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let from = p.str("from");
+        let to = p.str("to");
+        let straight = p.bool("straight") == Some(true);
+        let (Some(from), Some(to)) = (from, to) else {
+            let absent: Vec<&str> = [("from", p.str("from")), ("to", p.str("to"))]
+                .into_iter()
+                .filter_map(|(k, v)| v.is_none().then_some(k))
+                .collect();
+            return missing(&absent);
+        };
+        let (Some(a), Some(b)) = (
+            git::resolve(&self.bare, &from),
+            git::resolve(&self.bare, &to),
+        ) else {
+            return not_found();
+        };
+        let base = if straight {
+            a.clone()
+        } else {
+            git::merge_base(&self.bare, &a, &b).unwrap_or(a.clone())
+        };
+        let commits: Vec<Value> = git::commits(&self.bare, &base, &b)
+            .iter()
+            .filter_map(|c| git::commit(&self.bare, c))
+            .collect();
+        let commit = commits.last().cloned().unwrap_or(Value::Null);
+        answer(
+            200,
+            &json!({
+                "commit": commit,
+                "commits": commits,
+                "diffs": git::diffs(&self.bare, &base, &b),
+                "compare_timeout": false,
+                "compare_same_ref": from == to,
+                "web_url": format!("{WEB}/-/compare/{a}...{b}"),
+            }),
+        )
+    }
+
+    fn commit(&self, rev: &str) -> Reply {
+        let Some(mut commit) = git::commit(&self.bare, rev) else {
+            return message(404, "404 Commit Not Found");
+        };
+        let model = self.model();
+        let project = &model.gitlab;
+        let last = project
+            .pipelines
+            .values()
+            .rev()
+            .find(|p| commit["id"] == p.sha.as_str());
+        commit["last_pipeline"] = last.map_or(Value::Null, |p| project.pipeline_basic(p));
+        commit["status"] = last.map_or(Value::Null, |p| json!(project.status(p)));
+        commit["project_id"] = json!(PROJECT_ID);
+        answer(200, &commit)
+    }
+
+    fn branch_json(&self, name: &str, tip: &str, default_tip: &str) -> Value {
+        let model = self.model();
+        let project = &model.gitlab;
+        let protection = project.protection(name);
+        let level_open = |l: u64| l != model::NO_ONE && l <= model::DEVELOPER;
+        json!({
+            "name": name,
+            "merged": name != "main" && crate::github::git::is_ancestor(&self.bare, tip, default_tip),
+            "protected": protection.is_some(),
+            "default": name == "main",
+            "developers_can_push": protection.is_some_and(|p| level_open(p.push)),
+            "developers_can_merge": protection.is_some_and(|p| level_open(p.merge)),
+            "can_push": project.can_push(name),
+            "web_url": format!("{WEB}/-/tree/{name}"),
+            "commit": git::commit(&self.bare, tip),
+        })
+    }
+
+    fn branches(&self, req: &Req) -> Reply {
+        let search = req.params.str("search");
+        let tips = self.tips();
+        let default_tip = tips.get("main").cloned().unwrap_or_default();
+        let list: Vec<Value> = tips
+            .iter()
+            .filter(|(name, _)| search.as_deref().is_none_or(|s| name.contains(s)))
+            .map(|(name, tip)| self.branch_json(name, tip, &default_tip))
+            .collect();
+        req.page(list)
+    }
+
+    fn branch(&self, name: &str) -> Reply {
+        let tips = self.tips();
+        let default_tip = tips.get("main").cloned().unwrap_or_default();
+        match tips.get(name) {
+            Some(tip) => answer(200, &self.branch_json(name, tip, &default_tip)),
+            None => message(404, "404 Branch Not Found"),
+        }
+    }
+
+    fn tag_json(&self, name: &str, sha: &str) -> Value {
+        json!({
+            "name": name,
+            "message": "",
+            "target": sha,
+            "commit": git::commit(&self.bare, sha),
+            "release": Value::Null,
+            "protected": false,
+            "created_at": Value::Null,
+        })
+    }
+
+    fn tags(&self, req: &Req) -> Reply {
+        let search = req.params.str("search");
+        let list: Vec<Value> = git::tags(&self.bare)
+            .iter()
+            .filter(|(name, _)| search.as_deref().is_none_or(|s| name.contains(s)))
+            .map(|(name, sha)| self.tag_json(name, sha))
+            .collect();
+        req.page(list)
+    }
+
+    fn tag(&self, name: &str) -> Reply {
+        git::tags(&self.bare)
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or_else(
+                || message(404, "404 Tag Not Found"),
+                |(n, sha)| answer(200, &self.tag_json(n, sha)),
+            )
+    }
+
+    fn protected_list(&self, req: &Req) -> Reply {
+        let search = req.params.str("search");
+        let list: Vec<Value> = self
+            .model()
+            .gitlab
+            .protected
+            .iter()
+            .filter(|p| search.as_deref().is_none_or(|s| p.name.contains(s)))
+            .map(Protected::json)
+            .collect();
+        req.page(list)
+    }
+
+    fn protected_get(&self, name: &str) -> Reply {
+        self.model()
+            .gitlab
+            .protected
+            .iter()
+            .find(|p| p.name == name)
+            .map_or_else(not_found, |p| answer(200, &p.json()))
+    }
+
+    fn protected_create(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let levels = ["0", "30", "40", "60"];
+        let name = p.str("name");
+        let push = p.one_of("push_access_level", &levels);
+        let merge = p.one_of("merge_access_level", &levels);
+        let force = p.bool("allow_force_push") == Some(true);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let Some(name) = name else {
+            return missing(&["name"]);
+        };
+        let level = |v: Option<String>| v.and_then(|v| v.parse().ok()).unwrap_or(model::MAINTAINER);
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        if project.protected.iter().any(|p| p.name == name) {
+            return message(409, &format!("Protected branch '{name}' already exists"));
+        }
+        let id = project.id();
+        let rule = Protected {
+            id,
+            name,
+            push: level(push),
+            merge: level(merge),
+            allow_force_push: force,
+        };
+        let json = rule.json();
+        project.protected.push(rule);
+        answer(201, &json)
+    }
+
+    fn protected_delete(&self, name: &str) -> Reply {
+        let mut model = self.model();
+        let protected = &mut model.gitlab.protected;
+        let before = protected.len();
+        protected.retain(|p| p.name != name);
+        if protected.len() == before {
+            return not_found();
+        }
+        Reply::new(204, "application/json", Vec::new())
+    }
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod glab_tests;
+#[cfg(test)]
+mod tests;

@@ -143,7 +143,7 @@ fn iso_time(text: &str) -> Option<&str> {
     shaped.then_some(text)
 }
 
-fn decode(text: &str) -> String {
+pub(crate) fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
