@@ -37,6 +37,12 @@ pub const UNRECORDED: &str = "purlis has no record of the .git at the project's 
 pub const INSIDE: &str = "this folder is inside a project purlis keeps and its .git is not one \
      purlis recorded, so purlis reads none of the policy committed there and it is strict";
 
+/// What the committed read says where the repository opened for a plane is above its folder and
+/// a `.git` stands between, or the repository is not one purlis recorded.
+pub const BETWEEN: &str = "the repository this project's folder is in is not one purlis \
+     recorded for it, or a .git stands between the folder and that repository, so purlis reads \
+     none of the policy committed there and the project is strict";
+
 /// What the committed read says where the root's `.git` cannot be looked at.
 const UNSEEN: &str = "purlis could not look at the .git at the project's folder, so it reads none \
      of the policy committed there and the project is strict";
@@ -76,20 +82,59 @@ fn word(now: Option<&str>) -> String {
 /// app's list of anchored planes, never the sealed registry, so the hook and the CLI answer as the
 /// app does, and a decision pays no keyring read for it.
 pub fn root_git_as_recorded(root: &Path) -> Result<(), &'static str> {
-    let Some(folder) = anchored_folder() else {
+    let records = records_of(root)?;
+    if records.own.is_empty() && !records.inside_one {
         return Ok(());
+    }
+    let now = root_git_identity(root).map_err(|()| UNSEEN)?;
+    if records.own.is_empty() {
+        // A folder inside an anchored plane with no record of its own reads the enclosing
+        // repository, which is the plane's; a `.git` of its own is no one's purlis knows.
+        return if now.is_none() { Ok(()) } else { Err(INSIDE) };
+    }
+    records.match_now(&word(now.as_deref()))
+}
+
+/// What the list of anchored planes holds for the plane root `root`.
+struct Records {
+    /// Each record the plane's own files hold: `None` for a file of its own with no record, or
+    /// one that does not read.
+    own: Vec<Option<String>>,
+    /// Whether `root` is inside another anchored plane.
+    inside_one: bool,
+}
+
+impl Records {
+    /// `Ok` where every record of the plane's own is `now`.
+    fn match_now(&self, now: &str) -> Result<(), &'static str> {
+        for record in &self.own {
+            match record {
+                Some(record) if record == now => {}
+                Some(_) => return Err(DIFFERS),
+                None => return Err(UNRECORDED),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The records the list of anchored planes holds for the plane root `root`: none where there is
+/// no list. The error where the list does not read.
+fn records_of(root: &Path) -> Result<Records, &'static str> {
+    let mut records = Records {
+        own: Vec::new(),
+        inside_one: false,
+    };
+    let Some(folder) = anchored_folder() else {
+        return Ok(records);
     };
     let items = match std::fs::read_dir(&folder) {
         Ok(items) => items,
-        Err(gone) if gone.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(gone) if gone.kind() == io::ErrorKind::NotFound => return Ok(records),
         Err(_) => return Err(LIST_UNREAD),
     };
     let real = crate::sandbox::real(root);
     let own_name = anchor_key(root);
-    // Each record the plane's own files hold: `None` for a file of its own with no record, or
-    // one that does not read.
-    let mut own: Vec<Option<String>> = Vec::new();
-    let mut inside_one = false;
     for item in items {
         let Ok(item) = item else {
             return Err(LIST_UNREAD);
@@ -101,32 +146,69 @@ pub fn root_git_as_recorded(root: &Path) -> Result<(), &'static str> {
             .and_then(parse);
         match shadow {
             Some(shadow) if named_for_it || shadow.root == real || shadow.root == root => {
-                own.push(shadow.git);
+                records.own.push(shadow.git);
             }
             Some(shadow) if real.starts_with(&shadow.root) || root.starts_with(&shadow.root) => {
-                inside_one = true;
+                records.inside_one = true;
             }
             Some(_) => {}
-            None if named_for_it => own.push(None),
+            None if named_for_it => records.own.push(None),
             None => {}
         }
     }
-    if own.is_empty() && !inside_one {
+    Ok(records)
+}
+
+/// **Whether the repository opened for the plane root `root`, whose work tree's top is `top`,
+/// is one its committed policy may be read from** (#8761): decided from the repository that was
+/// opened, after it was opened, so a `.git` that stood at the check and another at the open
+/// never passes for the one recorded. Every open of a plane's own repository asks it
+/// ([`crate::worktree::git::head::open_own`], [`crate::enforcement::held_repository`]).
+///
+/// Where no anchored plane holds `root`, `Ok`. Elsewhere:
+///
+/// - **the top is the root**: the plane's own records must name the `.git` standing there now,
+///   never `none` (a repository was opened there) and never a `.git` gone since;
+/// - **the top is above the root**: no `.git` stands in any folder from the root up to the top,
+///   and the top is an anchored plane whose records name its `.git` now, or lies inside no
+///   anchored plane;
+/// - **anything else** fails closed.
+pub fn opened_as_recorded(root: &Path, top: &Path) -> Result<(), &'static str> {
+    let records = records_of(root)?;
+    if records.own.is_empty() && !records.inside_one {
         return Ok(());
     }
-    let now = root_git_identity(root).map_err(|()| UNSEEN)?;
-    if own.is_empty() {
-        // A folder inside an anchored plane with no record of its own reads the enclosing
-        // repository, which is the plane's; a `.git` of its own is no one's purlis knows.
-        return if now.is_none() { Ok(()) } else { Err(INSIDE) };
-    }
-    let now = word(now.as_deref());
-    for record in own {
-        match record {
-            Some(record) if record == now => {}
-            Some(_) => return Err(DIFFERS),
-            None => return Err(UNRECORDED),
+    let real = std::fs::canonicalize(root).map_err(|_| UNSEEN)?;
+    let top = std::fs::canonicalize(top).map_err(|_| UNSEEN)?;
+    if top == real {
+        if records.own.is_empty() {
+            return Err(INSIDE);
         }
+        let Some(now) = root_git_identity(root).map_err(|()| UNSEEN)? else {
+            return Err(DIFFERS);
+        };
+        return records.match_now(&now);
+    }
+    if !real.starts_with(&top) {
+        return Err(UNSEEN);
+    }
+    // The plane's own records, where it has any, say no `.git` of its own stood at its root.
+    records.match_now(NONE)?;
+    for folder in real.ancestors().take_while(|folder| *folder != top) {
+        match std::fs::symlink_metadata(folder.join(".git")) {
+            Err(gone) if gone.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(BETWEEN),
+        }
+    }
+    let above = records_of(&top)?;
+    if !above.own.is_empty() {
+        let Some(now) = root_git_identity(&top).map_err(|()| UNSEEN)? else {
+            return Err(BETWEEN);
+        };
+        return above.match_now(&now).map_err(|_| BETWEEN);
+    }
+    if above.inside_one {
+        return Err(BETWEEN);
     }
     Ok(())
 }
@@ -260,6 +342,64 @@ pub fn follow_own_git_act(root: &Path, before: &GitBefore) -> io::Result<()> {
     Ok(())
 }
 
+/// **A test's seam between the check of a plane's repository and its open** (#8761): runs the
+/// hook set with the name of the point it is called at (`"open"`: after the check of the record,
+/// before the link is read and the repository opened; `"git"`: before git is asked), so a test
+/// can put a `.git` in or take one away there.
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnMut(&'static str)>;
+
+    thread_local! {
+        static AT: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `hook` at each point, until it is set again.
+    pub(crate) fn set(hook: Option<Hook>) {
+        AT.with(|at| *at.borrow_mut() = hook);
+    }
+
+    pub(crate) fn at(point: &'static str) {
+        AT.with(|at| {
+            if let Some(hook) = at.borrow_mut().as_mut() {
+                hook(point);
+            }
+        });
+    }
+}
+
+/// The `.git` an act of the app's own made at a plane's root ([`make_root_git`]).
+#[derive(Debug, Clone)]
+pub struct GitMade(String);
+
+/// **The `.git` folder the app makes at the plane root `root` itself**, before `git init` fills
+/// it (Publish): made only where none stands, so a `.git` put there before it is never taken for
+/// the app's own. The error where one stands, or it cannot be made or looked at.
+pub fn make_root_git(root: &Path) -> io::Result<GitMade> {
+    std::fs::create_dir(crate::sandbox::real(root).join(".git"))?;
+    match root_git_identity(root) {
+        Ok(Some(made)) => Ok(GitMade(made)),
+        _ => Err(io::Error::other(
+            "purlis could not look at the .git it made",
+        )),
+    }
+}
+
+/// **[`follow_own_git_act`] for a `.git` the app made** ([`make_root_git`]): the record follows
+/// only where the `.git` standing now is the one it made, so a `.git` swapped in between the make
+/// and the record is never recorded. The error where it is not.
+pub fn follow_own_init(root: &Path, before: &GitBefore, made: &GitMade) -> io::Result<()> {
+    if root_git_identity(root).ok().flatten().as_deref() != Some(made.0.as_str()) {
+        return Err(io::Error::other(
+            "the .git at the project's folder is not the one purlis made, so purlis did not \
+             record it",
+        ));
+    }
+    follow_own_git_act(root, before)
+}
+
 /// A test's plane file of the list, as a registration writes it: `git` the record (`None` for
 /// a file with no record).
 #[cfg(test)]
@@ -286,6 +426,21 @@ pub(crate) fn recorded_for_test(root: &Path) {
 mod tests {
     use super::*;
     use crate::sandbox::local::OwnConfigHome;
+
+    /// The person's press in the window.
+    #[allow(clippy::disallowed_methods, reason = "a test plays the person's press")]
+    fn press() -> Press {
+        Press::of_the_persons_press()
+    }
+
+    /// Puts another `.git` folder in place of the one at `at`, made while the first still stands
+    /// so the two never share an inode.
+    fn swap_git(at: &Path) {
+        let other = at.join(".git-other");
+        std::fs::create_dir(&other).expect("another .git");
+        std::fs::remove_dir_all(at.join(".git")).expect("the first gone");
+        std::fs::rename(&other, at.join(".git")).expect("swapped in");
+    }
 
     fn a_plane() -> tempfile::TempDir {
         tempfile::tempdir().expect("a plane")
@@ -365,9 +520,70 @@ mod tests {
         at_registration(other.path(), true).expect("registered with none");
         std::fs::create_dir(other.path().join(".git")).expect("a planted .git");
         let before = root_git_before_own_act(other.path());
-        std::fs::remove_dir(other.path().join(".git")).expect("gone");
-        std::fs::create_dir(other.path().join(".git")).expect("made again");
+        swap_git(other.path());
         follow_own_git_act(other.path(), &before).expect("followed");
         assert_eq!(root_git_as_recorded(other.path()), Err(DIFFERS));
+    }
+    #[test]
+    fn a_repository_opened_at_the_root_is_checked_as_opened_not_as_it_stands_after() {
+        // #8761: the record says none, and a repository was opened at the root: refused, even
+        // where the `.git` is gone again by the time it is checked.
+        let _home = OwnConfigHome::new();
+        let root = a_plane();
+        at_registration(root.path(), true).expect("registered with none");
+        assert_eq!(opened_as_recorded(root.path(), root.path()), Err(DIFFERS));
+        std::fs::create_dir(root.path().join(".git")).expect("a planted .git");
+        assert_eq!(opened_as_recorded(root.path(), root.path()), Err(DIFFERS));
+        // A recorded `.git` swapped for another between the check and the open.
+        record_root_git(&press(), root.path()).expect("recorded");
+        assert_eq!(opened_as_recorded(root.path(), root.path()), Ok(()));
+        swap_git(root.path());
+        assert_eq!(opened_as_recorded(root.path(), root.path()), Err(DIFFERS));
+    }
+
+    #[test]
+    fn a_repository_opened_above_the_root_is_read_only_with_nothing_between() {
+        // #8761: the plane `top/a/inner`, inside the anchored plane `top`.
+        let _home = OwnConfigHome::new();
+        let top = a_plane();
+        let between = top.path().join("a");
+        let inner = between.join("inner");
+        std::fs::create_dir_all(&inner).expect("the nested plane");
+        std::fs::create_dir(top.path().join(".git")).expect("the top's .git");
+        at_registration(top.path(), true).expect("the top, recorded");
+        at_registration(&inner, true).expect("the nested plane, with none");
+        assert_eq!(opened_as_recorded(&inner, top.path()), Ok(()));
+        // A `.git` in a folder between them, found first or put there after the open.
+        std::fs::create_dir(between.join(".git")).expect("planted between");
+        assert_eq!(opened_as_recorded(&inner, &between), Err(BETWEEN));
+        assert_eq!(opened_as_recorded(&inner, top.path()), Err(BETWEEN));
+        std::fs::remove_dir(between.join(".git")).expect("gone");
+        // The top's `.git` swapped for another.
+        swap_git(top.path());
+        assert_eq!(opened_as_recorded(&inner, top.path()), Err(BETWEEN));
+    }
+
+    #[test]
+    fn publish_records_only_the_git_it_made_itself() {
+        // #8761: a `.git` put at the root before Publish makes its own is never taken for its
+        // own, and one swapped in after it made its own is never recorded.
+        let _home = OwnConfigHome::new();
+        let root = a_plane();
+        at_registration(root.path(), true).expect("registered with none");
+        std::fs::create_dir(root.path().join(".git")).expect("planted first");
+        assert!(make_root_git(root.path()).is_err());
+        std::fs::remove_dir(root.path().join(".git")).expect("gone");
+
+        let before = root_git_before_own_act(root.path());
+        let made = make_root_git(root.path()).expect("made");
+        swap_git(root.path());
+        assert!(follow_own_init(root.path(), &before, &made).is_err());
+        assert_eq!(root_git_as_recorded(root.path()), Err(DIFFERS));
+
+        std::fs::remove_dir(root.path().join(".git")).expect("gone");
+        let before = root_git_before_own_act(root.path());
+        let made = make_root_git(root.path()).expect("made");
+        follow_own_init(root.path(), &before, &made).expect("followed");
+        assert_eq!(root_git_as_recorded(root.path()), Ok(()));
     }
 }

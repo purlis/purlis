@@ -30,7 +30,7 @@ export const FORGET_LOST_OWNER_RECORDS = "Forget the lost owner records";
  * recorded (#8761): the committed policy reads strict until the person records it.
  */
 export const ROOT_GIT_UNRECORDED_SAYS =
-  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. If you made or removed it yourself, for example with git init, press Record this repository. If you did not, put the folder back as it was: the project stays strict until it matches.";
+  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. A chat may have made it, so look at the folder's .git before you record it. If you made or removed it yourself, for example with git init, press Record this repository. If you did not, put the folder back as it was: the project stays strict until it matches.";
 
 /** The press that records it: the Notice's way out (#8761). */
 export const RECORD_ROOT_GIT = "Record this repository";

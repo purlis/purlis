@@ -284,6 +284,8 @@ fn temp_folders() -> Vec<PathBuf> {
 /// nested or un-versioned plane's root never reads as the plane's repository.
 pub fn of_own(dir: &Path) -> Result<Link, &'static str> {
     crate::secrets::answers::root_git_as_recorded(dir)?;
+    #[cfg(test)]
+    crate::secrets::answers::rootgit_seam::at("open");
     of_own_in(dir, &crate::plane::is_plane)
 }
 

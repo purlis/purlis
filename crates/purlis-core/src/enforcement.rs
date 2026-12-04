@@ -1063,6 +1063,13 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
             why: "git does not read the plane's .git as its repository".to_owned(),
         });
     };
+    #[cfg(test)]
+    crate::secrets::answers::rootgit_seam::at("git");
+    // No `.git` at or above the plane, as purlis read it: git is not asked, so it never finds
+    // one put there since (#8761).
+    if held.is_none() {
+        return every(Committed::NoHead { repository: false });
+    }
     let git_dir = held
         .as_ref()
         .map(|(_, git_dir)| format!("--git-dir={}", git_dir.display()));
@@ -1335,7 +1342,19 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 ///
 /// **Only the plane's own repository** ([`crate::worktree::link::of_own`], #8635): a `.git`
 /// link to a git directory nothing keeps for the plane is the error, so the read is strict.
+/// **And only one the plane's record holds, as found** (#8761): the repository purlis found is
+/// checked after it was found ([`crate::secrets::answers::opened_as_recorded`]), so a `.git` put
+/// there after the check of the record is the error too.
 pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
+    let held = found_repository(root)?;
+    if let Some((top, _)) = &held {
+        crate::secrets::answers::opened_as_recorded(root, top).map_err(|_| ())?;
+    }
+    Ok(held)
+}
+
+/// [`held_repository`], before the repository found is checked against the plane's record.
+fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
     use crate::worktree::link::{self, Link};
     match link::of_own(root) {
         Ok(Link::Clone { top }) => {
@@ -1480,7 +1499,7 @@ fn at_commit(root: &Path, head: &str, files: &[&[&'static str]]) -> Result<Vec<C
 
 /// **[`committed_files`] read in this process** (#8068): the objects `cat-file --batch` would
 /// answer for `HEAD`, its tree, each folder's tree down to the plane and each name, read through
-/// gitoxide where [`crate::worktree::git::head::open`] opens the repository and names the
+/// gitoxide where [`crate::worktree::git::head::open_own`] opens the repository and names the
 /// plane's folder ([`crate::worktree::git::head::Head::path_of`]), and then [`verified`] as
 /// git's answer is. `None`, so git is asked, where it does not open, does not name the folder or
 /// an object does not read.
@@ -1502,9 +1521,9 @@ fn in_process(
         Some(())
     }
     let first = files.iter().flat_map(|f| f.iter().copied()).next()?;
-    // Only the plane's own repository (#8635): anywhere else git is asked, and refused.
-    crate::worktree::link::of_own(root).ok()?;
-    let head = crate::worktree::git::head::open(root)?;
+    // Only the plane's own repository (#8635), checked as opened (#8761): anywhere else git is
+    // asked, and refused.
+    let head = crate::worktree::git::head::open_own(root)?;
     let at = head.path_of(&root.join(first))?;
     let folders: Vec<&str> = at
         .parent()?

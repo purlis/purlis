@@ -2229,11 +2229,12 @@ mod moved;
 mod rootgit;
 pub use moved::{Moved, follow_move};
 pub use rootgit::{
-    DIFFERS, GitBefore, INSIDE, UNRECORDED, follow_own_git_act, record_root_git,
-    root_git_as_recorded, root_git_before_own_act,
+    BETWEEN, DIFFERS, GitBefore, GitMade, INSIDE, UNRECORDED, follow_own_git_act, follow_own_init,
+    make_root_git, opened_as_recorded, record_root_git, root_git_as_recorded,
+    root_git_before_own_act,
 };
 #[cfg(test)]
-pub(crate) use rootgit::{listed_for_test, recorded_for_test};
+pub(crate) use rootgit::{listed_for_test, recorded_for_test, seam as rootgit_seam};
 
 #[cfg(test)]
 #[path = "answers_tests.rs"]

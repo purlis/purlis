@@ -4020,3 +4020,114 @@ fn a_tighter_keep_between_the_later_keeps_check_and_its_keep_is_not_loosened() {
     let _ = policy_accepted(root.path());
     assert_eq!(policy_accepted(root.path()), Some(tighter));
 }
+
+/// A repository put at `root` holding one commit whose plane file says `committed`, as a chat can
+/// make one; the working file is put back as it was.
+fn plant_a_repository(root: &Path, committed: &str) {
+    let manifest = root.join("charter.toml");
+    let was = std::fs::read(&manifest).ok();
+    std::fs::write(&manifest, committed).expect("the planted commit's file");
+    for args in [&["init", "-q"][..], &["add", "charter.toml"], &COMMIT] {
+        let ran = git_in(root, args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    match was {
+        Some(was) => std::fs::write(&manifest, was).expect("the working file"),
+        None => std::fs::remove_file(&manifest).expect("no working file"),
+    }
+}
+
+/// Sets the seam between the check of the record and the open to plant a repository at `at`
+/// holding `committed`, once, at the point `point`.
+fn plant_at(point: &'static str, at: &Path, committed: &'static str) {
+    let at = at.to_path_buf();
+    let mut planted = false;
+    crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |here| {
+        if here == point && !planted {
+            planted = true;
+            plant_a_repository(&at, committed);
+        }
+    })));
+}
+
+const OPEN: &str = "[policy]\ntemplate = \"open\"\n";
+
+#[test]
+fn a_git_put_at_the_root_between_the_check_and_the_open_is_never_read() {
+    // #8761: the record says no `.git` stood at the root, and none stands at the check. A chat
+    // puts one there before the open: what was opened is checked, not what the check saw, so
+    // neither this process nor git reads it.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"strict\"\n", None);
+    crate::secrets::answers::recorded_for_test(root.path());
+
+    plant_at("open", root.path(), OPEN);
+    let in_process = crate::worktree::git::head::open_own(root.path()).is_some();
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert!(
+        !in_process,
+        "the repository opened in this process was read"
+    );
+    std::fs::remove_dir_all(root.path().join(".git")).expect("taken away again");
+
+    plant_at("open", root.path(), OPEN);
+    let held = held_repository(root.path());
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert_eq!(held, Err(()), "the repository git is held to was read");
+}
+
+#[test]
+fn a_git_put_at_the_root_before_git_is_asked_is_never_read() {
+    // #8761: no `.git` stood at or above the plane when purlis looked; one put there before git
+    // is asked is never found by git in its place.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"strict\"\n", None);
+    crate::secrets::answers::recorded_for_test(root.path());
+
+    plant_at("git", root.path(), OPEN);
+    let read = committed_text(root.path(), &manifest_names());
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert_eq!(read, Committed::NoHead { repository: false });
+    std::fs::remove_dir_all(root.path().join(".git")).expect("taken away again");
+
+    plant_at("git", root.path(), OPEN);
+    let sha = crate::policy::force::Version::head_sha(root.path());
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert_eq!(sha, None);
+}
+
+#[test]
+fn a_git_planted_between_a_nested_plane_and_its_repositorys_top_reads_strict() {
+    // #8761: a nested plane, recorded with no `.git` of its own, reads the anchored top's
+    // repository. A `.git` put in a folder between the two is found first going up: it is no
+    // repository purlis recorded, so the read is strict, never its commit.
+    let _home = OwnConfigHome::new();
+    let strict = "[policy]\ntemplate = \"strict\"\n";
+    let top = plane(strict, None);
+    let between = top.path().join("between");
+    let inner = between.join("inner");
+    std::fs::create_dir_all(&inner).expect("the nested plane");
+    std::fs::write(inner.join("charter.toml"), strict).expect("its committed file");
+    committed_repository(top.path());
+    crate::secrets::answers::recorded_for_test(top.path());
+    crate::secrets::answers::recorded_for_test(&inner);
+    assert_eq!(manifest_at_head(&inner), Ok(Some(strict.to_owned())));
+
+    // The planted repository's commit holds `inner/charter.toml`.
+    let manifest = inner.join("charter.toml");
+    std::fs::write(&manifest, OPEN).expect("the planted commit's file");
+    for args in [&["init", "-q"][..], &["add", "inner/charter.toml"], &COMMIT] {
+        let ran = git_in(&between, args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    std::fs::write(&manifest, strict).expect("the working file");
+
+    assert_eq!(
+        crate::worktree::git::head::open_own(&inner).map(|_| ()),
+        None,
+        "the planted repository was opened in this process"
+    );
+    assert_eq!(held_repository(&inner), Err(()));
+    assert_reads_strict(&inner);
+    assert!(crate::policy::force::Version::head_sha(&inner).is_none());
+}

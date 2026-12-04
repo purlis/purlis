@@ -231,6 +231,7 @@ describe("the sealed answers' Notices", () => {
     });
     expect(notice).toHaveTextContent("the project runs as strict");
     expect(notice).toHaveTextContent("press Record this repository");
+    expect(notice).toHaveTextContent("A chat may have made it");
     fireEvent.click(screen.getByRole("button", { name: "Record this repository" }));
     await waitFor(() =>
       expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull(),
