@@ -775,7 +775,8 @@ pub async fn worktree_merge(
     .await
 }
 
-/// The merge itself, against a root the registry has already vouched for.
+/// The merge itself, against a root the registry has already vouched for. `pub(crate)` for
+/// `reposacts`'s tests alone: the window merges through `worktree_merge`, never a second entry.
 pub(crate) fn merge_piece(
     plane: &Path,
     workspace: &str,

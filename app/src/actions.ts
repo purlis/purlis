@@ -637,7 +637,7 @@ export type Does =
   | { verb: "openCheck"; workspace: string; repo: string; request: number }
   /** **Merge when checks pass** (M2, R-300): the forge asked to merge the branch's open request
    *  once its checks pass, at the head it has now. Refused for a change's branch (R-611). */
-  | { verb: "mergeWhenChecksPass"; workspace: string; repo: string; branch: string }
+  | { verb: "mergeWhenChecksPass"; workspace: string; repo: string; branch: string; seen: string }
   /** **Land the change…** (M2, R-611): in Merge's place on a branch of a cross-repo change,
    *  that change's own landing in order, asked first (`change_land_question`, then
    *  `change_land`). It lands nothing by itself. */
@@ -1386,7 +1386,14 @@ export type Doing = {
   pullCommits?: (workspace: string, repo: string) => Promise<Ran>;
   wireAgain?: (cut: Cut) => Promise<Ran>;
   openCheck?: (workspace: string, repo: string, request: number) => Promise<Ran>;
-  mergeWhenChecksPass?: (workspace: string, repo: string, branch: string) => Promise<Ran>;
+  /** Merge `branch`'s open request once its checks pass, at `seen`, the commit its row showed:
+   *  the forge's head must be that commit, so nothing pushed since merges unseen. */
+  mergeWhenChecksPass?: (
+    workspace: string,
+    repo: string,
+    branch: string,
+    seen: string,
+  ) => Promise<Ran>;
   /** Asks the change `branch` belongs to how it lands (#474's question). Lands nothing until
    *  it is answered; the `Ran` says why the question could not be asked. */
   landChange?: (workspace: string, repo: string, branch: string) => Promise<Ran>;
@@ -3841,11 +3848,13 @@ export const REPOS_ACTS: Readonly<Record<string, (at: ReposActAt) => Does | unde
     const cut = cutOfRow(at);
     return cut === undefined ? undefined : { verb: "pushCommits", cut };
   },
+  // Pinned to the commit the row showed (`last_commit`): a row that showed none offers it not.
   mergeWhenChecksPass: (at) => {
     const branch = at.row?.branch;
-    return branch === undefined || branch === null
+    const seen = at.row?.last_commit?.sha;
+    return branch === undefined || branch === null || seen === undefined
       ? undefined
-      : { verb: "mergeWhenChecksPass", workspace: at.workspace, repo: at.repo, branch };
+      : { verb: "mergeWhenChecksPass", workspace: at.workspace, repo: at.repo, branch, seen };
   },
   // The existing offer: the workspace's Repos settings (ReposView's empty state).
   addRepo: (at) => ({
@@ -4170,7 +4179,10 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "openCheck":
       return doing.openCheck?.(does.workspace, does.repo, does.request) ?? NO_REPOS_VIEW;
     case "mergeWhenChecksPass":
-      return doing.mergeWhenChecksPass?.(does.workspace, does.repo, does.branch) ?? NO_REPOS_VIEW;
+      return (
+        doing.mergeWhenChecksPass?.(does.workspace, does.repo, does.branch, does.seen) ??
+        NO_REPOS_VIEW
+      );
     case "landChange":
       return doing.landChange?.(does.workspace, does.repo, does.branch) ?? NO_REPOS_VIEW;
     case "focusRepo":

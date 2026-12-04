@@ -934,3 +934,28 @@ fn a_change_store_that_cannot_be_listed_refuses_the_merge() {
         None
     );
 }
+
+/// **A member's branch is refused in spec.md's words, and no other branch or repo is** (M2,
+/// R-611).
+#[test]
+fn a_member_s_branch_is_refused_in_the_spec_s_words_and_no_other() {
+    let (plane, _clone) = project_with_a_change("main");
+    assert_eq!(
+        merge_alone_refused(plane.path(), "ws", "api", "change/billing-v2").as_deref(),
+        Some(
+            "Not merged: this branch is part of the change “billing-v2”. Land the change to \
+             merge its branches in order."
+        )
+    );
+    for (ws, repo, branch) in [
+        ("ws", "api", "main"),
+        ("ws", "web", "change/billing-v2"),
+        ("other", "api", "change/billing-v2"),
+    ] {
+        assert_eq!(
+            merge_alone_refused(plane.path(), ws, repo, branch),
+            None,
+            "{ws} {repo} {branch}"
+        );
+    }
+}

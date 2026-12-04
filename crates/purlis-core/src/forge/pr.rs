@@ -166,8 +166,8 @@ pub fn request_page_between(kind: Kind) -> &'static str {
 
 /// **A request's checks, as a page on its forge** (M2, See check): GitHub's
 /// `/pull/<n>/checks`, GitLab's `/-/merge_requests/<n>/pipelines`, on the host the plane
-/// declares for the clone's origin. Only built from the forge's host, the repository's path and
-/// the number: nothing a chat or a cache wrote reaches it.
+/// declares for the clone's origin. The host is the plane's; only the path comes from the clone,
+/// and the number from the row.
 pub fn checks_page(forge: &Forge, path: &str, number: u64) -> String {
     let checks = match forge.kind {
         Kind::GitHub => "checks",

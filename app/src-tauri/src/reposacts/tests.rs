@@ -329,28 +329,169 @@ fn a_pull_that_stops_on_a_conflict_puts_the_clone_back() {
     assert_eq!(git(&clone, &["symbolic-ref", "--short", "HEAD"]), "main");
 }
 
-/// **Merge when checks pass is pinned to the folder's own commit** (M2, R-300): the forge's
-/// head is taken only where it is the branch's commit here; a commit pushed since is refused.
-#[test]
-fn merge_when_checks_pass_takes_only_the_commit_the_folder_has() {
-    let (_dir, root, clone, _origin) = plane();
-    let added = worktree::add(&root, "alpha", "thing", "piece", None).unwrap();
-    commit(&added.path, "fix");
-    let here = git(&added.path, &["rev-parse", "HEAD"]);
+/// A forge that answers one request and records every ask to merge it.
+struct FakeForge {
+    request: Option<purlis_core::forge::pr::Request>,
+    head: String,
+    answer: AutoMerge,
+    asked: std::cell::RefCell<Vec<(u64, String)>>,
+}
 
+impl FakeForge {
+    fn with(state: purlis_core::forge::pr::State, head: &str, answer: AutoMerge) -> FakeForge {
+        FakeForge {
+            request: Some(purlis_core::forge::pr::Request {
+                number: 12,
+                url: "https://github.com/acme/api/pull/12".to_owned(),
+                state,
+                head: head.to_owned(),
+                base: Some("main".to_owned()),
+                mergeable: purlis_core::forge::pr::Mergeable::Clean,
+            }),
+            head: head.to_owned(),
+            answer,
+            asked: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl AutoMergeForge for FakeForge {
+    fn kind(&self) -> purlis_core::forge::Kind {
+        purlis_core::forge::Kind::GitHub
+    }
+    fn by_head(&self, _branch: &str) -> Result<Option<purlis_core::forge::pr::Request>, String> {
+        Ok(self.request.clone())
+    }
+    fn head(&self, _request: &purlis_core::forge::pr::Pr) -> Result<String, String> {
+        Ok(self.head.clone())
+    }
+    fn request_auto_merge(
+        &self,
+        request: &purlis_core::forge::pr::Pr,
+        head: &str,
+    ) -> Result<AutoMerge, String> {
+        self.asked
+            .borrow_mut()
+            .push((request.number, head.to_owned()));
+        Ok(self.answer.clone())
+    }
+}
+
+const SHOWN: &str = "1111111111111111111111111111111111111111";
+
+/// **Merge when checks pass asks the forge at exactly the commit the person was shown** (M2,
+/// R-300): the open request's head, when it is the row's commit, is the one named to the forge;
+/// a request moved since is refused and nothing is asked.
+#[test]
+fn merge_when_checks_pass_is_pinned_to_the_commit_shown() {
+    use purlis_core::forge::pr::State;
+    let forge = FakeForge::with(State::Open, SHOWN, AutoMerge::Queued);
     assert_eq!(
-        at_the_folder_s_commit(&clone, &added.branch, &here, "#12"),
-        Ok(())
+        merge_when_checks_pass_with(&forge, "fix", SHOWN),
+        Ok("#12 merges once its checks pass, at the commit it is at now.".to_owned())
     );
-    let pushed_since = "f".repeat(40);
-    let refused = at_the_folder_s_commit(&clone, &added.branch, &pushed_since, "#12");
+    assert_eq!(*forge.asked.borrow(), vec![(12, SHOWN.to_owned())]);
+
+    let moved = FakeForge::with(State::Open, &"2".repeat(40), AutoMerge::Queued);
     assert_eq!(
-        refused,
+        merge_when_checks_pass_with(&moved, "fix", SHOWN),
         Err(
-            "Not set to merge: #12 is at a commit this folder does not have, pushed since. Look \
-             at what was pushed, then press Merge when checks pass again."
+            "Not set to merge: #12 is at a commit you were not shown, pushed since. Look at what \
+             was pushed, then press Merge when checks pass again."
                 .to_owned()
         )
     );
-    assert!(at_the_folder_s_commit(&clone, "no-such-branch", &here, "#12").is_err());
+    assert!(
+        moved.asked.borrow().is_empty(),
+        "nothing asked of a moved request"
+    );
+}
+
+/// **Only an open request is asked to merge** (M2, R-300): a merged, a closed or a missing one
+/// is refused and the forge is never asked.
+#[test]
+fn merge_when_checks_pass_asks_only_about_an_open_request() {
+    use purlis_core::forge::pr::State;
+    for state in [State::Closed, State::Merged { commit: None }] {
+        let forge = FakeForge::with(state.clone(), SHOWN, AutoMerge::Queued);
+        assert_eq!(
+            merge_when_checks_pass_with(&forge, "fix", SHOWN),
+            Err(
+                "No open pull request merges fix, so there is nothing to merge when checks \
+                 pass. Open one first."
+                    .to_owned()
+            ),
+            "{state:?}"
+        );
+        assert!(forge.asked.borrow().is_empty(), "{state:?}");
+    }
+    let mut none = FakeForge::with(State::Open, SHOWN, AutoMerge::Queued);
+    none.request = None;
+    assert!(merge_when_checks_pass_with(&none, "fix", SHOWN).is_err());
+    assert!(none.asked.borrow().is_empty());
+}
+
+/// **Each forge answer has its own words** (M2, R-300): queued, a merge train, not queued with
+/// the forge's reason, and no auto-merge on the repo, each with what to do.
+#[test]
+fn merge_when_checks_pass_says_each_forge_answer() {
+    use purlis_core::forge::backend::{Capability, Reason, Unavailable};
+    use purlis_core::forge::pr::State;
+    let said = |answer| {
+        merge_when_checks_pass_with(&FakeForge::with(State::Open, SHOWN, answer), "fix", SHOWN)
+    };
+    assert_eq!(
+        said(AutoMerge::JoinedTrain),
+        Ok(
+            "#12 joined its merge train, and merges in its turn once the train's checks pass."
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        said(AutoMerge::NotQueued("no checks to wait for".to_owned())),
+        Err(
+            "#12 was not set to merge: no checks to wait for. Nothing was merged. Use Merge once \
+             its checks have passed."
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        said(AutoMerge::Unavailable(Unavailable::because(
+            Capability::AutoMerge,
+            Reason::NotAllowed("off".to_owned())
+        ))),
+        Err(
+            "The forge offers no merge when checks pass for this repo: its setting is off, or \
+             its plan has none. Nothing was asked of #12. Turn on auto-merge in the repository's \
+             settings, or use Merge once its checks have passed."
+                .to_owned()
+        )
+    );
+}
+
+/// **Wire again refuses a folder reached through a linked parent** (M2, R-300): the folder's
+/// own parent, `.worktrees/<repo>`, swapped for a link to somewhere else, is refused as the
+/// folder itself is, and nothing is written there.
+#[cfg(unix)]
+#[test]
+fn wire_again_refuses_a_folder_whose_parent_is_a_link_out() {
+    let (dir, root, _clone, _origin) = plane();
+    std::fs::create_dir_all(root.join(".claude")).unwrap();
+    std::fs::write(
+        root.join(".claude/settings.json"),
+        r#"{"permissions":{"deny":["Bash(rm -rf /)"]}}"#,
+    )
+    .unwrap();
+    let added = worktree::add(&root, "alpha", "thing", "piece", None).unwrap();
+    let parent = added.path.parent().unwrap().to_path_buf();
+    let outside = dir.path().join("outside");
+    std::fs::rename(&parent, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &parent).unwrap();
+    let wired = outside.join("piece/.claude/settings.json");
+    std::fs::remove_file(&wired).unwrap();
+
+    let said = wire_in(&root, "alpha", "thing", "piece");
+
+    assert!(said.is_err(), "{said:?}");
+    assert!(!wired.exists(), "nothing written through the link");
 }

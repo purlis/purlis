@@ -25,6 +25,7 @@
 
 use std::path::Path;
 
+use purlis_core::forge::Kind;
 use purlis_core::forge::pr::{self, AutoMerge};
 use purlis_core::hookwire::UpdateStep;
 use purlis_core::repocmd::Say;
@@ -107,12 +108,8 @@ fn put_back_if_stopped(root: &Path, ws: &str, repo: &str, clone: &pieceupdate::C
 /// with the sentence that names the path and the repair.
 pub(crate) fn wire_in(root: &Path, ws: &str, repo: &str, piece: &str) -> Result<String, String> {
     let _turn = crate::worktrees::turn(root, ws, repo)?;
-    let folder = worktree::path_for(root, ws, repo, piece).map_err(|why| why.in_window())?;
-    // Confined before anything is written, as a cut confines its own (guest::wire leaves that
-    // to its caller): a folder reached through a link out of the workspace is never wired.
-    let folder = worktree::confine::within_workspace(root, ws, &folder).map_err(|why| {
-        format!("Not wired: {why}. purlis writes the project's layer only inside the workspace.")
-    })?;
+    // Confined per guest::wire's contract, and written through the path that was checked.
+    let folder = worktree::confined(root, ws, repo, piece).map_err(|why| why.in_window())?;
     if !folder.is_dir() {
         return Err(format!(
             "The folder of '{piece}' is not there, so there is nothing to wire. Use New folder \
@@ -140,35 +137,43 @@ pub(crate) fn check_page_in(
     Ok(pr::checks_page(&on.forge, &on.path, request))
 }
 
-/// **Merge when checks pass is pinned to what the person has** (#1511's rule): the request's
-/// head, `forge_head`, must be `branch`'s own commit in `clone`, never whatever the forge has by
-/// the press, else a commit pushed since would merge unseen.
-pub(crate) fn at_the_folder_s_commit(
-    clone: &Path,
-    branch: &str,
-    forge_head: &str,
-    named: &str,
-) -> Result<(), String> {
-    let here = worktree::git::run(
-        clone,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}^{{commit}}"),
-        ],
-        worktree::git::READ,
-    )
-    .ok()
-    .filter(|run| run.ok())
-    .map(|run| run.line().trim().to_owned());
-    if here.as_deref() == Some(forge_head) {
-        Ok(())
-    } else {
-        Err(format!(
-            "Not set to merge: {named} is at a commit this folder does not have, pushed since. \
-             Look at what was pushed, then press Merge when checks pass again."
-        ))
+/// **What Merge when checks pass asks of a forge**: the request on a branch, the commit the
+/// forge has it at, and the ask to merge it at that commit once its checks pass. The seam its
+/// tests fake; [`OnTheForge`] is the real one.
+pub(crate) trait AutoMergeForge {
+    /// Whose words name a request: `#12` and "pull request", or `!12` and "merge request".
+    fn kind(&self) -> Kind;
+    fn by_head(&self, branch: &str) -> Result<Option<pr::Request>, String>;
+    fn head(&self, request: &pr::Pr) -> Result<String, String>;
+    fn request_auto_merge(&self, request: &pr::Pr, head: &str) -> Result<AutoMerge, String>;
+}
+
+/// The repo's own forge, asked with the window's login.
+struct OnTheForge {
+    on: pr::Repo,
+    backend: Box<dyn purlis_core::forge::ForgeBackend>,
+    caller: purlis_core::forge::Caller,
+}
+
+impl AutoMergeForge for OnTheForge {
+    fn kind(&self) -> Kind {
+        self.on.forge.kind
+    }
+    fn by_head(&self, branch: &str) -> Result<Option<pr::Request>, String> {
+        self.backend
+            .by_head(&self.caller, &self.on.path, branch)
+            .map_err(|why| why.to_string())
+    }
+    fn head(&self, request: &pr::Pr) -> Result<String, String> {
+        self.backend
+            .head(&self.caller, &self.on.path, request)
+            .map(|at| at.sha)
+            .map_err(|why| why.to_string())
+    }
+    fn request_auto_merge(&self, request: &pr::Pr, head: &str) -> Result<AutoMerge, String> {
+        self.backend
+            .request_auto_merge(&self.caller, &self.on.path, request, head)
+            .map_err(|why| why.to_string())
     }
 }
 
@@ -190,28 +195,25 @@ pub(crate) fn merge_when_checks_pass_in(
     forge()
 }
 
-/// **The forge asked to merge `branch`'s open request once its checks pass**, pinned to the
-/// head the forge has on it, and only where that is the branch's own commit in the clone, so a
-/// commit pushed elsewhere is never merged unseen
-/// ([`purlis_core::forge::backend::Requests::request_auto_merge`]).
-fn merge_when_checks_pass_on_the_forge(
-    root: &Path,
-    ws: &str,
-    repo: &str,
+/// **The forge asked to merge `branch`'s open request once its checks pass, at `seen`**, the
+/// commit the person was shown on the row, and only while the forge has the request at exactly
+/// that commit: a commit pushed since is refused and never merged unseen (#1511's rule, as a
+/// task's merge refuses a branch that moved). The ask names that commit to the forge
+/// ([`purlis_core::forge::backend::Requests::request_auto_merge`]), so a later push is not
+/// taken either. A request that is not open is never asked about.
+pub(crate) fn merge_when_checks_pass_with(
+    forge: &dyn AutoMergeForge,
     branch: &str,
+    seen: &str,
 ) -> Result<String, String> {
-    let clone = repofolder::folder(root, ws, repo).map_err(|why| why.to_string())?;
-    let on = pr::Repo::of_clone(root, &clone)?;
-    let kind = on.forge.kind;
-    let caller = purlis_core::forge::Caller::window();
-    let forge = on.backend();
+    let kind = forge.kind();
     let open = forge
-        .by_head(&caller, &on.path, branch)
-        .map_err(|why| why.to_string())?
+        .by_head(branch)?
         .filter(|request| request.state == pr::State::Open)
         .ok_or_else(|| {
             format!(
-                "No open {} merges {branch}, so there is nothing to merge when checks pass.",
+                "No open {} merges {branch}, so there is nothing to merge when checks pass. \
+                 Open one first.",
                 kind.request_noun()
             )
         })?;
@@ -220,14 +222,14 @@ fn merge_when_checks_pass_on_the_forge(
         number: open.number,
         url: open.url,
     };
-    let head = forge
-        .head(&caller, &on.path, &request)
-        .map_err(|why| why.to_string())?;
-    at_the_folder_s_commit(&clone, branch, &head.sha, &named)?;
-    match forge
-        .request_auto_merge(&caller, &on.path, &request, &head.sha)
-        .map_err(|why| why.to_string())?
-    {
+    let head = forge.head(&request)?;
+    if head != seen {
+        return Err(format!(
+            "Not set to merge: {named} is at a commit you were not shown, pushed since. Look \
+             at what was pushed, then press Merge when checks pass again."
+        ));
+    }
+    match forge.request_auto_merge(&request, &head)? {
         AutoMerge::Queued => Ok(format!(
             "{named} merges once its checks pass, at the commit it is at now."
         )),
@@ -235,13 +237,34 @@ fn merge_when_checks_pass_on_the_forge(
             "{named} joined its merge train, and merges in its turn once the train's checks pass."
         )),
         AutoMerge::NotQueued(why) => Err(format!(
-            "{named} was not set to merge: {why}. Nothing was merged."
+            "{named} was not set to merge: {why}. Nothing was merged. Use Merge once its checks \
+             have passed."
         )),
         AutoMerge::Unavailable(_) => Err(format!(
             "The forge offers no merge when checks pass for this repo: its setting is off, or \
-             its plan has none. Nothing was asked of {named}."
+             its plan has none. Nothing was asked of {named}. Turn on auto-merge in the \
+             repository's settings, or use Merge once its checks have passed."
         )),
     }
+}
+
+/// [`merge_when_checks_pass_with`] on the repo's own forge.
+fn merge_when_checks_pass_on_the_forge(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+    seen: &str,
+) -> Result<String, String> {
+    let clone = repofolder::folder(root, ws, repo).map_err(|why| why.to_string())?;
+    let on = pr::Repo::of_clone(root, &clone)?;
+    let backend = on.backend();
+    let forge = OnTheForge {
+        on,
+        backend,
+        caller: purlis_core::forge::Caller::window(),
+    };
+    merge_when_checks_pass_with(&forge, branch, seen)
 }
 
 /// The lines a verb said, as the window is told them.
@@ -299,7 +322,9 @@ pub(crate) async fn repo_folder_wire_again(
     .await
 }
 
-/// **See check**: the page of request `request`'s checks on the repo's forge.
+/// **See check**: the page of request `request`'s checks on the repo's forge. `request` is a
+/// `u32`, as the row's `RequestRef` gives it to the window (a JavaScript number), widened to the
+/// core's `u64`.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn repo_check_page(
@@ -317,7 +342,8 @@ pub(crate) async fn repo_check_page(
 }
 
 /// **Merge when checks pass**: the forge asked to merge `branch`'s open request once its checks
-/// pass, at the head it has now. Refused for a change's branch (R-611).
+/// pass, at `seen`, the commit the row showed, and refused where the forge has it at any other.
+/// Refused for a change's branch (R-611).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn repo_branch_merge_when_checks_pass(
@@ -326,6 +352,7 @@ pub(crate) async fn repo_branch_merge_when_checks_pass(
     workspace: String,
     repo: String,
     branch: String,
+    seen: String,
 ) -> Result<String, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
@@ -333,7 +360,7 @@ pub(crate) async fn repo_branch_merge_when_checks_pass(
         "asking the forge to merge when checks pass",
         move || {
             merge_when_checks_pass_in(&root, &workspace, &repo, &branch, || {
-                merge_when_checks_pass_on_the_forge(&root, &workspace, &repo, &branch)
+                merge_when_checks_pass_on_the_forge(&root, &workspace, &repo, &branch, &seen)
             })
         },
     )

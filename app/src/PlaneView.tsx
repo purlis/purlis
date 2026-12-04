@@ -6965,12 +6965,17 @@ export const PlaneView = memo(function PlaneView({
         if (!answer.ok) return answer;
         return openUrl(answer.data).then(
           (): Ran => ({ ok: true }),
-          (): Ran => ({ ok: false, refused: "The browser didn't open. Try again." }),
+          (): Ran => ({ ok: false, refused: "The browser did not open. Try again." }),
         );
       },
-      mergeWhenChecksPass: async (workspace: string, repo: string, branch: string) => {
+      mergeWhenChecksPass: async (
+        workspace: string,
+        repo: string,
+        branch: string,
+        seen: string,
+      ) => {
         const answer = await ran(() =>
-          commands.repoBranchMergeWhenChecksPass(plane, workspace, repo, branch),
+          commands.repoBranchMergeWhenChecksPass(plane, workspace, repo, branch, seen),
         );
         return answer.ok ? said(answer.data) : answer;
       },

@@ -6038,9 +6038,10 @@ export const commands = {
 	repoCheckPage: (plane: PlaneId, workspace: string, repo: string, request: number) => typedError<string, string>(__TAURI_INVOKE("repo_check_page", { plane, workspace, repo, request })),
 	/**
 	 *  **Merge when checks pass**: the forge asked to merge `branch`'s open request once its checks
-	 *  pass, at the head it has now. Refused for a change's branch (R-611).
+	 *  pass, at `seen`, the commit the row showed, and refused where the forge has it at any other.
+	 *  Refused for a change's branch (R-611).
 	 */
-	repoBranchMergeWhenChecksPass: (plane: PlaneId, workspace: string, repo: string, branch: string) => typedError<string, string>(__TAURI_INVOKE("repo_branch_merge_when_checks_pass", { plane, workspace, repo, branch })),
+	repoBranchMergeWhenChecksPass: (plane: PlaneId, workspace: string, repo: string, branch: string, seen: string) => typedError<string, string>(__TAURI_INVOKE("repo_branch_merge_when_checks_pass", { plane, workspace, repo, branch, seen })),
 	/**
 	 *  **The change `branch` belongs to**, which Land the change… lands: `None` where none names
 	 *  it. Read from the change records alone, as the row's act and the refusal read it.

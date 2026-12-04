@@ -2170,6 +2170,16 @@ pub fn merge(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Merged, 
     merge_at(plane, ws, repo, piece, None)
 }
 
+/// **The folder of `piece`, confined for a caller that writes into it** (the contract
+/// [`crate::guest::wire`] states): no relocated worktrees, inside workspace `ws`, and reached
+/// through no link, the same checks [`merge_at`] makes. Answers the path that was checked, which
+/// is the one to write through.
+pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<PathBuf, Refusal> {
+    relocation_refusal(plane)?;
+    let path = path_for(plane, ws, repo, piece)?;
+    Ok(within_workspace(plane, ws, &path)?)
+}
+
 /// Whether `commit` is a full commit id as git prints one: 40 or 64 lowercase hex digits.
 fn full_commit_id(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64)

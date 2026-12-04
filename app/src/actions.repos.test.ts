@@ -43,7 +43,7 @@ function row(more: Partial<FolderRow> = {}): FolderRow {
     size: { kind: "not_measured" },
     untouched_since: null,
     owner: null,
-    last_commit: null,
+    last_commit: { sha: SHOWN, subject: "Fix the login", at: "2026-12-01T00:00:00Z" },
     request: { number: 12, open: true },
     ahead: 2,
     behind: 0,
@@ -64,6 +64,9 @@ function row(more: Partial<FolderRow> = {}): FolderRow {
     ...more,
   } as FolderRow;
 }
+
+/** The commit a row showed, the one Merge when checks pass is pinned to. */
+const SHOWN = "1111111111111111111111111111111111111111";
 
 const at = (more: Partial<FolderRow> = {}): ReposActAt => ({
   plane: "/plane",
@@ -143,12 +146,13 @@ describe("each_act_calls_its_carrier (R-300, design §7.1's act table)", () => {
     expect(carrier("pushCommits")).toHaveBeenCalledWith(cut);
   });
 
-  it("Merge when checks pass calls mergeWhenChecksPass with the row's branch", async () => {
+  it("Merge when checks pass calls mergeWhenChecksPass with the row's branch and the commit it showed", async () => {
     const carrier = await pressed("mergeWhenChecksPass", at());
     expect(carrier("mergeWhenChecksPass")).toHaveBeenCalledWith(
       "alpha",
       "api",
       "purlis/alpha/fix-login",
+      SHOWN,
     );
   });
 
@@ -204,6 +208,7 @@ describe("each_act_calls_its_carrier (R-300, design §7.1's act table)", () => {
     expect(reposActDoes("openCheck", at({ request: null }))).toBeUndefined();
     expect(reposActDoes("pushCommits", at({ piece: null }))).toBeUndefined();
     expect(reposActDoes("mergeWhenChecksPass", at({ branch: null }))).toBeUndefined();
+    expect(reposActDoes("mergeWhenChecksPass", at({ last_commit: null }))).toBeUndefined();
     expect(reposActDoes("nonsense", at())).toBeUndefined();
   });
 });
