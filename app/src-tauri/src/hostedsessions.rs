@@ -153,10 +153,22 @@ const HOST_LINK: &str = "the session host's link";
 const HOST_ANSWER: &str = "the session host's answer";
 
 /// **Who is open, as the host answered it** (H1.1): each chat it runs that has not ended, by its
-/// own id, holds what it claimed, and one whose id the host minted may have made any claim whose
-/// chat is not open by its id, so each folder such a claim names is kept (#8867); every chat,
-/// ended or not, stands in its folder until its tab closes.
-fn who_is_open_in(chats: Vec<session::OpenChat>) -> OpenChats {
+/// own id, holds what it claimed; every chat, ended or not, stands in its folder until its tab
+/// closes. The host names a chat only where its start did: one the window composed it names by
+/// the window's id where `known` has it by its number (#8926). One neither names may have made
+/// any claim whose chat is not open by its id, so each folder such a claim names is kept
+/// (#8867).
+fn who_is_open_in(
+    chats: Vec<session::OpenChat>,
+    known: impl Fn(u32) -> Option<String>,
+) -> OpenChats {
+    let chats: Vec<session::OpenChat> = chats
+        .into_iter()
+        .map(|chat| session::OpenChat {
+            chat: chat.chat.or_else(|| known(chat.number)),
+            ..chat
+        })
+        .collect();
     let running = || chats.iter().filter(|chat| !chat.ended);
     OpenChats {
         live: Some(
@@ -553,6 +565,15 @@ pub struct Connection {
     /// Ends the browsers the window started on a pool once it is untrusted (D-2050-28), on the
     /// window's own: told the pool, off no link's thread.
     ending_browsers: Mutex<Option<EndingBrowsers>>,
+}
+
+/// **Whether a start's forge route goes unread by a host of `version`** (#8734): one before
+/// [`session::CARRIES_FORGE_ROUTE`] ignores it, and the route made for it serves nothing.
+fn ignores_its_forge_route(
+    version: purlis_session_protocol::version::Version,
+    carried: bool,
+) -> bool {
+    carried && version < session::CARRIES_FORGE_ROUTE
 }
 
 /// **Whether a host lists every program it holds for the window on a link** (`ProgramsOf`,
@@ -2904,13 +2925,22 @@ impl HostLink {
     /// refuses it as a command it does not know: [`HostUnknown::HostTooOld`]. Any other failure
     /// is the link's or the hold's, the project not held on it any more included, as after the
     /// host's restart, or the host's refusal of a chat standing in a folder it cannot name:
-    /// [`HostUnknown::LinkLost`]. The asker bounds the wait.
-    pub(crate) fn ask_who_is_open(&self, project: &str, said: purlis_core::sweep::sweeper::Said) {
+    /// [`HostUnknown::LinkLost`]. The asker bounds the wait. A chat the host leaves unnamed is
+    /// named by the window's id for the program it runs under that number in `running`, as it
+    /// is once the answer comes ([`SessionHost::known_as`], #8926).
+    fn ask_who_is_open(
+        &self,
+        project: &str,
+        running: Arc<Mutex<HashMap<u32, Program>>>,
+        said: purlis_core::sweep::sweeper::Said,
+    ) {
         let client = Arc::clone(&self.client);
         let project = project.to_owned();
         self.runtime.spawn(async move {
             said(match client.open_chats_of(&project).await {
-                Ok(chats) => Ok(who_is_open_in(chats)),
+                Ok(chats) => Ok(who_is_open_in(chats, |number| {
+                    lock(&running).get(&number)?.chat.clone()
+                })),
                 Err(why) => Err(match why.refusal() {
                     Some(refused) if refused.code == session::UNKNOWN_COMMAND => {
                         HostUnknown::HostTooOld
@@ -4330,6 +4360,14 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 /// to), or refused.
 async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
+    // The runner this link reached, looked up at its first forge stream and kept for the link.
+    #[cfg(feature = "forge-wiring")]
+    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new(move || {
+        let config = purlis_core::machine::config_root()?;
+        crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+    }));
+    #[cfg(not(feature = "forge-wiring"))]
+    let link = reached;
     while let Ok(stream) = views.accept().await {
         let reader = match viewer.accept_any(stream).await {
             Ok(Opened::View(reader)) => reader,
@@ -4342,7 +4380,7 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
                 continue;
             }
             Ok(Opened::Forge(header, stream)) => {
-                serve_forge_stream(reached.clone(), header, stream);
+                serve_forge_stream(&link, header, stream);
                 continue;
             }
             Err(_) => continue,
@@ -4363,25 +4401,29 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
 }
 
 /// **A runner chat's forge call** (#8734): served on a task of its own through this window's
-/// routes, as sent by the runner `reached` names, or answered refused.
+/// routes, as sent by the runner `link` reached, or answered refused.
+#[cfg(feature = "forge-wiring")]
 fn serve_forge_stream(
-    reached: Option<String>,
+    link: &Arc<crate::forgeroute::forwarded::LinkPeer>,
     header: purlis_session_protocol::forge::Header,
     stream: purlis_session_protocol::link::Stream,
 ) {
-    #[cfg(feature = "forge-wiring")]
+    let link = Arc::clone(link);
     tokio::spawn(crate::forgeroute::forwarded::serve(
         crate::forgeroute::routes(),
-        move || {
-            let config = purlis_core::machine::config_root()?;
-            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
-        },
+        move || link.peer(),
         header,
         stream,
     ));
-    // Without the forge route in this build, the stream is dropped, which ends it for the runner.
-    #[cfg(not(feature = "forge-wiring"))]
-    let _ = (reached, header, stream);
+}
+
+/// Without the forge route in this build, the stream is dropped, which ends it for the runner.
+#[cfg(not(feature = "forge-wiring"))]
+fn serve_forge_stream(
+    _: &Option<String>,
+    _: purlis_session_protocol::forge::Header,
+    _: purlis_session_protocol::link::Stream,
+) {
 }
 
 /// Draw one stream of a view into its pane, each chunk handed over as the bytes it is (#4745),
@@ -4875,6 +4917,10 @@ struct Program {
     process: Option<u32>,
     /// The views the window has open on it, by the number the host gave each.
     views: Vec<u32>,
+    /// The window's own id for its chat, as told by [`SessionHost::known_as`] (#8926): what the
+    /// host's answer of who is open names it by where its start named none. Never carried to
+    /// another program under the same number: each start lists one of its own.
+    chat: Option<String>,
 }
 
 /// A project's chats, run in the session host (#1998): [`SessionHost`] over the window's link.
@@ -6613,7 +6659,9 @@ impl SessionHost for HostedSessions {
         };
         drop(held);
         match self.link_open_now() {
-            Some(link) if link.id == on => link.ask_who_is_open(&project, said),
+            Some(link) if link.id == on => {
+                link.ask_who_is_open(&project, Arc::clone(&self.running), said);
+            }
             _ => said(Err(HostUnknown::LinkLost)),
         }
     }
@@ -6734,6 +6782,8 @@ impl SessionHost for HostedSessions {
                 Vec::new()
             },
             confinement: confinement.clone(),
+            // Its forge route on this desktop, which its runner opens its doors from (#8734).
+            forge: named.forge.clone(),
             ..StartProgram::of(project, ProgramKind::Harness)
         };
         let unheard = |confinement: &Option<String>| {
@@ -6741,6 +6791,7 @@ impl SessionHost for HostedSessions {
                 link.unhear(confinement);
             }
         };
+        let forge_ignored = ignores_its_forge_route(link.version(), named.forge.is_some());
         // How the host applied the sandbox to the run it composed, by its own record (#2692).
         let Begun {
             id,
@@ -6770,6 +6821,7 @@ impl SessionHost for HostedSessions {
                 armed_skills,
                 skills_not_there,
                 runner,
+                forge_ignored,
             });
         };
         let held = HeldInTheHost::new(confinement, Arc::clone(&link), true);
@@ -6793,6 +6845,7 @@ impl SessionHost for HostedSessions {
             armed_skills,
             skills_not_there,
             runner,
+            forge_ignored,
         })
     }
 
@@ -6932,6 +6985,13 @@ impl SessionHost for HostedSessions {
 
     fn process_id(&self, id: u32) -> Option<u32> {
         lock(&self.running).get(&id)?.process
+    }
+
+    /// Kept on the program the window runs under `id` now, and only while it does.
+    fn known_as(&self, id: u32, chat: &str) {
+        if let Some(program) = lock(&self.running).get_mut(&id) {
+            program.chat = Some(chat.to_owned());
+        }
     }
 
     /// Asked of a host of 1.80 or later only: one before refuses `note_strays`, and its chats'
@@ -7738,6 +7798,7 @@ impl HostedSessions {
                 id: program.to_owned(),
                 process: pid,
                 views: Vec::new(),
+                chat: None,
             },
         );
         // No hook reports a program dying: the host says so, as the operating system told it.
@@ -7752,8 +7813,13 @@ impl HostedSessions {
             Box::new(move |ending| {
                 // Only the program that ended: a chat closed and put back under its number is
                 // another program, which runs on.
+                // Nor is it named any more: a host started again may deal its number to a
+                // program of another chat, which it must not answer by this one's id (#8926).
                 match lock(&running).get_mut(&id) {
-                    Some(chat) if chat.id == ended => chat.process = None,
+                    Some(chat) if chat.id == ended => {
+                        chat.process = None;
+                        chat.chat = None;
+                    }
                     _ => return,
                 }
                 if let Some(relayed) = &relayed {
