@@ -2896,10 +2896,11 @@ mod network_log {
             // a count of commits between two (T1-41, Q277) are one call each on GitHub and none on
             // GitLab, and their scenes nine more on GitHub: a page each of kinds and a bad commit,
             // two pages, three full ones, and two compares. A repo's closed list (R-212) is one
-            // call on each, and its recorded 304 one more.
+            // call on each, and its recorded 304 one more. A branch's CI word and the commit it is
+            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL.
             let expected = match kind {
                 "github" => 114,
-                _ => 113,
+                _ => 114,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {
