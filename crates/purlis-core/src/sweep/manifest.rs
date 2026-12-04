@@ -533,6 +533,70 @@ fn opened(dir: &HeldDirectory, name: &str, read: &Stat) -> io::Result<HeldDirect
     Ok(held)
 }
 
+/// **The kept manifest, as each unlink of an in-place delete is checked against it** (A4.1,
+/// the #8881 review): what may go, by its path below the root.
+pub(crate) struct KeptIndex {
+    lines: std::collections::HashMap<String, KeptLine>,
+    /// File inodes judged under more than one name, whose change time an unlink moves.
+    linked: std::collections::HashSet<u64>,
+}
+
+impl KeptIndex {
+    /// The index of the kept manifest `kept`.
+    pub(crate) fn read(kept: &[u8]) -> io::Result<Self> {
+        let lines = kept_lines(kept)?;
+        let mut seen = std::collections::HashSet::new();
+        let linked = lines
+            .values()
+            .filter_map(|line| match line {
+                KeptLine::Entry { kind, ino, .. } if kind == "f" => Some(*ino),
+                _ => None,
+            })
+            .filter(|ino| !seen.insert(*ino))
+            .collect();
+        Ok(Self { lines, linked })
+    }
+
+    /// Whether `read`, at `rel` below the root, is what was judged there: `Ok(true)` for a
+    /// build output, which goes whole and is not looked into; `Ok(false)` for any other entry
+    /// as it was judged (a folder by its kind and inode, anything else also by its size and
+    /// modification time, and its change time unless it has more than one name); `Err` for
+    /// anything added or changed since.
+    pub(crate) fn allows(&self, rel: &str, read: &Stat) -> io::Result<bool> {
+        let differs = |why: &str| io::Error::other(format!("{rel} {why} since it was judged"));
+        match self.lines.get(rel) {
+            None => Err(differs("was added")),
+            Some(KeptLine::Output { dev, ino }) => {
+                if (read.dev, read.ino) == (*dev, *ino) {
+                    Ok(true)
+                } else {
+                    Err(differs("is another folder"))
+                }
+            }
+            Some(KeptLine::Entry {
+                kind: was,
+                size,
+                ino,
+                ctime,
+                mtime,
+            }) => {
+                if kind(read.kind) != was || read.ino != *ino {
+                    return Err(differs("is another entry"));
+                }
+                if read.kind == EntryKind::Folder {
+                    return Ok(false);
+                }
+                let many = read.links > 1 || self.linked.contains(&read.ino);
+                let ctime_moved = read.ctime_ns.to_string() != *ctime && !many;
+                if read.size != *size || read.mtime_ns.to_string() != *mtime || ctime_moved {
+                    return Err(differs("changed"));
+                }
+                Ok(false)
+            }
+        }
+    }
+}
+
 /// A kind, as a line spells it.
 fn kind(kind: EntryKind) -> &'static str {
     match kind {

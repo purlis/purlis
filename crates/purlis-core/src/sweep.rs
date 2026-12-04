@@ -2084,6 +2084,11 @@ pub struct Limits {
     pub deleter_lock_retry_most: Duration,
     /// How often the queue looks at its running children, on T1's clock (A4.1).
     pub deleter_poll: Duration,
+    /// The longest one deleting child runs before the queue stops it and its mark waits, as for
+    /// a held lock, on T1's clock (A4.1, the #8881 review).
+    pub deleter_runs_at_most: Duration,
+    /// The most bytes of a deleting child's standard error kept for the log (A4.1).
+    pub deleter_said_bytes: usize,
 }
 
 impl Limits {
@@ -2139,6 +2144,8 @@ impl Default for Limits {
             deleter_lock_retry: Duration::from_secs(30),
             deleter_lock_retry_most: MINUTE.saturating_mul(10),
             deleter_poll: Duration::from_millis(500),
+            deleter_runs_at_most: HOUR,
+            deleter_said_bytes: 4096,
         }
     }
 }

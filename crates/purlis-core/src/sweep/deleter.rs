@@ -302,8 +302,26 @@ impl Deleter for HeldWalk<'_> {
                 named()
             )));
         }
+        // A folder in place stands in the project, where anything may write while it goes:
+        // each unlink there is checked against its kept line first (the #8881 review). A trash
+        // entry is in purlis's own private place, which nothing else writes.
+        let in_place = entry.place.at == super::PlaceRoot::Plane;
+        let index = if in_place {
+            Some(
+                super::manifest::KeptIndex::read(entry.kept)
+                    .map_err(|why| changed(why.to_string()))?,
+            )
+        } else {
+            None
+        };
         deleting().map_err(NotDeleted::NotRecorded)?;
-        let bytes = empty(top, entry.dev, entry.depth).map_err(NotDeleted::Failed)?;
+        let bytes = empty(top, entry.dev, entry.depth, index.as_ref()).map_err(|why| {
+            if why.kind() == io::ErrorKind::InvalidData {
+                changed(why.to_string())
+            } else {
+                NotDeleted::Failed(why)
+            }
+        })?;
         // The entry itself, now empty: still the folder, read through its parent's handle.
         let read = above.stat(&name).map_err(NotDeleted::Failed)?;
         if (read.dev, read.ino) != (entry.dev, entry.ino) {
@@ -312,8 +330,14 @@ impl Deleter for HeldWalk<'_> {
                 named()
             )));
         }
-        writable_once(&above, &mut false, || above.remove_dir(&name))
-            .map_err(NotDeleted::Failed)?;
+        // The folder that holds a folder in place is the project's, never the mark's: it is never
+        // made writable, and a refusal there keeps the empty entry, as the system says why.
+        if in_place {
+            above.remove_dir(&name)
+        } else {
+            writable_once(&above, &mut false, || above.remove_dir(&name))
+        }
+        .map_err(NotDeleted::Failed)?;
         Ok(bytes)
     }
 }
@@ -339,7 +363,7 @@ pub(crate) fn output_away(
             "{name} is not the output that was cleared"
         )));
     }
-    let bytes = empty(top, dev, depth)?;
+    let bytes = empty(top, dev, depth, None)?;
     writable_once(above, &mut false, || above.remove_dir(name))?;
     Ok(bytes)
 }
@@ -348,6 +372,10 @@ pub(crate) fn output_away(
 struct Emptying {
     dir: HeldDirectory,
     name: String,
+    /// Its path below the entry's root, `""` for the root.
+    prefix: String,
+    /// Inside a build output, which goes whole, unchecked.
+    output: bool,
     names: Vec<String>,
     next: usize,
     /// Whether it was made writable already: once at most.
@@ -356,13 +384,21 @@ struct Emptying {
 
 /// **Everything below `top` deleted, deepest first** (see [`HeldWalk`], 3): by a stack of held
 /// folders, never deeper than `depth`, never into a device other than `dev`. The bytes of the
-/// files it unlinked.
-fn empty(top: HeldDirectory, dev: u64, depth: usize) -> io::Result<u64> {
+/// files it unlinked. With `kept`, each entry is checked against its kept line before it goes,
+/// and one added or changed since stops the delete with an `InvalidData` error.
+fn empty(
+    top: HeldDirectory,
+    dev: u64,
+    depth: usize,
+    kept: Option<&super::manifest::KeptIndex>,
+) -> io::Result<u64> {
     let mut bytes: u64 = 0;
     let names = top.names()?;
     let mut open = vec![Emptying {
         dir: top,
         name: String::new(),
+        prefix: String::new(),
+        output: false,
         names,
         next: 0,
         chmodded: false,
@@ -385,6 +421,17 @@ fn empty(top: HeldDirectory, dev: u64, depth: usize) -> io::Result<u64> {
             // Gone already: another deleter's, or the earlier one's, work.
             Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
             read => read?,
+        };
+        let rel = if at.prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{name}", at.prefix)
+        };
+        let output = match kept {
+            Some(kept) if !at.output => kept
+                .allows(&rel, &read)
+                .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why.to_string()))?,
+            _ => at.output,
         };
         if read.kind == EntryKind::Folder {
             if read.dev != dev {
@@ -409,6 +456,8 @@ fn empty(top: HeldDirectory, dev: u64, depth: usize) -> io::Result<u64> {
             open.push(Emptying {
                 dir: inside,
                 name,
+                prefix: rel,
+                output,
                 names,
                 next: 0,
                 chmodded: false,

@@ -22,7 +22,8 @@
 //!   read is left, nothing written, and the files kept.
 //!
 //! Its exit codes are its own, none of them 70, which the `Background` seam reads as the
-//! wrapper's refusal: [`DONE`], [`LATER`], [`LOCK_HELD`], [`REFUSED`] and [`USAGE`].
+//! wrapper's refusal: [`DONE`], [`LATER`], [`LOCK_HELD`], [`REFUSED`], [`UNREADABLE`] and
+//! [`USAGE`].
 
 use std::ffi::OsString;
 use std::io;
@@ -48,6 +49,9 @@ pub const LOCK_HELD: u8 = 75;
 pub const REFUSED: u8 = 77;
 /// Not started as the queue starts it: anything but one ULID.
 pub const USAGE: u8 = 64;
+/// Nothing deleted because the mark's record could not be read, or does not begin with its
+/// mark (`EX_DATAERR`): never counted as done, so A4.2's doctor row can tell it from a delete.
+pub const UNREADABLE: u8 = 65;
 
 /// **Why the child did nothing.**
 #[derive(Debug, thiserror::Error)]
@@ -237,7 +241,7 @@ pub fn run(
             },
             _ => {
                 return Outcome {
-                    code: DONE,
+                    code: UNREADABLE,
                     said: format!(
                         "mark {mark}'s record does not begin with its mark: nothing deleted"
                     ),
@@ -250,7 +254,7 @@ pub fn run(
         Ok(None) => return refused(Refused::NoSuchMark(mark)),
         Err(why) => {
             return Outcome {
-                code: DONE,
+                code: UNREADABLE,
                 said: format!("mark {mark}'s record cannot be read: nothing deleted ({why})"),
                 ended: Some(Ended::Nothing(format!("its record cannot be read: {why}"))),
             };
@@ -268,13 +272,7 @@ pub fn run(
         time: &clock,
         queue: None,
     };
-    let ended = by_the_child(
-        &records,
-        limits.manifest_depth,
-        &path,
-        &Mark { id: mark, folder },
-        now,
-    );
+    let ended = by_the_child(&records, limits, &path, &Mark { id: mark, folder }, now);
     let (code, said) = match &ended {
         Ended::Deleted(bytes) => (DONE, format!("mark {mark}: deleted, {bytes} bytes")),
         Ended::SetAside(why) => (DONE, format!("mark {mark}: set aside, {why:?}")),

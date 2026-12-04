@@ -83,6 +83,11 @@ pub trait Running: Send {
     fn exited(&mut self) -> io::Result<Option<Option<i32>>>;
     /// Stops it and waits for it to end, so its lock is let go of.
     fn stop(&mut self) -> io::Result<()>;
+    /// Once it has ended, what it said on its standard error, at most `most` bytes of it.
+    fn said(&mut self, most: usize) -> Option<String> {
+        let _ = most;
+        None
+    }
 }
 
 /// **What starts a child** (the spawn seam): the real one through
@@ -91,7 +96,8 @@ pub trait Spawner: Sync {
     fn start(&self, command: Command) -> io::Result<Box<dyn Running>>;
 }
 
-/// The real start: nothing on its input or output, its error text dropped.
+/// The real start: nothing on its input or output; its error text, the child's one line of why,
+/// kept for the log up to [`Limits::deleter_said_bytes`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Spawned;
 
@@ -110,6 +116,17 @@ impl Running for Process {
         }
         self.0.wait().map(drop)
     }
+
+    fn said(&mut self, most: usize) -> Option<String> {
+        use std::io::Read as _;
+        let stderr = self.0.stderr.take()?;
+        let mut said = Vec::new();
+        stderr
+            .take(u64::try_from(most).unwrap_or(u64::MAX))
+            .read_to_end(&mut said)
+            .ok()?;
+        Some(String::from_utf8_lossy(&said).trim_end().to_owned())
+    }
 }
 
 impl Spawner for Spawned {
@@ -117,7 +134,7 @@ impl Spawner for Spawned {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         Ok(Box::new(Process(crate::forklock::spawn(&mut command)?)))
     }
 }
@@ -158,6 +175,8 @@ struct Child {
     mark: ulid::Ulid,
     running: Box<dyn Running>,
     lowered: bool,
+    /// When it was started, on T1's monotonic clock.
+    started: u64,
 }
 
 /// **What one pass came to.**
@@ -172,6 +191,10 @@ pub struct Passed {
     pub plain: usize,
     /// How many throttled children were stopped at the floor.
     pub swapped: usize,
+    /// How many children ran past [`Limits::deleter_runs_at_most`] and were stopped.
+    pub overran: usize,
+    /// What each ended child said on its standard error, bounded.
+    pub said: Vec<(ulid::Ulid, String)>,
 }
 
 /// **The queue** (see the module).
@@ -307,6 +330,7 @@ impl<'a> Queue<'a> {
                         mark,
                         running,
                         lowered: true,
+                        started: self.time.monotonic(),
                     });
                 }
                 Err(why) => {
@@ -321,6 +345,7 @@ impl<'a> Queue<'a> {
             mark,
             running,
             lowered: false,
+            started: self.time.monotonic(),
         })
     }
 
@@ -344,20 +369,29 @@ impl<'a> Queue<'a> {
             };
             if at_floor {
                 // The throttled children stop; unthrottled ones go on with what is left.
-                for child in running.iter_mut().filter(|child| child.lowered) {
+                let mut kept = Vec::with_capacity(running.len());
+                for mut child in running.drain(..) {
+                    if !child.lowered {
+                        kept.push(child);
+                        continue;
+                    }
                     if let Err(why) = child.running.stop() {
                         tracing::warn!("purlis: a throttled deleter was not stopped: {why}");
+                        kept.push(child);
                         continue;
                     }
                     passed.swapped += 1;
                     match self.start(child.mark, false, &mut passed) {
-                        Ok(plain) => *child = plain,
+                        Ok(plain) => kept.push(plain),
                         Err(why) => {
+                            // Its mark keeps its place: it waits for a later pass.
                             tracing::warn!("purlis: an unthrottled deleter did not start: {why}");
-                            child.lowered = false;
+                            let held = attempts.get(&child.mark).copied().unwrap_or(0);
+                            back.push(self.after(child.mark, held, false));
                         }
                     }
                 }
+                running = kept;
             }
             let width = if at_floor {
                 self.limits.deleters_at_floor
@@ -387,7 +421,24 @@ impl<'a> Queue<'a> {
             for mut child in running.drain(..) {
                 let exited = match child.running.exited() {
                     Ok(None) => {
-                        still.push(child);
+                        let ran = now.saturating_sub(child.started);
+                        let most = u64::try_from(self.limits.deleter_runs_at_most.as_millis())
+                            .unwrap_or(u64::MAX);
+                        if ran < most {
+                            still.push(child);
+                            continue;
+                        }
+                        // Past its time: stopped, and its mark waits as for a held lock.
+                        tracing::warn!(mark = %child.mark, "purlis: a deleter ran too long and was stopped");
+                        if let Err(why) = child.running.stop() {
+                            tracing::warn!(
+                                "purlis: a deleter that ran too long was not stopped: {why}"
+                            );
+                        }
+                        passed.overran += 1;
+                        moved = true;
+                        let held = attempts.get(&child.mark).copied().unwrap_or(0);
+                        back.push(self.after(child.mark, held, true));
                         continue;
                     }
                     Ok(Some(code)) => code,
@@ -398,6 +449,14 @@ impl<'a> Queue<'a> {
                     }
                 };
                 moved = true;
+                if let Some(said) = child
+                    .running
+                    .said(self.limits.deleter_said_bytes)
+                    .filter(|said| !said.is_empty())
+                {
+                    tracing::info!(mark = %child.mark, "purlis: a deleter said: {said}");
+                    passed.said.push((child.mark, said));
+                }
                 let held = attempts.get(&child.mark).copied().unwrap_or(0);
                 match exited {
                     Some(70) if child.lowered && self.platform != Platform::Windows => {

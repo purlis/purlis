@@ -949,11 +949,12 @@ pub enum Ended {
 /// whose record cannot be read.
 pub fn by_the_child(
     records: &dyn super::super::Records,
-    depth: usize,
+    limits: &super::super::Limits,
     trash: &TrashPath<'_>,
     mark: &Mark,
     now: jiff::Timestamp,
 ) -> Ended {
+    let depth = limits.manifest_depth;
     let nothing = |why: &str| Ended::Nothing(why.to_owned());
     let steps = match records.steps_of(mark.id) {
         Ok(Some(steps)) => steps,
@@ -976,7 +977,7 @@ pub fn by_the_child(
     match steps.first() {
         Some(Step::Clearing { .. }) => {
             return if has(StepKind::Cleared) {
-                cleared_by_the_child(records, depth, trash, mark, &steps, now)
+                cleared_by_the_child(records, limits, trash, mark, &steps, now)
             } else {
                 nothing("its clearing has not ended")
             };
@@ -1058,17 +1059,72 @@ pub fn by_the_child(
     }
 }
 
+/// **Whether an entry of a cleared mark's folder is one of its `clearing_entry` lines**, from
+/// what reading it answered: its identity where it is a folder a line names, none where it is
+/// gone or not named, and the error where it could not be read, since an entry that cannot be
+/// read may be one a line names and is never passed over (R-141).
+fn cleared_names(
+    read: io::Result<purlis_same_user::Stat>,
+    named: &[(u64, u64)],
+) -> io::Result<Option<(u64, u64)>> {
+    let read = match read {
+        Ok(read) => read,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(why),
+    };
+    let id = (read.dev, read.ino);
+    Ok((read.kind == purlis_same_user::EntryKind::Folder && named.contains(&id)).then_some(id))
+}
+
 /// **A `cleared` mark's entries, deleted by identity** (R-141): in its mark folder in either
 /// trash place, each entry whose device and inode a `clearing_entry` line names, read through
 /// a held walk, `AT_SYMLINK_NOFOLLOW`; every other entry stays. Then `deleted`, with the bytes.
 fn cleared_by_the_child(
     records: &dyn super::super::Records,
-    depth: usize,
+    limits: &super::super::Limits,
     trash: &TrashPath<'_>,
     mark: &Mark,
     steps: &[Step],
     now: jiff::Timestamp,
 ) -> Ended {
+    let depth = limits.manifest_depth;
+    // Nothing of it is `deleted` while an entry could not be read or deleted: a full disk waits
+    // for the next run; anything else is a `forward_failed`, and at `Limits::set_aside_after` of
+    // them the mark is set aside as `CouldNotDelete` (R-145), so it is never retried for ever.
+    let failed = |what: String, why: io::Error| -> Ended {
+        let fail = FailWhy::of_io(&why);
+        let said = format!("{what}: {why}");
+        if fail == FailWhy::DiskFull {
+            return Ended::Later(said);
+        }
+        if let Err(not) = records.step(
+            mark,
+            Step::ForwardFailed {
+                ts: now.to_string(),
+                why: fail.clone(),
+            },
+        ) {
+            return Ended::Later(format!("{said}, and its failure was not recorded: {not}"));
+        }
+        if failures(steps) + 1 < limits.set_aside_after {
+            return Ended::Later(said);
+        }
+        let place = Place {
+            at: PlaceRoot::State,
+            path: format!("{}/{}", trash::DIR, mark.id),
+        };
+        let why = SetAsideWhy::CouldNotDelete(fail);
+        set_aside_in(
+            records,
+            mark,
+            now,
+            &place,
+            why.clone(),
+            &trash.places,
+            &mut |_| {},
+        );
+        Ended::SetAside(why)
+    };
     let named: Vec<(u64, u64)> = steps
         .iter()
         .filter_map(|step| match step {
@@ -1085,24 +1141,21 @@ fn cleared_by_the_child(
         let held = match folder.open_held(folder.root_in(&trash.places)) {
             Ok(held) => held,
             Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
-            Err(why) => return Ended::Later(format!("its trash could not be reached: {why}")),
+            Err(why) => return failed("its trash could not be reached".to_owned(), why),
         };
         let names = match held.names() {
             Ok(names) => names,
-            Err(why) => return Ended::Later(format!("its trash could not be listed: {why}")),
+            Err(why) => return failed("its trash could not be listed".to_owned(), why),
         };
         for name in names {
-            let Ok(read) = held.stat(&name) else {
-                continue;
+            let id = match cleared_names(held.stat(&name), &named) {
+                Ok(Some(id)) => id,
+                Ok(None) => continue,
+                Err(why) => return failed(format!("{name} could not be read"), why),
             };
-            if read.kind != purlis_same_user::EntryKind::Folder
-                || !named.contains(&(read.dev, read.ino))
-            {
-                continue;
-            }
-            match super::super::deleter::output_away(&held, &name, (read.dev, read.ino), depth) {
+            match super::super::deleter::output_away(&held, &name, id, depth) {
                 Ok(freed) => bytes = bytes.saturating_add(freed),
-                Err(why) => return Ended::Later(format!("{name} could not be deleted: {why}")),
+                Err(why) => return failed(format!("{name} could not be deleted"), why),
             }
         }
     }

@@ -592,8 +592,9 @@ fn never_indexed(trash: &PrivateDirectory) -> io::Result<()> {
 pub struct Leftover {
     /// The folder, as its trash place names it.
     pub path: std::path::PathBuf,
-    /// The bytes of the files below it, links not followed.
-    pub bytes: u64,
+    /// The bytes of the files below it, links not followed; `None` where some of it could not
+    /// be read, or it is deeper than the walk goes.
+    pub bytes: Option<u64>,
     /// A command that deletes it, for the person to run.
     pub command: String,
 }
@@ -601,8 +602,10 @@ pub struct Leftover {
 /// **The leftovers of the trash places `places`** ([`Leftover`]): each folder of their `trash/`
 /// whose name is not a mark with a record in `state`'s `removing/`. Read through held
 /// descriptors, `O_NOFOLLOW`; a trash place that is not there has none. Files beside the mark
-/// folders (the kept manifests, `.metadata_never_index`, the reserve) are not entries.
-pub fn leftovers(places: &[&Path], state: &Path) -> io::Result<Vec<Leftover>> {
+/// folders (the kept manifests, `.metadata_never_index`, the reserve) are not entries. An entry
+/// that cannot be read is passed over, said in the log, and never hides the others; a size is
+/// walked no deeper than `depth` (`Limits::manifest_depth`).
+pub fn leftovers(places: &[&Path], state: &Path, depth: usize) -> io::Result<Vec<Leftover>> {
     let records = state.join(super::intent::DIR);
     let mut found = Vec::new();
     for place in places {
@@ -612,8 +615,13 @@ pub fn leftovers(places: &[&Path], state: &Path) -> io::Result<Vec<Leftover>> {
             Err(why) => return Err(why),
         };
         for name in trash.names()? {
-            if trash.stat(&name)?.kind != EntryKind::Folder {
-                continue;
+            match trash.stat(&name) {
+                Ok(read) if read.kind == EntryKind::Folder => {}
+                Ok(_) => continue,
+                Err(why) => {
+                    tracing::warn!("purlis: a trash entry could not be read: {name}: {why}");
+                    continue;
+                }
             }
             let marked = ulid::Ulid::from_string(&name).is_ok()
                 && std::fs::symlink_metadata(records.join(format!("{name}.jsonl")))
@@ -622,7 +630,7 @@ pub fn leftovers(places: &[&Path], state: &Path) -> io::Result<Vec<Leftover>> {
                 continue;
             }
             let path = trash.path().join(&name);
-            let bytes = bytes_of(&trash, &name)?;
+            let bytes = bytes_of(&trash, &name, depth);
             let command = format!(
                 "rm -rf -- {}",
                 crate::shellseg::shell_quote(&path.to_string_lossy())
@@ -638,21 +646,41 @@ pub fn leftovers(places: &[&Path], state: &Path) -> io::Result<Vec<Leftover>> {
 }
 
 /// The bytes of the files below the folder `name` in `above`, walked through held descriptors,
-/// links not followed, never into another device.
-fn bytes_of(above: &HeldDirectory, name: &str) -> io::Result<u64> {
-    let top = above.open_dir(name)?;
-    let dev = top.identity()?.0;
+/// links not followed, never into another device, no deeper than `depth`. What waits is a
+/// folder's path below `name`, never an open handle, so a wide folder holds no more than a
+/// path's worth of descriptors open. `None` where any of it cannot be read, or is deeper.
+fn bytes_of(above: &HeldDirectory, name: &str, depth: usize) -> Option<u64> {
+    let top = above.open_dir(name).ok()?;
+    let dev = top.identity().ok()?.0;
     let mut bytes: u64 = 0;
-    let mut waiting = vec![top];
-    while let Some(dir) = waiting.pop() {
-        for name in dir.names()? {
-            let read = dir.stat(&name)?;
+    let mut waiting: Vec<Vec<String>> = vec![Vec::new()];
+    while let Some(rel) = waiting.pop() {
+        let opened = match rel.split_first() {
+            None => None,
+            Some((first, rest)) => {
+                let mut at = top.open_dir(first).ok()?;
+                for part in rest {
+                    at = at.open_dir(part).ok()?;
+                }
+                Some(at)
+            }
+        };
+        let dir = opened.as_ref().unwrap_or(&top);
+        for name in dir.names().ok()? {
+            let read = dir.stat(&name).ok()?;
             match read.kind {
                 EntryKind::File => bytes = bytes.saturating_add(read.size),
-                EntryKind::Folder if read.dev == dev => waiting.push(dir.open_dir(&name)?),
+                EntryKind::Folder if read.dev == dev => {
+                    if rel.len() + 1 >= depth {
+                        return None;
+                    }
+                    let mut below = rel.clone();
+                    below.push(name);
+                    waiting.push(below);
+                }
                 _ => {}
             }
         }
     }
-    Ok(bytes)
+    Some(bytes)
 }
