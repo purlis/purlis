@@ -132,12 +132,14 @@ pub(crate) struct Pull {
     pub(crate) mergeable: Mergeable,
 }
 
-/// **`mergeable`, null until computed** (§3.2): the base and head tips it was asked about, when
-/// the model first saw that pair, and the answer once the clock has moved past that moment.
+/// **`mergeable`, null until computed** (§3.2): the base and head tips it is about, when a read
+/// first asked about that pair (and was answered null), and the answer, which a read after the
+/// clock has moved past that first read gets. The first read after any move is null however
+/// long ago the move was (#8829's acceptance).
 #[derive(Default)]
 pub(crate) struct Mergeable {
     pub(crate) pair: (String, String),
-    pub(crate) noted: Duration,
+    pub(crate) asked: Option<Duration>,
     pub(crate) answer: Option<Merge>,
 }
 

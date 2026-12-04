@@ -321,6 +321,7 @@ fn mergeable_is_null_on_the_first_read_after_a_head_move_and_the_answer_after_a_
 
     let moved = fx.commit(&head, "b.txt", "b");
     fx.set("fix", &moved);
+    fx.tick();
     let after = fx.get(&format!("pulls/{n}")).body;
     assert_eq!(after["head"]["sha"], moved);
     assert_eq!(after["mergeable"], Value::Null, "the head moved");
@@ -331,7 +332,7 @@ fn mergeable_is_null_on_the_first_read_after_a_head_move_and_the_answer_after_a_
 }
 
 #[test]
-fn a_head_a_push_moved_is_unknown_from_the_push_and_known_once_the_clock_ticks_after_it() {
+fn a_head_a_push_moved_reads_null_first_even_after_a_clock_tick_and_the_answer_a_tick_later() {
     let fx = Fx::new();
     let head = fx.branch("fix", "a.txt", "a");
     let n = fx.open_pull("fix");
@@ -361,12 +362,20 @@ fn a_head_a_push_moved_is_unknown_from_the_push_and_known_once_the_clock_ticks_a
     assert_eq!(pushed.status, 200, "{}", pushed.body);
     assert_eq!(fx.forge.tip("fix").unwrap(), moved);
 
-    // GitHub starts computing when the push lands: a read after the clock has moved since sees
-    // the answer, never a null left over from before the push.
+    // The first read after a move is null however long ago the move was (#8829's acceptance), so
+    // a client that never retries a null cannot pass here; the answer comes a tick after it.
     fx.tick();
-    let read = fx.get(&format!("pulls/{n}")).body;
-    assert_eq!(read["head"]["sha"], moved);
-    assert_eq!(read["mergeable"], true);
+    let first = fx.get(&format!("pulls/{n}")).body;
+    assert_eq!(first["head"]["sha"], moved);
+    assert_eq!(first["mergeable"], Value::Null);
+    assert_eq!(first["mergeable_state"], "unknown");
+    assert_eq!(
+        fx.get(&format!("pulls/{n}")).body["mergeable"],
+        Value::Null,
+        "no tick since the null read"
+    );
+    fx.tick();
+    assert_eq!(fx.get(&format!("pulls/{n}")).body["mergeable"], true);
     fx.no_unknown();
 }
 
@@ -453,6 +462,104 @@ fn get_pulls_lists_newest_first_by_state_head_and_base_without_the_mergeable_fie
 }
 
 #[test]
+fn get_pulls_with_a_head_and_no_owner_ignores_the_filter_as_github_does() {
+    let fx = Fx::new();
+    fx.branch("a", "a.txt", "a");
+    fx.branch("b", "b.txt", "b");
+    let one = fx.open_pull("a");
+    let two = fx.open_pull("b");
+
+    assert_eq!(numbers(&fx.get("pulls?head=a").body), [two, one]);
+    assert!(numbers(&fx.get("pulls?head=other:a").body).is_empty());
+    fx.no_unknown();
+}
+
+#[test]
+fn get_pulls_sorts_by_update_oldest_first_unless_a_direction_says_otherwise() {
+    let fx = Fx::new();
+    fx.branch("a", "a.txt", "a");
+    fx.branch("b", "b.txt", "b");
+    let one = fx.open_pull("a");
+    fx.tick();
+    let two = fx.open_pull("b");
+    fx.tick();
+    fx.call(
+        "PATCH",
+        &format!("pulls/{one}"),
+        &json!({"title": "touched"}),
+    );
+
+    assert_eq!(numbers(&fx.get("pulls?sort=created").body), [two, one]);
+    assert_eq!(numbers(&fx.get("pulls?sort=updated").body), [two, one]);
+    assert_eq!(
+        numbers(&fx.get("pulls?sort=updated&direction=desc").body),
+        [one, two]
+    );
+    fx.no_unknown();
+}
+
+#[test]
+fn a_query_key_or_value_the_fake_does_not_model_is_an_unknown_row_naming_it() {
+    let fx = Fx::new();
+    fx.open_issue("a");
+
+    let assignee = fx.get("issues?state=all&assignee=octocat&creator=x");
+    let popular = fx.get("pulls?sort=popularity");
+    let one = fx.get("issues/1?per_page=5");
+
+    assert_eq!(assignee.status, 404, "{}", assignee.body);
+    assert_eq!(
+        assignee.body["unknown"],
+        "GET api.github.com/repos/acme/app/issues?assignee&creator"
+    );
+    assert_eq!(popular.status, 404, "{}", popular.body);
+    assert_eq!(one.status, 404, "{}", one.body);
+    assert_eq!(
+        fx.forge.unknown(),
+        [
+            "GET api.github.com/repos/acme/app/issues?assignee&creator",
+            "GET api.github.com/repos/acme/app/pulls?sort=popularity",
+            "GET api.github.com/repos/acme/app/issues/1?per_page",
+        ]
+    );
+}
+
+#[test]
+fn get_issues_reads_since_on_the_update_time_and_sorts_by_comments() {
+    let fx = Fx::new();
+    fx.open_issue("a");
+    fx.open_issue("b");
+    fx.open_issue("c");
+    fx.tick();
+    fx.call("POST", "issues/1/comments", &json!({"body": "x"}));
+    fx.call("POST", "issues/1/comments", &json!({"body": "y"}));
+    fx.call("POST", "issues/3/comments", &json!({"body": "z"}));
+
+    assert_eq!(
+        numbers(&fx.get("issues?since=2026-01-01T00:00:01Z").body),
+        [3, 1]
+    );
+    assert_eq!(
+        numbers(&fx.get("issues?since=2026-01-01T00:00:02Z").body),
+        Vec::<u64>::new()
+    );
+    assert_eq!(numbers(&fx.get("issues?sort=comments").body), [1, 3, 2]);
+    assert_eq!(
+        numbers(&fx.get("issues?sort=comments&direction=asc").body),
+        [2, 3, 1]
+    );
+    assert_eq!(numbers(&fx.get("issues?sort=created").body), [3, 2, 1]);
+    fx.no_unknown();
+
+    fx.get("issues?since=yesterday");
+    assert_eq!(
+        fx.forge.unknown(),
+        ["GET api.github.com/repos/acme/app/issues?since=yesterday"],
+        "a time the fake cannot read is unmodelled, not ignored"
+    );
+}
+
+#[test]
 fn patch_pulls_changes_its_title_body_state_and_base() {
     let fx = Fx::new();
     fx.branch("fix", "a.txt", "a");
@@ -477,6 +584,53 @@ fn patch_pulls_changes_its_title_body_state_and_base() {
     assert_eq!(
         fx.call("PATCH", "pulls/9", &json!({"title": "x"})).status,
         404
+    );
+    fx.no_unknown();
+}
+
+#[test]
+fn patch_pulls_checks_the_whole_patch_before_changing_any_of_it() {
+    let fx = Fx::new();
+    fx.branch("fix", "a.txt", "a");
+    fx.set("release", &fx.forge.tip("main").unwrap());
+    let n = fx.open_pull("fix");
+
+    let bad = validation(&fx.call(
+        "PATCH",
+        &format!("pulls/{n}"),
+        &json!({"base": "release", "title": "New", "state": "gone"}),
+    ));
+
+    assert_eq!(bad["field"], "state");
+    let read = fx.get(&format!("pulls/{n}")).body;
+    assert_eq!(read["base"]["ref"], "main", "the base did not move");
+    assert_eq!(read["title"], "Pull fix");
+    fx.no_unknown();
+}
+
+#[test]
+fn patch_pulls_ignores_labels_and_a_milestone_as_github_does() {
+    let fx = Fx::new();
+    fx.branch("fix", "a.txt", "a");
+    fx.call("POST", "milestones", &json!({"title": "M1"}));
+    let n = fx.open_pull("fix");
+
+    let set = fx.call(
+        "PATCH",
+        &format!("pulls/{n}"),
+        &json!({"title": "New", "labels": ["bug"], "milestone": 1}),
+    );
+    let unknown_milestone = fx.call("PATCH", &format!("pulls/{n}"), &json!({"milestone": 9}));
+
+    assert_eq!(set.status, 200, "{}", set.body);
+    assert_eq!(set.body["title"], "New");
+    let issue = fx.get(&format!("issues/{n}")).body;
+    assert_eq!(issue["labels"], json!([]), "PATCH pulls takes no labels");
+    assert_eq!(issue["milestone"], Value::Null, "nor a milestone");
+    assert_eq!(
+        unknown_milestone.status, 200,
+        "an ignored field is not validated: {}",
+        unknown_milestone.body
     );
     fx.no_unknown();
 }
@@ -559,6 +713,10 @@ fn put_update_branch_merges_the_base_into_the_head_and_makes_mergeable_unknown()
         &json!({"expected_head_sha": moved_main}),
     );
     assert_eq!(stale.status, 422, "{}", stale.body);
+    assert_eq!(
+        stale.body["message"],
+        "expected head sha didn't match current head ref."
+    );
 
     let updated = fx.call(
         "PUT",
@@ -567,6 +725,11 @@ fn put_update_branch_merges_the_base_into_the_head_and_makes_mergeable_unknown()
     );
     assert_eq!(updated.status, 202, "{}", updated.body);
     assert_eq!(updated.body["message"], "Updating pull request branch.");
+    assert_eq!(
+        updated.body["url"],
+        format!("https://github.com/repos/acme/app/pulls/{n}"),
+        "the form GitHub's documentation shows"
+    );
     let tip = fx.forge.tip("fix").unwrap();
     let parents = git_in(
         fx.forge.bare(),
@@ -586,7 +749,14 @@ fn put_update_branch_merges_the_base_into_the_head_and_makes_mergeable_unknown()
         "{:?}",
         fx.forge.events()
     );
-    assert_eq!(fx.get(&format!("pulls/{n}")).body["mergeable"], Value::Null);
+    fx.tick();
+    assert_eq!(
+        fx.get(&format!("pulls/{n}")).body["mergeable"],
+        Value::Null,
+        "the first read after the head moved, a tick later or not"
+    );
+    fx.tick();
+    assert_eq!(fx.get(&format!("pulls/{n}")).body["mergeable"], true);
     fx.no_unknown();
 }
 
@@ -644,10 +814,11 @@ fn the_default_merge_commit_text_is_githubs_merge_message_and_the_pull_requests_
 #[test]
 fn post_issues_makes_one_and_get_reads_it_back() {
     let fx = Fx::new();
+    fx.call("POST", "milestones", &json!({"title": "M1"}));
     let made = fx.call(
         "POST",
         "issues",
-        &json!({"title": "Bug", "body": "It breaks", "labels": ["bug"]}),
+        &json!({"title": "Bug", "body": "It breaks", "labels": ["bug", "Question"], "milestone": 1}),
     );
 
     assert_eq!(made.status, 201, "{}", made.body);
@@ -657,6 +828,35 @@ fn post_issues_makes_one_and_get_reads_it_back() {
     assert_eq!(read["body"], "It breaks");
     assert_eq!(read["state"], "open");
     assert_eq!(read["labels"][0]["name"], "bug");
+    assert_eq!(
+        read["labels"][1]["name"], "question",
+        "a label is named as the repo spells it"
+    );
+    assert_eq!(read["milestone"]["title"], "M1");
+    let timeline = fx.get("issues/1/timeline").body;
+    let events: Vec<(&str, &str)> = timeline
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["event"].as_str().unwrap(),
+                e["label"]["name"]
+                    .as_str()
+                    .or_else(|| e["milestone"]["title"].as_str())
+                    .unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("labeled", "bug"),
+            ("labeled", "question"),
+            ("milestoned", "M1")
+        ],
+        "GitHub records each label and the milestone a new issue is made with"
+    );
     assert_eq!(read["comments"], 0);
     assert_eq!(read["html_url"], "https://github.com/acme/app/issues/1");
     assert!(read.get("pull_request").is_none());
@@ -837,6 +1037,40 @@ fn patch_issues_renames_closes_with_a_reason_and_reopens_and_the_timeline_says_s
 }
 
 #[test]
+fn a_closed_issues_state_reason_changes_while_it_stays_closed_and_a_bad_one_is_a_422() {
+    let fx = Fx::new();
+    fx.open_issue("a");
+    fx.call("PATCH", "issues/1", &json!({"state": "closed"}));
+
+    let changed = fx.call("PATCH", "issues/1", &json!({"state_reason": "not_planned"}));
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    assert_eq!(changed.body["state"], "closed");
+    assert_eq!(changed.body["state_reason"], "not_planned");
+    let back = fx.call(
+        "PATCH",
+        "issues/1",
+        &json!({"state": "closed", "state_reason": "completed"}),
+    );
+    assert_eq!(back.body["state_reason"], "completed");
+
+    let bad = validation(&fx.call(
+        "PATCH",
+        "issues/1",
+        &json!({"state": "open", "state_reason": "bored"}),
+    ));
+    assert_eq!(
+        bad,
+        json!({"resource": "Issue", "field": "state_reason", "code": "invalid", "value": "bored"})
+    );
+    assert_eq!(
+        fx.get("issues/1").body["state"],
+        "closed",
+        "a refused patch changes nothing"
+    );
+    fx.no_unknown();
+}
+
+#[test]
 fn issue_comments_are_posted_listed_counted_and_on_the_timeline() {
     let fx = Fx::new();
     fx.open_issue("a");
@@ -897,8 +1131,12 @@ fn issue_labels_are_added_set_removed_and_cleared_and_the_timeline_says_so() {
     assert_eq!(names(&set.body), ["question"]);
     assert_eq!(names(&fx.get("issues/1/labels").body), ["question"]);
 
-    let removed = fx.call("DELETE", "issues/1/labels/question", &Value::Null);
-    assert_eq!(removed.status, 200);
+    let removed = fx.call("DELETE", "issues/1/labels/QUESTION", &Value::Null);
+    assert_eq!(
+        removed.status, 200,
+        "a label is matched case aside: {}",
+        removed.body
+    );
     assert!(names(&removed.body).is_empty());
     let absent = fx.call("DELETE", "issues/1/labels/question", &Value::Null);
     assert_eq!(absent.status, 404);

@@ -9,10 +9,15 @@
 //! carries an `ETag` and answers `304` to a matching `If-None-Match` ([`crate::FakeForge`]'s
 //! `send`).
 //!
-//! **`mergeable` is null until computed.** The model notes when it first sees a pull request's
-//! base and head tips as a pair (at a push, or at a read after a test moved a ref); a read at that
-//! moment answers `null` and `mergeable_state: "unknown"`, and a read once the clock has moved past
-//! it answers what `git merge-tree` says, with the test merge commit as `merge_commit_sha`.
+//! **`mergeable` is null until computed.** The model notes a pull request's base and head tips
+//! as a pair (at a push, or at a read after a test moved a ref). The first read of a pair answers
+//! `null` and `mergeable_state: "unknown"` however long ago the move was, and a read once the
+//! clock has moved past that first read answers what `git merge-tree` says, with the test merge
+//! commit as `merge_commit_sha`: a client that never re-reads a null cannot pass.
+//!
+//! **A query key the fake does not model** (`assignee`, `sort=popularity`, a `since` it cannot
+//! read) is the unknown-path rule's: a `404` naming it and an unknown row
+//! ([`FakeForge::unknown`]), so a test never passes on a list GitHub would have filtered.
 //!
 //! **Error bodies.** `{"message":"Not Found",…}`, `Validation Failed` with `missing_field`,
 //! `invalid`, `already_exists` and `custom` errors, `Problems parsing JSON`, and the pull request
@@ -23,7 +28,8 @@
 //! The merge itself and the merge queue are ticket A2e: `PUT pulls/{n}/merge` is still the
 //! listener test's stub, and the queue is a static empty one (`mergeQueue` in GraphQL).
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -34,19 +40,25 @@ pub(crate) mod model;
 
 use model::{
     API, Comment, EventKind, HTML, Item, Merge, Mergeable, Milestone, Pull, REPO_ID, Repo, State,
-    encode,
+    encode, stamp,
 };
 
 const DOCS: &str = "https://docs.github.com/rest";
 
-/// A request's query, its pairs as sent and read decoded.
-pub(crate) struct Query(Vec<(String, String)>);
+/// A request's query, its pairs as sent and read decoded. It remembers which keys a route read
+/// and which values it could not model, so a key the fake ignores is never answered as if
+/// GitHub had ignored it too ([`Query::unmodelled`]).
+pub(crate) struct Query {
+    pairs: Vec<(String, String)>,
+    read: RefCell<BTreeSet<String>>,
+    refused: RefCell<Vec<String>>,
+}
 
 impl Query {
     fn parse(url: &str) -> Self {
         let query = url.split_once('?').map_or("", |(_, q)| q);
-        Self(
-            query
+        Self {
+            pairs: query
                 .split('&')
                 .filter(|p| !p.is_empty())
                 .map(|p| {
@@ -54,25 +66,81 @@ impl Query {
                     (k.to_owned(), v.to_owned())
                 })
                 .collect(),
-        )
+            read: RefCell::new(BTreeSet::new()),
+            refused: RefCell::new(Vec::new()),
+        }
     }
 
     fn get(&self, key: &str) -> Option<String> {
-        self.0
+        self.read.borrow_mut().insert(key.to_owned());
+        self.pairs
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| decode(v))
     }
 
+    /// `key`'s value where it is one of `modelled`; a value outside them is noted as unmodelled
+    /// and read as absent.
+    fn one_of(&self, key: &str, modelled: &[&str]) -> Option<String> {
+        let value = self.get(key)?;
+        if modelled.contains(&value.as_str()) {
+            return Some(value);
+        }
+        self.refuse(key);
+        None
+    }
+
+    /// Notes `key`'s value as one the fake does not model.
+    fn refuse(&self, key: &str) {
+        if let Some((k, v)) = self.pairs.iter().find(|(k, _)| k == key) {
+            self.refused.borrow_mut().push(format!("{k}={v}"));
+        }
+    }
+
+    /// The keys no route read and the values it could not model, as `key` and `key=value`
+    /// joined with `&`; `None` when the fake modelled the whole query.
+    fn unmodelled(&self) -> Option<String> {
+        let read = self.read.borrow();
+        let mut rows: Vec<String> = Vec::new();
+        for (k, _) in &self.pairs {
+            if !read.contains(k) && !rows.contains(k) {
+                rows.push(k.clone());
+            }
+        }
+        rows.extend(self.refused.borrow().iter().cloned());
+        (!rows.is_empty()).then(|| rows.join("&"))
+    }
+
     /// The query as sent with `page` left out, for a `Link` to add its own.
     fn without_page(&self) -> String {
-        self.0
+        self.pairs
             .iter()
             .filter(|(k, _)| k != "page")
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join("&")
     }
+}
+
+/// A time as GitHub's `since` takes it and this fake writes it (`YYYY-MM-DDTHH:MM:SSZ`), which
+/// orders as text; `None` for any other form, which the fake does not model.
+fn iso_time(text: &str) -> Option<&str> {
+    let b = text.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    let shaped = b.len() == 20
+        && digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10)
+        && b[10] == b'T'
+        && digits(11..13)
+        && b[13] == b':'
+        && digits(14..16)
+        && b[16] == b':'
+        && digits(17..19)
+        && b[19] == b'Z';
+    shaped.then_some(text)
 }
 
 fn decode(text: &str) -> String {
@@ -249,6 +317,22 @@ fn label_names(body: &Value) -> Option<Vec<String>> {
     )
 }
 
+/// Orders `items`, held oldest first, by `sort` (`created` where it is `None`, `updated` or
+/// `comments`), in the `direction` the query asks, else newest first where `newest_first`.
+fn order(items: &mut [&Item], sort: Option<&str>, query: &Query, newest_first: bool) {
+    match sort {
+        Some("updated") => items.sort_by_key(|i| (i.updated_at, i.number)),
+        Some("comments") => items.sort_by_key(|i| (i.comments.len(), i.number)),
+        _ => items.sort_by_key(|i| i.number),
+    }
+    let desc = query
+        .one_of("direction", &["asc", "desc"])
+        .map_or(newest_first, |d| d == "desc");
+    if desc {
+        items.reverse();
+    }
+}
+
 impl FakeForge {
     /// GitHub's REST for `acme/app`'s pull requests, issues, labels and milestones; `None` for
     /// a path it leaves to the rest of the fake.
@@ -265,7 +349,14 @@ impl FakeForge {
         };
         let segments: Vec<&str> = rest.split('/').collect();
         let number = |s: &str| s.parse::<u64>().ok();
-        Some(match (method, segments.as_slice()) {
+        // Only a `GET` here reads a query, so another method's is unmodelled before it changes
+        // anything; a `GET`'s is known once its route has read what it models.
+        if method != "GET"
+            && let Some(keys) = req.query.unmodelled()
+        {
+            return Some(self.unknown_path(method, &format!("{path}?{keys}")));
+        }
+        let reply = match (method, segments.as_slice()) {
             ("POST", ["pulls"]) => self.pull_create(&req),
             ("GET", ["pulls"]) => self.pull_list(&req),
             ("GET", ["pulls", n]) => self.pull_get(number(n)?),
@@ -305,7 +396,13 @@ impl FakeForge {
             ("POST", ["milestones"]) => self.milestone_create(&req),
             ("GET", ["milestones", n]) => self.milestone_get(number(n)?),
             _ => return None,
-        })
+        };
+        // A key GitHub would act on and the fake ignored is the unknown-path rule's: a `404`
+        // naming it and an unknown row, never an answer GitHub would not send.
+        if let Some(keys) = req.query.unmodelled() {
+            return Some(self.unknown_path(method, &format!("{path}?{keys}")));
+        }
+        Some(reply)
     }
 
     /// **The default merge commit text** of pull request `number`, as GitHub writes it for a
@@ -321,10 +418,10 @@ impl FakeForge {
     }
 
     /// Notes each pull request's base and head tips: a pair not seen before makes its
-    /// `mergeable` unknown from now. Called at a push, and before a pull request is read.
+    /// `mergeable` unknown until a read has asked and the clock has moved. Called at a push, and
+    /// before a pull request is read.
     pub(crate) fn note_pulls(&self) -> BTreeMap<String, String> {
         let tips = self.tips();
-        let now = self.clock.now();
         let mut model = self.model();
         for item in model.github.items.values_mut() {
             let Some(pull) = &mut item.pull else {
@@ -340,7 +437,7 @@ impl FakeForge {
             if pull.mergeable.pair != pair {
                 pull.mergeable = Mergeable {
                     pair,
-                    noted: now,
+                    asked: None,
                     answer: None,
                 };
             }
@@ -348,8 +445,8 @@ impl FakeForge {
         tips
     }
 
-    /// `mergeable` of pull request `number`: computed now if the clock has moved since its tips
-    /// were noted, and kept.
+    /// `mergeable` of pull request `number`: the first read of its tips asks, and a read once the
+    /// clock has moved past that computes it, and keeps it.
     fn compute_mergeable(&self, number: u64) {
         let now = self.clock.now();
         let mut model = self.model();
@@ -360,8 +457,17 @@ impl FakeForge {
         let Some(pull) = &mut item.pull else {
             return;
         };
-        if pull.mergeable.answer.is_some() || now <= pull.mergeable.noted {
+        if pull.mergeable.answer.is_some() {
             return;
+        }
+        match pull.mergeable.asked {
+            // The first read since the tips moved starts the computation and answers null.
+            None => {
+                pull.mergeable.asked = Some(now);
+                return;
+            }
+            Some(asked) if now <= asked => return,
+            Some(_) => {}
         }
         let (base, head) = pull.mergeable.pair.clone();
         if base.is_empty() {
@@ -485,7 +591,7 @@ impl FakeForge {
                 draft: body["draft"].as_bool().unwrap_or(false),
                 mergeable: Mergeable {
                     pair: (base_sha.clone(), head_sha),
-                    noted: now,
+                    asked: None,
                     answer: None,
                 },
             });
@@ -508,28 +614,38 @@ impl FakeForge {
     fn pull_list(&self, req: &Req) -> Reply {
         let tips = self.note_pulls();
         let state = req.query.get("state").unwrap_or_else(|| "open".into());
-        let head = req.query.get("head");
+        // GitHub reads `head` only as `owner:branch` and ignores a bare branch, listing every
+        // pull request. Unverified: waits for a capture (A7c).
+        let head = req.query.get("head").filter(|h| h.contains(':'));
         let base = req.query.get("base");
+        let sort = req.query.one_of("sort", &["created", "updated"]);
         let model = self.model();
-        let mut list: Vec<Value> = model
+        let mut items: Vec<&Item> = model
             .github
             .items
             .values()
             .filter(|i| state == "all" || i.state.as_str() == state)
-            .filter_map(|i| Some((i, i.pull.as_ref()?)))
-            .filter(|(_, p)| {
-                head.as_ref()
-                    .is_none_or(|h| *h == format!("acme:{}", p.head))
-            })
-            .filter(|(_, p)| base.as_ref().is_none_or(|b| *b == p.base))
-            .map(|(i, p)| {
-                let base_sha = tips.get(&p.base).cloned().unwrap_or_default();
-                model.github.pull_simple_json(i.number, &base_sha)
+            .filter(|i| {
+                i.pull.as_ref().is_some_and(|p| {
+                    head.as_ref()
+                        .is_none_or(|h| *h == format!("acme:{}", p.head))
+                        && base.as_ref().is_none_or(|b| *b == p.base)
+                })
             })
             .collect();
-        if req.query.get("direction").as_deref() != Some("asc") {
-            list.reverse();
-        }
+        // Newest first by default; oldest first by default for any other sort, as GitHub does.
+        let newest_first = sort.as_deref().is_none_or(|s| s == "created");
+        order(&mut items, sort.as_deref(), &req.query, newest_first);
+        let list = items
+            .iter()
+            .filter_map(|i| {
+                let base_sha = tips
+                    .get(&i.pull.as_ref()?.base)
+                    .cloned()
+                    .unwrap_or_default();
+                Some(model.github.pull_simple_json(i.number, &base_sha))
+            })
+            .collect();
         drop(model);
         req.page(list)
     }
@@ -538,17 +654,30 @@ impl FakeForge {
         if !self.is_pull(number) {
             return not_found(PULL_UPDATE);
         }
-        let body = match req.json() {
+        let mut body = match req.json() {
             Ok(b) => b,
             Err(reply) => return reply,
         };
-        if let Some(base) = body["base"].as_str() {
-            if self.tip(base).is_none() {
-                return invalid(
-                    PULL_UPDATE,
-                    json!({"resource": "PullRequest", "field": "base", "code": "invalid"}),
-                );
+        // `PATCH pulls` takes a title, body, state, base and `maintainer_can_modify`: GitHub
+        // ignores labels, a milestone and a state reason there, so the fake does too.
+        if let Some(fields) = body.as_object_mut() {
+            for ignored in ["labels", "milestone", "state_reason"] {
+                fields.remove(ignored);
             }
+        }
+        let base = body["base"].as_str().map(str::to_owned);
+        if base.as_ref().is_some_and(|b| self.tip(b).is_none()) {
+            return invalid(
+                PULL_UPDATE,
+                json!({"resource": "PullRequest", "field": "base", "code": "invalid"}),
+            );
+        }
+        // `update_item` checks the rest whole before it changes anything, so the base moves
+        // only once the whole patch has passed.
+        if let Err(reply) = self.update_item(number, &body, PULL_UPDATE) {
+            return reply;
+        }
+        if let Some(base) = base {
             let mut model = self.model();
             if let Some(pull) = model
                 .github
@@ -556,11 +685,8 @@ impl FakeForge {
                 .get_mut(&number)
                 .and_then(|i| i.pull.as_mut())
             {
-                base.clone_into(&mut pull.base);
+                pull.base = base;
             }
-        }
-        if let Err(reply) = self.update_item(number, &body, PULL_UPDATE) {
-            return reply;
         }
         answer(200, &self.pull_json(number))
     }
@@ -615,14 +741,15 @@ impl FakeForge {
             Ok(b) => b,
             Err(reply) => return reply,
         };
-        // Unverified: the three messages below wait for a capture (A7c).
+        // Unverified: the three messages below and the `202`'s `url` (the form GitHub's
+        // documentation shows) wait for a capture (A7c).
         if body["expected_head_sha"]
             .as_str()
             .is_some_and(|s| s != head_sha)
         {
             return error(
                 422,
-                "expected_head_sha does not match the pull request's head.",
+                "expected head sha didn't match current head ref.",
                 PULL_UPDATE_BRANCH,
                 None,
             );
@@ -672,7 +799,7 @@ impl FakeForge {
         self.note_pulls();
         answer(
             202,
-            &json!({"message": "Updating pull request branch.", "url": format!("{HTML}/pull/{number}")}),
+            &json!({"message": "Updating pull request branch.", "url": format!("https://github.com/repos/acme/app/pulls/{number}")}),
         )
     }
 
@@ -697,13 +824,21 @@ impl FakeForge {
         let now = self.clock.now();
         let mut model = self.model();
         let number = model.github.next_number();
-        let mut item = new_item(number, &body, now);
-        item.milestone = body["milestone"].as_u64();
-        model.github.items.insert(number, item);
+        model
+            .github
+            .items
+            .insert(number, new_item(number, &body, now));
+        // As GitHub records them: a `labeled` event per label, then `milestoned`.
         if let Some(names) = label_names(&body) {
-            let names: Vec<String> = names.iter().map(|n| model.github.label(n)).collect();
+            model.github.set_labels(number, &names, now);
+        }
+        if let Some(m) = body["milestone"].as_u64() {
+            let title = model.github.milestones[&m].title.clone();
+            model
+                .github
+                .event(number, now, EventKind::Milestoned(title));
             if let Some(item) = model.github.items.get_mut(&number) {
-                item.labels = names;
+                item.milestone = Some(m);
             }
         }
         if let Some(text) = body["body"].as_str() {
@@ -734,12 +869,23 @@ impl FakeForge {
             })
             .unwrap_or_default();
         let milestone = req.query.get("milestone");
+        let sort = req
+            .query
+            .one_of("sort", &["created", "updated", "comments"]);
+        let since = req.query.get("since").and_then(|s| {
+            let read = iso_time(&s).map(str::to_owned);
+            if read.is_none() {
+                req.query.refuse("since");
+            }
+            read
+        });
         let model = self.model();
         let mut items: Vec<&Item> = model
             .github
             .items
             .values()
             .filter(|i| state == "all" || i.state.as_str() == state)
+            .filter(|i| since.as_ref().is_none_or(|s| stamp(i.updated_at) >= *s))
             .filter(|i| {
                 labels
                     .iter()
@@ -752,12 +898,7 @@ impl FakeForge {
                 Some(n) => n.parse::<u64>().ok() == i.milestone,
             })
             .collect();
-        if req.query.get("sort").as_deref() == Some("updated") {
-            items.sort_by_key(|i| (i.updated_at, i.number));
-        }
-        if req.query.get("direction").as_deref() != Some("asc") {
-            items.reverse();
-        }
+        order(&mut items, sort.as_deref(), &req.query, true);
         let list = items
             .iter()
             .map(|i| model.github.issue_json(i.number))
@@ -796,6 +937,21 @@ impl FakeForge {
                 return Err(invalid(
                     doc,
                     json!({"resource": resource, "field": "state", "code": "invalid", "value": other}),
+                ));
+            }
+        };
+        // Unverified: the `422` for a reason GitHub has none of waits for a capture (A7c).
+        let reason = match body.get("state_reason") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(r))
+                if ["completed", "not_planned", "duplicate", "reopened"].contains(&r.as_str()) =>
+            {
+                Some(r.clone())
+            }
+            Some(other) => {
+                return Err(invalid(
+                    doc,
+                    json!({"resource": resource, "field": "state_reason", "code": "invalid", "value": other}),
                 ));
             }
         };
@@ -838,23 +994,35 @@ impl FakeForge {
             }
             repo.cross_reference(number, text, now);
         }
-        if let Some(state) = state {
-            let was = repo.items[&number].state;
-            let reason = body["state_reason"].as_str().map(str::to_owned);
-            if state != was {
-                let item = repo.items.get_mut(&number).expect("the item");
-                item.state = state;
-                if state == State::Closed {
-                    item.closed_at = Some(now);
-                    item.state_reason = Some(reason.clone().unwrap_or_else(|| "completed".into()));
-                    let reason = item.state_reason.clone();
-                    repo.event(number, now, EventKind::Closed(reason));
-                } else {
-                    item.closed_at = None;
-                    item.state_reason = Some("reopened".into());
-                    repo.event(number, now, EventKind::Reopened);
-                }
+        let was = repo.items[&number].state;
+        if let Some(state) = state
+            && state != was
+        {
+            let item = repo.items.get_mut(&number).expect("the item");
+            item.state = state;
+            if state == State::Closed {
+                item.closed_at = Some(now);
+                item.state_reason = Some(
+                    reason
+                        .clone()
+                        .filter(|r| r != "reopened")
+                        .unwrap_or_else(|| "completed".into()),
+                );
+                let reason = item.state_reason.clone();
+                repo.event(number, now, EventKind::Closed(reason));
+            } else {
+                item.closed_at = None;
+                item.state_reason = Some("reopened".into());
+                repo.event(number, now, EventKind::Reopened);
             }
+        }
+        // A closed issue's reason changes while it stays closed (completed ↔ not planned).
+        let stays_closed = was == State::Closed && state.is_none_or(|s| s == State::Closed);
+        if stays_closed
+            && let Some(reason) = reason.filter(|r| r != "reopened")
+            && let Some(item) = repo.items.get_mut(&number)
+        {
+            item.state_reason = Some(reason);
         }
         if let Some(milestone) = milestone {
             let was = repo.items[&number].milestone;
@@ -984,10 +1152,15 @@ impl FakeForge {
             let Some(item) = model.github.items.get(&number) else {
                 return not_found(LABEL_REMOVE);
             };
-            if !item.labels.iter().any(|l| l == name) {
+            if !item.labels.iter().any(|l| l.eq_ignore_ascii_case(name)) {
                 return error(404, "Label does not exist", LABEL_REMOVE, None);
             }
-            let kept: Vec<String> = item.labels.iter().filter(|l| *l != name).cloned().collect();
+            let kept: Vec<String> = item
+                .labels
+                .iter()
+                .filter(|l| !l.eq_ignore_ascii_case(name))
+                .cloned()
+                .collect();
             model.github.set_labels(number, &kept, now);
         }
         answer(200, &self.issue_labels_json(number).unwrap_or_default())

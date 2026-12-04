@@ -440,7 +440,7 @@ impl FakeForge {
     }
 
     /// A request with no answer: a `404` whose body names it, and an unknown row.
-    fn unknown_path(&self, method: &str, path: &str) -> Reply {
+    pub(crate) fn unknown_path(&self, method: &str, path: &str) -> Reply {
         let row = format!("{method} {path}");
         let body = serde_json::json!({
             "message": format!("the fake forge has no {row}"),
