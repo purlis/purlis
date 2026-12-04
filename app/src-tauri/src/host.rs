@@ -1137,7 +1137,7 @@ pub trait SessionHost: Send + Sync {
     fn when_a_program_ends(
         &self,
         program: &str,
-        listed_on: Option<&str>,
+        listed_on: Option<&crate::hostedsessions::RunnerName>,
         tell: Box<dyn FnOnce() + Send>,
     ) {
         let _ = (program, listed_on, tell);
@@ -1154,8 +1154,9 @@ pub struct LeftBrowser {
     pub runner: Option<String>,
     /// The runner the link the host listed it over reached, by its name in its pool, where the
     /// host said (`HostLink::reached_runner`, #8875): the one it runs on, which a follower of its
-    /// end waits after while no link is open.
-    pub listed_on: Option<String>,
+    /// end waits after while no link is open. A runner's name alone, never the pool's or
+    /// `<pool>/<runner>` as `runner` is (#8885).
+    pub listed_on: Option<crate::hostedsessions::RunnerName>,
     pub browser: purlis_session_protocol::session::HeldProgram,
 }
 
