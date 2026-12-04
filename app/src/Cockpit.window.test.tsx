@@ -123,6 +123,23 @@ const said = (asked: Asked[]) =>
   asked.filter((one) => one.cmd === "window_focus").map((one) => one.args.focus);
 
 describe("the branch cockpit in the window (FM-5)", () => {
+  it("the_explorer_view_label_is_unchanged: narrowed, the view is still the Explorer (R-507)", async () => {
+    core();
+    render(<App />);
+    await showTheExplorer();
+    const tree = await screen.findByRole("treegrid", { name: "Repos and branches" });
+    fireEvent.contextMenu(await within(tree).findByRole("row", { name: /^one/ }));
+    await userEvent.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Focus" }),
+    );
+    await screen.findByRole("region", { name: "Explorer: only one, svc" });
+
+    // The view keeps its word, its tab and its navigation alike: the head says "Only one".
+    expect(screen.getByRole("tab", { name: "Explorer" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("navigation", { name: "Explorer" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /only/i })).toBeNull();
+  });
+
   it("focuses a branch from its row's menu, and tells the core, and steps back out on Esc", async () => {
     const asked = core();
     render(<App />);
@@ -133,9 +150,19 @@ describe("the branch cockpit in the window (FM-5)", () => {
     const menu = await screen.findByRole("menu");
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Focus" }));
 
-    const head = await screen.findByRole("region", { name: "Branch one" });
-    await within(head).findByText("3 ahead, 0 behind main");
+    const head = await screen.findByRole("region", { name: "Explorer: only one, svc" });
+    await waitFor(() =>
+      expect(head.querySelector('[data-part-of="facts"]')).toHaveTextContent(/^svc · ↑3 ↓0/),
+    );
     await waitFor(() => expect(said(asked).at(-1)).toEqual(ONE));
+    // The sidebar's title is the head's, "Only one", named with its repo (N2.1, R-438): the
+    // region's own title, the workspace, gives way to it, so the place is named once.
+    const sidebarTitles = () =>
+      screen.getAllByRole("heading", { level: 2 }).filter((one) => one.closest(".side-head"));
+    expect(screen.getByRole("heading", { name: "Explorer: only one, svc" })).toHaveTextContent(
+      "Only one",
+    );
+    expect(sidebarTitles().map((one) => one.textContent)).not.toContain("alpha");
 
     // Esc is the cockpit's from a row of its tree. The row is waited for (the branch's files are
     // read after the cockpit opens), and the key is given to the row drawn NOW: a tree can be drawn
@@ -143,7 +170,7 @@ describe("the branch cockpit in the window (FM-5)", () => {
     // its focus with it, and the key would land on the page and step back nothing). So each try
     // reads the row again, gives it the keyboard and presses Esc on it, until the cockpit has
     // stepped back and told the core.
-    const files = () => screen.queryByRole("treegrid", { name: "Files of one" });
+    const files = () => screen.queryByRole("treegrid", { name: "Files of one in svc" });
     await within(files() as HTMLElement).findByRole("row", { name: /^README\.md/ });
     await waitFor(() => {
       const tree = files();
@@ -202,7 +229,7 @@ describe("the branch cockpit in the window (FM-5)", () => {
     render(<App />);
     await showTheExplorer();
 
-    await screen.findByRole("region", { name: "Branch one" });
+    await screen.findByRole("region", { name: "Explorer: only one, svc" });
     const explorer = screen.getByRole("navigation", { name: "Explorer" });
     expect(within(explorer).queryByRole("treegrid", { name: "Repos and branches" })).toBeNull();
     // The Repos view is the Panel's (#1737): it keeps the tree, where another branch is picked.

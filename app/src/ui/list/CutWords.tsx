@@ -4,8 +4,8 @@
 /**
  * **A name cut at whole words, measured off layout** (#8116; design D8.8, UI.2, UI.9, C81, C96;
  * map #7990). `CutWords` draws a name whole while it fits its room; otherwise as many whole words
- * as fit, then "…" (`wordCut`). A first word wider than the room is drawn whole and clipped at its
- * edge. Never a CSS ellipsis: the family's lint refuses one on a row name (`lint.js`).
+ * as fit, then "…" (`wordCut`). A first word wider than the room is cut by characters, then "…"
+ * (D28.30): a name is never drawn empty. Never a CSS ellipsis: the family's lint refuses one on a row name (`lint.js`).
  *
  * **A reader hears the whole name**: the drawn words are `aria-hidden` beside the whole name, so a
  * cut changes nothing a screen reader says.
