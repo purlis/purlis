@@ -357,8 +357,8 @@ impl FakeForge {
             ("POST", ["jobs", id, "retry"]) => self.job_retry(n(id)?, &req),
             ("GET", ["repository", "files", file]) => self.file(&decode(file), false, &req),
             ("GET", ["repository", "files", file, "raw"]) => self.file(&decode(file), true, &req),
-            ("GET", ["repository", "compare"]) => self.compare(&req),
-            ("GET", ["repository", "commits", sha]) => self.commit(&decode(sha)),
+            ("GET", ["repository", "compare"]) => self.repository_compare(&req),
+            ("GET", ["repository", "commits", sha]) => self.repository_commit(&decode(sha)),
             ("GET", ["repository", "branches"]) => self.branches(&req),
             ("GET", ["repository", "branches", name]) => self.branch(&decode(name)),
             ("GET", ["repository", "tags"]) => self.tags(&req),
@@ -1236,7 +1236,7 @@ impl FakeForge {
         )
     }
 
-    fn compare(&self, req: &Req) -> Reply {
+    fn repository_compare(&self, req: &Req) -> Reply {
         let p = &req.params;
         let from = p.str("from");
         let to = p.str("to");
@@ -1277,7 +1277,7 @@ impl FakeForge {
         )
     }
 
-    fn commit(&self, rev: &str) -> Reply {
+    fn repository_commit(&self, rev: &str) -> Reply {
         let Some(mut commit) = git::commit(&self.bare, rev) else {
             return message(404, "404 Commit Not Found");
         };
