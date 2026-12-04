@@ -502,7 +502,8 @@ fn read_workspace(
     }
     // Links are read across the whole workspace: a folder of another repo may link in too.
     // `unread` starts with every repo git would not list and every folder with no real path.
-    let (mut unread, paths) = finished::linkable(plane, ws, &listed);
+    let going = |one: &finished::Folder| going_away(plane, asked.records, ws, one);
+    let (mut unread, paths) = finished::linkable(plane, ws, &listed, &going);
     let path_of = |folder: &Folder| {
         let at = plain(folder);
         paths
@@ -599,7 +600,7 @@ fn read_workspace(
     }
     // Where a folder could not be read, it may link into any other, so none that is still
     // there goes; one already gone has nothing to link into.
-    let links = finished::linked(there, &mut unread).unwrap_or_else(|unread| {
+    let links = finished::linked(there, &mut unread, &going).unwrap_or_else(|unread| {
         let why = PruneKept::NotFinished(NotFinished::Unread(finished::unread_links(&unread)));
         let (gone, stay): (Vec<Candidate>, Vec<Candidate>) =
             candidates.drain(..).partition(|one| one.gone);
@@ -962,3 +963,48 @@ fn would_go(
 
 #[cfg(test)]
 mod tests;
+
+/// **Whether a folder of `ws` that could not be read is going away** (#8967), not unread: a
+/// removal of the same clone takes it while this one reads. Another's open mark of it is past
+/// the line after which its folder may be gone (`git_removing`, or the trash's `moved`,
+/// `in_place` and deleting lines); or git, asked again, no longer lists it, or lists it as gone.
+/// A folder held by no such mark, still listed as there, stays unread (fail closed), and so
+/// does one whose marks or listing cannot be read. Asked only of a folder whose read failed.
+pub(super) fn going_away(
+    plane: &Path,
+    records: &dyn super::Records,
+    ws: &str,
+    folder: &finished::Folder,
+) -> bool {
+    let past_its_line = |steps: Vec<super::Step>| {
+        steps.iter().any(|step| {
+            matches!(
+                step.kind(),
+                super::StepKind::GitRemoving
+                    | super::StepKind::Moved
+                    | super::StepKind::InPlace
+                    | super::StepKind::Deleting
+                    | super::StepKind::Deleted
+            )
+        })
+    };
+    let taken = records.open_marks(ws).is_ok_and(|marks| {
+        marks
+            .iter()
+            .filter(|mark| mark.folder.repo == folder.repo && mark.folder.piece == folder.piece)
+            .any(|mark| {
+                records
+                    .steps_of(mark.id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(past_its_line)
+            })
+    });
+    taken
+        || worktree::list(plane, ws, &folder.repo).is_ok_and(|pieces| {
+            pieces
+                .iter()
+                .find(|p| p.piece == folder.piece)
+                .is_none_or(|p| p.prunable.is_some())
+        })
+}
