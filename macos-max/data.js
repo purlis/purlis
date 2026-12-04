@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796358964005,
+  "lastUpdate": 1796366898462,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -8466,6 +8466,126 @@ window.BENCHMARK_DATA = {
             "value": 138,
             "unit": "ms",
             "extra": "median of 10 switches: 147, 125, 138, 138, 160, 130, 134, 142, 140, 130 ms; worst 160 ms; commit 5c0457693f9c5cb75a3bc4e0f04065d14b767472, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "19d14c89eb33b49dc5775fe69aa3425d9c3a769b",
+          "message": "CI speed: macOS scenario parts dealt from measured spec times, specs set up their own sides (#8823) (#8873)\n\n* macOS scenario parts are dealt by each spec's measured time, not cut by name (#8823)\n\nThe four macOS parts' cuts of 2026-10-28 had drifted to 18.9 / 13.8 / 9.9 / 9.1 min\nof specs, and part 1 sat on main's critical path. They are now dealt from\napp/e2e/spec-times.json (each spec's median over 8 green main runs): longest first\ninto the lightest part, each part in name order. 12.95 / 12.93 / 12.95 / 12.95 min.\n\ntools/spec-times.mjs writes that file again from the parts' job logs through gh.\nwdio.conf.ts deals only the specs the run runs, so excluded ones weigh nothing.\nLinux's 2- and 3-part cuts are unchanged.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z0HMM96C4NT88P86EEYEER\nPurlis-Persona: steward\n\n* Scenario specs set up the sides, project and refusal they need, so a part dealt by time passes (#8823)\n\nThe first merge-queue run of the dealt parts (47207535434) failed five specs on macOS, each\nbecause a spec that used to run before it no longer did:\n\n- status-line: motion.e2e.ts leaves the right side away; under the old cuts motion ran in\n  part 1 and status-line in part 3. Its last case now opens both sides first, puts them back\n  in a finally (its retry had found the left one away too), and leaves them as found.\n- make-it-a-project: first-task.e2e.ts used to make this machine's project first. Now the\n  plain repo is the first one taken in, and with no origin the core asks which forge\n  (firstrun::local_plane_ensured), so the offer stays up. The repo gets an origin, as\n  first-task's has.\n- pane-crumbs: every green run measured it after motion had put the right side away. With it\n  out, roomForTwoPanes leaves each pane its 300 px floor and the narrow cases' state runs past\n  the line. It now sets the sides as they were measured (left out, right away) and puts them\n  back after.\n- skill-studio-approve-in-place: pressed the first Approve and start… on the status card,\n  which was curation-approve-in-place's refusal. It now presses its own, by cause\n  (result:skill-chat:). Its first after now clears a dialog left up, which had failed it and\n  skipped the hook that puts charter.local.toml back; and the profile is added once only,\n  since the retry's second table of that name left a Local file nothing could start in.\n- tab-strip-centre: failed only on that broken Local file.\n\nsides.ts gains sideAs / sideAsFound for a side as a spec needs it. parts.ts says what a spec\nmay rely on: one app process serves a part, so the window carries what the spec before left.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z0HMM96C4NT88P86EEYEER\nPurlis-Persona: steward\n\n* skill-studio-approve-in-place finds its offer by the result's data-from, and starts with its profile unapproved (#8873)\n\nCause: the spec's XPath, //*[starts-with(@data-cause, \"result:skill-chat:\")]//button, could never match. A kept result is always drawn as a card (resultOf always gives a title), and a card's data-cause sits on its sentence (NoticeMessage), beside the ButtonRow of its ways and not around it. In the old order the unnarrowed XPath pressed whichever Approve and start… came first on the card. In the dealt part that was the curation spec's leftover offer. The narrowing in 09330b7439 then matched nothing, in any order.\n\nFix: the offer is the newest under the box ActionResultNotice draws with data-from=\"skill-chat\". SkillChatApproval.test.tsx renders the refusal as the status card does and holds that XPath. It was seen red with the data-cause XPath and green with data-from. The spec also takes its profile's approval out of the project's record before it starts and puts the record back after (acting.ts unapproved), waits until Try it's picker says the profile, and on a miss says what the card held and how many chats started.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z8N5RHP2ZWSGVMWDB70791\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T05:37:21Z",
+          "tree_id": "92d6161e8055cd055d25e92ccba87a40e2f5e6db",
+          "url": "https://github.com/purlis/purlis/commit/19d14c89eb33b49dc5775fe69aa3425d9c3a769b"
+        },
+        "date": 1796366891025,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 42, 39, 40, 42, 40, 42, 39, 44 ms; worst 47 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 43, 57, 44, 43, 43, 43, 45, 43 ms; worst 57 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 73, 50, 50, 52, 68, 52, 46, 51, 52, 50 ms; worst 73 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 55, 51, 50, 50, 57, 47, 51, 51, 46 ms; worst 57 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 41, 49, 43, 46, 43, 46, 37, 42 ms; worst 49 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 305, 332, 327, 310, 312, 312, 308, 321, 327 ms; worst 332 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 45, 37, 38, 40, 44, 38, 42, 45, 40 ms; worst 65 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 157, 161, 148, 124, 126, 122, 141, 128, 118, 123 ms; worst 161 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 38, 40, 41, 38, 44, 40, 38, 39 ms; worst 47 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 41, 39, 39, 39, 40, 38, 37, 40 ms; worst 41 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 39, 42, 40, 44, 42, 44, 41, 44 ms; worst 44 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 33, 43, 41, 44, 41, 40, 42, 45, 41 ms; worst 45 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 42, 43, 42, 43, 39, 47, 42, 42 ms; worst 49 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 266, 263, 257, 253, 262, 258, 268, 268, 269, 261 ms; worst 269 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 45, 45, 48, 50, 67, 49, 45, 43, 47 ms; worst 67 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 151, 129, 125, 131, 129, 125, 121, 119, 121, 124 ms; worst 151 ms; commit 19d14c89eb33b49dc5775fe69aa3425d9c3a769b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
