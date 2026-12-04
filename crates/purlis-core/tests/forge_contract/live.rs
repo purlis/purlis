@@ -18,6 +18,7 @@
 //! fixture itself is described in `crates/purlis-core/docs/forges.md`, "The live nightly".
 
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use purlis_core::forge::backend::{Visibility, workspace_label};
 use purlis_core::forge::http::{ApiRoot, Http, TokenSource};
@@ -248,16 +249,58 @@ pub fn discover(
     })
 }
 
+/// The pauses the sweep after a create takes, one before each listing after the first, while
+/// the forge's listing does not yet name the issue the case made: 20 s in all. A forge's issue
+/// list follows a create only eventually; GitHub's once answered the night's new issue's number
+/// absent, beside the one an earlier run left (run 47273428816).
+pub const PAUSES: [Duration; 6] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(4),
+    Duration::from_secs(5),
+    Duration::from_secs(5),
+];
+
 /// Close every open issue of `api` carrying the label `create` gives workspace `alpha`
 /// (`ws:alpha` on GitHub, `charter::ws::alpha` on GitLab) and titled [`ISSUE_TITLE`], by the numbers
 /// the forge's own listing names (GitHub's `number`, GitLab's `iid`), never a pull request, and
 /// answer the numbers closed. `create` runs it before and after itself, so an issue a failed run
 /// left behind is closed by the next.
+///
+/// With `made`, the number of the issue the case just opened, a listing that does not name it
+/// yet is asked again after each of [`PAUSES`] in turn, through `pause`, closing what each
+/// listing names that an earlier one did not, until `made` is among them or the pauses run out.
+/// It answers what it closed either way; the case says whether `made` was.
 pub fn sweep(
     kind: Kind,
     api: &str,
+    made: Option<u64>,
     get: &dyn Fn(&str) -> Result<Value, String>,
     close: &dyn Fn(u64) -> Result<(), String>,
+    pause: &dyn Fn(Duration),
+) -> Result<Vec<u64>, String> {
+    let mut closed = Vec::new();
+    let mut pauses = PAUSES.iter();
+    loop {
+        for n in listed(kind, api, get)? {
+            if !closed.contains(&n) {
+                close(n)?;
+                closed.push(n);
+            }
+        }
+        match (made, pauses.next()) {
+            (Some(made), Some(wait)) if !closed.contains(&made) => pause(*wait),
+            _ => return Ok(closed),
+        }
+    }
+}
+
+/// The numbers of the open issues [`sweep`] closes, as one listing of the forge names them.
+fn listed(
+    kind: Kind,
+    api: &str,
+    get: &dyn Fn(&str) -> Result<Value, String>,
 ) -> Result<Vec<u64>, String> {
     let label = workspace_label(kind, "alpha").replace(':', "%3A");
     let (path, number) = match kind {
@@ -274,18 +317,16 @@ pub fn sweep(
     let open = listed
         .as_array()
         .ok_or_else(|| format!("{path} answered no list: {listed}"))?;
-    let mut closed = Vec::new();
-    for issue in open {
-        if issue["title"].as_str() != Some(ISSUE_TITLE) || issue.get("pull_request").is_some() {
-            continue;
-        }
-        let n = issue[number]
-            .as_u64()
-            .ok_or_else(|| format!("an issue with no {number}: {issue}"))?;
-        close(n)?;
-        closed.push(n);
-    }
-    Ok(closed)
+    open.iter()
+        .filter(|issue| {
+            issue["title"].as_str() == Some(ISSUE_TITLE) && issue.get("pull_request").is_none()
+        })
+        .map(|issue| {
+            issue[number]
+                .as_u64()
+                .ok_or_else(|| format!("an issue with no {number}: {issue}"))
+        })
+        .collect()
 }
 
 /// A plain `GET` through `http`, as JSON.
@@ -351,7 +392,7 @@ pub fn over(kind: Kind) -> Over {
         scene,
         check: Box::new(|| {}),
         // The issues `create` opens are closed again, so the fixture does not grow a backlog.
-        sweep: Box::new(move || {
+        sweep: Box::new(move |made| {
             let close = |number: u64| -> Result<(), String> {
                 let call = match kind {
                     Kind::GitHub => Call::write(
@@ -377,7 +418,14 @@ pub fn over(kind: Kind) -> Over {
                     ))
                 }
             };
-            sweep(kind, &api, &|path| get(&http, &forge, path), &close)
+            sweep(
+                kind,
+                &api,
+                made,
+                &|path| get(&http, &forge, path),
+                &close,
+                &std::thread::sleep,
+            )
         }),
     }
 }

@@ -207,8 +207,13 @@ pub struct Over {
     check: Box<dyn Fn()>,
     /// Closes every open issue the `create` case opened, by the forge's own listing, and answers
     /// their numbers: on a live forge, so the fixture keeps no backlog. Nothing on a recording.
-    sweep: Box<dyn Fn() -> Result<Vec<u64>, String>>,
+    /// Given the number of the issue the case just made, it waits, bounded, for the forge's
+    /// listing to name it ([`live::PAUSES`]).
+    sweep: Box<Sweep>,
 }
+
+/// A backend's sweep: given the issue a case just made, if any, the numbers it closed.
+type Sweep = dyn Fn(Option<u64>) -> Result<Vec<u64>, String>;
 
 /// Every recorded exchange was asked for.
 pub trait Spent {
@@ -277,7 +282,7 @@ fn over(kind: &str, case: &str, how: How) -> Option<Over> {
                 host: forge.host.clone(),
                 scene: Scene::recorded(forge_kind),
                 check: Box::new(move || check.spent()),
-                sweep: Box::new(|| Ok(Vec::new())),
+                sweep: Box::new(|_| Ok(Vec::new())),
             }
         }
         How::Native => native::over(kind, default_host(kind), &text),
@@ -1174,13 +1179,18 @@ mod cases {
         spent(&over);
     }
 
+    /// The issue number a created issue's page ends with.
+    fn number_of(url: &str) -> Option<u64> {
+        url.rsplit('/').next().and_then(|n| n.parse().ok())
+    }
+
     pub fn create(kind: &str, how: How) {
         let Some(over) = over(kind, "create", how) else {
             return;
         };
         let scene = &over.scene;
         // Swept before, for what an earlier run left, and after, whatever `create` answered.
-        (over.sweep)().unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
+        (over.sweep)(None).unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
         let made = over.backend.create(
             &over.caller,
             &scene.path("api"),
@@ -1190,7 +1200,7 @@ mod cases {
                 workspace_label: Some("alpha".into()),
             },
         );
-        let swept = (over.sweep)();
+        let swept = (over.sweep)(made.as_ref().ok().and_then(|made| number_of(&made.url)));
         let made = made.unwrap();
         let swept = swept.unwrap_or_else(|e| panic!("sweeping after the case: {e}"));
         // On a live forge the issue's number and id are the forge's to give: the number is read
@@ -1199,13 +1209,14 @@ mod cases {
         let (number, forge_ref) = match &scene.created {
             Some((number, forge_ref)) => (*number, Some(forge_ref.clone())),
             None => {
-                let number = made
-                    .url
-                    .rsplit('/')
-                    .next()
-                    .and_then(|n| n.parse().ok())
+                let number = number_of(&made.url)
                     .unwrap_or_else(|| panic!("no issue number ends {}", made.url));
-                assert!(swept.contains(&number), "{number} not among {swept:?}");
+                let waited: std::time::Duration = live::PAUSES.iter().sum();
+                assert!(
+                    swept.contains(&number),
+                    "#{number} was never listed open under the case's title, though the sweep \
+                     waited {waited:?} for it; it closed {swept:?}"
+                );
                 (number, None)
             }
         };
@@ -1244,7 +1255,7 @@ mod cases {
         let api = scene.path("api");
         // An issue of its own to comment on, opened as `create` opens one, so the sweep closes it
         // on a live forge and the case can run there without a fixture issue (#5694).
-        (over.sweep)().unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
+        (over.sweep)(None).unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
         let made = over.backend.create(
             &over.caller,
             &api,
@@ -1255,17 +1266,13 @@ mod cases {
             },
         );
         let number = made.as_ref().ok().map(|made| {
-            made.url
-                .rsplit('/')
-                .next()
-                .and_then(|n| n.parse::<u64>().ok())
-                .unwrap_or_else(|| panic!("no issue number ends {}", made.url))
+            number_of(&made.url).unwrap_or_else(|| panic!("no issue number ends {}", made.url))
         });
         let said = number.map(|number| {
             over.backend
                 .add_comment(&over.caller, &api, number, "Seen again on 0.42.0.")
         });
-        let swept = (over.sweep)();
+        let swept = (over.sweep)(number);
         let made = made.unwrap();
         let (number, said) = (number.unwrap(), said.unwrap().unwrap());
         swept.unwrap_or_else(|e| panic!("sweeping after the case: {e}"));
@@ -3168,7 +3175,15 @@ mod the_live_scene {
             closed.borrow_mut().push(number);
             Ok(())
         };
-        let swept = live::sweep(Kind::GitHub, "repos/fixture/api", &list, &close).unwrap();
+        let swept = live::sweep(
+            Kind::GitHub,
+            "repos/fixture/api",
+            None,
+            &list,
+            &close,
+            &|_| panic!("no number to wait for"),
+        )
+        .unwrap();
         assert_eq!(swept, [7, 10]);
         assert_eq!(*closed.borrow(), [7, 10]);
 
@@ -3179,9 +3194,78 @@ mod the_live_scene {
             );
             Ok(json!([{"id": 5001, "iid": 3, "title": live::ISSUE_TITLE}]))
         };
-        let swept =
-            live::sweep(Kind::GitLab, "projects/fixture%2Fapi", &gitlab, &|_| Ok(())).unwrap();
+        let swept = live::sweep(
+            Kind::GitLab,
+            "projects/fixture%2Fapi",
+            None,
+            &gitlab,
+            &|_| Ok(()),
+            &|_| panic!("no number to wait for"),
+        )
+        .unwrap();
         assert_eq!(swept, [3], "by its iid, not its id");
+    }
+
+    /// A forge's issue list follows a create only eventually: the nightly of 2026-12-04 listed
+    /// the issue an earlier run left and not the one just made. The sweep after a create lists
+    /// again, after a pause, until the new one is named, and closes the stale one too, once.
+    #[test]
+    fn the_sweep_after_a_create_waits_for_the_listing_to_name_the_new_issue() {
+        purlis_core::unsteered!();
+        let asked = std::cell::Cell::new(0);
+        let stale_then_fresh = |_: &str| -> Result<Value, String> {
+            asked.set(asked.get() + 1);
+            Ok(match asked.get() {
+                1 | 2 => json!([{"number": 3, "title": live::ISSUE_TITLE}]),
+                _ => json!([
+                    {"number": 3, "title": live::ISSUE_TITLE},
+                    {"number": 4, "title": live::ISSUE_TITLE},
+                ]),
+            })
+        };
+        let closed = std::cell::RefCell::new(Vec::new());
+        let close = |number: u64| -> Result<(), String> {
+            closed.borrow_mut().push(number);
+            Ok(())
+        };
+        let paused = std::cell::RefCell::new(Vec::new());
+        let pause = |d: std::time::Duration| paused.borrow_mut().push(d);
+        let swept = live::sweep(
+            Kind::GitHub,
+            "repos/fixture/api",
+            Some(4),
+            &stale_then_fresh,
+            &close,
+            &pause,
+        )
+        .unwrap();
+        assert_eq!(swept, [3, 4], "the stale issue and the new one");
+        assert_eq!(*closed.borrow(), [3, 4], "each closed once");
+        assert_eq!(
+            *paused.borrow(),
+            live::PAUSES[..2],
+            "two pauses, then named"
+        );
+
+        // One that is never named is waited for no longer than the pauses, then answered absent.
+        paused.borrow_mut().clear();
+        let always_stale = |_: &str| -> Result<Value, String> {
+            Ok(json!([{"number": 3, "title": live::ISSUE_TITLE}]))
+        };
+        let swept = live::sweep(
+            Kind::GitHub,
+            "repos/fixture/api",
+            Some(4),
+            &always_stale,
+            &|_| Ok(()),
+            &pause,
+        )
+        .unwrap();
+        assert_eq!(swept, [3]);
+        assert_eq!(*paused.borrow(), live::PAUSES);
+        assert!(
+            live::PAUSES.iter().sum::<std::time::Duration>() <= std::time::Duration::from_secs(20)
+        );
     }
 
     #[test]
