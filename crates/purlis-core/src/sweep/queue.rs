@@ -83,8 +83,10 @@ pub trait Running: Send {
     fn exited(&mut self) -> io::Result<Option<Option<i32>>>;
     /// Stops it and waits for it to end, so its lock is let go of.
     fn stop(&mut self) -> io::Result<()>;
-    /// Once it has ended, what it said on its standard error, as much as its start kept.
-    fn said(&mut self) -> Option<String> {
+    /// Once it has ended, what it said on its standard error, as much as its start kept,
+    /// waiting for it on `time` no longer than a second.
+    fn said(&mut self, time: &dyn Time) -> Option<String> {
+        let _ = time;
         None
     }
 }
@@ -137,9 +139,22 @@ impl Running for Process {
         self.child.wait().map(drop)
     }
 
-    fn said(&mut self) -> Option<String> {
-        let said = self.said.take()?.recv_timeout(SAID_WAIT).ok()?;
-        Some(String::from_utf8_lossy(&said).trim_end().to_owned())
+    fn said(&mut self, time: &dyn Time) -> Option<String> {
+        let said = self.said.take()?;
+        let wait = u64::try_from(SAID_WAIT.as_millis()).unwrap_or(u64::MAX);
+        let until = time.monotonic().saturating_add(wait);
+        loop {
+            match said.try_recv() {
+                Ok(said) => return Some(String::from_utf8_lossy(&said).trim_end().to_owned()),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+            let now = time.monotonic();
+            if now >= until {
+                return None;
+            }
+            time.wait_until(now.saturating_add(1));
+        }
     }
 }
 
@@ -476,7 +491,11 @@ impl<'a> Queue<'a> {
                     }
                 };
                 moved = true;
-                if let Some(said) = child.running.said().filter(|said| !said.is_empty()) {
+                if let Some(said) = child
+                    .running
+                    .said(self.time)
+                    .filter(|said| !said.is_empty())
+                {
                     tracing::info!(mark = %child.mark, "purlis: a deleter said: {said}");
                     passed.said.push((child.mark, said));
                 }

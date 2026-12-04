@@ -309,8 +309,18 @@ pub fn delete_if_asked() -> Option<i32> {
         &rest,
         &deleter,
         &Limits::default(),
-        jiff::Timestamp::now(),
+        wall_now(),
     );
     let _ = writeln!(std::io::stderr(), "purlis: {}", out.said);
     Some(i32::from(out.code))
+}
+
+/// Now, read from the real clock through the shared one (R-606).
+fn wall_now() -> jiff::Timestamp {
+    use crate::forge::budget::Time as _;
+    let ms = crate::forge::budget::SystemClock::new().wall();
+    i64::try_from(ms)
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
