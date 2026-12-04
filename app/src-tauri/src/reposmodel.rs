@@ -43,6 +43,10 @@ use crate::reposevents::Viewers;
 /// - **Each row's words and Working sub-group are core's** (M1, R-285): made by
 ///   [`reposmodel::words`] and [`reposmodel::working_kind`] from its state and
 ///   [`Limits`], at the time on the app's clock ([`Measured::now`]).
+/// - **A marked folder is Removing** (#8803, R-033): its open removal mark, as the sweeper last
+///   heard it ([`Seen::marks`]), Removing or set aside, in no count and with its bytes out of
+///   the totals; once the mark ends `released`, the row reads as it did before. A mark's start
+///   and end are heard as its line is written ([`purlis_core::marksmoved`]), never polled.
 /// - **A repo's head is Changes'** (M1, R-299): read through `panels::repo_states` on the
 ///   sweeper's thread while a window holds the view open, as `changed` is; none while it is
 ///   closed.
@@ -244,8 +248,9 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         needs_you: needs_of(seen, listed, reading.as_ref()),
         reading,
         gone: listed.gone,
-        // #8803 wires marks into Heard; until then no row is marked, so none is Removing here.
-        mark: None,
+        // Its open removal mark, as the intent record last said (#8803, R-033): Removing, or
+        // set aside, until it ends.
+        mark: seen.marks.get(folder).cloned(),
         // The grace, the trash places and failed removals have their movers in phase 3.
         ..Facts::default()
     };

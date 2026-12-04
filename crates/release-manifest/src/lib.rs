@@ -270,18 +270,25 @@ pub fn assemble_with(
     Ok((channel.manifest(), text))
 }
 
-/// Every file `text`, the manifest [`assemble`] wrote, is published as: the channel's manifest
-/// and its weekly manifest ([`Channel::weekly_manifest`]), with the same bytes.
+/// Every file `text`, the manifest [`assemble`] wrote for `version`, is published as: the
+/// channel's manifest and its weekly manifest ([`Channel::weekly_manifest`]), and on the dev
+/// channel the build's own ([`Channel::release_manifest`]), all with the same bytes.
 ///
 /// The weekly one exists only to be counted (V13, OB-17): the first update check of each ISO
 /// week reads it instead of the manifest, so its download count estimates weekly users and
-/// nothing in the request says which machine made it. Written from one string here, so the
-/// two can never drift into two manifests.
-pub fn published(channel: Channel, text: &str) -> [(&'static str, &str); 2] {
-    [
-        (channel.manifest(), text),
-        (channel.weekly_manifest(), text),
-    ]
+/// nothing in the request says which machine made it. A dev build's own stays on the `dev`
+/// release after later builds replace `dev.json`, so a desktop behind its channel still reads
+/// its own version's runner image (#8650); a stable release is its version's own already.
+/// Written from one string here, so they can never drift into several manifests.
+pub fn published<'a>(channel: Channel, version: &str, text: &'a str) -> Vec<(String, &'a str)> {
+    let mut files = vec![
+        (channel.manifest().to_owned(), text),
+        (channel.weekly_manifest().to_owned(), text),
+    ];
+    if channel == Channel::Dev {
+        files.push((channel.release_manifest(version), text));
+    }
+    files
 }
 
 /// The version a `.sig` was signed for, or why it is not a signature at all.
