@@ -153,10 +153,22 @@ const HOST_LINK: &str = "the session host's link";
 const HOST_ANSWER: &str = "the session host's answer";
 
 /// **Who is open, as the host answered it** (H1.1): each chat it runs that has not ended, by its
-/// own id, holds what it claimed, and one whose id the host minted may have made any claim whose
-/// chat is not open by its id, so each folder such a claim names is kept (#8867); every chat,
-/// ended or not, stands in its folder until its tab closes.
-fn who_is_open_in(chats: Vec<session::OpenChat>) -> OpenChats {
+/// own id, holds what it claimed; every chat, ended or not, stands in its folder until its tab
+/// closes. The host names a chat only where its start did: one the window composed it names by
+/// the window's id where `known` has it by its number (#8926). One neither names may have made
+/// any claim whose chat is not open by its id, so each folder such a claim names is kept
+/// (#8867).
+fn who_is_open_in(
+    chats: Vec<session::OpenChat>,
+    known: impl Fn(u32) -> Option<String>,
+) -> OpenChats {
+    let chats: Vec<session::OpenChat> = chats
+        .into_iter()
+        .map(|chat| session::OpenChat {
+            chat: chat.chat.or_else(|| known(chat.number)),
+            ..chat
+        })
+        .collect();
     let running = || chats.iter().filter(|chat| !chat.ended);
     OpenChats {
         live: Some(
@@ -2836,13 +2848,22 @@ impl HostLink {
     /// refuses it as a command it does not know: [`HostUnknown::HostTooOld`]. Any other failure
     /// is the link's or the hold's, the project not held on it any more included, as after the
     /// host's restart, or the host's refusal of a chat standing in a folder it cannot name:
-    /// [`HostUnknown::LinkLost`]. The asker bounds the wait.
-    pub(crate) fn ask_who_is_open(&self, project: &str, said: purlis_core::sweep::sweeper::Said) {
+    /// [`HostUnknown::LinkLost`]. The asker bounds the wait. A chat the host leaves unnamed is
+    /// named by the window's id for the program it runs under that number in `running`, as it
+    /// is once the answer comes ([`SessionHost::known_as`], #8926).
+    fn ask_who_is_open(
+        &self,
+        project: &str,
+        running: Arc<Mutex<HashMap<u32, Program>>>,
+        said: purlis_core::sweep::sweeper::Said,
+    ) {
         let client = Arc::clone(&self.client);
         let project = project.to_owned();
         self.runtime.spawn(async move {
             said(match client.open_chats_of(&project).await {
-                Ok(chats) => Ok(who_is_open_in(chats)),
+                Ok(chats) => Ok(who_is_open_in(chats, |number| {
+                    lock(&running).get(&number)?.chat.clone()
+                })),
                 Err(why) => Err(match why.refusal() {
                     Some(refused) if refused.code == session::UNKNOWN_COMMAND => {
                         HostUnknown::HostTooOld
@@ -4807,6 +4828,10 @@ struct Program {
     process: Option<u32>,
     /// The views the window has open on it, by the number the host gave each.
     views: Vec<u32>,
+    /// The window's own id for its chat, as told by [`SessionHost::known_as`] (#8926): what the
+    /// host's answer of who is open names it by where its start named none. Never carried to
+    /// another program under the same number: each start lists one of its own.
+    chat: Option<String>,
 }
 
 /// A project's chats, run in the session host (#1998): [`SessionHost`] over the window's link.
@@ -6542,7 +6567,9 @@ impl SessionHost for HostedSessions {
         };
         drop(held);
         match self.link_open_now() {
-            Some(link) if link.id == on => link.ask_who_is_open(&project, said),
+            Some(link) if link.id == on => {
+                link.ask_who_is_open(&project, Arc::clone(&self.running), said);
+            }
             _ => said(Err(HostUnknown::LinkLost)),
         }
     }
@@ -6861,6 +6888,13 @@ impl SessionHost for HostedSessions {
 
     fn process_id(&self, id: u32) -> Option<u32> {
         lock(&self.running).get(&id)?.process
+    }
+
+    /// Kept on the program the window runs under `id` now, and only while it does.
+    fn known_as(&self, id: u32, chat: &str) {
+        if let Some(program) = lock(&self.running).get_mut(&id) {
+            program.chat = Some(chat.to_owned());
+        }
     }
 
     /// Asked of a host of 1.80 or later only: one before refuses `note_strays`, and its chats'
@@ -7657,6 +7691,7 @@ impl HostedSessions {
                 id: program.to_owned(),
                 process: pid,
                 views: Vec::new(),
+                chat: None,
             },
         );
         // No hook reports a program dying: the host says so, as the operating system told it.

@@ -624,6 +624,15 @@ pub trait SessionHost: Send + Sync {
         said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
     }
 
+    /// **Chat `id` is the window's chat `chat`, by its stable id** (ADR 0066, #8926): told once
+    /// the chat has started or been put back under `id`. A host that runs it under an id of its
+    /// own, as for a start the window composed, which names none, answers it to
+    /// [`SessionHost::ask_who_is_open`] by this one, so its claims are matched to it and no
+    /// other chat's are taken for its own. Nothing to keep here, by default.
+    fn known_as(&self, id: u32, chat: &str) {
+        let _ = (id, chat);
+    }
+
     /// Sends what a pane typed to the program: bytes, written to its pty as they are. Text is
     /// its UTF-8; a mouse report in the default encoding is bytes that are not text at all
     /// (charter#493).

@@ -6912,6 +6912,11 @@ impl Chats {
                 gone(announced);
             }
         })?;
+        // Who it is, told to its host, which names it by this id when asked who is open, where
+        // its start named none (#8926): a start the window composed, or a chat put back.
+        if let Some(id) = &identity.id {
+            self.sessions.known_as(session, id);
+        }
         if let Some(why) = lock(&sign_in_unnamed).take() {
             let _ = self.close(session);
             return Err(purlis_core::secrets::brokered::not_named_said(&why));

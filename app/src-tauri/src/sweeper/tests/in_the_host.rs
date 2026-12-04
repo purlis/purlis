@@ -455,3 +455,105 @@ fn an_older_session_host_reads_unknown() {
     assert_eq!(kept_sorted(&swept), both_held());
     drop(project.dir);
 }
+
+/// The window's id for the chat it starts in [`a_chat_the_window_composed_is_known_by_its_id`].
+const WINDOW_CHAT: &str = "01J9WINDOWCHAT000000000000";
+
+/// The second folder, claimed by a task chat that has ended: open by its id nowhere.
+fn claimed_by_an_ended_task(project: &Project) {
+    purlis_core::piececlaim::take(
+        &project.root,
+        &purlis_core::worktree::Located {
+            workspace: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "second".to_owned(),
+        },
+        &purlis_core::pieces::Who {
+            chat: Some("01J9ENDEDTASK0000000000000".to_owned()),
+            ..purlis_core::pieces::Who::here(None, None, None)
+        },
+        None,
+        purlis_core::piececlaim::Act::Update,
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+    )
+    .expect("the task chat claims it");
+}
+
+/// **A chat the window composed, which the host runs unnamed, is known by the window's id**
+/// (#8926): its start names no id, so the host answers it with none, and the window names it by
+/// its own. An ended task chat's claim then holds its folder no longer, as no open chat may be
+/// that one; a chat that neither names still keeps it (#8867).
+#[test]
+fn a_chat_the_window_composed_is_known_by_its_id() {
+    use crate::host::SessionHost as _;
+    let project = a_project();
+    a_second_folder(&project);
+    claimed_by_an_ended_task(&project);
+    let (clock, scope) = (a_clock(), a_scope());
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    let open = host.who_is_open(&clock);
+
+    // A chat the window composes: its start names no id of its own.
+    let number = host
+        .sessions
+        .open(
+            None,
+            &crate::host::Opening {
+                program: Some("/bin/sh".to_owned()),
+                args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+                ..crate::host::Opening::default()
+            },
+            &|_| {},
+        )
+        .expect("the chat starts in the host");
+    let unnamed_to_the_host = |number| OpenChat {
+        chat: None,
+        number,
+        cwd: None,
+        ended: false,
+    };
+    host.answers(Answers::Chats(vec![unnamed_to_the_host(number)]));
+    host.sessions.known_as(number, WINDOW_CHAT);
+
+    let known = open.open_chats();
+    assert!(!known.unknown, "{known:?}");
+    assert_eq!(
+        known
+            .live
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|live| (live.id.as_str(), live.chat))
+            .collect::<Vec<_>>(),
+        [(WINDOW_CHAT, Some(number))],
+        "the host's unnamed chat is the window's, by its id"
+    );
+    assert!(!known.unnamed, "no open chat is without an id: {known:?}");
+
+    // The ended task's claim holds nothing: both folders may go.
+    let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&open) as _));
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    let swept = until_run(&clock, &held, 1);
+    assert_eq!(proposed(&swept), [on_base(), second()], "{swept:?}");
+    assert!(
+        !swept
+            .proposed
+            .iter()
+            .any(|(_, removal)| matches!(removal, Removal::Held { .. })),
+        "the ended task's claim holds its folder no longer: {swept:?}"
+    );
+
+    // A chat the window does not know by that number stays unnamed, and keeps the folder.
+    host.answers(Answers::Chats(vec![
+        unnamed_to_the_host(number),
+        unnamed_to_the_host(number + 1),
+    ]));
+    let not_all_known = open.open_chats();
+    assert!(not_all_known.unnamed, "{not_all_known:?}");
+    held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
+    let swept = until_run(&clock, &held, 2);
+    assert_eq!(proposed(&swept), [on_base()], "{swept:?}");
+    drop(project.dir);
+}
