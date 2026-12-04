@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796424120266,
+  "lastUpdate": 1796426227794,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69300,6 +69300,48 @@ window.BENCHMARK_DATA = {
             "value": 101.669859,
             "unit": "ms",
             "extra": "median of 5 runs: 101.446, 101.652, 101.670, 101.804, 102.973 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6379a41963feeacdb00c6a9b373557f7ba55081c",
+          "message": "J4's stand-ins get tests at their own seams; ObjectCache::wait_filled waits on a marked fill (#8959) (#9030)\n\n- token_check: a pasted token is checked over TLS at the forge's own address, never in the clear.\n- ChatGate: a run is served its project's confirmed clone only while enrolled.\n- context_of: its making and placing is context_in, tested on a held project; J4's gate context\n  is made by the same ProjectContext::new.\n- The Allow press's window proof: allowed() takes the scope; without it nothing is read or recorded.\n- ObjectCache::wait_filled(since, within) answers for a fill started after the mark, and the\n  outcome it reads is reset when a fill starts. wait_filled, fills and http::reply_of_for_a_test\n  are test-support only; reply_of is pub(crate).\n- The runner-git minimum from tools/forge-clients.toml is a J4 test (Linux), its parsing a test\n  everywhere.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M916KYMCXACW55WTWEHK3X01\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T22:02:10Z",
+          "tree_id": "a40c82ba171a269ca6ac2cfe446d10c2b7b0f03f",
+          "url": "https://github.com/purlis/purlis/commit/6379a41963feeacdb00c6a9b373557f7ba55081c"
+        },
+        "date": 1796426217011,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5091095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.506, 0.509, 0.509, 0.531, 0.534 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4345475,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.160, 16.346, 16.435, 16.464, 16.613 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7301225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.802, 101.696, 101.730, 102.240, 102.319 ms"
           }
         ]
       }
