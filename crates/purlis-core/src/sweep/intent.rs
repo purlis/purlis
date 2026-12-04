@@ -174,6 +174,44 @@ pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String
     StateRecords::at(state).marker_of(folder)
 }
 
+/// **Whether a mark expires now** (R-121, design §3.4, §3.6): its id's time more than
+/// `keep_for` before `now`, and the mark ended: its last step (a `forward_failed` aside) is
+/// `deleted` or `released`, or `set_aside` with its entry gone. A set-aside mark, and with it its
+/// kept manifest, never expires while its entry exists, at any age; nor does a mark still under
+/// way (a delete waiting on a full disk or a held lock), whose record the child still needs.
+/// R1.2's expiry asks this of each mark; an entry with no mark is never one, and stays for the
+/// person ([`super::trash::leftovers`]).
+pub fn mark_expires(
+    mark: ulid::Ulid,
+    steps: &[Step],
+    entry_there: bool,
+    now: jiff::Timestamp,
+    keep_for: std::time::Duration,
+) -> bool {
+    let Ok(born) = i64::try_from(mark.timestamp_ms()).map(jiff::Timestamp::from_millisecond) else {
+        return false;
+    };
+    let Ok(born) = born else {
+        return false;
+    };
+    let Ok(keep_for) = jiff::SignedDuration::try_from(keep_for) else {
+        return false;
+    };
+    if now.duration_since(born) <= keep_for {
+        return false;
+    }
+    match steps
+        .iter()
+        .rev()
+        .find(|step| step.kind() != StepKind::ForwardFailed)
+        .map(Step::kind)
+    {
+        Some(StepKind::Deleted | StepKind::Released) => true,
+        Some(StepKind::SetAside) => !entry_there,
+        _ => false,
+    }
+}
+
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].
 #[derive(Clone)]
 pub struct StateRecords {
@@ -588,6 +626,26 @@ impl StateRecords {
         self.lock_named(&format!("{id}.lock"))
     }
 
+    /// **Mark `id`'s lock, tried, by its id alone** (A4.1): what the deleting child takes before
+    /// it reads the mark's record. `None` where another holds it; `Err` where it cannot be
+    /// tried, a chat's sandbox denying the write among them.
+    pub fn lock_id(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock(id)
+    }
+
+    /// **Whether mark `id`'s record can be appended to** (A4.1, B-3): its file there, a
+    /// regular file this user's, opened to append through no link, nothing written. A chat's
+    /// sandbox denies it, so a child a chat starts acts on nothing.
+    pub fn appendable(&self, id: ulid::Ulid) -> io::Result<()> {
+        let dir = self.removing(false)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "there is no intent record here")
+        })?;
+        if dir.entry(&mark_file(id))?.kind != purlis_same_user::EntryKind::File {
+            return Err(io::Error::other("the mark's record is not a regular file"));
+        }
+        dir.append_file(&mark_file(id)).map(drop)
+    }
+
     /// **Appends one line to mark `id`'s restore record** (R-173, design §3.7):
     /// `<state>/removing/<mark>.restore.jsonl`, under the newline rule, synced, the reserve
     /// spent on a full disk as a mark's line is. Never the mark's own file.
@@ -798,6 +856,11 @@ impl Records for StateRecords {
     fn branch_for(&self, mark: &Mark, fate: BranchFate, now: jiff::Timestamp) -> io::Result<()> {
         let removed = super::removed::Removed::at(&self.state);
         self.spending_reserve(|| removed.branch_for(&mark.folder.ws, mark.id, fate, now))
+    }
+
+    fn freed(&self, mark: &Mark, bytes: u64, now: jiff::Timestamp) -> io::Result<()> {
+        let removed = super::removed::Removed::at(&self.state);
+        self.spending_reserve(|| removed.freed(&mark.folder.ws, mark.id, bytes, now))
     }
 
     /// Restore's own record, read as the intent record is: a torn tail dropped, a whole line

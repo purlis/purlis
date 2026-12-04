@@ -47,9 +47,10 @@ over it.
    another Docker engine. Then the follower is told, since no link will reach that program
    again. A host that stays on a draining runner reaches it over that one link alone. The
    project's next link reaches the pool's runner now, so the end of a link that host stays on
-   is the end there. The behaviour now follows the ADR's words, because those words keep a link held only
-   while a browser may still run over it. Counting every link's end as the program's would let
-   a link go while a browser still ran over it, which is what D-8733-3 was written to prevent.
+   is the end there. The behaviour now follows the ADR's words, because those words keep a link
+   held only while a browser may still run over it. Counting every link's end as the program's
+   would let a link go while a browser still ran over it, which is what D-8733-3 was written to
+   prevent.
    The window's own follower of a browser it drives is unchanged. It still says a crash when the
    link ends, and the put back takes the browser back after a restart. *D-8805-3, decided in
    implementation.*

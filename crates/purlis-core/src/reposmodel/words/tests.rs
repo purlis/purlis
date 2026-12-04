@@ -801,7 +801,8 @@ fn a_needs_you_row_s_act_is_named_from_the_one_list_m2_registers() {
             "openCheck",
             "startChat",
             "wireAgain",
-            "mergeWorktree"
+            "mergeWorktree",
+            "landChange"
         ]
     );
     let conflict = FolderNeedsYou::Conflict { request: 8005 };

@@ -57,8 +57,63 @@ fn claimed(root: &Path) {
     piececlaim::take(root, &at(), &who, Some(&[live(None)]), Act::Commit, now()).unwrap();
 }
 
+/// #8867: an open chat with no id holds only what it could: a folder it stands in, or one a
+/// claim names whose chat is not among those open by id (the claim may be its own). A folder no
+/// claim names and no chat stands in is not held by it, so prune is not stopped by it.
 #[test]
-fn held_is_true_for_a_claim_a_stand_an_unnamed_chat_and_unknown_openness() {
+fn an_open_chat_with_no_id_holds_only_a_folder_it_stands_in_or_a_claim_could_name() {
+    let (_dir, root, folder) = a_plane();
+    let unnamed = OpenChats {
+        unnamed: true,
+        ..OpenChats::nobody()
+    };
+    assert_eq!(
+        held(&root, &at(), Some(&folder), &unnamed, None),
+        None,
+        "no claim names it and no chat stands in it"
+    );
+
+    let standing = OpenChats {
+        stand_at: vec![folder.clone()],
+        ..unnamed.clone()
+    };
+    assert!(
+        matches!(
+            held(&root, &at(), Some(&folder), &standing, None),
+            Some(Holder::Chat { .. })
+        ),
+        "it stands in it"
+    );
+
+    // A claim whose chat is not open by id: the chat with no id may be that one.
+    claimed(&root);
+    let Some(Holder::NotKnown { why, host: None }) =
+        held(&root, &at(), Some(&folder), &unnamed, None)
+    else {
+        panic!("a claim the chat with no id could make keeps it");
+    };
+    assert!(why.contains("a chat with no id is open"), "{why}");
+    // The same claim with no chat open at all: nothing holds it, as before.
+    assert_eq!(
+        held(&root, &at(), Some(&folder), &OpenChats::nobody(), None),
+        None
+    );
+    // The claim's chat open by its id: it is named, the chat with no id beside it or not.
+    let both = OpenChats {
+        live: Some(vec![live(Some("Fix the login form"))]),
+        ..unnamed
+    };
+    assert!(
+        matches!(
+            held(&root, &at(), Some(&folder), &both, None),
+            Some(Holder::Chat { ref by, .. }) if by == "Fix the login form"
+        ),
+        "the live claim is named"
+    );
+}
+
+#[test]
+fn held_is_true_for_a_claim_a_stand_and_unknown_openness() {
     let (_dir, root, folder) = a_plane();
     let nobody = OpenChats::nobody();
     assert_eq!(held(&root, &at(), Some(&folder), &nobody, None), None);
@@ -66,10 +121,6 @@ fn held_is_true_for_a_claim_a_stand_an_unnamed_chat_and_unknown_openness() {
     // Each alone.
     let standing = OpenChats {
         stand_at: vec![folder.join("src")],
-        ..OpenChats::nobody()
-    };
-    let unnamed = OpenChats {
-        unnamed: true,
         ..OpenChats::nobody()
     };
     let unknown = OpenChats {
@@ -82,13 +133,6 @@ fn held_is_true_for_a_claim_a_stand_an_unnamed_chat_and_unknown_openness() {
             Some(Holder::Chat { ref by, .. }) if by == "a chat"
         ),
         "a stand, which names no chat: a stand carries no chat's identity"
-    );
-    assert!(
-        matches!(
-            held(&root, &at(), Some(&folder), &unnamed, None),
-            Some(Holder::NotKnown { .. })
-        ),
-        "an unnamed chat"
     );
     assert!(
         matches!(

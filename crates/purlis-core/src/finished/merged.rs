@@ -40,8 +40,13 @@ pub enum Request {
         head: String,
         head_ref: String,
     },
-    /// It is open, and this is its number (R-269).
-    Open { number: u64 },
+    /// It is open, and this is its number (R-269), with how it merges and its checks as the
+    /// answer said them (M2, R-287): `by_head` reads no checks, so they say nothing yet.
+    Open {
+        number: u64,
+        mergeable: crate::forge::pr::Mergeable,
+        checks: crate::reposmodel::Checks,
+    },
     /// No request has the branch as its head.
     None,
     /// The forge could not be asked, and why: offline, or no forge for the clone.
@@ -70,6 +75,18 @@ impl std::fmt::Display for Unasked {
             | Self::Offline(said)
             | Self::NoForge(said)
             | Self::Other(said) => f.write_str(said),
+        }
+    }
+}
+
+impl Request {
+    /// **An open request by its number alone**: how it merges unknown and its checks unsaid,
+    /// as a caller or a test that has only the number builds it (D28.32).
+    pub fn open(number: u64) -> Self {
+        Request::Open {
+            number,
+            mergeable: crate::forge::pr::Mergeable::Unknown,
+            checks: crate::reposmodel::Checks::None,
         }
     }
 }
@@ -405,6 +422,8 @@ fn read(
             },
             State::Open => Request::Open {
                 number: request.number,
+                mergeable: request.mergeable,
+                checks: crate::reposmodel::Checks::None,
             },
         },
         Ok(None) => Request::None,

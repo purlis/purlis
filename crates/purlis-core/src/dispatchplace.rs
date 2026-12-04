@@ -2673,11 +2673,12 @@ pub struct OpenChats {
     /// The folder each open chat stands in, its working directory: a folder holding one of
     /// these is kept, whatever the chat's claim says, an ended chat's still open included.
     pub stand_at: Vec<PathBuf>,
-    /// Whether an open chat has no id, so that no claim could be matched to it: every folder is
-    /// then kept.
+    /// Whether an open chat has no id, so that no claim could be matched to it: a folder a claim
+    /// names whose chat is not open by its id is then kept, as that chat may be the claim's
+    /// (#8867). It holds a folder it stands in through `stand_at`, as any chat does.
     pub unnamed: bool,
     /// Whether who is open is not known yet: whoever runs the chats has not answered, or its
-    /// answer could not be read (R-069, D0.17). Read as `unnamed` is: every folder is then kept.
+    /// answer could not be read (R-069, D0.17): every folder is then kept.
     pub unknown: bool,
     /// Why the session host's answer is not known, where it is the host's that is not (H1.1,
     /// R-630): `None` while who is open is known, and while the window, not the host, does not
@@ -2866,7 +2867,7 @@ pub fn tidy_at_open(
 ) -> usize {
     // The chats it brings back hold what they claimed, as the live chats do at a close: none
     // has come back yet, so none is read as running.
-    // One with no id could hold any folder, so every folder is kept.
+    // One with no id could hold any folder a claim names whose chat is not among them (#8867).
     let open = OpenChats {
         live: Some(
             at_open

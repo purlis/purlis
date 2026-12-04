@@ -20,7 +20,7 @@ use purlis_core::sweep::{
 
 use super::super::super::support::{self, Fixture};
 use super::super::swept_with;
-use super::{cut, every, folder, kinds_of, you};
+use super::{claimed_by_a_chat_not_open, cut, every, folder, kinds_of, you};
 
 /// What arrives at step 6.
 #[derive(Clone, Copy, Debug)]
@@ -110,6 +110,11 @@ fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String
     let done = cut(&f, "done");
     let stays = cut(&f, "stays");
     std::fs::write(stays.join("README.md"), "changed\n").unwrap();
+    // A chat with no id holds only what a claim could name it the holder of (#8867): one by a
+    // chat not open by id, which reads as nothing holding it until that chat opens.
+    if matches!(what, Some(Arrives::NoId)) {
+        claimed_by_a_chat_not_open(&f, "done");
+    }
     let records = Memory::new().unwrap();
     let once = Once::new();
     let arrives = || arrive(&f, &done, &stays, what);
