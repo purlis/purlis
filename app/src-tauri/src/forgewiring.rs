@@ -350,6 +350,7 @@ impl Recorded for RecordedRepos {
 }
 
 /// A repo served as the person: its confirmed entry, its account and its clone.
+#[derive(Clone)]
 struct Served {
     repo: ConfirmedRepo,
     account: ForgeAccount,
@@ -392,11 +393,30 @@ pub struct ProjectContext {
     /// commit they compare with into (#8243). `None` fetches into the quarantine itself.
     cache_parent: Option<PathBuf>,
     held: std::sync::Weak<Held>,
+    /// **The forge as the person, for a test** (J4, #8828): where a test sets it, the repo it
+    /// serves, the person's REST reads and the git fetches of a push's base reach the test's fake
+    /// forge instead of the forge's own address, with no keyring or sign-in. Everything else the
+    /// gate does is what it does for the app.
+    #[cfg(test)]
+    as_the_person: Option<Arc<AsThePerson>>,
+}
+
+/// What [`ProjectContext::as_the_person`] stands in for: the repo served, its REST reads as the
+/// person, and where a push's base is fetched from.
+#[cfg(test)]
+struct AsThePerson {
+    served: Served,
+    transport: Arc<dyn Transport>,
+    git_url: String,
 }
 
 impl ProjectContext {
     /// Every confirmed repo of the project's clones, with its clone.
     fn candidates(&self) -> Vec<(ConfirmedRepo, PathBuf)> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return vec![(person.served.repo.clone(), person.served.clone.clone())];
+        }
         crate::forgeroute::prod::clones_of(&self.project)
             .into_iter()
             .flat_map(|clone| {
@@ -414,6 +434,14 @@ impl ProjectContext {
     /// ([`confirmed::account_for`]). A path confirmed on more than one forge is refused: a path is
     /// not a repo, and the held acts name a repo by its path alone.
     fn served(&self, repo: &Repo) -> Result<Served, String> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return pick(
+                vec![(person.served.repo.clone(), person.served.clone.clone())],
+                repo.as_str(),
+            )
+            .map(|_| person.served.clone());
+        }
         let (confirmed, clone) = pick(self.candidates(), repo.as_str())?;
         match confirmed::serves(
             &self.config_root,
@@ -450,22 +478,11 @@ impl ProjectContext {
         quarantine: Option<&Quarantine>,
     ) -> Result<(Box<dyn purlis_core::heldact::HeldForge>, ForgeAccount), String> {
         let account = served.account.clone();
-        let scope = HostScope::claim()
-            .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
-        let signed_in = SignedIn::new(&scope, &self.config_root);
         let forge = Forge {
             kind: account.kind,
             host: account.host.clone(),
         };
-        let tokens = Arc::new(CredentialTokens::new(
-            &account.host,
-            Arc::new(AccountSource {
-                signed_in,
-                account: account.id.clone(),
-            }),
-        ));
-        let person = crate::forgeaccounts::token_check(&forge, tokens)
-            .map_err(|why| format!("purlis could not reach {}: {why}", account.host))?;
+        let person = self.person(&forge, &account)?;
         let files: Arc<dyn TipFiles> = match quarantine {
             Some(quarantine) => Arc::new(quarantine.trees()),
             None => Arc::new(NoClone),
@@ -475,6 +492,25 @@ impl ProjectContext {
             account: account.clone(),
         });
         Ok((held_forge(forge, person, files, workflow), account))
+    }
+
+    /// The forge's REST API as `account`, its token checked.
+    fn person(&self, forge: &Forge, account: &ForgeAccount) -> Result<Arc<dyn Transport>, String> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return Ok(person.transport.clone());
+        }
+        let scope = HostScope::claim()
+            .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
+        let tokens = Arc::new(CredentialTokens::new(
+            &account.host,
+            Arc::new(AccountSource {
+                signed_in: SignedIn::new(&scope, &self.config_root),
+                account: account.id.clone(),
+            }),
+        ));
+        crate::forgeaccounts::token_check(forge, tokens)
+            .map_err(|why| format!("purlis could not reach {}: {why}", account.host))
     }
 }
 
@@ -512,6 +548,8 @@ pub fn branch_tip_as_the_person(
         quarantines: Arc::new(Quarantines::default()),
         cache_parent: None,
         held: std::sync::Weak::new(),
+        #[cfg(test)]
+        as_the_person: None,
     };
     let repo = Repo::try_from(repo_path).map_err(|_| format!("{repo_path} is not a repo name"))?;
     let base = Base::try_from(branch).map_err(|_| format!("{branch} is not a branch name"))?;
@@ -1104,6 +1142,14 @@ impl ProjectContext {
         served: &Served,
         url: &str,
     ) -> Result<purlis_core::heldact::FromForge, String> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return Ok(purlis_core::heldact::FromForge {
+                url: person.git_url.clone(),
+                helper: None,
+                cache: None,
+            });
+        }
         let scope = HostScope::claim()
             .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
         // A sign-in about to expire is renewed here, as the helper never renews: it reads what the
@@ -1173,6 +1219,8 @@ impl AppHeldSinks {
             quarantines: self.quarantines.clone(),
             cache_parent: self.cache_parent.clone(),
             held: Arc::downgrade(&held),
+            #[cfg(test)]
+            as_the_person: None,
         });
         held.held_acts().set_context(context.clone());
         let reads = context.clone();
@@ -1286,3 +1334,6 @@ impl Notices for AppNotices {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod journey_j4;

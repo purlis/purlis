@@ -672,8 +672,10 @@ pub(super) fn refusal_text(said: &str) -> String {
 }
 
 /// The [`Reply`] a forge's HTTP answer is, spelled as the CLI would have. Its `err` holds the
-/// forge's words through [`refusal_text`]; `out` keeps the answer whole for the backend.
-fn reply_of(call: &Call, status: u16, out: String, headers: Vec<(String, String)>) -> Reply {
+/// forge's words through [`refusal_text`]; `out` keeps the answer whole for the backend. Public
+/// so a test's transport over a fake forge answers as this one does (journey J4).
+#[must_use]
+pub fn reply_of(call: &Call, status: u16, out: String, headers: Vec<(String, String)>) -> Reply {
     let refusal = |err: String| Reply {
         code: 1,
         out: out.clone(),
