@@ -2640,7 +2640,17 @@ impl Hooks {
                 if report.agent.is_none() && report.event == purlis_core::state::Event::Stop {
                     tell_repeats(&throttle, &repeated, |t| t.repeats_of(report.chat));
                 }
-                let applied = apply(&board, &plane, report, waits_at(&waits, report));
+                let waits_on = waits_at(&waits, report);
+                // A prompt the app missed begins the turn only if it is still missed as it
+                // is applied: another line of the same turn may have begun it since (#8904).
+                let applied = if recording {
+                    apply(&board, &plane, report, waits_on)
+                } else {
+                    match apply_missed(&board, &plane, report, waits_on) {
+                        Some(applied) => applied,
+                        None => return Ok(()),
+                    }
+                };
                 // A wait on its own work with a limit ends then, on the app's clock, whether
                 // or not the chat wakes (#3878).
                 if report.agent.is_none() && report.event == purlis_core::state::Event::Stop {
@@ -3735,6 +3745,20 @@ impl Hooks {
         }
     }
 
+    /// A chat's hook's block line, as the socket hears it: through the chat's throttle
+    /// ([`heard_block`]), then to whoever [`Self::when_blocked`] named, if the throttle lets it
+    /// through.
+    #[cfg(test)]
+    pub(crate) fn blocked_as_the_socket_does(&self, line: purlis_core::hookwire::SandboxBlocked) {
+        heard_block(
+            &self.throttle,
+            &self.blocked,
+            &self.repeated,
+            line.into(),
+            std::time::Instant::now(),
+        );
+    }
+
     /// What hears a sandbox block from outside a chat's own hook (#1663): purlis's own proxy
     /// beside a chat it wraps tells each host it refused here, and it takes the road a hook's
     /// block takes. None with nothing listening.
@@ -4013,11 +4037,7 @@ fn a_prompt_it_missed(board: &Mutex<Board>, said: &purlis_core::hookwire::Doing)
     if said.agent.is_some() || !said.doing.starts_a_tool_of_its_own() {
         return None;
     }
-    let board = held_board(board);
-    let missed = board.spoken_by(said.chat, &said.speaker)
-        && board.state(said.chat) == State::Waiting
-        && !board.waits_on_its_prompt(said.chat);
-    missed.then(|| Report {
+    misses_its_prompt(&held_board(board), said.chat, &said.speaker).then(|| Report {
         chat: said.chat,
         event: purlis_core::state::Event::UserPromptSubmit,
         conversation: said.speaker.conversation.clone(),
@@ -4025,6 +4045,15 @@ fn a_prompt_it_missed(board: &Mutex<Board>, said: &purlis_core::hookwire::Doing)
         agent: None,
         detail: purlis_core::state::Detail::default(),
     })
+}
+
+/// Whether run `speaker` of chat `chat` has begun a turn whose prompt the board never heard
+/// ([`a_prompt_it_missed`]): the run the chat adopted, its turn ended, and no prompt of its
+/// harness holding it there.
+fn misses_its_prompt(board: &Board, chat: u32, speaker: &purlis_core::hookwire::Speaker) -> bool {
+    board.spoken_by(chat, speaker)
+        && board.state(chat) == State::Waiting
+        && !board.waits_on_its_prompt(chat)
 }
 
 /// **A tool of chat `chat`'s own, heard while it was stopped on its prompt** (#1601): one that
@@ -4322,9 +4351,37 @@ fn apply(
     report: &Report,
     waits: purlis_core::state::Waits,
 ) -> Applied {
+    applied(&mut held_board(board), plane, report, waits)
+}
+
+/// [`apply`] of `missed`, the prompt the app missed ([`a_prompt_it_missed`]), only while the
+/// turn it begins is still missed under the same hold that applies it (#8904): two tool lines
+/// heard at once each find the prompt missed before either takes the board, and the turn
+/// begins once. `None` for a turn begun already.
+fn apply_missed(
+    board: &Mutex<Board>,
+    plane: &PlaneId,
+    missed: &Report,
+    waits: purlis_core::state::Waits,
+) -> Option<Applied> {
     let mut guard = held_board(board);
+    let speaker = purlis_core::hookwire::Speaker {
+        pid: missed.pid,
+        conversation: missed.conversation.clone(),
+    };
+    misses_its_prompt(&guard, missed.chat, &speaker)
+        .then(|| applied(&mut guard, plane, missed, waits))
+}
+
+/// [`apply`] on `guard`, the board held.
+fn applied(
+    guard: &mut Board,
+    plane: &PlaneId,
+    report: &Report,
+    waits: purlis_core::state::Waits,
+) -> Applied {
     let was = guard.conversation(report.chat).map(str::to_owned);
-    let moved = moving(&mut guard, plane, report.chat, |board| {
+    let moved = moving(guard, plane, report.chat, |board| {
         board.reported_while(report, waits)
     });
     let now = guard.conversation(report.chat);
