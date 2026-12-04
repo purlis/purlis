@@ -887,6 +887,18 @@ pub enum StartRecorded {
     NotRecorded,
 }
 
+/// **A chat the window holds that no program of its runs for** ([`Chats::without_a_program`],
+/// #8926): what the sweeper adds to the session host's answer of who is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoProgram {
+    /// Its stable id (ADR 0066), where it has one.
+    pub(crate) id: Option<String>,
+    /// The number its tab is drawn under, where it has one.
+    pub(crate) number: Option<u32>,
+    /// The folder it stands in.
+    pub(crate) cwd: Option<PathBuf>,
+}
+
 /// Every chat the app has open, and which of them is in front.
 pub struct Chats {
     /// The open project's root, as the app holds it (#1410): the project of every chat
@@ -994,6 +1006,13 @@ pub struct Chats {
     /// ([`Self::begin_put_back`], `crate::restoring`). The window draws their tabs as
     /// restoring, and every record written meanwhile holds them as they were recorded.
     coming: Mutex<Vec<Coming>>,
+    /// Whether a launch has registered the chats its record holds ([`Self::begin_put_back`]):
+    /// until then a chat it would put back hibernated is not among [`Self::without_a_program`]
+    /// (#8926).
+    put_back_begun: AtomicBool,
+    /// Whether the record the launch put back was refused ([`Self::put_back_unread`]): what it
+    /// registered is then not what the chats are, so which of them sleep is not known either.
+    put_back_unread: AtomicBool,
     /// What lets a few of them start at once, across every project.
     gate: Arc<crate::restoring::Gate>,
     /// In a test: the numbers of the launch's chats, in the order each was taken to start
@@ -1992,6 +2011,8 @@ impl Chats {
             front: Mutex::new(None),
             would_not_start: Mutex::new(Vec::new()),
             coming: Mutex::new(Vec::new()),
+            put_back_begun: AtomicBool::new(false),
+            put_back_unread: AtomicBool::new(false),
             gate: crate::restoring::Gate::shared(),
             #[cfg(test)]
             taken: Mutex::new(Vec::new()),
@@ -6912,6 +6933,11 @@ impl Chats {
                 gone(announced);
             }
         })?;
+        // Who it is, told to its host, which names it by this id when asked who is open, where
+        // its start named none (#8926): a start the window composed, or a chat put back.
+        if let Some(id) = &identity.id {
+            self.sessions.known_as(session, id);
+        }
         if let Some(why) = lock(&sign_in_unnamed).take() {
             let _ = self.close(session);
             return Err(purlis_core::secrets::brokered::not_named_said(&why));
@@ -9774,6 +9800,7 @@ impl Chats {
             self.put_back_asleep(one);
         }
         lock(&self.coming).extend(coming);
+        self.put_back_begun.store(true, Ordering::SeqCst);
         put_back
     }
 
@@ -9845,6 +9872,53 @@ impl Chats {
             chat: Chat { pid: None, ..chat },
         };
         lock(&self.open).insert(number, running);
+    }
+
+    /// **Whether the record about to be put back was refused** (#8926's review): told before
+    /// [`Self::begin_put_back`] registers it, so from its first chat to its last, and after,
+    /// [`Self::without_a_program`] does not know. A record read again by a Retry tells it again.
+    pub(crate) fn put_back_unread(&self, refused: bool) {
+        self.put_back_unread.store(refused, Ordering::SeqCst);
+    }
+
+    /// **The chats the window holds that no program of theirs runs for** (#8926), each by its
+    /// id where it has one, its number and the folder it stands in: one open hibernated or ended
+    /// with its runner, and one not back yet, still restoring or waiting to start. The session
+    /// host runs none of them, so its answer of who is open names none, and the sweeper's
+    /// reading adds them ([`crate::sweeper::HostSide`]), so each one's claims hold and its stand
+    /// counts. `None` until a launch has registered the chats its record holds: which of them
+    /// sleep is not known yet.
+    pub(crate) fn without_a_program(&self) -> Option<Vec<NoProgram>> {
+        if !self.put_back_begun.load(Ordering::SeqCst)
+            || self.put_back_unread.load(Ordering::SeqCst)
+        {
+            return None;
+        }
+        let of = |chat: &Chat, number: Option<u32>| NoProgram {
+            id: chat.identity.id.clone(),
+            number,
+            cwd: chat.cwd.clone(),
+        };
+        // Each read out under its own lock, none taken under another.
+        let mut none: Vec<NoProgram> = lock(&self.open)
+            .iter()
+            .filter(|(_, running)| {
+                running.chat.hibernated.is_some() || running.chat.ended_with_its_runner
+            })
+            .map(|(number, running)| of(&running.chat, Some(*number)))
+            .collect();
+        none.extend(
+            lock(&self.coming)
+                .iter()
+                .map(|one| of(&one.chat, Some(one.number))),
+        );
+        none.extend(
+            lock(&self.would_not_start)
+                .iter()
+                .map(|one| of(&one.chat, one.chat.number)),
+        );
+        none.sort_unstable_by_key(|one| one.number);
+        Some(none)
     }
 
     /// **The chats open hibernated by the mark their record holds**, by number (SC-4e, #7634):
