@@ -1,0 +1,35 @@
+{
+  "source": "GitHub GraphQL API: Repository.pullRequests(states: OPEN), PullRequest.mergeable (schema.graphql)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": "graphql",
+        "fields": [
+          {
+            "text": [
+              "query",
+              "# How each open pull request into a repository merges as it stands, for the Repos view's Conflict and MergeWaiting (#8855): its number and GitHub's mergeable word, the hundred most lately updated, in one read.\nquery OpenMergeability($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n    pullRequests(states: [OPEN], first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {\n      nodes {\n        number\n        mergeable\n      }\n    }\n  }\n}\n"
+            ]
+          },
+          {
+            "text": [
+              "owner",
+              "acme"
+            ]
+          },
+          {
+            "text": [
+              "name",
+              "api"
+            ]
+          }
+        ]
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"data\": {\"repository\": {\"pullRequests\": {\"nodes\": [{\"number\": 12, \"mergeable\": \"MERGEABLE\"}]}}}}",
+        "err": ""
+      }
+    }
+  ]
+}
