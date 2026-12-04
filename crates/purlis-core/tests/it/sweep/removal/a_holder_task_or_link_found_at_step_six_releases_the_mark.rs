@@ -5,8 +5,8 @@
 //! each arrives once the folder's open marker stands, before anything moves (a task or a link
 //! as its `marked` is written, a chat as who is open is read again); the mark ends `released`,
 //! the marker goes, the folder stays and its branch with it. What cannot be read there keeps it
-//! the same way (fail closed): a host that did not answer, a chat with no id, a task record
-//! that does not read.
+//! the same way (fail closed): a host that did not answer, a chat with no id beside a claim
+//! whose chat is not open by its id (#8867), a task record that does not read.
 
 use std::path::Path;
 use std::sync::Once;
@@ -20,7 +20,7 @@ use purlis_core::sweep::{
 
 use super::super::super::support::{self, Fixture};
 use super::super::swept_with;
-use super::{cut, every, folder, kinds_of, you};
+use super::{claimed_by_a_chat_not_open, cut, every, folder, kinds_of, you};
 
 /// What arrives at step 6.
 #[derive(Clone, Copy, Debug)]
@@ -90,6 +90,17 @@ impl Records for Arriving<'_> {
     fn restoring(&self, mark: &Mark) -> std::io::Result<bool> {
         self.inner.restoring(mark)
     }
+    fn forget_manifest(&self, mark: &Mark) -> std::io::Result<()> {
+        self.inner.forget_manifest(mark)
+    }
+
+    fn kept_manifest(&self, mark: &Mark, tree: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.kept_manifest(mark, tree)
+    }
+
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> std::io::Result<()> {
+        self.inner.keep_manifest(mark, lines)
+    }
 }
 
 /// Runs a Remove of `done` beside a dirty `stays`, `what` arriving once `done`'s marker stands:
@@ -99,6 +110,11 @@ fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String
     let done = cut(&f, "done");
     let stays = cut(&f, "stays");
     std::fs::write(stays.join("README.md"), "changed\n").unwrap();
+    // A chat with no id holds only what a claim could name it the holder of (#8867): one by a
+    // chat not open by id, which reads as nothing holding it until that chat opens.
+    if matches!(what, Some(Arrives::NoId)) {
+        claimed_by_a_chat_not_open(&f, "done");
+    }
     let records = Memory::new().unwrap();
     let once = Once::new();
     let arrives = || arrive(&f, &done, &stays, what);

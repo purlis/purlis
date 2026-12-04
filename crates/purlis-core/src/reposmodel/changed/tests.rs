@@ -38,6 +38,7 @@ fn a_row(repo: &str, branch: &str, state: FolderState) -> FolderRow {
         busy: None,
         words: RowWords::default(),
         working: None,
+        stale: false,
     }
 }
 
@@ -76,6 +77,7 @@ fn model(workspaces: Vec<WorkspaceRepos>) -> ReposModel {
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: false,
+        badge: 0,
     }
 }
 

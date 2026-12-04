@@ -40,12 +40,29 @@ pub enum Request {
         head: String,
         head_ref: String,
     },
-    /// It is open, and this is its number (R-269).
-    Open { number: u64 },
+    /// It is open, and this is its number (R-269), with how it merges and its checks as the
+    /// answer said them (M2, R-287): `by_head` reads no checks, so they say nothing yet.
+    Open {
+        number: u64,
+        mergeable: crate::forge::pr::Mergeable,
+        checks: crate::reposmodel::Checks,
+    },
     /// No request has the branch as its head.
     None,
     /// The forge could not be asked, and why: offline, or no forge for the clone.
     Unasked(String),
+}
+
+impl Request {
+    /// **An open request by its number alone**: how it merges unknown and its checks unsaid,
+    /// as a caller or a test that has only the number builds it (D28.32).
+    pub fn open(number: u64) -> Self {
+        Request::Open {
+            number,
+            mergeable: crate::forge::pr::Mergeable::Unknown,
+            checks: crate::reposmodel::Checks::None,
+        }
+    }
 }
 
 /// How the forge is asked of a repo's branch: [`Forge::of_the_plane`]'s answer for a real
@@ -364,6 +381,8 @@ fn read(
             },
             State::Open => Request::Open {
                 number: request.number,
+                mergeable: request.mergeable,
+                checks: crate::reposmodel::Checks::None,
             },
         },
         Ok(None) => Request::None,
@@ -552,7 +571,7 @@ fn on_origin(plane: &Path, clone: &Path, branch: &str, head: &str) -> Result<boo
 }
 
 /// Whether `commit` is a whole commit id, SHA-1 or SHA-256.
-fn whole_commit(commit: &str) -> bool {
+pub(crate) fn whole_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.chars().all(|c| c.is_ascii_hexdigit())
 }
 

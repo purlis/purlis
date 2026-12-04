@@ -2220,6 +2220,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c942e64b20ecd39933d5ff938ca4fdb6ef0d298cc3855b231179a5ef0b24948d"
 
 [[package]]
+name = "fake-forge"
+version = "0.5.2"
+dependencies = [
+ "purlis-core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fake-harness"
 version = "0.5.2"
 dependencies = [
@@ -6550,6 +6559,7 @@ dependencies = [
  "data-encoding",
  "dhat",
  "dirs",
+ "fake-forge",
  "flate2",
  "futures",
  "getrandom 0.4.3",
@@ -6697,6 +6707,7 @@ name = "purlis-same-user"
 version = "0.5.2"
 dependencies = [
  "nix 0.31.3",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",

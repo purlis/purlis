@@ -18,6 +18,8 @@ pub mod attendance;
 pub mod autosave;
 pub mod awareness;
 pub mod background;
+#[cfg(any(test, feature = "test-support"))]
+pub mod bless;
 pub mod boundedrun;
 pub mod branchgit;
 pub mod briefing;
@@ -216,6 +218,7 @@ pub mod piececlaim;
 pub mod piececmd;
 pub mod pieces;
 pub mod pieceupdate;
+pub mod plainlead;
 pub mod plane;
 pub mod planechange;
 pub mod planegit;

@@ -1,0 +1,153 @@
+{
+  "acts": [
+    {
+      "kind": "offer",
+      "of": "mergeWorktree:branch 6:purlis/fix-1"
+    },
+    {
+      "kind": "try_again"
+    },
+    {
+      "kind": "restore"
+    },
+    {
+      "kind": "forget"
+    },
+    {
+      "kind": "new_folder"
+    },
+    {
+      "kind": "clone_again"
+    },
+    {
+      "kind": "start_anyway",
+      "of": {
+        "task": 12
+      }
+    },
+    {
+      "kind": "put_back"
+    },
+    {
+      "kind": "delete_set_aside"
+    },
+    {
+      "kind": "reveal"
+    }
+  ],
+  "whys": [
+    {
+      "kind": "pr_merged",
+      "number": 8015,
+      "forge": "github"
+    },
+    {
+      "kind": "merged_elsewhere",
+      "number": 8016,
+      "into": "release"
+    },
+    {
+      "kind": "on_base"
+    },
+    {
+      "kind": "carried"
+    },
+    {
+      "kind": "in_history"
+    },
+    {
+      "kind": "closed_pushed",
+      "number": 8017
+    },
+    {
+      "kind": "nothing_left"
+    },
+    {
+      "kind": "no_branch"
+    },
+    {
+      "kind": "you_removed"
+    },
+    {
+      "kind": "you_deleted_branch"
+    },
+    {
+      "kind": "you_discarded"
+    },
+    {
+      "kind": "by_chat",
+      "chat": 3
+    },
+    {
+      "kind": "from_terminal"
+    }
+  ],
+  "branch_fates": [
+    "kept",
+    "deleted",
+    "gone"
+  ],
+  "owners": [
+    {
+      "kind": "task",
+      "of": "Fix the merge queue retry"
+    },
+    {
+      "kind": "chat",
+      "of": "Review"
+    },
+    {
+      "kind": "request",
+      "of": 8015
+    }
+  ],
+  "reason": {
+    "kind": "failed",
+    "in_window": "purlis could not remove it: something has files open in it.",
+    "next_step": "Close it there, then try again.",
+    "act": {
+      "kind": "try_again"
+    }
+  },
+  "removed_entry": {
+    "id": "01JD0000000000000000000001",
+    "at": "2025-11-24T15:59:00Z",
+    "repo": "purlis",
+    "title": null,
+    "branch_name": "fix-aside",
+    "last_commit": {
+      "sha": "9f31e19d",
+      "subject": "Retry once",
+      "at": "2025-11-24T15:00:00Z"
+    },
+    "name": "Fix aside",
+    "why_said": "You removed it",
+    "freed": null,
+    "why": {
+      "kind": "you_removed"
+    },
+    "branch": "kept",
+    "tip_moved": true,
+    "restore": {
+      "kind": "cannot",
+      "of": {
+        "kind": "failed",
+        "in_window": "purlis could not remove it: something has files open in it.",
+        "next_step": "Close it there, then try again.",
+        "act": {
+          "kind": "try_again"
+        }
+      }
+    },
+    "set_aside": {
+      "why": {
+        "kind": "could_not_finish",
+        "of": {
+          "kind": "in_use"
+        }
+      },
+      "path": "/plane/.purlis/trash/01JD"
+    },
+    "busy": "putting_back"
+  }
+}

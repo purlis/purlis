@@ -912,7 +912,7 @@ macro_rules! app_commands {
                 views::worked_here,
                 views::window_views,
                 views::window_focus,
-                views::reopened_focus,
+                views::reopened_focuses,
                 changes::change_push_question,
                 changes::change_push,
                 changes::change_land_question,

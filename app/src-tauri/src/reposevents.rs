@@ -15,7 +15,9 @@
 //!   let go of and held again goes on from its last, as a window still holding the view needs.
 //! - **Only to who holds the view** (R-305): [`Viewers`] records each window that asked
 //!   `repos_model`; the one emit site, [`crate::windows::emit_repos_model_changed`], sends to
-//!   those of the plane's window set alone, and to none when no window holds the plane.
+//!   those of the plane's window set alone, and to none when no window holds the plane. The
+//!   plane's other windows get its glance (R-258), from the same site: the disks under pressure and
+//!   the disk notices, only when they change.
 //! - **No process per event** (T6): assembling reads what the sweeper heard, and nothing else.
 //!
 //! [`changes`]: purlis_core::reposmodel::changed::changes
@@ -27,7 +29,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use purlis_core::forge::budget::Time;
 use purlis_core::forklock::counting::Carried;
 use purlis_core::reposmodel::ReposModel;
-use purlis_core::reposmodel::changed::{ReposModelChanged, changes};
+use purlis_core::reposmodel::changed::{ReposGlance, ReposModelChanged, changes};
 use purlis_core::sweep::Limits;
 
 use crate::planes::PlaneId;
@@ -44,6 +46,9 @@ pub(crate) type Reads = Box<dyn Fn() -> ReposModel + Send>;
 #[derive(Default)]
 pub struct Viewers {
     held: Mutex<HashMap<PlaneId, BTreeSet<String>>>,
+    /// The glance last told the windows without the view, by plane (R-258): none is the empty
+    /// one, no disk under pressure.
+    glances: Mutex<HashMap<PlaneId, ReposGlance>>,
 }
 
 impl Viewers {
@@ -51,12 +56,15 @@ impl Viewers {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `window` holds `plane`'s view open: it asked for the whole model.
-    pub fn holds(&self, window: &str, plane: &PlaneId) {
-        self.held()
-            .entry(plane.clone())
+    /// `window` holds `plane`'s view open: it asked for the whole model. Then `opened`, run while no other window's hold or going can
+    /// come between: what follows who holds the view (M5's sweeper) is set in the same order
+    /// the record moves.
+    pub(crate) fn holds(&self, window: &str, plane: &PlaneId, opened: impl FnOnce()) {
+        let mut held = self.held();
+        held.entry(plane.clone())
             .or_default()
             .insert(window.to_owned());
+        opened();
     }
 
     /// Whether `window` holds `plane`'s view open.
@@ -66,22 +74,47 @@ impl Viewers {
             .is_some_and(|windows| windows.contains(window))
     }
 
+    /// **Whether `glance` differs from the one last told for `plane`**, keeping it as the last
+    /// where it does. Before any, the last is the empty glance: no pressure is nothing to say.
+    pub fn glance_changed(&self, plane: &PlaneId, glance: &ReposGlance) -> bool {
+        let mut glances = self.glances.lock().unwrap_or_else(PoisonError::into_inner);
+        let was = glances.get(plane).map_or_else(
+            || ReposGlance {
+                plane: glance.plane.clone(),
+                ..ReposGlance::default()
+            },
+            Clone::clone,
+        );
+        if was == *glance {
+            return false;
+        }
+        glances.insert(plane.clone(), glance.clone());
+        true
+    }
+
     /// `window` closed `plane`'s view (V3's `repos_view_closed`): it holds it no longer, until
-    /// it asks `repos_model` again. Its views of other planes stay.
-    pub fn closes(&self, window: &str, plane: &PlaneId) {
+    /// it asks `repos_model` again. Its views of other planes stay. Then `let_go`, where no
+    /// window holds the plane's view now, run while no other window's hold can come between (M5,
+    /// R-281).
+    pub(crate) fn closes(&self, window: &str, plane: &PlaneId, let_go: impl FnOnce()) {
         let mut held = self.held();
-        if let Some(windows) = held.get_mut(plane) {
-            windows.remove(window);
-            if windows.is_empty() {
-                held.remove(plane);
-            }
+        if let Some(windows) = held.get_mut(plane)
+            && windows.remove(window)
+            && windows.is_empty()
+        {
+            held.remove(plane);
+            let_go();
         }
     }
 
-    /// `window` is gone: it holds no view.
-    pub fn forget(&self, window: &str) {
-        self.held().retain(|_, windows| {
-            windows.remove(window);
+    /// `window` is gone: it holds no view. Then `let_go` for each plane no window holds the view of now,
+    /// run while no other window's hold can come between (M5, R-281).
+    pub(crate) fn forget(&self, window: &str, mut let_go: impl FnMut(&PlaneId)) {
+        let mut held = self.held();
+        held.retain(|plane, windows| {
+            if windows.remove(window) && windows.is_empty() {
+                let_go(plane);
+            }
             !windows.is_empty()
         });
     }

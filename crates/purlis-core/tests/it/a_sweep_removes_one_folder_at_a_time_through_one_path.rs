@@ -119,6 +119,17 @@ impl sweep::Records for Steps {
     fn restoring(&self, _: &Mark) -> std::io::Result<bool> {
         Ok(false)
     }
+    fn forget_manifest(&self, _: &Mark) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn kept_manifest(&self, _: &Mark, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::Error::other("no manifest is kept here"))
+    }
+
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// `sweep::run` over every folder of the fixture's workspace in `mode`, by the person, with no
@@ -174,6 +185,8 @@ fn swept_heard(
             limits: &limits,
             trigger,
             sizes: None,
+            mounts: None,
+            trash: None,
         },
         at(),
         &mut |line: Say| said.push(spoken(&line)),
@@ -397,6 +410,7 @@ fn pruned(f: &support::Fixture, dry_run: bool) -> (u8, Vec<String>) {
             dry_run,
             keep_branches: false,
             forge: purlis_core::finished::Forge::none(),
+            open: &purlis_core::dispatchplace::OpenChats::nobody,
             records: &sweep::Memory::new().unwrap(),
         },
         &purlis_core::prune::Asker {
@@ -466,6 +480,7 @@ fn a_chat_s_prune_is_run_by_the_app_s_broker() {
         persona: None,
         harnessed: true,
         unsandboxed: false,
+        open: purlis_core::gitbroker::Open::FromAsker,
         roots_git_held: false,
         policy: None,
         unreadable: Vec::new(),

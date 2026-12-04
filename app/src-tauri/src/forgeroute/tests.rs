@@ -318,10 +318,12 @@ struct FakePairing {
     runs: Mutex<HashMap<String, PathBuf>>,
     /// The one chat the runner is paired for; none serves any chat.
     chat: Mutex<Option<String>>,
+    /// The person removed the runner's pairing since.
+    removed: AtomicBool,
 }
 impl RunnerLink for FakePairing {
     fn paired(&self, peer: &RunnerPeer) -> bool {
-        *peer == self.paired
+        *peer == self.paired && !self.removed.load(Ordering::SeqCst)
     }
     fn project_of(&self, peer: &RunnerPeer, chat: &str, run: &str) -> Option<PathBuf> {
         (*peer == self.paired && lock(&self.chat).as_deref().is_none_or(|own| own == chat))
@@ -385,6 +387,7 @@ impl Scene {
             paired: runner(),
             runs: Mutex::new(HashMap::new()),
             chat: Mutex::new(None),
+            removed: AtomicBool::new(false),
         });
         recorded.record(
             "/p/one",
@@ -1532,7 +1535,7 @@ fn a_run_live_for_a_desktop_chat_or_another_peer_is_not_taken_over_by_a_runner()
             "chat-o",
             "job-2",
             Path::new("/p/one"),
-            Some("runner-2".to_owned()),
+            Some(peer("runner-2", 7)),
             None,
         )
         .unwrap();
@@ -1570,7 +1573,7 @@ fn two_peers_asking_for_one_run_at_once_leave_it_to_exactly_one() {
                                 "chat-9",
                                 "job-1",
                                 Path::new("/p/one"),
-                                Some(device.to_owned()),
+                                Some(peer(device, 7)),
                                 None,
                             )
                             .unwrap();
@@ -1589,7 +1592,14 @@ fn two_peers_asking_for_one_run_at_once_leave_it_to_exactly_one() {
             .collect();
         assert_eq!(made.len(), 1, "{outcomes:?}");
         assert_eq!(
-            scene.routes.live().get("job-1").unwrap().peer.as_deref(),
+            scene
+                .routes
+                .live()
+                .get("job-1")
+                .unwrap()
+                .peer
+                .as_ref()
+                .map(|peer| peer.device.as_str()),
             Some(made[0])
         );
     }
@@ -3211,4 +3221,225 @@ fn a_lane_whose_route_leaves_out_its_own_repo_is_refused_where_its_parent_has_it
         )
         .expect("nothing to be held to");
     assert!(unheld.params().is_some());
+}
+
+// ---- a runner's forwarded forge streams (#8734) ----
+
+fn peer(device: &str, key: u8) -> RunnerPeer {
+    RunnerPeer {
+        device: device.to_owned(),
+        key: [key; 32],
+    }
+}
+
+/// A paired runner's run with a live route of its own, made for it.
+fn runner_route(scene: &Scene, run: &str) -> RouteParams {
+    lock(&scene.pairing.runs).insert(run.to_owned(), PathBuf::from("/p/one"));
+    match scene.routes.for_runner(&runner(), "chat-9", run) {
+        RunnerForward::Desktop(params) => params,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_paired_runners_stream_for_its_own_run_is_carried_into_that_runs_own_socket() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    let params = runner_route(&scene, "job-1");
+
+    let carried = scene.routes.forwarded(&runner(), "job-1", Door::Plain);
+
+    assert_eq!(carried, Ok(forwarded::Carried::Socket(params.socket)));
+}
+
+#[test]
+fn a_stream_from_a_runner_this_desktop_did_not_pair_is_refused() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    runner_route(&scene, "job-1");
+
+    for stranger in [peer("runner-1", 8), peer("runner-2", 7)] {
+        for door in [Door::Plain, Door::Connect] {
+            assert_eq!(
+                scene.routes.forwarded(&stranger, "job-1", door),
+                Err(forwarded::NotServed::NotPaired),
+                "{stranger:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stream_from_a_runner_whose_pairing_was_removed_since_its_route_was_made_is_refused() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    runner_route(&scene, "job-1");
+    scene.pairing.removed.store(true, Ordering::SeqCst);
+    for door in [Door::Plain, Door::Connect] {
+        assert_eq!(
+            scene.routes.forwarded(&runner(), "job-1", door),
+            Err(forwarded::NotServed::NotPaired)
+        );
+    }
+}
+
+#[test]
+fn a_stream_naming_a_run_that_is_not_its_runners_own_is_refused() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    // A desktop chat's run, another runner's run, and a run with no route at all.
+    scene
+        .routes
+        .start("chat-d", "desk-1", Path::new("/p/one"))
+        .unwrap()
+        .expect("a route");
+    scene
+        .routes
+        .start_for(
+            "chat-o",
+            "other-1",
+            Path::new("/p/one"),
+            Some(peer("runner-2", 7)),
+            None,
+        )
+        .unwrap();
+
+    for run in ["desk-1", "other-1", "job-404"] {
+        assert_eq!(
+            scene.routes.forwarded(&runner(), run, Door::Plain),
+            Err(forwarded::NotServed::NotItsRun),
+            "{run}"
+        );
+    }
+    // Its own run once stopped is no longer its to forward to.
+    runner_route(&scene, "job-1");
+    scene.routes.stop("job-1");
+    assert_eq!(
+        scene.routes.forwarded(&runner(), "job-1", Door::Plain),
+        Err(forwarded::NotServed::NotItsRun)
+    );
+}
+
+#[test]
+fn a_stream_for_a_run_made_for_the_same_device_under_another_key_is_refused() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    // A runner paired again under the same device with another key is another runner.
+    scene
+        .routes
+        .start_for(
+            "chat-k",
+            "old-key-1",
+            Path::new("/p/one"),
+            Some(peer("runner-1", 9)),
+            None,
+        )
+        .unwrap();
+    for door in [Door::Plain, Door::Connect] {
+        assert_eq!(
+            scene.routes.forwarded(&runner(), "old-key-1", door),
+            Err(forwarded::NotServed::NotItsRun)
+        );
+    }
+}
+
+#[test]
+fn a_runner_holds_at_most_its_cap_of_live_routes_and_starting_its_own_again_is_not_counted_twice() {
+    let scene = Scene::new();
+    let most = forwarded::MOST_ROUTES_PER_RUNNER;
+    for n in 0..most {
+        runner_route(&scene, &format!("job-{n}"));
+    }
+
+    lock(&scene.pairing.runs).insert("job-over".to_owned(), PathBuf::from("/p/one"));
+    let over = scene.routes.for_runner(&runner(), "chat-9", "job-over");
+    assert!(matches!(over, RunnerForward::Refused), "{over:?}");
+    assert!(!scene.routes.is_live("job-over"), "nothing is made past it");
+
+    // The same run started again replaces its own route.
+    let again = scene.routes.for_runner(&runner(), "chat-9", "job-0");
+    assert!(matches!(again, RunnerForward::Desktop(_)), "{again:?}");
+    // A route stopped makes room for one more.
+    scene.routes.stop("job-1");
+    let room = scene.routes.for_runner(&runner(), "chat-9", "job-over");
+    assert!(matches!(room, RunnerForward::Desktop(_)), "{room:?}");
+}
+
+#[test]
+fn a_runners_route_is_its_projects_own_proxy_which_refuses_a_repo_the_desktop_did_not_record() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    let params = runner_route(&scene, "job-1");
+    assert!(
+        scene
+            .routes
+            .forwarded(&runner(), "job-1", Door::Plain)
+            .is_ok()
+    );
+
+    // The stream names no repo: the request in it does, and the run's own proxy decides it
+    // against what the desktop recorded for the run's project.
+    let other_repo = send(
+        &scene,
+        "job-1",
+        &params.sentinel,
+        "POST",
+        "api.github.com",
+        "/repos/someone/else/issues/7/comments",
+    );
+    assert!(matches!(other_repo, Outcome::Refused(_)), "{other_repo:?}");
+    assert!(matches!(
+        comment(&scene, "job-1", &params.sentinel),
+        Outcome::Forward(_)
+    ));
+}
+
+/// What a forge stream the desktop does not serve is answered, read whole.
+async fn answer_to_a_stream(
+    routes: Option<&'static ForgeRoutes>,
+    peer: Option<RunnerPeer>,
+    run: &str,
+) -> String {
+    use purlis_session_protocol::forge::{Door, Header};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut runner, window) = tokio::io::duplex(64 * 1024);
+    runner
+        .write_all(b"GET /user HTTP/1.1\r\nHost: github.localhost\r\n\r\n")
+        .await
+        .unwrap();
+    let header = Header::new(Door::Plain, run).unwrap();
+    forwarded::serve(routes, move || peer, header, window).await;
+    let mut answer = String::new();
+    runner.read_to_string(&mut answer).await.unwrap();
+    answer
+}
+
+#[tokio::test]
+async fn a_stream_the_desktop_does_not_serve_is_answered_403_in_words_that_name_no_check() {
+    // Leaked: `serve` is handed the app's routes, which live as long as it does.
+    let scene: &'static Scene = Box::leak(Box::new(Scene::new()));
+    let refusals = [
+        // A link that reached no paired runner, a stranger, and a run that is not its own.
+        answer_to_a_stream(Some(&scene.routes), None, "job-1").await,
+        answer_to_a_stream(Some(&scene.routes), Some(peer("runner-9", 1)), "job-1").await,
+        answer_to_a_stream(Some(&scene.routes), Some(runner()), "job-404").await,
+    ];
+    for answer in &refusals {
+        assert!(answer.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{answer}");
+        assert!(answer.contains(forwarded::REFUSED), "{answer}");
+    }
+    assert!(
+        refusals.iter().all(|answer| answer == &refusals[0]),
+        "every refusal reads the same, so none says which check failed"
+    );
+}
+
+#[tokio::test]
+async fn a_stream_reaching_an_app_with_no_forge_routes_is_answered_403_as_any_refusal_is() {
+    let answer = answer_to_a_stream(None, Some(runner()), "job-1").await;
+    assert!(
+        answer.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{answer:?}"
+    );
+    assert!(answer.contains(forwarded::REFUSED), "{answer:?}");
 }

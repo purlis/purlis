@@ -1,0 +1,35 @@
+{
+  "workspaces": [],
+  "disks": [
+    {
+      "mount": "<alpha's disk>",
+      "free_bytes": 41000000000.0,
+      "size_bytes": 500000000000.0,
+      "read_at": "2025-11-24T16:00:00Z",
+      "pressure": {
+        "kind": "on",
+        "threshold": 50000000000.0
+      },
+      "waiting_for_disk": [],
+      "hysteresis": 5000000000.0
+    },
+    {
+      "mount": "<beta's disk>",
+      "free_bytes": 300000000000.0,
+      "size_bytes": 2000000000000.0,
+      "read_at": "2025-11-24T16:00:00Z",
+      "pressure": {
+        "kind": "off"
+      },
+      "waiting_for_disk": [],
+      "hysteresis": 5000000000.0
+    }
+  ],
+  "proposal": null,
+  "merge_watch": {
+    "kind": "not_yet"
+  },
+  "generation": 0,
+  "view_is_mounted": false,
+  "badge": 0
+}

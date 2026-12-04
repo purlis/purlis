@@ -2926,7 +2926,7 @@ body {
   color: var(--text-muted);
 }
 
-.explorer .spot[aria-current="true"] .node-icon {
+.explorer .spot:is([aria-current="true"], [aria-current="location"]) .node-icon {
   color: var(--accent-text);
 }
 
@@ -3083,55 +3083,6 @@ body {
 .explorer .found-match {
   background: none;
   color: var(--accent-text);
-}
-
-/* The branch cockpit (FM-5): a breadcrumb back out, then the branch's state with Merge and
-   Done, above the branch's own chats and files. Sentences here wrap; the rows below do not. */
-/* The crumbs back out are small ghost buttons (a small ghost `Button`). */
-.explorer .cockpit-crumbs ol {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: center;
-  margin: 0 0 var(--space-3);
-  padding: 0;
-  list-style: none;
-}
-
-.explorer .cockpit-crumbs li {
-  display: flex;
-  gap: var(--space-1);
-  align-items: center;
-}
-
-.explorer .cockpit-crumbs [aria-current] {
-  color: var(--text-primary);
-}
-
-.explorer .cockpit-head {
-  margin-block-end: var(--space-4);
-  padding-block-end: var(--space-4);
-  border-block-end: var(--separator-width) solid var(--separator-fill, var(--border-subtle));
-}
-
-.explorer .cockpit-name {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  margin: 0;
-}
-
-.explorer .cockpit-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  margin: var(--space-2) 0 var(--space-3);
-}
-
-/* Merge and Done: small buttons (the family's small `Button`). */
-.explorer .cockpit-actions {
-  display: flex;
-  gap: var(--space-3);
 }
 
 /* What a branch changed (FM-4): a letter on a file, a count on a folder, and its name tinted

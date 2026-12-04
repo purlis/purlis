@@ -212,11 +212,15 @@ fn wildcard_matches(pattern: &str, branch: &str) -> bool {
 /// The most protected branch rules one GitLab page holds, and that purlis reads.
 const GITLAB_PAGE: usize = 100;
 
-/// **Whether GitLab's protected branch `rules` stop a direct push to `branch`** (#8728): a rule of
-/// its own exact name lets only maintainers (40) or no one (0) push, by role alone, never a named
-/// user, group or deploy key. Where several rules match a branch GitLab grants the most permissive,
+/// **Whether GitLab's protected branch `rules` stop a direct push to `branch`, and its making**
+/// (#8728, #8737): a rule of its own exact name lets only maintainers (40) or no one (0) push and
+/// merge, by role alone, never a named user, group or deploy key. Merging counts because a user
+/// allowed to merge may create the protected branch through the API, as deleting and making a
+/// branch again does on GitHub. Its unprotect levels, where the rule lists them (Premium; absent,
+/// GitLab keeps unprotecting to maintainers), are held to the same, since lifting the rule lets
+/// anyone allowed to push. Where several rules match a branch GitLab grants the most permissive,
 /// so a wildcard rule that matches it decides against it, whatever that rule allows: a chat's new
-/// branch may match the same wildcard. A rule with no name, or no push levels, says no.
+/// branch may match the same wildcard. A rule with no name, or no push or merge levels, says no.
 fn gitlab_stops_a_push(rules: &[Value], branch: &str) -> bool {
     let mut own = None;
     for rule in rules {
@@ -229,16 +233,26 @@ fn gitlab_stops_a_push(rules: &[Value], branch: &str) -> bool {
             return false;
         }
     }
-    let Some(levels) = own.and_then(|rule| rule["push_access_levels"].as_array()) else {
+    let Some(rule) = own else {
         return false;
     };
-    !levels.is_empty()
-        && levels.iter().all(|level| {
+    let kept = |levels: &Vec<Value>| {
+        levels.iter().all(|level| {
             matches!(level["access_level"].as_u64(), Some(0 | 40))
                 && ["user_id", "group_id", "deploy_key_id"]
                     .iter()
                     .all(|key| level[key].is_null())
         })
+    };
+    let listed = |key: &str| {
+        rule[key]
+            .as_array()
+            .is_some_and(|levels| !levels.is_empty() && kept(levels))
+    };
+    listed("push_access_levels")
+        && listed("merge_access_levels")
+        && (rule["unprotect_access_levels"].is_null()
+            || rule["unprotect_access_levels"].as_array().is_some_and(kept))
 }
 
 /// **A ref name that is safe in a path**, by `git check-ref-format`'s rules: a branch is a chat's

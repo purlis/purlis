@@ -188,7 +188,7 @@ fn a_project_is_written_with_the_bytes_it_had_before_the_move_to_jiff() {
         })
         .collect();
     let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/generated.sha256");
-    if std::env::var_os("SCALE_PROJECT_BLESS").is_some() {
+    if purlis_core::bless::var("SCALE_PROJECT_BLESS").is_some() {
         std::fs::write(&kept, &written).expect("the digests are written");
     }
     let before = std::fs::read_to_string(&kept).expect("the digests chrono's build wrote");

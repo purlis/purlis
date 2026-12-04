@@ -511,6 +511,8 @@ const WALK_ONLY_CODE = {
   "app/src-tauri/src/tests.rs": "reads LICENSE and NOTICE, which run everything",
   "app/src/community.test.ts": "root files and .github/, which run everything",
   "app/src/copy.rust.test.ts": "crates/purlis-core/src and app/src-tauri/src",
+  "crates/purlis-core/tests/it/only_reposmodel_badge_counts_what_needs_you.rs":
+    "crates/purlis-core/src, app/src-tauri/src and app/src's .ts/.tsx",
   "app/src/theme/themeIds.test.ts": "app/src and app/e2e (both run web)",
   "crates/purlis-cli/tests/it/every_command_charter_names_is_one_it_has.rs":
     "crates/*/src, app/src-tauri/src and the plugin's skills",
@@ -527,6 +529,8 @@ const WALK_ONLY_CODE = {
     "shipped Rust",
   "crates/purlis-core/tests/shipped_literals/mod.rs": "crates/ and app/src-tauri/ Rust",
   "crates/purlis-core/tests/it/the_local_layer_has_one_reader.rs": "crates/ and app/src-tauri/ Rust",
+  "crates/purlis-core/tests/it/the_repos_model_s_names_are_its_own.rs":
+    "crates/purlis-core/src and app/src-tauri/src Rust, and the Repos view's app/src sources",
 };
 
 test("a test that walks the repository from its root is a whole-tree guard or walks code", () => {
@@ -594,6 +598,10 @@ const WINDOW_WALK_MISSES = {
     "a unit test of the app crate, whose test build needs Tauri: one call site of mergeSaveRequest",
   "crates/purlis-core/src/theme/part_fills_tests.rs":
     "a unit test of the theme manifest, which reads its parts' private grounds: finds each part's stylesheet under app/src/ui (#5573)",
+  "crates/purlis-core/tests/it/only_reposmodel_badge_counts_what_needs_you.rs":
+    "joining WINDOW_SOURCE_GUARDS needs its line in ci.yml's whole-tree guards step, which a chat cannot push: as #8806 (#8168)",
+  "crates/purlis-core/tests/it/the_repos_model_s_names_are_its_own.rs":
+    "joining WINDOW_SOURCE_GUARDS needs its line in ci.yml's whole-tree guards step, which a chat cannot push: asked of the person on #8806",
 };
 
 // `files` is every tracked path, `read` reads one. Each string literal of a Rust file is read

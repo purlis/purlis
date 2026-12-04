@@ -21,7 +21,6 @@ use jiff::Timestamp;
 
 use crate::counts::counted;
 use crate::finished;
-use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree;
 
@@ -38,6 +37,10 @@ pub struct Asked<'a> {
     pub forge: finished::Forge<'a>,
     /// The intent record and Removed, or why nothing is recorded ([`records_for`]).
     pub records: &'a dyn crate::sweep::Records,
+    /// **Who is open**, read again before each folder's mark and at each check after it: the
+    /// app's reading for a chat's prune it runs ([`crate::gitbroker::Open`]), and what a terminal
+    /// can tell without the app ([`by_a_terminal`]).
+    pub open: &'a (dyn Fn() -> crate::dispatchplace::OpenChats + Sync),
 }
 
 /// **The records a prune writes** (R-061, R-135, B-11, R-107), for the project at `root`, at
@@ -78,8 +81,9 @@ pub fn records_for(
     #[cfg(unix)]
     {
         let state = crate::appstate::made(root)?;
-        let records =
-            crate::sweep::intent::StateRecords::at(&state).with_project(&crate::names::state(root));
+        let records = crate::sweep::intent::StateRecords::at(&state)
+            .with_project(&crate::names::state(root))
+            .with_plane(root);
         let full = |why: &std::io::Error| why.kind() == std::io::ErrorKind::StorageFull;
         match records.ready() {
             Err(why) if !full(&why) => return Err(why.to_string()),
@@ -196,8 +200,37 @@ pub fn mark_removal(
     who: &crate::pieces::Who,
     now: Timestamp,
 ) -> Result<Option<Marking>, String> {
+    mark_removal_telling(root, folder, deletes_branch, a_chat, who, now).map_err(|not| match not {
+        NotMarked::AlreadyRemoving => format!(
+            "purlis is already removing {} · {}, so this removal was not started",
+            folder.repo, folder.piece
+        ),
+        NotMarked::Refused(why) => why,
+    })
+}
+
+/// **Why [`mark_removal_telling`] took no mark.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotMarked {
+    /// The folder's open marker stands: another removal has it (design §3.4's step 3). The
+    /// person's own terminal is told [`crate::sweep::ALREADY_REMOVING`] and exits 0 (R-129).
+    AlreadyRemoving,
+    /// The mark could not be held or written, as said: the removal is refused.
+    Refused(String),
+}
+
+/// [`mark_removal`], saying apart a folder being removed already (A2.3, R-129).
+pub fn mark_removal_telling(
+    root: &Path,
+    folder: &crate::sweep::Folder,
+    deletes_branch: bool,
+    a_chat: bool,
+    who: &crate::pieces::Who,
+    now: Timestamp,
+) -> Result<Option<Marking>, NotMarked> {
     use crate::sweep::{BranchFate, LastCommit, Mark, Marked, RemovedWhy, Step, Trigger, Writer};
-    let records = records_for(root, a_chat, false, now)?;
+    let refused = NotMarked::Refused;
+    let records = records_for(root, a_chat, false, now).map_err(refused)?;
     if records.unrecorded().is_some() {
         return Ok(None);
     }
@@ -221,23 +254,21 @@ pub fn mark_removal(
             .unwrap_or_default()
     };
     let mark = Mark {
-        id: crate::sweep::mark_id_at(now).map_err(|why| why.to_string())?,
+        id: crate::sweep::mark_id_at(now).map_err(|why| refused(why.to_string()))?,
         folder: folder.clone(),
     };
     // Under the claims lock: one small read and the mark, nothing else (R-113).
-    let claims = crate::piececlaim::locked_for(root, ws, who, now)?;
+    let claims = crate::piececlaim::locked_for(root, ws, who, now).map_err(refused)?;
     if records
         .being_removed(folder)
-        .map_err(|why| why.to_string())?
+        .map_err(|why| refused(why.to_string()))?
     {
-        return Err(format!(
-            "purlis is already removing {repo} · {piece}, so this removal was not started"
-        ));
+        return Err(NotMarked::AlreadyRemoving);
     }
     let held = records
         .lock_mark(&mark)
-        .map_err(|why| why.to_string())?
-        .ok_or_else(|| "another process holds the new mark's lock".to_owned())?;
+        .map_err(|why| refused(why.to_string()))?
+        .ok_or_else(|| refused("another process holds the new mark's lock".to_owned()))?;
     let marked = Marked {
         ts: now.to_string(),
         ws: ws.clone(),
@@ -267,7 +298,7 @@ pub fn mark_removal(
     };
     records
         .step(&mark, Step::Marked(Box::new(marked.clone())))
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| refused(why.to_string()))?;
     drop(claims);
     Ok(Some(Marking {
         records,
@@ -284,6 +315,17 @@ pub fn refused_for_records(why: &str) -> String {
         "{} Nothing was removed.",
         crate::sweep::said::state_unwritable(why)
     )
+}
+
+/// **Who is open as a terminal can tell it, with no app** (R-061, R-156, D28.25), the person's
+/// run and a chat's alike: with no app, no purlis chat stands in a folder through the app, so
+/// none is read as standing in one; and `live` is `None`, so a folder any chat has claimed is
+/// kept, since whose claims are live cannot be told.
+pub fn by_a_terminal() -> crate::dispatchplace::OpenChats {
+    crate::dispatchplace::OpenChats {
+        live: None,
+        ..crate::dispatchplace::OpenChats::nobody()
+    }
 }
 
 /// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.
@@ -324,14 +366,6 @@ pub fn prune(
         failed.set(failed.get() || matches!(line, Say::Fail(_)));
         say(line);
     };
-    let live = asker.live.map(<[piececlaim::Live]>::to_vec);
-    let open = move || crate::dispatchplace::OpenChats {
-        live: live.clone(),
-        stand_at: Vec::new(),
-        unnamed: false,
-        unknown: false,
-        unknown_why: None,
-    };
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
@@ -357,7 +391,7 @@ pub fn prune(
             } else {
                 crate::sweep::BranchPolicy::DeleteReached
             },
-            open: &open,
+            open: asked.open,
             asker: *asker,
             who: asker.who,
             isolation: &isolation,
@@ -366,6 +400,8 @@ pub fn prune(
             limits: &limits,
             trigger: crate::sweep::Trigger::Prune,
             sizes: sizes.as_ref(),
+            mounts: None,
+            trash: None,
         },
         now,
         &mut said,

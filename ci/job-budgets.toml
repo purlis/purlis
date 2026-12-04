@@ -50,8 +50,16 @@ id = "rust-app"
 p50 = 9  # pools its two parts; an estimate, not yet measured
 
 [[job]]
+id = "rust-build-app-e2e"
+p50 = 22  # #8786, an estimate, not yet measured: the probes 3, the CLI about 3, then the app's e2e test build with its binary in one compile (the plain `rust-build-app`'s took 12.9 to 14.7 on main, 2026-12-03), plus setup
+
+[[job]]
+id = "rust-app-e2e-parts"
+p50 = 10  # #8786, pools its two parts; an estimate: `rust-app`'s parts took 8.6 to 10.7 on main for a suite of the same size
+
+[[job]]
 id = "rust-app-e2e"
-p50 = 40  # #7872: p50 of passed runs, rounded up; one so far, run 46259832008, 39.2 min with no cache (only main saves one): the probes 4.1, the app and CLI the tests start 9.7, the tests 23.5 (their e2e build and the whole lib suite); re-measure once main has saved a cache
+p50 = 1  # #8786: the check's old name, now only reading its build's and parts' results; it was 40, one job that built and ran everything
 
 [[job]]
 id = "git-lfs"
@@ -74,8 +82,20 @@ id = "parity"
 p50 = 26
 
 [[job]]
+id = "remote-parity-build"
+p50 = 22  # #8822 split the one job: its build was 19.6 min at the median of 15 full runs on 2026-12-02 and 03, plus the archives' upload; estimated, not measured, until a week of runs
+
+[[job]]
+id = "remote-parity-routes"
+p50 = 20  # #8822: the SSH, TLS, context, doctor, Podman, install and host steps (~12.4 min in the one job) with its own setup, images and machines (~6); estimated until a week of runs
+
+[[job]]
+id = "remote-parity-faults"
+p50 = 22  # #8822: the fault suite (8.6 min) and the behaviour suite (3.9) with its own setup, images and machines (~7); estimated until a week of runs
+
+[[job]]
 id = "remote-parity"
-p50 = 52  # raised from 33 by #8348 (#7836), from its passing run 46346497143 (51.5 min): the second machine adds ~0.5 min to `up.sh` and B5, run alone, ~1.5 to the behaviour step; main's runs 46342719156 and 46341762566 already took 44 and 47, the rest is the build step's spread
+p50 = 1  # lowered from 52 by #8822: the job is now the check that reads the build and both halves, one shell test on a bare runner
 
 [[job]]
 id = "remote-faults-notice"

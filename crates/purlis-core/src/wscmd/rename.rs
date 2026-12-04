@@ -255,6 +255,7 @@ impl Move {
         if let Some(focus) = record.focus.as_mut() {
             changed |= self.focus(focus);
         }
+        changed |= self.focuses(&mut record.focuses);
         if let Some(layout) = record.layout.as_mut() {
             changed |= self.layout(layout);
         }
@@ -285,6 +286,20 @@ impl Move {
             changed |= renamed(&mut tab.workspace);
         }
         changed
+    }
+
+    /// Follows the move in each workspace's narrowing (R-377): the old name's entry is the new
+    /// name's, with its place. `true` when it changed.
+    pub fn focuses(
+        &self,
+        focuses: &mut std::collections::BTreeMap<String, crate::reopen::Focus>,
+    ) -> bool {
+        let Some(mut focus) = focuses.remove(&self.old) else {
+            return false;
+        };
+        self.focus(&mut focus);
+        focuses.insert(self.new.clone(), focus);
+        true
     }
 
     /// Follows the move in the branch the window focused its sidebar on (FM-5); `true` when it

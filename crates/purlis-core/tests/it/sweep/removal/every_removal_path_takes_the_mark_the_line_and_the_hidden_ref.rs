@@ -7,6 +7,10 @@
 //! each through the real records over the project's state. Each writes one mark, from `marked`
 //! through `git_removing`, written before git acts, to `removed`, one Removed line, and keeps
 //! the deleted branch's tip under `refs/purlis/removed/<mark>`.
+//!
+//! **Its trash column** (A3b.2): each sweep path given a trash path moves the folder into the
+//! trash, writes `moved` where `git_removing` stood, and ends `deleted`. The terminal's remove and
+//! the brokered removal take no trash path until A4.2's switch (B-12), which gives them theirs.
 
 use std::path::Path;
 
@@ -142,6 +146,7 @@ fn brokered() -> (Fixture, String, Left) {
             persona: None,
             harnessed: true,
             unsandboxed: false,
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
@@ -208,6 +213,84 @@ fn every_removal_path_takes_the_mark_the_line_and_the_hidden_ref() {
             wrong.push(format!("{path}: its branch is still there"));
         }
         assert!(!Path::new(&f.workspace().join(".worktrees/api/done")).exists());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn every_sweep_path_moves_the_folder_through_the_trash() {
+    use super::super::trash_path::{Bench, Scripted, removed_through};
+    use purlis_core::sweep::Trigger;
+
+    purlis_core::unsteered!();
+    let paths = [
+        (
+            "the sweep's automatic removal",
+            Mode::Auto,
+            Trigger::ProjectOpened,
+        ),
+        (
+            "the person's Remove",
+            Mode::You {
+                judge: Judge::Finished,
+            },
+            Trigger::You,
+        ),
+        (
+            "prune",
+            Mode::Prune {
+                dry_run: false,
+                keep_branches: false,
+                repo: None,
+            },
+            Trigger::You,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (path, mode, trigger) in paths {
+        let f = support::plane_with_clone("api");
+        let done = cut(&f, "done");
+        let tip = commit(&f, "refs/heads/done").expect("its branch");
+        let bench = Bench::new(&f, Scripted::default());
+        let records = Memory::new().unwrap();
+        let (_, said) = removed_through(&f, "done", mode, trigger, &records, &bench);
+        let marks = marks_of(&records, "done");
+        let left = Left {
+            steps: kinds_of(&records, "done"),
+            lines: records
+                .lines()
+                .iter()
+                .filter(|l| l.piece == "done")
+                .map(|l| l.branch)
+                .collect(),
+            hidden: marks
+                .first()
+                .and_then(|mark| commit(&f, &format!("refs/purlis/removed/{}", mark.id))),
+        };
+        let want = Left {
+            steps: vec![
+                StepKind::Marked,
+                StepKind::Moved,
+                StepKind::Branch,
+                StepKind::Removed,
+                StepKind::Deleting,
+                StepKind::Deleted,
+            ],
+            lines: vec![BranchFate::Deleted],
+            hidden: Some(tip),
+        };
+        if left != want {
+            wrong.push(format!("{path}: {left:?}, not {want:?}: {said:?}"));
+        }
+        if done.exists() {
+            wrong.push(format!("{path}: the folder is at its place"));
+        }
+        if let Some(mark) = marks.first()
+            && bench.state.join("trash").join(mark.id.to_string()).exists()
+        {
+            wrong.push(format!("{path}: its trash entry is left"));
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

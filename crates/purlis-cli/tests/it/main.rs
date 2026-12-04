@@ -37,6 +37,8 @@ mod a_chats_ssh_reaches_a_listed_host_through_its_route;
 mod a_chats_ssh_route_carries_from_inside_its_sandbox;
 mod a_file_tool_names_its_path_to_the_app_and_nowhere_else;
 mod a_finder_launch_finds_the_harness;
+#[cfg(unix)]
+mod a_folder_being_removed_is_held;
 mod a_guard_decides_within_its_budget;
 mod a_harness_denial_hook_sends_one_tool_line_and_never_its_reason;
 mod a_harness_denial_hook_tells_the_app_its_reason_on_a_line_of_its_own;
@@ -150,6 +152,7 @@ mod statusline;
 mod steering_names_that_disagree;
 mod stop;
 mod the_command_keeps_its_gits_in_its_own_group;
+mod the_deleting_child_refuses_a_path_from_its_caller;
 mod the_floor_refuses_an_unattended_merge_through_the_hook;
 mod the_mcp_server_on_a_read_only_project_changes_nothing;
 mod the_suite_cannot_reach_a_plane_it_did_not_make;

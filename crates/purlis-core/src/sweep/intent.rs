@@ -166,12 +166,60 @@ pub fn being_removed(state: &Path, folder: &Folder) -> io::Result<bool> {
     being_removed_with(state, folder, &|path| std::fs::symlink_metadata(path))
 }
 
+/// **The mark id `folder`'s open marker under `state` holds**, read through its folders' held
+/// descriptors, following no link: `None` where there is no marker, and `Err` where it cannot
+/// be read, which a caller takes as held (fail closed). What it holds is said as written: one
+/// that does not read as a mark id is still a marker.
+pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String>> {
+    StateRecords::at(state).marker_of(folder)
+}
+
+/// **Whether a mark expires now** (R-121, design §3.4, §3.6): its id's time more than
+/// `keep_for` before `now`, and the mark ended: its last step (a `forward_failed` aside) is
+/// `deleted` or `released`, or `set_aside` with its entry gone. A set-aside mark, and with it its
+/// kept manifest, never expires while its entry exists, at any age; nor does a mark still under
+/// way (a delete waiting on a full disk or a held lock), whose record the child still needs.
+/// R1.2's expiry asks this of each mark; an entry with no mark is never one, and stays for the
+/// person ([`super::trash::leftovers`]).
+pub fn mark_expires(
+    mark: ulid::Ulid,
+    steps: &[Step],
+    entry_there: bool,
+    now: jiff::Timestamp,
+    keep_for: std::time::Duration,
+) -> bool {
+    let Ok(born) = i64::try_from(mark.timestamp_ms()).map(jiff::Timestamp::from_millisecond) else {
+        return false;
+    };
+    let Ok(born) = born else {
+        return false;
+    };
+    let Ok(keep_for) = jiff::SignedDuration::try_from(keep_for) else {
+        return false;
+    };
+    if now.duration_since(born) <= keep_for {
+        return false;
+    }
+    match steps
+        .iter()
+        .rev()
+        .find(|step| step.kind() != StepKind::ForwardFailed)
+        .map(Step::kind)
+    {
+        Some(StepKind::Deleted | StepKind::Released) => true,
+        Some(StepKind::SetAside) => !entry_there,
+        _ => false,
+    }
+}
+
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].
 #[derive(Clone)]
 pub struct StateRecords {
     state: PathBuf,
     /// The project's own state folder, which a [`PlaceRoot::Project`] place is relative to.
     project: Option<PathBuf>,
+    /// The project's root, which a [`PlaceRoot::Plane`] place is relative to.
+    plane: Option<PathBuf>,
     volume: Arc<dyn Volume>,
     reserve: u64,
 }
@@ -197,6 +245,7 @@ impl StateRecords {
         Self {
             state: state.to_path_buf(),
             project: None,
+            plane: None,
             volume,
             reserve,
         }
@@ -206,6 +255,13 @@ impl StateRecords {
     /// entry's [`PlaceRoot::Project`] place is read against.
     pub fn with_project(mut self, project: &Path) -> Self {
         self.project = Some(project.to_path_buf());
+        self
+    }
+
+    /// The same records, with the project's root `plane`, which an entry set aside where it
+    /// stands ([`PlaceRoot::Plane`], A3b.2) is read against.
+    pub fn with_plane(mut self, plane: &Path) -> Self {
+        self.plane = Some(plane.to_path_buf());
         self
     }
 
@@ -301,6 +357,11 @@ impl StateRecords {
     /// **Appends `line` to its mark's file** under the newline rule (R-101): synced, the
     /// folder synced after the first line, and a write cut short taken back.
     fn append(&self, line: &IntentLine) -> io::Result<()> {
+        self.append_to(&mark_file(line.mark), line)
+    }
+
+    /// `line`, appended to the file `name` of `<state>/removing` under the newline rule.
+    fn append_to(&self, name: &str, line: &impl serde::Serialize) -> io::Result<()> {
         use std::os::unix::fs::FileExt as _;
 
         let mut text = serde_json::to_vec(line).map_err(io::Error::other)?;
@@ -308,8 +369,7 @@ impl StateRecords {
         let dir = self
             .removing(true)?
             .ok_or_else(|| io::Error::other("the intent record's folder was not made"))?;
-        let name = mark_file(line.mark);
-        let file = dir.append_file(&name)?;
+        let file = dir.append_file(name)?;
         let len = file.metadata()?.len();
         let mut bytes = Vec::with_capacity(text.len() + 1);
         if len > 0 {
@@ -449,6 +509,7 @@ impl StateRecords {
         let root = match place.at {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),
+            PlaceRoot::Plane => self.plane.as_deref(),
         };
         match root {
             Some(root) => root.join(&place.path),
@@ -461,20 +522,15 @@ impl StateRecords {
         let root = match place.at {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),
+            PlaceRoot::Plane => self.plane.as_deref(),
         };
         let Some(root) = root else {
             return false;
         };
-        // Only a plain path below its root is read: one that climbs out, or is absolute, is
-        // never taken for gone.
-        let below = std::path::Path::new(&place.path)
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)));
-        if !below {
-            return false;
-        }
+        // Only a plain path below its root is read, by a held walk: one that climbs out, is
+        // absolute, or has a link on the way is never taken for gone.
         matches!(
-            std::fs::symlink_metadata(root.join(&place.path)),
+            place.open_held(root),
             Err(why) if why.kind() == io::ErrorKind::NotFound
         )
     }
@@ -567,10 +623,82 @@ impl StateRecords {
 
     /// Mark `id`'s lock, tried: `None` where another holds it.
     fn lock(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock_named(&format!("{id}.lock"))
+    }
+
+    /// **Mark `id`'s lock, tried, by its id alone** (A4.1): what the deleting child takes before
+    /// it reads the mark's record. `None` where another holds it; `Err` where it cannot be
+    /// tried, a chat's sandbox denying the write among them.
+    pub fn lock_id(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock(id)
+    }
+
+    /// **Whether mark `id`'s record can be appended to** (A4.1, B-3): its file there, a
+    /// regular file this user's, opened to append through no link, nothing written. A chat's
+    /// sandbox denies it, so a child a chat starts acts on nothing.
+    pub fn appendable(&self, id: ulid::Ulid) -> io::Result<()> {
+        let dir = self.removing(false)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "there is no intent record here")
+        })?;
+        if dir.entry(&mark_file(id))?.kind != purlis_same_user::EntryKind::File {
+            return Err(io::Error::other("the mark's record is not a regular file"));
+        }
+        dir.append_file(&mark_file(id)).map(drop)
+    }
+
+    /// **Appends one line to mark `id`'s restore record** (R-173, design §3.7):
+    /// `<state>/removing/<mark>.restore.jsonl`, under the newline rule, synced, the reserve
+    /// spent on a full disk as a mark's line is. Never the mark's own file.
+    pub fn restore_step(&self, id: ulid::Ulid, line: &impl serde::Serialize) -> io::Result<()> {
+        self.spending_reserve(|| self.append_to(&restore_file(id), line))
+    }
+
+    /// **Mark `id`'s restore record, read**: each whole line as JSON, a torn tail dropped; a
+    /// whole line that is not JSON is an error, so nothing is decided on what cannot be read.
+    /// Empty where there is none.
+    pub fn restore_lines(&self, id: ulid::Ulid) -> io::Result<Vec<serde_json::Value>> {
+        use std::io::Read as _;
+        let Some(dir) = self.removing(false)? else {
+            return Ok(Vec::new());
+        };
+        let mut bytes = Vec::new();
+        match dir
+            .open_file(&restore_file(id))
+            .and_then(|mut file| file.read_to_end(&mut bytes))
+        {
+            Ok(_) => {}
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(why) => return Err(why),
+        }
+        let mut whole: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+        whole.pop();
+        whole
+            .iter()
+            .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+            .map(|line| {
+                serde_json::from_slice(line).map_err(|why| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("the restore record of {id} cannot be read: {why}"),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// **Restore's own lock on mark `id`** (R-173): `<state>/removing/<mark>.restore.lock`,
+    /// tried; `None` where another Restore holds it. Never the mark's lock, so a deletion in
+    /// flight and a Restore do not wait on each other.
+    pub fn lock_restore(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock_named(&format!("{id}.restore.lock"))
+    }
+
+    /// The lock file `name` of `<state>/removing`, tried: `None` where another holds it.
+    fn lock_named(&self, name: &str) -> io::Result<Option<Held>> {
         let dir = self
             .removing(true)?
             .ok_or_else(|| io::Error::other("the intent record's folder was not made"))?;
-        let file = dir.append_file(&format!("{id}.lock"))?;
+        let file = dir.append_file(name)?;
         match file.try_lock() {
             Ok(()) => Ok(Some(Held::locked(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
@@ -730,6 +858,11 @@ impl Records for StateRecords {
         self.spending_reserve(|| removed.branch_for(&mark.folder.ws, mark.id, fate, now))
     }
 
+    fn freed(&self, mark: &Mark, bytes: u64, now: jiff::Timestamp) -> io::Result<()> {
+        let removed = super::removed::Removed::at(&self.state);
+        self.spending_reserve(|| removed.freed(&mark.folder.ws, mark.id, bytes, now))
+    }
+
     /// Restore's own record, read as the intent record is: a torn tail dropped, a whole line
     /// that does not parse an error, so no branch is deleted on what cannot be read.
     fn restoring(&self, mark: &Mark) -> io::Result<bool> {
@@ -765,6 +898,18 @@ impl Records for StateRecords {
             );
         }
         Ok(begun)
+    }
+
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> io::Result<()> {
+        super::trash::keep_manifest(&self.state, mark.id, lines)
+    }
+
+    fn forget_manifest(&self, mark: &Mark) -> io::Result<()> {
+        super::trash::forget_manifest(&self.state, mark.id)
+    }
+
+    fn kept_manifest(&self, mark: &Mark, tree: &str) -> io::Result<Vec<u8>> {
+        super::trash::kept_manifest(&self.state, mark.id, tree)
     }
 }
 

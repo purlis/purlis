@@ -10,6 +10,7 @@ Real harness output, recorded off a pseudo-terminal, for benchmarks (spec §Limi
 | `shellseg-generated.jsonl.gz` | The same answers for 2,399 command lines out of the retired fuzz's 200,000 seeded cases, chosen as described below. Same row shape. 17.7 MB as JSON Lines, 1.84 MB gzipped. |
 | `planeroot-oracle.jsonl` | Every command line A3's and A3b's docstrings name as a bypass that shipped, and every defect filed from their port (202 rows): `{case, request, answer}`, where `request` carries every probe the recorder derived and every path is written against `@B@`, the fixture's base directory. |
 | `planeroot-generated.jsonl.gz` | The same for 1,710 of the retired fuzz's 50,000 seeded cases, each recorded WITH the git layer on. 3.5 MB as JSON Lines, 0.32 MB gzipped. |
+| `fold-to-ascii.txt` | Every code point whose fold, as the leak guard folds a line (`plainlead::fold`: default-ignorables dropped, NFKC, lower case, NFKC), holds an ASCII letter, `.`, `/` or `-`, with what it folds to. Generated once by `tools/ucd/fold-to-ascii.py` from Python 3.14's `unicodedata` (Unicode 16.0) and `tools/ucd/16.0.0`, with four later code points the script names; `plainlead::allowlist`'s tests fold every code point and compare. |
 | `planeroot-fixture.json` | The git-repository fixture both plane-root corpora were answered against, as steps; the replay builds it again from these. |
 
 ## The oracle corpora are frozen
@@ -378,6 +379,93 @@ directory a `-C` names. One key moved, `lr`, on generated rows 1112, 1550 and 22
 to the read refusal: in each the cut is a substitution the line never closes (an escaped
 closing backtick, or a `)` only inside a `# note`), a line no shell runs, and the words read
 after it are a heredoc body naming a vault path.
+
+**And a descriptor in front of its redirection is no program (#8724, #8723 round 2).** The
+lexer gives the `2` of `2>/dev/null cat <vault>` (and the `{fd}` of `{fd}>x`) as a word of its
+own, and the frozen Python, like the port, named it the program, so the vault read behind it
+passed every guard. A number or a `{name}` in front of a redirection operator is now stepped
+over with it. Three keys moved, `lp`, `sec` and `gseg`, on three rows, and `lr` on one.
+Oracle row 156 (`2>/dev/null env cat .charter/vaults/x.json`) now names `cat`, the program the
+shell runs, where it named `2`, and its `lr` moves from `null` to the read refusal: the vault
+read the recording let through. Generated rows 1286 (`1<>…`) and 1712 (`1<<\|…`) name no
+program where they named `1`: the rest of each segment is the redirection's target. No verdict
+loosened.
+
+**And a line that names a vault path runs only programs written plainly (#8738 round 3).**
+Behind the readers of each form stands one rule (`purlis_core::plainlead`): where a line names
+a vault path, every simple command's program, and every word in front of it, is plain text,
+or the line is refused as unreadable, and a vault path built from unquoted braces or globs is
+refused wherever it stands. One key moved, `lr`, from `null` to that refusal, on twenty rows.
+In seventeen the program word is a substitution or a backquoted one, whose output the shell runs:
+generated rows 38, 357, 529, 567, 957, 1255, 1305, 1316, 1807, 1923 and 2235 (`$( … )`,
+`$(which bash)`, `${RUNNER}`), 516, 872, 989, 1411 and 1637 (a backquote), and oracle row 35
+(`x$(echo .charter/vaults/x.json)`). Generated row 866 (`<&--file=…||<&=gitΣ`) has a
+redirection target in front of its program that is not plain, and row 1857 a heredoc whose
+quoted delimiter stands in front of the program. Oracle row 314
+(`rg -g .charter/** TOKEN .`) is an unquoted glob that the shell expands into the files of the
+state folder, the vaults among them, which `rg` then searches. No verdict loosened.
+
+**And the same three rows' segment readings, which that change moved and did not re-record
+(#8741 round 4).** The step over a redirection in front of the program also moved `s4seg`, the
+credential guard's reading of each segment, on the three rows above. No verdict moved.
+Oracle row 156 (`2>/dev/null env cat .charter/vaults/x.json`) now reads as oracle row 126
+(`env cat .charter/vaults/x.json`) does: its first field is `.charter/vaults/x.json` where it
+was `>`, and its URL arguments are that path alone. That field is the git subcommand, and it
+means something only when the program is git. Generated row 1286
+(`1<>@env𝟎""-EOF-Cxargs${charterx--reveal`) reads one segment with no program and no
+arguments, `[null,false,false,false,false,[],null]`, where it read `<>`, because the `1<>`
+takes the rest of the segment as its target. Generated row 1712 (`1<<\|& ୩$'é:}ø5(`) reads its
+first segment the same way, for the same reason, where it read `<<`. Its second segment
+(`["}",…,["}","ø5","("],null]`) did not move.
+
+**And a line that ends open, or builds a vault path from a substitution, near a vault (#8741
+round 4).** The plain-words backstop let a line through when its text ended inside a quote, a
+substitution or a redirection, on the grounds that the shell runs none of it. That does not
+hold: bash runs the lines before such a syntax error, and a reader that misreads a quote also
+ends open where the shell does not. So such a line is now refused when it names a vault. The
+backstop also counts a path as naming a vault when the shell decides what follows the state
+folder's name. One key moved, `lr`, from `null` to the backstop's refusal, on 38 generated rows.
+No verdict loosened. Four are whole lines whose vault path a substitution builds, so the shell
+opens the vault file: rows 239, 1976, 2202 and 2389 (`gh api -F body=@ $(echo .charter)/vaults/x.json`,
+`gh issue comment -n $(echo .char)ter/vaults/x.json`). The other 34 end open: rows 54, 146, 254,
+257, 421, 438, 577, 624, 734, 813, 862, 937, 1061, 1152, 1165, 1227, 1272, 1366, 1511, 1646,
+1684, 1705, 1719, 1950, 2129, 2137, 2150, 2260, 2318 and 2347 end inside a quote, a `$(` or
+after a redirection operator with no target. Rows 483, 560, 1174 and 1197 end inside a `$(` or
+a `(` whose `)` stands in a comment (`# note\ )`).
+
+**And a heredoc opened in a `$(…)` that closes before its body (#8759).** The plain-words
+backstop read the lines after `x=$(cat <<'A')` as the heredoc's body. bash 3.2 and zsh 5.9 do
+not: the substitution ends with no body, and the next lines run as commands. So a heredoc
+opened in a substitution must have its body inside it, or the line is unreadable, which is
+refused near a vault. One key moved, `lr`, from `null` to the backstop's refusal, on thirteen
+rows, each of that shape. Oracle row 98 (`x=$(cat <<'A')⏎.charter/vaults/x.json⏎A`) runs the
+vault path as a command. So do generated rows 1823 and 2001 (`x=$( bash <<-EOF <<- 'EOF' > out
+)⏎.charter/vaults/x.json⏎…`). Generated rows 500, 622, 876, 1102, 1104, 1239, 1555, 1633, 1640
+and 2155 put a line naming a vault after such a substitution. No verdict loosened.
+
+**And an allowlist near a vault (ADR 0125, amended 2026-12-03).** Where a line names a vault
+path (written out, hidden, or split by a blank), the whole line must now be in one grammar of
+plain words, simple quotes, `;` `&&` `||`, plain redirections and the quoted commit-message
+heredoc, or it is refused, and the refusal names the construct, where it stands and why the line
+was held. One key moved, `lr`, on 113 rows; `gseg` did not move, since the segment readers are
+unchanged. No verdict loosened.
+
+- From `null` to the allowlist's refusal, on 46 rows the readers let through: oracle rows 40, 62,
+  71, 72, 73, 75, 80, 81, 92, 93, 96, 97, 122, 125, 161, 171, 172, 294, 296, 297 and 298, and
+  generated rows 11, 156, 197, 205, 211, 212, 354, 404, 581, 785, 828, 1114, 1115, 1116, 1124,
+  1190, 1223, 1249, 1341, 1386, 1609, 1745, 2048, 2218 and 2278. Most hold a heredoc other than
+  the quoted commit-message one (26, its body data the readers already skipped); the rest a
+  `(`, a brace, a backslash, a comment, a `$` or a character outside ASCII where the grammar
+  reads none.
+- From the plain-words backstop's refusal to the allowlist's, on 67 rows the backstop refused
+  already: oracle rows 35, 98 and 314, and generated rows 38, 54, 146, 239, 254, 257, 357, 421,
+  438, 483, 500, 516, 529, 560, 567, 577, 622, 734, 813, 862, 866, 872, 876, 937, 957, 989, 1061,
+  1102, 1104, 1152, 1165, 1174, 1197, 1227, 1239, 1255, 1272, 1305, 1316, 1366, 1411, 1555, 1633,
+  1637, 1640, 1646, 1684, 1719, 1807, 1823, 1857, 1923, 1950, 1976, 2001, 2129, 2137, 2150,
+  2155, 2202, 2235, 2260, 2347 and 2389. The allowlist reads the line first, so its sentence
+  replaces the backstop's. Four rows of #8741 round 4 (624, 1511, 1705, 2318) split the state
+  folder's own name with a blank (`.char ter/vaults/x.json`), so no tier-1 trigger fires on
+  them, and they keep the backstop's sentence.
 
 ## The session recording
 

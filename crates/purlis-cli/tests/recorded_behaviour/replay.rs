@@ -44,7 +44,7 @@ fn options() -> Options {
         threads: std::thread::available_parallelism().map_or(4, |n| n.get()),
         list: false,
         nothing: false,
-        bless: std::env::var_os("CHARTER_RECORDED_BLESS").is_some_and(|v| v == "1"),
+        bless: purlis_core::bless::var("CHARTER_RECORDED_BLESS").is_some_and(|v| v == "1"),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {

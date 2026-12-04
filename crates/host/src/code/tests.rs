@@ -319,7 +319,9 @@ async fn code_stream(streams: &mut Acceptor, transfer: u64) -> link::Stream {
             assert_eq!(header.transfer, transfer);
             stream
         }
-        Opened::View(_) => panic!("a view, where a code stream was meant"),
+        Opened::View(_) | Opened::Forge(..) => {
+            panic!("another stream, where a code stream was meant")
+        }
     }
 }
 

@@ -512,7 +512,23 @@ fn request_of(record: &Value, doing: &str) -> Result<Request, ForgeError> {
         state: state_of(record, doing)?,
         head: head.to_string(),
         base: record["target_branch"].as_str().map(str::to_owned),
+        mergeable: mergeable_of(record),
     })
+}
+
+/// **How a merge request merges, as GitLab's own record says** (M2, R-287, D28.32): its
+/// `has_conflicts`, then its `detailed_merge_status` (GitLab 15.6 and later). Anything else,
+/// a status still being worked out among them, is not known.
+fn mergeable_of(record: &Value) -> super::pr::Mergeable {
+    use super::pr::Mergeable;
+    if record["has_conflicts"] == Value::Bool(true) {
+        return Mergeable::Conflicts;
+    }
+    match record["detailed_merge_status"].as_str() {
+        Some("conflict") => Mergeable::Conflicts,
+        Some("mergeable") if record["has_conflicts"] == Value::Bool(false) => Mergeable::Clean,
+        _ => Mergeable::Unknown,
+    }
 }
 
 impl Requests for GitLab {
@@ -1641,3 +1657,7 @@ mod capability_tests;
 #[cfg(test)]
 #[path = "tests/create_mapping_tests.rs"]
 mod create_mapping_tests;
+
+#[cfg(test)]
+#[path = "tests/mergeable_tests.rs"]
+mod mergeable_tests;

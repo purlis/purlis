@@ -1593,7 +1593,7 @@ fn folder(repo: &str, piece: &str) -> Folder {
 
 fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
     let branch = format!("fix-{n}");
-    FolderRow {
+    let mut row = FolderRow {
         id: row_id(RowKind::Branch, repo, Some(&branch), None).unwrap_or_default(),
         kind: RowKind::Branch,
         repo: repo.to_owned(),
@@ -1613,13 +1613,45 @@ fn a_row(repo: &str, n: usize, state: FolderState) -> FolderRow {
         changed: None,
         settling: None,
         busy: None,
-        words: RowWords {
-            name: branch,
-            clamp: 1,
-            ..RowWords::default()
-        },
+        words: RowWords::default(),
         working: None,
-    }
+        stale: false,
+    };
+    // Its words, as M1 makes them (R-285).
+    row.words = words(
+        &row,
+        &crate::sweep::Limits::default(),
+        &Now {
+            at: at(0),
+            zone: jiff::tz::TimeZone::UTC,
+        },
+    );
+    row
+}
+
+/// **A stale row leaves every size total unknown, as a row not read yet does** (D28.23, M5):
+/// a kept reading may turn out to be removing or set aside once the open sweep reads it again,
+/// so one stale Finished row makes `can_go` and `bytes` unknown, whatever its kept size. It is
+/// still counted in the state it is drawn in.
+#[test]
+fn a_stale_row_leaves_can_go_and_bytes_unknown() {
+    let fresh = sized(a_row("api", 0, FolderState::Finished(proposed())), 1.0);
+    let (_, read) = tally(std::slice::from_ref(&fresh), &|_| false);
+    assert_eq!(
+        read.can_go,
+        Some(GB),
+        "the control: a read row's size can go"
+    );
+    assert_eq!(read.bytes, Some(GB));
+
+    let mut kept = sized(a_row("api", 1, FolderState::Finished(proposed())), 1.0);
+    kept.stale = true;
+    let (counts, totals) = tally(&[fresh, kept], &|_| false);
+    assert_eq!(totals.can_go, None, "one stale Finished row: {totals:?}");
+    assert_eq!(totals.can_go_finished, None, "{totals:?}");
+    assert_eq!(totals.bytes, None, "{totals:?}");
+    assert_eq!(counts.finished, 2, "counted in the state it is drawn in");
+    assert_eq!(totals.folders, 2);
 }
 
 #[test]
@@ -1769,7 +1801,7 @@ fn assert_snapshot(at: &str, value: &impl Serialize) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
     let mut now = serde_json::to_string_pretty(value).expect("the model serializes");
     now.push('\n');
-    if std::env::var_os("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
+    if crate::bless::var("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder is made");
         std::fs::write(&path, &now).expect("the snapshot is written");
         return;
@@ -1809,6 +1841,7 @@ fn every_folder_state() -> Vec<FolderState> {
         FolderState::Finished(Removal::Proposed(Because::SettingUnsaved(
             "full".to_owned(),
         ))),
+        FolderState::Finished(Removal::Proposed(Because::NotChosenYet)),
         FolderState::Finished(Removal::NotWorkedIn { restored: true }),
         FolderState::Finished(Removal::Young {
             until: at(86_400),
@@ -1988,6 +2021,7 @@ fn the_fixture_model() -> ReposModel {
                 number: 12,
                 title: "Probe the cache".to_owned(),
             }],
+            hysteresis: 5.0 * GB,
         }],
         proposal: Some(Proposal {
             because: Because::NotChosenYet,
@@ -2000,6 +2034,7 @@ fn the_fixture_model() -> ReposModel {
         merge_watch: MergeWatchState::Ok { read_at: at(0) },
         generation: 7,
         view_is_mounted: false,
+        badge: 0,
     }
 }
 
@@ -2010,10 +2045,10 @@ fn the_repos_model_serializes_as_its_snapshot() {
     assert_eq!(ws.repos.len(), 2);
     let rows: usize = ws.repos.iter().map(|r| r.folders.len()).sum();
     assert_eq!(rows, 168);
-    // Each repo's first row and every seventeenth after it is not read yet: eight of the 120
+    // Each repo's first row and every eighteenth after it is not read yet: seven of the 120
     // and three of the 48, left out of the totals.
-    assert_eq!(every_folder_state().len(), 17);
-    assert_eq!(ws.totals.folders, 157);
+    assert_eq!(every_folder_state().len(), 18);
+    assert_eq!(ws.totals.folders, 158);
     assert_snapshot("src/reposmodel/snapshots/model.json", &model);
 }
 
@@ -2361,4 +2396,115 @@ fn a_row_not_read_yet_with_a_kept_size_makes_the_bytes_unknown() {
     let (_, totals) = tally(&rows, &mid_turn_in_the_fifth);
     assert_eq!(totals.bytes, None);
     assert_eq!(totals.can_go, None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// M1 (#8151): the shared types, R-289.
+
+/// **The shared types serialize as their snapshot** (R-289, D17.8): each `Act`, each `Why`,
+/// each `BranchFate` and `RowOwner`, a `Reason` carrying an act, and a `RemovedEntry` with its
+/// `SetAsideNote`, each defined once, here (design §7.1).
+#[test]
+fn the_shared_model_types_serialize_as_their_snapshot() {
+    let acts = vec![
+        Act::Offer("mergeWorktree:branch 6:purlis/fix-1".to_owned()),
+        Act::TryAgain,
+        Act::Restore,
+        Act::Forget,
+        Act::NewFolder,
+        Act::CloneAgain,
+        Act::StartAnyway { task: 12 },
+        Act::PutBack,
+        Act::DeleteSetAside,
+        Act::Reveal,
+    ];
+    let whys = vec![
+        RemovedWhy::PrMerged {
+            number: 8015,
+            forge: "github".to_owned(),
+        },
+        RemovedWhy::MergedElsewhere {
+            number: 8016,
+            into: "release".to_owned(),
+        },
+        RemovedWhy::OnBase,
+        RemovedWhy::Carried,
+        RemovedWhy::InHistory,
+        RemovedWhy::ClosedPushed { number: 8017 },
+        RemovedWhy::NothingLeft,
+        RemovedWhy::NoBranch,
+        RemovedWhy::YouRemoved,
+        RemovedWhy::YouDeletedBranch,
+        RemovedWhy::YouDiscarded,
+        RemovedWhy::ByChat { chat: 3 },
+        RemovedWhy::FromTerminal,
+    ];
+    let fates = vec![BranchFate::Kept, BranchFate::Deleted, BranchFate::Gone];
+    let owners = vec![
+        RowOwner::Task("Fix the merge queue retry".to_owned()),
+        RowOwner::Chat("Review".to_owned()),
+        RowOwner::Request(8015),
+    ];
+    let reason = Reason {
+        kind: ReasonKind::Failed,
+        in_window: "purlis could not remove it: something has files open in it.".to_owned(),
+        next_step: Some("Close it there, then try again.".to_owned()),
+        act: Some(Act::TryAgain),
+    };
+    let entry = RemovedEntry {
+        id: "01JD0000000000000000000001".to_owned(),
+        at: at(-60),
+        repo: "purlis".to_owned(),
+        title: None,
+        branch_name: "fix-aside".to_owned(),
+        last_commit: Commit {
+            sha: "9f31e19d".to_owned(),
+            subject: "Retry once".to_owned(),
+            at: at(-3_600),
+        },
+        name: "Fix aside".to_owned(),
+        why_said: "You removed it".to_owned(),
+        freed: None,
+        why: RemovedWhy::YouRemoved,
+        branch: BranchFate::Kept,
+        tip_moved: true,
+        restore: RemovedRestore::Cannot(reason.clone()),
+        set_aside: Some(SetAsideNote {
+            why: SetAsideWhy::CouldNotFinish(FailWhy::InUse),
+            path: "/plane/.purlis/trash/01JD".to_owned(),
+        }),
+        busy: Some(Busy::PuttingBack),
+    };
+    assert_snapshot(
+        "src/reposmodel/snapshots/shared_types.json",
+        &serde_json::json!({
+            "acts": acts,
+            "whys": whys,
+            "branch_fates": fates,
+            "owners": owners,
+            "reason": reason,
+            "removed_entry": entry,
+        }),
+    );
+}
+
+#[test]
+fn a_repo_s_checks_read_every_ci_state_changes_records() {
+    let said: Vec<(&str, Checks)> = crate::cistate::CI_STATES
+        .iter()
+        .map(|state| (*state, Checks::of_ci(Some(state))))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("success", Checks::Passing),
+            ("failed", Checks::Failing),
+            ("running", Checks::Running),
+            ("pending", Checks::Running),
+            ("manual", Checks::None),
+            ("canceled", Checks::None),
+            ("skipped", Checks::None),
+        ]
+    );
+    assert_eq!(Checks::of_ci(None), Checks::None);
 }

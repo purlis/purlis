@@ -10,16 +10,20 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { Busy, FolderRow, FolderState } from "./bindings";
+import type { Busy, FolderRow, FolderState, RowWords } from "./bindings";
+import { EVERY_STATE, at } from "./reposModelStates.testkit";
 
 const SNAPSHOT = join(process.cwd(), "src", "reposModel.rows.json");
 
-const at = (seconds: number): string =>
-  new Date((1_764_000_000 + seconds) * 1000).toISOString().replace(".000Z", "Z");
-
 const hex8 = (n: number): string => n.toString(16).padStart(8, "0");
 
-/** One branch row, as core's test builds it. */
+/** The words core made for each row of the snapshot, in its order: the window draws them and makes
+ *  none (M1, R-285), so they are read from it, typed, never built here. */
+const WORDS: RowWords[] = (JSON.parse(readFileSync(SNAPSHOT, "utf8")) as { words: RowWords }[]).map(
+  (row) => row.words,
+);
+
+/** One branch row, as core's test builds it, its words still to come from core. */
 function aRow(repo: string, n: number, state: FolderState): FolderRow {
   const branch = `fix-${n}`;
   return {
@@ -42,45 +46,11 @@ function aRow(repo: string, n: number, state: FolderState): FolderRow {
     changed: null,
     settling: null,
     busy: null,
-    words: { name: branch, short: null, second: null, clamp: 1, trail: null, act: null, tip: [] },
+    words: { name: "", short: null, second: null, clamp: 0, trail: null, act: null, tip: [] },
     working: null,
+    stale: false,
   };
 }
-
-const EVERY_STATE: FolderState[] = [
-  { kind: "not_read" },
-  {
-    kind: "needs_you",
-    of: [
-      { kind: "conflict", request: 8015 },
-      { kind: "check_failed", request: 8016, check: "rust", at: at(0) },
-      { kind: "behind_dirty", behind: 3, changed: 2 },
-      { kind: "unwired", layer: "skills" },
-      { kind: "merge_waiting", request: 8017 },
-    ],
-  },
-  { kind: "working" },
-  { kind: "unfinished" },
-  { kind: "finished", of: { kind: "due" } },
-  { kind: "finished", of: { kind: "proposed", of: { kind: "turned_off", of: { by: "local" } } } },
-  { kind: "finished", of: { kind: "proposed", of: { kind: "setting_unsaved", of: "full" } } },
-  { kind: "finished", of: { kind: "not_worked_in", of: { restored: true } } },
-  { kind: "finished", of: { kind: "young", of: { until: at(86_400), restored: false } } },
-  { kind: "finished", of: { kind: "held", of: { by: "Fix the merge queue" } } },
-  { kind: "finished", of: { kind: "other_disk" } },
-  { kind: "finished", of: { kind: "retrying", of: 2 } },
-  { kind: "finished", of: { kind: "failed", of: { kind: "no_permission", of: "/x" } } },
-  {
-    kind: "finished",
-    of: {
-      kind: "set_aside",
-      of: { why: { kind: "could_not_finish", of: { kind: "disk_full" } }, path: "/trash/01J" },
-    },
-  },
-  { kind: "removing", of: { by_you: true } },
-  { kind: "dormant", of: { has_folder: false } },
-  { kind: "gone" },
-];
 
 const EVERY_BUSY: Busy[] = [
   "restoring",
@@ -131,11 +101,13 @@ const FULL: FolderRow = {
 
 describe("the Repos view's model in bindings.ts", () => {
   it("types every folder state and busy row as core serializes them", () => {
+    // Core made a name for every row it built.
+    expect(WORDS.every((words) => words.name.length > 0)).toBe(true);
     const rows: FolderRow[] = [
       ...EVERY_STATE.map((state, n) => aRow("purlis", n, state)),
       ...EVERY_BUSY.map((busy, n) => ({ ...aRow("web", n, { kind: "unfinished" }), busy })),
-      FULL,
-    ];
+    ].map((row, n) => ({ ...row, words: WORDS[n] }));
+    rows.push(FULL);
     const serialized: unknown = JSON.parse(readFileSync(SNAPSHOT, "utf8"));
     expect(rows).toEqual(serialized);
   });

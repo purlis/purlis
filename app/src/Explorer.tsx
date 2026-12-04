@@ -73,7 +73,8 @@ import type { BranchPath, Catalogued, FileOn, FileRef, Offer } from "./actions";
 import { setSectionOpen, useClosedSections, type SectionId } from "./explorerSections";
 import { keepTreeFolds, keptTreeFolds } from "./explorerFolds";
 import type { WorkspaceState } from "./workspaceState";
-import { Breadcrumb, CockpitHeader, focusStands, useAheadBehind } from "./Cockpit";
+import { focusStands, useAheadBehind } from "./Cockpit";
+import { ExplorerHead, type ChatHere } from "./ExplorerHead";
 import { carriedReference, type Referenced } from "./references";
 import { pickable, useFilePicks, type Pickable } from "./filePicks";
 import { useLastRead } from "./editor/lastRead";
@@ -304,6 +305,8 @@ export const Explorer = memo(function Explorer({
   onSearchContents,
   onSearchKey,
   onDropFiles,
+  onOpenChat,
+  onNewChatHere,
 }: {
   /** The project, for reading a branch's folders. Without one no folder is read. */
   plane?: PlaneId;
@@ -372,6 +375,11 @@ export const Explorer = memo(function Explorer({
    * while the tree is the workspace's own folder; a drop anywhere else is left alone.
    */
   onDropFiles?: (workspace: string, drop: FinderDrop) => void;
+  /** **A chat in the narrowed place, chosen from the head's count** (N2.1, R-439): it comes
+   *  forward. */
+  onOpenChat?: (session: number) => void;
+  /** **New chat here**, on the narrowed head's line three (N3 makes it start the chat there). */
+  onNewChatHere?: () => void;
 }) {
   const has = (section: SectionId) => PART_SECTIONS[part].includes(section);
   /** Whether this draws the plane root's files (issue 1916): the strip is on the plane root,
@@ -399,7 +407,7 @@ export const Explorer = memo(function Explorer({
   const [changedOnly, setChangedOnly] = useState(false);
   /** What the file rows are narrowed to: names holding it, any case. */
   const [filter, setFilter] = useState("");
-  /** The cockpit's *Files* rows the operator closed: open until they do (FM-5). */
+  /** The folds that start open (a workspace of one repo's rows) that the person closed. */
   const [shut, setShut] = useState<ReadonlySet<string>>(kept.shut);
   // Written only when they differ from what is kept (`projectViews.keepFacet`), so the first
   // draw writes nothing.
@@ -444,8 +452,8 @@ export const Explorer = memo(function Explorer({
     filesTop === undefined || filesWorkspace === undefined
       ? undefined
       : fileFold(filesWorkspace, filesTop);
-  // The top of the files drawn is always open: the section's heading, or the cockpit's *Files*
-  // row until the operator closes it, is what stands for it.
+  // The top of the files drawn is always open: the section's heading stands for it, or the
+  // narrowed head, which no fold closes.
   /** The folds open until the person closes them: the top of the files drawn, and in a
    *  workspace of one repo that repo's row and `repos/`, which holds it in the layout of
    *  structure version 6, so its files show with no click (#3343, #5375). */
@@ -461,7 +469,13 @@ export const Explorer = memo(function Explorer({
               ]
             : []),
         ];
-  const opening = startOpen.filter((key) => !shut.has(key) && !expanded.has(key));
+  // The narrowed folder draws no row of its own (R-382), so none can open it again: a fold kept
+  // shut for it before, as a one-repo workspace's repo row or an earlier cockpit's Files row,
+  // never keeps it closed here (#8810).
+  const narrowedTop = cockpit !== undefined ? topFold : undefined;
+  const opening = startOpen.filter(
+    (key) => (key === narrowedTop || !shut.has(key)) && !expanded.has(key),
+  );
   const expandedNow = opening.length > 0 ? new Set([...expanded, ...opening]) : expanded;
   const tops: BranchFolderRef[] = !has("files")
     ? // No files drawn, so none read: the Repos view asks git nothing of a folder.
@@ -869,6 +883,13 @@ export const Explorer = memo(function Explorer({
 
   /** Steps back out of the cockpit to the whole workspace. */
   const leave = () => onFocus?.(undefined);
+  /** Collapse all (#3343): every folder of this workspace's files closed. */
+  const collapseAll = () =>
+    setExpanded((was) => {
+      const mine = `${FILE_FOLD}${workspace}\u0000`;
+      const now = new Set([...was].filter((key) => !key.startsWith(mine)));
+      return now.size === was.size ? was : now;
+    });
 
   /** The `nav` each shape is drawn in, named for the view it is. */
   const named = PART_NAMES[part];
@@ -980,17 +1001,6 @@ export const Explorer = memo(function Explorer({
     choosesMany: onAddToChat !== undefined,
     onRowKey: onAddToChat === undefined ? undefined : picks.key,
   };
-  /** A branch's *Files* row, and its folders under it as they are opened. */
-  const filesOf = (repo: string, piece: string | null, testid: string, name?: string) => (
-    <FilesRow
-      key={testid}
-      branch={{ repo, piece, folder: "" }}
-      name={name}
-      repo={name !== undefined}
-      at={{ ...at, place: { workspace, repo, piece } }}
-      data-testid={testid}
-    />
-  );
   /** **A repo of several, as a folder** (#3343): its own folder's row, closed until opened, with
    *  how many files it changed and its branch; a press opens it in place. It never becomes the
    *  filter's *Selected* scope, which is the workspace's own files (ADR 0038, amended
@@ -1083,6 +1093,8 @@ export const Explorer = memo(function Explorer({
 
   if (cockpit !== undefined) {
     const { ref, name, on } = cockpit;
+    const cockpitTop: BranchFolderRef = { ...ref, folder: "" };
+    const cockpitLevel = levelOf(files, cockpitTop);
     return (
       <nav
         ref={navRef}
@@ -1097,20 +1109,31 @@ export const Explorer = memo(function Explorer({
           leave();
         }}
       >
-        <Breadcrumb
-          workspace={workspace}
-          repo={ref.repo}
-          name={ref.piece === null ? undefined : name}
-          onLeave={leave}
-        />
-        <CockpitHeader
-          name={on}
+        <ExplorerHead
+          kind={ref.piece === null ? "folder" : "branch"}
+          name={name}
           repo={ref.repo}
           piece={ref.piece}
-          apart={apart}
-          status={cockpitStatus}
+          branch={on}
+          facts={{
+            apart:
+              apart?.apart === undefined
+                ? undefined
+                : {
+                    ahead: apart.apart.ahead,
+                    behind: apart.apart.behind,
+                    base: apart.apart.base,
+                  },
+            changes: changesOf(cockpitStatus),
+          }}
+          trouble={troublesOf(apart?.trouble, cockpitStatus?.trouble)}
           offers={offers}
           onPress={onPress}
+          chats={chatsIn(chats, cockpit.path)}
+          onOpenChat={onOpenChat}
+          onCollapseAll={collapseAll}
+          onNewChatHere={onNewChatHere}
+          onWholeWorkspace={leave}
         />
         {/* The workspace's read trouble is the Repos view's in the window (#1737), which is
             drawn whatever this is focused on: said here too, the Inbox would list it twice. */}
@@ -1120,8 +1143,24 @@ export const Explorer = memo(function Explorer({
           </ReadRefused>
         )}
         {filterBox}
-        <Tree aria-label={`Files of ${name}`} size="sm" fit="content" {...fileTree}>
-          {filesOf(ref.repo, ref.piece, `files-${ref.repo}-${ref.piece}`)}
+        {/* Named by the folder and its repo (#8179): a branch folder "Files of one in svc", a
+            repo's own folder by the repo alone. */}
+        <Tree
+          aria-label={`Files of ${ref.piece === null ? name : `${name} in ${ref.repo}`}`}
+          size="sm"
+          fit="content"
+          {...fileTree}
+        >
+          {/* The folder's own rows, with no lone Files row above them (R-382). */}
+          {[
+            <TopItems
+              key={`${workspace}\u0000${folderKey(cockpitTop)}`}
+              top={cockpitTop}
+              level={cockpitLevel}
+              reading={`Reading the files of ${name}…`}
+              at={{ ...at, place: { workspace, repo: ref.repo, piece: ref.piece } }}
+            />,
+          ]}
         </Tree>
         {pickedBar}
         {toggles}
@@ -1176,13 +1215,6 @@ export const Explorer = memo(function Explorer({
           ? selected.repo
           : branchName(pieces[selected.repo], selected.piece);
   const finding = finds && filter.trim() !== "";
-  /** Collapse all (#3343): every folder of this workspace's files closed. */
-  const collapseAll = () =>
-    setExpanded((was) => {
-      const mine = `${FILE_FOLD}${workspace}\u0000`;
-      const now = new Set([...was].filter((key) => !key.startsWith(mine)));
-      return now.size === was.size ? was : now;
-    });
 
   return (
     <nav
@@ -1689,7 +1721,8 @@ function ReposSection({
               data-row={cloneRow(repo)}
               data-testid={`clone-${repo}`}
               data-clone={repo}
-              current={picked === cloneRow(repo)}
+              // The narrowed place (R-376): its own folder, said as the location Files shows.
+              current={picked === cloneRow(repo) ? "location" : false}
               // A press on a clone opens and closes it, which is what a heading does; it is
               // picked from its menu (charter-app#174).
               onAction={() => fold(foldKey(workspace, repo), !open(repo))}
@@ -1848,7 +1881,8 @@ function cloneItems({
         data-row={pieceRow(repo, piece.piece)}
         data-testid={`piece-${repo}-${piece.piece}`}
         data-clone={repo}
-        current={isPicked}
+        // The narrowed place (R-376, R-378's later part), marked whatever view is on screen.
+        current={isPicked ? "location" : false}
         tip={tip}
         onAction={() => onPick({ repo, piece: piece.piece, path: piece.path })}
         // **Right-click is what these rows were missing** (charter-app#174). The menu is the
@@ -2459,8 +2493,8 @@ function carriedBy(at: FileRows, path: string, folder: boolean, refused?: string
   return carriedReference({ plane, ...at.place, path, folder });
 }
 
-/** A row as it can be picked (#1151): nothing on a refused row, the branch's own *Files* row, or
- *  where the tree hands no rows to a chat. */
+/** A row as it can be picked (#1151): nothing on a refused row, a folder's own top row, or where
+ *  the tree hands no rows to a chat. */
 function pickOf(
   at: FileRows,
   path: string,
@@ -2509,13 +2543,13 @@ function usePickingPress(at: FileRows, picked: Pickable | undefined, run: () => 
 }
 
 /**
- * **A branch folder's *Files* row, or a folder's row**, with what it holds under it once opened:
+ * **A repo's own folder's row, or a folder's row**, with what it holds under it once opened:
  * a row of the tree family that folds (`fold`), unless it is one of *Changed only*'s, which is
  * always open.
  */
 function FilesRow({
   branch,
-  name = "Files",
+  name,
   always = false,
   repo = false,
   managed = false,
@@ -2536,9 +2570,8 @@ function FilesRow({
   trail?: ReactNode;
   /** A repo's own folder, drawn as the repo, in the *Files* section. */
   repo?: boolean;
-  /** Its name: *Files* for the branch's own folder in the cockpit, the repo's for a repo's own
-   *  folder in the *Files* section, the folder's name below either. */
-  name?: string;
+  /** Its name: the repo's for a repo's own folder in the *Files* section, else the folder's. */
+  name: string;
   /** Always open: a folder of *Changed only*'s, which does not fold. */
   always?: boolean;
   at: FileRows;
@@ -2574,8 +2607,8 @@ function FilesRow({
       )}
       busy={level !== undefined && "pending" in level}
       hasChildItems
-      // A folder's menu (FM-10). The branch's own *Files* row has one too (#1143): its folder
-      // placed whole, the rows its branch's row offers (`actions.fileRows`).
+      // A folder's menu (FM-10). A repo's own folder's row has one too (#1143): its folder placed
+      // whole, the rows its repo's row offers (`actions.fileRows`).
       menu={
         bare
           ? undefined
@@ -2593,8 +2626,7 @@ function FilesRow({
       carries={bare ? undefined : carriedBy(at, branch.folder, true)}
       content={
         <>
-          {/* The branch's own folder is the *Files* row, or a repo's own folder by its name in
-              the *Files* section; a folder under either is drawn by name. */}
+          {/* A repo's own folder by its name in the *Files* section; a folder under it by name. */}
           {branch.folder === "" ? (
             repo ? (
               <FolderGit2 className="node-icon" />
@@ -3112,8 +3144,15 @@ function cockpitOf(
       path: state.panels?.paths[focus.repo],
     };
   const { piece } = stands;
+  // Named by its branch, or its folder on a detached HEAD; `on` is git's branch alone, which Copy
+  // branch name copies, never the folder's name (#8810).
   const name = piece?.branch || focus.piece;
-  return { ref: { repo: focus.repo, piece: focus.piece }, name, on: name, path: piece?.path };
+  return {
+    ref: { repo: focus.repo, piece: focus.piece },
+    name,
+    on: piece?.branch ?? "",
+    path: piece?.path,
+  };
 }
 
 /** What a branch's row is called: its branch, or the folder's name when the folder has none
@@ -3134,14 +3173,10 @@ function BranchLabel({ repo, piece }: { repo: string; piece: Piece }) {
   );
 }
 
-/** The cockpit's rows (FM-5): the chats with a tab working in the branch, the line for the
- *  tasks there no row here counts, then its *Files* row and what it holds, each a top-level
- *  row of the cockpit's own tree. */
+/** The cockpit's rows (FM-5): its folder's own rows, each a top-level row of the cockpit's own
+ *  tree, with no lone *Files* row above them (N2.1, R-382). */
 function cockpitTreeOf(workspace: string, cockpit: Cockpit, files: FilesOf): Row[] {
-  const kids: TreeNode[] = [folderNode(workspace, { ...cockpit.ref, folder: "" }, "Files", files)];
-  const rows: Row[] = [];
-  kids.forEach((kid, i) => walkRows(kid, undefined, true, i, kids.length, rows));
-  return rows;
+  return fileTreeRows(workspace, { ...cockpit.ref, folder: "" }, files);
 }
 
 /** One row of the tree, as the keyboard and a screen reader know it (#238). */
@@ -3254,4 +3289,29 @@ export function fileTreeRows(workspace: string, top: BranchFolderRef, files: Fil
   const root = folderNode(workspace, top, "", files);
   root.kids.forEach((kid, i) => walkRows(kid, undefined, root.shows, i, root.kids.length, rows));
   return rows;
+}
+
+/** How many files the narrowed branch changed, once read (N2.1, line two). */
+function changesOf(read: StatusRead | undefined): number | undefined {
+  // The core answers a status it could not read with null, which no count is read from.
+  const status = read?.status ?? undefined;
+  if (status === undefined) return undefined;
+  return status.folders.find((one) => one.folder === "")?.count ?? 0;
+}
+
+/** **Why line two's counts could not be read**: each read's trouble, both when both failed
+ *  (#8810), and none when neither did. */
+function troublesOf(...troubles: (string | undefined)[]): string | undefined {
+  const said = troubles.filter((one): one is string => one !== undefined && one !== "");
+  return said.length === 0 ? undefined : [...new Set(said)].join(" · ");
+}
+
+/** **The chats working in the narrowed place** (N2.1, R-439): each whose folder is it or is
+ *  inside it, in the order the window lists them. */
+function chatsIn(chats: readonly OpenChat[], path: string | undefined): ChatHere[] {
+  if (path === undefined || path === "") return [];
+  const inside = `${path.replace(/\/+$/, "")}/`;
+  return chats
+    .filter((one) => one.cwd !== null && (one.cwd === path || one.cwd.startsWith(inside)))
+    .map((one) => ({ session: one.session, name: one.name }));
 }

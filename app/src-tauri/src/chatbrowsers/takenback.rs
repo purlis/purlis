@@ -605,6 +605,10 @@ pub fn take_back(held: &crate::planes::Held) {
         held.root(),
     );
     held.chats().browsers_put_back(&kept);
+    // No window follows a browser it has no driver for (#8680): the host does.
+    if held.browser_driver().is_none() {
+        held.chats().follow_the_ends_of(&kept);
+    }
     held.browsers_listed_since(listing);
 }
 
@@ -628,6 +632,7 @@ pub(crate) fn take_back_from(
             pool,
             runner,
             browser,
+            ..
         } = &one;
         let note = Note::read(browser.note.as_ref());
         // One whose engine ended while no window was there is gone.
@@ -654,8 +659,9 @@ pub(crate) fn take_back_from(
             &browser.program,
             taken,
         );
-        // With no driver nothing was ended: it runs on over the link it was found on.
-        if taken != TakenBack::NotTaken || driver.is_none() {
+        // With no driver nothing was ended: it runs on over the link it was found on, unless its
+        // engine ended already, when nothing runs to hold that link for (#8680).
+        if taken != TakenBack::NotTaken || (driver.is_none() && browser.exit.is_none()) {
             kept.push(one);
         }
     }

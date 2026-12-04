@@ -85,8 +85,9 @@ npm run e2e:relaunch          # in app/, with the app already built with the `e2
 CI also runs clippy on the app crate (`--workspace`), after creating an empty `app/dist` so it
 compiles without a frontend build.
 
-CI also runs the app's whole lib suite with the `e2e` feature on, in a job of its own
-(`rust-app-e2e`, #7872). That covers a test only the `e2e` build compiles
+CI also runs the app's whole lib suite with the `e2e` feature on, built once and run in two
+parts (`rust-build-app-e2e` and `rust-app-e2e-parts`, #7872, #8786; `rust-app-e2e` is their
+check). That covers a test only the `e2e` build compiles
 (`#[cfg(feature = "e2e")]`, or a module gated so), and a test of code whose `e2e` branch
 differs. To run it yourself, first building the binaries its host tests start, as the job does
 (a test builds a missing one itself, but then waits out its host's 20 s over that build):
@@ -247,7 +248,10 @@ The fault suite is `crates/purlis-core/tests/it/a_live_remote_chat_survives_the_
 fifteen cases, one test each, each putting a fault under a live chat with
 `tests/remote-faults/faults.sh` (`drop`, `blackhole`, `slow`, `restart-sshd`, `rotate-hostkey`,
 `kill-runner`, `break-registry`, and `restore`, which undoes them all; every verb can be said twice)
-and checking the outage rules. It runs in `remote-parity`, which is a required check, and nightly,
+and checking the outage rules. It runs in `remote-parity-faults`, beside the behaviour suite, while
+`remote-parity-routes` runs the route, install and host tests on a runner of its own; both run on
+`remote-parity-build`'s archives (#8822), and `remote-parity`, which reads all three, is a required
+check. It also runs nightly,
 where a red run files the issue "the remote fault suite nightly is not clean". There are no retries.
 A case that waits on an unmerged train is `#[ignore = "needs #7187 train A"]` (or `#7190 train D`);
 list them with `cargo nextest list -p purlis-core --test it --run-ignored only -E 'test(/^a_live_remote_chat/)'`.

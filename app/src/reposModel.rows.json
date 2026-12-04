@@ -24,15 +24,18 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-0",
+      "name": "Fix 0",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-0"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-1",
@@ -84,15 +87,21 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-1",
+      "name": "Fix 1",
       "short": null,
-      "second": null,
-      "clamp": 1,
+      "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+      "clamp": 2,
       "trail": null,
-      "act": null,
-      "tip": []
+      "act": {
+        "kind": "offer",
+        "of": "resolve:branch 6:purlis/fix-1"
+      },
+      "tip": [
+        "fix-1"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-2",
@@ -119,15 +128,18 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-2",
+      "name": "Fix 2",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-2"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-3",
@@ -154,15 +166,18 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-3",
+      "name": "Fix 3",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-3"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-4",
@@ -192,15 +207,18 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-4",
+      "name": "Fix 4",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-4"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-5",
@@ -236,15 +254,18 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-5",
+      "name": "Fix 5",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-5"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-6",
@@ -278,15 +299,18 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-6",
+      "name": "Fix 6",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-6"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 6:purlis/fix-7",
@@ -295,6 +319,50 @@
     "piece": "fix-7-00000007",
     "branch": "fix-7",
     "path": "/plane/.worktrees/purlis/fix-7",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "proposed",
+        "of": {
+          "kind": "not_chosen_yet"
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 7",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-7"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-8",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-8-00000008",
+    "branch": "fix-8",
+    "path": "/plane/.worktrees/purlis/fix-8",
     "title": null,
     "state": {
       "kind": "finished",
@@ -319,23 +387,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-7",
+      "name": "Fix 8",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-8"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-8",
+    "id": "branch 6:purlis/fix-9",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-8-00000008",
-    "branch": "fix-8",
-    "path": "/plane/.worktrees/purlis/fix-8",
+    "piece": "fix-9-00000009",
+    "branch": "fix-9",
+    "path": "/plane/.worktrees/purlis/fix-9",
     "title": null,
     "state": {
       "kind": "finished",
@@ -361,23 +432,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-8",
+      "name": "Fix 9",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-9"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-9",
+    "id": "branch 6:purlis/fix-10",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-9-00000009",
-    "branch": "fix-9",
-    "path": "/plane/.worktrees/purlis/fix-9",
+    "piece": "fix-10-0000000a",
+    "branch": "fix-10",
+    "path": "/plane/.worktrees/purlis/fix-10",
     "title": null,
     "state": {
       "kind": "finished",
@@ -402,23 +476,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-9",
-      "short": null,
-      "second": null,
-      "clamp": 1,
+      "name": "Fix 10",
+      "short": "Held by “Fix the merge queue”",
+      "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+      "clamp": 2,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-10"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-10",
+    "id": "branch 6:purlis/fix-11",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-10-0000000a",
-    "branch": "fix-10",
-    "path": "/plane/.worktrees/purlis/fix-10",
+    "piece": "fix-11-0000000b",
+    "branch": "fix-11",
+    "path": "/plane/.worktrees/purlis/fix-11",
     "title": null,
     "state": {
       "kind": "finished",
@@ -440,23 +517,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-10",
+      "name": "Fix 11",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-11"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-11",
+    "id": "branch 6:purlis/fix-12",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-11-0000000b",
-    "branch": "fix-11",
-    "path": "/plane/.worktrees/purlis/fix-11",
+    "piece": "fix-12-0000000c",
+    "branch": "fix-12",
+    "path": "/plane/.worktrees/purlis/fix-12",
     "title": null,
     "state": {
       "kind": "finished",
@@ -479,23 +559,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-11",
+      "name": "Fix 12",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-12"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-12",
+    "id": "branch 6:purlis/fix-13",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-12-0000000c",
-    "branch": "fix-12",
-    "path": "/plane/.worktrees/purlis/fix-12",
+    "piece": "fix-13-0000000d",
+    "branch": "fix-13",
+    "path": "/plane/.worktrees/purlis/fix-13",
     "title": null,
     "state": {
       "kind": "finished",
@@ -521,23 +604,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-12",
+      "name": "Fix 13",
       "short": null,
       "second": null,
-      "clamp": 1,
+      "clamp": 2,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-13"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-13",
+    "id": "branch 6:purlis/fix-14",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-13-0000000d",
-    "branch": "fix-13",
-    "path": "/plane/.worktrees/purlis/fix-13",
+    "piece": "fix-14-0000000e",
+    "branch": "fix-14",
+    "path": "/plane/.worktrees/purlis/fix-14",
     "title": null,
     "state": {
       "kind": "finished",
@@ -568,23 +654,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-13",
+      "name": "Fix 14",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-14"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-14",
+    "id": "branch 6:purlis/fix-15",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-14-0000000e",
-    "branch": "fix-14",
-    "path": "/plane/.worktrees/purlis/fix-14",
+    "piece": "fix-15-0000000f",
+    "branch": "fix-15",
+    "path": "/plane/.worktrees/purlis/fix-15",
     "title": null,
     "state": {
       "kind": "removing",
@@ -606,23 +695,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-14",
+      "name": "Fix 15",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-15"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-15",
+    "id": "branch 6:purlis/fix-16",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-15-0000000f",
-    "branch": "fix-15",
-    "path": "/plane/.worktrees/purlis/fix-15",
+    "piece": "fix-16-00000010",
+    "branch": "fix-16",
+    "path": "/plane/.worktrees/purlis/fix-16",
     "title": null,
     "state": {
       "kind": "dormant",
@@ -644,23 +736,26 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-15",
+      "name": "Fix 16",
       "short": null,
       "second": null,
       "clamp": 1,
-      "trail": null,
+      "trail": "no folder",
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-16"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
-    "id": "branch 6:purlis/fix-16",
+    "id": "branch 6:purlis/fix-17",
     "kind": "branch",
     "repo": "purlis",
-    "piece": "fix-16-00000010",
-    "branch": "fix-16",
-    "path": "/plane/.worktrees/purlis/fix-16",
+    "piece": "fix-17-00000011",
+    "branch": "fix-17",
+    "path": "/plane/.worktrees/purlis/fix-17",
     "title": null,
     "state": {
       "kind": "gone"
@@ -679,15 +774,18 @@
     "settling": null,
     "busy": null,
     "words": {
-      "name": "fix-16",
+      "name": "Fix 17",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-17"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-0",
@@ -714,15 +812,18 @@
     "settling": null,
     "busy": "restoring",
     "words": {
-      "name": "fix-0",
+      "name": "Fix 0",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-0"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-1",
@@ -749,15 +850,18 @@
     "settling": null,
     "busy": "clearing",
     "words": {
-      "name": "fix-1",
+      "name": "Fix 1",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-1"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-2",
@@ -784,15 +888,18 @@
     "settling": null,
     "busy": "forgetting",
     "words": {
-      "name": "fix-2",
+      "name": "Fix 2",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-2"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-3",
@@ -819,15 +926,18 @@
     "settling": null,
     "busy": "putting_back",
     "words": {
-      "name": "fix-3",
+      "name": "Fix 3",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-3"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-4",
@@ -854,15 +964,18 @@
     "settling": null,
     "busy": "cutting",
     "words": {
-      "name": "fix-4",
+      "name": "Fix 4",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-4"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-5",
@@ -889,15 +1002,18 @@
     "settling": null,
     "busy": "cloning",
     "words": {
-      "name": "fix-5",
+      "name": "Fix 5",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-5"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "branch 3:web/fix-6",
@@ -924,15 +1040,18 @@
     "settling": null,
     "busy": "starting",
     "words": {
-      "name": "fix-6",
+      "name": "Fix 6",
       "short": null,
       "second": null,
       "clamp": 1,
       "trail": null,
       "act": null,
-      "tip": []
+      "tip": [
+        "fix-6"
+      ]
     },
-    "working": null
+    "working": null,
+    "stale": false
   },
   {
     "id": "detached 3:web/probe-1a2b",
@@ -1001,6 +1120,7 @@
     "working": {
       "kind": "idle",
       "dormant_in_days": 4
-    }
+    },
+    "stale": false
   }
 ]

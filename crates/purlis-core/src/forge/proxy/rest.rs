@@ -309,13 +309,41 @@ fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
         }
 }
 
-/// **Whether a merge's body names the head it merges**: one `sha`, a commit id in hex (#8712).
-/// The forge merges only while the head is that commit, so what is merged is what was pinned.
-fn pins_its_head(body: Option<&Body>) -> bool {
-    body.is_some_and(|body| match body_values(body, "sha").as_slice() {
-        [sha] => super::graphql::is_commit_id(sha),
-        _ => false,
-    })
+/// **Whether a merge asks the forge to merge later** (#8766): `merge_when_pipeline_succeeds` or
+/// `auto_merge` set in its query, a form's fields or its JSON at any depth, as the hold reads it
+/// ([`crate::heldact::asks_to_merge_later`]). Every pair is read, so a repeated key is read whole.
+fn merges_later(target: &Target, body: Option<&Body>) -> bool {
+    let mut pairs = target.query.clone();
+    let json = body.map_or(serde_json::Value::Null, |b| {
+        pairs.extend(b.form.iter().cloned());
+        b.json.clone().unwrap_or(serde_json::Value::Null)
+    });
+    crate::heldact::asks_to_merge_later(&json, &pairs)
+}
+
+/// **Whether a merge's body names the head it merges**: one `sha`, a whole commit id in hex
+/// (#8712). The forge merges only while the head is that commit, so what is merged is what was
+/// pinned.
+///
+/// In a JSON body the `sha` is a JSON string (#8716): a number, read as its digits, would be sent
+/// as a number. On GitHub the body is JSON: a form-encoded pin holds only while GitHub keeps
+/// refusing a body that is not JSON. GitLab reads a form's `sha` as the pin it is.
+fn pins_its_head(kind: Kind, body: Option<&Body>) -> bool {
+    let Some(body) = body else {
+        return false;
+    };
+    match &body.json {
+        Some(json) => {
+            body.form.is_empty()
+                && matches!(json.get("sha"), Some(serde_json::Value::String(sha))
+                    if super::graphql::is_commit_id(sha))
+        }
+        None => {
+            kind == Kind::GitLab
+                && matches!(body_values(body, "sha").as_slice(),
+                    [sha] if super::graphql::is_commit_id(sha))
+        }
+    }
 }
 
 /// The merge method a GitHub merge's body names, where it is one value and one of the three the
@@ -869,7 +897,8 @@ fn body_values(body: &Body, key: &str) -> Vec<String> {
 /// that exact key** and nothing else, on a merge request's merge (`PUT …/merge_requests/<iid>/merge`):
 /// the form `glab` and the API's own docs send it in, which `guards.merge` = `log` or `off` takes
 /// as the body's field. A repeated flag or a key in another case is a query a forge may read
-/// differently from the proxy, so it stays refused.
+/// differently from the proxy, so it stays refused. Set to `true`, it asks to merge later, which
+/// the merge routes never carry ([`merges_later`]).
 fn is_the_merge_flag(kind: Kind, method: &str, rel: &[String], target: &Target) -> bool {
     kind == Kind::GitLab
         && method == "PUT"
@@ -1324,7 +1353,12 @@ pub(crate) fn decide(
     check_body(kind, method, rel, target, body, repo, merging)?;
     // A merge the merge routes carry names the head it merges (#8712): one without it would merge
     // whatever the head is when the forge reads it. It falls back to the hold.
-    if merging && merges_now(kind, method, rel) && !pins_its_head(body) {
+    if merging && merges_now(kind, method, rel) && !pins_its_head(kind, body) {
+        return Err(Refusal::Merge);
+    }
+    // Nor does it ask the forge to merge later (#8766): GitLab's merge when the pipeline succeeds
+    // merges whatever the head is then, so it falls back to the hold, which refuses it.
+    if merging && merges_now(kind, method, rel) && merges_later(target, body) {
         return Err(Refusal::Merge);
     }
     if let Some(row) = relation_write(kind, method, rel) {

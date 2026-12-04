@@ -1495,7 +1495,8 @@ fn the_routing_says_every_method_of_a_chats_host() {
     // for them by pool, as `runners_down` and `link_pool_now`.
     // `stayed_on` (#8506) is what the routing asks each host it left on a draining runner, as it
     // names that host's browsers, and `let_go_of_its_link` (#8507) what it asks of a host it
-    // made to ask a pool no workspace runs on now.
+    // made to ask a pool no workspace runs on now. `when_a_program_ends` (#8680) is what it asks
+    // of a host it holds for a browser left running for want of a driver.
     let its_own = [
         "link_down",
         "link_now",
@@ -1508,6 +1509,7 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "let_go_of_runner",
         "stayed_on",
         "let_go_of_its_link",
+        "when_a_program_ends",
     ];
     let unsaid: Vec<&String> = every
         .iter()

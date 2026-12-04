@@ -175,6 +175,7 @@ export const READ_BY_RUST = [
   "app/src/writeSites.json",
   "app/src/invisible.cases.json",
   "app/src/reposModel.rows.json",
+  "app/src/ReposView.tracer.json",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",
@@ -186,6 +187,8 @@ export const READ_BY_RUST = [
   "app/src/ui/dialog/dialog.css",
   "app/src/ui/disclosure/disclosure.css",
   "app/src/ui/empty-state/empty-state.css",
+  // `parts_explorer_head_tests.rs` reads it whole (`include_str!`), N2.1 #8179.
+  "app/src/ui/explorer-head/explorer-head.css",
   "app/src/ui/field/field.css",
   "app/src/ui/grip/grip.css",
   "app/src/ui/list/list.css",

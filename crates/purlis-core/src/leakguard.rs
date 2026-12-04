@@ -986,7 +986,7 @@ fn flag_values<'a>(flag: &str, rest: &'a [String]) -> Vec<&'a str> {
             let Some(at) = cluster.find(letter) else {
                 continue;
             };
-            let tail = &cluster[at + 1..];
+            let tail = &cluster[at + letter.len_utf8()..];
             if tail.is_empty() {
                 out.extend(next());
             } else {
@@ -1520,6 +1520,21 @@ pub fn walks_into_guarded_state(
 /// a body that is defined and never called too, the refusing direction. A heredoc body a reader
 /// takes as data, such as a script written to a file, defines nothing.
 pub fn leak_reason(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
+    read_by_the_arms(cmd, cwd, state_dir)
+        // Behind every reader of a form, tier 1: a line that names a vault path is held to the
+        // allowlist's grammar (ADR 0125, amended 2026-12-03).
+        .or_else(|| crate::plainlead::refused_near_a_vault(cmd).map(|refused| refused.message()))
+        // And tier 2: a line that names a vault and runs a command whose program, or a word in
+        // front of it, is not plain text (#8738 round 3).
+        .or_else(|| {
+            crate::plainlead::unread_near_a_vault(cmd)
+                .then(|| UNREAD_NEAR_A_VAULT_REASON.to_owned())
+        })
+}
+
+/// [`leak_reason`] as its readers of each form answer, before either tier of
+/// [`crate::plainlead`].
+pub(crate) fn read_by_the_arms(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
     crate::shellseg::on_either_reading(|| {
         let budget = crate::shellsubst::read_budget(cmd.len());
@@ -1534,6 +1549,14 @@ pub fn leak_reason(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
         at.reason_from(cmd, &[String::new()], 0)
     })
 }
+
+/// The refusal of a line that names a vault path and runs a command purlis cannot read
+/// plainly ([`crate::plainlead::unread_near_a_vault`], #8738 round 3).
+pub const UNREAD_NEAR_A_VAULT_REASON: &str = "names a vault/secret path and runs a command whose \
+     program, or a word in front of it, is not plain text (an expansion, a quote, a brace, a \
+     glob or a substitution), or builds the path from braces or globs, so purlis cannot tell what \
+     it opens. Write the program and the words in front of it out plainly, or use \
+     `purlis … secret exec --env NAME=<key> -- <cmd>`.";
 
 /// How many directories [`leak_reason`] reads a substitution's command from.
 const RELOCATIONS: usize = 8;
@@ -1762,7 +1785,29 @@ fn reason_in(
             note(&place);
             moved = false;
         }
-        let it = shellwrap::split_env_chdir(toks.as_slice());
+        let mut it = shellwrap::split_env_chdir(toks.as_slice());
+        // A brace expansion that makes the command (`{cat,<vault>}`, #8723 round 2): the shell
+        // runs its first word with the others as its arguments, read here as written that way.
+        // One that is not read is no program, and its words are files it may open.
+        match shellwrap::brace_words(&it.prog) {
+            Some(Some(words)) => {
+                let mut again = it.taken.clone();
+                again.extend(words);
+                again.extend(it.argv.iter().skip(1).cloned());
+                it = shellwrap::split_env_chdir(&again);
+            }
+            Some(None) => {
+                let pieces: Vec<String> = it
+                    .argv
+                    .iter()
+                    .flat_map(|word| word.split(['{', '}', ',']))
+                    .filter(|piece| !piece.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                it.reads.extend(pieces);
+            }
+            None => {}
+        }
         let base = base_lower(&it.prog);
         if !it.prog.is_empty() && CHDIR_BUILTINS.contains(&base.as_str()) {
             // `cd`/`pushd` relocate the shell for every LATER segment.
@@ -2160,8 +2205,13 @@ impl Sources {
     /// begins, its quotes still open there, or `None` where that place cannot be found in it.
     fn add_tails(&mut self, text: &str, whole: Option<&str>) {
         let mut at: Vec<usize> = Vec::new();
-        if text.starts_with('-') && !text.starts_with("--") && text.len() > 2 {
-            at.push(2);
+        // A one-letter flag's value starts after the letter, which may be wider than a byte
+        // (`-¡x`): cut on the letter's edge, never at byte 2 (#8771).
+        if let Some(flag) = text.strip_prefix('-').and_then(|rest| rest.chars().next())
+            && flag != '-'
+            && 1 + flag.len_utf8() < text.len()
+        {
+            at.push(1 + flag.len_utf8());
         }
         if let Some(eq) = text.find('=') {
             at.push(eq + 1);
@@ -2521,10 +2571,11 @@ mod tests {
     }
 
     /// Prose fed to purlis's own report or dispatch on stdin, through a quoted heredoc, is data
-    /// purlis stores and never runs: naming a vault path in it, beside an apostrophe that stops
-    /// the body lexing, reads nothing (#8382). The same prose to `cat` was already data.
+    /// purlis stores and never runs, and the readers say so (#8382). Near a vault path the
+    /// allowlist refuses it all the same: its grammar holds no heredoc but the quoted
+    /// commit-message one (ADR 0125, amended 2026-12-03), so the prose goes in a file.
     #[test]
-    fn prose_in_a_quoted_heredoc_to_purlis_or_cat_names_no_read() {
+    fn prose_in_a_quoted_heredoc_naming_a_vault_is_refused_by_the_allowlist() {
         let prose = "The fixture tests/fixtures/plane/.charter/vaults/x.json isn't read.\n\
                      cat .charter/vaults/x.json";
         for opener in [
@@ -2537,7 +2588,14 @@ mod tests {
             "cat <<'EOF'",
         ] {
             let cmd = format!("{opener}\n{prose}\nEOF");
-            assert_eq!(reason(&cmd), None, "{cmd:?}");
+            assert_eq!(
+                read_by_the_arms(&cmd, "", Path::new("/nonexistent-plane-state")),
+                None,
+                "{cmd:?}"
+            );
+            let refused = crate::plainlead::refused_near_a_vault(&cmd).map(|r| r.construct);
+            assert_eq!(refused, Some("heredoc"), "{cmd:?}");
+            assert!(reason(&cmd).is_some(), "{cmd:?}");
         }
     }
 
@@ -2969,12 +3027,24 @@ mod tests {
         for cmd in [
             format!("grep -e {vault} f"),
             format!("grep --regexp={vault} f"),
-            format!("sed -e s|{vault}|x| f"),
-            format!("sed --expression=s|{vault}|x| f"),
             format!("rg -e {vault} f"),
             "awk -f prog.awk data".to_string(),
         ] {
             assert_eq!(reason(&cmd), None, "{cmd}");
+        }
+        // An unquoted `|` near a vault is outside the allowlist's grammar (ADR 0125, amended
+        // 2026-12-03), though the readers take the expression for no file.
+        for cmd in [
+            format!("sed -e s|{vault}|x| f"),
+            format!("sed --expression=s|{vault}|x| f"),
+        ] {
+            assert_eq!(
+                read_by_the_arms(&cmd, "", Path::new("/nonexistent-plane-state")),
+                None,
+                "{cmd}"
+            );
+            let refused = crate::plainlead::refused_near_a_vault(&cmd).map(|r| r.construct);
+            assert_eq!(refused, Some("pipe"), "{cmd}");
         }
         // The program came from the file, so the first positional is a data file.
         assert_eq!(
@@ -3072,6 +3142,52 @@ mod tests {
         assert_eq!(file_operands("ag", &words("ag -f TOKEN a.txt")), ["a.txt"]);
     }
 
+    /// The guard answers `cmd`, a one-letter flag spelled with `flag` beside a substitution, in
+    /// both shapes the proptest found (#8771), without a panic.
+    fn a_wide_flag_letter_gets_an_answer(flag: char) {
+        let state = std::path::Path::new("/nonexistent-plane-state");
+        for cmd in [
+            format!("A{flag}``-{flag}`# "),
+            format!("-{flag}\"\"'`'"),
+            format!("cat -{flag}$x"),
+        ] {
+            let _ = leak_reason(&cmd, "", state);
+        }
+    }
+
+    #[test]
+    fn a_flag_letter_two_bytes_wide_inverted_exclamation_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('¡');
+    }
+
+    #[test]
+    fn a_flag_letter_two_bytes_wide_cent_sign_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('¢');
+    }
+
+    #[test]
+    fn a_flag_letter_two_bytes_wide_currency_sign_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('¤');
+    }
+
+    #[test]
+    fn a_flag_letter_three_bytes_wide_ligature_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('\u{fb0a}');
+    }
+
+    #[test]
+    fn a_flag_letter_four_bytes_wide_gets_an_answer() {
+        a_wide_flag_letter_gets_an_answer('🕴');
+    }
+
+    /// A wide flag letter's value is indexed from after the whole letter: `-¡$x`'s tail is `$x`.
+    #[test]
+    fn a_wide_flag_letters_value_is_indexed_after_the_letter() {
+        let mut sources = Sources::default();
+        sources.add_tails("-¡$x", Some("-¡$x"));
+        assert!(sources.by_tail.contains_key("$x"), "{:?}", sources.by_tail);
+    }
+
     proptest! {
         /// A guard that panics is a guard that does not answer, and `charter hook pretooluse`
         /// blocks with exit 2 and nothing else — so a panic would be an ALLOW (the Python has the
@@ -3087,6 +3203,16 @@ mod tests {
             // option grammars rather than about one fixture's contents; the walk against a real
             // tree is what `the_leak_guard_answers_what_the_python_answers.rs` replays.
             let _ = leak_reason(&cmd, &cwd, std::path::Path::new("/nonexistent-plane-state"));
+        }
+
+        /// A short option whose letter is more than a byte long is cut after the letter, never
+        /// inside it (a case the property above found).
+        #[test]
+        fn a_short_option_with_a_wide_letter_does_not_make_the_guard_panic(
+            tail in "[$x]{1,3}",
+        ) {
+            let cmd = format!("cat -Ï{tail} -é=$y");
+            let _ = leak_reason(&cmd, "", std::path::Path::new("/nonexistent-plane-state"));
         }
 
         /// The guard asks the upload table, not the recorded reading ([`gh_file_operands`]), so

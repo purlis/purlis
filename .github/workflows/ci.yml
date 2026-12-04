@@ -799,14 +799,21 @@ jobs:
   # `chatevents` and `opener`, and `e2eforge`) compiled nowhere and could rot, and a test of code
   # whose `e2e` branch differs (`createproject`, `forgeaccounts`, `artifact_links`, `pane_links`,
   # the `e2e_only` commands `ipc::tests` read) ran only its other branch. So this runs the whole lib
-  # suite once in the `e2e` build: nothing to pick, no list or names to keep. A job of its own,
+  # suite once in the `e2e` build: nothing to pick, no list or names to keep. Jobs of their own,
   # beside `rust-app`, because that build is nearly a whole tree's: the WebDriver plugins change
   # features of crates near its root (`serde_json`, `tokio`, `tauri`), so it shares nothing with
-  # the plain build. As a step of `forgeroute` it took that job to 19.4 minutes (#8087). The app's
-  # lib suite only, as in `rust-app`: `purlis-cli`'s tests have no `e2e`. The rest is
-  # `rust-build-app`'s and `rust-app`'s setup, for the same build and the same tests.
-  rust-app-e2e:
-    name: rust tests (app, e2e feature)
+  # the plain build. The app's lib suite only, as in `rust-app`: `purlis-cli`'s tests have no `e2e`.
+  #
+  # **Built once and run in two parts, as `rust-build-app` and `rust-app` are** (#8786). As one job
+  # it built the app twice before a test ran (its binary, then its tests) and ran the whole suite
+  # in one part: 29.7 to 40.5 minutes on main (2026-12-03), p50 37.9 over 40 runs, the longest leg
+  # of main's run in 15 of them. `rust-build-app-e2e` archives the app's tests with the feature,
+  # its binary among them, and the two parts of `rust-app-e2e-parts` run half each.
+  # `rust-app-e2e` keeps the check's old name and passes when the build and both parts did, so
+  # `rust-checks` reads one result, as before. The setup is `rust-build-app`'s and `rust-app`'s,
+  # for the same build and the same tests (#8287 would make it one action).
+  rust-build-app-e2e:
+    name: rust tests (build, app, e2e feature)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
@@ -823,13 +830,12 @@ jobs:
           sudo chmod 600 /mnt/purlis-swap
           sudo mkswap /mnt/purlis-swap
           sudo swapon /mnt/purlis-swap
-      # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1), and the build mold.
-      - name: Tauri's Linux build dependencies, the sandbox's programs and the linker
+      - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
         with:
           tauri: true
-          packages: bubblewrap socat mold
+          packages: mold
       - uses: ./.github/actions/rust-toolchain
       # A key of its own, since no other job builds these features. Only `main` saves one, as
       # `rust-build-app` explains.
@@ -837,6 +843,70 @@ jobs:
         with:
           shared-key: rust-app-e2e
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # tauri::generate_context! reads the built frontend, so it has to exist before a build.
+      - run: mkdir -p app/dist
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # `rust-build-app`'s: the programs the tests run beside their own binaries, built once and
+      # carried by the archive (`[profile.ci.archive]`).
+      - name: The probes and the fake harness the tests run
+        run: cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
+      # `purlis`, whose hook a chat runs, built as the tests had it before the split: plain, on its
+      # own, so its features never reach the app's e2e build. The archive does not carry it (the
+      # app's alone is archived), so it goes beside the archive in a tar, which keeps it executable.
+      # A test builds a missing one itself (`testrun::built`), over a whole build of the CLI.
+      - name: The CLI the tests start
+        run: |
+          cargo build --locked -p purlis-cli --bin purlis
+          mkdir -p "$RUNNER_TEMP/rust-tests"
+          tar -C target -cf "$RUNNER_TEMP/rust-tests/purlis-cli.tar" debug/purlis
+      # Every test target of the app with the feature, so cargo builds the window's own binary
+      # (`CARGO_BIN_EXE_purlis-app`, which the host-process tests start as the session host) beside
+      # the lib's tests in one build, and the archive carries it. The parts run the lib's tests
+      # alone (`kind(lib)`), as `--lib` did.
+      - name: Build the tests, in one archive
+        timeout-minutes: 30
+        run: cargo nextest archive --locked -p purlis-app --features e2e --profile ci --archive-file "$RUNNER_TEMP/rust-tests/purlis-tests-app-e2e.tar.zst"
+      # As `rust-build-app`'s: three days, no second compression, and a re-run replaces it.
+      - name: The archive, for the parts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-tests-archive-app-e2e
+          path: ${{ runner.temp }}/rust-tests
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+  # The two parts of the e2e build's lib suite. Named apart from `rust tests (part N of 2, app)`,
+  # so `tools/ci-health.mjs` and the budgets tell the two builds' parts apart.
+  rust-app-e2e-parts:
+    name: rust tests (part ${{ matrix.part }} of 2, app, e2e feature)
+    needs: [changes, rust-build-app-e2e]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build-app-e2e.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1).
+      - name: Tauri's Linux build dependencies, and the sandbox's programs
+        timeout-minutes: 11
+        uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+          packages: bubblewrap socat mold
+      - uses: ./.github/actions/rust-toolchain
+      # Restored only, as in `rust-app`: what a test builds for itself starts warm.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-app-e2e
+          save-if: false
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
       - run: mkdir -p app/dist
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
@@ -851,24 +921,47 @@ jobs:
       # `rust-app`'s: the names the studio probe's network tests look up (#3261).
       - name: The studio probe's names
         uses: ./.github/actions/studio-probe-names
-      # `rust-build-app`'s: the programs the tests run beside their own binaries, built once.
-      - name: The probes and the fake harness the tests run
-        run: cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
-      # The binaries `rust-app`'s archive carries: the window's own, which the host-process tests
-      # start as the session host, built with the feature as their lib is, and `purlis`, whose
-      # hook a chat runs. A test builds a missing one itself (`testrun::built`), but the first
-      # host test then waits out its 20 s for the host over a whole build of the app.
-      - name: The app and the CLI the tests start
+      # `rust-app`'s: the archive, unpacked where it was built, so nothing is compiled from here on.
+      - name: The tests' archive, from the build
+        id: archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-tests-archive-app-e2e
+          path: ${{ runner.temp }}/rust-tests
+      # `rust-app`'s flags, `target/tmp` and the crates the offline guards read; and `purlis` where
+      # the build had it, which the archive does not carry.
+      - name: The archive's flags, for the runs below
         run: |
-          cargo build --locked -p purlis-app --features e2e --bin purlis-app
-          cargo build --locked -p purlis-cli --bin purlis
-      # `rust-app`'s filter, with `--no-tests fail`: a build that lists no test is red.
+          mkdir -p target/tmp
+          tar -C target -xf "$RUNNER_TEMP/rust-tests/purlis-cli.tar"
+          cargo fetch --locked
+          echo "ARCHIVE_RUN=--archive-file $RUNNER_TEMP/rust-tests/purlis-tests-app-e2e.tar.zst --extract-to . --extract-overwrite --workspace-remap ." >> "$GITHUB_ENV"
+      # `rust-app`'s run, on the lib's tests alone, with `--no-tests fail`: a part that finds
+      # nothing to run is red. `hash:` over two parts places each test by its name.
       - name: Run the tests
-        run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --features e2e --profile ci --no-tests fail -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          tools/no-orphans.sh --reap -- cargo nextest run $ARCHIVE_RUN --profile ci --no-tests fail --partition hash:${{ matrix.part }}/2 -E "package(purlis-app) & kind(lib) & not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
       - name: Annotate the slowest tests
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
+  # The check's old name, kept: it passes when the build and both parts did, and is skipped, as
+  # they are, when nothing Rust reads has changed. `rust-checks` reads it.
+  rust-app-e2e:
+    name: rust tests (app, e2e feature)
+    needs: [changes, rust-build-app-e2e, rust-app-e2e-parts]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The e2e build and both of its parts passed
+        env:
+          RESULTS: ${{ needs.rust-build-app-e2e.result }} ${{ needs.rust-app-e2e-parts.result }}
+        run: |
+          echo "results: $RESULTS"
+          test "$RESULTS" = "success success"
   # **The Git LFS stage against a real git-lfs** (#4162): a clone through `repocmd::clone`, with
   # nothing standing in for `git lfs pull`, against an LFS server the tests hold on a loopback
   # port. Named, and `#[ignore]`d everywhere else, so no other job needs git-lfs; `--no-tests fail`
@@ -1237,24 +1330,29 @@ jobs:
   # behaviour on its remote Docker pool target (`::in_a_remote_docker_pool`), its runner made there
   # and linked through the pool's own forward. Scoped by the same gate as `parity`. A failure
   # prints what each machine ran and said, labelled machine one and machine two.
-  remote-parity:
-    name: parity against Docker on another machine, over SSH and TLS
+  #
+  # **One build, then two halves side by side** (#8822): it was one job of about 50 minutes, a
+  # build of 19.6 and then 27 of steps one after another (median of 15 full runs, 2026-12-02 and
+  # 03), on main's critical path for every run that touches the pools. `remote-parity-build`
+  # builds once and hands the tests over as nextest archives, as `rust-build` does for `rust`;
+  # `remote-parity-routes` runs the SSH, TLS, context, doctor, Podman, install and host tests and
+  # `remote-parity-faults` the fault and behaviour suites, each on its own runner, each bringing
+  # up the machines it uses. **The two cannot collide**: every "other machine" is a container on
+  # the job's own runner, published on its loopback (`127.0.0.1:2222` to `2226`, `2376`, the
+  # registry on `5000`), so the halves' machines are on two VMs that share nothing. The fault
+  # suite never needed what the host test left on the systemd machine: each case installs its
+  # own version of purlis there, with its own unit and folder, and `restore`s every fault first
+  # (`a_live_remote_chat_survives_the_faults_that_define_trust`'s rig). `remote-parity`, the
+  # check branch protection names, reads the build and both halves; `tools/remote-parity.test.mjs`
+  # holds that the halves run every test the one job ran.
+  remote-parity-build:
+    name: parity against Docker on another machine (build)
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.parity != 'false') }}
     runs-on: ubuntu-24.04
-    # The fault suite (below) adds about 25 minutes to the hour the parity suite took, and 44 at
-    # the worst of its cases (its step's limit is 60): an hour and 44 minutes fit in 120.
-    timeout-minutes: 120
-    # **A required check, and red on a push means red** (#7188, ruling 3): this was evidence, with
-    # `continue-on-error` on a push, until it had a record to be required by (#4471). The fault
-    # suite is why it is required now: remote is trusted only if a live chat survives what the
-    # link does, so a pull request that touches remote code waits on it, and the nightly runs it
-    # whole and files an issue when red (`remote-faults-notice`). A fault test that cannot pass
-    # yet is `#[ignore]`d with the train it waits for, never left failing: a red job here reds
-    # `main`.
-    env:
-      # A missing fixture fails here instead of passing unrun (`support::real_infra`).
-      PURLIS_PARITY: "1"
+    timeout-minutes: 45
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1295,16 +1393,71 @@ jobs:
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # The same build the one job made, kept: `purlis` and the fake harness for the machines and
+      # the images, the probes `[profile.ci.archive]` (`.config/nextest.toml`) names, and each
+      # test binary as an archive a half unpacks where it was built (`rust-build` says why there).
+      # `purlis` goes in a tar of its own, so it keeps its mode: a half needs it, and the fake
+      # harness, before any archive is unpacked, for the images and the machine without Docker.
       - name: The tests, purlis and the fake harness, built
         if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
-          mkdir -p app/dist
+          mkdir -p app/dist "$RUNNER_TEMP/remote-parity"
           cargo build --locked -p purlis-cli --bin purlis -p fake-harness --bin fake-harness
-          cargo nextest run --locked -p purlis-app --lib --no-run
-          cargo nextest run --locked -p purlis-core --test it --no-run
-      - name: The runner image of this build, and the parity suite's around it, by digest
+          cargo build --locked -p extension-probe -p check-probe -p purlis-linux-sandbox --bins
+          cargo nextest archive --locked -p purlis-app --lib --profile ci --archive-file "$RUNNER_TEMP/remote-parity/app-lib.tar.zst"
+          cargo nextest archive --locked -p purlis-core --test it --profile ci --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst"
+          tar -cf "$RUNNER_TEMP/remote-parity/programs.tar" target/debug/purlis target/debug/fake-harness
+          ls -lh "$RUNNER_TEMP/remote-parity"
+      - name: The build, for the halves
         if: steps.scope.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remote-parity-build
+          path: ${{ runner.temp }}/remote-parity
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+  # **The SSH route, Docker contexts, doctor, Podman, the install and the host** (#8822): the first
+  # half, on the build above. Its steps run in the order the one job ran them, each machine
+  # brought up on this runner.
+  remote-parity-routes:
+    name: parity against Docker on another machine (routes, install, host)
+    needs: remote-parity-build
+    if: needs.remote-parity-build.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # A missing fixture fails here instead of passing unrun (`support::real_infra`).
+      PURLIS_PARITY: "1"
+      # Each run unpacks its archive over `target/` again and runs only what its `-E` says.
+      FROM_ARCHIVE: --extract-to . --extract-overwrite --workspace-remap .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tauri's Linux build dependencies, and the sandbox's programs
+        timeout-minutes: 11
+        uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+          packages: bubblewrap socat
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - name: The build, from remote-parity-build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: remote-parity-build
+          path: ${{ runner.temp }}/remote-parity
+      # `target/tmp` is the `CARGO_TARGET_TMPDIR` the tests were compiled with; an archive does
+      # not carry it.
+      - name: purlis and the fake harness where the build had them
+        run: |
+          mkdir -p app/dist target/tmp
+          tar -xf "$RUNNER_TEMP/remote-parity/programs.tar"
+          ls -l target/debug/purlis target/debug/fake-harness
+      - name: The runner image of this build, and the parity suite's around it, by digest
         env:
           GH_TOKEN: ${{ github.token }}
         run: tests/parity/build-images.sh
@@ -1318,41 +1471,44 @@ jobs:
       # "the fixture is missing" (ADR 0123, amended 2026-11-28, says why the gate is one step).
       - name: The other machines' images, by digest
         id: images
-        if: steps.scope.outputs.run == 'true'
         run: node tools/fixture-images.mjs prepare-all
       - name: Docker on another machine, behind an sshd, with latency and loss
         id: machine
-        if: steps.scope.outputs.run == 'true' && steps.images.outcome == 'success'
+        if: steps.images.outcome == 'success'
         run: tests/remote-docker/up.sh localhost:5000/purlis-runner-parity:candidate DOCKER_POOL_TEST_IMAGE
       - name: The SSH route against that machine
-        if: steps.scope.outputs.run == 'true'
-        run: >-
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test-threads 1 --test it -E 'test(/^a_remote_docker_pool_is_reached_over_ssh::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^a_remote_docker_pool_is_reached_over_ssh::/)'
       - name: The TLS route against that machine, with dind's own CA and a second one
-        if: steps.scope.outputs.run == 'true'
-        run: >-
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test-threads 1 --test it -E 'test(/^a_remote_docker_pool_is_reached_over_tls::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^a_remote_docker_pool_is_reached_over_tls::/)'
       # **From a Docker context** (#6268): contexts made in the job with docker context create,
       # pointing at the sshd and at dind's TLS port, each read into its route (with Docker's own
       # copies of the TLS files) and the engine reached by it; a context changed afterwards
       # changes nothing a pool runs on, and doctor says it moved.
       - name: Docker contexts pointing at that machine
-        if: steps.scope.outputs.run == 'true'
-        run: >-
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test-threads 1 --test it -E 'test(/^a_remote_docker_pool_is_reached_through_a_docker_context::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^a_remote_docker_pool_is_reached_through_a_docker_context::/)'
       # **Doctor names each fault** (#6272, ADR 0123 §7): each fault of the record's table put in
       # place against that machine (wrong name, port closed, no agent key, no socket, no docker
       # group, plain TCP, bad TLS, unsupported architecture, full disk, image unreachable, context
       # drift, engine ID changed), and the check Check again and purlis pool doctor run finds each
       # as its own finding. The image faults are `up.sh`'s.
       - name: Doctor's findings, each from a fault put in place
-        if: steps.scope.outputs.run == 'true'
-        run: >-
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test-threads 1 --test it -E 'test(/^a_remote_docker_pool_doctor_names_each_fault::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^a_remote_docker_pool_doctor_names_each_fault::/)'
       # **Rootless Podman on another machine** (#6269): this runner's own rootless Podman API
       # service behind the same sshd image, sharing its socket and store at their own paths, with
       # latency and loss (`tests/remote-podman/up.sh`). Its route's tests: Docker's client finds a
@@ -1360,7 +1516,7 @@ jobs:
       # rootless Podman's measured words hold it, and another graph root is a pin change.
       - name: Rootless Podman on another machine, behind an sshd, with latency and loss
         id: podman
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.machine.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' }}
         run: >-
           tests/remote-podman/up.sh
           "$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/purlis-runner-parity:candidate)"
@@ -1368,11 +1524,12 @@ jobs:
       # Run as from another machine (`as-another-machine.sh`): the other machine's init is not
       # seen here, so what is judged of that machine's files is judged there.
       - name: The SSH route against that Podman
-        if: steps.scope.outputs.run == 'true'
-        run: >-
-          tests/remote-podman/as-another-machine.sh
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test-threads 1 --test it -E 'test(/^a_remote_podman_pool_is_reached_over_ssh::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          tests/remote-podman/as-another-machine.sh \
+            cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^a_remote_podman_pool_is_reached_over_ssh::/)'
       # **purlis installed on a machine without Docker, a new version beside the old** (RR-14,
       # #723, ADR 0078 §5): an Ubuntu sshd with no purlis, with latency and loss
       # (`tests/ssh-runner/up.sh`). This build's purlis, signed with a key of the test's own, is
@@ -1383,13 +1540,14 @@ jobs:
       # run on it and say what they find; a machine that did not come up skips what needs it.
       - name: A machine without Docker, behind an sshd, with latency and loss
         id: runner
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.images.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         run: tests/ssh-runner/up.sh target/debug/purlis
       - name: purlis installed there over SSH, a new version beside the old
-        if: steps.scope.outputs.run == 'true'
-        run: >-
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test-threads 1 --test it -E 'test(/^an_ssh_runner_takes_a_new_version_beside_the_old::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^an_ssh_runner_takes_a_new_version_beside_the_old::/)'
       # **A runner's host kept by systemd outlives an SSH drop and a sign-out, and comes back after
       # a restart** (RR-15, #724, ADR 0068 §3 as amended for #724): an Ubuntu machine that boots
       # systemd, behind an sshd whose sign-ins are logind sessions (`tests/ssh-runner/up-systemd.sh`).
@@ -1398,37 +1556,118 @@ jobs:
       # `docker restart` restarts the machine, and the host comes back on its own and settles what
       # the restart ended from its record. Then newer versions beside it: the old version's host
       # stops itself once idle and the next install prunes it, and one with a live chat is kept
-      # (#6704).
+      # (#6704). Case 5 of the fault suite, the machine reboot, is this test (the fault suite's
+      # header says why).
       - name: A machine that boots systemd, behind an sshd
         id: systemd
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.runner.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         run: tests/ssh-runner/up-systemd.sh
       - name: A runner's host outlives the sign-out and comes back after a restart
-        if: steps.scope.outputs.run == 'true'
-        run: >-
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test-threads 1 --test it -E 'test(/^an_ssh_runner_host_outlives_the_sign_out_and_a_restart::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^an_ssh_runner_host_outlives_the_sign_out_and_a_restart::/)'
+      - name: What the other machines ran and said, if a test failed
+        if: failure()
+        run: |
+          echo "== machine one: dind behind sshd, 127.0.0.1:2222"
+          docker exec dind docker ps --all --no-trunc || true
+          docker logs --tail 200 sshd || true
+          docker logs --tail 100 dind || true
+          podman ps --all --no-trunc || true
+          docker logs --tail 200 sshd-podman || true
+          tail -n 200 "$RUNNER_TEMP/podman-service.log" || true
+          docker logs --tail 100 ssh-runner || true
+          docker exec ssh-runner sh -c 'tail -n 200 /home/runner/serve.log; ls -laR /home/runner/.config' || true
+          docker logs --tail 100 ssh-runner-systemd || true
+          docker exec ssh-runner-systemd sh -c 'systemctl --failed --no-pager; loginctl list-users; journalctl -b --no-pager -n 300; ls -laR /home/keeper/.config' || true
+  # **The fault suite and the behaviour suite** (#8822): the second half, on the build above, with
+  # the machines they run on brought up on this runner: Docker on another machine and its second
+  # machine, and the systemd machine, after the machine without Docker that makes the key and the
+  # agent both sign in with (`tests/ssh-runner/up-systemd.sh` needs `up.sh`'s key). No test runs
+  # on that machine here: it is brought up for its key alone.
+  remote-parity-faults:
+    name: parity against Docker on another machine (faults, behaviour)
+    needs: remote-parity-build
+    if: needs.remote-parity-build.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    # Its rig, about 6 minutes, the fault step's own 60 and the behaviour suite's few: an hour and
+    # a half. The fault suite took 8.6 minutes at the median of 2026-12-02 and 03; 44 is its worst
+    # case by the sum of its waits (the step's comment), and its limit is the step's 60 (#7817).
+    timeout-minutes: 90
+    env:
+      # A missing fixture fails here instead of passing unrun (`support::real_infra`).
+      PURLIS_PARITY: "1"
+      # Each run unpacks its archive over `target/` again and runs only what its `-E` says.
+      FROM_ARCHIVE: --extract-to . --extract-overwrite --workspace-remap .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tauri's Linux build dependencies, and the sandbox's programs
+        timeout-minutes: 11
+        uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+          packages: bubblewrap socat
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - name: The build, from remote-parity-build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: remote-parity-build
+          path: ${{ runner.temp }}/remote-parity
+      # `target/tmp` is the `CARGO_TARGET_TMPDIR` the tests were compiled with; an archive does
+      # not carry it.
+      - name: purlis and the fake harness where the build had them
+        run: |
+          mkdir -p app/dist target/tmp
+          tar -xf "$RUNNER_TEMP/remote-parity/programs.tar"
+          ls -l target/debug/purlis target/debug/fake-harness
+      - name: The runner image of this build, and the parity suite's around it, by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tests/parity/build-images.sh
+      # The other machines' images, as the routes half has them (its comment says why one step).
+      - name: The other machines' images, by digest
+        id: images
+        run: node tools/fixture-images.mjs prepare-all
+      - name: Docker on another machine, behind an sshd, with latency and loss
+        id: machine
+        if: steps.images.outcome == 'success'
+        run: tests/remote-docker/up.sh localhost:5000/purlis-runner-parity:candidate DOCKER_POOL_TEST_IMAGE
+      - name: A machine without Docker, behind an sshd, with latency and loss
+        id: runner
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: tests/ssh-runner/up.sh target/debug/purlis
+      - name: A machine that boots systemd, behind an sshd
+        id: systemd
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
+        run: tests/ssh-runner/up-systemd.sh
       # **The fault suite** (#7188, the ruling of 2026-11-18): fifteen cases, a live chat on the
       # systemd machine above and a live browser, each with a fault put on the link, the sshd,
       # the runner or the registry (`tests/remote-faults/faults.sh`) and the outage rules checked:
       # nothing silent for over 30 s, the 3-minute limit, the five named states. One at a time,
-      # no retries (a flake is a lifecycle bug), and every case starts from `restore`. It runs
-      # after the steps above, which leave their machines as the fixtures need them. A case that
-      # waits on train A (#7187) or D (#7190) is `#[ignore]`d with the reason; list them with
-      # `cargo nextest list --run-ignored only`.
+      # no retries (a flake is a lifecycle bug), and every case starts from `restore` and installs
+      # its own purlis on the systemd machine, so it needs nothing of the host test's, which runs
+      # in the routes half. A case that waits on train A (#7187) or D (#7190) is `#[ignore]`d with
+      # the reason; list them with `cargo nextest list --run-ignored only`.
       - name: The fault suite, on the pool and the systemd machine
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.images.outcome == 'success' && steps.machine.outcome == 'success' && steps.systemd.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.images.outcome == 'success' && steps.machine.outcome == 'success' && steps.systemd.outcome == 'success' }}
         # The cases one at a time, each at its worst (every wait at its limit: 3 minutes for the host
         # to answer and link, up to 3 for the link after a fault, the fault's own 90 s or reboot):
         # 1 drop 5 s 6, 1 drop 90 s 7.5, 2 sshd 6, 6 app restart 8, 8 slow link 7.5, 9 registry 2,
         # 10 half-open 7 = 44 minutes, and the unit tests of the rules a few seconds. Case 5 runs
-        # in the systemd step above. The ignored cases are not run. A case's own limit is the
-        # nextest override's 10 minutes.
+        # in the routes half's systemd step. The ignored cases are not run. A case's own limit is
+        # the nextest override's 10 minutes.
         timeout-minutes: 60
-        run: >-
-          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --no-fail-fast --test-threads 1 --test it
-          -E 'test(/^(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci)::/)'
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --no-fail-fast --test-threads 1 \
+            -E 'test(/^(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci)::/)'
       # **A runner's browser on the other machine makes its sandbox** (#7816): the runner runs in
       # dind, whose engine confines nothing with AppArmor, so the runner's host is unconfined; and
       # this Ubuntu restricts user namespaces to the programs a profile names, unconfined ones
@@ -1437,7 +1676,7 @@ jobs:
       # rule is lifted here, for the rest of the job, for the other machine to be that machine: what
       # a runner there sees is printed first, so a refusal still to come names its cause.
       - name: The behaviour suite on its remote Docker pool target
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && steps.machine.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' }}
         run: |
           label=$(docker exec dind docker run --rm --entrypoint sh "$DOCKER_POOL_TEST_IMAGE" -c \
             'cat /proc/self/attr/apparmor/current 2>/dev/null || cat /proc/self/attr/current' | tr -d '\0') || label="not read"
@@ -1447,11 +1686,13 @@ jobs:
             *) echo "::warning::a runner on the other machine is not unconfined (${label}): lifting the userns rule is not why its browser sandboxes" ;;
           esac
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
           tools/no-orphans.sh --reap -- \
-            cargo nextest run --locked -p purlis-app --lib --profile ci --retries 0 --no-tests fail \
+            cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/app-lib.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
             -E 'test(/::in_a_remote_docker_pool$/)'
-      - name: What the other machine ran and said, if a test failed
-        if: failure() && steps.scope.outputs.run == 'true'
+      - name: What the other machines ran and said, if a test failed
+        if: failure()
         run: |
           echo "== machine one: dind behind sshd, 127.0.0.1:2222"
           docker exec dind docker ps --all --no-trunc || true
@@ -1461,13 +1702,37 @@ jobs:
           docker exec dind-two docker ps --all --no-trunc || true
           docker logs --tail 200 sshd-two || true
           docker logs --tail 100 dind-two || true
-          podman ps --all --no-trunc || true
-          docker logs --tail 200 sshd-podman || true
-          tail -n 200 "$RUNNER_TEMP/podman-service.log" || true
-          docker logs --tail 100 ssh-runner || true
-          docker exec ssh-runner sh -c 'tail -n 200 /home/runner/serve.log; ls -laR /home/runner/.config' || true
           docker logs --tail 100 ssh-runner-systemd || true
           docker exec ssh-runner-systemd sh -c 'systemctl --failed --no-pager; loginctl list-users; journalctl -b --no-pager -n 300; ls -laR /home/keeper/.config' || true
+  # **The check branch protection requires** (#7188, ruling 3; #8822): it was the one job, and is
+  # now what the build and both halves answered, under the same name and the same `if:`, so the
+  # merge queue and main wait on it as before. Not started on a pull request outside the gate, as
+  # before (a skipped required check counts as passing). Where the build's own scope step says
+  # nothing changed, the halves are skipped and that is green; otherwise both must pass.
+  #
+  # **A required check, and red on a push means red** (#7188, ruling 3): this was evidence, with
+  # `continue-on-error` on a push, until it had a record to be required by (#4471). The fault
+  # suite is why it is required now: remote is trusted only if a live chat survives what the
+  # link does, so a pull request that touches remote code waits on it, and the nightly runs it
+  # whole and files an issue when red (`remote-faults-notice`). A fault test that cannot pass
+  # yet is `#[ignore]`d with the train it waits for, never left failing: a red job here reds
+  # `main`.
+  remote-parity:
+    name: parity against Docker on another machine, over SSH and TLS
+    needs: [changes, remote-parity-build, remote-parity-routes, remote-parity-faults]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.parity != 'false') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The build passed, and both halves where the change touches the pools or the SSH route
+        env:
+          BUILD: ${{ needs.remote-parity-build.result }}
+          RUN: ${{ needs.remote-parity-build.outputs.run }}
+          RESULTS: ${{ needs.remote-parity-routes.result }} ${{ needs.remote-parity-faults.result }}
+        run: |
+          echo "build: $BUILD, scope: ${RUN:-not run}, routes and faults: $RESULTS"
+          test "$BUILD" = success
+          if [ "$RUN" = true ]; then want="success success"; else want="skipped skipped"; fi
+          test "$RESULTS" = "$want"
 
   # **A red nightly of the remote parity job and its fault suite files an issue** (#7188, ruling
   # 3), as `forge-live.yml` and `mutants.yml` do: a scheduled run's red X is on a page nobody
@@ -2544,8 +2809,10 @@ jobs:
   # The parts are cut by measured time (`e2e/parts.ts`), not by WebdriverIO's `--shard`, which
   # counts files: its four parts would have taken 4.6, 10.8, 6.3 and 8.2 minutes of specs, the
   # cut ones 7.7, 7.7, 6.9 and 7.6. Runners do not queue (Enterprise runners, 2026-10-13), so a
-  # part costs runner minutes, not wait. Every part is a run of neighbours in name order, as
-  # before.
+  # part costs runner minutes, not wait. By 2026-12-03 those cuts had drifted to 19.4, 14.0, 10.5
+  # and 10.2, so the four parts are now dealt by each spec's median time in
+  # `e2e/spec-times.json`, longest first into the lightest part (#8823): about 13 minutes each.
+  # `node tools/spec-times.mjs` writes that file again from main's green runs.
   #
   # macOS's own sandbox checks are a leg of their own too (`sandbox`): they compile the core's
   # tests and build no app, 4.2 minutes on average that made the single-app leg the next longest.

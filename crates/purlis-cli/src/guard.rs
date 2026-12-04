@@ -431,8 +431,10 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
                 unaccepted: None,
             });
         }
+        // Refused, too, where purlis is removing the folder (A2.3, R-128), in the chat's words.
         if let crate::gitask::Forwarded::Said { code, lines } = forwarded
-            && code == purlis_core::hookwire::CLAIM_HELD
+            && (code == purlis_core::hookwire::CLAIM_HELD
+                || code == purlis_core::hookwire::BEING_REMOVED)
         {
             use purlis_core::repocmd::Say;
             let why: Vec<String> = lines
@@ -444,9 +446,14 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
                     Say::Out(s) => s.clone(),
                 })
                 .collect();
+            let reason = if code == purlis_core::hookwire::BEING_REMOVED {
+                purlis_core::piececlaim::BEING_REMOVED_REASON
+            } else {
+                purlis_core::piececlaim::REASON
+            };
             return Some(toolgate::Verdict {
                 arm: None,
-                reason: purlis_core::piececlaim::REASON.to_owned(),
+                reason: reason.to_owned(),
                 shape: Some(write.sub),
                 denial: why.join(" "),
                 unaccepted: None,

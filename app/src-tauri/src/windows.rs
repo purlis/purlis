@@ -118,6 +118,11 @@ pub fn emit_for_plane<R: Runtime, S: Serialize + Clone>(
 /// session host: folders are local only, so it never crosses the link (R-282, D9.4).
 pub const REPOS_MODEL_CHANGED: &str = "repos-model-changed";
 
+/// **What a window without the Repos view is sent** (R-258, R-305, design §7.2): the disks'
+/// pressure and each workspace's disk notices, only when they change, for the Repos icon's dot
+/// and the title bar's workspace chip.
+pub const REPOS_GLANCE: &str = "repos-glance";
+
 /// **Sends the Repos view's event to the windows holding `plane`'s Repos view open** (R-305),
 /// the one place it is sent: of `plane`'s window set ([`Showing::window_set`]), only those
 /// [`crate::reposevents::Viewers`] says asked `repos_model`. Unlike [`emit_for_plane`], a plane
@@ -142,6 +147,13 @@ pub fn emit_repos_model_changed<R: Runtime>(
             .is_ok()
         {
             sent += 1;
+        }
+    }
+    // The others are told the disks' pressure and notices, only when they change (R-258).
+    let glance = purlis_core::reposmodel::changed::glance(plane.as_str().to_owned(), &event.head);
+    if viewers.glance_changed(plane, &glance) {
+        for label in set.iter().filter(|label| !viewers.is_holding(label, plane)) {
+            let _ = app.emit_to(label.as_str(), REPOS_GLANCE, &glance);
         }
     }
     sent

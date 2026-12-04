@@ -150,7 +150,7 @@ impl Vars<'_> {
 }
 
 /// The mutations a chat may make, per forge. Everything else is refused.
-fn mutation_allowed(kind: Kind, name: &str) -> bool {
+pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
     // The mutations that take only label ids (`addLabelsToLabelable`, `mergeRequestSetLabels`,
     // `issueSetLabels`…) are not on the list: the proxy cannot read a label's name from its id.
     const GITHUB: &[&str] = &[
@@ -196,7 +196,7 @@ fn mutation_allowed(kind: Kind, name: &str) -> bool {
 /// The mutations that merge, which `guards.merge` = `log` or `off` puts on the list: a merge, auto
 /// merge on or off, and the merge queue on or off. `mergeBranch` merges with no pull request and
 /// stays refused.
-fn merge_mutation(kind: Kind, name: &str) -> bool {
+pub(super) fn merge_mutation(kind: Kind, name: &str) -> bool {
     match kind {
         Kind::GitHub => matches!(
             name,
@@ -212,7 +212,7 @@ fn merge_mutation(kind: Kind, name: &str) -> bool {
 
 /// **The act a merge mutation asks for**, which the person's press performs (#7543): a merge
 /// now or a place in the merge queue. Each is held as the act it names and never as another: the
-/// press of an enqueue enqueues and never merges. Auto-merge is not held
+/// press of an enqueue enqueues and never merges. Auto-merge is refused and never held
 /// ([`unheld_merge_said`]), and undoing one (`disablePullRequestAutoMerge`,
 /// `dequeuePullRequest`) is never held.
 pub(super) fn merge_act(kind: Kind, name: &str) -> Option<crate::mergehold::LandAs> {
@@ -226,19 +226,30 @@ pub(super) fn merge_act(kind: Kind, name: &str) -> Option<crate::mergehold::Land
     }
 }
 
-/// **Whether a commit id reads as one**: hex digits, at least seven and at most a SHA-256's 64.
-/// `HEAD` or a branch name is no pin: the forge would read it as whatever it names then.
+/// **Whether a commit id reads as a whole one**: 40 hex digits (SHA-1) or 64 (SHA-256) (#8716).
+/// `HEAD` or a branch name is no pin: the forge would read it as whatever it names then. Nor is
+/// a shorter prefix: it could only fail at the forge, or match whichever commit it prefixes.
 pub(super) fn is_commit_id(text: &str) -> bool {
-    (7..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// **Whether a document merges a pull request without naming the head it merges** (#8712): any
-/// of its merge-now mutations ([`merge_act`] is [`LandAs::Merge`](crate::mergehold::LandAs)) with
-/// no `expectedHeadOid` (GitHub) or `sha` (GitLab) that [`is_commit_id`], or with more than one.
-/// A document that does not read counts as one. The merge routes carry only a pinned merge: the
-/// forge merges it only while the head is the commit named, so what is merged is what was asked.
+/// of its merge or merge-queue mutations ([`merge_act`]) that does not pin its head, and any that
+/// turns auto-merge on. An enqueue is pinned as a merge is (#8716): without it the queue merges
+/// whatever the head is when the request reaches its front. A document that does not read counts
+/// as one. The merge routes carry only a pinned merge: the forge merges it only while the head is
+/// the commit named, so what is merged is what was asked.
+///
+/// **A pin is read in one place only** (#8766): the field has exactly one argument, `input`, an
+/// object, and `expectedHeadOid` (GitHub) or `sha` (GitLab) appears once at its top level, as a
+/// whole commit id ([`is_commit_id`]). A repeated `input`, another argument beside it, or a pin a
+/// level deeper is no pin: which one the forge reads is the forge's to choose.
+///
+/// **Auto-merge pins nothing that holds** (#8766): GitHub checks `enablePullRequestAutoMerge`'s
+/// `expectedHeadOid` only as it turns auto-merge on, and a GitLab accept that sets `strategy` or
+/// `autoMergeStrategy` merges when its pipeline succeeds, so either merges a head pushed later.
+/// Each counts as unpinned, pin or none, and falls back to the hold, which refuses it.
 pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
-    use crate::mergehold::LandAs;
     let pin = match kind {
         Kind::GitHub => "expectedHeadOid",
         Kind::GitLab => "sha",
@@ -272,23 +283,40 @@ pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
             let Selection::Field(field) = selection else {
                 return true;
             };
-            if merge_act(kind, &field.name) != Some(LandAs::Merge) {
+            if turns_auto_merge_on(kind, &field.name) {
+                return true;
+            }
+            if merge_act(kind, &field.name).is_none() {
                 return false;
             }
-            let mut pins = Vec::new();
-            for (_, value) in &field.arguments {
-                let Ok(val) = vars.resolve(value) else {
-                    return true;
-                };
-                collect_named(pin, &val, &mut pins);
+            let [(argument, value)] = field.arguments.as_slice() else {
+                return true;
+            };
+            if argument != "input" {
+                return true;
             }
-            !matches!(pins.as_slice(), [one] if is_commit_id(one))
+            let Ok(input) = vars.resolve(value) else {
+                return true;
+            };
+            let Val::Obj(fields) = &input else {
+                return true;
+            };
+            let mut pins = fields.iter().filter(|(key, _)| key == pin).map(|(_, v)| v);
+            let pinned = matches!((pins.next(), pins.next()), (Some(Val::Str(one)), None) if is_commit_id(one));
+            !pinned || (kind == Kind::GitLab && has_key(&input, STRATEGY_KEYS))
         })
     })
 }
 
-/// What a chat is told when it asks for auto-merge, which is refused and never held: it pins the
-/// head only when it is turned on, so the forge would merge any head pushed later, unseen.
+/// Whether the mutation `name` turns auto-merge on, which pins no head that holds
+/// ([`merges_unpinned`]). Turning it off merges nothing.
+fn turns_auto_merge_on(kind: Kind, name: &str) -> bool {
+    kind == Kind::GitHub && name == "enablePullRequestAutoMerge"
+}
+
+/// What a chat is told when it asks for auto-merge, which is refused in every mode and never
+/// held: it pins the head only when it is turned on, so the forge would merge any head pushed
+/// later, unseen (#8766).
 pub(super) fn unheld_merge_said(kind: Kind, name: &str) -> Option<&'static str> {
     match (kind, name) {
         (Kind::GitHub, "enablePullRequestAutoMerge") => Some(concat!(
@@ -306,6 +334,10 @@ const STRATEGY_SAID: &str = "this merge sets a merge strategy (merge when the pi
                              or a merge train), which purlis does not hold: its press merges at \
                              once. Ask the person to merge it, or merge now without a strategy";
 
+/// The keys of a GitLab accept that ask it to merge later: when the pipeline succeeds, or
+/// through a train.
+const STRATEGY_KEYS: &[&str] = &["strategy", "autoMergeStrategy"];
+
 /// Whether a GitLab `mergeRequestAccept` document sets `strategy` or `autoMergeStrategy`, to a
 /// value or a variable: the document asks for more than a merge now, so it is refused with
 /// [`STRATEGY_SAID`] where `body` is one. `None` where it is not one or cannot be read.
@@ -314,8 +346,7 @@ pub(super) fn strategy_said(kind: Kind, body: &[u8]) -> Option<&'static str> {
         return None;
     }
     let (name, arguments) = mutation_arguments(body)?;
-    (name == "mergeRequestAccept" && has_key(&arguments, &["strategy", "autoMergeStrategy"]))
-        .then_some(STRATEGY_SAID)
+    (name == "mergeRequestAccept" && has_key(&arguments, STRATEGY_KEYS)).then_some(STRATEGY_SAID)
 }
 
 /// **What `updatePullRequest` may say** (#8677): what REST's `PATCH pulls/{n}` takes (`title`,
@@ -1748,5 +1779,77 @@ mod tests {
             assert!(mutation_arguments(&body).is_none(), "{mutation}");
             assert!(strategy_said(Kind::GitHub, &body).is_none(), "{mutation}");
         }
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::{Kind, merges_unpinned};
+
+    const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+
+    fn doc(query: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({ "query": query })).expect("json")
+    }
+
+    /// **A pin is read from one `input` alone** (#8766): a repeated `input`, whichever of the two
+    /// holds the pin, is unpinned, and so is the pin given once in each.
+    #[test]
+    fn a_repeated_input_is_unpinned() {
+        let pinned = format!("{{pullRequestId:\"PR_1\", expectedHeadOid:\"{HEAD}\"}}");
+        let bare = "{pullRequestId:\"PR_1\"}";
+        for args in [
+            format!("input:{pinned}, input:{bare}"),
+            format!("input:{bare}, input:{pinned}"),
+            format!("input:{pinned}, input:{pinned}"),
+        ] {
+            let body = doc(&format!(
+                "mutation{{ mergePullRequest({args}){{ clientMutationId }} }}"
+            ));
+            assert!(merges_unpinned(Kind::GitHub, &body), "{args}");
+        }
+        let once = doc(&format!(
+            "mutation{{ mergePullRequest(input:{pinned}){{ clientMutationId }} }}"
+        ));
+        assert!(!merges_unpinned(Kind::GitHub, &once));
+    }
+
+    /// **A pin a level below `input`'s top is no pin** (#8766), on GitHub and on GitLab.
+    #[test]
+    fn a_pin_nested_a_level_deeper_is_unpinned() {
+        for (kind, query) in [
+            (
+                Kind::GitHub,
+                format!(
+                    "mutation{{ mergePullRequest(input:{{pullRequestId:\"PR_1\", head:{{expectedHeadOid:\"{HEAD}\"}}}}){{ clientMutationId }} }}"
+                ),
+            ),
+            (
+                Kind::GitLab,
+                format!(
+                    "mutation{{ mergeRequestAccept(input:{{projectPath:\"g/p\", iid:\"3\", at:{{sha:\"{HEAD}\"}}}}){{ errors }} }}"
+                ),
+            ),
+        ] {
+            assert!(merges_unpinned(kind, &doc(&query)), "{query}");
+        }
+    }
+
+    /// **Auto-merge is unpinned, pin or none** (#8766): its pin holds only as it is turned on.
+    /// Turning it off merges nothing.
+    #[test]
+    fn auto_merge_is_unpinned_and_turning_it_off_is_not_a_merge() {
+        let on = doc(&format!(
+            "mutation{{ enablePullRequestAutoMerge(input:{{pullRequestId:\"PR_1\", expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+        ));
+        assert!(merges_unpinned(Kind::GitHub, &on));
+        let strategy = doc(&format!(
+            "mutation{{ mergeRequestAccept(input:{{projectPath:\"g/p\", iid:\"3\", sha:\"{HEAD}\", strategy: MERGE_WHEN_PIPELINE_SUCCEEDS}}){{ errors }} }}"
+        ));
+        assert!(merges_unpinned(Kind::GitLab, &strategy));
+        let off = doc(
+            "mutation{ disablePullRequestAutoMerge(input:{pullRequestId:\"PR_1\"}){ clientMutationId } }",
+        );
+        assert!(!merges_unpinned(Kind::GitHub, &off));
     }
 }
