@@ -247,13 +247,33 @@ describe("the branch cockpit", () => {
     expect(writeText).toHaveBeenCalledWith("fix/one");
   });
 
+  it("names the place by the folder's name core made, and copies git's branch (#8804, D28.37)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    core({ ahead: 0, behind: 0, base: "main" });
+    const branch = "8804-narrow-the-head-to-the-folder-s-name-t7dxtpke";
+    draw({
+      state: {
+        ...STATE,
+        pieces: { svc: [{ ...ONE, branch, name: "Narrow the head to the folder's name" }] },
+      },
+    });
+
+    const head = screen.getByRole("region", {
+      name: "Explorer: only Narrow the head to the folder's name, svc",
+    });
+    await userEvent.click(within(head).getByRole("button", { name: "Copy branch name" }));
+    expect(writeText).toHaveBeenCalledWith(branch);
+  });
+
   it("copies nothing on a detached HEAD, never the folder's name (#8810)", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     core({ ahead: 0, behind: 0, base: "main" });
-    draw({ state: { ...STATE, pieces: { svc: [{ ...ONE, branch: null }] } } });
+    // Core names a folder on no branch by its own name, as words (D28.37).
+    draw({ state: { ...STATE, pieces: { svc: [{ ...ONE, branch: null, name: "One" }] } } });
 
-    const head = screen.getByRole("region", { name: "Explorer: only one, svc" });
+    const head = screen.getByRole("region", { name: "Explorer: only One, svc" });
     const copy = within(head).getByRole("button", { name: "Copy branch name" });
     expect(copy).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(copy);
