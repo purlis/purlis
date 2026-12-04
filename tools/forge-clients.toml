@@ -13,20 +13,22 @@
 [git]
 minimum = "2.43.0"
 
-# The `gh` J1 and the usage smoke run (#8834): installed from its release tarball, its sha256
-# checked against the line for the runner's platform, cached, never `go install`. A test that runs
-# `gh` skips, saying why, where the `gh` on PATH is not this version, unless
-# `PURLIS_FORGE_CLIENTS_PINNED` is set, which CI sets once it installs this pin.
+# The `gh` J1 and the usage smoke run (#8834): the version CI's runners carry ("gh version 2.106.0
+# (2026-11-25)"), and the one the fake forge's recorded answers were shaped against (#9040).
+# Installed from its release archive, its sha256 checked against the line for the runner's
+# platform, cached, never `go install`. On CI (`CI` or `GITHUB_ACTIONS` is `true`, or
+# `PURLIS_FORGE_CLIENTS_PINNED` is set) a test that runs `gh` fails where the `gh` on PATH is not
+# this version or a line below is not a sha256; off CI it says why and skips.
 [gh]
-version = "2.69.0"
+version = "2.106.0"
 
 # The sha256 of each platform's release archive (`gh_<version>_<platform>.tar.gz`, or `.zip` on
-# macOS), from the release's `gh_<version>_checksums.txt`. Each still reads `TODO(#8834)`: the
-# person copies them in, as a chat could not fetch the release's checksums. While any does, the
-# install refuses to run (`.github/actions/pinned-gh`) and a test that runs `gh` refuses to treat
-# this pin as installed (`gh_route::have_pinned_gh`).
+# macOS), from the release's `gh_<version>_checksums.txt`. A chat could not read the release, so
+# each line still names the issue that fills it, #9046. While any does, the install refuses to
+# run (`.github/actions/pinned-gh`), and on CI J1 and the smoke fail saying so
+# (`gh_route::have_pinned_gh`).
 [gh.sha256]
-linux_amd64 = "TODO(#8834)"
-linux_arm64 = "TODO(#8834)"
-macOS_amd64 = "TODO(#8834)"
-macOS_arm64 = "TODO(#8834)"
+linux_amd64 = "unfilled, see #9046"
+linux_arm64 = "unfilled, see #9046"
+macOS_amd64 = "unfilled, see #9046"
+macOS_arm64 = "unfilled, see #9046"

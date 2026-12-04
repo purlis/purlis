@@ -13,8 +13,9 @@
 //! refused, never skipped. Rows 7, 8, 10, 11, 12, 19, 20, 21, 22 and 24 are the spec's named
 //! ones; they are here with the rest.
 //!
-//! Where the `gh` on `PATH` is not the version `tools/forge-clients.toml` pins, the test says so
-//! and passes, unless `PURLIS_FORGE_CLIENTS_PINNED` is set. It binds a unix socket, so a sandbox
+//! On CI, a pin in `tools/forge-clients.toml` with no sha256, or a `gh` on `PATH` of another
+//! version, fails the test, naming the fix (`gh_route::have_pinned_gh`); off CI it says why and
+//! skips. It binds a unix socket, so a sandbox
 //! that allows none fails it at its setup. No row asserts on wall time; CI's clock is the fake's.
 
 use std::time::Duration;
@@ -122,6 +123,18 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
         &json!({"title": "smoke issue one", "body": "b"}),
     )["number"]
         .clone();
+    // Its sub-issue, for row 25 to read.
+    let sub = r.as_the_person(
+        "POST",
+        "issues",
+        &json!({"title": "smoke sub-issue", "body": "s"}),
+    );
+    r.as_the_person(
+        "POST",
+        &format!("issues/{}/sub_issues", text(&issue)),
+        &json!({"sub_issue_id": sub["id"]}),
+    );
+    let sub = sub["number"].clone();
     r.as_the_person("POST", "labels", &json!({"name": "bug", "color": "d73a4a"}));
     r.as_the_person("POST", "milestones", &json!({"title": "smoke milestone"}));
     let runs = r.read(&format!("actions/runs?head_sha={head}"));
@@ -550,7 +563,18 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
         &["api", &subs],
         Verdict::Pass,
         |_, ran| {
-            assert!(ran.ok && ran.json().is_array(), "row 25:\n{}", ran.said());
+            assert!(ran.ok, "row 25:\n{}", ran.said());
+            let subs = ran.json();
+            assert_eq!(
+                subs.as_array().map(Vec::len),
+                Some(1),
+                "row 25: one sub-issue: {subs}"
+            );
+            assert_eq!(subs[0]["number"], sub, "row 25: the sub-issue: {subs}");
+            assert_eq!(
+                subs[0]["title"], "smoke sub-issue",
+                "row 25: the sub-issue: {subs}"
+            );
         },
     );
 

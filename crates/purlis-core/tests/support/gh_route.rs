@@ -5,20 +5,25 @@
 //! §6.1, #8834), for journey J1 and the usage smoke: the pinned `gh`, with a chat's environment
 //! (its sentinel and nothing else of a credential), through core's real `ForgeListener` on a unix
 //! socket, to `fake_forge::FakeForge` behind it. The judge is `Policy::decide` in a real
-//! `ForgeProxy`, with the seams the app gives it built from production's parts:
+//! `ForgeProxy`. The chat's own branches (`with_tips`, `with_created`, `with_gone`) are
+//! production's functions, `createdbranches::owned_tip_for`, `record_via` and `forget`, over a
+//! temp config root. The app's other seams are stood in for.
 //!
-//! | Seam | Here | In the app |
+//! **What stands in, and where what it skips is tested instead:**
+//!
+//! | Stood in | Skipped | Covered by |
 //! |---|---|---|
-//! | The chat's own branches (`with_tips`, `with_created`, `with_gone`) | `createdbranches::owned_tip_for`, `record_via` and `forget` over a temp config root | the same functions, under the machine's config root |
-//! | Which repo a node id is in, a pull request's head, a branch's tip (`ObjectRepo`) | [`FakeObjects`]: the app's queries, sent to the fake as the person | `forgeroute::objects::RunObjects` over `ForgeLookup` |
-//! | Held acts (`with_held`) | [`Asks`], which records what it is asked and answers as the window's sink does | `heldacts::InTheWindow` |
-//! | Merges (`with_merge_stance`) | the default, `HoldMerges`: every merge is held | `PolicyMergeStance` under `guards.merge = enforce` |
-//! | The person's credential | the fake's token, in memory | slice C's keyring |
-//! | Pushes (`Wiring::push`) | [`RefuseEveryPush`]: `gh` pushes nothing here, so a push reaching the gate is a finding | the app's `CiPushGate` (journey J4 runs it) |
+//! | [`FakeObjects`] (`ObjectRepo`: which repo a node id is in, a pull request's number and head, a branch's tip), sending the fake the app's queries, copied by hand, as the person | `forgeroute::objects::RunObjects` over `ForgeLookup`: its HTTPS to the forge, its cache and its bounds | `app/src-tauri/src/forgeroute/objects/tests.rs::j1s_fake_objects_sends_the_queries_this_lookup_sends` (the copied queries are the app's) |
+//! | [`Asks`] (`with_held`), which records what it is asked and answers a raised ask's sentence | the project's held-acts sink (`forgeroute`'s `seams.held.sink`) and `heldacts::InTheWindow` | `app/src-tauri/src/heldacts/tests.rs::a_waiting_held_act_is_one_ask_in_the_registry_that_names_what_and_where_and_offers_no_answer_of_its_own`; journey J4's step 7 runs a live `HeldActState` |
+//! | No `with_merge_stance`: the proxy's default, `HoldMerges`, holds every merge (J1's step 8) | `PolicyMergeStance`, which holds a merge only under `guards.merge = enforce` | `app/src-tauri/src/forgeroute/objects/tests.rs::a_merge_by_node_id_is_held_under_enforce_and_never_forwarded`, `crates/purlis-core/src/forge/mergestance.rs::tests::a_project_with_no_policy_holds_every_merge` |
+//! | The person's credential: the fake's token, in memory (`Person`) | `AccountCredentials`, `SignedIn::credential_of` and the keyring (slice C) | `crates/purlis-core/src/forge/credential/tests.rs::an_account_the_project_is_bound_to_is_the_only_one_that_answers` |
+//! | Pushes (`Wiring::push`): [`RefuseEveryPush`]. `gh` pushes nothing here, so a push that reaches the gate is a finding | the app's `CiPushGate` | journey J4, `app/src-tauri/src/forgewiring/journey_j4.rs::journey_j4_a_chats_branch_push_against_the_production_push_gate`; its `no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by` holds this file to its one gate |
 //!
-//! **The pinned `gh`.** `tools/forge-clients.toml` names the `gh` version the journeys run. Where
-//! the `gh` on `PATH` is not that version, a test says so and passes, unless
-//! `PURLIS_FORGE_CLIENTS_PINNED` is set: CI's way of saying the pinned `gh` must be there.
+//! **The pinned `gh`.** `tools/forge-clients.toml` names the `gh` version the journeys run, and
+//! the sha256 of each platform's release archive. **On CI** (`CI` or `GITHUB_ACTIONS` is `true`,
+//! or `PURLIS_FORGE_CLIENTS_PINNED` is set) a test that runs `gh` fails, naming the fix, where
+//! the pin names no sha256 for a platform or the `gh` on `PATH` is not the pinned version, so a
+//! green run there has run `gh`. Off CI it says why and skips.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -60,8 +65,8 @@ pub fn pinned_gh() -> String {
         .to_owned()
 }
 
-/// The platforms whose `[gh.sha256]` in `tools/forge-clients.toml` is not a sha256 (a
-/// `TODO(#8834)` placeholder): while any is, the pin is not one a test runs against.
+/// The platforms whose `[gh.sha256]` in `tools/forge-clients.toml` is not a sha256 (a placeholder
+/// citing #9046): while any is, the pin is not one a test runs against.
 pub fn unchecked_platforms() -> Vec<String> {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/forge-clients.toml");
     let text = std::fs::read_to_string(&file).expect("tools/forge-clients.toml is read");
@@ -83,8 +88,16 @@ pub fn unchecked_platforms() -> Vec<String> {
         .collect()
 }
 
-/// Whether the `gh` on `PATH` is the pinned one, and the pin names every platform's sha256. Where it is not, says so and answers `false`,
-/// unless `PURLIS_FORGE_CLIENTS_PINNED` says it must be, which fails the test.
+/// Whether this run must run the pinned `gh`: CI's (`CI` or `GITHUB_ACTIONS` is `true`), or one
+/// that `PURLIS_FORGE_CLIENTS_PINNED` says installed it.
+fn must_run_gh() -> bool {
+    let set = |name: &str| std::env::var(name).is_ok_and(|v| v.eq_ignore_ascii_case("true"));
+    set("CI") || set("GITHUB_ACTIONS") || std::env::var_os("PURLIS_FORGE_CLIENTS_PINNED").is_some()
+}
+
+/// Whether the `gh` on `PATH` is the pinned one, and the pin names every platform's sha256. Where
+/// it is not, fails the test on CI ([`must_run_gh`]), naming the fix; elsewhere says why and
+/// answers `false`, for the test to skip.
 pub fn have_pinned_gh(test: &str) -> bool {
     let pinned = pinned_gh();
     let said = purlis_core::forklock::output(
@@ -106,20 +119,25 @@ pub fn have_pinned_gh(test: &str) -> bool {
     }
     let why = match &found {
         _ if !unchecked.is_empty() => format!(
-            "tools/forge-clients.toml names no sha256 for gh {pinned} on {} (TODO #8834), so no gh \
-             is the pinned one",
+            "tools/forge-clients.toml names no sha256 for gh {pinned} on {}, so no gh is the \
+             pinned one. Fix: copy each platform's sum from the release's \
+             gh_{pinned}_checksums.txt into its [gh.sha256] (#9046)",
             unchecked.join(", ")
         ),
-        Some(other) => {
-            format!("the gh on PATH is {other}, and tools/forge-clients.toml pins {pinned}")
-        }
-        None => format!("no gh is on PATH, and tools/forge-clients.toml pins {pinned}"),
+        Some(other) => format!(
+            "the gh on PATH is {other}, and tools/forge-clients.toml pins {pinned}. Fix: put gh \
+             {pinned} first on PATH (the `pinned-gh` action does, #9046), or change the pin"
+        ),
+        None => format!(
+            "no gh is on PATH, and tools/forge-clients.toml pins {pinned}. Fix: put gh {pinned} \
+             first on PATH (the `pinned-gh` action does, #9046)"
+        ),
     };
     assert!(
-        std::env::var_os("PURLIS_FORGE_CLIENTS_PINNED").is_none(),
-        "{test}: {why}, and PURLIS_FORGE_CLIENTS_PINNED says the pinned gh must be there"
+        !must_run_gh(),
+        "{test} must run gh on CI, and cannot: {why}"
     );
-    let _ = writeln!(std::io::stderr(), "skipping {test}: {why}");
+    let _ = writeln!(std::io::stderr(), "skipping {test} off CI: {why}");
     false
 }
 
@@ -544,9 +562,33 @@ impl GhRoute {
             .any(|r| r.url.contains(needle) || String::from_utf8_lossy(&r.body).contains(needle))
     }
 
-    /// The forge saw the person's token and never the sentinel, and was asked nothing it has no
-    /// answer for.
+    /// The forge saw the person's token on every request to its API and never the sentinel, and
+    /// was asked nothing it has no answer for. A log's or an artifact's blob, which the API's
+    /// `302` sends `gh` to, carries no credential (the fake counts one there as unknown).
     pub fn assert_what_the_forge_saw(&self, step: &str) {
+        let (api, without) = {
+            let seen = self.fake.seen();
+            let api: Vec<&UpstreamRequest> = seen
+                .iter()
+                .filter(|r| !r.url.contains(fake_forge::LOG_HOST))
+                .collect();
+            let without: Vec<String> = api
+                .iter()
+                .filter(|r| {
+                    !r.headers.iter().any(|(name, value)| {
+                        name.eq_ignore_ascii_case("authorization")
+                            && fake_forge::authorization_carries(value, TOKEN)
+                    })
+                })
+                .map(|r| format!("{} {}", r.method, r.url))
+                .collect();
+            (api.len(), without)
+        };
+        assert!(api > 0, "{step}: nothing reached the forge");
+        assert!(
+            without.is_empty(),
+            "{step}: every request carries the person's token; these do not: {without:?}"
+        );
         assert!(
             self.fake.saw_what_it_must_not().is_empty(),
             "{step}: the sentinel reached the forge: {:?}",

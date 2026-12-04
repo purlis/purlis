@@ -1015,16 +1015,26 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
         );
     });
 
-    // 10. Deleting branches. ADR 0128 ("Push only to branches the chat created") refuses a
-    // delete from a chat, its own branch's too: §6.2 step 10 reads "allowed for its own", and
-    // that difference waits on the person's ruling, named in #8834's pull request. Both are
-    // refused here with purlis's reason in git's own output, and both branches stay.
+    // 10. Deleting branches. ADR 0128 D3f refuses every delete by push today, the chat's own
+    // branch's too, where §6.2 step 10 reads "allowed for its own". The amendment
+    // `docs/adr/0128/2026-11-27-forge-operations-under-policy.md` schedules own-branch delete, by
+    // push, for M81 ("Forge operations under policy"): when M81 builds it, the own-branch half of
+    // this step flips to a delete that goes through and ends the branch's record. Until then
+    // both are refused with the policy's sentence for a ref a chat may not move
+    // (`Refusal::ProtectedRef`, `gitsay::reason_for`) in git's own output, and both branches
+    // stay.
     j.step("10. deletes", |j| {
         for (what, branch) in [("its own", "task/x-again"), ("another chat's", "theirs")] {
             let before = j.fake.tip(branch);
             assert!(before.is_some(), "step 10: {branch} is on the forge");
             let ran = j.git(&["push", "origin", "--delete", branch]);
-            ran.refused_by_purlis(&format!("step 10, {what} branch"));
+            let reason = ran.refused_by_purlis(&format!("step 10, {what} branch"));
+            assert_eq!(
+                reason,
+                "purlis: a chat pushes only a branch it made, from the tip it last pushed; ask \
+                 the person to push this one",
+                "step 10: {what} branch's delete is refused as D3f refuses a delete"
+            );
             assert_eq!(
                 j.fake.tip(branch),
                 before,
@@ -1087,8 +1097,10 @@ fn made(branch: &str, tip: &str) -> CreatedBranch {
 /// §6.1). Every `.rs` file with `journey` or `smoke` in any part of its path, under `crates/` and
 /// `app/src-tauri/src`, names none of: the listener's gate that forwards every push, the route's
 /// gate that holds nothing, a gate of its own (an `impl` of `PushGate`), or core's test listener
-/// support module (`tests/support`), whose gates are stand-ins. **Each forge journey (`journey_j<N>.rs`) names the app's
-/// `CiPushGate`**, the judge it runs.
+/// support module (`tests/support`), whose gates are stand-ins. **Each forge journey
+/// (`journey_j<N>.rs`) names the app's `CiPushGate`**, the judge it runs, except J1, which pushes
+/// nothing and runs `gh` over `tests/support/gh_route.rs`. That route is read too: its one gate
+/// is `RefuseEveryPush`, which refuses every push, and it names no other gate.
 #[test]
 fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
     let forbidden = [
@@ -1117,12 +1129,16 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
                     })
         })
         .collect();
-    assert!(
-        journeys
-            .iter()
-            .any(|p| p.ends_with("forgewiring/journey_j4.rs")),
-        "J4's own file is read: {journeys:?}"
-    );
+    for own in [
+        "forgewiring/journey_j4.rs",
+        "tests/it/journey_j1_a_chat_uses_gh_on_its_repo.rs",
+        "tests/it/forge_smoke.rs",
+    ] {
+        assert!(
+            journeys.iter().any(|p| p.ends_with(own)),
+            "{own} is read: {journeys:?}"
+        );
+    }
     for path in journeys {
         let text = std::fs::read_to_string(path).unwrap();
         for name in forbidden {
@@ -1132,12 +1148,17 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
                 path.display()
             );
         }
-        let forge_journey = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_prefix("journey_j"))
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let forge_journey = name
+            .strip_prefix("journey_j")
             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
-        if forge_journey {
+        if name.starts_with("journey_j1_") {
+            assert!(
+                text.contains(concat!("support::gh", "_route")),
+                "{} is J1 and does not run over gh_route, whose gate refuses every push",
+                path.display()
+            );
+        } else if forge_journey {
             assert!(
                 text.contains(concat!("CiPush", "Gate")),
                 "{} is a forge journey and does not name the app's push gate",
@@ -1145,6 +1166,42 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
             );
         }
     }
+
+    // J1's and the smoke's route: exactly one gate, `RefuseEveryPush`, and it allows nothing.
+    let route = root.join("crates/purlis-core/tests/support/gh_route.rs");
+    let text = std::fs::read_to_string(&route).unwrap();
+    let gates: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(concat!("impl Push", "Gate for")))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        gates,
+        [concat!("impl Push", "Gate for RefuseEveryPush {")],
+        "{}: its one push gate is RefuseEveryPush",
+        route.display()
+    );
+    for name in &forbidden[..2] {
+        assert!(
+            !text.contains(name),
+            "{} names {name}: its route refuses every push",
+            route.display()
+        );
+    }
+    let gate = &text[text
+        .find(concat!("impl Push", "Gate for RefuseEveryPush"))
+        .unwrap()..];
+    let gate = &gate[..gate.find("\n}\n").unwrap()];
+    assert!(
+        gate.contains("PushVerdict::Refuse(") && gate.matches("PushVerdict::").count() == 1,
+        "{}: RefuseEveryPush answers a refusal and nothing else:\n{gate}",
+        route.display()
+    );
+    assert!(
+        text.contains("push: Arc::new(RefuseEveryPush)"),
+        "{}: the listener's gate is RefuseEveryPush",
+        route.display()
+    );
 }
 
 fn walk(dir: &Path, into: &mut Vec<PathBuf>) {

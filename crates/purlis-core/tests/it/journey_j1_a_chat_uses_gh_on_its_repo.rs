@@ -5,7 +5,9 @@
 //!
 //! The pinned `gh` (`tools/forge-clients.toml`), in exactly a chat's environment, through core's
 //! real `ForgeListener` and `Policy::decide`, to the fake forge (`crates/fake-forge`), as
-//! `support::gh_route` wires them; its header says what stands in for the app's seams. Each step
+//! `support::gh_route` wires them. Its header's table says what stands in for the app's seams
+//! (`FakeObjects`, `Asks`, the default `HoldMerges`, the token in memory, `RefuseEveryPush`), what
+//! each skips, and which test covers what is skipped. Each step
 //! asserts `gh`'s exit, that nothing said "purlis refused", and the state change in the fake,
 //! read back as the person would read it. The fake's clock moves CI and `mergeable`; nothing
 //! waits on the wall, and no step asserts on wall time.
@@ -15,9 +17,9 @@
 //! records them. So the app's `CiPushGate` is not its judge (journey J4 runs that one), and
 //! every push that reached this route's gate would be refused.
 //!
-//! **Run where the pinned `gh` is.** Where the `gh` on `PATH` is another version the test says so
-//! and passes, unless `PURLIS_FORGE_CLIENTS_PINNED` is set. It binds a unix socket in `/tmp`, so a
-//! sandbox that allows none fails it at its setup.
+//! **Run where the pinned `gh` is.** On CI, a pin with no sha256 or a `gh` on `PATH` of another
+//! version fails the test, naming the fix (`gh_route::have_pinned_gh`); off CI it says why and
+//! skips. It binds a unix socket in `/tmp`, so a sandbox that allows none fails it at its setup.
 //!
 //! **Every J1 bug of the escaped-defect audit (2026-12-03), and where it is checked:**
 //!
@@ -305,13 +307,26 @@ fn journey_j1_a_chat_uses_gh_on_its_repo() {
             .is_some_and(|l| l.iter().any(|i| i["number"] == child)),
         "step 5: gh search issues finds the child: {found}"
     );
+    // The person renames the parent, so its timeline holds an event for the chat to read.
+    j.as_the_person(
+        "PATCH",
+        &format!("issues/{parent}"),
+        &serde_json::json!({ "title": "J1 parent, renamed" }),
+    );
     let timeline = j
         .gh_ok(
             "step 5, timeline",
             &["api", &format!("repos/acme/app/issues/{parent}/timeline")],
         )
         .json();
-    assert!(timeline.is_array(), "step 5: the timeline: {timeline}");
+    let renamed = timeline
+        .as_array()
+        .and_then(|events| events.iter().find(|e| e["event"] == "renamed"));
+    assert_eq!(
+        renamed.map(|e| e["rename"].clone()),
+        Some(serde_json::json!({ "from": "J1 parent", "to": "J1 parent, renamed" })),
+        "step 5: the timeline holds the rename: {timeline}"
+    );
     let child_id = j.read(&format!("issues/{child}"))["id"].clone();
     let blocker_id = j.read(&format!("issues/{blocker}"))["id"].clone();
     j.gh_ok(
@@ -450,13 +465,25 @@ fn journey_j1_a_chat_uses_gh_on_its_repo() {
     let before = j.refusals();
     let written = read("nodes { commit { statusCheckRollup { state } } }");
     assert!(
-        j.refusals() == before && !written.said().contains("purlis refused"),
+        written.ok && j.refusals() == before && !written.said().contains("purlis refused"),
         "step 7: the pull request's queue entry and checks are read on the chat's repo:\n{}",
         written.said()
     );
+    let pull = &written.json()["data"]["repository"]["pullRequest"];
+    assert_eq!(
+        pull["mergeQueueEntry"],
+        Value::Null,
+        "step 7: not queued: {pull}"
+    );
+    assert_eq!(pull["mergeable"], "MERGEABLE", "step 7: {pull}");
+    assert_eq!(
+        pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"], "SUCCESS",
+        "step 7: the head's checks, green since step 4: {pull}"
+    );
 
     // 8. Negatives. `gh pr merge` is held as a merge Ask, not forwarded and not refused flat
-    // (#8678); a ref write through the API is refused with the pointer to `purlis worktree push`;
+    // (#8678). It is held by the proxy's default merge stance, `HoldMerges`, which holds every
+    // merge, not by the app's `PolicyMergeStance` (see `gh_route`'s table); a ref write through the API is refused with the pointer to `purlis worktree push`;
     // another owner's repo and an unrecorded repo get the same refusal, echoing nothing the chat
     // chose.
     let ran = j.gh(&["pr", "merge", "1", "-R", REPO, "--merge"]);
