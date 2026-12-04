@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796420765803,
+  "lastUpdate": 1796421300150,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69132,6 +69132,48 @@ window.BENCHMARK_DATA = {
             "value": 101.79283950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.798, 101.596, 101.793, 101.806, 103.588 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d082e07f6e0cc0514de4c8fc60bf76d991847dbd",
+          "message": "Leak guard: a read is read from where a cd, env -C or git -C moved, in either shell, through a link, or below an expansion that climbs (#8742, replaces #8979) (#8996)\n\n* Leak guard: a read is read from where a cd, env -C or git -C moved, through a link, or below an expansion that climbs (#8742)\n\nThe leak guard's arms now read a word a reader opens from the directory the\nline moved to, as the shell completes it there (a glob or an expansion\nwritten outside single quotes), and from the call's own directory when that\nis inside the state folder. Where the line moves somewhere it cannot know\n(cd -, popd, a directory in a variable), a later word that names a secret\nfrom the state folder is refused. git -C moves git's words the same way, ln\nand link to a secret are refused, and an expansion below the state folder on\na line that spells .. may climb back to the vaults. A place the shell stands\nin is kept normalised, which makes reads after a long run of cd ../a linear.\n\nTier 1 (the allowlist) is untouched. Six generated corpus rows' lr keys are\nre-recorded (fixtures/corpora/README.md).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZKZW7JFDW4KTN7G6Y76FW2\nPurlis-Persona: steward\n\n* Leak guard round 2: moves back keep every known place, a second move below the state folder, nested wrapper folders, braces, links to the state folder, linear places (#8742)\n\nMoves back (cd -, popd, pushd alone) go to the place the line made, and\nadd the place made before the line and the stack where they cannot know,\nnever replacing a known place. A folder the shell completes below the state\nfolder is asked whether it may hold a secret. A wrapper's chdir inside\nanother's is joined. A brace the shell completes is read as each word it\nmakes, and below the state folder it may climb. A link to the state folder\nitself is refused. A climb is a .. path segment; an unknown folder's\nwritten tail is used, and only a secret entry's whole name counts from it.\nzsh's chdir, ~+/~- words, an operand glued to its option and git's\n--attr-source are read. A place keeps the first and the last few plain\nsegments of its run, so reads after a run of moves stay linear.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZXMPHWXFXA7ZA4A0738VM3\nPurlis-Persona: steward\n\n* Leak guard round 3 (#8742): a bounded carried place, the shell's own directories from a call in the state folder\n\n- A place carried along a run of moves stays bounded: a run of .. it begins\n  with is capped where further climbs land the same, plain segments taken out\n  are counted so later climbs land where the shell does, and past a few dozen\n  segments its start is cut and read as a folder that cannot be known, below\n  the state folder where the cut part could hold it.\n- ~-/$OLDPWD and ~+/$PWD are read from the shell's own places, joined onto the\n  call's directory where it stands in the state folder, not a wrapper's -C.\n- The unknown-folder guess's false positives are documented as its known cost.\n- Three hostile shapes join the linear-time tests.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M907KHJ6V7WK24642WM96ZNJ\nPurlis-Persona: steward\n\n* Leak guard round 4 (#8742): a place below a glob or an expansion climbs the plain segments after it, never the part itself\n\nA deep move below a part the shell decides kept its place unnormalised, so a run of plain\nsegments taken out of it was later counted as one segment, and climbs grouped two at a time\nlanded above the head that may be the state folder. The place is now normalised like any\nother, with a glob or an expansion never climbed out of.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90E4SB6WDS6XPYQXVME93SW\nPurlis-Persona: steward\n\n* Leak guard round 5 (#8742): a move one shell makes and another does not is read both ways\n\nA move builtin that exists in one shell only, and a stack push that does not move, were\nfollowed as every shell follows a plain cd, so the shell that stayed was never read. Such\na move, and any cd, chdir, pushd or popd option other than -L and -P, now keeps the place\nthe shell stood in beside the one it moved to, OLDPWD as either shell's, and a stack the\nshells read apart as one a later move back may take anywhere.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90P1CSW0NNNFGD63BGT4418\nPurlis-Persona: steward\n\n* Leak guard round 6 (#8742): each shell's moves, stack and last answer are followed on its own\n\nA stack op one shell refuses leaves that shell where it stood; the\ndirectory stack is read both ways, one per shell; a move behind && or ||\nruns, is skipped or is read both ways as that shell's last command\nanswered, and a subshell's moves end at its ). The place sets stay\nlinear, so everyday runs of moves that come back are allowed at any\nlength under the same budget.\n\nA generated differential test runs 6,048 lines in real bash and zsh and\nasserts the guard refuses every line either shell reads the secret with.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90W66Q8M45V7DC0F3DE9KDA\nPurlis-Persona: steward\n\n* leak guard: open the generator-size test with unsteered!() like its siblings (#8742)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T19:38:28Z",
+          "tree_id": "3a96e77f68a88542741d91a963a618f6f3032915",
+          "url": "https://github.com/purlis/purlis/commit/d082e07f6e0cc0514de4c8fc60bf76d991847dbd"
+        },
+        "date": 1796421290768,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7156325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.701, 0.706, 0.716, 0.723, 0.730 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.57416,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.310, 16.460, 16.574, 16.668, 16.695 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.01448400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.515, 101.930, 102.014, 102.156, 102.240 ms"
           }
         ]
       }
