@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796412062251,
+  "lastUpdate": 1796412725023,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68880,6 +68880,48 @@ window.BENCHMARK_DATA = {
             "value": 101.200636,
             "unit": "ms",
             "extra": "median of 5 runs: 100.767, 100.852, 101.201, 101.244, 103.685 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9a00dda77af1e91e57c29352101e131fa097f477",
+          "message": "Sweep: concurrent removals in one clone read a sibling going away as going, not unread (#8967) (#8981)\n\n* Sweep: concurrent removals in one clone read a sibling going away as going, not unread (#8967)\n\nTen removals of one clone each read the whole clone while a sibling deleted its own\nfolder. Git's walks (`worktree list`, `lock`, `unlock`, `remove`) died on the sibling's\nhalf-deleted `.git/worktrees/<id>/locked` or `commondir`, and step 6's link reading kept\nthe folder as unread where the sibling's folder vanished under `git status`.\n\n- worktree::walk: a `git worktree` walk that dies reading a record file that is not\n  there is made again after short waits (6 tries, ~0.3 s in all), as the record finishes\n  going; one that stays half there is git's failure, as before.\n- A folder whose link read failed is going away, not unread, only where another\n  removal's open mark of it is past `git_removing` (or the trash's moved / in_place /\n  deleting lines), or git, asked again, no longer lists it. Otherwise it is still kept\n  (fail closed).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90P9SXMPR2EHG4PW53J3HH3\nPurlis-Persona: steward\n\n* Sweep: a removal's mark makes a sibling going only while that removal is live and still owns the place (#8967)\n\nThe Fable review of #8976: going_away trusted any open mark past\ngit_removing, so a crashed removal's mark (its lock free, past the run's\nkeep window), a mark past removed, or a set-aside one could have a Remove\ntake a folder while a folder re-cut at that place links into it. A mark\nnow counts only while its lock is held by another (R-108) and it has no\nremoved step (the marks_its_folder rule). deleted is dropped from the\nlines: it is written only after removed.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90V44EZF59QMHY7H3DJF78M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T18:20:38Z",
+          "tree_id": "eef3d5873c1a7da4db5d348cde256ec2a1d436bc",
+          "url": "https://github.com/purlis/purlis/commit/9a00dda77af1e91e57c29352101e131fa097f477"
+        },
+        "date": 1796412716492,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.382358,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.371, 0.381, 0.382, 0.383, 0.405 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3063365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.276, 16.279, 16.306, 16.321, 16.454 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6821615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.531, 100.870, 101.682, 102.462, 102.596 ms"
           }
         ]
       }
