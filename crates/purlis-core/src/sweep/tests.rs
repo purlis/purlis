@@ -430,6 +430,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             deleter_poll: Duration::from_millis(500),
             deleter_runs_at_most: hour,
             deleter_said_bytes: 4096,
+            deleter_said_wait: Duration::from_secs(1),
         }
     );
     assert_eq!(

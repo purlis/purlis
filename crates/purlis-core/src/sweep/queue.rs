@@ -84,9 +84,9 @@ pub trait Running: Send {
     /// Stops it and waits for it to end, so its lock is let go of.
     fn stop(&mut self) -> io::Result<()>;
     /// Once it has ended, what it said on its standard error, as much as its start kept,
-    /// waiting for it on `time` no longer than a second.
-    fn said(&mut self, time: &dyn Time) -> Option<String> {
-        let _ = time;
+    /// waiting for it on `time` no longer than `wait`.
+    fn said(&mut self, time: &dyn Time, wait: std::time::Duration) -> Option<String> {
+        let _ = (time, wait);
         None
     }
 }
@@ -103,9 +103,6 @@ pub trait Spawner: Sync {
 /// and kept for the log up to [`Limits::deleter_said_bytes`], the rest read and let go.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Spawned;
-
-/// How long the queue waits, once a child has ended, for the last of what it said.
-const SAID_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Process {
     child: std::process::Child,
@@ -139,9 +136,9 @@ impl Running for Process {
         self.child.wait().map(drop)
     }
 
-    fn said(&mut self, time: &dyn Time) -> Option<String> {
+    fn said(&mut self, time: &dyn Time, wait: std::time::Duration) -> Option<String> {
         let said = self.said.take()?;
-        let wait = u64::try_from(SAID_WAIT.as_millis()).unwrap_or(u64::MAX);
+        let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         let until = time.monotonic().saturating_add(wait);
         loop {
             match said.try_recv() {
@@ -493,7 +490,7 @@ impl<'a> Queue<'a> {
                 moved = true;
                 if let Some(said) = child
                     .running
-                    .said(self.time)
+                    .said(self.time, self.limits.deleter_said_wait)
                     .filter(|said| !said.is_empty())
                 {
                     tracing::info!(mark = %child.mark, "purlis: a deleter said: {said}");

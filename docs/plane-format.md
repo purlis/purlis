@@ -10331,7 +10331,7 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   still running after `Limits::deleter_runs_at_most` (1 h) is stopped and its mark waits for a
   later pass. Its standard error, its one line of why, is read while it runs, so a child that
   says more than a pipe holds never waits on it, and kept for the log, no more than
-  `Limits::deleter_said_bytes` (4 KiB) of it; nothing reads it to decide anything. It finds its data home only as the OS's per-user data folder, so a run whose data
+  `Limits::deleter_said_bytes` (4 KiB) of it, waited for no longer than `Limits::deleter_said_wait` (1 s) once it ends, on T1's clock; nothing reads it to decide anything. It finds its data home only as the OS's per-user data folder, so a run whose data
   home `$PURLIS_DATA_HOME` or `$XDG_DATA_HOME` moved gets no queue (`Queue::here`) and deletes
   in-process; the person's **Finish removing** deletes in-process too. It is given the mark's
   id and no path, and finds the entry itself by a held walk

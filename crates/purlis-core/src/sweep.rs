@@ -2089,6 +2089,9 @@ pub struct Limits {
     pub deleter_runs_at_most: Duration,
     /// The most bytes of a deleting child's standard error kept for the log (A4.1).
     pub deleter_said_bytes: usize,
+    /// How long the queue waits, once a deleting child has ended, for the last of what it said,
+    /// on T1's clock (A4.1, the #8881 review).
+    pub deleter_said_wait: Duration,
 }
 
 impl Limits {
@@ -2146,6 +2149,7 @@ impl Default for Limits {
             deleter_poll: Duration::from_millis(500),
             deleter_runs_at_most: HOUR,
             deleter_said_bytes: 4096,
+            deleter_said_wait: Duration::from_secs(1),
         }
     }
 }
