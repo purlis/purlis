@@ -210,8 +210,12 @@ pub fn folder_name(title: Option<&str>, branch: Option<&str>, piece: Option<&str
         .map(|title| without_trailing_ticket(&title))
         .filter(|title| !title.is_empty());
     titled.unwrap_or_else(|| {
-        // A branch whose words strip to nothing ("_") is named as it is.
-        let branch = branch.or(piece).unwrap_or("");
+        // A branch whose words strip to nothing ("_") is named as it is; an empty branch is
+        // none, so the folder's own name says it (D28.30).
+        let branch = branch
+            .filter(|branch| !branch.is_empty())
+            .or(piece)
+            .unwrap_or("");
         one_line(&branch_words(branch))
             .or_else(|| one_line(branch))
             .unwrap_or_default()

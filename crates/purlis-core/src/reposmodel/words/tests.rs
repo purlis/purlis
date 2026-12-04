@@ -945,3 +945,12 @@ fn the_narrowed_head_s_story_reads_the_long_branch_s_name_as_core_makes_it() {
         &serde_json::json!({ "branch": A_LONG_HYPHENATED_BRANCH, "name": name }),
     );
 }
+
+#[test]
+fn a_folder_whose_branch_is_said_as_nothing_is_named_by_its_own_name() {
+    // D28.30: a name is never drawn empty; an empty branch is no branch.
+    assert_eq!(
+        folder_name(None, Some(""), Some("repos-view-rows")),
+        "Repos view rows"
+    );
+}
