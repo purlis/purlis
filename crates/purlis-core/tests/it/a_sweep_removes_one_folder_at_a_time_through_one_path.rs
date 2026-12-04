@@ -409,6 +409,7 @@ fn pruned(f: &support::Fixture, dry_run: bool) -> (u8, Vec<String>) {
             repo: None,
             dry_run,
             keep_branches: false,
+            no_wait: false,
             forge: purlis_core::finished::Forge::none(),
             open: &purlis_core::dispatchplace::OpenChats::nobody,
             records: &sweep::Memory::new().unwrap(),

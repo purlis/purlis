@@ -71,6 +71,7 @@ fn pruned_by(
             repo: None,
             dry_run,
             keep_branches,
+            no_wait: false,
             forge: purlis_core::finished::Forge::none(),
             open: &open,
             records: &purlis_core::sweep::Memory::new().unwrap(),
@@ -463,6 +464,7 @@ fn pruned_asking(
             repo: None,
             dry_run,
             keep_branches: false,
+            no_wait: false,
             forge: Forge::asking(forge),
             open: &purlis_core::prune::by_a_terminal,
             records: &purlis_core::sweep::Memory::new().unwrap(),
@@ -701,6 +703,7 @@ fn removed_from_the_explorer(
             open: &purlis_core::dispatchplace::OpenChats::nobody,
             isolation: &purlis_core::worktree::git::Isolated::default(),
             now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            queue: None,
         },
     )
 }
@@ -826,6 +829,7 @@ fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_i
             open: &nine_open,
             isolation: &purlis_core::worktree::git::Isolated::default(),
             now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            queue: None,
         },
     );
     assert!(removed.is_err(), "{removed:?}");

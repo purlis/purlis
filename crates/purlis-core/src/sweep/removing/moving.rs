@@ -1322,6 +1322,12 @@ pub(super) fn roll_forward_counted(
     if set_aside_now(steps) {
         return;
     }
+    // Once a run (R-119): recovery and the run it comes before share the run's time, and a
+    // mark whose roll-forward already failed at it is not tried, or counted, twice.
+    let ts = now.to_string();
+    if matches!(steps.last(), Some(Step::ForwardFailed { ts: at, .. }) if *at == ts) {
+        return;
+    }
     let own = super::purlis_s_own(asked.who);
     let Rolled::Stopped(stopped) =
         roll_forward(plane, asked, trash, mark, marked, &own, false, now, say)

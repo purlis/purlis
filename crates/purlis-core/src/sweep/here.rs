@@ -51,14 +51,15 @@ pub fn removes_through_the_trash() -> bool {
 
 /// **`then`, given this machine's trash path for the project at `plane`**, its removed entries
 /// handed to `queue` (none: deleted in this process). `None` where removals do not go through
-/// the trash here, or the project has no data home.
+/// the trash here, or the project has no data home or its app state cannot be made.
 pub fn with_trash<T>(
     plane: &Path,
     queue: Option<&dyn Later>,
     then: impl FnOnce(Option<&TrashPath<'_>>) -> T,
 ) -> T {
+    // Made where it is not yet: the run's records are made in the same place just after.
     let Some(state) = removes_through_the_trash()
-        .then(|| crate::appstate::dir(plane))
+        .then(|| crate::appstate::made(plane).ok())
         .flatten()
     else {
         return then(None);
@@ -175,5 +176,113 @@ fn deleting(data: &Path, state: &Path, from: &mpsc::Receiver<ulid::Ulid>) {
         }
         // What each child said is logged by the pass.
         let _ = queue.pass();
+    }
+}
+
+/// **A terminal's queue, waited on in the foreground** (R-157, design §3.6): the person's prune
+/// deletes its own trash entries before it exits, through the deleting child as the app would,
+/// unless `--no-wait` hands them to the next app's recovery. Empty off unix, where the data home
+/// was moved (the child could not find the mark, B-6), and where `may_start` is false: a chat's
+/// own command never starts a child.
+pub struct Foreground<'a> {
+    #[cfg(unix)]
+    queue: Option<Queue<'a>>,
+    #[cfg(not(unix))]
+    _none: std::marker::PhantomData<&'a ()>,
+}
+
+impl Foreground<'_> {
+    /// Where the run hands its removed entries: none deletes them in the run's process.
+    pub fn later(&self) -> Option<&dyn Later> {
+        #[cfg(unix)]
+        {
+            self.queue.as_ref().map(|queue| queue as &dyn Later)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// **Waits for every entry handed on to be deleted**, a pass at a time, saying how many are
+    /// left before each; a mark whose lock another holds is tried again after its wait, up to
+    /// [`Limits::deleter_lock_retry_most`] in all, then left for the app. How many were left.
+    pub fn finish(&self, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize {
+        #[cfg(unix)]
+        if let Some(queue) = &self.queue {
+            return finish(queue, say);
+        }
+        let _ = say;
+        0
+    }
+}
+
+#[cfg(unix)]
+fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize {
+    use crate::forge::budget::Time as _;
+    let limits = Limits::default();
+    let clock = SystemClock::new();
+    let most = u64::try_from(limits.deleter_lock_retry_most.as_millis()).unwrap_or(u64::MAX);
+    let until = clock.monotonic().saturating_add(most);
+    loop {
+        let waiting = queue.waiting().len();
+        if waiting == 0 {
+            return 0;
+        }
+        say(crate::repocmd::Say::Info(
+            format!(
+                "Deleting {}…",
+                crate::counts::counted(waiting, "removed folder", "removed folders")
+            )
+            .into(),
+        ));
+        let passed = queue.pass();
+        if passed.later.is_empty() {
+            return queue.waiting().len();
+        }
+        let retry = u64::try_from(limits.deleter_lock_retry.as_millis()).unwrap_or(u64::MAX);
+        let next = clock.monotonic().saturating_add(retry);
+        if next > until {
+            return queue.waiting().len();
+        }
+        clock.wait_until(next);
+    }
+}
+
+/// **`then`, given the terminal's [`Foreground`] queue for the project at `plane`**: the
+/// deleting child's queue where `may_start`, removals go through the trash here, and the
+/// project's data home is the one the child finds.
+pub fn with_foreground<T>(
+    plane: &Path,
+    may_start: bool,
+    then: impl FnOnce(&Foreground<'_>) -> T,
+) -> T {
+    #[cfg(unix)]
+    {
+        let data = (may_start && removes_through_the_trash())
+            .then(|| crate::appstate::data_home(plane))
+            .flatten();
+        let state = crate::appstate::dir(plane);
+        let (Some(data), Some(state)) = (data, state) else {
+            return then(&Foreground { queue: None });
+        };
+        let clock = SystemClock::new();
+        let limits = Limits::default();
+        let room = DiskOf(state);
+        let queue = match Queue::here(&data, &room, &clock, &limits) {
+            Ok(queue) => queue,
+            Err(why) => {
+                tracing::warn!("purlis: removed folders are deleted in this process: {why}");
+                None
+            }
+        };
+        then(&Foreground { queue })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (plane, may_start);
+        then(&Foreground {
+            _none: std::marker::PhantomData,
+        })
     }
 }

@@ -497,6 +497,15 @@ pub struct Held {
     /// which are finished, where the registry was told to start one
     /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
     sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
+    /// **Whether its app state has followed its arrival** (A4.2, R-147): set once
+    /// `appstate::follow_arrival` has run and its chats are back, and only then does its
+    /// sweeper's recovery read a mark ([`purlis_core::sweep::sweeper::Real::arrival_followed`]).
+    arrival_followed: Arc<std::sync::atomic::AtomicBool>,
+    /// **Its deleting queue** (A4.2, D28.34): started the first time a removal of it is handed
+    /// one, and shared by its sweeper and the explorer's Remove. `None` where its data home was
+    /// moved (the child could not find the mark), off unix, or where it did not start: such a
+    /// removal deletes in this process, under the core's lock.
+    deleting: std::sync::OnceLock<Option<Arc<dyn purlis_core::sweep::Later + Send + Sync>>>,
     /// **Who is open, as its sweeper reads it** (R-069, A2.4), on the app's clock: kept when its
     /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
     /// while it has no sweeper, and such a prune keeps every folder.
@@ -3136,6 +3145,10 @@ impl Held {
     /// again, cache only, since its open sweep ran while who was open was not known. Phase 3's
     /// B2 (R-077) replaces this full re-read with a re-judge of the readings held.
     fn who_is_open_is_known(&self) {
+        // Its chats are back, after `follow_arrival` ran in `finish_reopen`: its sweeper's
+        // recovery may read the marks now (R-147), and the run handed below recovers first.
+        self.arrival_followed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(sweeper) = self
             .sweeper
             .lock()
@@ -3147,6 +3160,32 @@ impl Held {
                 purlis_core::sweep::sweeper::every_folder(&self.root),
             );
         }
+    }
+
+    /// **Its deleting queue**, started the first time it is asked for ([`Self::deleting`]'s
+    /// field says when there is none).
+    pub(crate) fn deleting(&self) -> Option<Arc<dyn purlis_core::sweep::Later + Send + Sync>> {
+        self.deleting
+            .get_or_init(|| {
+                #[cfg(unix)]
+                {
+                    let data = purlis_core::appstate::data_home(&self.root)?;
+                    let state = purlis_core::appstate::made(&self.root).ok()?;
+                    purlis_core::sweep::here::Deleting::start(&data, &state).map(|queue| {
+                        Arc::new(queue) as Arc<dyn purlis_core::sweep::Later + Send + Sync>
+                    })
+                }
+                #[cfg(not(unix))]
+                {
+                    None
+                }
+            })
+            .clone()
+    }
+
+    /// The flag its sweeper's recovery waits on ([`Self::who_is_open_is_known`] sets it).
+    pub(crate) fn arrival_followed(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.arrival_followed)
     }
 
     /// Keeps `time`, the app's clock its sweeper waits on ([`Self::app_clock`]).
@@ -7083,6 +7122,8 @@ impl Planes {
             start_answers,
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
+            arrival_followed: Arc::default(),
+            deleting: std::sync::OnceLock::new(),
             app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),

@@ -415,10 +415,18 @@ pub async fn worktree_remove(
     let root = held.root().to_path_buf();
     // Who is open, as the project's sweeper reads it (#8005).
     let reading = crate::sweeper::who_is_open(&held, &clock.0);
+    // Its removed entry goes to the project's deleting queue (A4.2, D28.34).
+    let deleting = held.deleting();
     crate::answer("worktree_remove", REMOVING, move || {
-        remove_piece(&root, &workspace, &repo, &piece, force, &|| {
-            reading.open_chats()
-        })
+        remove_piece(
+            &root,
+            &workspace,
+            &repo,
+            &piece,
+            force,
+            &|| reading.open_chats(),
+            deleting.as_deref().map(|queue| queue as &dyn purlis_core::sweep::Later),
+        )
     })
     .await
 }
@@ -481,6 +489,7 @@ fn remove_piece(
     piece: &str,
     force: bool,
     open: &(dyn Fn() -> purlis_core::dispatchplace::OpenChats + Sync),
+    queue: Option<&dyn purlis_core::sweep::Later>,
 ) -> Result<(), String> {
     let _turn = turn(plane, workspace, repo)?;
     // The removal's steps (A2.4, R-133): the mark under the claims lock, judged again in place,
@@ -505,6 +514,7 @@ fn remove_piece(
             open,
             isolation: &isolation,
             now: jiff::Timestamp::now(),
+            queue,
         },
     )
 }

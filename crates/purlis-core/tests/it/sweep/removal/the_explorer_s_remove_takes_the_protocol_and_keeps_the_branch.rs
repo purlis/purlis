@@ -45,6 +45,7 @@ pub fn removed_from_the_explorer(
             open,
             isolation: &Isolated::default(),
             now: at(),
+            queue: None,
         },
     )
 }

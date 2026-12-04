@@ -32,6 +32,9 @@ pub struct Asked<'a> {
     pub repo: Option<&'a str>,
     pub dry_run: bool,
     pub keep_branches: bool,
+    /// **`--no-wait`** (R-157): the folders it removed are left in the trash for the next app
+    /// to delete, and it does not wait on their deletion.
+    pub no_wait: bool,
     /// The forge a branch neither on its base nor carried is asked of: its tip may be inside a
     /// merged request's head (#5439).
     pub forge: finished::Forge<'a>,
@@ -366,7 +369,6 @@ pub fn prune(
         failed.set(failed.get() || matches!(line, Say::Fail(_)));
         say(line);
     };
-    let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
     // A dry run says each folder's kept size (R-157): read from the cache, never measured.
@@ -375,7 +377,79 @@ pub fn prune(
         .then(|| crate::appstate::data_home(plane))
         .flatten()
         .map(|data| crate::measure::sizes::Sizes::load(&data, plane));
-    let swept = crate::sweep::run(
+    // **The production switch** (A4.2, D24.7, R-622): a prune that records removes through this
+    // machine's trash, after recovery has settled what earlier runs left (R-157), and the
+    // terminal deletes its own entries before it exits unless `--no-wait` leaves them for the
+    // app. A chat's own prune records nothing (`records_for`), so never reaches the trash or
+    // starts a deleting child; the app's brokered one does, as the app.
+    let removes = !asked.dry_run && asked.records.unrecorded().is_none();
+    let may_start = removes && (asker.brokered || asker.who.chat.is_none());
+    let (swept, left) = crate::sweep::here::with_foreground(plane, may_start, |foreground| {
+        let queue = foreground.later();
+        let swept = crate::sweep::here::with_trash(plane, queue, |trash| {
+            let trash = trash.filter(|_| removes);
+            if trash.is_some() {
+                crate::sweep::recover(
+                    plane,
+                    &[ws.to_owned()],
+                    &crate::sweep::Recovering {
+                        records: asked.records,
+                        trash,
+                        limits: &limits,
+                        isolation: &isolation,
+                        // Only the app that sweeps restores (R-545): a prune leaves a restore
+                        // cut short to it.
+                        restore: &|_, _| {},
+                    },
+                    now,
+                );
+            }
+            pruned(plane, asked, asker, &isolation, &limits, sizes.as_ref(), trash, now, &mut said)
+        });
+        let left = if asked.no_wait {
+            0
+        } else {
+            foreground.finish(&mut said)
+        };
+        (swept, left)
+    });
+    let _ = left;
+    said(Say::Info(
+        if asked.dry_run {
+            format!(
+                "Would remove {} and keep {}. Nothing was removed.",
+                counted(swept.proposed.len(), "finished folder", "finished folders"),
+                swept.kept.len()
+            )
+        } else {
+            format!(
+                "Removed {}, kept {}.",
+                counted(swept.removed.len(), "finished folder", "finished folders"),
+                swept.kept.len()
+            )
+        }
+        .into(),
+    ));
+    u8::from(failed.get() || !swept.failed.is_empty())
+}
+
+/// **The prune's run**: [`crate::sweep::run`] in `Mode::Prune`, through `trash` where it removes
+/// through one.
+#[allow(clippy::too_many_arguments)]
+fn pruned(
+    plane: &Path,
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    isolation: &worktree::git::Isolated,
+    limits: &crate::sweep::Limits,
+    sizes: Option<&crate::measure::sizes::Sizes>,
+    trash: Option<&crate::sweep::TrashPath<'_>>,
+    now: Timestamp,
+    said: &mut dyn FnMut(Say),
+) -> crate::sweep::Swept {
+    let ws = asked.ws;
+    let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
+    crate::sweep::run(
         plane,
         &crate::sweep::Asked {
             scope: crate::sweep::Scope::Every {
@@ -394,35 +468,18 @@ pub fn prune(
             open: asked.open,
             asker: *asker,
             who: asker.who,
-            isolation: &isolation,
+            isolation,
             forge: finished::Forges::asking(&ask),
             records: asked.records,
-            limits: &limits,
+            limits,
             trigger: crate::sweep::Trigger::Prune,
-            sizes: sizes.as_ref(),
+            sizes,
             mounts: None,
-            trash: None,
+            trash,
         },
         now,
-        &mut said,
-    );
-    said(Say::Info(
-        if asked.dry_run {
-            format!(
-                "Would remove {} and keep {}. Nothing was removed.",
-                counted(swept.proposed.len(), "finished folder", "finished folders"),
-                swept.kept.len()
-            )
-        } else {
-            format!(
-                "Removed {}, kept {}.",
-                counted(swept.removed.len(), "finished folder", "finished folders"),
-                swept.kept.len()
-            )
-        }
-        .into(),
-    ));
-    u8::from(failed.get() || !swept.failed.is_empty())
+        said,
+    )
 }
 
 #[cfg(test)]
