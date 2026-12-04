@@ -2054,6 +2054,13 @@ pub struct Limits {
     pub coalesce_measuring: Duration,
     /// The Poller's prompt floor (design §4.1).
     pub prompt_floor: Duration,
+    /// **The first wait before a merged request's base is fetched again** after its fetch
+    /// failed (C3.1, R-217): each further failure doubles it, up to
+    /// [`Limits::merge_fetch_retry_cap`], and a fetch that is made clears it. Until then the
+    /// clone's folders stay due, and its repo's reads fetch nothing.
+    pub merge_fetch_retry: Duration,
+    /// The longest wait between those fetches.
+    pub merge_fetch_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
@@ -2152,6 +2159,8 @@ impl Default for Limits {
             coalesce: Duration::from_millis(250),
             coalesce_measuring: Duration::from_secs(1),
             prompt_floor: MINUTE,
+            merge_fetch_retry: MINUTE,
+            merge_fetch_retry_cap: HOUR,
             free_space_every: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
@@ -2196,6 +2205,7 @@ pub mod kept;
 pub mod manifest;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
+pub mod merges;
 pub mod mounts;
 #[cfg(unix)]
 pub mod queue;

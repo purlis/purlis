@@ -4699,6 +4699,7 @@ fn a_runner_gone_ends_its_chats_where_a_changed_key_leaves_them_dimmed() {
                 id: format!("p{chat}"),
                 process: None,
                 views: Vec::new(),
+                chat: None,
             },
         );
     }

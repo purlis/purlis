@@ -122,3 +122,44 @@ fn a_part_that_has_said_nothing_yet_does_not_repeat_the_part_before_it() {
     assert!(!next.contains("minute or two"), "{next}");
     assert!(cache.progress().is_none());
 }
+
+/// A fetch that waits for `go` before it answers `answer`, so a test sees the fill running.
+fn held_fetch(go: std::sync::mpsc::Receiver<()>, answer: Result<(), String>) -> Fetch {
+    let go = Mutex::new(go);
+    Arc::new(move |_, _| {
+        let _ = go.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        answer.clone()
+    })
+}
+
+#[test]
+fn a_wait_on_a_fill_returns_once_the_fill_has_filled_the_cache() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/waited");
+    let (go, gate) = std::sync::mpsc::channel();
+    cache.start_fill(held_fetch(gate, Ok(())));
+    assert!(cache.is_filling(), "the fill runs on the cache's thread");
+    let waiter = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.wait_filled(Duration::from_secs(120)))
+    };
+    go.send(()).unwrap();
+    assert_eq!(waiter.join().unwrap(), Ok(()));
+    assert!(cache.is_filled() && !cache.is_filling());
+}
+
+#[test]
+fn a_wait_on_a_fill_that_fails_says_why() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/failed");
+    let (go, gate) = std::sync::mpsc::channel();
+    cache.start_fill(held_fetch(gate, Err("the forge said no".to_owned())));
+    go.send(()).unwrap();
+    let said = cache.wait_filled(Duration::from_secs(120));
+    assert!(
+        said.as_ref()
+            .is_err_and(|why| why.contains("the forge said no")),
+        "{said:?}"
+    );
+    assert!(!cache.is_filled());
+}

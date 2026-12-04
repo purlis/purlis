@@ -234,6 +234,7 @@ fn run_once_is_counted_in_its_own_scope_and_an_act_only_to_accepted() {
                 limits: &Limits::default(),
                 stopped: &|| false,
                 cache: &purlis_core::finished::RequestCache::empty(),
+                ask: purlis_core::finished::Forges::unasked(),
             },
         )
     });
@@ -694,5 +695,156 @@ fn a_brokered_prune_reads_who_is_open_through_a_reader_of_its_own() {
         "the sweeper's own reader"
     );
     assert_ne!(first, second, "one prune's reader is the next one's");
+    drop(project.dir);
+}
+
+/// A folder `name` of `project`'s clone `api`, cut from its base with a commit of its own: a
+/// branch ahead, which only the forge can say is finished.
+fn an_ahead_folder(project: &Project, name: &str) -> Folder {
+    let code = purlis_core::piececmd::add(
+        &project.root,
+        "alpha",
+        "api",
+        name,
+        None,
+        Some(purlis_core::piececmd::HEAD),
+        None,
+        None,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        &mut |_| {},
+    );
+    assert_eq!(code, 0, "{name} was cut");
+    let at = project
+        .root
+        .join("workspaces/alpha/.worktrees/api")
+        .join(name);
+    std::fs::write(at.join("README.md"), format!("{name}\n")).unwrap();
+    git(&at, &["commit", "-q", "-a", "-m", name]);
+    Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: name.to_owned(),
+    }
+}
+
+#[test]
+fn a_match_sends_one_trigger_for_the_due_folders() {
+    // R-218 (design §4.2 step 4; D7.4): a changed list naming two of three ahead folders'
+    // branches hands the project's sweeper one `PrMergeSeen` scoped to those two, and the fresh
+    // run it starts asks `by_head` once for each of them and for no other, each background.
+    use purlis_core::forge::backend::Priority;
+    use purlis_core::forge::pr::{Closed, Polled};
+
+    let project = a_project();
+    let due = [
+        an_ahead_folder(&project, "lane-0"),
+        an_ahead_folder(&project, "lane-1"),
+    ];
+    an_ahead_folder(&project, "other");
+    let (clock, scope) = (a_clock(), a_scope());
+    let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
+    let asked = crate::mergeseen::tests::Asked::default();
+    let seen = crate::mergeseen::MergesSeen::new(
+        Arc::new(crate::mergeseen::tests::NoRequest(Arc::clone(&asked))),
+        Arc::new(|_: &crate::mergewatch::CloneAt| Ok(())),
+        Arc::clone(&clock) as _,
+        Limits::default(),
+    );
+    seen.attach(&watches);
+    // Nobody is open, so each folder is read, and not kept as held.
+    struct Nobody;
+    impl WhoIsOpen for Nobody {
+        fn open_chats(&self) -> OpenChats {
+            OpenChats::nobody()
+        }
+    }
+    let planes = a_registry().telling_sweeper(crate::sweeper::counted_handing(
+        Arc::clone(&clock) as _,
+        scope.clone(),
+        project.state.clone(),
+        Some(Arc::new(Nobody)),
+        crate::sweeper::Hands {
+            watches: Some(Arc::clone(&watches)),
+            seen: Some(Arc::clone(&seen)),
+            ..crate::sweeper::Hands::default()
+        },
+    ));
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    // The open sweep, cache only, asks nothing; its listing makes the clone watched. Then the
+    // sweeper waits for its timer and the hidden watch for a change.
+    let mut begun = 2;
+    loop {
+        clock.until_waiting(begun);
+        if clock.waiting_for().len() == 2 {
+            break;
+        }
+        begun += 1;
+    }
+    assert_eq!(held.sweeper_seen().map(|seen| seen.runs), Some(1));
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "the open sweep asked {asked:?}"
+    );
+
+    let key = watches
+        .key_of(&crate::mergewatch::CloneAt {
+            plane: held.root().to_path_buf(),
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+        })
+        .expect("the clone is watched");
+    let entry = |number: u64, branch: &str| Closed {
+        number,
+        head_ref: branch.to_owned(),
+        own: true,
+        updated_at: "2026-12-01T10:00:00Z".parse().unwrap(),
+    };
+    let runs_before = clock.waits_begun();
+    seen.heard(
+        &key,
+        &Ok(Polled::Changed(vec![
+            entry(11, "lane-0"),
+            entry(12, "lane-1"),
+        ])),
+    );
+    let handed = seen.handed();
+    assert_eq!(handed.len(), 1, "one trigger: {handed:?}");
+    // Its run ends, and the sweeper waits for its timer again.
+    let mut begun = runs_before + 1;
+    loop {
+        clock.until_waiting(begun);
+        if held.sweeper_seen().map(|seen| seen.runs) == Some(2) {
+            break;
+        }
+        begun += 1;
+    }
+    let mut asks = asked.lock().unwrap().clone();
+    asks.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        asks,
+        [
+            ("lane-0".to_owned(), Priority::Background),
+            ("lane-1".to_owned(), Priority::Background),
+        ],
+        "one background by_head per due folder, and none for another"
+    );
+    // The trigger and its scope, read once its run's by_head are counted.
+    let (to, trigger, scoped) = &handed[0];
+    assert_eq!(to, held.root());
+    assert!(
+        matches!(trigger, Trigger::PrMergeSeen(11 | 12)),
+        "{trigger:?}"
+    );
+    let Scope::Folders(scoped) = scoped else {
+        panic!("a merge was handed {scoped:?}");
+    };
+    let mut scoped = scoped.clone();
+    scoped.sort();
+    assert_eq!(scoped, due, "scoped to exactly the due folders");
+
+    drop(held);
+    planes.close(&plane).expect("it closes");
     drop(project.dir);
 }

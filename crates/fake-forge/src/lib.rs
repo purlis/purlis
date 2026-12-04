@@ -14,10 +14,13 @@
 //! A test's dev-dependency only: `tools/release-features.mjs` fails if a build that ships
 //! resolves this crate.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+pub mod scrub;
 
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
@@ -29,6 +32,43 @@ pub struct FakeForge {
     seen: Mutex<Vec<UpstreamRequest>>,
     unknown: Mutex<Vec<String>>,
     captured: AtomicUsize,
+    clock: Clock,
+    model: Mutex<Model>,
+}
+
+mod receive;
+pub use receive::{Change, RefEvent};
+
+/// **The fake's clock, which the test owns** (spec-verified-forge §3.1): it starts at zero and
+/// moves only when the test moves it. Nothing in the fake sleeps.
+#[derive(Default)]
+pub struct Clock(Mutex<Duration>);
+
+impl Clock {
+    /// The time since the fake was made, as the test has moved it.
+    #[must_use]
+    pub fn now(&self) -> Duration {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Moves the clock on by `by`.
+    pub fn advance(&self, by: Duration) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
+    }
+}
+
+/// What the model keeps besides git's own refs.
+#[derive(Default)]
+struct Model {
+    events: Vec<RefEvent>,
+    /// `(rule, reason)`: a branch a rule names is refused with its reason, as a ruleset or a
+    /// protected branch refuses it.
+    refusals: Vec<(String, String)>,
+    /// Values no request may carry, and a row for each request that did.
+    sentinels: Vec<String>,
+    saw: Vec<String>,
+    /// The token every git request must carry ([`FakeForge::expect_token`]).
+    token: Option<String>,
 }
 
 impl FakeForge {
@@ -59,7 +99,171 @@ impl FakeForge {
             seen: Mutex::new(Vec::new()),
             unknown: Mutex::new(Vec::new()),
             captured: AtomicUsize::new(0),
+            clock: Clock::default(),
+            model: Mutex::new(Model::default()),
         })
+    }
+
+    /// The clock the test owns.
+    #[must_use]
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    /// Every branch a push made, moved or deleted, in order.
+    #[must_use]
+    pub fn events(&self) -> Vec<RefEvent> {
+        self.model().events.clone()
+    }
+
+    /// Refuses a push to a branch `rule` names (`main`, or `release/*` for every branch under
+    /// `release/`), with `reason` in git's report-status, as a ruleset or a protected branch
+    /// does. A push that touches one is taken not at all, as a pre-receive hook takes it.
+    pub fn refuse(&self, rule: &str, reason: &str) {
+        self.model()
+            .refusals
+            .push((rule.to_owned(), reason.to_owned()));
+    }
+
+    /// Flags each request that carries `sentinel`, in its address, a header (a `Basic`
+    /// credential read as git sends it) or its body: [`Self::saw_what_it_must_not`].
+    pub fn must_not_see(&self, sentinel: &str) {
+        self.model().sentinels.push(sentinel.to_owned());
+    }
+
+    /// **Answers `401` to any git request whose `Authorization` does not carry `token`**
+    /// ([`authorization_carries`]), as a forge answers a request with no credential or another
+    /// one: a route that forwards a git request without the person's token is refused, as it
+    /// would be on github.com.
+    pub fn expect_token(&self, token: &str) {
+        self.model().token = Some(token.to_owned());
+    }
+
+    /// Each request that carried a value [`Self::must_not_see`] named, as `METHOD host/path` and
+    /// where in it: never the value itself.
+    #[must_use]
+    pub fn saw_what_it_must_not(&self) -> Vec<String> {
+        self.model().saw.clone()
+    }
+
+    /// The tip of `branch` in the forge's repo, or `None` where it has no such branch.
+    #[must_use]
+    pub fn tip(&self, branch: &str) -> Option<String> {
+        self.tips().remove(branch)
+    }
+
+    fn model(&self) -> MutexGuard<'_, Model> {
+        self.model.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every branch of the forge's repo, with its tip.
+    fn tips(&self) -> BTreeMap<String, String> {
+        let out = purlis_core::worktree::git::run_with_input(
+            &self.bare,
+            &[
+                "--git-dir=.",
+                "for-each-ref",
+                "--format=%(objectname) %(refname)",
+                "refs/heads/",
+            ],
+            Vec::new(),
+            GIT_TIME,
+        )
+        .expect("git ran");
+        String::from_utf8_lossy(&out.out)
+            .lines()
+            .filter_map(|line| {
+                let (tip, name) = line.split_once(' ')?;
+                Some((name.strip_prefix("refs/heads/")?.to_owned(), tip.to_owned()))
+            })
+            .collect()
+    }
+
+    /// Notes a request that carries a sentinel, and where it carries it.
+    fn watch_for_sentinels(&self, request: &UpstreamRequest) {
+        use base64::Engine as _;
+        let mut model = self.model();
+        if model.sentinels.is_empty() {
+            return;
+        }
+        let holds = |text: &str| model.sentinels.iter().any(|s| text.contains(s.as_str()));
+        let mut places = Vec::new();
+        if holds(&request.url) {
+            places.push("its address".to_owned());
+        }
+        for (name, value) in &request.headers {
+            let decoded = value
+                .strip_prefix("Basic ")
+                .and_then(|b| {
+                    base64::engine::general_purpose::STANDARD
+                        .decode(b.trim())
+                        .ok()
+                })
+                .map(|d| String::from_utf8_lossy(&d).into_owned())
+                .unwrap_or_default();
+            if holds(value) || holds(&decoded) {
+                places.push(format!("header {name}"));
+            }
+        }
+        if holds(&String::from_utf8_lossy(&request.body)) {
+            places.push("its body".to_owned());
+        }
+        if !places.is_empty() {
+            let row = format!(
+                "{} {}: {}",
+                request.method,
+                path_of(&request.url),
+                places.join(", ")
+            );
+            model.saw.push(row);
+        }
+    }
+
+    /// A push: refused in Rust where a rule names one of its branches, else taken by git, and
+    /// the branches it moved kept as ref events.
+    fn receive(&self, body: &[u8]) -> Reply {
+        let refused = receive::commands(body).and_then(|(commands, side_band)| {
+            let model = self.model();
+            let reason_of = |branch: &str| {
+                model
+                    .refusals
+                    .iter()
+                    .find(|(rule, _)| receive::names(rule, branch))
+                    .map(|(_, reason)| reason.clone())
+            };
+            let any = commands.iter().any(|c| {
+                c.name
+                    .strip_prefix("refs/heads/")
+                    .is_some_and(|b| reason_of(b).is_some())
+            });
+            any.then(|| receive::refused(&commands, &reason_of, side_band))
+        });
+        if let Some(report) = refused {
+            return Reply::new(200, "application/x-git-receive-pack-result", report);
+        }
+        let before = self.tips();
+        let reply = self.git("git-receive-pack", false, body);
+        let changed = receive::events(&before, &self.tips(), self.clock.now());
+        self.model().events.extend(changed);
+        reply
+    }
+
+    /// `GET repos/acme/app/git/ref/heads/<branch>`, as GitHub answers it.
+    fn branch_ref(&self, branch: &str) -> Reply {
+        match self.tip(branch) {
+            Some(sha) => Self::json(
+                &serde_json::json!({
+                    "ref": format!("refs/heads/{branch}"),
+                    "object": {"sha": sha, "type": "commit"},
+                })
+                .to_string(),
+            ),
+            None => Reply::new(
+                404,
+                "application/json",
+                br#"{"message":"Not Found","documentation_url":"https://docs.github.com/rest/git/refs#get-a-reference","status":"404"}"#.to_vec(),
+            ),
+        }
     }
 
     /// The bare repo the forge serves `acme/app` from: a test reads or moves its refs here.
@@ -149,10 +353,17 @@ impl FakeForge {
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(Path::new(&dir).join(format!("{n:03}.json")), &request.body);
         }
+        if path.contains(".git/") && !self.carries_the_token(request) {
+            return Reply::new(
+                401,
+                "application/json",
+                br#"{"message":"Requires authentication"}"#.to_vec(),
+            );
+        }
         match (request.method.as_str(), path) {
             ("GET", "api.github.com/user") => Self::json(r#"{"login":"octocat","id":1}"#),
             ("GET", "api.github.com/repos/acme/app") => Self::json(
-                r#"{"id":1,"name":"app","full_name":"acme/app","default_branch":"main","private":false}"#,
+                r#"{"id":41,"name":"app","full_name":"acme/app","default_branch":"main","private":false}"#,
             ),
             // A repo with no README: GitHub's own answer, not an unknown path.
             ("GET", "api.github.com/repos/acme/app/readme") => Reply::new(
@@ -199,11 +410,22 @@ impl FakeForge {
             ("POST", "github.com/acme/app.git/git-upload-pack") => {
                 self.git("git-upload-pack", false, &request.body)
             }
-            ("POST", "github.com/acme/app.git/git-receive-pack") => {
-                self.git("git-receive-pack", false, &request.body)
+            ("POST", "github.com/acme/app.git/git-receive-pack") => self.receive(&request.body),
+            ("GET", p) if p.starts_with(BRANCH_REF) => {
+                self.branch_ref(&p[BRANCH_REF.len()..].replace("%2F", "/"))
             }
             (method, path) => self.unknown_path(method, path),
         }
+    }
+
+    /// Whether `request` carries the token [`Self::expect_token`] named, where it named one.
+    fn carries_the_token(&self, request: &UpstreamRequest) -> bool {
+        let Some(token) = self.model().token.clone() else {
+            return true;
+        };
+        request.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("authorization") && authorization_carries(value, &token)
+        })
     }
 
     /// A request with no answer: a `404` whose body names it, and an unknown row.
@@ -223,6 +445,7 @@ impl FakeForge {
 
 impl Upstream for FakeForge {
     fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
+        self.watch_for_sentinels(&request);
         let reply = self.answer(&request);
         self.seen().push(request);
         Ok(UpstreamResponse {
@@ -234,6 +457,29 @@ impl Upstream for FakeForge {
             body: Box::new(std::io::Cursor::new(reply.body)),
         })
     }
+}
+
+/// **Whether the `Authorization` value `value` carries `token`**: plainly (`token <t>`,
+/// `Bearer <t>`), or as the password of a `Basic` pair, as git sends it.
+#[must_use]
+pub fn authorization_carries(value: &str, token: &str) -> bool {
+    use base64::Engine as _;
+    value
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|credential| credential == token)
+        || value
+            .strip_prefix("Basic ")
+            .and_then(|b| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(b.trim())
+                    .ok()
+            })
+            .is_some_and(|d| {
+                String::from_utf8_lossy(&d)
+                    .split_once(':')
+                    .is_some_and(|(_, password)| password == token)
+            })
 }
 
 /// A finished job, as GitLab answers one.
@@ -305,6 +551,15 @@ fn graphql_answer(body: &str) -> String {
         return r#"{"data":{"viewer":{"login":"octocat"}}}"#.to_string();
     }
     format!(r#"{{"data":{{"repository":{repo}}}}}"#)
+}
+
+/// Where GitHub answers a branch's ref: the branch's name follows.
+const BRANCH_REF: &str = "api.github.com/repos/acme/app/git/ref/heads/";
+
+/// A request's host and path: its scheme and query left out.
+fn path_of(url: &str) -> &str {
+    let path = url.split_once("://").map_or(url, |(_, rest)| rest);
+    path.split_once('?').map_or(path, |(p, _)| p)
 }
 
 /// How long one git call of the fake forge may take.
@@ -408,3 +663,6 @@ mod tests {
         assert!(body.contains("refs/heads/main"), "{body}");
     }
 }
+
+#[cfg(test)]
+mod model_tests;

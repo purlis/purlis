@@ -265,6 +265,15 @@ impl Schedule {
     /// joined scope may be wider than any fresh part (a whole workspace), so one fresh trigger
     /// for a folder must not make the open sweep ask of every ahead branch (D6.10, C51). Phase
     /// 3's B3 gives the person's acts their own fresh reading.
+    ///
+    /// **Nor does a folder's fresh trigger widen a fresh sweep of every folder** (review of
+    /// #8868): a merge told while a run is out, with the shown timer due, would otherwise ask
+    /// `by_head` of every ahead branch whose answer the cache lacks. Joined, they run cache
+    /// only, and the merge's folders, still due until a fresh run answers them, are handed on
+    /// again at the repo's next read. The rule is any fresh `Folders` part's, not only a
+    /// merge's: a `ChatClosed`, `You` or `Prune` on a folder folded into the shown timer's
+    /// sweep runs cache only too, and is asked of at the timer's next fresh run, at most one
+    /// interval later. The shown timer alone still asks of every ahead folder the cache lacks.
     fn queue(&mut self, pending: Pending, at: Timestamp) {
         self.queued = Some(match self.queued.take() {
             None => Queued { pending, at },
@@ -284,19 +293,29 @@ impl Schedule {
                     } else {
                         queued.pending.trigger
                     },
-                    scope: joined(queued.pending.scope, pending.scope),
                     forge: if queued.pending.forge == Freshness::Fresh
                         && pending.forge == Freshness::Fresh
+                        && !widens(&queued.pending.scope, &pending.scope)
                     {
                         Freshness::Fresh
                     } else {
                         Freshness::CacheOnly
                     },
+                    scope: joined(queued.pending.scope, pending.scope),
                 },
                 at: queued.at.min(at),
             },
         });
     }
+}
+
+/// Whether joining `a` and `b` reads more folders than one of them names: a whole workspace
+/// beside named folders.
+fn widens(a: &Scope, b: &Scope) -> bool {
+    matches!(
+        (a, b),
+        (Scope::Every { .. }, Scope::Folders(_)) | (Scope::Folders(_), Scope::Every { .. })
+    )
 }
 
 /// **Two scopes as one**: every folder of each workspace either names in full, and each other
