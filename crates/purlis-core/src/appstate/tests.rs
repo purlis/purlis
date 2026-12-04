@@ -685,3 +685,77 @@ fn a_state_folder_beside_a_workspace_with_no_records_stays_unconfirmed_after_the
         Some(crate::skills::levels::UNCONFIRMED)
     );
 }
+
+/// A project at `old` with removal records of its own in `data`: an intent record, a trash
+/// entry holding a link, a Removed month, the folders seen, the sweep's consent and its clock.
+fn removals_at(data: &Path, old: &Path) -> crate::reopen::CloneSeat {
+    let was = made_in(data, old).unwrap();
+    write(&was.join("removing/01KBX7Q3M2N4P5R6S7T8V9W0XY.jsonl"), "{\"marked\":1}\n");
+    write(
+        &was.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/README.md"),
+        "one\n",
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        "README.md",
+        was.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/link"),
+    )
+    .unwrap();
+    write(&was.join("removed-folders/alpha/2026-11.jsonl"), "{\"old\":1}\n");
+    write(&was.join("folders-seen.json"), "{\"seen\":1}");
+    write(&was.join("sweep-consent.json"), "{\"yes\":true}");
+    write(&was.join("clock.json"), "{\"at\":1}");
+    crate::reopen::CloneSeat::of(old, None)
+}
+
+/// **R-152, R-528: a move carries the removals under way and their records, and a copy none**
+/// (A4.2, #8160): the intent records and each trash entry whole, links and all, by one rename;
+/// Removed's months added to any of the same name; the folders seen. Never the person's consent
+/// to the sweep, which they give again, nor its clock.
+#[test]
+fn a_move_carries_the_removals_and_a_copy_keeps_none() {
+    let data = tempfile::tempdir().unwrap();
+    let old = project();
+    let was = removals_at(data.path(), old.path());
+    let new = moved_to(old.path());
+    std::fs::remove_dir_all(old.path()).unwrap();
+    let root = new.path();
+    // The new key already holds a Removed month of the same name.
+    let here = made_in(data.path(), root).unwrap();
+    write(&here.join("removed-folders/alpha/2026-11.jsonl"), "{\"new\":1}\n");
+    let moved = follow_arrival_in(data.path(), root, &was, Arrived::Moved);
+    assert!(moved.left.is_empty(), "{:?}", moved.left);
+    assert!(here.join("removing/01KBX7Q3M2N4P5R6S7T8V9W0XY.jsonl").is_file());
+    let entry = here.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one");
+    assert!(entry.join("README.md").is_file(), "{moved:?}");
+    #[cfg(unix)]
+    assert!(
+        std::fs::symlink_metadata(entry.join("link"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "a link in an entry moves as a link"
+    );
+    let month = std::fs::read_to_string(here.join("removed-folders/alpha/2026-11.jsonl")).unwrap();
+    assert!(month.contains("{\"new\":1}") && month.contains("{\"old\":1}"), "{month}");
+    assert_eq!(
+        std::fs::read_to_string(here.join("folders-seen.json")).unwrap(),
+        "{\"seen\":1}"
+    );
+    assert!(!here.join("sweep-consent.json").exists(), "consent is asked again");
+    assert!(!here.join("clock.json").exists());
+
+    // A copy: the original keeps every one of them, the copy none.
+    let data = tempfile::tempdir().unwrap();
+    let original = project();
+    let was = removals_at(data.path(), original.path());
+    let copy = moved_to(original.path());
+    made_in(data.path(), copy.path()).unwrap();
+    follow_arrival_in(data.path(), copy.path(), &was, Arrived::Copied);
+    let theirs = in_data(data.path(), original.path());
+    let mine = in_data(data.path(), copy.path());
+    for name in ["removing", "trash", "removed-folders", "folders-seen.json"] {
+        assert!(theirs.join(name).exists(), "the original keeps {name}");
+        assert!(!mine.join(name).exists(), "the copy has no {name}");
+    }
+}
