@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796371160876,
+  "lastUpdate": 1796372674727,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68250,6 +68250,48 @@ window.BENCHMARK_DATA = {
             "value": 101.814292,
             "unit": "ms",
             "extra": "median of 5 runs: 100.345, 101.474, 101.814, 101.880, 103.208 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08cde87ef1c4176ef27e086c2be17e032536736f",
+          "message": "Forge live A5: the nightly proves the rulesets each night, warns before the token expires, and says forge-unavailable (#8835) (#8895)\n\n* Forge live A5: the nightly's enforcement probe, the token's renewal warning and forge-unavailable (#8835)\n\nThe token pushes probe/<run_id> and the tag probe-<run_id> to api and queue; a\nruleset must refuse all four. An accepted push turns the night red and names\nthe ref (tools/forge-live-probe.mjs, unit-tested). forges.md says what the\noperator provisions beyond #8860. owners_to_create_under and ruleset_protects\nrun live (NOT_LIVE 16 -> 14). A manifest test keeps forge-live-* environments\nto forge-live.yml.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z079NKJ8ZYHFC8H6N0KH3X\nPurlis-Persona: steward\n\n* Forge live A5: the probe's gate fails closed, a lost push is checked with ls-remote, the helper is GitHub's only (#8835)\n\n- forge-live.yml: on GitHub the toolchain, build and cases run only on the\n  probe's go=true, so a skipped probe lets no case run. The release-manifest\n  test pins the probe's own if line and refuses continue-on-error anywhere.\n- forge-live-probe.mjs: a push whose answer was lost is checked with git\n  ls-remote through the same credential; a ref that is there is accepted (red),\n  one that cannot be checked is named as \"may exist\".\n- The credential helper is scoped to https://github.com.\n- An API 403/429 that is rate limiting (x-ratelimit-remaining: 0 or\n  retry-after) is forge-unavailable, not a refused token.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z3NEKF8AEEG1MYNP8C8GHQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T07:34:53Z",
+          "tree_id": "c1b120911946d82f33352827be4c6829cdd33df2",
+          "url": "https://github.com/purlis/purlis/commit/08cde87ef1c4176ef27e086c2be17e032536736f"
+        },
+        "date": 1796372667173,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.551938,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.538, 0.551, 0.552, 0.554, 0.560 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.354568500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.146, 16.182, 16.355, 16.396, 16.497 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.44198349999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.955, 101.155, 102.442, 102.727, 103.000 ms"
           }
         ]
       }
