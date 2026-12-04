@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796419513825,
+  "lastUpdate": 1796420765803,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69090,6 +69090,48 @@ window.BENCHMARK_DATA = {
             "value": 101.605163,
             "unit": "ms",
             "extra": "median of 5 runs: 100.040, 101.019, 101.605, 101.867, 102.167 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "15a7b58a8fe8360e6d2001cf78ce78286efb316a",
+          "message": "measure: assert not yet quiet before each folder's due, then step to each under then_idle (#9001) (#9003)\n\nThe test moved the clock to 88 s with a bare advance and asserted p0, due at\n85 s, was not walked again: that held only when the test thread beat the\nworker (9 in 800 under contention; red in #8981's merge group).\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M914MA9SB5Q41V75FTSR0VP3\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T19:24:41Z",
+          "tree_id": "55f1a9677ea370f412157482b8c6a493bb662a48",
+          "url": "https://github.com/purlis/purlis/commit/15a7b58a8fe8360e6d2001cf78ce78286efb316a"
+        },
+        "date": 1796420756861,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6992674999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.665, 0.684, 0.699, 0.707, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.527407500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.358, 16.426, 16.527, 16.556, 16.767 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.79283950000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.798, 101.596, 101.793, 101.806, 103.588 ms"
           }
         ]
       }
