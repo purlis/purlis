@@ -1,27 +1,31 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **A removal's mark started or ended** (#8803, R-033): a `marked`, `released`, `removed`,
-//! `deleted` or `set_aside` line was written. Whoever holds the project is told the workspace's
-//! open marks as the intent record now reads them (F1.2's `view_marks`), so the Repos view's
-//! Removing row follows with no poll: the app hands them to its sweeper as a `Heard`, and the
+//! **A removal's mark started or ended** (#8803, R-033): a line that changes what the Repos
+//! view reads of a workspace's open marks was written (`marked`, `released`, `removed`,
+//! `deleted` or `set_aside`). Whoever holds the project is told the workspace's name, and
+//! nothing more: it reads the marks itself, in order with every other read of them
+//! ([`crate::sweep::sweeper::MarksReads`]), so the Removing row follows with no poll and the
 //! model's event follows (R-301).
 //!
+//! **The telling is a signal, never work** (R-113): a `marked` line is written under the
+//! workspace's claims lock, which is held over one small read and one append. So the writer's
+//! thread scans no mark and takes no lock to tell: its records took who is told when they were
+//! built, before the claims lock ([`crate::sweep::intent::StateRecords::with_plane`]), and the
+//! one told only hands the name on (the project's sweeper sends it down a channel).
+//!
 //! In-process only, keyed by the project's root as its holder resolved it, as
-//! [`crate::foldermoved`] is: only records that know their project's root tell
-//! ([`crate::sweep::intent::StateRecords::with_plane`]), which every removal path's records
-//! do ([`crate::prune::records_for`]). A `purlis` run in another process tells no one here;
-//! the sweeper reads its marks with the workspace's next listing.
+//! [`crate::foldermoved`] is: only records that know their project's root tell, which every
+//! removal path's records do ([`crate::prune::records_for`]). A `purlis` run in another
+//! process tells no one here; the sweeper reads every workspace's marks as each run begins.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-use crate::reposmodel::Marked;
-use crate::sweep::Folder;
-
-/// Who is told a workspace's open marks moved: its name, and its open marks, by folder.
-pub type Told = Arc<dyn Fn(&str, &[(Folder, Marked)]) + Send + Sync>;
+/// Who is told a workspace's open marks moved: its name. It must only take note and return,
+/// with no lock and no read: it may be called under the workspace's claims lock.
+pub type Told = Arc<dyn Fn(&str) + Send + Sync>;
 
 static TOLD: LazyLock<Mutex<HashMap<PathBuf, Told>>> = LazyLock::new(Mutex::default);
 
@@ -60,7 +64,8 @@ pub fn tell_when_marks_move(root: &Path, told_of: Told) -> Telling {
     }
 }
 
-/// Who is told of the project at `root`, where anyone is: the caller reads the marks only then.
+/// Who is told of the project at `root`, where anyone is: asked when records are built, never
+/// while a mark is written.
 pub(crate) fn told_of(root: &Path) -> Option<Told> {
     told().get(root).cloned()
 }
@@ -70,7 +75,7 @@ mod tests {
     use super::*;
 
     fn a_telling() -> Told {
-        Arc::new(|_: &str, _: &[(Folder, Marked)]| {})
+        Arc::new(|_: &str| {})
     }
 
     #[test]

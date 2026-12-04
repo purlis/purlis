@@ -182,6 +182,9 @@ pub struct StateRecords {
     project: Option<PathBuf>,
     /// The project's root, which a [`PlaceRoot::Plane`] place is relative to.
     plane: Option<PathBuf>,
+    /// Who is told a workspace's open marks moved (#8803), as the registry had it when
+    /// [`Self::with_plane`] named the project: none for records with no project root.
+    told: Option<crate::marksmoved::Told>,
     volume: Arc<dyn Volume>,
     reserve: u64,
 }
@@ -208,6 +211,7 @@ impl StateRecords {
             state: state.to_path_buf(),
             project: None,
             plane: None,
+            told: None,
             volume,
             reserve,
         }
@@ -222,7 +226,12 @@ impl StateRecords {
 
     /// The same records, with the project's root `plane`, which an entry set aside where it
     /// stands ([`PlaceRoot::Plane`], A3b.2) is read against.
+    ///
+    /// They also take who holds the project now ([`crate::marksmoved`]): each line that starts
+    /// or ends a mark tells it the workspace, with no lock and no read while the line is
+    /// written, which may be under the workspace's claims lock (R-113).
     pub fn with_plane(mut self, plane: &Path) -> Self {
+        self.told = crate::marksmoved::told_of(plane);
         self.plane = Some(plane.to_path_buf());
         self
     }
@@ -401,6 +410,16 @@ impl StateRecords {
     /// R-629). A mark that cannot be read, where it names its folder, reads as that folder's
     /// open removal, never the person's (review of #8604).
     pub fn view_marks(&self, ws: &str) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        self.view_marks_of(&[ws])
+    }
+
+    /// **[`Self::view_marks`] of each of `wss`, in one scan** (#8803): the open marks of every
+    /// workspace named, read once however many there are.
+    pub fn view_marks_of(
+        &self,
+        wss: &[&str],
+    ) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        crate::forklock::counting::note_a_mark_scan();
         Ok(self
             .marks()?
             .into_iter()
@@ -420,38 +439,26 @@ impl StateRecords {
                     )
                 }),
             })
-            .filter(|(folder, _)| folder.ws == ws)
+            .filter(|(folder, _)| wss.contains(&folder.ws.as_str()))
             .collect())
     }
 
-    /// **Tells whoever holds the project `ws`'s open marks** (#8803, [`crate::marksmoved`]),
-    /// where a line of `kind` starts or ends one, or sets its folder aside: the lines between
-    /// change nothing the view reads. Nothing is read where these records know no project root
-    /// or nobody holds it. Marks that cannot be read tell nothing: the row stays as it was
-    /// drawn, and the sweeper reads them again with the workspace's next listing.
+    /// **Tells whoever holds the project that `ws`'s open marks moved** (#8803,
+    /// [`crate::marksmoved`]), where a line of `kind` changes what [`Self::view_mark`] reads.
+    /// Only the name: no lock is taken and nothing is read, since a `marked` line is written
+    /// under the workspace's claims lock (R-113). Nothing where these records know no project
+    /// root or nobody held it when they were built.
     fn tell_marks(&self, ws: &str, kind: StepKind) {
-        if !matches!(
-            kind,
-            StepKind::Marked
-                | StepKind::Released
-                | StepKind::Removed
-                | StepKind::Deleted
-                | StepKind::SetAside
-        ) {
+        if !changes_the_view(kind) {
             return;
         }
-        let Some(told) = self.plane.as_deref().and_then(crate::marksmoved::told_of) else {
-            return;
-        };
-        match self.view_marks(ws) {
-            Ok(marks) => told(ws, &marks),
-            Err(why) => {
-                tracing::warn!(%why, "purlis: the open removal marks were not read for the Repos view");
-            }
+        if let Some(told) = &self.told {
+            told(ws);
         }
     }
 
-    /// One mark's lines as the view reads them; `None` where it is no open removal.
+    /// One mark's lines as the view reads them; `None` where it is no open removal. What it
+    /// reads moves only with a line [`changes_the_view`] names: keep the two together.
     fn view_mark(&self, lines: &[IntentLine]) -> Option<(Folder, crate::reposmodel::Marked)> {
         let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
             return None;
@@ -882,6 +889,31 @@ impl Records for StateRecords {
 }
 
 /// The folder a mark's lines name: its `marked`'s or its `clearing`'s.
+/// **Whether a line of `kind` changes what the Repos view reads of its mark**
+/// (`StateRecords::view_mark`'s rules, #8803): `marked` opens it, a `removed` anywhere or a
+/// last `released` or `deleted` ends it, and `set_aside` gives it its note. Every other line
+/// leaves it as it was, and tells no one.
+pub fn changes_the_view(kind: StepKind) -> bool {
+    match kind {
+        StepKind::Marked
+        | StepKind::Removed
+        | StepKind::Released
+        | StepKind::Deleted
+        | StepKind::SetAside => true,
+        StepKind::GitRemoving
+        | StepKind::Moved
+        | StepKind::Branch
+        | StepKind::InPlace
+        | StepKind::Deleting
+        | StepKind::Emptied
+        | StepKind::ForwardFailed
+        | StepKind::DeleteAsked
+        | StepKind::Clearing
+        | StepKind::ClearingEntry
+        | StepKind::Cleared => false,
+    }
+}
+
 fn folder_of(lines: &[IntentLine]) -> Option<Folder> {
     match &lines.first()?.step {
         Step::Marked(marked) => Some(marked.folder()),

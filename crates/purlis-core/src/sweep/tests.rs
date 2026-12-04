@@ -879,3 +879,76 @@ fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() 
     let open: Vec<&str> = seen.marks.keys().map(|f| f.piece.as_str()).collect();
     assert_eq!(open, ["two", "three"]);
 }
+
+/// **A read of a workspace's open marks begun before another never undoes it** (#8803, R-033;
+/// the #8929 review's Must 2): a mark written and told while an older read is still scanning is
+/// kept by the newer read, and the older one, applied after it, changes nothing. The same for a
+/// release told while an older read that still holds the mark is out.
+#[test]
+fn a_read_of_the_open_marks_begun_earlier_never_undoes_a_later_one() {
+    use std::sync::{Mutex, mpsc};
+    let at = jiff::Timestamp::from_second(1).unwrap();
+    let one = Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "one".to_owned(),
+    };
+    let removing = crate::reposmodel::Marked {
+        by_you: true,
+        set_aside: None,
+        path_gone: false,
+    };
+    let alpha = ["alpha".to_owned()];
+    let open = |seen: &Mutex<sweeper::Seen>| -> Vec<Folder> {
+        seen.lock().unwrap().marks.keys().cloned().collect()
+    };
+    // `before` is what the earlier read scans; `after` what the later one, begun while the
+    // earlier was out, scans.
+    let reads = sweeper::MarksReads::default();
+    let interleaved = |seen: &Mutex<sweeper::Seen>,
+                       before: Vec<(Folder, crate::reposmodel::Marked)>,
+                       after: Vec<(Folder, crate::reposmodel::Marked)>| {
+        let (scanning, scanned) = mpsc::channel();
+        let (go, gone) = mpsc::channel();
+        let (wss, reads) = (&alpha, &reads);
+        std::thread::scope(|threads| {
+            let earlier = threads.spawn(move || {
+                reads.read(
+                    seen,
+                    wss,
+                    || {
+                        scanning.send(()).unwrap();
+                        gone.recv().unwrap();
+                        Ok(before)
+                    },
+                    at,
+                )
+            });
+            scanned.recv().unwrap();
+            assert!(
+                reads.read(seen, &alpha, || Ok(after), at),
+                "the later read keeps its own"
+            );
+            go.send(()).unwrap();
+            assert!(
+                !earlier.join().unwrap(),
+                "the earlier read, applied last, changes nothing"
+            );
+        });
+    };
+
+    let seen = Mutex::new(sweeper::Seen::default());
+    interleaved(&seen, Vec::new(), vec![(one.clone(), removing.clone())]);
+    assert_eq!(
+        open(&seen),
+        std::slice::from_ref(&one),
+        "a mark told meanwhile stays"
+    );
+
+    interleaved(&seen, vec![(one.clone(), removing)], Vec::new());
+    assert_eq!(
+        open(&seen),
+        Vec::<Folder>::new(),
+        "a release told meanwhile stays"
+    );
+}

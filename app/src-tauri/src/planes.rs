@@ -3234,35 +3234,6 @@ impl Held {
         }
     }
 
-    /// **`ws`'s open removal marks moved: a mark started or ended** (#8803, R-033): its
-    /// sweeper keeps them as heard, and the Repos view's event follows (R-301). Told on the
-    /// thread that wrote the mark, never the sweeper's: its runs' records tell no one, so the
-    /// sweeper's lock here never waits on its own thread.
-    fn marks_moved(
-        &self,
-        ws: &str,
-        marks: &[(purlis_core::sweep::Folder, purlis_core::reposmodel::Marked)],
-    ) {
-        let kept = match self
-            .sweeper
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            Some(sweeper) => {
-                sweeper.heard(purlis_core::sweep::Heard::Marks {
-                    ws: ws.to_owned(),
-                    marks: marks.to_vec(),
-                });
-                true
-            }
-            None => false,
-        };
-        if kept {
-            self.repos_model_moved();
-        }
-    }
-
     /// How many folders a cut or a claim had its sweeper read again.
     #[cfg(test)]
     pub(crate) fn folders_read_again(&self) -> usize {
@@ -4800,20 +4771,26 @@ impl Planes {
                         }
                     }),
                 ));
-            // A mark's start or end reaches the Repos view's model as it is written (#8803).
+            // A mark's start or end reaches the Repos view's model (#8803): its line hands the
+            // workspace to the sweeper, which reads its marks in order and tells the model.
             let told = Arc::downgrade(&held);
+            let teller = held
+                .sweeper
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|sweeper| {
+                    sweeper.marks_teller(Arc::new(move || {
+                        if let Some(held) = told.upgrade() {
+                            held.repos_model_moved();
+                        }
+                    }))
+                });
             *held
                 .marks_told
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) =
-                Some(purlis_core::marksmoved::tell_when_marks_move(
-                    held.root(),
-                    Arc::new(move |ws, marks| {
-                        if let Some(held) = told.upgrade() {
-                            held.marks_moved(ws, marks);
-                        }
-                    }),
-                ));
+                .unwrap_or_else(PoisonError::into_inner) = teller
+                .map(|teller| purlis_core::marksmoved::tell_when_marks_move(held.root(), teller));
         }
         // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
         // plane closed meanwhile is not kept alive for it.

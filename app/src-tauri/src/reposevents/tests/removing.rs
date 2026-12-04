@@ -40,7 +40,8 @@ fn a_mark_reads_removing_with_its_bytes_out_and_its_release_reads_as_before() {
         .telling_sweeper(crate::sweeper::counted_measuring(
             Arc::clone(&clock) as _,
             model::a_scope(),
-            project.state.clone(),
+            // The app state its marks are written to, as the app's own sweeper's is.
+            purlis_core::appstate::made(&project.root).expect("its app state"),
             Some(Arc::new(Open(Arc::new(Mutex::new(OpenChats::nobody()))))),
             crate::sweeper::Measuring {
                 measure: Arc::new(FourKib),
@@ -81,12 +82,8 @@ fn a_mark_reads_removing_with_its_bytes_out_and_its_release_reads_as_before() {
     )
     .expect("marked")
     .expect("recorded");
-    // Told as its line is written, on this thread: nothing waits for a poll.
-    assert_eq!(
-        held.with_repos_events(Emitter::told),
-        Some(4),
-        "the mark's start told the model"
-    );
+    // Its line hands the workspace to the sweeper, which reads its marks and tells the model:
+    // nothing waits for a poll.
     after_the_run(&planes, &plane, &clock, 4);
 
     let removing = crate::reposmodel::of_held(&held);
@@ -112,11 +109,6 @@ fn a_mark_reads_removing_with_its_bytes_out_and_its_release_reads_as_before() {
 
     // Its folder is still at its place: the mark ends `released`.
     marking.ended(&root, false, now).expect("released");
-    assert_eq!(
-        held.with_repos_events(Emitter::told),
-        Some(5),
-        "the mark's end told the model"
-    );
     after_the_run(&planes, &plane, &clock, 5);
 
     let after = crate::reposmodel::of_held(&held);
@@ -132,6 +124,11 @@ fn a_mark_reads_removing_with_its_bytes_out_and_its_release_reads_as_before() {
     );
     let sent_now = sent.of(&plane);
     assert_eq!(sent_now.len(), events + 2, "one event: {sent_now:#?}");
+    assert_eq!(
+        held.with_repos_events(Emitter::told),
+        Some(5),
+        "each of the mark's start and end told the model once"
+    );
     assert_eq!(
         upserted(sent_now.last().expect("an event")),
         [(Some("one".to_owned()), proposed)]
