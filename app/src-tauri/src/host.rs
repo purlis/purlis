@@ -162,6 +162,10 @@ pub struct Named {
     pub size: Size,
     /// Marked as its program is asked to run there (#4781), shared with whoever started it.
     pub asked_to_run: AskedToRun,
+    /// Its forge route on this desktop, made for its runner, where it has one (1.107, #8734): the
+    /// runner opens doors for its chat from it, and carries each of its forge connections back
+    /// to the route on a forge stream.
+    pub forge: Option<purlis_session_protocol::forge::Forwarded>,
 }
 
 /// **What a chat's start on a runner names of its profile's settings** (1.99, #7863, ADR 0078 as
@@ -250,6 +254,9 @@ pub struct Composed {
     /// The runner it started on, as `<pool>/<runner>` where its link names the runner, or its
     /// pool alone: `None` where the link reaches no pool's runner.
     pub runner: Option<String>,
+    /// Its start carried a forge route its host is too old to read (#8734): the route on this
+    /// desktop serves nothing, and is let go of.
+    pub forge_ignored: bool,
 }
 
 /// **A chat that moves between this machine and a runner** (#2048): where it works, the profile
@@ -2089,6 +2096,7 @@ pub(crate) mod pretend {
                 armed_skills: lock(&self.seen.composed_armed).clone(),
                 skills_not_there,
                 runner,
+                forge_ignored: false,
             })
         }
         fn move_ahead(&self, pool: &str, workspace: &str) -> Result<(), String> {

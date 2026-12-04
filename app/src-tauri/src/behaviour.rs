@@ -2380,6 +2380,7 @@ fn without_claudes_sandbox_here(target: &Target) -> bool {
 /// A chat named by the profile `work` and the persona `steward`, told `first_message`.
 fn named(first_message: &str, without_sandbox: bool) -> crate::host::Named {
     crate::host::Named {
+        forge: None,
         runner: None,
         its_code_is_there: false,
         runs_on: None,

@@ -567,6 +567,15 @@ pub struct Connection {
     ending_browsers: Mutex<Option<EndingBrowsers>>,
 }
 
+/// **Whether a start's forge route goes unread by a host of `version`** (#8734): one before
+/// [`session::CARRIES_FORGE_ROUTE`] ignores it, and the route made for it serves nothing.
+fn ignores_its_forge_route(
+    version: purlis_session_protocol::version::Version,
+    carried: bool,
+) -> bool {
+    carried && version < session::CARRIES_FORGE_ROUTE
+}
+
 /// **Whether a host lists every program it holds for the window on a link** (`ProgramsOf`,
 /// #8805): one of `version` 1.39 or later (#2025), to a link not `relayed`, or `named` to it.
 /// A host lists no browser to an older link and nothing to an unnamed relayed one.
@@ -4351,6 +4360,14 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 /// to), or refused.
 async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
+    // The runner this link reached, looked up at its first forge stream and kept for the link.
+    #[cfg(feature = "forge-wiring")]
+    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new(move || {
+        let config = purlis_core::machine::config_root()?;
+        crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+    }));
+    #[cfg(not(feature = "forge-wiring"))]
+    let link = reached;
     while let Ok(stream) = views.accept().await {
         let reader = match viewer.accept_any(stream).await {
             Ok(Opened::View(reader)) => reader,
@@ -4363,7 +4380,7 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
                 continue;
             }
             Ok(Opened::Forge(header, stream)) => {
-                serve_forge_stream(reached.clone(), header, stream);
+                serve_forge_stream(&link, header, stream);
                 continue;
             }
             Err(_) => continue,
@@ -4384,25 +4401,29 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
 }
 
 /// **A runner chat's forge call** (#8734): served on a task of its own through this window's
-/// routes, as sent by the runner `reached` names, or answered refused.
+/// routes, as sent by the runner `link` reached, or answered refused.
+#[cfg(feature = "forge-wiring")]
 fn serve_forge_stream(
-    reached: Option<String>,
+    link: &Arc<crate::forgeroute::forwarded::LinkPeer>,
     header: purlis_session_protocol::forge::Header,
     stream: purlis_session_protocol::link::Stream,
 ) {
-    #[cfg(feature = "forge-wiring")]
+    let link = Arc::clone(link);
     tokio::spawn(crate::forgeroute::forwarded::serve(
         crate::forgeroute::routes(),
-        move || {
-            let config = purlis_core::machine::config_root()?;
-            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
-        },
+        move || link.peer(),
         header,
         stream,
     ));
-    // Without the forge route in this build, the stream is dropped, which ends it for the runner.
-    #[cfg(not(feature = "forge-wiring"))]
-    let _ = (reached, header, stream);
+}
+
+/// Without the forge route in this build, the stream is dropped, which ends it for the runner.
+#[cfg(not(feature = "forge-wiring"))]
+fn serve_forge_stream(
+    _: &Option<String>,
+    _: purlis_session_protocol::forge::Header,
+    _: purlis_session_protocol::link::Stream,
+) {
 }
 
 /// Draw one stream of a view into its pane, each chunk handed over as the bytes it is (#4745),
@@ -6761,6 +6782,8 @@ impl SessionHost for HostedSessions {
                 Vec::new()
             },
             confinement: confinement.clone(),
+            // Its forge route on this desktop, which its runner opens its doors from (#8734).
+            forge: named.forge.clone(),
             ..StartProgram::of(project, ProgramKind::Harness)
         };
         let unheard = |confinement: &Option<String>| {
@@ -6768,6 +6791,7 @@ impl SessionHost for HostedSessions {
                 link.unhear(confinement);
             }
         };
+        let forge_ignored = ignores_its_forge_route(link.version(), named.forge.is_some());
         // How the host applied the sandbox to the run it composed, by its own record (#2692).
         let Begun {
             id,
@@ -6797,6 +6821,7 @@ impl SessionHost for HostedSessions {
                 armed_skills,
                 skills_not_there,
                 runner,
+                forge_ignored,
             });
         };
         let held = HeldInTheHost::new(confinement, Arc::clone(&link), true);
@@ -6820,6 +6845,7 @@ impl SessionHost for HostedSessions {
             armed_skills,
             skills_not_there,
             runner,
+            forge_ignored,
         })
     }
 
