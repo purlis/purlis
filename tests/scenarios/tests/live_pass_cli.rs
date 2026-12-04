@@ -45,14 +45,37 @@ fn chat_682_path() -> PathBuf {
     root().join("tests/fixtures/chat-682-b0.json")
 }
 
+/// Chat 682's B0 log as JSON, without M-PRB-06's two failures from #6676 (`require[2]`,
+/// `forbid[1]`: spooled lines lost their args digest). The record is from a build before #7319,
+/// which made spooled calls carry the digest; #6676 closed and its marks went, so those two now
+/// fail the cell unpinned (`cells.rs`, `b0_judges_chat_682s_record_as_the_record_says`). These
+/// tests are about the command line, so they read the record with only the open issues' failures.
+fn chat_682_log() -> Value {
+    let mut value: Value =
+        serde_json::from_str(&fs::read_to_string(chat_682_path()).unwrap()).unwrap();
+    value["cells"]["M-PRB-06"]["failed"]
+        .as_array_mut()
+        .expect("M-PRB-06's failures")
+        .retain(|f| !matches!(f[0].as_str(), Some("require[2]" | "forbid[1]")));
+    value
+}
+
+/// [`chat_682_log`], written to `dir/chat-682.json`.
+fn chat_682_log_file(dir: &Path) -> PathBuf {
+    let path = dir.join("chat-682.json");
+    fs::write(&path, chat_682_log().to_string()).unwrap();
+    path
+}
+
 /// `report` on chat 682's log, written to `dir/live.jsonl`.
 fn live_report_file(dir: &Path) -> PathBuf {
+    let log = chat_682_log_file(dir);
     let out = live_pass(&[
         "report",
         "--cells",
         p(&b0_path()),
         "--log",
-        p(&chat_682_path()),
+        p(&log),
         "--harness",
         "claude",
         "--os",
@@ -362,8 +385,7 @@ fn brief_writes_the_log_format_for_the_real_files() {
 fn a_live_fail_exits_1_even_when_the_suite_fails_the_same_cell() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("log.json");
-    let mut value: Value =
-        serde_json::from_str(&fs::read_to_string(chat_682_path()).unwrap()).unwrap();
+    let mut value = chat_682_log();
     value["cells"]["M-PRB-03"]["failed"] = json!([["require[0]", 2], ["require[1]", 7]]);
     fs::write(&log, value.to_string()).unwrap();
     let out = live_pass(&[
@@ -395,7 +417,7 @@ fn a_live_fail_exits_1_even_when_the_suite_fails_the_same_cell() {
 fn a_stray_or_misspelt_argument_exits_2_and_drops_no_file() {
     let dir = tempfile::tempdir().unwrap();
     let b0 = p(&b0_path()).to_owned();
-    let log = p(&chat_682_path()).to_owned();
+    let log = p(&chat_682_log_file(dir.path())).to_owned();
     let base = |extra: &[&str]| {
         let mut a = vec!["report", "--cells", b0.as_str()];
         a.extend(extra);
