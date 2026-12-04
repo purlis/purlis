@@ -318,7 +318,7 @@ fn table() -> Vec<Row> {
         Row {
             what: "Proposed, listed",
             facts: finished(Removal::Proposed(Because::Listed)),
-            says: "Finished. Listed: purlis asks before removing.",
+            says: "Finished. Listed: you are asked before it is removed.",
         },
         Row {
             what: "Proposed, other window",
@@ -676,6 +676,32 @@ fn a_system_s_or_git_s_cause_and_a_path_are_said_as_one_plain_line() {
         [
             "purlis could not remove it: git refused: fatal: not a git repository: git's record \
           of it."
+        ]
+    );
+    // A character that draws as nothing cannot hide git's record, and a Windows path is one too.
+    assert_eq!(
+        failed(FailWhy::Git(
+            "fatal: in /p/.git/\u{200b}worktrees/fix".to_owned()
+        )),
+        ["purlis could not remove it: git refused: fatal: in git's record of it."]
+    );
+    assert_eq!(
+        failed(FailWhy::Git(
+            "fatal: in C:\\p\\.git\\worktrees\\fix".to_owned()
+        )),
+        ["purlis could not remove it: git refused: fatal: in git's record of it."]
+    );
+    assert_eq!(
+        said_with(
+            &not(NotFinished::Unread(
+                "lost /p/.git/wor\u{200d}ktrees/fix".to_owned()
+            )),
+            &Limits::default(),
+            &now()
+        ),
+        [
+            "purlis could not read this folder: lost git's record of it. Run `git status` in it to \
+          see."
         ]
     );
     let set_aside = |why: SetAsideWhy| {

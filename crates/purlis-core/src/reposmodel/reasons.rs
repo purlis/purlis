@@ -223,9 +223,10 @@ fn unread(why: &str) -> Reason {
     // The core's clauses end on the command that clears them ("…: `purlis worktree remove …`
     // clears it"), which stays in the terminal: the cause is said up to the clause that names
     // one, and git's "worktree" never reaches the window (`CONTEXT.md`).
-    let cause = without_git_records(&without_commands(why));
-    let cause =
-        one_line(cause.trim_end_matches('.')).unwrap_or_else(|| "git would not say why".to_owned());
+    let cause = one_line(without_commands(why).trim_end_matches('.')).map_or_else(
+        || "git would not say why".to_owned(),
+        |cause| without_git_records(&cause),
+    );
     // EACCES, EPERM and an owner that is not this user's (D28.31): the system's own words.
     let lower = why.to_lowercase();
     let next = if [
@@ -446,7 +447,7 @@ fn proposed(because: &Because) -> Reason {
     let said = match because {
         Because::TurnedOff { .. } => "Finished. Remove finished folders is off.".to_owned(),
         Because::NotChosenYet => "Finished. purlis is waiting for your answer above.".to_owned(),
-        Because::Listed => "Finished. Listed: purlis asks before removing.".to_owned(),
+        Because::Listed => "Finished. Listed: you are asked before it is removed.".to_owned(),
         Because::AnotherWindowSweeps => sweep_said::ANOTHER_WINDOW_SWEEPS.to_owned(),
         Because::NewerVersion => sweep_said::NEWER_VERSION.to_owned(),
         // The sweep's own words for it, reused, never copied: its `{why}` made one line.
@@ -458,7 +459,7 @@ fn proposed(because: &Because) -> Reason {
         Because::NoDataFolder
         | Because::SettingsUnreadable
         | Because::SettingUnsaved(_)
-        | Because::DiskFull => "Finished. Listed: purlis asks before removing.".to_owned(),
+        | Because::DiskFull => "Finished. Listed: you are asked before it is removed.".to_owned(),
     };
     reason(ReasonKind::Proposed, said, None)
 }
@@ -479,8 +480,10 @@ fn failed(why: &str) -> Reason {
 /// `short` carries the system's or git's own text, so it is said as one plain line, with git's
 /// record of a branch folder named as what it is.
 fn fail_said(why: &crate::sweep::FailWhy) -> String {
-    let short = why.short();
-    one_line(&without_git_records(&short)).unwrap_or(short)
+    one_line(&why.short()).map_or_else(
+        || "it gave no reason".to_owned(),
+        |short| without_git_records(&short),
+    )
 }
 
 /// The path where a folder is, said whole as one plain line.
@@ -489,15 +492,22 @@ fn path_said(path: &str) -> String {
 }
 
 /// **`text` with git's record of each branch folder named as what it is**: a path into
-/// `.git/worktrees/` is git's, never the folder's, and "worktree" is not said on screen
-/// (`CONTEXT.md`, *Piece*).
+/// `.git/worktrees/` (or `.git\worktrees\` on Windows) is git's, never the folder's, and
+/// "worktree" is not said on screen (`CONTEXT.md`, *Piece*). `text` is already one plain line
+/// ([`one_line`]), so nothing that draws as nothing can part the path.
 fn without_git_records(text: &str) -> String {
-    const RECORDS: &str = ".git/worktrees/";
+    const RECORDS: &[&str] = &[".git/worktrees/", ".git\\worktrees\\"];
     const SAID: &str = "git's record of it";
-    let ends = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | ':' | ',');
+    // A path starts after a space or a quote (a drive's `C:` is its own), and ends at a colon too.
+    let starts = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | ',');
+    let ends = |c: char| starts(c) || c == ':';
     let mut said = text.to_owned();
-    while let Some(at) = said.find(RECORDS) {
-        let start = said[..at].rfind(ends).map_or(0, |end| end + 1);
+    while let Some(at) = RECORDS
+        .iter()
+        .filter_map(|records| said.find(records))
+        .min()
+    {
+        let start = said[..at].rfind(starts).map_or(0, |end| end + 1);
         let end = said[at..].find(ends).map_or(said.len(), |end| at + end);
         said.replace_range(start..end, SAID);
     }

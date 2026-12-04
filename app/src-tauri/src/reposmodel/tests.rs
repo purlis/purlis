@@ -793,6 +793,11 @@ fn a_link_s_why_kept_reads_what_is_held_and_starts_no_pass() {
     );
     let held = app.state::<Planes>().held(&plane).expect("held");
     assert_eq!(held.folders_read_again(), 0, "no pass for a link");
+    assert_eq!(
+        held.sweeper_seen().expect("seen").runs,
+        1,
+        "the open sweep alone"
+    );
     drop(project.dir);
 }
 

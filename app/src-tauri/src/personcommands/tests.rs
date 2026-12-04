@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 
 use super::{Kind, REGISTRY, person_only};
 
+mod scan;
+
+use scan::{Sought, named_in};
+
 /// The person's commands (B-4), as the ledger names them.
 const THE_FIFTEEN: [&str; 15] = [
     "folder_restore",
@@ -29,64 +33,74 @@ const THE_FIFTEEN: [&str; 15] = [
     "branch_delete_question",
 ];
 
-/// **The trash's readers** (B-7; design §3.5, §7.3), as calls: A3b.1's kept-manifest reader (and
+/// **The trash's readers** (B-7; design §3.5, §7.3): A3b.1's kept-manifest reader (and
 /// `Records::kept_manifest`, which reads it), A4.1's `trash::leftovers`, and the walk of a
 /// set-aside entry again (`manifest::again`). A name not yet in the tree is looked for all the
 /// same, so the ticket that adds it is held by this test in its own pull request.
-const TRASH_READERS: [&str; 3] = ["kept_manifest(", "trash::leftovers(", "manifest::again("];
+const TRASH_READERS: [Sought; 3] = [
+    ("", "kept_manifest"),
+    ("trash", "leftovers"),
+    ("manifest", "again"),
+];
 
-/// **Where a person command's core entry or a trash reader may be called outside the person's
-/// own commands**, each by its file, the function the call is in, and the call: the removal
-/// path's own steps, and each reader's definition and the `Records` that carry it. Anything
-/// else in any crate fails, so a wrapper added beside one of these, in a file named here, fails
-/// too: its function is not named.
+/// **Where a person command's core entry or a trash reader may be named outside the person's
+/// own commands**, each by its file, where it is named (the function whose body holds it, or
+/// `use` for an import), and what: the entry's definition, the reader's and the `Records` that
+/// carry it, and the removal path's own steps. Anything else in any crate fails: a wrapper
+/// beside one of these, a function passed as a value, an import under another name, or a
+/// `macro_rules!` after an allowed function, whose body has ended.
+///
+/// No import of one is allowed anywhere: each is reached by its path, so none is listed with
+/// `use`.
 const MAY_CALL: &[(&str, &str, &str)] = &[
+    // The entry's definition.
     (
         "crates/purlis-core/src/sweep/restore.rs",
         "folder_restore",
-        "folder_restore(",
+        "folder_restore",
     ),
+    // The reader's definition, `Records::kept_manifest` (the trait, its stand-ins, and the
+    // records that keep them).
     (
         "crates/purlis-core/src/sweep/trash.rs",
         "kept_manifest",
-        "kept_manifest(",
+        "kept_manifest",
     ),
-    // `Records::kept_manifest`, the trait, its stand-ins, and the records that keep them.
     (
         "crates/purlis-core/src/sweep.rs",
         "kept_manifest",
-        "kept_manifest(",
+        "kept_manifest",
     ),
     (
         "crates/purlis-core/src/sweep/memory.rs",
         "kept_manifest",
-        "kept_manifest(",
+        "kept_manifest",
     ),
     (
         "crates/purlis-core/src/sweep/intent.rs",
         "kept_manifest",
-        "kept_manifest(",
+        "kept_manifest",
     ),
     (
         "crates/purlis-core/src/sweep/sweeper.rs",
         "kept_manifest",
-        "kept_manifest(",
+        "kept_manifest",
     ),
     // The removal path's own steps (design §3.4): step 8's walk, and step 10's.
     (
         "crates/purlis-core/src/sweep/removing.rs",
         "unchanged_since_judged",
-        "manifest::again(",
+        "manifest::again",
     ),
     (
         "crates/purlis-core/src/sweep/removing/moving.rs",
         "through_the_trash",
-        "manifest::again(",
+        "manifest::again",
     ),
     (
         "crates/purlis-core/src/sweep/removing/moving.rs",
         "delete",
-        "kept_manifest(",
+        "kept_manifest",
     ),
 ];
 
@@ -173,10 +187,9 @@ fn is_the_person_s_alone(source: &str) -> bool {
             .all(|command| person.contains(&command.as_str()))
 }
 
-/// **Each place in `dirs`' sources that calls one of `calls`**, outside a file of person
-/// commands and outside [`MAY_CALL`]: `file:line: call (in fn …)`. A call is matched in the code
-/// of a line, never in a comment, and the function it is in is the nearest `fn` above it.
-fn calls_outside_the_person_s_commands(dirs: &[PathBuf], calls: &[String]) -> Vec<String> {
+/// **Each place in `dirs`' sources that names one of `sought`**, outside a file of person
+/// commands and outside [`MAY_CALL`]: `file:line: name (in …)`.
+fn named_outside_the_person_s_commands(dirs: &[PathBuf], sought: &[Sought]) -> Vec<String> {
     let repo = repo();
     let mut found = Vec::new();
     for dir in dirs {
@@ -190,39 +203,23 @@ fn calls_outside_the_person_s_commands(dirs: &[PathBuf], calls: &[String]) -> Ve
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            let mut within = String::new();
-            for (n, line) in source.lines().enumerate() {
-                let code = line.split("//").next().unwrap_or("");
-                if let Some(name) = fn_named(code) {
-                    within = name;
-                }
-                for call in calls {
-                    let allowed = MAY_CALL.iter().any(|(at, function, named)| {
-                        *at == file && *function == within && named == call
-                    });
-                    if code.contains(call.as_str()) && !allowed {
-                        found.push(format!("{file}:{}: {call} (in fn {within})", n + 1));
-                    }
-                }
-            }
+            found.extend(outside_may_call(&file, &source, sought));
         }
     }
     found
 }
 
-/// The name of the function `code` begins, where it begins one.
-fn fn_named(code: &str) -> Option<String> {
-    let (_, rest) = code.split_once("fn ")?;
-    let before = code.split("fn ").next().unwrap_or("");
-    let a_keyword = before
-        .chars()
-        .last()
-        .is_none_or(|c| c.is_whitespace() || c == '(');
-    let name: String = rest
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    (a_keyword && !name.is_empty()).then_some(name)
+/// [`named_in`] of one file, less what [`MAY_CALL`] allows there.
+fn outside_may_call(file: &str, source: &str, sought: &[Sought]) -> Vec<String> {
+    named_in(source, sought)
+        .into_iter()
+        .filter(|(_, name, within)| {
+            !MAY_CALL
+                .iter()
+                .any(|(at, where_, what)| *at == file && where_ == within && what == name)
+        })
+        .map(|(line, name, within)| format!("{file}:{line}: {name} (in {within:?})"))
+        .collect()
 }
 
 #[test]
@@ -273,22 +270,18 @@ fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_
         // The inbox's findings set aside.
         "set_aside_inbox_findings",
     ];
-    let listed = std::fs::read_to_string(repo().join("app/src-tauri/src/ipc_commands.rs"))
-        .expect("the command list");
-    let unregistered: Vec<String> = listed
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.contains("::") && line.ends_with(','))
-        .map(|line| {
-            line.trim_end_matches(',')
-                .rsplit("::")
-                .next()
-                .unwrap_or("")
-                .to_owned()
-        })
+    // Every command the window can invoke, as the app registers them: by the last segment of
+    // its path, written with a module or not.
+    let (value_free, vault_values): (&[&str], &[&str]) = app_commands!(command_names);
+    let e2e_only: &[&str] = app_commands!(e2e_command_names);
+    let unregistered: Vec<&str> = value_free
+        .iter()
+        .chain(vault_values)
+        .chain(e2e_only)
+        .copied()
         .filter(|name| REPOS_NAMES.iter().any(|start| name.starts_with(start)))
-        .filter(|name| !NOT_THE_REPOS_VIEW.contains(&name.as_str()))
-        .filter(|name| !REGISTRY.iter().any(|entry| entry.name == name))
+        .filter(|name| !NOT_THE_REPOS_VIEW.contains(name))
+        .filter(|name| !REGISTRY.iter().any(|entry| entry.name == *name))
         .collect();
     assert!(
         unregistered.is_empty(),
@@ -302,17 +295,17 @@ fn no_chat_reaches_the_person_s_commands_by_a_chat_tool_a_hook_s_ask_or_a_subcom
     // subcommand and nothing the session host serves calls a person command's core entry, in
     // any crate; only the person's own commands and the entry's definition do. A subcommand
     // that reaches one, refused under a chat's identity, is A4.1's deleting child's (#8881).
-    let calls: Vec<String> = REGISTRY
+    let entries: Vec<Sought> = REGISTRY
         .iter()
         .filter(|entry| entry.person_only)
         .filter_map(|entry| entry.core)
-        .map(|core| format!("{core}("))
+        .map(|core| ("", core))
         .collect();
     assert!(
-        !calls.is_empty(),
+        !entries.is_empty(),
         "the registry names a core entry to look for"
     );
-    let found = calls_outside_the_person_s_commands(&chat_routes(), &calls);
+    let found = named_outside_the_person_s_commands(&chat_routes(), &entries);
     assert!(
         found.is_empty(),
         "reached outside the person's commands:\n{}",
@@ -359,11 +352,7 @@ fn no_chat_reaches_the_person_s_commands_over_a_link() {
 fn no_chat_reaches_the_person_s_commands_the_trash_is_read_only_by_the_person_s_commands() {
     // R-319 (d), B-7: every call of a trash reader in any crate or the app is in a file of
     // person commands alone, or one of the removal path's own (`MAY_CALL`).
-    let calls: Vec<String> = TRASH_READERS
-        .iter()
-        .map(|call| (*call).to_owned())
-        .collect();
-    let found = calls_outside_the_person_s_commands(&chat_routes(), &calls);
+    let found = named_outside_the_person_s_commands(&chat_routes(), &TRASH_READERS);
     assert!(
         found.is_empty(),
         "the trash read outside the person's commands:\n{}",
@@ -382,4 +371,64 @@ fn a_file_of_person_commands_is_told_from_any_other() {
     assert!(is_the_person_s_alone(person));
     assert!(!is_the_person_s_alone(other));
     assert!(!is_the_person_s_alone("fn helper() { kept_manifest(); }"));
+}
+
+#[test]
+fn a_name_is_found_however_it_is_reached() {
+    // The oracle's own reading, on fixtures: called, passed as a value, imported under another
+    // name, its module renamed or opened whole, or after an allowed function's body has ended.
+    let found = |source: &str| -> Vec<(usize, String, String)> { named_in(source, &TRASH_READERS) };
+    let at = |line: usize, name: &str, within: &str| (line, name.to_owned(), within.to_owned());
+    assert_eq!(
+        found("fn a() {\n    kept_manifest(x);\n}\n"),
+        [at(2, "kept_manifest", "a")]
+    );
+    assert_eq!(
+        found("fn a() {\n    let f = kept_manifest;\n    xs.map(trash::leftovers);\n}\n"),
+        [at(2, "kept_manifest", "a"), at(3, "trash::leftovers", "a")]
+    );
+    assert_eq!(
+        found("use crate::sweep::trash::kept_manifest as km;\nfn a() { km(); }\n"),
+        [at(1, "kept_manifest", "use")]
+    );
+    assert_eq!(
+        found("use crate::sweep::{\n    trash::leftovers as l,\n    manifest as m,\n};\n"),
+        [
+            at(1, "trash::leftovers", "use"),
+            at(1, "manifest::again", "use")
+        ]
+    );
+    assert_eq!(
+        found("use super::manifest::*;\n"),
+        [at(1, "manifest::again", "use")]
+    );
+    // An allowed function's body ends at its brace: what follows is no part of it.
+    assert_eq!(
+        found(
+            "fn kept_manifest(&self) -> u8 {\n    1\n}\n\
+             macro_rules! m { () => { kept_manifest(s) }; }\n\
+             static F: fn() = || { kept_manifest(s); };\n"
+        ),
+        [
+            at(1, "kept_manifest", "kept_manifest"),
+            at(4, "kept_manifest", ""),
+            at(5, "kept_manifest", "")
+        ]
+    );
+    // A trait's declaration has no body; the next function is its own.
+    assert_eq!(
+        found("trait R {\n    fn kept_manifest(&self);\n    fn b(&self) { kept_manifest(); }\n}\n"),
+        [
+            at(2, "kept_manifest", "kept_manifest"),
+            at(3, "kept_manifest", "b")
+        ]
+    );
+    // Not code: a comment, a string, a word that only holds the name, a module's own import.
+    assert_eq!(
+        found(
+            "// kept_manifest(\nfn a() { \"kept_manifest(\"; r#\"trash::leftovers\"#; '{'; }\n\
+             fn b() { my_kept_manifest(); again(); }\nuse crate::sweep::manifest;\n"
+        ),
+        []
+    );
 }
