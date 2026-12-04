@@ -631,6 +631,9 @@ struct AskedOfTheHost {
 #[derive(Default)]
 struct HeldOnTheLink {
     projects: std::collections::HashSet<String>,
+    /// One for each end followed over the link and not told yet: those told are let go of as
+    /// another is followed or the link comes back, and all of them as the link ends. So there
+    /// are never more than the followers waiting on this link.
     asked: Vec<AskedOfTheHost>,
 }
 
@@ -647,6 +650,22 @@ impl HeldOnTheLink {
             })
             .cloned()
             .collect()
+    }
+}
+
+/// Each of `asked` is asked of its host over `client`, on `runtime` ([`whether_it_ended`]).
+fn asks_whether_they_ended(
+    runtime: &tokio::runtime::Handle,
+    client: &Arc<Client>,
+    shared: &Arc<Shared>,
+    asked: Vec<AskedOfTheHost>,
+) {
+    for asked in asked {
+        runtime.spawn(whether_it_ended(
+            Arc::clone(client),
+            Arc::clone(shared),
+            asked,
+        ));
     }
 }
 
@@ -1169,8 +1188,8 @@ impl Connection {
     }
 
     /// **The link open for the project at `root` now**, where one is: never waited for, dialled
-    /// or opened (H1.1). One that has ended is forgotten, and is none (#8851), as
-    /// [`Self::open_link_of`] forgets it for an ask that dials.
+    /// or opened (H1.1). One that has ended is none, and is forgotten as it is found (#8851),
+    /// as [`Self::open_link_of`] forgets it for an ask that dials.
     pub(crate) fn held_link_of(&self, root: &Path) -> Option<Arc<HostLink>> {
         self.open_link_of(root)
     }
@@ -2731,13 +2750,7 @@ impl HostLink {
             }
             held.asked_again(Some(project))
         };
-        for asked in to_ask {
-            self.runtime.spawn(whether_it_ended(
-                Arc::clone(&self.client),
-                Arc::clone(&self.shared),
-                asked,
-            ));
-        }
+        asks_whether_they_ended(&self.runtime, &self.client, &self.shared, to_ask);
     }
 
     /// **Whether a program on this link, once the link has ended, ended with it for good**
@@ -4003,11 +4016,7 @@ impl HostLink {
             held.projects.contains(&asked.project)
         };
         if held {
-            self.runtime.spawn(whether_it_ended(
-                Arc::clone(&self.client),
-                Arc::clone(&self.shared),
-                asked,
-            ));
+            asks_whether_they_ended(&self.runtime, &self.client, &self.shared, vec![asked]);
         }
     }
 
@@ -4712,15 +4721,16 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 reconnect(&shared, Reconnect::Over);
                 // The runner may have started again while the relay kept this link up, and
                 // forgotten what it ran: its host is asked again of every end followed here
-                // (#8851). The relay held each project there again before it said so.
+                // (#8851). The relay held each project there again before it said so; one the new
+                // host would not hold is told NotHeld, which may come first or after, and is
+                // asked again as it is held anew.
                 let to_ask = lock(&shared.held).asked_again(None);
-                for asked in to_ask {
-                    tokio::spawn(whether_it_ended(
-                        Arc::clone(&client),
-                        Arc::clone(&shared),
-                        asked,
-                    ));
-                }
+                asks_whether_they_ended(
+                    &tokio::runtime::Handle::current(),
+                    &client,
+                    &shared,
+                    to_ask,
+                );
                 // A runner that said no end of its log as the link came up is asked again now,
                 // and read from there (#3393).
                 if !lock(&shared.runner_log).started() {

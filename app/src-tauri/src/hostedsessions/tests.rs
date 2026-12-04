@@ -5146,6 +5146,8 @@ enum Listing {
 struct Says<H> {
     inner: H,
     listing: Arc<Mutex<Listing>>,
+    /// How many times a project's programs were asked for.
+    asked: Arc<AtomicU32>,
     ends: usize,
     pushes: tokio::sync::broadcast::Sender<session::Pushed>,
 }
@@ -5155,6 +5157,7 @@ impl<H> Says<H> {
         Says {
             inner,
             listing: Arc::new(Mutex::new(listing)),
+            asked: Arc::default(),
             ends: 0,
             pushes: tokio::sync::broadcast::channel(16).0,
         }
@@ -5175,6 +5178,9 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Says<H>
         peer: &session::Peer,
     ) -> Result<Answer, session::Refusal> {
         let listing = self.listing.lock().unwrap().clone();
+        if matches!(command, session::Command::ProgramsOf { .. }) {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+        }
         match (command, listing) {
             (session::Command::ProgramsOf { .. }, Listing::These(listed)) => {
                 Ok(Answer::Programs(listed))
@@ -5326,7 +5332,11 @@ fn a_host_that_refused_to_list_is_asked_again_as_the_link_comes_back() {
         Hosting::running_with(ComposesNothing, StandIns::default()),
         Listing::Refused,
     );
-    let (listing, pushes) = (Arc::clone(&host.listing), host.pushes.clone());
+    let (listing, asked, pushes) = (
+        Arc::clone(&host.listing),
+        Arc::clone(&host.asked),
+        host.pushes.clone(),
+    );
     let link = runtime
         .block_on(a_link_to(host, || {}))
         .expect("the window speaks to the host");
@@ -5340,8 +5350,11 @@ fn a_host_that_refused_to_list_is_asked_again_as_the_link_comes_back() {
             move || told.store(true, Ordering::SeqCst)
         })),
     );
-    // Time for the first ask, which is refused.
-    std::thread::sleep(Duration::from_millis(200));
+    until("the host is asked, and refuses", || {
+        asked.load(Ordering::SeqCst) == 1
+    });
+    // Time for the refusal to reach the window.
+    std::thread::sleep(Duration::from_millis(100));
     assert!(!told.load(Ordering::SeqCst), "a refusal says nothing");
     *listing.lock().unwrap() = Listing::These(Vec::new());
 

@@ -70,7 +70,7 @@ struct Pool {
     new: StandIns,
     /// The browsers the old runner, then the draining one, runs (#8484).
     old_browsers: StandInBrowsers,
-    _browsers_in: tempfile::TempDir,
+    browsers_in: tempfile::TempDir,
     followed: Arc<std::sync::atomic::AtomicBool>,
     config: tempfile::TempDir,
     relays: Arc<Mutex<Vec<String>>>,
@@ -171,7 +171,7 @@ impl Pool {
             old,
             new,
             old_browsers,
-            _browsers_in: browsers_in,
+            browsers_in: browsers_in,
             followed,
             config,
             relays,
@@ -186,7 +186,7 @@ impl Pool {
     /// nothing yet takes its place, keeping its projects where they were, and every link the one
     /// before served is cut. The relay keeps the window's link up and links to the new one.
     fn old_runner_starts_again(&self) {
-        let fresh = StandInBrowsers::in_folder(self._browsers_in.path().join("old-again"));
+        let fresh = StandInBrowsers::in_folder(self.browsers_in.path().join("old-again"));
         let host = self.handle.block_on(async {
             a_runner_host(
                 &StandIns::default(),
