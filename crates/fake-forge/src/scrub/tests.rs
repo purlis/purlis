@@ -39,10 +39,32 @@ fn percent_encoded(text: &str) -> String {
     text.bytes().map(|b| format!("%{b:02X}")).collect()
 }
 
-/// The ways a value reaches a transcript: as it is, base64'd (both alphabets), URL-encoded, in a
-/// `Basic` header's pair, and inside a JSON document held as a string.
+/// `text` cut into lines of `width` columns, as GitHub's contents API (60) and MIME (76) wrap
+/// base64.
+fn wrapped(text: &str, width: usize, newline: &str) -> String {
+    text.as_bytes()
+        .chunks(width)
+        .map(|line| std::str::from_utf8(line).expect("base64 is ASCII"))
+        .collect::<Vec<_>>()
+        .join(newline)
+}
+
+/// A file as the contents API answers it: base64, wrapped at 60 columns, with the value starting
+/// at byte `at` of the file so it straddles a line.
+fn in_a_file(value: &str, at: usize) -> String {
+    let file = format!(
+        "{} {value}\nthe rest of the file, more text\n",
+        "x".repeat(at)
+    );
+    wrapped(&STANDARD.encode(file), 60, "\n") + "\n"
+}
+
+/// The ways a value reaches a transcript: as it is, base64'd (both alphabets, and wrapped as the
+/// contents API wraps it), URL-encoded, in a `Basic` header's pair, and inside a JSON document
+/// held as a string.
 fn encodings(value: &str) -> Vec<(&'static str, String)> {
     vec![
+        ("wrapped base64", in_a_file(value, 42)),
         ("plain", value.to_owned()),
         ("base64", STANDARD.encode(value)),
         ("base64url", URL_SAFE_NO_PAD.encode(value)),
@@ -112,7 +134,7 @@ fn a_body_outside_the_projection_never_reaches_the_output() {
             "merged_by": null,
         })
     );
-    let written = serde_json::to_string(&step).expect("a step serialises");
+    let written = step.value().to_string();
     assert!(!written.contains(&token), "{written}");
     assert!(!written.contains("gmail"), "{written}");
     assert!(!written.contains("private"), "{written}");
@@ -208,7 +230,7 @@ fn only_the_allowlisted_headers_reach_the_output() {
         names,
         ["Content-Type", "Link", "Location", "X-OAuth-Scopes"]
     );
-    let written = serde_json::to_string(&step).expect("a step serialises");
+    let written = step.value().to_string();
     for gone in [token.as_str(), "_gh_sess", "logged_in", "AB12"] {
         assert!(!written.contains(gone), "{gone}: {written}");
     }
@@ -275,7 +297,8 @@ fn an_e_mail_address_that_is_not_a_noreply_one_is_refused() {
         for (how, text) in encodings(&address) {
             let refusal = refused(&json!({ "commit": { "author": { "email": text } } }), None);
             assert!(
-                refusal.why == Why::Email || by_its_header(how, &refusal),
+                matches!(refusal.why, Why::Email | Why::UrlCredential)
+                    || by_its_header(how, &refusal),
                 "{how} of {address}: {refusal}"
             );
         }
@@ -372,7 +395,7 @@ fn a_capture_in_its_shape_passes_and_reads_back() {
     let text = capture_with(a_step()).to_string();
     let capture = check_capture_text(&text, None).expect("a clean capture");
     assert_eq!(capture.steps[0].status, 200);
-    let written = capture.to_checked_json(None).expect("it writes");
+    let written = capture.to_blessed_json().expect("it writes");
     assert_eq!(
         check_capture_text(&written, None).expect("it reads back"),
         capture
@@ -417,8 +440,9 @@ fn a_capture_is_written_only_when_it_passes_the_check() {
     let mut step = a_step();
     step["body"] = json!({ "log": format!("https://x.test/?sig={token}") });
     let capture: Capture = serde_json::from_value(capture_with(step)).expect("a capture's shape");
+    assert!(capture.to_blessed_json().is_err(), "bless refuses it too");
 
-    let refusal = capture.to_checked_json(Some(token)).expect_err("refused");
+    let refusal = capture.to_checked_json(token).expect_err("refused");
     assert!(
         matches!(refusal.why, Why::NightlyToken | Why::SignedUrl),
         "{refusal}"
@@ -451,6 +475,7 @@ fn a_tree() -> tempfile::TempDir {
         &format!("{RECORDINGS}/live.rs"),
         "// code, not a recording\n",
     );
+    write(&format!("{RECORDINGS}/README.md"), "# Recordings\n");
     root
 }
 
@@ -541,6 +566,7 @@ fn no_capture_client_capture_or_contract_recording_holds_a_secret() {
         "a file a capture's check refuses: scrub it, never relax the check"
     );
     // A corpus that moved would be checked as empty: each one is where the check reads it.
+    assert!(checked.files[0] > 0, "the captures folder {CAPTURES}");
     assert!(
         checked.files[1] > 0,
         "no client capture under {CLIENT_CAPTURES}"
@@ -549,4 +575,411 @@ fn no_capture_client_capture_or_contract_recording_holds_a_secret() {
         checked.files[2] > 100,
         "the contract recordings under {RECORDINGS}"
     );
+}
+
+// Round 2 (#8836 review): one test per finding, each seen red on 6677b757 first.
+
+/// A JWT, put together at run time: a header, a payload and a signature.
+fn a_jwt() -> String {
+    format!(
+        "{}.{}.{}",
+        URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","typ":"JWT","kid":"abc"}"#),
+        URL_SAFE_NO_PAD.encode(
+            r#"{"iss":"https://token.actions.githubusercontent.com","sub":"repo:o/r:ref:refs/heads/main","exp":1}"#
+        ),
+        URL_SAFE_NO_PAD.encode([7_u8; 64]),
+    )
+}
+
+fn passes(text: &str) {
+    check(&json!({ "t": text }), None).unwrap_or_else(|r| panic!("{text:?}: {r}"));
+}
+
+fn refuses(text: &str, token: Option<&str>) -> Refusal {
+    check(&json!({ "t": text }), token).expect_err(&format!("refused: {text:?}"))
+}
+
+#[test]
+fn a_secret_in_line_wrapped_base64_is_refused_wherever_the_lines_break() {
+    let mail = at("alice.smith", "realcorp.io");
+    for secret in shapes().into_iter().chain([mail]) {
+        for start in [37, 39, 41, 42, 43] {
+            // The contents API's 60 columns, and MIME's 76 with CRLF.
+            let file = format!("{} {secret} tail tail tail\n", "x".repeat(start));
+            for content in [
+                in_a_file(&secret, start),
+                // Glued to the text before it, as the reviewer's probe put it.
+                wrapped(
+                    &STANDARD.encode(format!("{}{secret}\n", "x".repeat(start))),
+                    60,
+                    "\n",
+                ),
+                wrapped(&STANDARD.encode(&file), 76, "\r\n"),
+                wrapped(&STANDARD.encode(&file), 60, " "),
+            ] {
+                let refusal = check(&json!({ "content": content }), None)
+                    .expect_err(&format!("{}… at {start}", &secret[..4]));
+                assert!(
+                    matches!(refusal.why, Why::Token(_) | Why::Email),
+                    "{refusal}"
+                );
+            }
+        }
+    }
+    let token = "Qm9vbXNoYWthbGFrYWZvb2Jhcg1234";
+    for start in [37, 39, 41, 42, 43] {
+        let refusal = refuses(&in_a_file(token, start), Some(token));
+        assert_eq!(refusal.why, Why::NightlyToken, "at {start}");
+    }
+}
+
+#[test]
+fn base64_behind_a_separator_of_its_own_alphabet_is_refused() {
+    let mail = at("alice.smith", "realcorp.io");
+    for secret in shapes().into_iter().chain([mail]) {
+        for encoded in [STANDARD.encode(&secret), URL_SAFE_NO_PAD.encode(&secret)] {
+            for text in [
+                format!("blob_{encoded}"),
+                format!("id-{encoded}"),
+                format!("refs/{encoded}"),
+                format!("https://h.test/cb/{encoded}"),
+                format!("a_b-c/{encoded}"),
+            ] {
+                let refusal = refuses(&text, None);
+                assert!(
+                    matches!(refusal.why, Why::Token(_) | Why::Email),
+                    "{}…: {refusal}",
+                    &text[..6]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_value_under_a_key_that_names_a_secret_is_refused_whatever_its_shape() {
+    for key in [
+        "token",
+        "Runner_Token",
+        "password",
+        "db_passwd",
+        "client_secret",
+        "SECRET",
+        "ssh_private_key",
+        "credential",
+        "private_token",
+    ] {
+        let refusal = refused(&json!({ "a": { key: "correct horse battery" } }), None);
+        assert_eq!(refusal.why, Why::SecretKey, "{key}");
+        assert_eq!(refusal.at, "/a", "{key}");
+    }
+    for fine in [
+        json!({ "token": null }),
+        json!({ "token_type": "bearer" }),
+        json!({ "tokens": 3 }),
+        json!({ "token": { "expires_at": "2026" } }),
+        // A fixture's stand-in, as the contract recordings of an installation token hold it.
+        json!({ "token": "minted-for-api-and-web" }),
+    ] {
+        check(&fine, None).unwrap_or_else(|r| panic!("{fine}: {r}"));
+    }
+    for value in [
+        "",
+        "opaque",
+        "xYz1AbC2dEf3GhI4jKl5",
+        "0123456789abcdef",
+        "for-api-2",
+    ] {
+        let refusal = refused(&json!({ "token": value }), None);
+        assert_eq!(refusal.why, Why::SecretKey, "{value:?}");
+    }
+    // GitLab's runner registration token, which has no `gl` prefix.
+    let runner = fake(&["GR", "1348941"].concat());
+    assert!(matches!(refuses(&runner, None).why, Why::Token(_)));
+}
+
+#[test]
+fn an_address_in_any_script_or_with_any_legal_symbol_is_refused() {
+    for address in [
+        at("ren\u{e9}", "realcorp.io"),
+        at("\u{3b1}\u{3bb}\u{3af}\u{3ba}\u{3b7}", "realcorp.io"),
+        at("bob", "m\u{fc}ller.de"),
+        at("bob!", "realcorp.io"),
+        at("o'brien", "realcorp.io"),
+        at("a{b}", "realcorp.io"),
+    ] {
+        assert_eq!(refuses(&address, None).why, Why::Email, "{address}");
+    }
+}
+
+#[test]
+fn a_jwt_is_refused() {
+    let jwt = a_jwt();
+    for text in [
+        jwt.clone(),
+        format!("https://private-user-images.githubusercontent.com/1/2-3.png?jwt={jwt}"),
+    ] {
+        let refusal = refuses(&text, None);
+        assert!(
+            matches!(refusal.why, Why::Token(_) | Why::SignedUrl),
+            "{refusal}"
+        );
+    }
+    assert_eq!(
+        refuses("https://h.test/a.png?jwt=x", None).why,
+        Why::SignedUrl
+    );
+}
+
+/// `Serialize`, asked of a type: the inherent constant wins when the bound holds, the trait's
+/// otherwise.
+struct Probe<T>(std::marker::PhantomData<T>);
+trait NotSerialised {
+    const SERIALISES: bool = false;
+}
+impl<T> NotSerialised for Probe<T> {}
+impl<T: serde::Serialize> Probe<T> {
+    #[allow(dead_code)]
+    const SERIALISES: bool = true;
+}
+
+#[test]
+fn a_capture_is_serialised_only_through_the_check() {
+    // No `Serialize` on a capture's types: `to_checked_json` is the only way one becomes text.
+    assert!(
+        !std::hint::black_box(Probe::<Capture>::SERIALISES),
+        "Capture"
+    );
+    assert!(
+        !std::hint::black_box(Probe::<Captured>::SERIALISES),
+        "Captured"
+    );
+    assert!(!std::hint::black_box(Probe::<Step>::SERIALISES), "Step");
+}
+
+#[test]
+fn a_duplicate_key_cannot_hide_a_secret_from_the_check() {
+    let token = fake(&["gh", "p_"].concat());
+    let text = format!(
+        r#"{{"captured":{{"date":"d","host":"h","run_id":"1","api_version":"v"}},"steps":[{{"step":"s","status":200,"headers":{{}},"body":"{token}","body":null}}]}}"#
+    );
+    let refusal = check_capture_text(&text, None).expect_err("refused");
+    assert!(matches!(refusal.why, Why::Token(_)), "{refusal}");
+}
+
+#[test]
+fn a_credential_in_a_query_is_refused() {
+    // The session cookie put together at run time, as the tokens are.
+    let session = format!(
+        "{}=0123456789abcdef0123456789abcdef; path=/",
+        ["_gitlab", "_session"].concat()
+    );
+    for text in [
+        "https://h.test/cb?code=0123456789abcdef0123&state=x",
+        "https://h.test/t?client_id=a&client_secret=0123456789abcdef",
+        "https://h.test/t?username=a&password=hunter2hunter2",
+        "https://h.test/t?key=AAAABBBBCCCCDDDD",
+        &session,
+    ] {
+        assert_eq!(refuses(text, None).why, Why::SignedUrl, "{text}");
+    }
+}
+
+#[test]
+fn a_url_that_holds_a_password_is_refused() {
+    for userinfo in [
+        "deploy:S3cr3t-pa$$",
+        "deploy:S3cr3tpass",
+        "hunter2secret:git",
+    ] {
+        let url = format!("https://{}/g/p.git", at(userinfo, "gitlab.example.com"));
+        assert_eq!(refuses(&url, None).why, Why::UrlCredential, "{userinfo}");
+    }
+}
+
+#[test]
+fn only_a_true_noreply_a_reserved_tld_or_a_remote_with_a_path_passes() {
+    for text in [
+        at("alice", "noreply.realcorp.io"),
+        format!("{} is the admin", at("git", "realcorp.io:")),
+        format!("{} is the admin", at("git", "realcorp.io")),
+        format!("write {}", at("alice", "realcorp.io.test")),
+        at("alice", "realcorp.com.example"),
+    ] {
+        assert_eq!(refuses(&text, None).why, Why::Email, "{text}");
+    }
+}
+
+#[test]
+fn what_is_still_encoded_past_the_depth_or_in_another_encoding_is_refused() {
+    let token = fake(&["gh", "p_"].concat());
+    let mut five = token.clone();
+    for _ in 0..5 {
+        five = STANDARD.encode(&five);
+    }
+    let hex: String = token.bytes().map(|b| format!("{b:02x}")).collect();
+    let deep = json!({ "a": json!({ "b": json!({ "c": json!({ "d": json!({ "e": 1 }).to_string() }).to_string() }).to_string() }).to_string() }).to_string();
+    for text in [five, hex, format!("{{\"inner\": {deep}}}")] {
+        let refusal = refuses(&text, None);
+        assert!(
+            matches!(refusal.why, Why::Token(_) | Why::TooDeep),
+            "{refusal}"
+        );
+    }
+    for text in [
+        "alice&#64;realcorp.io".to_owned(),
+        "alice&#x40;realcorp.io".to_owned(),
+        // A JSON escape inside text that is not JSON as a whole.
+        format!(
+            r#"log: {{"email":"alice{}realcorp.io"}} done"#,
+            ["\\", "u0040"].concat()
+        ),
+    ] {
+        assert_eq!(refuses(&text, None).why, Why::Email, "{text}");
+    }
+    // A part of the nightly token, as long as twelve characters, is the token.
+    let nightly = "Qm9vbXNoYWthbGFrYWZvb2Jhcg1234";
+    for part in [&nightly[..12], &nightly[9..21], &nightly[18..]] {
+        assert_eq!(
+            refuses(part, Some(nightly)).why,
+            Why::NightlyToken,
+            "{part}"
+        );
+    }
+    check(&json!({ "t": &nightly[..11] }), Some(nightly)).expect("eleven characters pass");
+}
+
+#[test]
+fn a_short_or_glued_gitlab_token_is_refused() {
+    let body = "Zx9Q2mVb7Lk4Rt8Yw1Nc6Hp3Jd5Fs0Ga2Ue";
+    for text in [
+        format!("{}{}", ["gl", "rt-"].concat(), &body[..10]),
+        format!("x_{}{body}", ["gl", "cbt-"].concat()),
+        format!("{}{}", ["gl", "dt-"].concat(), &body[..4]),
+    ] {
+        assert!(
+            matches!(refuses(&text, None).why, Why::Token(_)),
+            "{}",
+            &text[..6]
+        );
+    }
+}
+
+#[test]
+fn a_stray_file_among_the_recordings_or_a_missing_corpus_fails_the_tree_check() {
+    let root = a_tree();
+    plant(root.path(), &format!("{RECORDINGS}/github/dump.txt"), "x");
+    let checked = check_tree(root.path());
+    assert_eq!(checked.refused.len(), 1, "{:?}", checked.refused);
+    assert!(
+        checked.refused[0].contains("dump.txt"),
+        "{:?}",
+        checked.refused
+    );
+
+    for corpus in [CAPTURES, CLIENT_CAPTURES, RECORDINGS] {
+        let root = a_tree();
+        std::fs::remove_dir_all(root.path().join(corpus)).expect("removed");
+        let checked = check_tree(root.path());
+        assert!(
+            checked.refused.iter().any(|line| line.starts_with(corpus)),
+            "{corpus}: {:?}",
+            checked.refused
+        );
+    }
+}
+
+#[test]
+fn bearer_and_basic_in_prose_pass() {
+    for text in [
+        "Update the basic settings of the repository",
+        "This covers basic authentication flows",
+        "bearer capabilities are described below",
+        "Basic Settings",
+    ] {
+        passes(text);
+    }
+    assert_eq!(
+        refuses("Bearer abcdefghij0123456789", None).why,
+        Why::CredentialHeader
+    );
+}
+
+#[test]
+fn a_header_named_in_prose_passes() {
+    for text in [
+        "Authorization: required for this endpoint",
+        "Set the Cookie: header yourself",
+        "PRIVATE-TOKEN: <your_access_token>",
+    ] {
+        passes(text);
+    }
+    for text in ["Authorization: token abc", "Cookie: _gh_sess=abc"] {
+        assert_eq!(refuses(text, None).why, Why::CredentialHeader, "{text}");
+    }
+}
+
+#[test]
+fn a_word_that_holds_a_token_prefix_passes() {
+    for text in [
+        "she laughs_at the test",
+        "weighs_in_kg",
+        "the HIGHS_AND_LOWS",
+        "SOUGHS_",
+    ] {
+        passes(text);
+    }
+    // A whole token glued to a word is still one.
+    for token in shapes() {
+        let glued = format!("laughs{token}");
+        assert!(
+            matches!(refuses(&glued, None).why, Why::Token(_)),
+            "{}",
+            &token[..4]
+        );
+    }
+}
+
+#[test]
+fn a_name_that_looks_like_an_address_passes() {
+    for text in [
+        at("logo", "2x.png"),
+        format!("pushed to {}", at("user", "host.docker.internal")),
+        at("foo", "bar.local"),
+        format!("uses: {}", at("actions/checkout", "v4.1.7")),
+        format!(
+            "Bump {} to {}",
+            at("react", "18.2.0"),
+            at("react", "18.3.1")
+        ),
+        format!("ssh://{}/purlis-fixture/api.git", at("git", "gitlab.com")),
+        format!("{}:purlis-fixture/api.git", at("git", "github.com")),
+        format!(
+            "Co-authored-by: dependabot[bot] <{}>",
+            at("49699333+dependabot[bot]", "users.noreply.github.com")
+        ),
+    ] {
+        passes(&text);
+    }
+}
+
+#[test]
+fn a_parameter_named_like_a_signature_passes() {
+    for text in [
+        "<https://gitlab.com/api/v4/projects/1/issues?id=1&order_by=id&page_token=abc&pagination=keyset&per_page=20>; rel=\"next\"",
+        "<https://gitlab.com/api/v4/projects?pagination=keyset&cursor=eyJpZCI6IjEyMyIsIl9rZCI6Im4ifQ%3D%3D>; rel=\"next\"",
+        "<https://api.github.com/repositories/1/pulls?state=open&per_page=100&page=2>; rel=\"next\"",
+        "https://github.com/login/oauth/authorize?client_id=abc&state=xyz",
+        "The design=flat parameter",
+        "The commit signature=verified state",
+        "query($token: String!) { viewer { login } }",
+        "mutation { createToken(input: {token: \"x\"}) }",
+        "9fceb02d0ae598e95dc970b74767f19372d61af8",
+        "PR_kwDOAbCdEf5Xyz12",
+        "Y3Vyc29yOnYyOpK5MjAyNi0xMi0wNFQwMDowMDowMFrOAAE=",
+        "task-management-improvements-2026",
+        "shelf_life_expectancy_days",
+    ] {
+        passes(text);
+    }
 }
