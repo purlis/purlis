@@ -15,6 +15,10 @@
 // crate (`cargo tree -e normal,build,features`, every target, nothing compiled), and fails with
 // an error on the manifest that turned a feature on.
 //
+// `TEST_ONLY_CRATES` lists the crates only a test may build at all, such as `fake-forge`: a build
+// that ships and resolves one (`cargo tree -e normal,build -i <crate>`) is an error on the
+// manifest that asks for it, and each has a canary whose dev-dependency the check must still see.
+//
 // The list is checked against the workspace too: a package's `test-support` feature that
 // `TEST_ONLY` leaves out, a listed feature no package has, and one with no `CANARY` are errors,
 // so a new test hook is caught here rather than kept out by the resolver alone.
@@ -104,6 +108,14 @@ export const NEVER_SHIPPED = [
   },
 ];
 
+/**
+ * The crates only a test may build, whole: no build that ships resolves one. Each has its canary,
+ * a package whose `[dev-dependencies]` asks for it, so the check is seen to find it where it is.
+ * `fake-forge` is the fake forge the listener's tests put behind the real proxy
+ * (spec-verified-forge §3.1): a forge that answers anything it is asked has no place in a binary.
+ */
+export const TEST_ONLY_CRATES = [{ crate: "fake-forge", canary: "purlis-core" }];
+
 /** The Tauri project `tauri build` builds, run from `app/`. */
 export const TAURI_PROJECT = "app/src-tauri";
 
@@ -128,6 +140,22 @@ export function listErrors(packages, testOnly = TEST_ONLY, canary = CANARY) {
     .filter((f) => has.has(f) && !Object.hasOwn(canary, f))
     .map((f) => `TEST_ONLY lists ${f} with no CANARY to show this check still sees it`);
   return [...unlisted, ...gone, ...unwatched];
+}
+
+/**
+ * The errors in `crates` (`TEST_ONLY_CRATES`) against the workspace's `packages` (`cargo
+ * metadata`'s, each `{ name, publish }`): a listed crate no package is, and one that could be
+ * published (`publish` is `[]` only for `publish = false`).
+ */
+export function testOnlyCrateErrors(packages, crates = TEST_ONLY_CRATES) {
+  return crates.flatMap(({ crate }) => {
+    const found = packages.find((p) => p.name === crate);
+    if (!found) return [`TEST_ONLY_CRATES lists ${crate}, and no package of the workspace is it`];
+    if (!Array.isArray(found.publish) || found.publish.length > 0) {
+      return [`${crate} is a test-only crate and could be published: give it publish = false`];
+    }
+    return [];
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -200,6 +228,34 @@ export function enablers(tree, { crate, feature }) {
     found.push({ name, via, askedBy });
   }
   return found;
+}
+
+/**
+ * The packages that depend on `crate` directly, from an inverted tree of it (`cargo tree --prefix
+ * depth -i <crate>`): each node right under the root. Nothing printed is none: Cargo's answer
+ * when the graph holds `crate` only on edges the tree leaves out (`warning: nothing to print`,
+ * for `-p purlis-core -e normal,build`). Anything else must be rooted at `crate`, or it throws.
+ */
+export function dependents(tree, crate) {
+  const nodes = treeNodes(tree);
+  if (nodes.length === 0) return [];
+  if (nodes[0].depth !== 0 || !nodes[0].text.startsWith(`${crate} v`)) {
+    throw new Error(`cargo tree's output is not rooted at ${crate}: ${JSON.stringify(nodes[0]?.text ?? "")}`);
+  }
+  return [...new Set(nodes.filter((n) => n.depth === 1).map((n) => n.text.split(" ")[0]))];
+}
+
+/** An `::error` line on the manifest of each package of `build` that depends on the test-only `crate`. */
+export function crateAnnotations({ found, crate, build, manifests, root }) {
+  return found.map((name) => {
+    const manifest = manifests.get(name);
+    const file = manifest ? relative(root, manifest) : "Cargo.toml";
+    return (
+      `::error file=${file},title=a test-only crate in a release build::` +
+      `${name} depends on ${crate}, a crate only tests may build, so ${build} carries it. ` +
+      `Ask for it from [dev-dependencies] only.`
+    );
+  });
 }
 
 /**
@@ -614,7 +670,7 @@ function main() {
     return metadataOf.get(manifest);
   };
 
-  const listed = listErrors(metadata("Cargo.toml").packages);
+  const listed = [...listErrors(metadata("Cargo.toml").packages), ...testOnlyCrateErrors(metadata("Cargo.toml").packages)];
   for (const error of listed) errors.push(`::error file=tools/release-features.mjs,title=the test-only list::${error}`);
 
   for (const test of TEST_ONLY) {
@@ -634,6 +690,12 @@ function main() {
     if (!canarySees(seen.filter((f) => f.name !== canary || features.includes(f.via)), canary, test.crate)) {
       errors.push(`::error file=tools/release-features.mjs,title=canary::${canary}'s \`${features.join(", ")}\` turns on ${test.crate}'s \`${test.feature}\`, and this check no longer sees it there`);
     } else console.log(`canary: ${canary}'s ${features.join(", ")} turns on ${test.crate}/${test.feature}, as seen`);
+  }
+  for (const { crate, canary } of TEST_ONLY_CRATES) {
+    const printed = treeOf({ manifest: "Cargo.toml", packages: [canary], crate, edges: "normal,build,dev" });
+    if (printed === null || !dependents(printed, crate).includes(canary)) {
+      errors.push(`::error file=tools/release-features.mjs,title=canary::${canary}'s dev-dependency on ${crate}, and this check no longer sees it there`);
+    } else console.log(`canary: ${canary}'s tests build ${crate}, as seen`);
   }
 
   for (const file of readdirSync(TAURI_PROJECT).filter((f) => /^tauri.*\.json$/.test(f))) {
@@ -687,6 +749,14 @@ function main() {
         const found = enablers(printed, test);
         const lines = annotations({ found, test, build: label, manifests, root: process.cwd() });
         if (lines.length === 0) console.log(`${label}: no ${test.crate}/${test.feature}`);
+        errors.push(...lines);
+      }
+      for (const { crate } of TEST_ONLY_CRATES) {
+        const printed = readFileSync(lock, "utf8").includes(`name = "${crate}"`)
+          ? treeOf({ manifest: build.manifest, packages, crate, edges: "normal,build" })
+          : null;
+        const lines = printed === null ? [] : crateAnnotations({ found: dependents(printed, crate), crate, build: label, manifests, root: process.cwd() });
+        if (lines.length === 0) console.log(`${label}: builds no ${crate}`);
         errors.push(...lines);
       }
     }
