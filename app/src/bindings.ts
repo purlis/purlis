@@ -17663,7 +17663,7 @@ export type ReportSamples = {
  *  **What a window without the Repos view is sent** (R-258, R-305, design §7.2): no rows and
  *  no head, only the disks under pressure, for the Repos icon's dot, and each workspace's disk
  *  notices, for the title bar's workspace chip. Sent only when it changes; one with both lists
- *  empty withdraws them. The badge count joins it with U1.
+ *  empty withdraws them. The badge count is the model's own (`ReposModel::badge`, R-293).
  */
 export type ReposGlance = {
 	plane: string,
@@ -17671,6 +17671,8 @@ export type ReposGlance = {
 	pressure: DiskPressure[],
 	/**  Each workspace with a disk notice, and its notices. */
 	notices: WorkspaceNotices[],
+	/**  The Repos badge, as `reposmodel::badge_of` counts it (R-293). */
+	badge: number,
 };
 
 /**  **The model the Repos view draws** (design §7.1). */
@@ -17687,6 +17689,11 @@ export type ReposModel = {
 	 *  keeps no constant of its own (R-625, D24.4).
 	 */
 	view_is_mounted: boolean,
+	/**
+	 *  The Repos badge: every workspace's needs-you rows and failed clones, as
+	 *  `reposmodel::badge_of` counts them (R-293).
+	 */
+	badge: number,
 };
 
 /**

@@ -345,16 +345,21 @@ pub enum NeedsAct {
     StartChat,
     WireAgain,
     MergeWorktree,
+    /// "Land the change…", in Merge's place on a branch of a `purlis change` (M2, R-611): never
+    /// a fact's own act, set by [`super::needs::in_change`].
+    LandChange,
 }
 
 impl NeedsAct {
-    /// Every act, in the order of [`FolderNeedsYou`]'s kinds.
-    pub const ALL: [NeedsAct; 5] = [
+    /// Every act: one per [`FolderNeedsYou`] kind, in their order, then the change's landing
+    /// that replaces Merge.
+    pub const ALL: [NeedsAct; 6] = [
         NeedsAct::Resolve,
         NeedsAct::OpenCheck,
         NeedsAct::StartChat,
         NeedsAct::WireAgain,
         NeedsAct::MergeWorktree,
+        NeedsAct::LandChange,
     ];
 
     /// The act `need` offers.
@@ -376,6 +381,7 @@ impl NeedsAct {
             NeedsAct::StartChat => "startChat",
             NeedsAct::WireAgain => "wireAgain",
             NeedsAct::MergeWorktree => "mergeWorktree",
+            NeedsAct::LandChange => "landChange",
         }
     }
 
