@@ -241,7 +241,7 @@ fn the_forge_census_holds_the_proxys_verdict_on_every_github_repo_route_and_fiel
     purlis_core::unsteered!();
     let path = fixtures().join("github.tsv");
     let now = census();
-    if std::env::var_os("FORGE_CENSUS_BLESS").is_some() {
+    if purlis_core::bless::var("FORGE_CENSUS_BLESS").is_some() {
         std::fs::write(&path, &now).expect("the census is written");
         return;
     }

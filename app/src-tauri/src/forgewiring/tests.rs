@@ -127,6 +127,7 @@ fn context(open: bool, config_root: &std::path::Path) -> Arc<ProjectContext> {
         quarantines: Arc::new(Quarantines::default()),
         cache_parent: None,
         held: std::sync::Weak::new(),
+        as_the_person: None,
     })
 }
 

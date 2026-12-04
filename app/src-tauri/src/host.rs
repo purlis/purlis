@@ -624,6 +624,15 @@ pub trait SessionHost: Send + Sync {
         said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
     }
 
+    /// **Chat `id` is the window's chat `chat`, by its stable id** (ADR 0066, #8926): told once
+    /// the chat has started or been put back under `id`. A host that runs it under an id of its
+    /// own, as for a start the window composed, which names none, answers it to
+    /// [`SessionHost::ask_who_is_open`] by this one, so its claims are matched to it and no
+    /// other chat's are taken for its own. Nothing to keep here, by default.
+    fn known_as(&self, id: u32, chat: &str) {
+        let _ = (id, chat);
+    }
+
     /// Sends what a pane typed to the program: bytes, written to its pty as they are. Text is
     /// its UTF-8; a mouse report in the default encoding is bytes that are not text at all
     /// (charter#493).
@@ -1130,8 +1139,35 @@ pub trait SessionHost: Send + Sync {
     /// **`tell` is told once program `program`, run over this host's link, ends** (#8680), or
     /// the link ends with its host. The link is never held or dialled again for it (#8733): where
     /// none is open now, the end is followed over the next one opened (#8805).
-    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
-        let _ = (program, tell);
+    ///
+    /// `listed_on` is the runner the host that listed the program reached, where it said
+    /// ([`LeftBrowser::listed_on`]): one followed while no link is open is told as that runner
+    /// goes (#8875).
+    fn when_a_program_ends(
+        &self,
+        program: &str,
+        listed_on: Option<&crate::hostedsessions::RunnerName>,
+        tell: Box<dyn FnOnce() + Send>,
+    ) {
+        let _ = (program, listed_on, tell);
+    }
+}
+
+/// **The name a pool's draining runner is reached by, `<pool>/<runner>`** (#4271, #8484): never
+/// the pool's name alone, which reaches the pool's runner now, nor the runner's alone
+/// ([`crate::hostedsessions::RunnerName`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DrainingRunner(String);
+
+impl DrainingRunner {
+    /// The draining runner reached by `named`, `<pool>/<runner>`.
+    pub(crate) fn named(named: &str) -> DrainingRunner {
+        DrainingRunner(named.to_owned())
+    }
+
+    /// **Its name, `<pool>/<runner>`**, as a link to it is dialled by.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -1142,7 +1178,12 @@ pub struct LeftBrowser {
     pub pool: Option<String>,
     /// The draining runner of `pool` it runs on, as `<pool>/<runner>` (#8484): reached by its own
     /// name, not the pool's, whose runner is another now. None on the pool's runner now.
-    pub runner: Option<String>,
+    pub runner: Option<DrainingRunner>,
+    /// The runner the link the host listed it over reached, by its name in its pool, where the
+    /// host said (`HostLink::reached_runner`, #8875): the one it runs on, which a follower of its
+    /// end waits after while no link is open. A runner's name alone, never the pool's or
+    /// `<pool>/<runner>` as `runner` is (#8885).
+    pub listed_on: Option<crate::hostedsessions::RunnerName>,
     pub browser: purlis_session_protocol::session::HeldProgram,
 }
 
@@ -1442,6 +1483,9 @@ pub(crate) mod pretend {
         /// Every input, resize and view of a terminal, in the order it reached the host
         /// ([`Pretend::terminal`], #4734).
         terminal: Mutex<Vec<String>>,
+        /// Each name the window told the host a chat by ([`Pretend::known`], #8926): kept apart
+        /// from [`Pretend::terminal`], as it is no input, resize or view of a pane's.
+        known: Mutex<Vec<String>>,
         /// How long each input, resize and view takes ([`Pretend::terminal_takes`]).
         terminal_taking: Mutex<Duration>,
         /// Wakes every input, resize and view still taking its time ([`Pretend::terminal_answers`]).
@@ -1904,6 +1948,11 @@ pub(crate) mod pretend {
             lock(&self.seen.terminal).clone()
         }
 
+        /// Each name the window told the host a chat by, as `known <id> as <chat>` (#8926).
+        pub fn known(&self) -> Vec<String> {
+            lock(&self.seen.known).clone()
+        }
+
         /// Each input, resize and view takes `long` from now on, as a host far away does.
         pub fn terminal_takes(&self, long: Duration) {
             *lock(&self.seen.terminal_taking) = long;
@@ -2226,6 +2275,9 @@ pub(crate) mod pretend {
         fn note_strays(&self, id: u32) {
             lock(&self.seen.terminal).push(format!("noted strays {id}"));
         }
+        fn known_as(&self, id: u32, chat: &str) {
+            lock(&self.seen.known).push(format!("known {id} as {chat}"));
+        }
         fn hold(&self, id: u32, still: bool) {
             let said = if still { "held" } else { "let go" };
             lock(&self.seen.terminal).push(format!("{said} {id}"));
@@ -2432,6 +2484,7 @@ pub(crate) mod pretend {
                 .map(|browser| crate::host::LeftBrowser {
                     pool: None,
                     runner: None,
+                    listed_on: None,
                     browser,
                 })
                 .collect()

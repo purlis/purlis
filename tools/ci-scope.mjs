@@ -283,6 +283,11 @@ export const GATES = {
     "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|clusterpool|runners|pools|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|build-here\\.sh$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|app/src-tauri/plugin/|tests/(remote-docker|remote-podman|kind-cluster)/|tests/ssh-runner/(sshd\\.Dockerfile|systemd\\.Dockerfile|sshd-entrypoint\\.sh)$|tests/parity/fixture-images\\.json$|tests/fixtures/harness-versions/claude\\.txt$|tools/fixture-images\\.mjs$|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
   "bench":
     "^(crates/session-protocol/|Cargo\\.toml$|Cargo\\.lock$|rust-toolchain\\.toml$|fixtures/corpora/|tools/bench\\.mjs$|tools/latency-gate\\.mjs$|\\.github/workflows/ci\\.yml$)",
+  // No step of its own greps this one: the forge journeys (spec-verified-forge §6.1, #8828). The
+  // forge route in the core and the app, the held acts, the chat's egress door, the fake forge,
+  // the cli, the pinned clients, and the journeys, which live in `forgewiring/`.
+  "forge-journeys":
+    "^(crates/purlis-core/src/forge/|crates/purlis-core/src/heldact(\\.rs$|/)|crates/purlis-core/src/sandbox/egress(\\.rs$|/)|crates/fake-forge/|crates/purlis-cli/|app/src-tauri/src/forgeroute/|app/src-tauri/src/forgewiring(\\.rs$|/)|app/src-tauri/src/heldacts(\\.rs$|/)|tools/forge-clients\\.toml$|\\.github/workflows/ci\\.yml$)",
 };
 
 // The Rust tests that read every file of the window's sources (#3596): `ci.yml`'s `recorded`

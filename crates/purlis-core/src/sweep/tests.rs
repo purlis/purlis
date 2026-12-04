@@ -407,6 +407,8 @@ fn limits_default_holds_every_number_the_design_fixes() {
             coalesce: Duration::from_millis(250),
             coalesce_measuring: Duration::from_secs(1),
             prompt_floor: minute,
+            merge_fetch_retry: minute,
+            merge_fetch_retry_cap: hour,
             free_space_every: minute,
             git_timeout: 2 * minute,
             measure_at_most_every: 2 * minute,
@@ -423,6 +425,14 @@ fn limits_default_holds_every_number_the_design_fixes() {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            deleters: 1,
+            deleters_at_floor: 2,
+            deleter_lock_retry: Duration::from_secs(30),
+            deleter_lock_retry_most: 10 * minute,
+            deleter_poll: Duration::from_millis(500),
+            deleter_runs_at_most: hour,
+            deleter_said_bytes: 4096,
+            deleter_said_wait: Duration::from_secs(1),
         }
     );
     assert_eq!(
@@ -548,8 +558,9 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 4] = [
+const LIMITED: [&str; 5] = [
     "src/sweep.rs",
+    "src/sweep/merges.rs",
     "src/measure/queue.rs",
     "src/measure/disks.rs",
     "src/reposmodel.rs",
@@ -622,6 +633,8 @@ fn no_limit_literal_outside_limits() {
         "coalesce",
         "coalesce_measuring",
         "prompt_floor",
+        "merge_fetch_retry",
+        "merge_fetch_retry_cap",
         "free_space_every",
         "git_timeout",
         "measure_at_most_every",

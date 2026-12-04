@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::forge::Kind;
-use crate::forge::pr::{Request as Pull, State};
+use crate::forge::pr::{Mergeable, Request as Pull, State};
+use crate::reposmodel::Checks;
 
 fn pull(number: u64, state: State) -> Pull {
     Pull {
@@ -12,21 +13,54 @@ fn pull(number: u64, state: State) -> Pull {
         state,
         head: "a".repeat(40),
         base: Some("main".to_owned()),
+        mergeable: Mergeable::Unknown,
     }
+}
+
+/// **An open request said by its number alone** knows nothing of how it merges or of its checks
+/// (M2, D28.32): what a test or a caller that only has the number builds.
+#[test]
+fn an_open_request_by_its_number_alone_says_nothing_of_how_it_merges() {
+    assert_eq!(
+        Request::open(12),
+        Request::Open {
+            number: 12,
+            mergeable: crate::forge::pr::Mergeable::Unknown,
+            checks: crate::reposmodel::Checks::None,
+        }
+    );
 }
 
 #[test]
 fn an_open_request_carries_its_number_and_no_request_reads_none() {
     // Dormancy needs to tell an open request from none (design §6.1, R-269).
     assert_eq!(
-        read(Kind::GitHub, Ok(Some(pull(8005, State::Open)))),
-        Request::Open { number: 8005 }
+        answered(Kind::GitHub, Ok(Some(pull(8005, State::Open)))),
+        Request::Open {
+            number: 8005,
+            mergeable: Mergeable::Unknown,
+            checks: Checks::None,
+        }
     );
-    assert_eq!(read(Kind::GitHub, Ok(None)), Request::None);
+    // An open request carries how it merges as its forge answered (M2, R-287, D28.32): the
+    // checks are not read by `by_head`, so they say nothing.
+    let conflicting = Pull {
+        mergeable: Mergeable::Conflicts,
+        ..pull(8006, State::Open)
+    };
+    assert_eq!(
+        answered(Kind::GitLab, Ok(Some(conflicting))),
+        Request::Open {
+            number: 8006,
+            mergeable: Mergeable::Conflicts,
+            checks: Checks::None,
+        }
+    );
+    assert_eq!(answered(Kind::GitHub, Ok(None)), Request::None);
 
     // A merged and a closed request read as before, with the ref their forge keeps the head at.
     assert_eq!(
-        read(
+        answered(
             Kind::GitHub,
             Ok(Some(pull(7, State::Merged { commit: None })))
         ),
@@ -38,7 +72,7 @@ fn an_open_request_carries_its_number_and_no_request_reads_none() {
         }
     );
     assert_eq!(
-        read(Kind::GitLab, Ok(Some(pull(9, State::Closed)))),
+        answered(Kind::GitLab, Ok(Some(pull(9, State::Closed)))),
         Request::Closed {
             number: 9,
             head: "a".repeat(40),
@@ -46,7 +80,7 @@ fn an_open_request_carries_its_number_and_no_request_reads_none() {
         }
     );
     assert_eq!(
-        read(
+        answered(
             Kind::GitHub,
             Err(crate::forge::ForgeError::new("offline".to_owned()))
         ),
@@ -80,7 +114,7 @@ fn each_forge_reads_the_base_a_request_merged_into() {
         .by_head(&crate::forge::Caller::command(), "acme/api", "lane")
         .unwrap();
     assert_eq!(
-        read(Kind::GitHub, Ok(asked)),
+        answered(Kind::GitHub, Ok(asked)),
         Request::Merged {
             number: 7,
             head: head.clone(),
@@ -99,7 +133,7 @@ fn each_forge_reads_the_base_a_request_merged_into() {
         .by_head(&crate::forge::Caller::command(), "acme/api", "lane")
         .unwrap();
     assert_eq!(
-        read(Kind::GitLab, Ok(asked)),
+        answered(Kind::GitLab, Ok(asked)),
         Request::Merged {
             number: 9,
             head,

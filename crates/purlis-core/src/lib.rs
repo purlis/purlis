@@ -18,6 +18,8 @@ pub mod attendance;
 pub mod autosave;
 pub mod awareness;
 pub mod background;
+#[cfg(any(test, feature = "test-support"))]
+pub mod bless;
 pub mod boundedrun;
 pub mod branchgit;
 pub mod briefing;

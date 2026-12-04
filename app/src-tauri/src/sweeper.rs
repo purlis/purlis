@@ -65,26 +65,33 @@ pub(crate) fn every_held_project(
     time: Arc<dyn Time>,
     sends: crate::reposevents::Sends,
     watches: Arc<crate::mergewatch::MergeWatches>,
+    seen: Arc<crate::mergeseen::MergesSeen>,
 ) -> Starts {
+    let clock = Arc::clone(&time);
     starting(
         time,
         None,
         None,
         None,
         Hands {
-            status: Some(Arc::new(Asks(crate::worktrees::states().clone()))),
+            status: Some(Arc::new(Asks(crate::worktrees::states().clone(), clock))),
             data: Data::Home,
             sends: Some(sends),
             measuring: Some(Measuring::real()),
             watches: Some(watches),
+            seen: Some(seen),
             ..Hands::default()
         },
     )
 }
 
 /// **The StateCache, as the model asks it** (M5, R-281): the app's one process-wide cache, or a
-/// test's built with `watched_by`, asked a repo's whole listing at a time.
-pub(crate) struct Asks(pub(crate) crate::statecache::StateCache);
+/// test's built with `watched_by`, asked a repo's whole listing at a time, and the sweeper's
+/// clock, which a recorded pipeline is aged on (M2, R-606).
+pub(crate) struct Asks(
+    pub(crate) crate::statecache::StateCache,
+    pub(crate) Arc<dyn Time>,
+);
 
 impl Status for Asks {
     fn round(&self, folders: &[std::path::PathBuf], go_on: &dyn Fn() -> bool) -> Vec<Option<u32>> {
@@ -110,6 +117,16 @@ impl Status for Asks {
         ws: &str,
     ) -> Option<std::collections::BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         crate::panels::repo_heads(plane, ws)
+    }
+
+    /// Each folder's recorded pipeline and its layers (M2, R-287, R-288).
+    fn needs(
+        &self,
+        plane: &std::path::Path,
+        folders: &[purlis_core::sweep::ListedFolder],
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::NeedsRead>
+    {
+        crate::reposmodel::needs_read(plane, folders, self.1.wall_seconds())
     }
 }
 
@@ -138,6 +155,9 @@ pub(crate) struct Hands {
     pub(crate) measuring: Option<Measuring>,
     /// The merge watches its listings tell and its RequestCache comes from (C2).
     pub(crate) watches: Option<Arc<crate::mergewatch::MergeWatches>>,
+    /// What a changed list makes due (C3.1): it hands this sweeper its `PrMergeSeen`, and its
+    /// fresh runs ask the forge through it. `None` asks no forge.
+    pub(crate) seen: Option<Arc<crate::mergeseen::MergesSeen>>,
 }
 
 /// **A test's**: on `time`, counting its work in `counts`, with its app state in `state`, and
@@ -335,21 +355,49 @@ fn starting(
             Data::At(data) => Some(data.clone()),
         };
         // A round of the StateCache moves the model too (R-281): its event follows (V2.5).
-        let status = hands.status.clone().map(|inner| {
-            Arc::new(TellingStatus {
-                inner,
-                held: told.clone(),
-            }) as Arc<dyn Status>
-        });
         // Its project's RequestCache (R-087, R-222), and the listings its merge watch learns
         // the clones with folders from; a project with no merge watch answers from an empty one.
+        // Held first, then its cache taken: an older sweeper of the plane that ends meanwhile
+        // lets go of nothing this one holds.
+        let holding = hands.watches.as_ref().map(|watches| watches.holding(&root));
         let cache = hands.watches.as_ref().map_or_else(
             || Arc::new(purlis_core::finished::RequestCache::new(Arc::clone(&time))),
             |watches| watches.cache(&root),
         );
+        // A fresh run asks the forge through what a changed list makes due (C3.1), which hands
+        // this project's sweeper its merges; with none, it asks nothing.
+        let mut handing = None;
+        let ask: crate::mergeseen::Asks = match &hands.seen {
+            Some(seen) => {
+                let held = Arc::downgrade(held);
+                handing = Some(seen.handing(
+                    &root,
+                    Arc::new(move |trigger, scope| {
+                        if let Some(held) = held.upgrade() {
+                            held.hand_to_sweeper(trigger, scope);
+                        }
+                    }),
+                    // The cache its runs read: the one a list's match forgets in.
+                    Arc::clone(&cache),
+                ));
+                seen.asks(root.clone())
+            }
+            None => Arc::new(|ws: &str, repo: &str, branch: &str| {
+                purlis_core::finished::Forges::unasked()(ws, repo, branch)
+            }),
+        };
+        let status = hands.status.clone().map(|inner| {
+            Arc::new(TellingStatus {
+                inner,
+                held: told.clone(),
+                cache: Arc::clone(&cache),
+            }) as Arc<dyn Status>
+        });
         let listed = hands.watches.as_ref().map(|watches| {
             let told = TellsTheWatches {
                 watches: Arc::clone(watches),
+                holding: holding.unwrap_or_default(),
+                seen: hands.seen.clone().zip(handing),
                 plane: root.clone(),
             };
             Arc::new(
@@ -374,6 +422,7 @@ fn starting(
                     state,
                     measure: real_measure.clone(),
                     cache: Arc::clone(&cache),
+                    ask: Arc::clone(&ask),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),
@@ -411,10 +460,12 @@ fn starting(
 }
 
 /// **The StateCache's asks, telling the project's Repos view's model** once a round's answers
-/// are kept (R-281, R-301).
-struct TellingStatus {
-    inner: Arc<dyn Status>,
-    held: Weak<Held>,
+/// are kept (R-281, R-301), with each folder's open request from the project's RequestCache
+/// (M2, R-287): an in-memory read, which asks no forge.
+pub(crate) struct TellingStatus {
+    pub(crate) inner: Arc<dyn Status>,
+    pub(crate) held: Weak<Held>,
+    pub(crate) cache: Arc<purlis_core::finished::RequestCache>,
 }
 
 impl Status for TellingStatus {
@@ -434,6 +485,27 @@ impl Status for TellingStatus {
         self.inner.heads(plane, ws)
     }
 
+    fn needs(
+        &self,
+        plane: &std::path::Path,
+        folders: &[purlis_core::sweep::ListedFolder],
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::NeedsRead>
+    {
+        let mut needs = self.inner.needs(plane, folders);
+        for listed in folders {
+            let Some(branch) = &listed.branch else {
+                continue;
+            };
+            let folder = &listed.folder;
+            if let Some(request) =
+                purlis_core::reposmodel::open_request(&self.cache, &folder.ws, &folder.repo, branch)
+            {
+                needs.entry(folder.clone()).or_default().request = Some(request);
+            }
+        }
+        needs
+    }
+
     fn asked(&self) {
         self.inner.asked();
         if let Some(held) = self.held.upgrade() {
@@ -446,12 +518,19 @@ impl Status for TellingStatus {
 /// its project is let go of, and none of its clones is watched.
 struct TellsTheWatches {
     watches: Arc<crate::mergewatch::MergeWatches>,
+    /// The token it holds the plane under in the watches.
+    holding: u64,
+    /// What a changed list makes due, and the token its sweeper was registered under there.
+    seen: Option<(Arc<crate::mergeseen::MergesSeen>, u64)>,
     plane: std::path::PathBuf,
 }
 
 impl Drop for TellsTheWatches {
     fn drop(&mut self) {
-        self.watches.let_go(&self.plane);
+        self.watches.let_go(&self.plane, self.holding);
+        if let Some((seen, token)) = &self.seen {
+            seen.let_go(&self.plane, *token);
+        }
     }
 }
 
@@ -526,12 +605,14 @@ pub(crate) fn who_is_open(held: &Held, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpe
         .upgrade()
         .is_some_and(|sessions| sessions.answers_who_is_open())
     {
+        let window = held.weak();
         Arc::new(HostSide {
             sessions,
             ask: AskTheHost::new(
                 Arc::clone(time),
                 purlis_core::sweep::Limits::default().host_answer_within,
             ),
+            without_a_program: Box::new(move || window.upgrade()?.without_a_program()),
         })
     } else {
         Arc::new(Window(held.weak()))
@@ -544,9 +625,15 @@ pub(crate) fn who_is_open(held: &Held, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpe
 /// over a lost link, past that bound and from a host too old to know the call, it does not know,
 /// and says why ([`purlis_core::dispatchplace::HostUnknown`]): every folder is kept. Once the
 /// project is gone, it does not know either.
+///
+/// **The host runs no program for a chat the window holds asleep** (#8926): hibernated, ended
+/// with its runner, or not back yet. Its answer names none of them, so each is added to it, by
+/// its id, its claims held and its stand counted ([`with_those_without_a_program`]).
 pub(crate) struct HostSide {
     sessions: Weak<dyn crate::host::SessionHost>,
     ask: AskTheHost,
+    /// The window's chats that no program runs for: `None` while the window does not know them.
+    without_a_program: Box<dyn Fn() -> Option<Vec<crate::chats::NoProgram>> + Send + Sync>,
 }
 
 impl HostSide {
@@ -560,8 +647,70 @@ impl HostSide {
         HostSide {
             sessions: Arc::downgrade(&sessions),
             ask: AskTheHost::new(time, within),
+            without_a_program: Box::new(|| Some(Vec::new())),
         }
     }
+
+    /// The same, the window holding `asleep` as the chats no program runs for.
+    #[cfg(test)]
+    pub(crate) fn holding(
+        self,
+        asleep: impl Fn() -> Option<Vec<crate::chats::NoProgram>> + Send + Sync + 'static,
+    ) -> HostSide {
+        HostSide {
+            without_a_program: Box::new(asleep),
+            ..self
+        }
+    }
+}
+
+/// **Who is open, the host's answer and the window's chats without a program together**
+/// (#8926): each such chat holds what it claimed, by its id, and stands in its folder, as an open
+/// chat does. One with no id makes `unnamed`, so a claim of a chat not open by its id is kept, as
+/// is every such claim where the window does not know its chats yet (`None`). An answer that is
+/// not known stays so: every folder is kept.
+fn with_those_without_a_program(
+    mut open: OpenChats,
+    asleep: Option<Vec<crate::chats::NoProgram>>,
+) -> OpenChats {
+    if open.unknown {
+        return open;
+    }
+    let Some(asleep) = asleep else {
+        open.unnamed = true;
+        return open;
+    };
+    for chat in asleep {
+        match (chat.id, open.live.as_mut()) {
+            (Some(id), Some(live)) => live.push(purlis_core::piececlaim::Live {
+                id,
+                chat: chat.number,
+                // No program of its runs here now.
+                back: false,
+                title: None,
+            }),
+            // No live list: every claimed folder is kept already.
+            (Some(_), None) => {}
+            (None, _) => open.unnamed = true,
+        }
+        open.stand_at.extend(chat.cwd);
+    }
+    open
+}
+
+/// **The chats without a program in either of the window's two readings** (#8926's review), each
+/// once. Where either does not know its chats, neither is trusted: `None`.
+fn either_reading(
+    before: Option<Vec<crate::chats::NoProgram>>,
+    after: Option<Vec<crate::chats::NoProgram>>,
+) -> Option<Vec<crate::chats::NoProgram>> {
+    let (mut both, after) = (before?, after?);
+    for chat in after {
+        if !both.contains(&chat) {
+            both.push(chat);
+        }
+    }
+    Some(both)
 }
 
 impl WhoIsOpen for HostSide {
@@ -569,7 +718,15 @@ impl WhoIsOpen for HostSide {
         let Some(sessions) = self.sessions.upgrade() else {
             return not_known();
         };
-        self.ask.open_chats(|said| sessions.ask_who_is_open(said))
+        // **The window is read before the host is asked, and again after** (#8926's review): a
+        // chat moves between the two readings while the host answers. One woken, put back or
+        // started again by a Retry may have no program yet when the host answers, and leave the
+        // window's list before its second reading; one hibernated may have had its program when
+        // the window was first read. Each is in one of the two readings, so both are kept.
+        let before = (self.without_a_program)();
+        let open = self.ask.open_chats(|said| sessions.ask_who_is_open(said));
+        let after = (self.without_a_program)();
+        with_those_without_a_program(open, either_reading(before, after))
     }
 }
 

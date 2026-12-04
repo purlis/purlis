@@ -48,12 +48,13 @@ fn a_two_disk_model_serializes_as_its_snapshot() {
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: false,
+        badge: 0,
     };
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(SNAPSHOT);
     let mut now = serde_json::to_string_pretty(&model).expect("the model serializes");
     now.push('\n');
-    if std::env::var_os("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
+    if purlis_core::bless::var("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder is made");
         std::fs::write(&path, &now).expect("the snapshot is written");
         return;

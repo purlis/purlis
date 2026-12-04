@@ -1,0 +1,31 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "fake-forge"
+description = "A fake forge that the listener's tests put behind the real forge proxy; a test's dev-dependency only, never in a build that ships"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# `tools/release-features.mjs` fails if a build that ships resolves this crate: it is asked for
+# from `[dev-dependencies]` only (spec-verified-forge §3.1).
+[dependencies]
+# The listener's `Upstream` seam the fake stands behind, and the fork lock its `git` runs under.
+purlis-core.workspace = true
+# The scrubber (`scrub`): a capture's shape, the token shapes, and the encodings a value hides in.
+# Each the version purlis-core takes, so they add no crate to the tree and no licence to review.
+# `base64` also reads a `Basic` credential as git sends it, to find a sentinel inside it.
+base64 = "0.23"
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

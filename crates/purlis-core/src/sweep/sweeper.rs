@@ -59,7 +59,8 @@ pub trait WhoIsOpen: Send + Sync {
 }
 
 /// **The StateCache, as the model asks it** (M5, R-281, design §7.1): what `changed` is read
-/// from, asked on the sweeper's thread only, and only while a window holds the Repos view open.
+/// from, asked on the sweeper's thread only, and only while a window holds the Repos view open;
+/// a folder's needs, which start no process, after every run (D28.35).
 /// The app's is its one process-wide cache (`STATES`); a test hands its own.
 pub trait Status: Send + Sync {
     /// **One full round of a repo's whole listing**, in order: each folder's uncommitted count,
@@ -84,6 +85,19 @@ pub trait Status: Send + Sync {
         _ws: &str,
     ) -> Option<BTreeMap<String, crate::reposmodel::RepoHead>> {
         Some(BTreeMap::new())
+    }
+    /// **What needs the person in each of `folders`**, every listed workspace's at once, beyond
+    /// the sweep's own
+    /// reading (M2, R-287, R-288): each folder's open request, its forge-cache CI state and its
+    /// layers against the plane's, asked after every run, the view open or closed (D28.35), so
+    /// it reads files only and starts no process. A folder it could not read is left out. None
+    /// asked by default.
+    fn needs(
+        &self,
+        _plane: &Path,
+        _folders: &[ListedFolder],
+    ) -> BTreeMap<Folder, crate::reposmodel::NeedsRead> {
+        BTreeMap::new()
     }
     /// A round's answers are kept in [`Seen::changed`]: what follows the model is told here.
     fn asked(&self) {}
@@ -390,6 +404,9 @@ pub struct Run<'a> {
     pub stopped: &'a (dyn Fn() -> bool + Sync),
     /// The RequestCache it answers from (R-087, R-222).
     pub cache: &'a crate::finished::RequestCache,
+    /// **How a fresh run asks the forge on a cache miss** (C3.1, R-218): `by_head` of a
+    /// workspace's repo's branch. A cache-only run never asks it.
+    pub ask: &'a (dyn Fn(&str, &str, &str) -> crate::finished::Request + Sync),
 }
 
 /// **Who is open, not known** (R-069): every folder is kept, and no claim is judged.
@@ -402,7 +419,7 @@ pub fn not_known() -> OpenChats {
 }
 
 /// **One step of the sweeper** (R-627): `pending` run as `sweep::run` in `Mode::Propose`, with a
-/// forge that answers only from the cache. Every per-run count is taken here, in the caller's
+/// forge that answers from the cache, and, for a fresh run, asks [`Run::ask`] on a miss. Every per-run count is taken here, in the caller's
 /// scope: the sweeper's thread enters its handed scope around it.
 pub fn run_once(pending: &Pending, with: &Run<'_>) -> Swept {
     run_once_heard(pending, with, &|_| {})
@@ -448,10 +465,9 @@ pub fn run_once_through(
         },
         who: &who,
         isolation: with.isolation,
-        // A fresh run answers from the cache and asks no forge on a miss until C3.1 brings the
-        // one it asks; a cache-only run answers from the cache alone, which the merge watches
-        // fill (C2).
-        forge: pending.forges(crate::finished::Forges::unasked(), with.cache),
+        // A fresh run answers from the cache and asks `with.ask` on a miss, keeping what it
+        // heard (C3.1); a cache-only run answers from the cache alone (C2).
+        forge: pending.forges(with.ask, with.cache),
         records: with.records,
         limits: with.limits,
         trigger: pending.trigger,
@@ -577,6 +593,10 @@ pub trait Steps: Send + Sync {
     }
 }
 
+/// **How a fresh run asks the forge** of a workspace's repo's branch (C3.1): [`Run::ask`],
+/// shared.
+pub type Asks = Arc<dyn Fn(&str, &str, &str) -> crate::finished::Request + Send + Sync>;
+
 /// **The real steps**: [`run_once`] over the project's folders.
 pub struct Real {
     pub plane: PathBuf,
@@ -585,6 +605,8 @@ pub struct Real {
     pub state: PathBuf,
     /// The RequestCache its runs answer from (R-222, R-087): the app's merge watches fill it.
     pub cache: Arc<crate::finished::RequestCache>,
+    /// How its fresh runs ask the forge on a cache miss (C3.1): [`Run::ask`].
+    pub ask: Asks,
     /// The project's measure worker (D2); none where it did not start.
     pub measure: Option<Arc<crate::measure::worker::Worker>>,
 }
@@ -613,6 +635,7 @@ impl Steps for Real {
                 limits: &limits,
                 stopped,
                 cache: &self.cache,
+                ask: &*self.ask,
             },
             heard,
         )
@@ -659,6 +682,9 @@ pub struct Seen {
     /// Each workspace's repo heads, by repo, from the last round while the view was open
     /// ([`Status::heads`], R-299); none while it is closed.
     pub heads: Heads,
+    /// What needs the person in each folder beyond the sweep's reading, read after the last
+    /// run, the view open or closed ([`Status::needs`], R-287, D28.35).
+    pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
 }
 
 /// **A workspace's listing, as the sweeper heard it** (V2.4).
@@ -1043,7 +1069,7 @@ pub fn kept_heads(
 
 /// **One round of the StateCache**: each repo's whole listing, a repo at a time, its answers
 /// kept in [`Seen::changed`], then each listed workspace's repo heads, kept in [`Seen::heads`].
-/// Nothing of the sweeper's is locked while either reads. A round cut short by a stop or a
+/// Nothing of the sweeper's is locked while any reads. A round cut short by a stop or a
 /// closed view keeps nothing.
 fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
     let (repos, listed) = {
@@ -1088,6 +1114,38 @@ fn ask(status: &dyn Status, shared: &Shared, plane: &Path) {
         seen.heads = kept;
     }
     status.asked();
+}
+
+/// **What needs the person in each listed folder** (M2, R-287, D28.35), read after every run,
+/// the view open or closed: the badge is there to draw the person in while it is closed. The
+/// reading is files only ([`Status::needs`] starts no process), so M5's rule, which keeps git
+/// for an open view, does not bind it.
+fn needs_of(
+    status: &dyn Status,
+    seen: &Mutex<Seen>,
+    plane: &Path,
+) -> BTreeMap<Folder, crate::reposmodel::NeedsRead> {
+    // Every workspace's folders in one ask, so the plane's layers are read once a sweep.
+    let folders: Vec<ListedFolder> = listed_folders(&lock(seen))
+        .into_iter()
+        .flat_map(|(_, folders)| folders)
+        .collect();
+    if folders.is_empty() {
+        return BTreeMap::new();
+    }
+    status.needs(plane, &folders)
+}
+
+/// Each listed workspace, with the folders its listing names that are there.
+fn listed_folders(seen: &Seen) -> Vec<(String, Vec<ListedFolder>)> {
+    seen.workspaces
+        .iter()
+        .filter_map(|ws| {
+            let listing = seen.listings.get(ws)?;
+            let there = listing.folders.iter().filter(|listed| !listed.gone);
+            Some((ws.clone(), there.cloned().collect()))
+        })
+        .collect()
 }
 
 /// **Writes what the sweeper has seen to the kept readings** (R-078), bounded to the folders
@@ -1200,8 +1258,15 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 swept
             });
             schedule.ran(&swept, Timestamp::read(time));
+            let needs = built
+                .status
+                .as_ref()
+                .map(|status| counts.enter(|| needs_of(&**status, &shared.seen, &built.plane)));
             {
                 let mut seen = lock(&shared.seen);
+                if let Some(needs) = needs {
+                    seen.needs = needs;
+                }
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }

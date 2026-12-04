@@ -1520,6 +1520,21 @@ pub fn walks_into_guarded_state(
 /// a body that is defined and never called too, the refusing direction. A heredoc body a reader
 /// takes as data, such as a script written to a file, defines nothing.
 pub fn leak_reason(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
+    read_by_the_arms(cmd, cwd, state_dir)
+        // Behind every reader of a form, tier 1: a line that names a vault path is held to the
+        // allowlist's grammar (ADR 0125, amended 2026-12-03).
+        .or_else(|| crate::plainlead::refused_near_a_vault(cmd).map(|refused| refused.message()))
+        // And tier 2: a line that names a vault and runs a command whose program, or a word in
+        // front of it, is not plain text (#8738 round 3).
+        .or_else(|| {
+            crate::plainlead::unread_near_a_vault(cmd)
+                .then(|| UNREAD_NEAR_A_VAULT_REASON.to_owned())
+        })
+}
+
+/// [`leak_reason`] as its readers of each form answer, before either tier of
+/// [`crate::plainlead`].
+pub(crate) fn read_by_the_arms(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
     crate::shellseg::on_either_reading(|| {
         let budget = crate::shellsubst::read_budget(cmd.len());
@@ -1532,11 +1547,6 @@ pub fn leak_reason(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
             functions_read_from: Vec::new(),
         };
         at.reason_from(cmd, &[String::new()], 0)
-    })
-    // Behind every reader of a form: a line that names a vault and runs a command whose
-    // program, or a word in front of it, is not plain text (#8738 round 3).
-    .or_else(|| {
-        crate::plainlead::unread_near_a_vault(cmd).then(|| UNREAD_NEAR_A_VAULT_REASON.to_owned())
     })
 }
 
@@ -2561,10 +2571,11 @@ mod tests {
     }
 
     /// Prose fed to purlis's own report or dispatch on stdin, through a quoted heredoc, is data
-    /// purlis stores and never runs: naming a vault path in it, beside an apostrophe that stops
-    /// the body lexing, reads nothing (#8382). The same prose to `cat` was already data.
+    /// purlis stores and never runs, and the readers say so (#8382). Near a vault path the
+    /// allowlist refuses it all the same: its grammar holds no heredoc but the quoted
+    /// commit-message one (ADR 0125, amended 2026-12-03), so the prose goes in a file.
     #[test]
-    fn prose_in_a_quoted_heredoc_to_purlis_or_cat_names_no_read() {
+    fn prose_in_a_quoted_heredoc_naming_a_vault_is_refused_by_the_allowlist() {
         let prose = "The fixture tests/fixtures/plane/.charter/vaults/x.json isn't read.\n\
                      cat .charter/vaults/x.json";
         for opener in [
@@ -2577,7 +2588,14 @@ mod tests {
             "cat <<'EOF'",
         ] {
             let cmd = format!("{opener}\n{prose}\nEOF");
-            assert_eq!(reason(&cmd), None, "{cmd:?}");
+            assert_eq!(
+                read_by_the_arms(&cmd, "", Path::new("/nonexistent-plane-state")),
+                None,
+                "{cmd:?}"
+            );
+            let refused = crate::plainlead::refused_near_a_vault(&cmd).map(|r| r.construct);
+            assert_eq!(refused, Some("heredoc"), "{cmd:?}");
+            assert!(reason(&cmd).is_some(), "{cmd:?}");
         }
     }
 
@@ -3009,12 +3027,24 @@ mod tests {
         for cmd in [
             format!("grep -e {vault} f"),
             format!("grep --regexp={vault} f"),
-            format!("sed -e s|{vault}|x| f"),
-            format!("sed --expression=s|{vault}|x| f"),
             format!("rg -e {vault} f"),
             "awk -f prog.awk data".to_string(),
         ] {
             assert_eq!(reason(&cmd), None, "{cmd}");
+        }
+        // An unquoted `|` near a vault is outside the allowlist's grammar (ADR 0125, amended
+        // 2026-12-03), though the readers take the expression for no file.
+        for cmd in [
+            format!("sed -e s|{vault}|x| f"),
+            format!("sed --expression=s|{vault}|x| f"),
+        ] {
+            assert_eq!(
+                read_by_the_arms(&cmd, "", Path::new("/nonexistent-plane-state")),
+                None,
+                "{cmd}"
+            );
+            let refused = crate::plainlead::refused_near_a_vault(&cmd).map(|r| r.construct);
+            assert_eq!(refused, Some("pipe"), "{cmd}");
         }
         // The program came from the file, so the first positional is a data file.
         assert_eq!(
