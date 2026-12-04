@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796421300150,
+  "lastUpdate": 1796423041312,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69174,6 +69174,48 @@ window.BENCHMARK_DATA = {
             "value": 102.01448400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.515, 101.930, 102.014, 102.156, 102.240 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59",
+          "message": "Guard linear-time test: the whole verdict held to its length by a CPU-time ratio, not to 20 s of a runner's clock (#8868) (#8925)\n\n* Guard linear-time test: the whole verdict held to its length by CPU-time ratio, not to 20 s of a runner's wall clock (#8868)\n\nThe whole-verdict test held every shape at 124 KB to an absolute 20 s in a debug\nbuild. On #8868 it failed by 18 ms on a runner where no guard had grown worse\nthan linear: measured at #8793, #8802 and #8870 (main), the slowest shape's verdict\ndoubles when the command does at every commit; #8802 made it about 1.5 times\nslower by a constant factor.\n\nNow, on every PR: each hostile shape's whole verdict at 16 KB and 32 KB, compared\nby the asking thread's CPU time, the larger held to 3 times the smaller (linear 2,\nsquare 4), with a 60 s wall-clock hang guard. Seen red against a quadratic leak\nguard mutation (1.23 s -> 4.62 s). About 85 s locally against the old 200 s.\n\nThe absolute budget (1 s at the cap, optimised) becomes an #[ignore]d test that\nstress.yml runs nightly in dev-release, evidence first.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZC1VNBBK5NE4MJERFM22WA\nPurlis-Persona: steward\n\n* Merge main into ci-guard-linear-time-test-flakes-at-20s-q4868gtj\n\n* Guard linear-time tests: each verdict timed cold on a thread of its own; 16 KB against 64 KB at 6x; the budget test names every shape over it\n\nThe guards keep what they read on the thread that read it, keyed by the text,\nso a second run on one thread read the first's: the min-of-two in the family\ntest and the retake in the whole-verdict test timed cache hits. Each verdict\nand each family's reading is now timed cold on its own thread.\n\nCommit-message heredocs one after another read in the square of their length\ncold (1.55 s at 16 KB, 6.07 s at 32 KB, debug): left out of both ratio tests\nand on the budget test's known-over list, citing #8941. The backquoted heredoc\nis left out of the ratio test, citing #7838. Nested arithmetic is known over\nthe budget, citing #2681; a listed shape back inside it fails the test.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZC1VNBBK5NE4MJERFM22WA\nPurlis-Persona: steward\n\n* Whole-verdict budget test: fail only on a shape over the bound that no issue names; groups piped into shells listed (#8960)\n\nA listed shape back inside the bound is a line in the job's summary, not a\nfailure: cold, several shapes sit near 1 s, and a list held both ways fails\non runners of one speed or the other. Groups piped into shells, one after\nanother, was over in three of three cold runs on a loaded Mac (1.10 to\n1.17 s), its growth linear: listed with #8960.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZC1VNBBK5NE4MJERFM22WA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T20:35:04Z",
+          "tree_id": "336e16271f142545dbd6208c73a1de2df2394501",
+          "url": "https://github.com/purlis/purlis/commit/46d58fbcbe9f2f368fff4ebcf0e3a8c5d5c00a59"
+        },
+        "date": 1796423031934,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3638585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.360, 0.361, 0.364, 0.387, 0.400 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.393592499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.345, 16.365, 16.394, 16.413, 16.518 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0533925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.712, 101.034, 101.053, 101.801, 102.295 ms"
           }
         ]
       }
