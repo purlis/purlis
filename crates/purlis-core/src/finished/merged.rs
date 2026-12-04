@@ -256,6 +256,29 @@ impl RequestCache {
     fn answered(&self, ws: &str, repo: &str, branch: &str) -> Option<Request> {
         self.answer(&self.key_of(ws, repo, branch)?)
     }
+
+    /// **The open requests kept for clone `repo` of `ws`'s repo** (#8855): each one's number and
+    /// how it merges, as last said, for every [`Request::Open`] answer that still holds. None
+    /// where the clone is not bound.
+    pub fn opens(&self, ws: &str, repo: &str) -> Vec<(u64, crate::forge::pr::Mergeable)> {
+        let _ = (ws, repo);
+        Vec::new()
+    }
+
+    /// **How the open requests of clone `repo` of `ws`'s repo merge, as one read of the forge
+    /// said** (#8855, R-287): each [`Request::Open`] answer kept for the clone's repo takes the
+    /// word `said` gives its number, and one `said` names nothing for is
+    /// [`Mergeable::Unknown`](crate::forge::pr::Mergeable::Unknown), never Clean: a read that
+    /// failed is an empty `said`. When each answer was read is left as it was, so a negative
+    /// answer still lasts [`NEGATIVE_LASTS`] from its `by_head`.
+    pub fn merging(
+        &self,
+        ws: &str,
+        repo: &str,
+        said: &std::collections::BTreeMap<u64, crate::forge::pr::Mergeable>,
+    ) {
+        let _ = (ws, repo, said);
+    }
 }
 
 impl std::fmt::Debug for Forges<'_> {

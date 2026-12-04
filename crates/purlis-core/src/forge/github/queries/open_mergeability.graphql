@@ -1,0 +1,11 @@
+# How each open pull request into a repository merges as it stands, for the Repos view's Conflict and MergeWaiting (#8855): its number and GitHub's mergeable word, the hundred most lately updated, in one read.
+query OpenMergeability($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: [OPEN], first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        mergeable
+      }
+    }
+  }
+}

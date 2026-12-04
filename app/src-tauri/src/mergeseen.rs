@@ -53,6 +53,14 @@ pub(crate) trait Heads: Send + Sync {
         caller: &Caller,
         branch: &str,
     ) -> Result<Option<purlis_core::forge::pr::Request>, ForgeError>;
+
+    /// **How each open request of `key`'s repo merges**, in one read (#8855): the forge's
+    /// `open_mergeability`.
+    fn mergeability(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<Vec<(u64, purlis_core::forge::pr::Mergeable)>, ForgeError>;
 }
 
 /// How a clone's `origin` is fetched: `fetch_remote` in the app.
@@ -441,6 +449,18 @@ impl Heads for OfTheForge {
             host: key.account.host.clone(),
         };
         forge.backend().by_head(caller, &key.path, branch)
+    }
+
+    fn mergeability(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<Vec<(u64, purlis_core::forge::pr::Mergeable)>, ForgeError> {
+        let forge = purlis_core::forge::Forge {
+            kind: key.account.kind,
+            host: key.account.host.clone(),
+        };
+        forge.backend().open_mergeability(caller, &key.path)
     }
 }
 

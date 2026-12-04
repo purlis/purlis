@@ -166,6 +166,53 @@ fn a_source_that_says_nothing_to_do_yields_no_fact() {
     }
 }
 
+/// **An open request's checks are the CI recorded for it** (#8855, D28.35): where the request
+/// itself says nothing of its checks, as `by_head` never does, the folder's recorded pipeline
+/// stands for them, but only when it names that same request. So a clean request whose
+/// recorded CI passed waits on a merge, and one whose CI is still running, or recorded for
+/// another request, or whose mergeability is not known, does not.
+#[test]
+fn an_open_request_s_checks_are_the_ci_recorded_for_it() {
+    let with = |mergeable, state: &str, request| Sources {
+        request: Some(open(8005, mergeable, Checks::None)),
+        ci: Some(RecordedCi {
+            state: Some(state.to_owned()),
+            request: Some(request),
+            at: at(),
+        }),
+        ..quiet()
+    };
+    assert_eq!(
+        needs_you(&with(Mergeable::Clean, "success", 8005)),
+        vec![FolderNeedsYou::MergeWaiting { request: 8005 }],
+        "clean, and the CI recorded for it passed"
+    );
+    assert_eq!(
+        needs_you(&with(Mergeable::Clean, "running", 8005)),
+        vec![],
+        "its CI still runs"
+    );
+    assert_eq!(
+        needs_you(&with(Mergeable::Clean, "success", 8004)),
+        vec![],
+        "the CI recorded is another request's"
+    );
+    assert_eq!(
+        needs_you(&with(Mergeable::Unknown, "success", 8005)),
+        vec![],
+        "Unknown stays Unknown: nothing is offered on a guess"
+    );
+    let said = Sources {
+        request: Some(open(8005, Mergeable::Clean, Checks::Running)),
+        ..with(Mergeable::Clean, "success", 8005)
+    };
+    assert_eq!(
+        needs_you(&said),
+        vec![],
+        "checks the request itself carries are not overruled by the record"
+    );
+}
+
 /// **Two facts on a row follow the urgency order** (R-287, D4.9): whatever order the sources
 /// are read in, Conflict, CheckFailed, BehindDirty, Unwired, MergeWaiting.
 #[test]
@@ -568,5 +615,42 @@ fn a_change_s_branch_offers_land_the_change_in_merge_s_place() {
         resolving.act,
         Some(Act::Offer(NeedsAct::Resolve.offer(&conflict.id))),
         "only a merge is landed instead"
+    );
+}
+
+/// **Merge and Land the change wake once the checks have their source** (#8855, D28.35): an
+/// open request as `by_head` keeps it, which says nothing of its checks, with the CI recorded
+/// for it passed and its mergeability read clean, makes the row's act Merge, and Land the change
+/// on a change's branch.
+#[test]
+fn a_clean_request_whose_recorded_ci_passed_offers_merge_or_land_the_change() {
+    use crate::reposmodel::{Act, NeedsAct, Now, words};
+    let now = Now {
+        at: at(),
+        zone: jiff::tz::TimeZone::UTC,
+    };
+    let sources = Sources {
+        request: Some(open(8005, Mergeable::Clean, Checks::None)),
+        ci: Some(RecordedCi {
+            state: Some("success".to_owned()),
+            request: Some(8005),
+            at: at(),
+        }),
+        ..quiet()
+    };
+    let needs = needs_you(&sources);
+    let [one] = needs.as_slice() else {
+        panic!("one fact, not {needs:?}");
+    };
+    let row = needing("in-a-change", one.clone());
+    let mut said = words(&row, &crate::sweep::Limits::default(), &now);
+    assert_eq!(
+        said.act,
+        Some(Act::Offer(NeedsAct::MergeWorktree.offer(&row.id)))
+    );
+    in_change(&mut said, &row.id, Some("billing-v2"));
+    assert_eq!(
+        said.act,
+        Some(Act::Offer(NeedsAct::LandChange.offer(&row.id)))
     );
 }

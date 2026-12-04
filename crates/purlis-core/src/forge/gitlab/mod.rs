@@ -800,6 +800,19 @@ impl Requests for GitLab {
         super::closed::read(Kind::GitLab, &reply, &doing)
     }
 
+    /// GitLab's list of merge requests says how each merges already (D28.32), so this read is
+    /// never made of it.
+    fn open_mergeability(
+        &self,
+        _caller: &Caller,
+        path: &str,
+    ) -> Result<Vec<(u64, super::pr::Mergeable)>, ForgeError> {
+        Err(ForgeError::new(format!(
+            "reading how the open requests of {path} merge: GitLab's list of merge requests \
+             says it, and it is not read again"
+        )))
+    }
+
     fn by_head(
         &self,
         caller: &Caller,

@@ -740,7 +740,7 @@ fn a_match_sends_one_trigger_for_the_due_folders() {
     let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
     let asked = crate::mergeseen::tests::Asked::default();
     let seen = crate::mergeseen::MergesSeen::new(
-        Arc::new(crate::mergeseen::tests::NoRequest(Arc::clone(&asked))),
+        Arc::new(crate::mergeseen::tests::NoRequest::counting(&asked)),
         Arc::new(|_: &crate::mergewatch::CloneAt| Ok(())),
         Arc::clone(&clock) as _,
         Limits::default(),

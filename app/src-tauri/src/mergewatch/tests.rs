@@ -810,11 +810,21 @@ pub(crate) fn for_a_test() -> Arc<MergeWatches> {
 /// **Merge watches for a sweeper's test** on `clock`: every clone is octocat's `acme/<repo>`,
 /// read from a forge that answers nothing changed, and no focus is told, so nothing is read.
 pub(crate) fn every_clone_as_octocat(clock: &Arc<VirtualClock>) -> Arc<MergeWatches> {
+    every_clone_as(clock, account("octocat"))
+}
+
+/// [`every_clone_as_octocat`], every clone read as `account` on its forge.
+pub(crate) fn every_clone_as(clock: &Arc<VirtualClock>, account: Account) -> Arc<MergeWatches> {
     MergeWatches::new(Parts {
         time: Arc::clone(clock) as Arc<dyn Time>,
         lists: Fake::answering(|_| Ok(Polled::Unchanged)),
         hears: Arc::new(|_: &WatchKey, _: &Read| {}),
-        resolves: Arc::new(|at: &CloneAt| Some(key("octocat", &format!("acme/{}", at.repo)))),
+        resolves: Arc::new(move |at: &CloneAt| {
+            Some(WatchKey {
+                account: account.clone(),
+                path: format!("acme/{}", at.repo),
+            })
+        }),
         shown: Arc::new(|| true),
         floor: Duration::from_secs(60),
         counts: None,

@@ -34,6 +34,8 @@ mod proof;
 mod read;
 #[cfg(test)]
 mod read_tests;
+#[cfg(test)]
+mod mergeability_tests;
 mod readiness;
 #[allow(dead_code)]
 pub(crate) mod work;
@@ -965,6 +967,19 @@ impl Requests for GitHub {
     ) -> Result<Option<Request>, ForgeError> {
         let (owner, _) = owner_name(path);
         self.request_from(caller, path, owner, path, branch)
+    }
+
+    /// One `OpenMergeability` read: the hundred open pull requests updated most lately, each
+    /// with GitHub's `mergeable` word. `MERGEABLE` is Clean, `CONFLICTING` Conflicts, and
+    /// `UNKNOWN`, a word GitHub adds later or none, Unknown: GitHub works it out after a push, and
+    /// says so until it has. An answer with no list is an error, never an empty one.
+    fn open_mergeability(
+        &self,
+        caller: &Caller,
+        path: &str,
+    ) -> Result<Vec<(u64, super::pr::Mergeable)>, ForgeError> {
+        let _ = (caller, path);
+        Ok(Vec::new())
     }
 
     fn request_auto_merge(

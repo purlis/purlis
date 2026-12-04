@@ -810,6 +810,18 @@ pub trait Requests {
         asking: Asking,
     ) -> Result<Polled<Vec<Closed>>, ForgeError>;
 
+    /// **How each open request into the repo at `path` merges as it stands**, in one read
+    /// (#8855, R-287): each one's number and [`Mergeable`](super::pr::Mergeable), for the
+    /// merge watch to keep with the open answers `by_head` gave. A request the forge has not
+    /// worked out is `Unknown`, and one the answer does not list is not in it. A read that fails,
+    /// or an answer that cannot be read, is an error. Only a forge whose request list does not
+    /// already say it is asked (D28.32): GitLab's does, so it answers an error.
+    fn open_mergeability(
+        &self,
+        caller: &Caller,
+        path: &str,
+    ) -> Result<Vec<(u64, super::pr::Mergeable)>, ForgeError>;
+
     /// The newest request whose head is `branch`, in any state (ADR 0060).
     fn by_head(
         &self,

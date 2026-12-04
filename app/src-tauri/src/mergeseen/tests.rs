@@ -12,7 +12,7 @@ use purlis_core::finished::{CacheKey, Request};
 use purlis_core::forge::backend::Priority;
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forge::poll::WatchKey;
-use purlis_core::forge::pr::{Closed, Polled};
+use purlis_core::forge::pr::{Closed, Mergeable, Polled};
 use purlis_core::forge::{Account, Caller, ForgeError, Kind};
 use purlis_core::sweep::sweeper::Listing;
 use purlis_core::sweep::{Folder, Limits, ListedFolder, Scope, Trigger};
@@ -25,8 +25,32 @@ const PLANE: &str = "/p/one";
 /// One `by_head` the fake forge was sent: the branch and the caller's priority.
 pub(crate) type Asked = Arc<Mutex<Vec<(String, Priority)>>>;
 
-/// **A fake `by_head`**: every branch has no request, and each ask is counted.
-pub(crate) struct NoRequest(pub(crate) Asked);
+/// **A fake `by_head`**: every branch has no request, and each ask is counted. Its
+/// mergeability read answers what its [`Merging`] says, each read counted too.
+pub(crate) struct NoRequest(pub(crate) Asked, pub(crate) Merging);
+
+/// What the fake mergeability read answers, and each read it was sent: the repo and the
+/// caller's priority.
+#[derive(Clone)]
+pub(crate) struct Merging {
+    pub(crate) answer: Arc<Mutex<Result<Vec<(u64, Mergeable)>, String>>>,
+    pub(crate) sent: Arc<Mutex<Vec<(String, Priority)>>>,
+}
+
+impl Default for Merging {
+    fn default() -> Self {
+        Merging {
+            answer: Arc::new(Mutex::new(Ok(Vec::new()))),
+            sent: Arc::default(),
+        }
+    }
+}
+
+impl NoRequest {
+    pub(crate) fn counting(asked: &Asked) -> NoRequest {
+        NoRequest(Arc::clone(asked), Merging::default())
+    }
+}
 
 impl Heads for NoRequest {
     fn newest(
@@ -40,6 +64,19 @@ impl Heads for NoRequest {
             .unwrap()
             .push((branch.to_owned(), caller.priority()));
         Ok(None)
+    }
+
+    fn mergeability(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<Vec<(u64, Mergeable)>, ForgeError> {
+        self.1
+            .sent
+            .lock()
+            .unwrap()
+            .push((key.path.clone(), caller.priority()));
+        self.1.answer.lock().unwrap().clone().map_err(ForgeError::new)
     }
 }
 
@@ -122,17 +159,25 @@ struct Bench {
     held: (u64, u64),
     /// The RequestCache the sweeper's runs read.
     cache: Arc<purlis_core::finished::RequestCache>,
+    /// What the fake mergeability read answers, and each read sent.
+    merging: Merging,
 }
 
 impl Bench {
     fn over(branches: &[&str], fetch_ok: bool) -> Bench {
+        Self::over_as(branches, fetch_ok, octocat_api().account)
+    }
+
+    /// [`Bench::over`], every clone read as `account`.
+    fn over_as(branches: &[&str], fetch_ok: bool, account: Account) -> Bench {
         let clock = Arc::new(VirtualClock::new(1_800_000_000_000, 0));
-        let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
+        let watches = crate::mergewatch::tests::every_clone_as(&clock, account);
         let fetched = Fetched::default();
         let ok = Arc::new(Mutex::new(fetch_ok));
         let asked = Asked::default();
+        let merging = Merging::default();
         let seen = MergesSeen::new(
-            Arc::new(NoRequest(Arc::clone(&asked))),
+            Arc::new(NoRequest(Arc::clone(&asked), merging.clone())),
             fetching(&fetched, &ok),
             Arc::clone(&clock) as Arc<dyn purlis_core::forge::budget::Time>,
             Limits::default(),
@@ -151,6 +196,7 @@ impl Bench {
             asked,
             held,
             cache,
+            merging,
         }
     }
 
@@ -522,4 +568,188 @@ fn a_project_held_again_asks_by_head_once_for_a_merge() {
     let asked = bench.asked.lock().unwrap().clone();
     let side = asked.iter().filter(|(branch, _)| branch == "side").count();
     assert_eq!(side, 1, "one by_head for the later repo's merge: {asked:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// #8855: GitHub's open requests read their mergeability within the merge watch's budget.
+
+impl Bench {
+    /// GitHub's open answers for `requests` (branch, number), as `by_head` keeps them: how each
+    /// merges unknown, its checks unsaid.
+    fn keep_open(&self, requests: &[(&str, u64)]) {
+        for (branch, number) in requests {
+            self.cache
+                .keep(Self::cache_key(branch), Request::open(*number));
+        }
+    }
+
+    /// How the open request kept for `branch` merges, as the sweeper's status reads it.
+    fn merges(&self, branch: &str) -> Option<Mergeable> {
+        purlis_core::reposmodel::open_request(&self.cache, "alpha", "api", branch)
+            .map(|open| open.mergeable)
+    }
+
+    /// The fake mergeability read answers `answer` from now on.
+    fn says(&self, answer: Result<Vec<(u64, Mergeable)>, &str>) {
+        *self.merging.answer.lock().unwrap() = answer.map_err(str::to_owned);
+    }
+
+    /// The mergeability reads sent so far.
+    fn reads(&self) -> Vec<(String, Priority)> {
+        self.merging.sent.lock().unwrap().clone()
+    }
+
+    fn unchanged(&self) {
+        self.seen.heard(&octocat_api(), &Ok(Polled::Unchanged));
+    }
+}
+
+/// **A GitHub open request shows Conflict, or MergeWaiting, from one read** (#8855, R-287): the
+/// merge watch's round reads how the repo's open requests merge, and the RequestCache's open
+/// answer the sweeper's status reads carries it, so a conflicting one is a Conflict, and a clean
+/// one whose recorded CI passed waits on a merge.
+#[test]
+fn a_github_open_request_shows_conflict_or_merge_waiting_from_one_read() {
+    use purlis_core::reposmodel::{FolderNeedsYou, RecordedCi, Sources, needs_you};
+    let bench = Bench::over(&["lane", "fix"], true);
+    bench.keep_open(&[("lane", 7), ("fix", 8)]);
+    bench.says(Ok(vec![(7, Mergeable::Conflicts), (8, Mergeable::Clean)]));
+
+    bench.hear(Vec::new());
+
+    assert_eq!(bench.reads().len(), 1, "one read for both requests");
+    let sources = |branch: &str, ci: Option<RecordedCi>| Sources {
+        request: purlis_core::reposmodel::open_request(&bench.cache, "alpha", "api", branch),
+        ci,
+        behind: None,
+        changed: None,
+        chat_in_it: false,
+        plane_layers: Vec::new(),
+        folder_layers: Vec::new(),
+    };
+    assert_eq!(
+        needs_you(&sources("lane", None)),
+        [FolderNeedsYou::Conflict { request: 7 }]
+    );
+    let passed = RecordedCi {
+        state: Some("success".to_owned()),
+        request: Some(8),
+        at: "2026-12-01T10:00:00Z".parse().unwrap(),
+    };
+    assert_eq!(
+        needs_you(&sources("fix", Some(passed))),
+        [FolderNeedsYou::MergeWaiting { request: 8 }]
+    );
+}
+
+/// **The mergeability read is one request a round, whatever its open requests** (#8855, R-533,
+/// R-229): five folders with open requests over an hour of a list changing every round send
+/// one read a round, background, and no `by_head`; a round whose list is unchanged and whose
+/// requests all merge cleanly, a round whose read failed, and a repo with no open request send
+/// none; one still Unknown is read again on an unchanged round.
+#[test]
+fn the_mergeability_read_is_one_request_a_round_whatever_its_open_requests() {
+    let branches = ["a", "b", "c", "d", "e"];
+    let bench = Bench::over(&branches, true);
+    bench.keep_open(&[("a", 1), ("b", 2), ("c", 3), ("d", 4), ("e", 5)]);
+    bench.says(Ok((1..=5).map(|n| (n, Mergeable::Clean)).collect()));
+
+    for _ in 0..12 {
+        bench.hear(Vec::new());
+    }
+    let reads = bench.reads();
+    assert_eq!(reads.len(), 12, "one read a changed round: {reads:?}");
+    assert!(
+        reads
+            .iter()
+            .all(|(path, priority)| path == "acme/api" && *priority == Priority::Background),
+        "every read is the repo's, and background: {reads:?}"
+    );
+    assert_eq!(bench.asked.lock().unwrap().len(), 0, "no by_head is sent");
+
+    bench.unchanged();
+    assert_eq!(
+        bench.reads().len(),
+        12,
+        "an unchanged list with every request clean"
+    );
+    bench
+        .seen
+        .heard(&octocat_api(), &Err(ForgeError::new("offline".to_owned())));
+    assert_eq!(bench.reads().len(), 12, "a read of the list that failed");
+
+    bench.says(Ok(vec![(1, Mergeable::Unknown)]));
+    bench.hear(Vec::new());
+    assert_eq!(bench.reads().len(), 13);
+    bench.unchanged();
+    assert_eq!(
+        bench.reads().len(),
+        14,
+        "one GitHub has not worked out is read again on an unchanged round"
+    );
+
+    let none = Bench::over(&branches, true);
+    none.hear(Vec::new());
+    none.unchanged();
+    assert_eq!(none.reads(), [], "a repo with no open request kept");
+}
+
+/// **A missing or failed answer reads Unknown, never Clean** (#8855): a request the read does
+/// not name, and every request after a read that failed, is Unknown, so its row shows neither
+/// Conflict nor MergeWaiting.
+#[test]
+fn a_missing_or_failed_answer_reads_unknown_never_clean() {
+    let bench = Bench::over(&["lane", "fix"], true);
+    bench.keep_open(&[("lane", 7), ("fix", 8)]);
+    bench.says(Ok(vec![(7, Mergeable::Clean), (8, Mergeable::Conflicts)]));
+    bench.hear(Vec::new());
+    assert_eq!(
+        (bench.merges("lane"), bench.merges("fix")),
+        (Some(Mergeable::Clean), Some(Mergeable::Conflicts))
+    );
+
+    bench.says(Ok(vec![(8, Mergeable::Conflicts)]));
+    bench.hear(Vec::new());
+    assert_eq!(
+        bench.merges("lane"),
+        Some(Mergeable::Unknown),
+        "a request the answer does not name"
+    );
+
+    bench.says(Err("GitHub did not answer"));
+    bench.hear(Vec::new());
+    assert_eq!(
+        (bench.merges("lane"), bench.merges("fix")),
+        (Some(Mergeable::Unknown), Some(Mergeable::Unknown)),
+        "a read that failed"
+    );
+}
+
+/// **A GitLab repo's requests are not read again** (#8855, D28.32): GitLab's list of merge
+/// requests already says how each merges, so its round sends no mergeability read and leaves
+/// what `by_head` kept.
+#[test]
+fn a_gitlab_repo_s_requests_are_not_read_again() {
+    let account = Account {
+        kind: Kind::GitLab,
+        host: "gitlab.com".into(),
+        login: "octocat".into(),
+    };
+    let bench = Bench::over_as(&["lane"], true, account.clone());
+    let key = CacheKey::new(Kind::GitLab, "gitlab.com", "acme/api", "lane");
+    let kept = Request::Open {
+        number: 7,
+        mergeable: Mergeable::Clean,
+        checks: purlis_core::reposmodel::Checks::None,
+    };
+    bench.cache.keep(key.clone(), kept.clone());
+    let gitlab = WatchKey {
+        account,
+        path: "acme/api".into(),
+    };
+
+    bench.seen.heard(&gitlab, &Ok(Polled::Changed(Vec::new())));
+
+    assert_eq!(bench.reads(), []);
+    assert_eq!(bench.cache.answer(&key), Some(kept));
 }
