@@ -287,6 +287,7 @@ fn each_branch_outcome_is_recorded_and_a_restore_ends_a_pending_delete() {
         limits: &limits,
         trigger: Trigger::Timer,
         sizes: None,
+        mounts: None,
     };
     settle_owned(
         &plane,
@@ -388,6 +389,7 @@ fn a_sweep_leaves_a_pending_delete_whose_mark_another_process_holds() {
         limits: &limits,
         trigger: Trigger::Timer,
         sizes: None,
+        mounts: None,
     };
     let elsewhere = records.lock_mark(&mark).unwrap().expect("its lock");
     settle_owned(
@@ -544,6 +546,7 @@ fn a_mark_another_process_left_after_its_branch_line_is_finished() {
         limits: &limits,
         trigger: Trigger::Timer,
         sizes: None,
+        mounts: None,
     };
     settle_owned(
         &plane,
@@ -613,6 +616,7 @@ fn a_chat_s_removal_claims_its_folder_and_lets_it_go() {
         limits: &limits,
         trigger: Trigger::You,
         sizes: None,
+        mounts: None,
     };
     let swept = crate::sweep::run(&plane, &asked, at(), &mut |_| {});
     assert_eq!(swept.removed.len(), 1, "{swept:?}");
@@ -658,6 +662,7 @@ fn auto<'a>(
         limits,
         trigger: Trigger::Timer,
         sizes: None,
+        mounts: None,
     }
 }
 
@@ -873,4 +878,238 @@ fn step_six_reads_the_holder_last_so_a_claim_made_while_it_reads_keeps_the_folde
         matches!(kept, Some(crate::sweep::PruneKept::HeldOpen(_))),
         "{kept:?}"
     );
+}
+
+#[test]
+fn an_open_mark_whose_branch_cannot_be_read_holds_every_branch() {
+    let mark = Mark {
+        id: ulid::Ulid::from_parts(1, 9),
+        folder: Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "done".to_owned(),
+        },
+    };
+    // The control: a mark that begins with its marking holds its branch alone.
+    assert_eq!(
+        super::branch_a_mark_holds(
+            &mark,
+            Ok(Some(vec![Step::Marked(Box::new(marked("done", "b", "t")))]))
+        ),
+        Ok(Some(("api".to_owned(), "b".to_owned())))
+    );
+    // Listed as open, but with no steps to read.
+    assert!(super::branch_a_mark_holds(&mark, Ok(None)).is_err());
+    // Its steps do not begin with its marking.
+    assert!(
+        super::branch_a_mark_holds(
+            &mark,
+            Ok(Some(vec![Step::GitRemoving {
+                ts: at().to_string()
+            }]))
+        )
+        .is_err()
+    );
+    assert!(super::branch_a_mark_holds(&mark, Err(std::io::Error::other("unread"))).is_err());
+}
+
+#[test]
+fn a_hung_git_inside_a_mark_fails_git_busy_at_two_minutes() {
+    // R-115 (design §3.4 step 9): every git call inside a mark is held to `git_timeout`, two
+    // minutes, on the mark's clock; a git that never answers is stopped there and the removal
+    // fails `GitBusy`, its mark released, its registration not left locked, its folder in place.
+    // The clock is a test's: it moves a second each time the runner looks, once the hung git
+    // has said it started, so no test waits on the wall clock.
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let (_dir, plane, _clone) = a_plane();
+    let done = plain(&plane, "done");
+    let bin = tempfile::tempdir().unwrap();
+    let started = bin.path().join("started");
+    let stand_in = bin.path().join("git");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\"worktree lock\"*) : > '{}'; exec sleep 600;; esac\nexec '{}' \"$@\"\n",
+            started.display(),
+            worktree::git::real_binary().display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let limits = Limits::default();
+    let timeout_ms = u64::try_from(limits.git_timeout.as_millis()).unwrap();
+    let clock = Arc::new(AtomicU64::new(0));
+    let stopped_at = Arc::new(AtomicU64::new(0));
+    let up = {
+        let (clock, stopped_at, started) = (clock.clone(), stopped_at.clone(), started.clone());
+        let hung = Arc::new(std::sync::Mutex::new(None::<u32>));
+        Arc::new(move |pid: u32| {
+            if !started.exists() {
+                return false;
+            }
+            // The clock runs for the hung call alone: the unlock after it is a call of its own.
+            if *hung.lock().unwrap().get_or_insert(pid) != pid {
+                return false;
+            }
+            let now = clock.fetch_add(1_000, Ordering::SeqCst);
+            let up = now >= timeout_ms;
+            if up && stopped_at.load(Ordering::SeqCst) == 0 {
+                stopped_at.store(now, Ordering::SeqCst);
+            }
+            up
+        })
+    };
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let isolation = Isolated::default();
+    let asked = Asked {
+        mode: Mode::You {
+            judge: crate::sweep::Judge::Finished,
+        },
+        trigger: Trigger::You,
+        ..auto(&who, &records, &isolation, &limits, false)
+    };
+    super::MARK_CLOCK.with(|held| {
+        *held.borrow_mut() = Some(worktree::git::mark::Within::When(up));
+    });
+    let swept = worktree::git::with_stand_in(&stand_in, || {
+        crate::sweep::run(&plane, &asked, at(), &mut |_| {})
+    });
+    super::MARK_CLOCK.with(|held| *held.borrow_mut() = None);
+
+    assert!(started.exists(), "the hung git never ran: {swept:?}");
+    assert_eq!(
+        stopped_at.load(Ordering::SeqCst),
+        timeout_ms,
+        "stopped at two minutes on the mark's clock, not before"
+    );
+    assert!(
+        swept
+            .failed
+            .iter()
+            .any(|(f, failure)| f.piece == "done" && failure.why == crate::sweep::FailWhy::GitBusy),
+        "{swept:?}"
+    );
+    assert!(done.join("README.md").is_file(), "{swept:?}");
+    let steps: Vec<StepKind> = records.steps().iter().map(|(_, s)| s.kind()).collect();
+    assert_eq!(steps, [StepKind::Marked, StepKind::Released], "{swept:?}");
+    let listed = worktree::list(&plane, "alpha", "api").unwrap();
+    let piece = listed.iter().find(|p| p.piece == "done").unwrap();
+    assert_eq!(piece.locked, None, "{piece:?}");
+}
+
+/// The person's Remove of `done`, with `arrive` run after the judge and the unlock, before the
+/// walk compared with M0: what the run swept, and the mark's steps.
+fn removed_with_arrival_after_the_judge(
+    plane: &Path,
+    arrive: impl FnOnce() + 'static,
+) -> (crate::sweep::Swept, Vec<StepKind>) {
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let asked = Asked {
+        mode: Mode::You {
+            judge: crate::sweep::Judge::Finished,
+        },
+        trigger: Trigger::You,
+        ..auto(&who, &records, &isolation, &limits, false)
+    };
+    super::AFTER_THE_JUDGE.with(|held| *held.borrow_mut() = Some(Box::new(arrive)));
+    let swept = crate::sweep::run(plane, &asked, at(), &mut |_| {});
+    let left = super::AFTER_THE_JUDGE.with(|held| held.borrow_mut().take());
+    assert!(left.is_none(), "it never arrived: {swept:?}");
+    let steps = records.steps().iter().map(|(_, s)| s.kind()).collect();
+    (swept, steps)
+}
+
+#[test]
+fn a_change_after_the_judge_is_found_by_the_walk_alone() {
+    // R-114, R-109: a file touched after the judge, its bytes as committed, which git's
+    // reading sees as no change; only the walk compared with M0 before the move keeps it.
+    let (_dir, plane, _clone) = a_plane();
+    let done = plain(&plane, "done");
+    let readme = done.join("README.md");
+    let (swept, steps) = removed_with_arrival_after_the_judge(&plane, move || {
+        let file = std::fs::File::options().write(true).open(&readme).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+            .unwrap();
+    });
+    assert!(done.join("README.md").is_file(), "{swept:?}");
+    assert_eq!(steps, [StepKind::Marked, StepKind::Released], "{swept:?}");
+    assert_eq!(
+        swept.kept.iter().map(|(_, k)| k.why()).collect::<Vec<_>>(),
+        [super::CHANGED_WHILE_REMOVING],
+        "{swept:?}"
+    );
+}
+
+#[test]
+fn a_repository_made_in_a_build_output_after_the_judge_keeps_the_folder() {
+    // A `__pycache__/` is read by its identity alone while it is a build output; a `.git`
+    // made in it after the judge makes it one no more, which the walk before the move asks
+    // again with no git, and keeps the folder whose repository would otherwise go with it.
+    let (_dir, plane, clone) = a_plane();
+    std::fs::write(clone.join(".gitignore"), "__pycache__/\n").unwrap();
+    assert!(testgit::run(&clone, &["add", ".gitignore"]).ok());
+    assert!(testgit::run(&clone, &["commit", "-q", "-m", "ignore"]).ok());
+    let done = plain(&plane, "done");
+    std::fs::create_dir_all(done.join("__pycache__")).unwrap();
+    std::fs::write(done.join("__pycache__/a.pyc"), "built\n").unwrap();
+    let inner = done.join("__pycache__/inner/.git");
+    let (swept, steps) = removed_with_arrival_after_the_judge(&plane, move || {
+        std::fs::create_dir_all(&inner).unwrap();
+    });
+    assert!(done.join("__pycache__/inner/.git").is_dir(), "{swept:?}");
+    assert_eq!(steps, [StepKind::Marked, StepKind::Released], "{swept:?}");
+    assert_eq!(
+        swept.kept.iter().map(|(_, k)| k.why()).collect::<Vec<_>>(),
+        [super::CHANGED_WHILE_REMOVING],
+        "{swept:?}"
+    );
+}
+
+#[test]
+fn a_release_after_git_refuses_the_remove_lets_the_manifest_go() {
+    // R-110: past the judge, git's own remove refused with the folder still there: the mark is
+    // released and its manifest, kept at step 8, goes with it, as at every release.
+    let (_dir, plane, _clone) = a_plane();
+    let done = plain(&plane, "done");
+    let bin = tempfile::tempdir().unwrap();
+    let stand_in = bin.path().join("git");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\"worktree remove\"*) echo 'fatal: refused' >&2; exit 128;; esac\nexec '{}' \"$@\"\n",
+            worktree::git::real_binary().display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let who = Who::here(None, None, None);
+    let records = Memory::new().unwrap();
+    let isolation = Isolated::default();
+    let limits = Limits::default();
+    let asked = Asked {
+        mode: Mode::You {
+            judge: crate::sweep::Judge::Finished,
+        },
+        trigger: Trigger::You,
+        ..auto(&who, &records, &isolation, &limits, false)
+    };
+    let swept = worktree::git::with_stand_in(&stand_in, || {
+        crate::sweep::run(&plane, &asked, at(), &mut |_| {})
+    });
+    assert!(done.join("README.md").is_file(), "{swept:?}");
+    let steps: Vec<StepKind> = records.steps().iter().map(|(_, s)| s.kind()).collect();
+    assert_eq!(
+        steps,
+        [StepKind::Marked, StepKind::GitRemoving, StepKind::Released],
+        "{swept:?}"
+    );
+    assert!(records.manifests().is_empty(), "{:?}", records.manifests());
 }

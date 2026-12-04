@@ -6607,3 +6607,138 @@ fn a_sandboxed_chat_is_served_no_forge_token_whatever_variable_its_tool_is_decla
     let (frames, _, _) = served_recorded(&asker(project.path(), Some("devops")), plain);
     assert_eq!(stdout(&frames), "ran\n", "{frames:?}");
 }
+
+/// **A `.git` a run writes in its own temp folder is refused at both levels** (#8670, round 2 of
+/// #8689): a `.git` file is a pointer that sends git to a repository anywhere, its config with
+/// it, so not even uv's cache marker is the run's to write. purlis lays that marker before the
+/// run starts ([`crate::sandbox::tools::lay_uv_cache_marker`]); the run writes none.
+#[test]
+fn a_git_a_run_writes_in_its_temp_folder_is_refused_at_both_levels() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let project = project();
+    let root = project.path().canonicalize().unwrap();
+    let tmp = root.join("tmp");
+    let work = root.join("work");
+    for level in [crate::sandbox::Level::Full, crate::sandbox::Level::Floor] {
+        let confines = Confines {
+            level,
+            ..compiled(&root)
+        };
+        let profile = profile_on(&confines, &[], &[], &work, &tmp, &[4242]).expect("a profile");
+        let read = Profile::parse(&profile).expect("it reads");
+        for at in [
+            ".cache/uv/sdists-v9/.git",
+            ".cache/uv/wheels-v5/.git",
+            "x/.git",
+        ] {
+            let path = tmp.join(at);
+            // Not made, written, removed or re-moded, as a file or as the link purlis lays:
+            // a run that may unlink the marker may lay a `.git` of its own in its place.
+            for kind in [Kind::Regular, Kind::Symlink] {
+                for what in [
+                    FileOp::Create,
+                    FileOp::WriteData,
+                    FileOp::Unlink,
+                    FileOp::Mode,
+                ] {
+                    assert!(
+                        !read.allows(&Op::File {
+                            what,
+                            path: &path,
+                            kind,
+                        }),
+                        "{level:?}: {what:?} {kind:?} {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        assert!(
+            !read.allows(&Op::File {
+                what: FileOp::WriteData,
+                path: &work.join(".git/config"),
+                kind: Kind::Regular,
+            }),
+            "{level:?}"
+        );
+    }
+}
+
+/// **A run finds uv's cache marker already laid, as a link to `/dev/null`** (#8670): uv opens
+/// `<cache>/sdists-v9/.git` for writing at every start and stops if it cannot, and the run may
+/// write no `.git` of its own. purlis lays the marker in the run's cache before it starts, so
+/// uv's write lands in `/dev/null`, the link stays as it was, and git reads no pointer there.
+#[cfg(unix)]
+#[test]
+fn a_run_finds_uv_s_cache_marker_laid_as_a_link_to_dev_null() {
+    let project = project();
+    let want = wanted(
+        project.path(),
+        "team",
+        sh(
+            r#"m="$XDG_CACHE_HOME/uv/sdists-v9/.git"; readlink "$m"; : > "$m" && echo wrote; readlink "$m""#,
+        ),
+    );
+    let frames = served(&asker(project.path(), Some("devops")), want);
+    assert_eq!(frames.last(), Some(&Frame::Exit(0)), "{frames:?}");
+    assert_eq!(
+        stdout(&frames),
+        "/dev/null\nwrote\n/dev/null\n",
+        "{frames:?}"
+    );
+}
+
+/// **Under Seatbelt, a run writes through uv's cache marker and can neither remove nor replace
+/// it** (#8670, round 2 of #8689), at both levels: the write lands in `/dev/null`, and `rm`, `mv`
+/// and `ln` each leave the link as purlis laid it. Applied for real, where this machine can apply
+/// a profile.
+#[cfg(target_os = "macos")]
+#[test]
+fn under_seatbelt_a_run_writes_through_uv_s_marker_and_cannot_remove_or_replace_it() {
+    let can_apply = crate::forklock::status(
+        std::process::Command::new(crate::sandbox::backend::SANDBOX_EXEC).args([
+            "-p",
+            "(version 1)(allow default)",
+            "/usr/bin/true",
+        ]),
+    )
+    .is_ok_and(|s| s.success());
+    if !can_apply {
+        let _ = writeln!(
+            std::io::stderr(),
+            "skipped: this process is already sandboxed, so no second profile applies"
+        );
+        return;
+    }
+    for level in [crate::sandbox::Level::Full, crate::sandbox::Level::Floor] {
+        let project = project();
+        let root = project.path().canonicalize().unwrap();
+        let mut asker = asker(&root, Some("devops"));
+        asker.confines = Some(Confines {
+            level,
+            ..compiled(&root)
+        });
+        // Served with the connection held open, so the child runs to its end.
+        let (reader, _keep) = held_open();
+        let wire = Wire::default();
+        let want = wanted(
+            &root,
+            "team",
+            sh(
+                r#"m="$XDG_CACHE_HOME/uv/sdists-v9/.git"; : > x; : > "$m" && echo wrote; rm -f "$m"; mv -f x "$m"; ln -sf x "$m"; readlink "$m""#,
+            ),
+        );
+        let (asker, want) = as_tool(asker, want);
+        serve_wrapped(&asker, want, reader, Box::new(wire.clone()), Wrap::Seatbelt);
+        let text = String::from_utf8(wire.0.lock().unwrap().clone()).unwrap();
+        let frames: Vec<Frame> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            stdout(&frames),
+            "wrote\n/dev/null\n",
+            "{level:?}: {frames:?}"
+        );
+    }
+}

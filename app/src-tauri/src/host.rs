@@ -1118,6 +1118,21 @@ pub trait SessionHost: Send + Sync {
     fn a_browser_ended(&self, program: &str) {
         let _ = program;
     }
+
+    /// **The put back left `unfollowed` running for want of a driver** (#8680): no window
+    /// follows their ends, so the host follows each over the link it goes on over, and a link
+    /// held only for them is let go of as the last ends, as for one the window heard end
+    /// ([`Self::a_browser_ended`]). Nothing, where a host holds no such link.
+    fn follow_the_ends_of(&self, unfollowed: &[LeftBrowser]) {
+        let _ = unfollowed;
+    }
+
+    /// **`tell` is told once program `program`, run over this host's link, ends** (#8680), or
+    /// the link ends with its host. Never, where the host has no link open now: the link is never
+    /// held or dialled again for it (#8733).
+    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
+        let _ = (program, tell);
+    }
 }
 
 /// **A browser left in a session host from before this window** (#2025), and the pool whose
@@ -1289,6 +1304,9 @@ pub(crate) mod pretend {
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
         refusing: Mutex<Option<String>>,
+        /// What runs as a session is opened, once its number is announced
+        /// ([`Pretend::while_opening`]).
+        while_opening: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         /// Why it types nothing, while a test has it refuse input ([`Pretend::refuses_input`]).
         refusing_input: Mutex<Option<String>>,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
@@ -1431,6 +1449,12 @@ pub(crate) mod pretend {
     }
 
     impl Pretend {
+        /// Runs `then` as each session is opened, once its number is announced: what happens
+        /// between a start's registering and its program's first moment.
+        pub fn while_opening(&self, then: impl Fn() + Send + Sync + 'static) {
+            *lock(&self.seen.while_opening) = Some(Box::new(then));
+        }
+
         /// Says chat `id` runs on `pool`'s runner from now on (#2047), as a router does.
         pub fn runs_on_pool(&self, id: u32, pool: &str) {
             lock(&self.seen.pools).push((id, pool.to_owned()));
@@ -1963,6 +1987,9 @@ pub(crate) mod pretend {
             let id = wanted.unwrap_or_else(|| self.deal());
             self.seen.dealt.fetch_max(id, Ordering::SeqCst);
             announce(id);
+            if let Some(then) = lock(&self.seen.while_opening).as_ref() {
+                then();
+            }
             while self.seen.held_once_announced.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(2));
             }

@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { matrixOf, parseList } from "./nightly-list.mjs";
 
-const LIST = new URL("../.github/nightly-on-phase-1-proven.txt", import.meta.url);
+const LIST = new URL("../.github/nightly-on-main.txt", import.meta.url);
 const sample = `# entry   runs-on   timeout   [kind: escape]
 placeholder        ubuntu-24.04   30
 

@@ -60,7 +60,7 @@ use crate::shellseg;
 /// zsh's clobber forms (`>!`, `>>!`, `>|`, `>>|`, `&>!`, `&>|`, `>&!`, `>&|`) are one operator
 /// each, as is `>>|`: their target is the next word (#7423, round 7). The append-both forms
 /// `>>&`, `>>&|`, `>>&!`, `&>>|` and `&>>!` are too (round 8).
-const REDIRECTIONS: [&str; 23] = [
+pub(crate) const REDIRECTIONS: [&str; 23] = [
     "&>>|", "&>>!", "&>>", "&>|", "&>!", "&>", "<<<", "<<", "<>", "<&", ">>&|", ">>&!", ">>&",
     ">>|", ">>!", ">>", ">&|", ">&!", ">&", ">|", ">!", "<", ">",
 ];
@@ -80,7 +80,7 @@ const REDIRECT_READS: [&str; 2] = ["<>", "<"];
 /// handed, and none is listed: one is unplaced, and the rest of the segment is then reported as
 /// files it may open.
 #[rustfmt::skip]
-const WRAPPERS: [&str; 27] = [
+const WRAPPERS: [&str; 28] = [
     "env", "command", "builtin", "exec", "time", "nice", "ionice", "chrt", "nohup", "setsid",
     "stdbuf", "timeout", "unbuffer", "sudo", "doas", "su-exec",
     // `xargs` is here for the same reason the rest are: `xargs cat` is a `cat`.
@@ -89,6 +89,8 @@ const WRAPPERS: [&str; 27] = [
     "watch", "flock", "script", "parallel", "caffeinate", "gtimeout", "arch", "busybox",
     // zsh's precommand modifiers: each runs the command after it (#7423).
     "noglob", "nocorrect",
+    // zsh's `repeat N`, which runs the command after its count (#8738 round 3).
+    "repeat",
 ];
 
 /// Whether a program's lowercased basename is one of [`WRAPPERS`]: a program that runs the
@@ -529,7 +531,7 @@ const SPLIT_STRING_FLAGS: [&str; 2] = ["-S", "--split-string"];
 /// Bare POSITIONAL operands a wrapper takes BEFORE the program — `_WRAPPER_LEADING_OPERANDS`.
 /// `chrt 5 cat <vault>` and `su-exec root cat <vault>` both named the operand as the program.
 /// `timeout`'s duration is the same shape: one operand, read as it stands.
-const WRAPPER_LEADING_OPERANDS: [(&str, usize); 6] = [
+const WRAPPER_LEADING_OPERANDS: [(&str, usize); 7] = [
     // `timeout`'s duration is whatever word stands there (`.5`, `5.`, `1e1`, `0x10`, `+5`, `inf`),
     // never a guess about its spelling (#7423, round 7).
     ("timeout", 1),
@@ -539,6 +541,8 @@ const WRAPPER_LEADING_OPERANDS: [(&str, usize); 6] = [
     // the lock file, and the file the session is written to
     ("flock", 1),
     ("script", 1),
+    // zsh's `repeat`: its count (#8738 round 3).
+    ("repeat", 1),
 ];
 
 /// Wrappers whose OPERAND SCAN accepts `name=value` — by their OWN rule, which is not the
@@ -626,6 +630,76 @@ pub fn is_env_assignment(tok: &str) -> bool {
         rest = &rest[c.len_utf8()..];
     }
     false
+}
+
+/// Whether `tok` is a redirection's descriptor as the shell reads one glued to its operator: a
+/// number (`2`, `12`), or bash's `{name}`, which the shell sets to the descriptor it opens.
+fn is_descriptor(tok: &str) -> bool {
+    (!tok.is_empty() && tok.bytes().all(|b| b.is_ascii_digit()))
+        || tok
+            .strip_prefix('{')
+            .and_then(|t| t.strip_suffix('}'))
+            .is_some_and(is_shell_name)
+}
+
+/// **The words a brace expansion in `tok` makes** (`{cat,f}` is `cat f`, `a{b,c}d` is `abd acd`),
+/// `None` where `tok` holds none, and `Some(None)` where it holds one this does not expand: more
+/// than one, or one inside another. A `{` and `}` with no `,` between them is text (`{fd}`,
+/// `{}`), as it is to the shell, and a word with a `${` in it is left as it is: the shell expands
+/// no brace of a parameter expansion (`${a,,}` is a case change), and its value is read
+/// elsewhere ([`crate::paramword::with_defaults_taken`]).
+pub(crate) fn brace_words(tok: &str) -> Option<Option<Vec<String>>> {
+    if tok.contains("${") {
+        return None;
+    }
+    let open = tok.find('{')?;
+    let mut depth = 0usize;
+    let mut commas = 0usize;
+    let mut close = None;
+    for (k, c) in tok[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(open + k);
+                    break;
+                }
+            }
+            ',' if depth == 1 => commas += 1,
+            _ => {}
+        }
+    }
+    let close = close?;
+    if commas == 0 {
+        return None;
+    }
+    let (head, tail) = (&tok[..open], &tok[close + 1..]);
+    let inner = &tok[open + 1..close];
+    // Each word repeats the text around the braces: more than a few times the word's own
+    // length in all is not expanded, so a line is read in time proportional to its length.
+    let made = (head.len() + tail.len()).saturating_mul(commas + 1) + inner.len();
+    if inner.contains('{') || tail.contains('{') || made > 4 * tok.len() {
+        return Some(None);
+    }
+    Some(Some(
+        inner
+            .split(',')
+            .map(|alt| format!("{head}{alt}{tail}"))
+            .collect(),
+    ))
+}
+
+/// Whether `tok` assigns an array's element in front of a command (`a[0]=1 cat <vault>`, `a[k]+=x`):
+/// a prefix the shell reads as an assignment, never the program.
+fn is_element_assignment(tok: &str) -> bool {
+    let Some((name, rest)) = tok.split_once('[') else {
+        return false;
+    };
+    is_shell_name(name)
+        && rest
+            .split_once(']')
+            .is_some_and(|(_, after)| after.starts_with('=') || after.starts_with("+="))
 }
 
 /// Whether `word` is a shell NAME (`[A-Za-z_][A-Za-z0-9_]*`), as a `coproc` takes one.
@@ -991,8 +1065,34 @@ fn place(toks: &[String], exact: bool) -> Invocation {
             take(&mut toks, &mut taken);
             continue;
         }
-        if is_env_assignment(&front) {
+        if !exact && is_descriptor(&front) && toks.get(1).is_some_and(|op| is_redirection(op)) {
+            // A descriptor in front of its redirection (#8724): the lexer gives the `2` of
+            // `2>/dev/null cat <vault>` and the `{fd}` of `{fd}>x cat <vault>` as words of their
+            // own, and neither is the program. With a blank between them (`2 >f cat`) the shell
+            // runs `2`: read as the redirection's too, a program that is no program is not
+            // what a guard is shown.
+            take(&mut toks, &mut taken);
+            continue;
+        }
+        if is_env_assignment(&front) || is_element_assignment(&front) {
             env.push(take(&mut toks, &mut taken).expect("the front was just read"));
+            if !exact && front.ends_with('=') && toks.front().is_some_and(|t| t == "(") {
+                // An array's assignment (`x=( 1 2 ) cat <vault>`): the lexer gives its
+                // parentheses as words, and the words between them are its values (#8723 round
+                // 2). With no `)` the rest is no command the guard can place.
+                match toks.iter().position(|t| t == ")") {
+                    Some(close) => {
+                        for _ in 0..=close {
+                            take(&mut toks, &mut taken);
+                        }
+                    }
+                    None => {
+                        unplaced = true;
+                        reads.extend(toks.iter().cloned());
+                        break;
+                    }
+                }
+            }
             continue;
         }
         let base = base_lower(&front);
@@ -1055,6 +1155,11 @@ fn place(toks: &[String], exact: bool) -> Invocation {
         take(&mut toks, &mut taken);
         let mut leading = table(&WRAPPER_LEADING_OPERANDS, base.as_str()).unwrap_or(0);
         while let Some(nxt) = toks.front().cloned() {
+            if base == "env" && nxt == "-" {
+                // `env -` is `env -i` (#8738 round 3): the program is the word after it.
+                take(&mut toks, &mut taken);
+                continue;
+            }
             if nxt.starts_with('-') && nxt.chars().count() > 1 {
                 take(&mut toks, &mut taken);
                 // ONE reading of the flag, giving both its NAME and its VALUE: the name decides
@@ -1476,7 +1581,10 @@ const YASH_DASH_C: &str = "--cmdline";
 /// (`-o pipefail`, `-euo pipefail`, `-co pipefail`), since that letter takes the next word. A
 /// long option in neither list consumes the next word when `unknown_takes_a_value` says so.
 /// yash's `--cmdline`, or a prefix of it, is a `-c`.
-fn shell_options(argv: &[String], unknown_takes_a_value: bool) -> (bool, Option<&String>) {
+pub(crate) fn shell_options(
+    argv: &[String],
+    unknown_takes_a_value: bool,
+) -> (bool, Option<&String>) {
     let mut dash_c = false;
     let mut i = 1;
     while let Some(a) = argv.get(i) {
@@ -1788,6 +1896,48 @@ mod tests {
 
     fn words(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_descriptor_an_element_or_an_array_in_front_is_no_program() {
+        for line in [
+            "2 > /dev/null cat f",
+            "12 >& 1 cat f",
+            "{fd} > x cat f",
+            "a[0]=1 cat f",
+            "a[k]+=x cat f",
+            "x= ( 1 2 ) cat f",
+        ] {
+            assert_eq!(split_env_chdir(&words(line)).prog, "cat", "{line:?}");
+        }
+        // Not a descriptor where no redirection follows, nor an assignment without its `=`.
+        assert_eq!(split_env_chdir(&words("2 cat f")).prog, "2");
+        assert_eq!(split_env_chdir(&words("a[0] cat f")).prog, "a[0]");
+        // An array that does not close places nothing: its words are files it may open.
+        let open = split_env_chdir(&words("x= ( 1 cat f"));
+        assert!(open.unplaced && open.reads.contains(&"f".to_owned()));
+    }
+
+    #[test]
+    fn a_brace_expansion_is_read_as_its_words_or_not_at_all() {
+        let made = |tok: &str| brace_words(tok);
+        assert_eq!(
+            made("{cat,f}"),
+            Some(Some(vec!["cat".to_owned(), "f".to_owned()]))
+        );
+        assert_eq!(
+            made("a{b,c}d"),
+            Some(Some(vec!["abd".to_owned(), "acd".to_owned()]))
+        );
+        for text in ["{fd}", "{}", "cat", "${a,,}", "{a,b"] {
+            assert_eq!(made(text), None, "{text:?}");
+        }
+        for unread in ["{a,{b,c}}", "{a,b}{c,d}"] {
+            assert_eq!(made(unread), Some(None), "{unread:?}");
+        }
+        // Many words, each repeating a long text around the braces: not expanded.
+        let long = format!("{}{{{}}}", "x".repeat(4000), ",".repeat(4000));
+        assert_eq!(made(&long), Some(None));
     }
 
     #[test]

@@ -23,7 +23,7 @@ use purlis_core::handoffguard::Caller;
 use purlis_core::toolgate::{self, Call, Launched, Plane};
 use purlis_core::{
     cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps, handoffguard,
-    leakguard, planeroot, projectgit, proseguard, rootupdate,
+    leakguard, paramword, planeroot, projectgit, proseguard, rootupdate,
 };
 
 /// A hostile shape: its name, and the command at a given size in bytes.
@@ -191,6 +191,168 @@ fn shapes(deep: usize) -> Vec<Shape> {
         (
             "unclosed parameter expansions before a substitution",
             Box::new(|b| format!("{}$(ls)", fill("${a ", b))),
+        ),
+        // A line's words are indexed by text once, and each text spelt once, so a word read
+        // again and again is not read again for each of its copies (#8657 round 3: 4,000 of
+        // `cat $a` took 7 s, and 4,000 of `cat ${a:-b}` 22 s).
+        (
+            "one expansion read as a path again and again",
+            Box::new(|b| fill("cat $a ", b)),
+        ),
+        (
+            "one default read as a path again and again",
+            Box::new(|b| fill("cat ${a:-b} ", b)),
+        ),
+        (
+            "one quoted expansion read as a path on every line",
+            Box::new(|b| fill("cat \"$f\"; ", b)),
+        ),
+        (
+            "many distinct expansions read as paths",
+            Box::new(|b| {
+                let mut s = String::from("cat");
+                let mut i = 0;
+                while s.len() < b {
+                    s += &format!(" $a{i}");
+                    i += 1;
+                }
+                s
+            }),
+        ),
+        (
+            "a directory and a path each written by a default, again and again",
+            Box::new(|b| fill("cd ${x:-a}; cat ${y:-b}; ", b)),
+        ),
+        (
+            "a program a default writes, again and again",
+            Box::new(|b| fill("${x:-git} status; ", b)),
+        ),
+        (
+            // A `case` header is found where the subject stands, not by reading back over all
+            // that was written before it.
+            "case headers whose subject has a default, again and again",
+            Box::new(|b| fill("case ${1:-a} in a) ;; esac; ", b)),
+        ),
+        (
+            "empty defaults after a long run of blanks",
+            Box::new(|b| format!("echo{}{}", " ".repeat(b / 2), fill("${x:-}", b / 2))),
+        ),
+        (
+            "an operand that is part of a word, its source a default, again and again",
+            Box::new(|b| fill("gh pr create --body-file=${x:-a}${y:+'}'}/b ", b)),
+        ),
+        // A wrapper's value or an assignment cut at a substitution reports the rest of its
+        // segment once, however many follow (#8693 round 4).
+        (
+            "a wrapper's directory cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("env {}cat b", fill("-C ${x:-a}$(true) ", b))),
+        ),
+        (
+            "assignments cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("{}cat b", fill("x=$(true) ", b))),
+        ),
+        // A command word that may expand to nothing is taken off where a command begins, each
+        // character of the line read once to find where that is (#8706).
+        (
+            "expansions that may give nothing in front of the program, again and again",
+            Box::new(|b| format!("{}cat b", fill("$a ${b} \"$c\"", b))),
+        ),
+        (
+            "assignments and an expansion that may give nothing in front of every program",
+            Box::new(|b| fill("x=1 y=\"a b\" 2>/dev/null $a cat b; ", b)),
+        ),
+        (
+            "an expansion behind a long run of assignments, again and again",
+            Box::new(|b| format!("{}$a cat b", fill("x=1 ", b))),
+        ),
+        (
+            "expansions as arguments, none of them where a command begins",
+            Box::new(|b| format!("cat {}", fill("$a ", b))),
+        ),
+        // A substitution in double quotes is read with a reader of its own, and a wrapper by
+        // its path's last segment, each character still read once (#8723 round 2).
+        (
+            "expansions in front of programs in double-quoted substitutions, again and again",
+            Box::new(|b| fill("echo \"x $($a cat b) `$a cat b`\"; ", b)),
+        ),
+        (
+            "double-quoted substitutions nested in one another",
+            Box::new(|b| {
+                let open = "echo \"$($a ".repeat(MAX_NESTING);
+                let close = ")\"".repeat(MAX_NESTING);
+                fill(&format!("{open}cat b{close}; "), b)
+            }),
+        ),
+        (
+            "wrappers by path, redirections and zsh forms in front of every program",
+            Box::new(|b| fill("/usr/bin/env >&2 2>&- {fd}>x $=a $a[1] ${a/x/y} cat b; ", b)),
+        ),
+        (
+            "a long run of redirections in front of one program",
+            Box::new(|b| format!("{}$a cat b", fill("2>&1 >&2 {fd}>x ", b))),
+        ),
+        // A line that names a vault or a hook skip is read once more, each simple command's
+        // words in front of its program placed once (#8738 round 3).
+        (
+            "plain commands with substitutions in their arguments, then a vault named",
+            Box::new(|b| {
+                format!(
+                    "{}echo .charter/vaults/",
+                    fill("echo \"$(true) `true`\" ${x:-a} <<<b; ", b)
+                )
+            }),
+        ),
+        (
+            "expanding heredocs with substitutions, then a vault named",
+            Box::new(|b| format!("{}echo .charter/vaults/", fill("cat <<E\n$(true)\nE\n", b))),
+        ),
+        (
+            "a long run of plain words in front of a word that is not plain, near a vault",
+            Box::new(|b| format!("{}\"$a\" .charter/vaults/f.json", fill("x=1 ", b))),
+        ),
+        (
+            "braces and globs in arguments near a vault",
+            Box::new(|b| format!("cat {}.charter/vaults/f.json", fill("{a,b}* ", b))),
+        ),
+        // A word with the state folder in it, the shell deciding what follows (#8741 round 4).
+        (
+            "one long word of dots, braces and state folder names, then a vault named",
+            Box::new(|b| format!("cat {}/$d", fill(".{{.c{h{a.charte{.purli", b))),
+        ),
+        (
+            "many words that name the state folder and a long glob after it",
+            Box::new(|b| fill(".c*/v*a*u*l*t*x .charter/[*[*[*x \"$a\".purlis/.. ", b)),
+        ),
+        (
+            "a heredoc's long body read from a newline among an array's values, near a vault",
+            Box::new(|b| {
+                format!(
+                    "cat <<E; x=( a\n{}E\nc ); cat .charter/vaults/f.json",
+                    fill("$'b' \"$'\" $(true) c\n", b)
+                )
+            }),
+        ),
+        (
+            "a `$'` inside double quotes again and again, near a vault",
+            Box::new(|b| {
+                format!(
+                    "{}cat .charter/vaults/f.json",
+                    fill("echo \"$'\" \"$\"; ", b)
+                )
+            }),
+        ),
+        (
+            "plain commands with braces and substitutions, then a hook skip named",
+            Box::new(|b| {
+                format!(
+                    "{}git commit --no-verify",
+                    fill("echo \"$(true)\" {a,b}; ", b)
+                )
+            }),
+        ),
+        (
+            "a wrapper's directory cut at a substitution, again and again",
+            Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),
         ),
         (
             // A funsub in a `${…}` reads the word again from its `{`, as a `(` does (#7709,
@@ -377,6 +539,66 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 )
             }),
         ),
+        (
+            // Each expansion in one word is filled in from the line's values, and its place in
+            // the word found once (#8643, round 3).
+            "one name expanded many times in one word, bare and quoted",
+            Box::new(|b| {
+                format!(
+                    "a=x; cargo {}; echo \"{}\"",
+                    fill("$a", b / 2),
+                    fill("$a", b / 2)
+                )
+            }),
+        ),
+        (
+            // An operator on a value may carve a blank into the word at each place (#8643).
+            "an operator's expansion glued into one word again and again",
+            Box::new(|b| format!("echo {}", fill("a${b#?}", b))),
+        ),
+        (
+            // An expansion opened inside another's name, never closed (#8643).
+            "expansions opened inside each other's names",
+            Box::new(|b| format!("echo {}", fill("${x", b))),
+        ),
+        (
+            // One name set again and again, and each use read against every value (#8643).
+            "one name assigned and used many times",
+            Box::new(|b| format!("{} cargo {}", fill("a=v1; ", b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // A long value filled in at every use (#8643).
+            "a long value used many times",
+            Box::new(|b| format!("a={}; cargo {}", "x".repeat(b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // Every shell is asked which script it runs, and every writer read for it (#8595).
+            "files written and run by shells, one after another",
+            Box::new(|b| fill("echo x > f.sh; bash f.sh; cat f.sh | sh; ./f.sh; ", b)),
+        ),
+        (
+            // A heredoc whose body is read after an array opened on its line: the `=(` makes
+            // the substitution guards walk the line, and each body was read by copying the
+            // whole rest of the line (#8758). The forge and charter names bring both guards
+            // past their name filters.
+            "heredocs opened before an array that spans their bodies",
+            Box::new(|b| {
+                format!(
+                    "gh issue create; purlis persona remember x\n{}",
+                    fill("cat <<E; x=( a\nb\nE\nc ); ", b - 48)
+                )
+            }),
+        ),
+        (
+            // Names handed to programs, and names used by programs that set none (#8643).
+            "names handed to programs and used as arguments",
+            Box::new(|b| fill("make CC=$CC; t=x; cargo test $t; env P=$P:/x ls; ", b)),
+        ),
+        (
+            // Each push is read behind its runners for an option an expansion may be (#8643).
+            "pushes behind runners with filled words",
+            Box::new(|b| fill("xcrun npx git push origin \"HEAD:$b\" $nosuch; ", b)),
+        ),
     ]
 }
 
@@ -399,6 +621,13 @@ fn families(root: &Path) -> Vec<Family<'_>> {
             "the leak guard",
             Box::new(move |c| {
                 let _ = leakguard::leak_reason(c, "", &state);
+            }),
+        ),
+        (
+            // What every arm reads again where a `${…}` gives a word (#8657 round 3).
+            "the line with its defaults taken",
+            Box::new(|c| {
+                let _ = paramword::with_defaults_taken(c);
             }),
         ),
         (

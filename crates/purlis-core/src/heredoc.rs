@@ -648,9 +648,19 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
 ///
 /// The one body walk: [`heredoc_layout`] (the leak guard and A7) and
 /// [`crate::livesub::heredoc_bodies`] (A5 and A6) both end a body here.
-pub fn body_extent(lines: &[&str], delim: &str, expands: bool, dash: bool) -> (usize, bool) {
+///
+/// Only the lines up to the terminator are taken from `lines`, so a caller may hand it the rest
+/// of a command lazily and pay for the body alone (#8758).
+pub fn body_extent<S: AsRef<str>>(
+    lines: impl IntoIterator<Item = S>,
+    delim: &str,
+    expands: bool,
+    dash: bool,
+) -> (usize, bool) {
     let mut spliced = false;
-    for (k, line) in lines.iter().enumerate() {
+    let mut k = 0;
+    for line in lines {
+        let line = line.as_ref();
         let compared = if dash {
             line.trim_start_matches('\t')
         } else {
@@ -660,8 +670,9 @@ pub fn body_extent(lines: &[&str], delim: &str, expands: bool, dash: bool) -> (u
             return (k, true);
         }
         spliced = expands && ends_in_line_continuation(line);
+        k += 1;
     }
-    (lines.len(), false)
+    (k, false)
 }
 
 /// `cmd` with each unquoted ANSI-C `$'…'` rewritten as an ordinary shell-quoted token —

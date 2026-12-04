@@ -769,6 +769,48 @@ impl Quarantine {
         if found.ok() { Ok(()) } else { Err(None) }
     }
 
+    /// **Which of `protected` `tip` merged and `against` lacks** (#8588, #8715): the tips of the
+    /// branches whose rules stop a direct push ([`super::HeldForge::protected_tips`], #8728), never
+    /// one a chat named or could make by pushing, that are in `tip`'s history: an integration
+    /// branch a merge of the default branch was made into, as the forge has it now. What
+    /// [`super::check_push_merged`] lets one of vouch for the CI files of a push. A tip already in
+    /// `against` (an older default branch) is not one: its CI files are what #8377 holds. A
+    /// protected branch that has moved on since it was merged is not in the history, so it vouches
+    /// for nothing. Empty where git could not answer, so nothing is vouched for. One `git
+    /// rev-list`, whatever the number of branches.
+    pub fn merged_tips(
+        &self,
+        protected: &[HeadSha],
+        against: &HeadSha,
+        tip: &HeadSha,
+    ) -> Vec<HeadSha> {
+        if protected.is_empty() {
+            return Vec::new();
+        }
+        let Ok(listed) = git::run(
+            &self.path,
+            &["rev-list", tip.as_str(), "--not", against.as_str()],
+            git::READ,
+        ) else {
+            return Vec::new();
+        };
+        if !listed.ok() {
+            return Vec::new();
+        }
+        let mine: std::collections::HashSet<String> =
+            listed.out.lines().map(str::to_ascii_lowercase).collect();
+        let mut seen = std::collections::HashSet::new();
+        protected
+            .iter()
+            .filter(|branch| *branch != tip)
+            .filter(|branch| {
+                let id = branch.as_str().to_ascii_lowercase();
+                mine.contains(&id) && seen.insert(id)
+            })
+            .cloned()
+            .collect()
+    }
+
     /// **Whether commit `descendant` descends from `ancestor`** (or is it), by git's own
     /// `merge-base --is-ancestor` over the objects here: the base fetched from the forge and the
     /// pack the chat pushed. `Err` where git could not answer, which is no answer at all.

@@ -69,6 +69,60 @@ fn waits_on_signing(
     }
 }
 
+/// **Who is open, as the app reads it for a chat's prune** (A2.4, R-069): the chats whose
+/// claims hold a folder, and where each open chat stands. A prune reads it again before each
+/// folder's mark and at each check after it, so a chat that claims or enters a folder while
+/// others go keeps it. Nothing is read for any other ask.
+#[derive(Clone)]
+pub enum Open {
+    /// The app's own reading, as its sweeper reads who is open: from the session host where the
+    /// project's chats run in one, else from the window.
+    Reading(std::sync::Arc<dyn crate::sweep::sweeper::WhoIsOpen>),
+    /// The asker's [`Asker::live`] alone, no chat standing in any folder: for a caller that
+    /// knows no chat can stand in one, as a test's world.
+    FromAsker,
+    /// Not known: a prune keeps every folder (fail closed).
+    NotKnown,
+}
+
+impl std::fmt::Debug for Open {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Reading(_) => "Reading",
+            Self::FromAsker => "FromAsker",
+            Self::NotKnown => "NotKnown",
+        })
+    }
+}
+
+impl PartialEq for Open {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Reading(a), Self::Reading(b)) => {
+                std::ptr::addr_eq(std::sync::Arc::as_ptr(a), std::sync::Arc::as_ptr(b))
+            }
+            (Self::FromAsker, Self::FromAsker) | (Self::NotKnown, Self::NotKnown) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Open {}
+
+impl Open {
+    /// Who is open now, for `asker`.
+    pub fn read(&self, asker: &Asker) -> crate::dispatchplace::OpenChats {
+        match self {
+            Self::Reading(reading) => reading.open_chats(),
+            Self::FromAsker => crate::dispatchplace::OpenChats {
+                live: asker.live.clone(),
+                ..crate::dispatchplace::OpenChats::nobody()
+            },
+            Self::NotKnown => crate::sweep::sweeper::not_known(),
+        }
+    }
+}
+
 /// What the app knows of the chat that asks: its own record, never the ask's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asker {
@@ -82,6 +136,9 @@ pub struct Asker {
     pub harnessed: bool,
     /// Whether a person started this run of it without the sandbox (ruling V78 a).
     pub unsandboxed: bool,
+    /// **Who is open, as the app reads it for a chat's prune** (A2.4): read again before each
+    /// folder's mark and at each check after it, never once for the whole prune.
+    pub open: Open,
     /// **Whether the chat's sandbox, as its start compiled it, keeps the chat from writing
     /// anything in the project root's `.git`** ([`crate::sandbox::Confines::roots_git`]): only
     /// then does the app save or update the project for it. False for a chat with no sandbox,
@@ -345,6 +402,8 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 &folder,
                 &who(asker),
                 crate::piececlaim::Judged::ByAChat(asker.live.as_deref()),
+                // Its mark is taken inside, once the folder is held: none is its own yet.
+                None,
                 now,
                 || {
                     let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {
@@ -462,6 +521,8 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 Ok(records) => records,
                 Err(why) => return no(crate::prune::refused_for_records(&why)),
             };
+            // Who is open, read again before each folder's mark and at each check after it.
+            let open = || asker.open.read(asker);
             crate::prune::prune(
                 &crate::prune::Asked {
                     ws: &ask.workspace,
@@ -473,6 +534,7 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                         &ask.workspace,
                         &crate::forge::Caller::command(),
                     )),
+                    open: &open,
                     records: &*records,
                 },
                 &crate::prune::Asker {
@@ -1393,6 +1455,11 @@ fn claim(
         Err(crate::piececlaim::Refusal::HeldByALiveChat(why)) => Answer::Said {
             lines: vec![Say::Fail(why.into())],
             code: crate::hookwire::CLAIM_HELD,
+        },
+        // And where purlis is removing the folder (R-128): the chat's sentence, naming it.
+        Err(crate::piececlaim::Refusal::BeingRemoved(why)) => Answer::Said {
+            lines: vec![Say::Fail(why.into())],
+            code: crate::hookwire::BEING_REMOVED,
         },
         Err(crate::piececlaim::Refusal::Otherwise(why)) => Answer::No { why },
     }

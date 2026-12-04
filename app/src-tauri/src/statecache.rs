@@ -91,7 +91,7 @@ const FORGET_AFTER: Duration = if cfg!(test) {
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 thread_local! {
@@ -210,12 +210,17 @@ impl Shared {
     /// The round an ask belongs to, when it began, and whether it is new: the one it names, or
     /// a new one from now when it names none, or one no longer known (from before a restart, or
     /// too long ago).
-    fn round(&mut self, asked: Option<Round>, now: Instant) -> (Round, Instant, bool) {
+    fn round(
+        &mut self,
+        asked: Option<Round>,
+        now: Instant,
+        forget_after: Duration,
+    ) -> (Round, Instant, bool) {
         if let Some((&round, &began)) = asked.and_then(|r| self.rounds.get_key_value(&r)) {
             return (round, began, false);
         }
         self.rounds
-            .retain(|_, began| now.saturating_duration_since(*began) <= FORGET_AFTER);
+            .retain(|_, began| now.saturating_duration_since(*began) <= forget_after);
         self.last_round = self.last_round.wrapping_add(1);
         self.rounds.insert(self.last_round, now);
         (self.last_round, now, true)
@@ -296,6 +301,9 @@ fn handler(events: Sender<notify::Event>) -> impl EventHandler {
 
 struct Inner {
     make: Make,
+    /// How long a folder no ask names is kept: [`FORGET_AFTER`], but for a test that costs the
+    /// cache as the app runs it ([`StateCache::watched_by_forgetting`]).
+    forget_after: Duration,
     read: Box<dyn Fn(&Path) -> Read + Send + Sync>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
     /// Held only to add or remove a watch, never with `shared`'s lock waited on inside it.
@@ -326,13 +334,62 @@ impl StateCache {
     }
 
     pub fn watched_by(make: Make, read: impl Fn(&Path) -> Read + Send + Sync + 'static) -> Self {
+        Self::built(make, read, FORGET_AFTER)
+    }
+
+    /// **[`watched_by`](Self::watched_by), forgetting a folder no ask names after `after`**: for
+    /// a test that costs the cache as the app runs it, where [`FORGET_AFTER`] is 10 minutes, not
+    /// the test build's second (M5, R-281).
+    #[cfg(test)]
+    pub(crate) fn watched_by_forgetting(
+        make: Make,
+        after: Duration,
+        read: impl Fn(&Path) -> Read + Send + Sync + 'static,
+    ) -> Self {
+        Self::built(make, read, after)
+    }
+
+    fn built(
+        make: Make,
+        read: impl Fn(&Path) -> Read + Send + Sync + 'static,
+        forget_after: Duration,
+    ) -> Self {
         Self(Arc::new(Inner {
             make,
+            forget_after,
             read: Box::new(read),
             shared: Arc::new((Mutex::default(), Condvar::new())),
             watching: Mutex::new(None),
             reads: AtomicUsize::new(0),
         }))
+    }
+
+    /// **Whether a watch vouches for what this cache keeps** (M5, R-281): a watch is up, and
+    /// the platform's limit was not met. Where none is (Linux, or before the first ask), every
+    /// round reads every folder again.
+    pub fn watched(&self) -> bool {
+        let shared = lock(&self.0.shared.0);
+        !shared.limited && !shared.dirs.is_empty()
+    }
+
+    /// **One full round of `folders`** (M5, R-281): asks until each is answered, each ask after
+    /// the first naming the round, as the window's refresh does. A folder still being read when
+    /// an ask brings nothing new (after [`NOTHING_WITHIN`]), or once `go_on` answers false, is
+    /// `None`.
+    pub fn round(&self, folders: &[Folder], go_on: &dyn Fn() -> bool) -> Vec<Said> {
+        let mut round = None;
+        let mut said: Vec<Said> = vec![None; folders.len()];
+        while go_on() {
+            let (r, now) = self.states(folders, round);
+            round = Some(r);
+            let answered = now.iter().filter(|one| one.is_some()).count();
+            let before = said.iter().filter(|one| one.is_some()).count();
+            said = now;
+            if answered == folders.len() || answered <= before {
+                return said;
+            }
+        }
+        said
     }
 
     /// How many folders have been read, kept or not.
@@ -377,7 +434,8 @@ impl StateCache {
         let inner = &self.0;
         counting::note_a_state_ask();
         let scope = counting::carried();
-        let (round, since, begun) = lock(&inner.shared.0).round(round, Instant::now());
+        let (round, since, begun) =
+            lock(&inner.shared.0).round(round, Instant::now(), inner.forget_after);
         let keys: Vec<PathBuf> = folders
             .iter()
             .map(|f| f.path.canonicalize().unwrap_or_else(|_| f.path.clone()))
@@ -594,7 +652,7 @@ impl Inner {
                     let unlisted = entry.common.as_ref().is_some_and(|c| commons.contains(c));
                     let unasked = entry
                         .asked
-                        .is_none_or(|at| now.saturating_duration_since(at) > FORGET_AFTER);
+                        .is_none_or(|at| now.saturating_duration_since(at) > self.forget_after);
                     !listed.contains(key) && (unlisted || unasked)
                 })
                 .map(|(key, entry)| (key.clone(), entry.common.clone()))

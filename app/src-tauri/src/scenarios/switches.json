@@ -2838,6 +2838,34 @@
       }
     },
     {
+      "file": "app/src-tauri/src/sweeper.rs",
+      "at": "At(std::path::PathBuf),",
+      "kind": "switch",
+      "reason": "A test's own folder for a sweeper's kept readings (`Data::At`), handed only by the sweeper's and the Repos model's tests. The scenario host tells its `Planes` no sweeper (`Planes::telling_sweeper`), so a scenario starts none, and the app's (`sweeper::every_held_project`) is handed `Data::Home`, the data home a person's readings are kept in. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
+      "file": "app/src-tauri/src/sweeper.rs",
+      "at": "Data::At(data) => Some(data.clone()),",
+      "kind": "switch",
+      "reason": "A test's own folder for a sweeper's kept readings (`Data::At`), handed only by the sweeper's and the Repos model's tests. The scenario host tells its `Planes` no sweeper (`Planes::telling_sweeper`), so a scenario starts none, and the app's (`sweeper::every_held_project`) is handed `Data::Home`, the data home a person's readings are kept in. Gated by purlis-app's own `cfg(test)`, which no release build has: `tauri build` compiles the app as a library and binary, never its tests.",
+      "covers": {
+        "linux": [
+          "linux-release-profile"
+        ],
+        "macos": [
+          "macos-live-check"
+        ]
+      }
+    },
+    {
       "file": "app/src-tauri/src/taskblocks.rs",
       "at": "if let Some(late) = &*self",
       "kind": "switch",

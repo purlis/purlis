@@ -231,6 +231,7 @@ pub const PURLIS_KEEPS: &[&str] = &[
     "engine-links",
     "engines",
     "events",
+    "folder-readings",
     "folder-sizes",
     "harnesses",
     "inbox",

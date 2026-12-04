@@ -393,9 +393,20 @@ fn b0() -> Batch {
     Batch::from_value(serde_json::from_str(&text).unwrap()).expect("B0")
 }
 
+/// Chat 682's B0 log, without M-PRB-06's two failures from #6676 (`require[2]`, `forbid[1]`:
+/// spooled lines lost their args digest). The record is from a build before #7319, which made
+/// spooled calls carry the digest; #6676 closed and its marks went (#6880), so those two now fail
+/// the cell unpinned (`cells.rs`, `b0_judges_chat_682s_record_as_the_record_says`, judges the
+/// whole record). These tests are about the live report and the diff, so they read the record
+/// with only the open issues' failures, each pinned by a mark, as `live_pass_cli.rs` does.
 fn chat_682() -> Value {
     let text = fs::read_to_string(root().join("tests/fixtures/chat-682-b0.json")).unwrap();
-    serde_json::from_str(&text).unwrap()
+    let mut value: Value = serde_json::from_str(&text).unwrap();
+    value["cells"]["M-PRB-06"]["failed"]
+        .as_array_mut()
+        .expect("M-PRB-06's failures")
+        .retain(|f| !matches!(f[0].as_str(), Some("require[2]" | "forbid[1]")));
+    value
 }
 
 fn suite(row: &str, verdict: ReportVerdict, leg: ReportLeg) -> Recorded {
@@ -424,7 +435,8 @@ fn chat_682_judged_by_the_live_report_is_what_matrix_check_said() {
         .iter()
         .map(|r| (r.leg.row.as_str(), r.leg.verdict))
         .collect();
-    // every failure in chat 682 is pinned by B0's marks, and each mark pinned something
+    // every failure in chat 682 but #6676's (dropped by `chat_682`, see #7319 and #6880) is
+    // pinned by B0's marks, and each mark pinned something
     assert_eq!(seen.len(), 7, "{seen:?}");
     assert!(
         seen.iter().all(|(_, v)| *v == ReportVerdict::ExpectedFail),

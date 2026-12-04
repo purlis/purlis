@@ -696,9 +696,14 @@ use crate::view::{Limits, Views};
 /// and hand it back with the program ([`HeldProgram::start_policy`], #7729, R11): what a window
 /// that takes the chat back after it restarted holds its forge route to. A host before 1.105
 /// hands none, which the window reads as no recorded start.
+///
+/// 1.106 has a runner forward its chats' forge calls to the window on streams of their own
+/// ([`crate::forge`], #8734, ADR 0128 D9 as amended 2026-12-03), which a relaying host joins to
+/// the window's own link alone. A window before 1.106 drops a stream of a kind it does not know,
+/// which ends it for the runner.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 105,
+    minor: 106,
 };
 
 /// **The variable a chat's launch carries its start policy in** (`purlis_core::enforcement::ENV`,

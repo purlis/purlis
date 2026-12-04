@@ -9,7 +9,7 @@ name: harness recordings
 # so a changed recording is checked in from the run that made it, never by hand
 # (`tests/recordings/README.md`). It fails when a harness did not record. The nightly re-records,
 # at the pinned versions and at each harness's latest release, are entries of
-# `.github/nightly-on-phase-1-proven.txt`.
+# `.github/nightly-on-main.txt`.
 
 on:
   pull_request:

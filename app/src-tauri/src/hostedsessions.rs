@@ -282,16 +282,18 @@ pub(crate) enum Cancelled {
 
 impl From<Cancelled> for String {
     fn from(cancelled: Cancelled) -> Self {
-        let said = format!(
-            "{START_CANCELLED} after all of its code had gone to the runner, which did not answer \
-             in time and may have taken it"
-        );
+        // That all of it went, and the runner may have taken it, is said once, by what it was
+        // ([`NotSent::said_of`]), so these words say only why it did not land (#8679). The
+        // pool's wait is told as why the runner did not answer, never chained on after another
+        // colon: its own colon brings in its remedy.
         match cancelled {
             Cancelled::Midway => START_CANCELLED.to_owned(),
-            Cancelled::AfterItAllWent { waited: None } => said,
+            Cancelled::AfterItAllWent { waited: None } => {
+                format!("{START_CANCELLED}, and the runner did not answer in time")
+            }
             Cancelled::AfterItAllWent {
                 waited: Some(waited),
-            } => format!("{said}: {waited}"),
+            } => format!("{START_CANCELLED}, and the runner did not answer, as {waited}"),
         }
     }
 }
@@ -550,7 +552,7 @@ pub struct Connection {
 }
 
 /// The pool of what a connection's links name: a pool, or `<pool>/<runner>` (#4271).
-fn pool_named(named: &str) -> &str {
+pub(crate) fn pool_named(named: &str) -> &str {
     named.split_once('/').map_or(named, |(pool, _)| pool)
 }
 
@@ -1393,6 +1395,19 @@ pub(crate) struct NotSent {
     pub(crate) reached: bool,
 }
 
+impl NotSent {
+    /// **What `what` that did not land says** (#8550, #8679), the one place each send, move and
+    /// conversation is worded: one the runner may have taken, every byte of it gone before its
+    /// link ended or the person's Cancel, says so, never that it `missed` the runner; any other
+    /// says it did. Then why, once.
+    pub(crate) fn said_of(&self, what: &str, missed: &str) -> String {
+        if self.reached {
+            return format!("{what} went to the runner whole, which may have taken it: {self}");
+        }
+        format!("{what} {missed}: {self}")
+    }
+}
+
 impl From<String> for NotSent {
     fn from(why: String) -> Self {
         NotSent {
@@ -1452,20 +1467,16 @@ fn ended_said(why: String) -> NotSent {
     }
 }
 
-/// **A send whose link ended once every byte of it had gone** (#8550), said as one the host may
+/// **A send whose link ended once every byte of it had gone** (#8550), kept as one the host may
 /// have taken: it has the whole send and its end, so it may take it, and the send is never said
-/// as one that did not reach it. `went` is whether every byte had gone ([`AllGone`]). Any other
-/// send that did not land is handed back as it is.
+/// as one that did not reach it ([`NotSent::said_of`]). `went` is whether every byte had gone
+/// ([`AllGone`]). Any other send that did not land is handed back as it is.
 fn ended_after_it_all_went(not_sent: NotSent, went: &AtomicBool) -> NotSent {
     let ended = not_sent.cause == Some(purlis_session_protocol::steps::Cause::Ended);
     if !ended || not_sent.refused || not_sent.reached || !went.load(Ordering::SeqCst) {
         return not_sent;
     }
     NotSent {
-        why: format!(
-            "{}, after all of it had gone to the runner, which may have taken it",
-            not_sent.why
-        ),
         reached: true,
         ..not_sent
     }
@@ -1474,7 +1485,7 @@ fn ended_after_it_all_went(not_sent: NotSent, went: &AtomicBool) -> NotSent {
 /// **How a send of `writing` that `asked` names ends** (#3070, #4398): the host's answer, or this
 /// send's time (`within`) run out, `Ok(Err(_))`, with what the host said by the end of the grace
 /// (`graced`), where it said anything. A link that ended once every byte had gone (`went`) is
-/// said as a send the host may have taken (#8550), whichever of the answer and the write ends
+/// kept as a send the host may have taken (#8550), whichever of the answer and the write ends
 /// first.
 async fn a_send_ends<T, S>(
     asked: impl std::future::Future<Output = Result<T, session::CallError>>,
@@ -1532,13 +1543,10 @@ async fn a_send_ends<T, S>(
     sent.map_err(|not_sent| ended_after_it_all_went(not_sent, went))
 }
 
-/// What a moving chat's conversation that did not land on the runner says, `why`.
+/// What a moving chat's conversation that did not land on the runner says, `why`: one not found
+/// here as well, which never went, so says it did not move.
 fn conversation_not_moved(why: &NotSent) -> String {
-    // Its link ended once all of it had gone: the runner may have taken it (#8550).
-    if why.reached {
-        return format!("its conversation went to the runner whole: {why}");
-    }
-    format!("its conversation did not move to the runner: {why}")
+    why.said_of("its conversation", "did not move to the runner")
 }
 
 /// A send given up because nothing of it moved (#3070), said as `why`.
@@ -1864,7 +1872,7 @@ struct Shared {
     ends: Mutex<HashMap<String, TellEnd>>,
     /// How each program ended that nobody was waiting to be told of yet, by its id: one a
     /// window that comes back reattaches a moment after the host said so (#2006).
-    unclaimed_ends: Mutex<HashMap<String, Exit>>,
+    unclaimed_ends: Mutex<UnclaimedEnds>,
     /// What hears each held project's hook lines, by the project's stable id (#2000).
     hearing: Mutex<HashMap<String, Arc<Relayed>>>,
     /// Who is told what each confinement's proxy did, by its id (#1999).
@@ -1928,9 +1936,8 @@ struct StartsKept(HashMap<String, purlis_session_protocol::steps::StartId>);
 
 /// The most Starts kept for programs no view has drawn yet: a backstop. Each is let go of as its
 /// program is first drawn or its end is told; one whose end nobody tells, as a program that went
-/// with its host, stays, so past this many every Start kept is let go of at once, as unclaimed
-/// ends are ([`MOST_UNCLAIMED_ENDS`]), and a chat started before then and not drawn yet loses
-/// only the `start` of its `view_first_frame` line.
+/// with its host, stays, so past this many every Start kept is let go of at once, and a chat
+/// started before then and not drawn yet loses only the `start` of its `view_first_frame` line.
 const MOST_STARTS_KEPT: usize = 1024;
 
 impl StartsKept {
@@ -2198,6 +2205,47 @@ pub(crate) type TellEnd = Box<dyn FnOnce(Ending) + Send>;
 /// The most ends of programs nobody waits for yet a window keeps (#2006).
 const MOST_UNCLAIMED_ENDS: usize = 1024;
 
+/// **How each program ended that nobody waits to be told of yet** (#2006), by its id: at most
+/// [`MOST_UNCLAIMED_ENDS`], past which the oldest is let go (#8733), so an end heard a moment
+/// before its follower asks is never lost with the rest.
+#[derive(Default)]
+struct UnclaimedEnds {
+    /// Each end, and when it was kept.
+    ends: HashMap<String, (u64, Exit)>,
+    /// Each program kept, by when, oldest first.
+    oldest_first: BTreeMap<u64, String>,
+    /// When the next end is kept.
+    next: u64,
+}
+
+impl UnclaimedEnds {
+    /// Program `program` ended, `exit`, and nobody waits for it yet.
+    fn keep(&mut self, program: String, exit: Exit) {
+        self.take(&program);
+        if self.ends.len() >= MOST_UNCLAIMED_ENDS
+            && let Some((_, oldest)) = self.oldest_first.pop_first()
+        {
+            self.ends.remove(&oldest);
+        }
+        let at = self.next;
+        self.next += 1;
+        self.oldest_first.insert(at, program.clone());
+        self.ends.insert(program, (at, exit));
+    }
+
+    /// How program `program` ended, kept no more.
+    fn take(&mut self, program: &str) -> Option<Exit> {
+        let (at, exit) = self.ends.remove(program)?;
+        self.oldest_first.remove(&at);
+        Some(exit)
+    }
+
+    /// Whether program `program`'s end is kept.
+    fn holds(&self, program: &str) -> bool {
+        self.ends.contains_key(program)
+    }
+}
+
 /// The most ends of views with no pane yet a link keeps (#8535). An end heard before its
 /// attach's answer is taken as the view is drawn, so what stays is the end of a view never
 /// drawn: one closed just before its answer came, or one whose watch failed after it. One more
@@ -2358,7 +2406,7 @@ impl HostLink {
             .map_err(|why| format!("the session host refused to tell of its programs: {why}"))?;
         static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = LINKS.fetch_add(1, Ordering::Relaxed);
-        runtime.spawn(take_views(views, Arc::clone(&shared)));
+        runtime.spawn(take_views(views, Arc::clone(&shared), reached.clone()));
         let hearing = hear(
             events,
             Arc::clone(&client),
@@ -2798,7 +2846,7 @@ impl HostLink {
         if let (Ok(Answer::ProgramStarted { program, .. }), Some(named)) = (&answer, named) {
             // One that ended before its answer came is drawn by nothing: kept, it would stay.
             self.shared.with_starts(|starts| {
-                if !lock(&self.shared.unclaimed_ends).contains_key(program) {
+                if !lock(&self.shared.unclaimed_ends).holds(program) {
                     starts.keep(program.clone(), named);
                 }
             });
@@ -3279,11 +3327,12 @@ impl HostLink {
             answered_within: answered_after_a_cancel,
         };
         let gone = Arc::clone(&all_gone.gone);
-        let went = Arc::clone(&all_gone.gone);
         // Past `graced`, so this send's own clock says it ran out, not this bound, by one answer
         // wait: a Cancel after the last byte waits that long for the host's answer (#8527).
         let until = Instant::now() + within + ANSWER_WITHIN + answered_after_a_cancel;
         let sent = self.transfer_until::<_, NotSent>(transfer, until, Some(all_gone), async move {
+            // Set by the write as its last byte goes, and read by how the send ends (#8550).
+            let gone: &AtomicBool = &gone;
             let writing = async move {
                 // Nothing moves while the runner has yet to open the stream either (#3070).
                 let opens_within = opens_within.unwrap_or(within + ANSWER_WITHIN);
@@ -3297,11 +3346,11 @@ impl HostLink {
                         ))
                     })?
                     .map_err(|_| ended_said(no_code_stream()))?;
-                write_the_bundle(&mut stream, file, most, stalls_after, &moved, &gone).await?;
+                write_the_bundle(&mut stream, file, most, stalls_after, &moved, gone).await?;
                 // Held until the host answers: let go of, the host could read its end early.
                 Ok::<_, NotSent>(stream)
             };
-            a_send_ends(asked, writing, within, graced, &went).await
+            a_send_ends(asked, writing, within, graced, gone).await
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -3619,7 +3668,7 @@ impl HostLink {
 
     /// Tell `tell` once program `program` ends.
     pub(crate) fn when_it_ends(&self, program: &str, tell: TellEnd) {
-        let ended = lock(&self.shared.unclaimed_ends).remove(program);
+        let ended = lock(&self.shared.unclaimed_ends).take(program);
         match ended {
             Some(exit) => self.told_ended(tell, exit),
             None => {
@@ -3635,7 +3684,7 @@ impl HostLink {
         match tell {
             Some(tell) => self.told_ended(tell, exit),
             None => {
-                lock(&self.shared.unclaimed_ends).insert(program.to_owned(), exit);
+                lock(&self.shared.unclaimed_ends).keep(program.to_owned(), exit);
             }
         }
     }
@@ -3850,7 +3899,11 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 
 /// Take each view's stream the host opens, and hand it to its pane, or keep it until the pane
 /// is registered: the host opens the stream before it answers the attach.
-async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
+///
+/// A forge stream (1.106, #8734) is a runner chat's forge call: it is served through the route
+/// this window made for its run, for the runner `reached` names (the runner the link was relayed
+/// to), or refused.
+async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
     while let Ok(stream) = views.accept().await {
         let reader = match viewer.accept_any(stream).await {
@@ -3861,6 +3914,10 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
                 if let Some(taker) = lock(&shared.transfers).remove(&header.transfer) {
                     let _ = taker.send(stream);
                 }
+                continue;
+            }
+            Ok(Opened::Forge(header, stream)) => {
+                serve_forge_stream(reached.clone(), header, stream);
                 continue;
             }
             Err(_) => continue,
@@ -3878,6 +3935,28 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>) {
             }
         }
     }
+}
+
+/// **A runner chat's forge call** (#8734): served on a task of its own through this window's
+/// routes, as sent by the runner `reached` names, or answered refused.
+fn serve_forge_stream(
+    reached: Option<String>,
+    header: purlis_session_protocol::forge::Header,
+    stream: purlis_session_protocol::link::Stream,
+) {
+    #[cfg(feature = "forge-wiring")]
+    tokio::spawn(crate::forgeroute::forwarded::serve(
+        crate::forgeroute::routes(),
+        move || {
+            let config = purlis_core::machine::config_root()?;
+            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+        },
+        header,
+        stream,
+    ));
+    // Without the forge route in this build, the stream is dropped, which ends it for the runner.
+    #[cfg(not(feature = "forge-wiring"))]
+    let _ = (reached, header, stream);
 }
 
 /// Draw one stream of a view into its pane, each chunk handed over as the bytes it is (#4745),
@@ -4140,11 +4219,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         // Nobody waits for it yet: a program a window that comes back is about
                         // to reattach is told it once it does (#2006). Kept within bounds.
                         None => {
-                            let mut unclaimed = lock(&shared.unclaimed_ends);
-                            if unclaimed.len() >= MOST_UNCLAIMED_ENDS {
-                                unclaimed.clear();
-                            }
-                            unclaimed.insert(program, exit);
+                            lock(&shared.unclaimed_ends).keep(program, exit);
                             None
                         }
                     }
@@ -4527,6 +4602,14 @@ impl HostedSessions {
             return Ok(link);
         }
         self.connection.of_project(&self.root, within)
+    }
+
+    /// **The project's own link open now**, where one is: never waited for, held or dialled
+    /// (#8733), as [`Connection::held_link_of`].
+    fn link_open_now(&self) -> Option<Arc<HostLink>> {
+        lock(&self.stays_on)
+            .clone()
+            .or_else(|| self.connection.held_link_of(&self.root))
     }
 
     /// The link, with this project held on it.
@@ -6084,10 +6167,7 @@ impl SessionHost for HostedSessions {
             return said(Err(HostUnknown::NotAnswered));
         };
         drop(held);
-        let link = lock(&self.stays_on)
-            .clone()
-            .or_else(|| self.connection.held_link_of(&self.root));
-        match link {
+        match self.link_open_now() {
             Some(link) if link.id == on => link.ask_who_is_open(&project, said),
             _ => said(Err(HostUnknown::LinkLost)),
         }
@@ -6800,7 +6880,7 @@ impl SessionHost for HostedSessions {
         for chat in chats {
             let here = of_a_chat(&self.root, chat)
                 .find()
-                .map_err(|why| format!("its conversation did not move to the runner: {why}"))?;
+                .map_err(|why| conversation_not_moved(&NotSent::from(why.to_string())))?;
             found.push((chat, here));
         }
         crate::runnercode::move_workspace_to(&link, &project, &self.root, workspace, &self.sent)?;
@@ -7057,6 +7137,19 @@ impl SessionHost for HostedSessions {
                 browser,
             })
             .collect()
+    }
+
+    /// On the project's own link open now, which the host tells a program's end over (#8680),
+    /// never held or dialled again for it (#8733): a hold may reach a runner the routing meant to
+    /// leave. With none open, nothing is followed, since a link down for a moment is no end.
+    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
+        match self.link_open_now() {
+            Some(link) => link.when_it_ends(program, Box::new(move |_| tell())),
+            None => tracing::warn!(
+                "purlis: the end of program {program} will not be followed, since no link of the \
+                 project is open, so the link it runs over is held until the window quits"
+            ),
+        }
     }
 
     fn runs_left(&self) -> Vec<(u32, String)> {

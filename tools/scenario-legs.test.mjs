@@ -186,7 +186,7 @@ test("the_existing_macos_sandbox_targets_run_and_fail_on_red: nightly and on the
   const job = jobsOf(readFileSync(join(root, ".github/workflows/sandbox-scenarios.yml"), "utf8")).find((j) => j.id === "macos-sandbox-tests");
   assert.match(job.text, /sandbox-scenarios-report-existing-macos/);
   assert.match(job.text, /target\/sandbox-scenarios\/\*\.jsonl/);
-  assert.match(readFileSync(join(root, ".github/nightly-on-phase-1-proven.txt"), "utf8"), /^existing-macos-sandbox-tests\s+macos-/m);
+  assert.match(readFileSync(join(root, ".github/nightly-on-main.txt"), "utf8"), /^existing-macos-sandbox-tests\s+macos-/m);
 });
 
 test("a_test_nextest_passed_in_one_run_and_failed_in_another_is_flaky_with_no_cell_report", () => {

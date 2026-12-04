@@ -227,6 +227,25 @@ pub(crate) fn sweeping(
     registry.telling_sweeper(starts)
 }
 
+/// A registry whose sweepers run on `clock`, counting in `scope`, with nobody open, their app
+/// state in `state`, handed `hands`: a data home for the kept readings, a StateCache, a
+/// wrapping of the steps.
+pub(crate) fn sweeping_handing(
+    clock: &Arc<VirtualClock>,
+    scope: &Carried,
+    state: &Path,
+    hands: crate::sweeper::Hands,
+) -> Planes {
+    let registry = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None);
+    registry.telling_sweeper(crate::sweeper::counted_handing(
+        Arc::clone(clock) as _,
+        scope.clone(),
+        state.to_path_buf(),
+        Some(Arc::new(Nobody)),
+        hands,
+    ))
+}
+
 /// The app on Tauri's mock runtime, holding what `planes` holds.
 pub(crate) fn an_app(planes: Planes) -> tauri::App<MockRuntime> {
     let app = mock_builder()
@@ -255,7 +274,7 @@ pub(crate) fn asked_by(app: &tauri::App<MockRuntime>, window: &str, plane: &Plan
 }
 
 /// Each row of `alpha`, as `(repo, piece, state)`.
-fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
+pub(crate) fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
     model
         .workspaces
         .iter()
@@ -266,7 +285,7 @@ fn rows(model: &ReposModel) -> Vec<(String, Option<String>, FolderState)> {
         .collect()
 }
 
-fn read_of(model: &ReposModel) -> Option<ReadState> {
+pub(crate) fn read_of(model: &ReposModel) -> Option<ReadState> {
     model
         .workspaces
         .iter()
@@ -427,6 +446,7 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
         at,
+        stale: false,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned()],
@@ -458,6 +478,7 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
             folders: vec![std::path::PathBuf::from("/plane/.worktrees/api/busy/app")],
             everywhere: false,
         },
+        ..super::Measured::default()
     };
 
     let model = super::assembled_with(Some(&seen), &measured);
@@ -488,6 +509,107 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     assert_eq!(model.workspaces[0].totals.can_go_build_outputs, Some(0.0));
 }
 
+#[test]
+fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
+    // R-255's model half (D9.5): the worker's disks are the model's, one per filesystem, and
+    // each workspace carries the notice of the disk under pressure that holds its folders,
+    // beside its per-repo subtotals.
+    use purlis_core::measure::disks::Seen as Disks;
+    use purlis_core::reposmodel::{Disk, DiskNotice, Pressure, Size};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let folder = |ws: &str| Folder {
+        ws: ws.to_owned(),
+        repo: "api".to_owned(),
+        piece: "lane".to_owned(),
+    };
+    let listing = |ws: &str| Listing {
+        at,
+        repos: vec!["api".to_owned()],
+        folders: vec![ListedFolder {
+            folder: folder(ws),
+            branch: Some("lane".to_owned()),
+            path: std::path::PathBuf::from(format!("/{ws}/.worktrees/api/lane")),
+            gone: false,
+        }],
+    };
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned(), "beta".to_owned()],
+        listings: [
+            ("alpha".to_owned(), listing("alpha")),
+            ("beta".to_owned(), listing("beta")),
+        ]
+        .into(),
+        answers: [
+            (folder("alpha"), unfinished.clone()),
+            (folder("beta"), unfinished),
+        ]
+        .into(),
+        ..Seen::default()
+    };
+    let disk = |mount: &str, free: f64, size: f64, pressure: Pressure| Disk {
+        mount: mount.to_owned(),
+        free_bytes: free,
+        size_bytes: size,
+        read_at: at,
+        pressure,
+        waiting_for_disk: Vec::new(),
+        hysteresis: 5e9,
+    };
+    let disks = Disks {
+        disks: vec![
+            disk("/alpha", 49e9, 400e9, Pressure::On { threshold: 50e9 }),
+            disk("/beta", 120e9, 1e12, Pressure::Off),
+        ],
+        notices: [(
+            "alpha".to_owned(),
+            vec![DiskNotice {
+                mount: "/alpha".to_owned(),
+            }],
+        )]
+        .into(),
+    };
+    let known = Size::Known {
+        total: 3e9,
+        build_outputs: 1e9,
+        measured_at: at,
+        stale: false,
+    };
+    let measured = super::Measured {
+        sizes: [(folder("alpha"), known.clone()), (folder("beta"), known)].into(),
+        disks: disks.clone(),
+        ..super::Measured::default()
+    };
+
+    let model = super::assembled_with(Some(&seen), &measured);
+
+    assert_eq!(model.disks, disks.disks, "one disk per filesystem");
+    let [alpha, beta] = &model.workspaces[..] else {
+        panic!("two workspaces")
+    };
+    assert_eq!(
+        alpha.notices,
+        [DiskNotice {
+            mount: "/alpha".to_owned()
+        }]
+    );
+    assert!(beta.notices.is_empty(), "beta's disk has room");
+    for ws in [alpha, beta] {
+        assert_eq!(
+            ws.repos[0].subtotal.bytes,
+            Some(3e9),
+            "{}'s per-repo subtotal",
+            ws.workspace
+        );
+    }
+}
+
 /// **`repos_model`, asked by the window labelled `window`**: what the command reads, through
 /// the door it passes.
 pub(crate) async fn answer(
@@ -499,3 +621,8 @@ pub(crate) async fn answer(
     let read = super::asked(planes, viewers, window, plane)?;
     crate::answer("repos_model", super::READING, read).await
 }
+
+#[path = "tests/kept.rs"]
+pub(crate) mod kept;
+#[path = "tests/status.rs"]
+mod status;

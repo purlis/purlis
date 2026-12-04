@@ -57,8 +57,13 @@ pub struct Disk {
     /// When its free space was read: the tooltip's "read 1m ago".
     pub read_at: Timestamp,
     pub pressure: Pressure,
-    /// The tasks waiting for disk; Start anyway names one by its number.
+    /// The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
+    /// D5.
     pub waiting_for_disk: Vec<WaitingTask>,
+    /// **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+    /// off at its threshold plus this, and a dismissed notice comes back once free space falls a
+    /// further step. The window reads it here and never holds the number.
+    pub hysteresis: f64,
 }
 
 /// **Disk pressure** (design §5.4).
@@ -73,6 +78,55 @@ pub enum Pressure {
     },
     /// Under the floor.
     Floor,
+}
+
+impl Pressure {
+    /// **The threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): `max(50 GB, 10%
+    /// of it)`, in decimal bytes, both numbers [`Limits::pressure_free`] and
+    /// [`Limits::pressure_part`].
+    ///
+    /// [`Limits::pressure_free`]: crate::sweep::Limits::pressure_free
+    /// [`Limits::pressure_part`]: crate::sweep::Limits::pressure_part
+    pub fn threshold(size: u64, limits: &crate::sweep::Limits) -> u64 {
+        limits.pressure_threshold(size)
+    }
+
+    /// **What pressure is now** (R-256, D3.6, D3.9, design §5.4), with `free` of `size` bytes
+    /// free and pressure `was` at the last reading. A pure function:
+    ///
+    /// - `Floor` under [`Limits::floor`] (15 GB);
+    /// - `On` below the [threshold](Pressure::threshold);
+    /// - and, where it was on, still `On` until free space reaches the threshold plus
+    ///   [`Limits::hysteresis`] (5 GB), so the notice does not flap.
+    ///
+    /// [`Limits::floor`]: crate::sweep::Limits::floor
+    /// [`Limits::hysteresis`]: crate::sweep::Limits::hysteresis
+    pub fn next(free: u64, size: u64, was: &Pressure, limits: &crate::sweep::Limits) -> Pressure {
+        let threshold = Self::threshold(size, limits);
+        let off_at = if was.is_on() {
+            threshold.saturating_add(limits.hysteresis)
+        } else {
+            threshold
+        };
+        if free < limits.floor {
+            Pressure::Floor
+        } else if free < off_at {
+            // Window figures are f64 (`Disk`'s bytes); a threshold is exact far past any disk.
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "bytes as the window's f64, exact below 2^53"
+            )]
+            let threshold = threshold as f64;
+            Pressure::On { threshold }
+        } else {
+            Pressure::Off
+        }
+    }
+
+    /// Whether pressure is on: `On` or `Floor`.
+    pub fn is_on(&self) -> bool {
+        !matches!(self, Pressure::Off)
+    }
 }
 
 /// A task waiting for disk (design §5.5).
@@ -274,6 +328,9 @@ pub struct FolderRow {
     pub words: RowWords,
     /// Working's three sub-groups.
     pub working: Option<WorkingKind>,
+    /// Its state is a reading kept from an earlier launch, not read again yet (M5, R-078,
+    /// D28.21): drawn as it was, while the open sweep reads behind it.
+    pub stale: bool,
 }
 
 /// **Which of `piece`, `branch` and `path` a row carries** (D13.4, D15.1). Repos has no row for
@@ -776,6 +833,8 @@ fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind))
         Kept::Held(_) => add(ReasonKind::Held),
         Kept::Linked(_) => add(ReasonKind::LinkedInto),
         Kept::Locked(_) => add(ReasonKind::Locked),
+        Kept::GitLock(_) => add(ReasonKind::GitBusy),
+        Kept::Mounted(_) => add(ReasonKind::Mount),
         Kept::Not(not) => not_kinds(not, open_request, add),
     }
 }
@@ -924,7 +983,8 @@ impl FirstReadings {
 /// Each is `None` while any row it needs is unmeasured, and `bytes` while any read row is. While
 /// any row is not read yet, every `can_go` figure is `None` (never "0 B can go" during the open
 /// sweep), and so is `bytes`, whatever that row's kept size (D28.20): it may turn out to be
-/// removing or set aside.
+/// removing or set aside. A `stale` row, a kept reading the open sweep has not read again yet,
+/// leaves them `None` the same way, though it is counted in the state it is drawn in (D28.23).
 /// `dormant` and its figures are phase 4's E1 and E2.
 ///
 /// [`Kind::Harness`]: crate::measure::Kind::Harness
@@ -972,6 +1032,12 @@ pub fn tally<'a>(
         };
         if let Some(count) = count {
             *count += 1;
+        }
+        // A kept reading not read again yet (M5, D28.23): counted as it is drawn, but like a
+        // row not read yet it may turn out to be removing or set aside, so no size total is
+        // known until the open sweep reads it.
+        if row.stale {
+            not_read = true;
         }
         totals.folders += 1;
         // A removing row is drawn, but its bytes are out of the totals and its size is not

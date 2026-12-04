@@ -189,7 +189,9 @@ is told, is `tools/mutants-report.py notice`, tested in `tools/mutants-report.te
 - `cargo clippy -p purlis-app --tests --locked -j 4 -- -D warnings` is the quick local check for
   the scenarios code (clippy's `too_many_arguments` is 7; a lib-test build is about 8 minutes cold,
   so run `cargo test` in the background with `run_in_background`, not under a 600 s timeout).
-  A CI job ending "runner has received a shutdown signal" (exit 143) is a lost runner: re-run it.
+  A CI job ending "runner has received a shutdown signal" (exit 143) during a Linux build is
+  usually memory, not a lost runner: `purlis_app_lib`'s test compile is about 12 GB, and a job
+  that builds it without `ci.yml`'s 12 GB swap step dies the same way when re-run (#7200, #8801).
 - To undo a probe's mutations in a sandboxed chat, save them with `git diff > patch` and take them
   out with `git apply -R patch`: `git checkout` and `git restore` write the index, which is outside
   what the chat may write. For a file `git diff` does not hold (a new one), copy it aside first.

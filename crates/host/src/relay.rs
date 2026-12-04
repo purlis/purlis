@@ -93,6 +93,7 @@ use futures::future::BoxFuture;
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::browsing::Secret;
 use purlis_session_protocol::code;
+use purlis_session_protocol::forge;
 use purlis_session_protocol::grants::Power;
 use purlis_session_protocol::hostlink::{Down, Linked, Links};
 use purlis_session_protocol::link::{Acceptor, Link, Opener, Stream};
@@ -1113,14 +1114,28 @@ impl ClientLink {
     /// Join `from`, a code stream the other host opened, after its header, to a new stream on the
     /// client's link under the same header (1.34, #2046), byte for byte both ways. Only a
     /// `local-ui` client asked for one: the relay sends no transfer on for any other.
-    async fn join_code(&self, mut from: Stream, header: code::Header) {
+    async fn join_code(&self, from: Stream, header: code::Header) {
+        self.join_for_the_window(from, &header.to_bytes()).await;
+    }
+
+    /// Join `from`, a forge stream the other host opened (1.106, #8734), after its header, to a
+    /// new stream on the client's link under the same header, byte for byte both ways. **The
+    /// window's link alone**: no other client is handed a runner chat's forge call.
+    async fn join_forge(&self, from: Stream, header: &forge::Header) {
+        self.join_for_the_window(from, &header.to_bytes()).await;
+    }
+
+    /// Join `from` to a new stream on the client's link that opens with `header`, byte for byte
+    /// both ways, where the client is the window (`local-ui`); for any other client it is let go
+    /// of, which ends it for the other host.
+    async fn join_for_the_window(&self, mut from: Stream, header: &[u8]) {
         if self.scope != Scope::LocalUi {
             return;
         }
         let Ok(mut to) = self.opener.open().await else {
             return;
         };
-        if to.write_all(&header.to_bytes()).await.is_err() {
+        if to.write_all(header).await.is_err() {
             return;
         }
         let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
@@ -1778,7 +1793,9 @@ async fn join_views(
             accepted = views.accept(), if accepting => match accepted {
                 Ok(from) => {
                     let settling = joining.settling(&mut joining.lock());
-                    tokio::spawn(join_one(from, settling, Arc::clone(&client), joining.clone()));
+                    let by = tokio::time::Instant::now() + PARKED_FOR;
+                    let joining = joining.clone();
+                    tokio::spawn(join_one(from, by, settling, Arc::clone(&client), joining));
                 }
                 Err(_) => {
                     accepting = false;
@@ -1803,34 +1820,42 @@ async fn join_views(
 /// Joins `from`, one stream the other host opened, settling until it is parked or has sent the
 /// client its last byte.
 ///
-/// **A stream says what it is within [`PARKED_FOR`] of coming, or is let go of** (#8539): its
-/// kind and header are read by then, so one that never says them holds no end of the link's
-/// views past that, and is not kept for ever.
+/// **A stream says what it is by `by`, [`PARKED_FOR`] after it was accepted, or is let go of**
+/// (#8539): its kind and header are read by then, so one that never says them holds no end of
+/// the link's views past that, and is not kept for ever. `by` is taken at accept, not here, so a
+/// join that starts late does not keep a silent stream longer (#8654).
 async fn join_one(
     mut from: Stream,
+    by: tokio::time::Instant,
     mut settling: Settling,
     client: Arc<ClientLink>,
     joining: Joining,
 ) {
-    let by = tokio::time::Instant::now() + PARKED_FOR;
-    // A code stream (1.34, #2046) is joined as it comes, under its own header: the
-    // transfer it names is the client's own number, which the command carried.
-    let Ok(Ok(kind)) = tokio::time::timeout_at(by, from.read_u8()).await else {
+    let Some(kind) = read_by(by, from.read_u8()).await else {
         return;
     };
+    // A code stream (1.34, #2046) is joined as it comes, under its own header: the
+    // transfer it names is the client's own number, which the command carried.
     if kind == code::CODE {
         drop(settling);
-        let header = tokio::time::timeout_at(by, code::Header::read_after_kind(&mut from)).await;
-        if let Ok(Ok(header)) = header {
+        if let Some(header) = read_by(by, code::Header::read_after_kind(&mut from)).await {
             client.join_code(from, header).await;
+        }
+        return;
+    }
+    // A forge stream (1.106, #8734) is joined as it comes, under its own header, to the
+    // window's link alone: the run it names is the window's to serve or refuse.
+    if kind == forge::FORGE {
+        drop(settling);
+        if let Some(header) = read_by(by, forge::Header::read_after_kind(&mut from)).await {
+            client.join_forge(from, &header).await;
         }
         return;
     }
     if kind != purlis_session_protocol::view::VIEW {
         return;
     }
-    let Ok(Ok(header)) = tokio::time::timeout_at(by, Header::read_after_kind(&mut from)).await
-    else {
+    let Some(header) = read_by(by, Header::read_after_kind(&mut from)).await else {
         return;
     };
     let theirs = header.view.0;
@@ -1866,6 +1891,14 @@ async fn join_one(
         }
     };
     client.join(from, ours, header.snapshot, settling).await;
+}
+
+/// What `read` reads by `by`, or nothing when it fails or `by` passes first.
+async fn read_by<T, E>(
+    by: tokio::time::Instant,
+    read: impl std::future::Future<Output = Result<T, E>>,
+) -> Option<T> {
+    tokio::time::timeout_at(by, read).await.ok()?.ok()
 }
 
 /// Hands what the other host pushes on one link to the client's subscription, while it has one:

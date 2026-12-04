@@ -35,6 +35,10 @@ impl NodeRepos for Answers {
             None => Err("unknown to the test".to_owned()),
         }
     }
+
+    fn pull_number_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
 }
 
 fn run(lookup: Arc<dyn NodeRepos>) -> RunObjects {
@@ -154,6 +158,13 @@ fn the_cache_is_bounded_and_forgets_the_oldest_first() {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(Some("acme/widgets".to_owned()))
         }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
+            Ok(None)
+        }
     }
     let lookup = Arc::new(Everywhere(AtomicUsize::new(0)));
     let objects = run(lookup.clone());
@@ -203,7 +214,7 @@ fn the_forges_answer_is_read_as_the_repo_it_names_and_nothing_else_names_one() {
 
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
-use purlis_core::forge::proxy::{ForgeProxy, Inbound, Outcome, RequestHead, TokenKind};
+use purlis_core::forge::proxy::{ForgeProxy, Inbound, Outcome, Refusal, RequestHead, TokenKind};
 use purlis_core::secrets::keyring::Secret;
 
 struct Person;
@@ -221,6 +232,11 @@ impl CredentialSource for Person {
 /// `mode`, where the forge places `PR_mine` in that repo, `PR_theirs` in another and nothing
 /// else.
 fn sent(mode: Mode, mutation: &str) -> (Outcome, usize) {
+    sent_with(mode, mutation, serde_json::json!({}))
+}
+
+/// [`sent`], with `variables` beside the document.
+fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outcome, usize) {
     let lookup = Answers::of(&[
         ("PR_mine", Ok(Some("acme/widgets"))),
         ("PR_theirs", Ok(Some("someone/else"))),
@@ -235,7 +251,8 @@ fn sent(mode: Mode, mutation: &str) -> (Outcome, usize) {
     let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/widgets", "main").unwrap();
     let sentinel = proxy.enrol(&chat, vec![repo]);
     let body =
-        serde_json::to_vec(&serde_json::json!({ "query": mutation, "variables": {} })).unwrap();
+        serde_json::to_vec(&serde_json::json!({ "query": mutation, "variables": variables }))
+            .unwrap();
     let head = RequestHead::new("POST", "api.github.com", 443, "/graphql");
     let headers = vec![
         (
@@ -259,6 +276,37 @@ fn by_id(name: &str, id: &str) -> String {
     format!("mutation{{ {name}(input:{{pullRequestId:\"{id}\"}}){{ clientMutationId }} }}")
 }
 
+/// The head a pinned merge names (#8712).
+const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// `name` on `id`, as a document and its variables, with a merge or an enqueue pinned to
+/// [`HEAD`]: each is carried only pinned to its head by a whole commit id (#8712, #8716). A merge
+/// pins it inline, as `gh pr merge` does; an enqueue as a variable, as
+/// `work-handoff/land-direct.sh` sends it. The other acts take no pin.
+fn pinned(name: &str, id: &str) -> (String, serde_json::Value) {
+    match name {
+        "mergePullRequest" => (
+            format!(
+                "mutation{{ {name}(input:{{pullRequestId:\"{id}\",expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+            ),
+            serde_json::json!({}),
+        ),
+        "enqueuePullRequest" => (
+            format!(
+                "mutation($id:ID!,$sha:GitObjectID!){{ {name}(input:{{pullRequestId:$id,expectedHeadOid:$sha}}){{ mergeQueueEntry{{ position state }} }} }}"
+            ),
+            serde_json::json!({ "id": id, "sha": HEAD }),
+        ),
+        _ => (by_id(name, id), serde_json::json!({})),
+    }
+}
+
+/// [`sent`] with [`pinned`]'s document and variables.
+fn sent_pinned(mode: Mode, name: &str, id: &str) -> (Outcome, usize) {
+    let (mutation, variables) = pinned(name, id);
+    sent_with(mode, &mutation, variables)
+}
+
 const BY_ID: [&str; 4] = [
     "mergePullRequest",
     "enablePullRequestAutoMerge",
@@ -269,8 +317,8 @@ const BY_ID: [&str; 4] = [
 #[test]
 fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     for mode in [Mode::Log, Mode::Off] {
-        for name in &BY_ID[..3] {
-            let (out, asked) = sent(mode, &by_id(name, "PR_mine"));
+        for name in ["mergePullRequest", "enqueuePullRequest"] {
+            let (out, asked) = sent_pinned(mode, name, "PR_mine");
             assert!(
                 matches!(out, Outcome::Forward(_)),
                 "{name} {mode:?}: {out:?}"
@@ -280,10 +328,50 @@ fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     }
 }
 
+/// Auto-merge would merge later, whatever the checks and the head are by then, so it is held in
+/// every merge mode (#8766), on the chat's own pull request too.
+#[test]
+fn an_auto_merge_by_node_id_on_the_recorded_repo_is_refused_under_log_and_off() {
+    for mode in [Mode::Log, Mode::Off] {
+        let (out, _) = sent_pinned(mode, "enablePullRequestAutoMerge", "PR_mine");
+        assert!(
+            matches!(out, Outcome::Refused(Refusal::Merge)),
+            "{mode:?}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_merge_by_node_id_that_does_not_pin_its_head_is_never_forwarded() {
+    for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
+        let (out, _) = sent(mode, &by_id("mergePullRequest", "PR_mine"));
+        assert!(!matches!(out, Outcome::Forward(_)), "{mode:?}: {out:?}");
+    }
+}
+
+/// An enqueue is pinned as a merge is (#8716): without `expectedHeadOid`, or with a short one,
+/// the queue would merge whatever the head is when the pull request reaches its front.
+#[test]
+fn an_enqueue_by_node_id_that_does_not_pin_its_head_by_a_whole_commit_id_is_refused_under_log() {
+    let unpinned = by_id("enqueuePullRequest", "PR_mine");
+    let (out, _) = sent(Mode::Log, &unpinned);
+    assert!(
+        matches!(out, Outcome::Refused(Refusal::Merge)),
+        "unpinned: {out:?}"
+    );
+    let (mutation, _) = pinned("enqueuePullRequest", "PR_mine");
+    let short = serde_json::json!({ "id": "PR_mine", "sha": &HEAD[..12] });
+    let (out, _) = sent_with(Mode::Log, &mutation, short);
+    assert!(
+        matches!(out, Outcome::Refused(Refusal::Merge)),
+        "short: {out:?}"
+    );
+}
+
 #[test]
 fn a_merge_by_node_id_is_held_under_enforce_and_never_forwarded() {
     for name in &BY_ID[..3] {
-        let (out, _) = sent(Mode::Enforce, &by_id(name, "PR_mine"));
+        let (out, _) = sent_pinned(Mode::Enforce, name, "PR_mine");
         assert!(!matches!(out, Outcome::Forward(_)), "{name}: {out:?}");
     }
 }
@@ -300,7 +388,7 @@ fn a_node_id_of_another_repo_an_unplaced_id_and_a_forge_that_failed_are_refused_
     for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
         for name in BY_ID {
             for id in ["PR_theirs", "U_user", "PR_down", "PR_unknown"] {
-                let (out, _) = sent(mode, &by_id(name, id));
+                let (out, _) = sent_pinned(mode, name, id);
                 assert!(
                     !matches!(out, Outcome::Forward(_)),
                     "{name} {id} {mode:?}: {out:?}"
@@ -360,6 +448,13 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
     struct Heads(AtomicUsize);
     impl NodeRepos for Heads {
         fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
             Ok(None)
         }
         fn pull_head(
@@ -439,6 +534,13 @@ mod through_the_policy {
 
     impl NodeRepos for Heads {
         fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn pull_number_of_node(
+            &self,
+            _: &CredentialRequest,
+            _: &str,
+        ) -> Result<Option<u64>, String> {
             Ok(None)
         }
         fn pull_head(
@@ -612,4 +714,28 @@ fn a_run_cannot_say_a_branchs_tip_where_its_lookup_cannot_read_one() {
         objects.branch_tip(Kind::GitLab, "github.com", "acme/widgets", "fix"),
         None
     );
+}
+
+#[test]
+fn the_forges_own_lookup_asks_for_a_pull_requests_number_and_says_when_it_could_not() {
+    // #8647: the route's lookup once answered every number with the trait's "no pull request",
+    // so a held GraphQL merge named nothing and nobody was asked. With no sign-in to ask with,
+    // the lookup must say it could not ask.
+    struct NoSignIn;
+    impl CredentialSource for NoSignIn {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Err(CredentialError::Unavailable)
+        }
+    }
+    let lookup: Arc<dyn NodeRepos> = Arc::new(ForgeLookup::new(Arc::new(NoSignIn)));
+    let request = CredentialRequest {
+        kind: Kind::GitHub,
+        host: "github.com".to_owned(),
+        port: 443,
+        repo_id: None,
+        chat: ChatId::new("run-1"),
+        repo: "acme/widgets".to_owned(),
+    };
+    let answer = lookup.pull_number_of_node(&request, "PR_kwDOAbCdEf");
+    assert!(answer.is_err(), "{answer:?}");
 }

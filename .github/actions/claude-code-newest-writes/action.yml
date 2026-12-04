@@ -12,7 +12,7 @@
 # `the_smaller_rules_deny_every_spelling_the_old_rules_denied` (the review of #7005), against a
 # stand-in model on a loopback port, as CI runs them on the pinned version. No model is called,
 # and no credential is used. **This entry must stay on the newest release, and stay required**
-# (`kind: escape` in `.github/nightly-on-phase-1-proven.txt`): the pinned version is what a
+# (`kind: escape` in `.github/nightly-on-main.txt`): the pinned version is what a
 # pull request proves, and only this run notices a release that matches paths otherwise. The
 # newest release is the point here, so it is not held to a lockfile; npm still checks the tarball
 # against the registry's integrity.

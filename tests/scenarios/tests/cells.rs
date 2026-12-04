@@ -1080,7 +1080,10 @@ fn a_hook_word_purlis_answers_with_nothing_is_not_a_kind() {
 /// Chat 682's run record (test-matrix-phase-1.md §8, B0, 2026-11-15) as the plane's live checker
 /// judged its log (`tests/fixtures/chat-682-b0.json`): the step assertions that failed and the
 /// global checks that failed, judged against B0's marks. Every cell is `expected_fail` on the
-/// issues the record lists, M-PRB-03 included (its only failure is the doubled ask, #6674).
+/// issues the record lists, M-PRB-03 included (its only failure is the doubled ask, #6674), but
+/// M-PRB-06: #6676 (spooled lines lost their args digest) closed once #7319 made spooled calls
+/// carry it, so its marks are gone and the record's two failures from it, on a build before
+/// #7319, are no longer pinned.
 #[test]
 fn b0_judges_chat_682s_record_as_the_record_says() {
     let b0 = Batch::from_value(read_json(&root().join("cells/B0.json"))).expect("B0 reads");
@@ -1093,8 +1096,16 @@ fn b0_judges_chat_682s_record_as_the_record_says() {
         ("M-PRB-04", &[6657]),
         ("M-PRB-04b", &[6657]),
         ("M-PRB-05", &[6675]),
-        ("M-PRB-06", &[6672, 6673, 6676]),
+        ("M-PRB-06", &[6672, 6673]),
     ];
+    let unpinned_6676 = Verdict::Fail {
+        reasons: vec![
+            "M-PRB-06: step 1 require[2] failed, observed 0, and no expected_fail mark pins it"
+                .into(),
+            "M-PRB-06: step 1 forbid[1] failed, observed 1, and no expected_fail mark pins it"
+                .into(),
+        ],
+    };
     let recorded = record["cells"].as_object().expect("the record's cells");
     assert_eq!(
         recorded.keys().map(String::as_str).collect::<BTreeSet<_>>(),
@@ -1122,8 +1133,26 @@ fn b0_judges_chat_682s_record_as_the_record_says() {
                 refusal: g["refusal"].as_str().expect("a refusal").into(),
             })
             .collect();
+        let verdict = judge(cell, &live, &failed, &globals);
+        if id == "M-PRB-06" {
+            assert_eq!(verdict, unpinned_6676, "{id}");
+            // The rest of the record is still pinned by the open issues' marks.
+            let pinned: Vec<Assertion> = failed
+                .into_iter()
+                .filter(|a| !matches!(a.assertion.as_str(), "require[2]" | "forbid[1]"))
+                .collect();
+            let verdict = judge(cell, &live, &pinned, &globals);
+            assert_eq!(
+                verdict,
+                Verdict::ExpectedFail {
+                    issues: issues.iter().copied().collect()
+                },
+                "{id}, without #6676's two failures"
+            );
+            continue;
+        }
         assert_eq!(
-            judge(cell, &live, &failed, &globals),
+            verdict,
             Verdict::ExpectedFail {
                 issues: issues.iter().copied().collect()
             },

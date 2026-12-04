@@ -47,8 +47,8 @@ name: sandbox scenarios
 # each `sandbox-scenarios-macos (<os>)` of the matrix below. Ticket 55 re-points the nightly at
 # main; the pull request trigger already covers main, so that is a settings change.
 #
-# The nightlies on `phase-1-proven` run from main's scheduler (`nightly-branch.yml` on main), which
-# reads `.github/nightly-on-phase-1-proven.txt` and runs each entry through `.github/actions/nightly`.
+# The nightlies run on main from its scheduler (`nightly-branch.yml` on main), which
+# reads `.github/nightly-on-main.txt` and runs each entry through `.github/actions/nightly`.
 
 on:
   pull_request:
@@ -124,6 +124,13 @@ jobs:
       # Reads the marks' issues. It never writes: a flaky scenario's issue is opened by the
       # nightly's own step, so no test process on a pull request holds a token that can.
       issues: read
+    env:
+      # `ci.yml`'s `rust-build`'s, mold and all (#7496): this job restores the Rust cache that job
+      # saves (`shared-key: rust`), and rust-cache keys on `RUSTFLAGS`. With plain `-D warnings`
+      # the restore found nothing, and the whole workspace built cold: on #8801 the test build
+      # took 21.9 minutes and the kit 14.2, against 15.9 and 12.8 on a run that restored it, and
+      # the job ran out of its budget in the suite. The action installs mold on Linux.
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - name: What this run runs, and why
         env:

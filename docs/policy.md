@@ -53,10 +53,24 @@ answer refuses the call too, since it judges the sandbox's own rules (Q327).
 forwards a merge only where your committed `[policy]` names `guards.merge` itself, or a template
 other than the default `watch` (`open`); with no `[policy]`, or `watch` and no `guards.merge` key,
 it holds every merge for your press, though the hook runs `watch` as `log`. Under `log` or `off` a chat's
-merge through its own forge route (REST, GraphQL, auto-merge, the merge queue, GitLab's merge and
-merge when the pipeline succeeds, and so `gh pr merge` and `glab mr merge`) goes through, and
+merge through its own forge route (REST, GraphQL, the merge queue and GitLab's merge, and so
+`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through, and
 `log` writes one line to the chat's enforcement log (the chat and the repo, never the request);
-under `enforce` it is still a held act the window asks you about. Only a repo your chat's own run
+under `enforce` it is still a held act the window asks you about. **A merge or an enqueue goes
+through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
+a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and
+`enqueuePullRequest` their `expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's
+merge its `sha`, each a whole commit id of 40 or 64 hex digits. The pin is read from the bytes the
+forge is sent. One that is not pinned is held in every mode, since the forge, or the queue, would
+merge whatever the head is when it reads it (#8712, #8716). A GraphQL pin counts only as the
+mutation's one `input` argument naming it once at its top level: a repeated `input`, another
+argument beside it, or a pin nested deeper is no pin (#8766). **Auto-merge is held in every
+mode** (#8766): GitHub's `enablePullRequestAutoMerge`, GitLab's merge when the pipeline succeeds
+(`merge_when_pipeline_succeeds` or `auto_merge` set on the merge) and a GitLab accept that sets a
+merge strategy are refused, with the hold's reason and nobody asked, under `log` and `off` as
+under `enforce`, pinned or not: the forge checks a pin only when auto-merge is turned on, so it
+would merge a head pushed later, and your press merges at once. Turning auto-merge off goes
+through. Only a repo your chat's own run
 recorded, a branch merge, a tag, a release, a ruleset and the repository's administration stay
 refused, an administrator's lock keeps the family enforced, and a policy purlis cannot read is
 `enforce` (ADR 0128, amended 2026-11-22).

@@ -56,6 +56,10 @@ pub struct Asked<'a> {
     /// **The size cache a dry run says each folder's size from** (R-157, design §5.3): none
     /// says no size, and nothing is ever measured for it.
     pub sizes: Option<&'a crate::measure::sizes::Sizes>,
+    /// **What is mounted in a folder, as step 9 asks it** (A3b.1, R-140, D-16): `None` for this
+    /// machine's (Linux's mount table; elsewhere the manifest walk's device comparison). A test
+    /// passes a fake.
+    pub mounts: Option<&'a (dyn mounts::Mounts + Sync)>,
 }
 
 /// **Who asks a prune or a sweep**, as an open chat's hold on a folder is judged. It moved here
@@ -353,8 +357,10 @@ pub struct Recovered {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {}
 
-/// **Why a folder stays** (design §2.1, C43).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
+/// ([`kept`]), never to the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Kept {
     /// Its task, as said: it has not ended, or its record cannot be read.
     Task(String),
@@ -367,6 +373,10 @@ pub enum Kept {
     /// git's registration of it is locked, for the reason git holds, where it holds one
     /// (C45): written by whoever locked it, so it is said only cleaned and cut.
     Locked(Option<String>),
+    /// A git lock in its git record, as step 9 says it (R-115).
+    GitLock(String),
+    /// Another disk is mounted inside it, as its row says it (R-140).
+    Mounted(String),
 }
 
 impl Kept {
@@ -380,6 +390,7 @@ impl Kept {
             Self::Locked(Some(reason)) => {
                 format!("git's record of it is locked: \"{reason}\"")
             }
+            Self::GitLock(said) | Self::Mounted(said) => said.trim_end_matches('.').to_owned(),
         }
     }
 }
@@ -405,9 +416,18 @@ pub enum PruneKept {
     GoneTaskRunning(finished::Folder),
     /// Its folder is gone, and its branch is not finished.
     GoneNotFinished(finished::Folder, NotFinished),
+    /// Its folder is gone, and another removal holds it (A2.3, R-131): that removal clears it.
+    /// Where whether one does cannot be told, why (fail closed).
+    BeingRemoved(finished::Folder, Option<String>),
     /// git's registration of it is locked, for a reason that is not purlis's (C45), as git
     /// holds it: raw, until [`Kept`] cleans it.
     Locked(Option<String>),
+    /// A git lock in its git record at step 9 (A3b.1, R-115): [`said::GIT_BUSY`] for a fresh
+    /// one, [`said::git_lock_left`] for one left behind. Never a failure.
+    GitLock(String),
+    /// Another disk is mounted at it or below it, or what is could not be told (A3a, A3b.1's
+    /// step 9, R-140).
+    Mounted(mounts::Kept),
 }
 
 impl From<PruneKept> for Kept {
@@ -431,6 +451,12 @@ impl From<PruneKept> for Kept {
             PruneKept::NotFinished(not) => Self::Not(not),
             PruneKept::GoneTaskRunning(folder) => Self::Task(clears(&folder)),
             PruneKept::GoneRecordAlone(folder) => Self::Not(NotFinished::Unread(clears(&folder))),
+            PruneKept::BeingRemoved(_, None) => Self::Not(NotFinished::Unread(
+                "purlis is already removing it".to_owned(),
+            )),
+            PruneKept::BeingRemoved(_, Some(why)) => Self::Not(NotFinished::Unread(format!(
+                "purlis could not tell whether it is already removing it ({why})"
+            ))),
             PruneKept::GoneNotFinished(folder, not) => Self::Not(NotFinished::Unread(format!(
                 "{}, and {}",
                 clears(&folder),
@@ -439,13 +465,20 @@ impl From<PruneKept> for Kept {
             PruneKept::Locked(reason) => {
                 Self::Locked(reason.as_deref().and_then(finished::held::one_line))
             }
+            PruneKept::GitLock(said) => Self::GitLock(said),
+            PruneKept::Mounted(kept @ mounts::Kept::Mounted { .. }) => {
+                Self::Mounted(kept.in_window())
+            }
+            PruneKept::Mounted(mounts::Kept::Unknown { why }) => Self::Not(NotFinished::Unread(
+                format!("what is mounted in it could not be told: {why}"),
+            )),
         }
     }
 }
 
 /// **How a finished folder stands** (design §2.2's sub-status), as the Repos view reads it
 /// too ([`crate::reposmodel::FolderState::Finished`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Removal {
@@ -490,7 +523,7 @@ impl Removal {
 }
 
 /// **Why a finished folder is proposed and not removed** (design §3.8).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Because {
@@ -527,6 +560,110 @@ pub(crate) fn folder_stands(plane: &std::path::Path, folder: &Folder) -> Option<
         Ok(_) => Some(true),
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => Some(false),
         Err(_) => None,
+    }
+}
+
+/// **Takes off purlis's leftover registration locks in `ws`** (A2.3, R-131): each lock of git's
+/// whose reason names a mark that has ended, and whose mark's lock can be taken; never one that
+/// names an open mark, nor anyone else's. A run that removes does it before it reads.
+#[cfg(unix)]
+pub fn unlock_ended(plane: &std::path::Path, ws: &str, records: &dyn Records) {
+    removing::unlock_ended(plane, ws, records);
+}
+
+/// **Whether `folder` of the project at `plane` is being removed** (A2.3, R-106, D7.9): one
+/// `stat` of its open marker in the project's app state. `Ok(false)` where the project has no
+/// app state on this machine, so no mark of it can be open; `Err` where it cannot be told,
+/// which every caller takes as held (fail closed).
+pub fn being_removed(plane: &std::path::Path, folder: &Folder) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        match crate::appstate::dir(plane) {
+            Some(state) => intent::being_removed(&state, folder),
+            None => Ok(false),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows records no removal yet (D27.2): no marker is ever made there.
+        let _ = (plane, folder);
+        Ok(false)
+    }
+}
+
+/// **The mark id `folder`'s open marker holds**, where it stands ([`being_removed`]): what a
+/// path that clears a gone folder reads, so that a removal's own work under its mark
+/// ([`crate::worktree::standing::under_mark`]) is not held by its own marker. `Err` where it
+/// cannot be read (fail closed).
+pub fn marker_held_by(plane: &std::path::Path, folder: &Folder) -> std::io::Result<Option<String>> {
+    #[cfg(unix)]
+    {
+        match crate::appstate::dir(plane) {
+            Some(state) => intent::marker_held_by(&state, folder),
+            None => Ok(None),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (plane, folder);
+        Ok(None)
+    }
+}
+
+/// **A folder purlis is removing, as each reader is told it** (A2.3, R-130, design §3.4 and
+/// UI.8): its words word for word from the design's sentences for each reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeingRemoved {
+    pub folder: Folder,
+}
+
+/// What the person's own terminal is told where its removal meets a folder being removed
+/// (R-129): it exits 0, since the removal it asked for is happening.
+pub const ALREADY_REMOVING: &str = "purlis is already removing this folder.";
+
+/// What the window says where a chat's start reaches a folder being removed (R-130, UI.8): no
+/// Repos in it, mounted or not.
+pub const START_ON_A_NEW_BRANCH: &str =
+    "purlis is removing this folder. Start the chat on a new branch.";
+
+impl BeingRemoved {
+    /// **What a chat is told** (R-130, D24.4): the clause that sends it to Repos only once the
+    /// Repos view is mounted ([`view_is_mounted`]).
+    pub fn to_a_chat(&self) -> String {
+        let said = "purlis is removing this folder: its work is merged, or kept on its branch. \
+                    Nothing can be written here now. Work on a new branch.";
+        if view_is_mounted() {
+            format!("{said} If you need this folder, ask the person to restore it from Repos.")
+        } else {
+            said.to_owned()
+        }
+    }
+
+    /// **What the window says where a chat's start reaches it** (R-130, UI.8): no Repos in it,
+    /// mounted or not.
+    pub fn in_window(&self) -> String {
+        START_ON_A_NEW_BRANCH.to_owned()
+    }
+
+    /// **A chat's refusal**: the folder, by its repo and name, then [`Self::to_a_chat`]. Both
+    /// names are a branch folder's, which purlis checked: no chat-chosen text is in it.
+    pub fn refusal(&self) -> String {
+        format!(
+            "{}'s branch folder '{}': {}",
+            self.folder.repo,
+            self.folder.piece,
+            self.to_a_chat()
+        )
+    }
+
+    /// **A chat's refusal where whether it is being removed cannot be told** (fail closed): the
+    /// folder, why, and the same way on.
+    pub fn unread(folder: &Folder, why: &std::io::Error) -> String {
+        format!(
+            "{}'s branch folder '{}': purlis could not tell whether it is removing this folder \
+             ({why}), so nothing can be written here now. Work on a new branch.",
+            folder.repo, folder.piece
+        )
     }
 }
 
@@ -795,6 +932,41 @@ pub struct Moved {
 pub struct Place {
     pub at: PlaceRoot,
     pub path: String,
+}
+
+impl Place {
+    /// **Where this place is now** (A3b.1, R-104): its path below its root as the project at
+    /// `plane` has it today, `State` its data home's app state ([`crate::appstate::dir`]) and
+    /// `Project` its state folder in use, so a mark written before the project or its data home
+    /// moved still finds its entry ([`Place::resolve_in`]). `None` where there is no data home.
+    pub fn resolve(&self, plane: &std::path::Path) -> Option<std::path::PathBuf> {
+        self.resolve_in(
+            &crate::appstate::dir(plane)?,
+            crate::names::STATE_DIR.dir_in(plane).path(),
+        )
+    }
+
+    /// **This place below `state` or `project_state`**, the roots as they are now. `None` where
+    /// the path is not a plain relative one (empty, absolute, or climbing out with `..`): a
+    /// place is never read outside its root.
+    pub fn resolve_in(
+        &self,
+        state: &std::path::Path,
+        project_state: &std::path::Path,
+    ) -> Option<std::path::PathBuf> {
+        let below = std::path::Path::new(&self.path);
+        let plain = below.components().next().is_some()
+            && below
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !plain {
+            return None;
+        }
+        Some(match self.at {
+            PlaceRoot::State => state.join(below),
+            PlaceRoot::Project => project_state.join(below),
+        })
+    }
 }
 
 /// The root a [`Place`] is relative to.
@@ -1077,6 +1249,14 @@ pub trait Records: Sync {
     /// `restoring` or `restored`, which ends a `pending` delete as `kept`. `Err` where it cannot
     /// be read, and the branch is not deleted.
     fn restoring(&self, mark: &Mark) -> io::Result<bool>;
+    /// **Step 8's tree manifest, kept** (A3b.1, R-110): `lines` written and synced at
+    /// `<state>/trash/<mark>.manifest`, under the trash's read denial, before anything moves.
+    /// `Err` where it cannot be: the mark then ends `released` with its folder in place.
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> io::Result<()>;
+    /// **Lets `mark`'s kept tree manifest go**, where its mark is released before its folder
+    /// moved: nothing is left to compare it with. One never kept is nothing to do. Otherwise it
+    /// goes with its mark.
+    fn forget_manifest(&self, mark: &Mark) -> io::Result<()>;
 }
 
 /// A mark whose intent record cannot be read (R-102), with the folder it names where its first
@@ -1181,6 +1361,17 @@ impl Records for NotRecorded {
     fn restoring(&self, _: &Mark) -> io::Result<bool> {
         Ok(false)
     }
+
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a run that records nothing keeps no manifest",
+        ))
+    }
+
+    fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The `"v"` of the stores this build writes and reads: the intent record and Removed.
@@ -1247,6 +1438,16 @@ pub mod said {
     /// [`super::Because::AnotherWindowSweeps`] (design §7.1's *Proposed, other window* row).
     pub const ANOTHER_WINDOW_SWEEPS: &str =
         "Another purlis window removes finished folders for this project.";
+
+    /// A fresh `index.lock` in a folder's git record at step 9 (A3b.1, R-115): the folder is
+    /// kept, and no failure is counted.
+    pub const GIT_BUSY: &str = "Git is busy in this folder";
+
+    /// An `index.lock` older than `Limits::index_lock_left_after` in a folder's git record at
+    /// step 9 (A3b.1, R-115), at `path`: the folder is kept, and the person told how to free it.
+    pub fn git_lock_left(path: &str) -> String {
+        format!("A git lock is left in this folder. If no git is running, delete `{path}`.")
+    }
 
     /// [`super::Because::StateUnwritable`] (design §3.8), with why.
     pub fn state_unwritable(why: &str) -> String {
@@ -1346,6 +1547,11 @@ pub mod mounted {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod open_read;
+#[cfg(any(test, feature = "test-support"))]
+pub use open_read::OPEN_READ_K;
+
 /// **What a run tells as it goes** ([`run_heard`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
@@ -1366,7 +1572,7 @@ pub enum Heard {
 
 /// **One folder of a workspace's listing** (V2.4): what a row is keyed and drawn by before
 /// the folder is read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedFolder {
     pub folder: Folder,
     /// Its branch; `None` for a folder on no branch.
@@ -1483,6 +1689,14 @@ impl Records for Counting {
     fn restoring(&self, _: &Mark) -> io::Result<bool> {
         self.answer(false)
     }
+
+    fn keep_manifest(&self, _: &Mark, _: &[u8]) -> io::Result<()> {
+        self.answer(())
+    }
+
+    fn forget_manifest(&self, _: &Mark) -> io::Result<()> {
+        self.answer(())
+    }
 }
 
 impl Counting {
@@ -1502,8 +1716,10 @@ impl Counting {
 pub struct Limits {
     /// Free space under which pressure turns on, in bytes (`Pressure::next`, design §5.4).
     pub pressure_free: u64,
-    /// The share of the disk, in percent, under which pressure turns on (`Pressure::next`).
-    pub pressure_share: u8,
+    /// The part of the disk under which pressure turns on, as the whole divided by this: 10 is a
+    /// tenth, the design's 10% (`Pressure::next`, design §5.4). Kept as a divisor, so no unit of
+    /// its own is written outside this struct.
+    pub pressure_part: u64,
     /// The floor, in bytes: pressure's lowest step, and the admission wait (design §5.4, §5.5).
     pub floor: u64,
     /// **The 5 GB step**, in bytes: one number with five uses, which move together (H-12):
@@ -1561,6 +1777,24 @@ pub struct Limits {
     /// The reserve kept on each volume the records are written to, in bytes: spent to finish
     /// the mark in hand on a full disk (R-134, design §3.4).
     pub reserve: u64,
+    /// How old an `index.lock` in a folder's git record is before step 9 reads it as left
+    /// behind rather than a git at work (design §3.4, R-115).
+    pub index_lock_left_after: Duration,
+    /// The deepest a folder's manifest walk reads (step 8): a folder held deeper keeps the
+    /// folder as not read. It bounds the walk's open handles too, one per level.
+    pub manifest_depth: usize,
+    /// The free space a Restore leaves beside the folder it checks out, in bytes: it stops
+    /// when free space is under the folder's size plus this (D28.28, design §3.7).
+    pub restore_headroom: u64,
+}
+
+impl Limits {
+    /// **The pressure threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): the
+    /// larger of [`Limits::pressure_free`] and the [`Limits::pressure_part`] of it.
+    pub fn pressure_threshold(&self, size: u64) -> u64 {
+        self.pressure_free
+            .max(size.checked_div(self.pressure_part).unwrap_or(size))
+    }
 }
 
 impl Default for Limits {
@@ -1571,7 +1805,7 @@ impl Default for Limits {
         const DAY: Duration = Duration::from_secs(24 * 60 * 60);
         Self {
             pressure_free: 50 * GB,
-            pressure_share: 10,
+            pressure_part: 10,
             floor: 15 * GB,
             hysteresis: 5 * GB,
             dormant_after: DAY.saturating_mul(7),
@@ -1596,6 +1830,9 @@ impl Default for Limits {
             readers: 8,
             host_answer_within: Duration::from_secs(2),
             reserve: 1 << 20,
+            index_lock_left_after: MINUTE.saturating_mul(10),
+            manifest_depth: 64,
+            restore_headroom: GB,
         }
     }
 }
@@ -1606,14 +1843,18 @@ pub const TRASH: &str = "trash";
 
 #[cfg(unix)]
 pub mod intent;
+pub mod kept;
+#[cfg(unix)]
+pub mod manifest;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
-#[cfg(unix)]
 pub mod mounts;
 mod reading;
 #[cfg(unix)]
 pub mod removed;
 mod removing;
+#[cfg(unix)]
+pub mod restore;
 mod schedule;
 #[cfg(unix)]
 pub mod small;

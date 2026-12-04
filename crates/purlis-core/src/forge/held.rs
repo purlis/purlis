@@ -170,6 +170,91 @@ fn sha_in(value: &Value, what: &str) -> Result<HeadSha, String> {
     HeadSha::try_from(said).map_err(|_| format!("the forge gave no commit for {what}"))
 }
 
+/// **The tips of the branches of `listed` that `protected` keeps**, each the commit `tip` names:
+/// one the forge gave no commit for is an error, as is a reply that is no list.
+fn tips_of(
+    listed: &Value,
+    tip: impl Fn(&Value) -> &Value,
+    protected: impl Fn(&Value) -> bool,
+) -> Result<Vec<HeadSha>, String> {
+    let branches = listed
+        .as_array()
+        .ok_or_else(|| "the forge's list of branches is not a list".to_owned())?;
+    branches
+        .iter()
+        .filter(|branch| protected(branch))
+        .map(|branch| sha_in(tip(branch), "a protected branch"))
+        .collect()
+}
+
+/// **Whether GitLab's protected-branch wildcard `pattern` covers `branch`**: each `*` stands for
+/// any run of characters, slashes included, and every other character for itself.
+fn wildcard_matches(pattern: &str, branch: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = branch.strip_prefix(first) else {
+        return false;
+    };
+    let parts: Vec<&str> = parts.collect();
+    let Some((last, middle)) = parts.split_last() else {
+        // No `*`: the name itself.
+        return rest.is_empty();
+    };
+    for part in middle {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.len() >= last.len() && rest.ends_with(last)
+}
+
+/// The most protected branch rules one GitLab page holds, and that purlis reads.
+const GITLAB_PAGE: usize = 100;
+
+/// **Whether GitLab's protected branch `rules` stop a direct push to `branch`, and its making**
+/// (#8728, #8737): a rule of its own exact name lets only maintainers (40) or no one (0) push and
+/// merge, by role alone, never a named user, group or deploy key. Merging counts because a user
+/// allowed to merge may create the protected branch through the API, as deleting and making a
+/// branch again does on GitHub. Its unprotect levels, where the rule lists them (Premium; absent,
+/// GitLab keeps unprotecting to maintainers), are held to the same, since lifting the rule lets
+/// anyone allowed to push. Where several rules match a branch GitLab grants the most permissive,
+/// so a wildcard rule that matches it decides against it, whatever that rule allows: a chat's new
+/// branch may match the same wildcard. A rule with no name, or no push or merge levels, says no.
+fn gitlab_stops_a_push(rules: &[Value], branch: &str) -> bool {
+    let mut own = None;
+    for rule in rules {
+        let Some(name) = text(rule, "name") else {
+            return false;
+        };
+        if name == branch {
+            own = Some(rule);
+        } else if name.contains('*') && wildcard_matches(name, branch) {
+            return false;
+        }
+    }
+    let Some(rule) = own else {
+        return false;
+    };
+    let kept = |levels: &Vec<Value>| {
+        levels.iter().all(|level| {
+            matches!(level["access_level"].as_u64(), Some(0 | 40))
+                && ["user_id", "group_id", "deploy_key_id"]
+                    .iter()
+                    .all(|key| level[key].is_null())
+        })
+    };
+    let listed = |key: &str| {
+        rule[key]
+            .as_array()
+            .is_some_and(|levels| !levels.is_empty() && kept(levels))
+    };
+    listed("push_access_levels")
+        && listed("merge_access_levels")
+        && (rule["unprotect_access_levels"].is_null()
+            || rule["unprotect_access_levels"].as_array().is_some_and(kept))
+}
+
 /// **A ref name that is safe in a path**, by `git check-ref-format`'s rules: a branch is a chat's
 /// words, `quoted_path` keeps its slashes, and a `..` segment would walk the request out of the
 /// repository's `git/refs` to another route.
@@ -196,6 +281,49 @@ struct GitHubHeld(Rest);
 impl GitHubHeld {
     fn repo_path(repo: &Repo) -> String {
         format!("repos/{}", quoted_path(repo.as_str()))
+    }
+
+    /// **Whether `branch`'s rules stop a direct push, and its making** (#8728): rulesets that
+    /// require a pull request (`pull_request`) or restrict updates (`update`), **and** restrict
+    /// creations (`creation`); or classic protection that restricts who pushes **and** blocks
+    /// creations (`block_creations`). Protection against deletion or force pushes, or one that
+    /// only requires checks, does not stop a push: a chat could still push the branch's content.
+    /// Nor is stopping a push enough. `rules/branches/<b>` gives the rules of every ruleset that
+    /// matches, and their conditions are not read, so a `release/*` or `~ALL` ruleset requiring
+    /// pull requests counts for a branch a chat made itself, under that pattern, while its CI
+    /// files equalled `main`'s; and a branch deleted and made again under its old name would keep
+    /// the rules that vouched for the old one. Only a rule against creating it keeps the branch
+    /// one the person made.
+    /// Fails closed: a name git does not allow, rules the forge does not show (an error, a missing
+    /// permission) or that are no list, and classic protection it does not show, all say no.
+    fn stops_a_push(&self, repo: &Repo, branch: &str) -> bool {
+        if ref_name(branch).is_err() {
+            return false;
+        }
+        let at = quoted_path(branch);
+        let rules = format!("{}/rules/branches/{at}?per_page=100", Self::repo_path(repo));
+        let Ok(Some(rules)) = self.0.find(self.0.person(), &rules) else {
+            return false;
+        };
+        let Some(rules) = rules.as_array() else {
+            return false;
+        };
+        let has = |kinds: &[&str]| {
+            rules
+                .iter()
+                .any(|rule| text(rule, "type").is_some_and(|kind| kinds.contains(&kind)))
+        };
+        if has(&["pull_request", "update"]) && has(&["creation"]) {
+            return true;
+        }
+        let classic = format!("{}/branches/{at}/protection", Self::repo_path(repo));
+        match self.0.find(self.0.person(), &classic) {
+            Ok(Some(protection)) => {
+                protection["restrictions"].is_object()
+                    && protection["block_creations"]["enabled"].as_bool() == Some(true)
+            }
+            _ => false,
+        }
     }
 
     fn repo_record(&self, repo: &Repo) -> Result<Value, String> {
@@ -453,6 +581,23 @@ impl HeldForge for GitHubHeld {
     fn ci_config_path(&self, _: &Repo) -> Result<Option<String>, String> {
         // GitHub's CI files are by convention only: `.github/workflows` and its kin.
         Ok(None)
+    }
+
+    fn protected_tips(&self, repo: &Repo) -> Result<Vec<HeadSha>, String> {
+        // `protected=true` lists every branch any branch protection or ruleset covers, a `~ALL`
+        // or `release/*` pattern's included: only the candidates, each then read for its rules.
+        let path = format!(
+            "{}/branches?protected=true&per_page=100",
+            Self::repo_path(repo)
+        );
+        let listed = self
+            .0
+            .get(self.0.person(), &path, "reading the protected branches")?;
+        tips_of(
+            &listed,
+            |branch| &branch["commit"]["sha"],
+            |branch| text(branch, "name").is_some_and(|name| self.stops_a_push(repo, name)),
+        )
     }
 
     fn source_id(&self, repo: &Repo) -> Result<String, String> {
@@ -777,6 +922,42 @@ impl HeldForge for GitLabHeld {
             return Err("the project's record does not say where its pipeline file is".to_owned());
         }
         Ok(text(&record, "ci_config_path").map(str::to_owned))
+    }
+
+    fn protected_tips(&self, repo: &Repo) -> Result<Vec<HeadSha>, String> {
+        // Each branch says whether a protected branch rule, wildcards included, covers it; the
+        // rules then say which of those keep a push to maintainers or no one.
+        let path = format!("{}/repository/branches?per_page=100", Self::project(repo));
+        let listed = self
+            .0
+            .get(self.0.person(), &path, "reading the protected branches")?;
+        let path = format!(
+            "{}/protected_branches?per_page={GITLAB_PAGE}",
+            Self::project(repo)
+        );
+        let rules = self
+            .0
+            .get(self.0.person(), &path, "reading the protected branch rules")?;
+        let rules = rules
+            .as_array()
+            .ok_or_else(|| "the forge's protected branch rules are not a list".to_owned())?;
+        // A full page may have more behind it, and a wildcard rule past it would be missed: one
+        // that matches a branch decides against it, so not reading it would vouch where GitLab
+        // lets a developer push. A short page is all of them; the branches' page, cut short,
+        // only vouches for fewer.
+        if rules.len() >= GITLAB_PAGE {
+            return Err(format!(
+                "the project has {GITLAB_PAGE} or more protected branch rules, more than purlis reads"
+            ));
+        }
+        tips_of(
+            &listed,
+            |branch| &branch["commit"]["id"],
+            |branch| {
+                branch["protected"].as_bool() == Some(true)
+                    && text(branch, "name").is_some_and(|name| gitlab_stops_a_push(rules, name))
+            },
+        )
     }
 
     fn source_id(&self, repo: &Repo) -> Result<String, String> {

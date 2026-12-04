@@ -15,6 +15,7 @@
 //!   is read before its judge (#8048, R-056).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::dispatchplace::{self, InFolder};
 use crate::finished::{self, Commits, NotFinished};
@@ -123,6 +124,10 @@ pub(super) struct Candidate {
     pub(super) tip: Option<String>,
     /// The branch it is on, as git's listing names it.
     pub(super) branch: Option<String>,
+    /// **The claims its workspace's piece logs held before the run first read who is open
+    /// there** (R-070): a claim logged since is a chat's that opened since, counted live at
+    /// each judgement of who holds it, whatever a read of who is open said.
+    pub(super) claims: Arc<crate::piececlaim::ClaimsLogged>,
 }
 
 /// **A workspace read**: what may go, the links between its folders, the folders that are
@@ -200,6 +205,8 @@ pub(crate) fn run_through(
         // Before it reads: the marks this run can take that stopped after their folder went are
         // finished, and a `pending` branch delete retried (R-117, R-583).
         if matches!(act, AfterReading::Remove) && asked.records.unrecorded().is_none() {
+            // purlis's leftover registration locks of marks that have ended (R-131).
+            super::removing::unlock_ended(plane, ws, asked.records);
             super::removing::settle_owned(
                 plane,
                 ws,
@@ -410,6 +417,9 @@ fn read_workspace(
     heard: &mut dyn FnMut(Heard),
     broker: &dyn Broker,
 ) -> Option<Reading> {
+    // Before any read of who is open in this workspace: a claim logged after it is a chat's
+    // that opened since, however late the host says so.
+    let claims = Arc::new(crate::piececlaim::claims_logged(plane, ws));
     let listed = match finished::folders(plane, ws) {
         Ok(listed) => listed,
         Err(why) => {
@@ -565,6 +575,7 @@ fn read_workspace(
                 commits,
                 gone: item.gone,
                 tip: read.tip,
+                claims: Arc::clone(&claims),
             }),
             Some(Judged::Held { by, why }) => held.push((item.folder.clone(), by, why)),
             Some(Judged::Stays(why)) => kept.push((item.folder.clone(), why)),
@@ -713,7 +724,7 @@ fn read_one(
     let mut ignored = None;
     let judged = item.judged.then(|| {
         if item.gone {
-            match gone_folder(plane, listed, &item.folder, prune, forge) {
+            match gone_folder(plane, listed, &item.folder, prune, forge, asked.records) {
                 Ok(commits) => Judged::Goes(commits),
                 Err(why) => Judged::Stays(why),
             }
@@ -759,10 +770,23 @@ fn gone_folder(
     folder: &Folder,
     prune: bool,
     forge: finished::Forge<'_>,
+    records: &dyn super::Records,
 ) -> Result<Commits, PruneKept> {
     let alone = || PruneKept::GoneRecordAlone(plain(folder));
     if !prune {
         return Err(alone());
+    }
+    // A gone folder another removal holds is that removal's to clear (R-131): read first, and
+    // one that cannot be read is held (fail closed).
+    match records.being_removed(folder) {
+        Ok(false) => {}
+        Ok(true) => return Err(PruneKept::BeingRemoved(plain(folder), None)),
+        Err(why) => {
+            return Err(PruneKept::BeingRemoved(
+                plain(folder),
+                Some(why.to_string()),
+            ));
+        }
     }
     if let Some(InFolder::Task(record)) =
         dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece)

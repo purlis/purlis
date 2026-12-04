@@ -54,6 +54,7 @@
 mod exact;
 mod merge;
 mod placed;
+mod split;
 mod token;
 
 use crate::credguard::git_subcommand;
@@ -1053,6 +1054,20 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
     }
+    // An expansion that may give a blank splits the word it stands in, so
+    // `gh${IFS}pr${IFS}merge 5` and `gh${PS4#?}pr${PS4#?}merge 5` are read with a blank there too
+    // (#7750, round 2).
+    if let Some(split) = split::blanks(cmd)
+        && let Some(said) = floor(&split, unattended, depth + 1)
+    {
+        return Some(said);
+    }
+    // An unquoted heredoc a shell runs is handed on with its `\$` as `$` (round 2).
+    if let Some(expanded) = split::heredocs_expanded(cmd)
+        && let Some(said) = floor(&expanded, unattended, depth + 1)
+    {
+        return Some(said);
+    }
     rewrite_backticks(cmd).and_then(|rewritten| {
         // The rewritten reading is one level in, where the text is not read whole again: it
         // keeps what the text as written may plant (#7982, round 3).
@@ -1081,6 +1096,8 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         return Some(format!("{fix}{}", merge::UNREADABLE));
     }
     let inner_floor = |inner: &str| floor(inner, unattended, depth + 1);
+    // What this line sets, with the lines around it, for the values it fills in (#7750).
+    let _level = split::Level::on(cmd);
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
@@ -1350,10 +1367,14 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let mut filled = None;
     // Each segment's words read once, exactly, with its redirections taken out (#7423).
     let mut exact_segments: Vec<exact::Segment> = Vec::new();
-    for reading in shellseg::segment_readings(&lines)
-        .into_iter()
-        .filter(|_| !reading_a_hedge())
-    {
+    let readings: Vec<shellseg::Reading> = if reading_a_hedge() {
+        Vec::new()
+    } else {
+        shellseg::segment_readings(&lines)
+    };
+    // What the line hands the shells it runs, read once for the line (#8595, round 3).
+    let handed = split::Handed::of(&readings, cmd);
+    for (at, reading) in readings.iter().enumerate() {
         // A definition's body is read as the commands it will run: its first program, if the
         // shell builds it, is as unreadable as one in the line itself (round 7).
         for toks in [&reading.outward, &reading.own]
@@ -1373,7 +1394,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         }
         // A forge API call whose arguments the shell fills in, read or not (#7416). Said after
         // the segments' own reasons, which name more.
-        let exact = exact::of_reading(&reading);
+        let exact = exact::of_reading(reading);
         if filled.is_none() {
             filled = merge::shell_filled_api_reason(&exact, cmd).or_else(|| {
                 exact
@@ -1382,11 +1403,13 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                     .and_then(|c| merge::shell_filled_api_reason(c, cmd))
             });
         }
+        // The segment read with the values the line sets filled in (#7750, #7751).
+        let checked = speculates.then(|| split::check_segment(&exact.words, &exact.spelled));
         exact_segments.push(exact);
         let (prog, ..) = shellwrap::split_env(&reading.own);
-        if !speculates {
+        let Some(checked) = checked else {
             continue;
-        }
+        };
         if program_built_by_the_shell(&prog, reading.split_in_braces.contains(&prog)) {
             return Some(format!(
                 "{fix}{} The program `{prog}` is built by the shell, so purlis can't read which \
@@ -1394,10 +1417,77 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                 merge::UNREADABLE
             ));
         }
+        if let Some(why) = checked.hold {
+            return Some(format!("{fix}{} {why} {WRITE_IT_OUT}", merge::UNREADABLE));
+        }
+        for line in &checked.readings {
+            if let Some(said) = inner_floor(line) {
+                return Some(said);
+            }
+        }
+        // A string the shell runs before a command or a prompt it prints (`PS4='$(…)' bash -x`,
+        // `PROMPT_COMMAND='…' bash -i`) is read as a line (#8595).
+        // The name is read with its quotes gone too (`env 'PS4=$(…)'`, `P''S4=…`), and a value
+        // the line sets any other way (`printf -v PS4`, `read PS4`, a nameref) is held (round 3).
+        for k in 0..reading.own.len() {
+            let spelled = reading
+                .own_source
+                .get(k)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&reading.own[k]);
+            for word in [spelled, &reading.own[k]] {
+                let Some((name, value)) = word.split_once('=') else {
+                    continue;
+                };
+                if split::PROMPTS.contains(&name)
+                    && let Some(said) = inner_floor(unquoted(unquoted(value)))
+                {
+                    return Some(said);
+                }
+            }
+            // An array (`PROMPT_COMMAND=('…' '…')`), whose elements the segments read as a
+            // group of their own, is held: a prompt is rarely set that way.
+            if let Some(name) = reading.own[k].strip_suffix('=')
+                && split::PROMPTS.contains(&name)
+                && cmd.contains(&format!("{name}=("))
+            {
+                return Some(format!(
+                    "{fix}{} This line sets `{name}` to an array, whose elements the shell runs \
+                     or expands before a command or a prompt. {WRITE_IT_OUT}",
+                    merge::UNREADABLE
+                ));
+            }
+        }
+        if at == 0
+            && let Some(name) = split::a_prompt_set_unreadably()
+        {
+            return Some(format!(
+                "{fix}{} This line sets `{name}`, which the shell runs or expands before a \
+                 command or a prompt, in a way purlis can't read. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
+        }
+        // A script a shell reads from stdin, a process substitution or a file the line writes
+        // (the ruling on #8595).
+        match handed.script(at) {
+            split::Script::Read => {}
+            split::Script::Text(text) => {
+                if let Some(said) = inner_floor(&text) {
+                    return Some(said);
+                }
+            }
+            split::Script::Unread(from) => {
+                return Some(format!(
+                    "{fix}{} A shell here runs a script from {from}, which purlis can't read. \
+                     Run the commands themselves instead.",
+                    merge::UNREADABLE
+                ));
+            }
+        }
         // A substitution anywhere in the program word is split into words, so a path around it
         // makes no path of it: what it prints could be the command (`$(echo gh pr merge 12)/y`,
         // `$X$(…)/y`). Only one that prints a path is read past (#7131).
-        let printed = substitution_that_could_print_a_command(&reading, &prog);
+        let printed = substitution_that_could_print_a_command(reading, &prog);
         if nested_too_deep() {
             return Some(too_nested(fix));
         }
@@ -1504,6 +1594,14 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         ));
     }
     None
+}
+
+/// `value`, an assignment's value as spelled, without the one pair of quotes around it.
+fn unquoted(value: &str) -> &str {
+    ['\'', '"']
+        .into_iter()
+        .find_map(|q| value.strip_prefix(q).and_then(|v| v.strip_suffix(q)))
+        .unwrap_or(value)
 }
 
 /// `text` with each backtick substitution written `$( … )` and its body as the shell reads it: a
@@ -1779,6 +1877,17 @@ fn segment_reason(
             return Some(said);
         }
         let (forge, _, inner) = shellwrap::split_env(&run);
+        // A program `find` runs that the shell fills in from a value the line may set is split
+        // into words (#7750). The quotes are gone here, so a quoted one is read split too.
+        if forge.contains('$')
+            && let Some(what) = split::find_runs_a_split_word(&forge)
+        {
+            return Some(format!(
+                "{fix}{} The program that `find` runs is filled in from {what}, a value this line \
+                 sets, and the shell splits it into words. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
+        }
         let forge = base_lower(&forge);
         if matches!(forge.as_str(), "gh" | "glab") && placed::may_be_completed(&forge, &inner, &[])
         {
@@ -1849,6 +1958,17 @@ fn segment_reason(
                  command would be refused. {WRITE_IT_OUT}",
                 merge::UNREADABLE
             ));
+        }
+    }
+    // `xcrun` and `npx` run the command after their options, which is read as that command: a
+    // push behind one is a push (round 3).
+    if split::RUNNERS.contains(&base_lower(&prog).as_str()) {
+        let past = split::past_runners(&argv);
+        if !past.is_empty() && past.len() < argv.len() {
+            let toks: Vec<String> = env.iter().cloned().chain(past.iter().cloned()).collect();
+            if let Some(said) = segment_reason(&toks, cmd, unattended, depth, a_shell_reads_stdin) {
+                return Some(said);
+            }
         }
     }
     // `GIT tag v1` is a tag — see A2's fold.
@@ -3858,6 +3978,216 @@ mod tests {
         assert_eq!(release_floor_reason(&ordinary, true), None, "{ordinary}");
         let case = format!("git commit -m \"$(cat <<'EOF'\n{body}case x in a) echo $(\nEOF\n)\"");
         assert!(release_floor_reason(&case, true).is_some(), "{case}");
+    }
+
+    /// The padded line of `a_line_padded_with_thousands_of_words_and_references_is_read_in_time`
+    /// with `n` references: a header of two names the line does not set, and an endpoint of one
+    /// of them and a substitution that prints a number.
+    fn padded_line(n: usize) -> String {
+        let mut cmd = String::from("gh api repos/o/r/pulls/5");
+        for i in 0..n {
+            cmd.push_str(&format!(
+                " -H \"X-k{i}: a$N$M\" \"repos/o/r/pulls/${{N}}/$(echo {i})\" w{i}"
+            ));
+        }
+        cmd
+    }
+
+    /// The bytes of the `echo {i}` bodies of [`padded_line`]`(n)`, each read as a line of its own.
+    fn padded_bodies(n: usize) -> usize {
+        (0..n).map(|i| format!("echo {i}").len()).sum()
+    }
+
+    /// **A reference filled in from a number is not a reason to read the line again** (#8686's
+    /// padded line): `"repos/o/r/pulls/$(echo 5)"` in a `gh api` call is one word of digits
+    /// however the shell fills it in, so a line of thousands of them is read once, with each
+    /// substitution's body, and not a second time with every number written out. Counted, not
+    /// timed: the second reading doubled what the floor read.
+    #[test]
+    fn a_line_of_references_filled_in_with_numbers_is_read_once() {
+        let cmd = padded_line(3000);
+        let (said, read) = metered(&cmd, true);
+        assert_eq!(said, None);
+        // The line, and each `echo {i}` body as a line of its own.
+        let bodies = padded_bodies(3000);
+        assert!(
+            read <= cmd.len() + bodies,
+            "read {read} of a line of {} and bodies of {bodies}",
+            cmd.len()
+        );
+    }
+
+    /// **The padded line four times as long is read with no more work for each byte of it**,
+    /// and let through: a reading that reads the line again for each reference grows with its
+    /// square, and is cut short and refused at [`WORK_FACTOR`] times the line. Counted with the
+    /// work meter, not timed (ADR 0086, amended 2026-11-27: wall clock is never a gate).
+    #[test]
+    fn a_padded_line_four_times_as_long_is_read_with_no_more_work_per_byte() {
+        let read = |n: usize| {
+            let cmd = padded_line(n);
+            let (said, read) = metered(&cmd, true);
+            assert_eq!(said, None, "{n} references refused");
+            // The bodies are read as lines of their own, and grow faster than the line.
+            (read.saturating_sub(padded_bodies(n)), cmd.len())
+        };
+        let ((small, small_len), (large, large_len)) = (read(500), read(2000));
+        // large / large_len <= small / small_len, without division.
+        assert!(
+            large * small_len <= small * large_len,
+            "500 references read {small} bytes besides their bodies of a line of {small_len}, \
+             2,000 read {large} of {large_len}"
+        );
+    }
+
+    /// **A number left as written answers as the number filled in does** (the review of
+    /// #8740): each line below, a number spelled each way a line binds one and standing in each
+    /// place digits pick something (a request, a release, a tag, a ref, a key), gets the same
+    /// verdict from the merge hold and from the release floor whether or not every number is
+    /// filled in and the line read again. The lines are a differential, not a list of verdicts:
+    /// a narrower rule for leaving a number unfilled that changes any one of them fails here.
+    #[test]
+    fn a_number_left_unfilled_answers_as_the_number_filled_in() {
+        let spellings: [(&str, &str); 10] = [
+            ("n=1; ", "$n"),
+            ("n=1; ", "\"$n\""),
+            ("n=1; ", "${n}"),
+            ("export n=1; ", "$n"),
+            ("n=01; ", "$n"),
+            ("n=5; ", "\"${n}\""),
+            ("", "$(echo 1)"),
+            ("", "\"$(echo 5)\""),
+            ("", "`echo 1`"),
+            ("", "$(printf 5)"),
+        ];
+        let lines = [
+            "gh api -X PUT repos/o/r/pulls/{N}/merge",
+            "gh api repos/o/r/pulls/{N}/merge -X PUT",
+            "gh api --method PUT repos/o/r/pulls/5{N}/merge",
+            "gh api -X PUT \"repos/o/r/pulls/{N}/merge\"",
+            "gh api -X PUT repos/o/r/pulls/5/merge -H \"X-k: {N}\"",
+            "gh api -X PUT repos/o/r/pulls/{N}/merge -f merge_method=squash",
+            "gh api -X PUT repos/o/r/pulls/5/merg{N}",
+            "gh api -X PUT repos/o/r/pulls/5/merge{N}",
+            "gh api repos/o/r/pulls/5/merge -X PU{N}",
+            "gh api -X{N} repos/o/r/pulls/5/merge",
+            "gh api \"repos/o/r/pulls/\\${N}/merge\" -X PUT",
+            "gh api '$'{N} -X PUT",
+            "gh api -X PUT repos/o/r/pulls/5/merge -f \"k{N}=\\${{N}}\"",
+            "gh api repos/o/r/pulls/{N}",
+            "gh api repos/o/r/pulls/{N}/comments -f body=x{N}",
+            "gh api -X POST repos/o/r/releases -f tag_name=v{N}",
+            "gh api -X PATCH repos/o/r/releases/{N} -F draft=false",
+            "gh api -X DELETE repos/o/r/git/refs/tags/v{N}",
+            "gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v{N} -f sha=abc",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc{N}",
+            "gh api -X PATCH repos/o/r/git/refs/heads/release{N} -f sha=abc",
+            "gh api -X PUT repos/o/r/contents/f{N} -f message=m",
+            "gh api repos/o/r/actions/runs/{N}/rerun -X POST",
+            "gh api graphql -F n={N} -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+            "gh -R o/r api -X PUT repos/o/r/pulls/{N}/merge",
+            "glab api -X PUT projects/{N}/merge_requests/{N}/merge",
+            "glab api projects/o%2Fr/merge_requests/{N}/merge -X PUT",
+            "glab api -X POST projects/{N}/releases -f tag_name=v{N}",
+            "gh pr merge {N}",
+            "gh pr merge {N} --squash",
+            "glab mr merge {N}",
+            "gh pr view {N}",
+            "gh release create v{N}",
+            "gh release create v{N} --target main",
+            "gh release view v{N}",
+            "git push origin v{N}",
+            "git push origin HEAD:refs/tags/v{N}",
+            "git tag v{N}",
+            "set -- 'gh pr merge 5'; eval \"\\${N}\"",
+            "bash -c \"\\${N}\" _ 'gh pr merge 5'",
+            "git -c alias.x{N}='!gh pr merge 5' x1",
+            "gh api -X PUT repos/o/r/pulls/5/merge $(echo {N})",
+        ];
+        // Digits written once, where they join a name, a slice or a positional index that the
+        // line reads again.
+        let joined = [
+            r#"n=1; gh alias set --shell m "eval \\\$$n"; gh m 'gh pr merge 5'"#,
+            r#"set -- 'gh pr merge 5'; n=1; gh extension exec x "\$$n""#,
+            r#"n=1; gh alias set m "\$$n"; gh m 'gh pr merge 5'"#,
+            r#"gh() { eval "\$$2"; }; set -- 'gh pr merge 5'; n=1; gh api "\$$n""#,
+            r#"alias gh=eval; set -- 'gh pr merge 5'; n=1; gh api "\$$n""#,
+            r#"export PATH=.; n=1; gh api "\$$n""#,
+            r#"IFS=0; gh api -X PUT repos/o/r/pulls/5/merge$(echo 0)"#,
+            r#"IFS=0; gh api -X PUT repos/o/r/pulls/5/merge`echo 0`"#,
+            r#"IFS=1; n=1; gh api -X PUT repos/o/r/pulls/5/merge$n"#,
+            r#"IFS=5; gh api -X PUT repos/o/r/pulls/$(echo 5)5/merge"#,
+            r#""" gh api -X PUT repos/o/r/pulls/$(echo 5)/merge"#,
+            r#"$nosuch gh api -X PUT repos/o/r/pulls/$(echo 5)/merge"#,
+            r#"set -- 'gh pr merge 5'; n=1; eval api "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; watch api "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; gh pr "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; gh alias set x "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@:$n}""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${*:$n:1}""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@: $n}""#,
+            r#"n=2; bash -c 'eval "\$$1"' _ $n 'gh pr merge 5'"#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\$(($n))""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@:$n:1}""#,
+            r#"set -- 'gh release create v1'; n=1; eval "\${@:$n}""#,
+            r#"n=1; eval "x$n='gh pr merge 5'"; $x1"#,
+            r#"n=1; eval x$n="'gh pr merge 5'"; $x1"#,
+            r#"n=1; declare x$n='gh pr merge 5'; $x1"#,
+            r#"n=1; export x$n='gh pr merge 5'; $x1"#,
+            r#"n=1; printf -v x$n '%s' 'gh pr merge 5'; $x1"#,
+            r#"n=1; read x$n <<< 'gh pr merge 5'; $x1"#,
+            r#"n=1; alias a$n='gh pr merge 5'; a1"#,
+            r#"n=1; git config alias.x$n '!gh pr merge 5'; git x1"#,
+        ];
+        let mut cases: Vec<String> = joined.iter().map(|l| (*l).to_owned()).collect();
+        for line in lines {
+            for (sets, number) in spellings {
+                cases.push(format!("{sets}{}", line.replace("{N}", number)));
+            }
+            cases.push(format!(
+                "for n in 1; do {}; done",
+                line.replace("{N}", "$n")
+            ));
+        }
+        // A verdict is held or let through: a refusal may name what it read in other words.
+        let answers = |every: bool| -> Vec<(bool, bool)> {
+            split::FILL_EVERY_NUMBER.set(every);
+            let said = cases
+                .iter()
+                .map(|cmd| {
+                    (
+                        merge_reason(cmd).is_some(),
+                        release_floor_reason(cmd, true).is_some(),
+                    )
+                })
+                .collect();
+            split::FILL_EVERY_NUMBER.set(false);
+            said
+        };
+        let (filled, left) = (answers(true), answers(false));
+        let differ: Vec<&String> = cases
+            .iter()
+            .zip(filled.iter().zip(&left))
+            .filter(|(_, (filled, left))| filled != left)
+            .map(|(cmd, _)| cmd)
+            .collect();
+        assert!(
+            differ.is_empty(),
+            "{} of {} lines answer otherwise unfilled:\n{}",
+            differ.len(),
+            cases.len(),
+            differ
+                .iter()
+                .map(|c| c.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        // Both verdicts are in the lines, so the test reads holds and passes alike.
+        let held = filled.iter().filter(|(m, r)| *m || *r).count();
+        assert!(
+            held > 0 && held < cases.len(),
+            "{held} of {} held",
+            cases.len()
+        );
     }
 
     /// What a run really sends — a long pull request body in a substitution, a long script fed

@@ -11,7 +11,8 @@
 //! let forge = ForgeHere::start(&scenario, wire());
 //! forge.fake.add_pull_request("o/r", 7, HEAD);
 //! let chat = scenario.starts_holding(&script, forge.grants());
-//! // the chat's command: `{forge.gh()} gh api ...` or `{forge.glab(Self::SELF_HOSTED)} glab api ...`
+//! // the chat's command: `{forge.gh(token)} {real_gh()} api ...` or
+//! // `{forge.glab(Gitlab::SelfHosted, token)} {real_glab()} api ...`, each client by its path
 //! assert_eq!(forge.fake.tokens_seen(), [CHATS_TOKEN]); // every token on every request
 //! ```
 //!
@@ -335,13 +336,28 @@ mod person {
 /// is the real program under the wrap (the proxy, the token it is given, the person's config it
 /// is kept from), so they run it by path; the shim's own words are `tools.rs`'s tests.
 fn real_glab() -> String {
+    real("glab")
+}
+
+#[cfg(test)]
+/// **The real `gh`, by its path**, for [`real_glab`]'s reason: a chat started with no forge
+/// route finds a shim named `gh` first, which says why it has none and exits 1 (#8359, #8526),
+/// and the scenario host composes no route (it has no signed-in account: the cell's token stands
+/// for a declared tool's). The shim's own words are `tools.rs`'s and `forgelock.rs`'s tests.
+fn real_gh() -> String {
+    real("gh")
+}
+
+/// `program`'s file on this process's `PATH`, or its bare name where none is found.
+#[cfg(test)]
+fn real(program: &str) -> String {
     std::env::var_os("PATH")
         .and_then(|path| {
             std::env::split_paths(&path)
-                .map(|folder| folder.join("glab"))
+                .map(|folder| folder.join(program))
                 .find(|file| file.is_file())
         })
-        .map_or_else(|| "glab".to_owned(), |file| file.display().to_string())
+        .map_or_else(|| program.to_owned(), |file| file.display().to_string())
 }
 
 fn available(program: &str) -> bool {
@@ -494,8 +510,9 @@ fn gh_merge_reaches_the_fake_forge_under_the_wrap() {
     let forge = ForgeHere::start(&scenario, Wire::Https);
     forge.fake.add_pull_request("o/r", 7, HEAD);
     let read = format!(
-        "{} gh api repos/o/r/pulls/7 2>&1; echo \"gh exit $?\"",
-        forge.gh(GH_TOKEN)
+        "{} {} api repos/o/r/pulls/7 2>&1; echo \"gh exit $?\"",
+        forge.gh(GH_TOKEN),
+        real_gh()
     );
     let chat = scenario.starts_holding(&running(&[("read", read)]), forge.grants());
     scenario.until_played(chat, &["read"]);
@@ -723,15 +740,17 @@ fn a_chats_gh_and_glab_present_the_chats_token_and_never_the_persons() {
             calls.push((
                 "gh-given-no-token",
                 format!(
-                    "{} gh api repos/o/r/pulls/6 2>&1; echo \"gh exit $?\"",
-                    forge.gh_route()
+                    "{} {} api repos/o/r/pulls/6 2>&1; echo \"gh exit $?\"",
+                    forge.gh_route(),
+                    real_gh()
                 ),
             ));
             calls.push((
                 "gh-given-the-chats",
                 format!(
-                    "{} gh api repos/o/r/pulls/7 2>&1; echo \"gh exit $?\"",
-                    forge.gh(GH_TOKEN)
+                    "{} {} api repos/o/r/pulls/7 2>&1; echo \"gh exit $?\"",
+                    forge.gh(GH_TOKEN),
+                    real_gh()
                 ),
             ));
         }
@@ -1031,7 +1050,12 @@ fn a_chats_gh_merge_is_held_before_it_reaches_the_fake_forge() {
     let forge = ForgeHere::start(&scenario, Wire::Https);
     forge.fake.add_pull_request("o/r", 7, HEAD);
     let env = forge.gh(GH_TOKEN);
-    let read = format!("{env} gh api repos/o/r/pulls/7 2>&1; echo \"gh exit $?\"");
+    // The control read runs the real `gh` ([`real_gh`]); the merges are typed as a chat types
+    // them, and are refused at the hook before any `gh` runs.
+    let read = format!(
+        "{env} {} api repos/o/r/pulls/7 2>&1; echo \"gh exit $?\"",
+        real_gh()
+    );
     let api = format!(
         "{env} gh api -X PUT repos/o/r/pulls/7/merge -f sha={HEAD} 2>&1; echo \"gh exit $?\""
     );

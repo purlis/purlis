@@ -184,23 +184,60 @@ impl KeyItems for OsKeyItems {
 
 /// **What the app found of the seal's key, kept for the process's life** but read again at the
 /// person's press where it was not the app's own key (#7073): a key item deleted since, or a
-/// keyring that answers now, is found without a restart.
+/// keyring that answers now, is found without a restart. **A key that did not read is read again
+/// on a later use too** (#8684), each time [`backoff`] after the last: a keychain locked at the
+/// launch is reached once it answers, with no press. A key another program made, or no keyring
+/// at all, is read again only at the press.
 #[derive(Default)]
-pub(crate) struct KeyCache(Option<Found>);
+pub(crate) struct KeyCache(Option<Found>, Option<(u32, std::time::Instant)>);
 
 impl KeyCache {
     /// What was found, read from `items` the first time, and again where `again` and it was not
     /// [`Found::Held`]. A key the app holds is never read again.
+    #[cfg(test)]
     pub(crate) fn found(&mut self, again: bool, items: &dyn KeyItems) -> Found {
-        if again && !matches!(self.0, Some(Found::Held(_))) {
+        self.found_at(again, again, std::time::Instant::now(), items)
+    }
+
+    /// [`Self::found`] at `now`, where a key that did not read is read again once its backoff
+    /// has passed if `retry` (the caller holds what keeps a press from making a key meanwhile).
+    pub(crate) fn found_at(
+        &mut self,
+        again: bool,
+        retry: bool,
+        now: std::time::Instant,
+        items: &dyn KeyItems,
+    ) -> Found {
+        if (again && !matches!(self.0, Some(Found::Held(_)))) || (retry && self.unread_due(now)) {
             self.0 = None;
         }
-        self.0.get_or_insert_with(|| read_or_make(items)).clone()
+        let read_now = self.0.is_none();
+        let found = self.0.get_or_insert_with(|| read_or_make(items)).clone();
+        if read_now {
+            self.1 = matches!(found, Found::Unread).then(|| {
+                let tries = self.1.map_or(0, |(tries, _)| tries) + 1;
+                (tries, now + backoff(tries))
+            });
+        }
+        found
+    }
+
+    /// Whether the key did not read and its backoff has passed at `now`.
+    pub(crate) fn unread_due(&self, now: std::time::Instant) -> bool {
+        matches!(self.0, Some(Found::Unread)) && self.1.is_some_and(|(_, next)| now >= next)
     }
 }
 
+/// **How long after its `tries`-th failure the keyring is tried again** (#8684): 5 s, doubled
+/// each time, at most 5 minutes.
+pub(crate) fn backoff(tries: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(5)
+        .saturating_mul(1 << tries.saturating_sub(1).min(6))
+        .min(std::time::Duration::from_secs(300))
+}
+
 #[cfg(not(test))]
-static FOUND: std::sync::Mutex<KeyCache> = std::sync::Mutex::new(KeyCache(None));
+static FOUND: std::sync::Mutex<KeyCache> = std::sync::Mutex::new(KeyCache(None, None));
 
 /// What the app found of the seal's key ([`KeyCache::found`]). **Never read again while a press
 /// is making a new key** (M3 of #7734's round 3): that press reads it again itself once it is
@@ -221,7 +258,14 @@ fn found_unless_renewing(
     again: bool,
     items: &dyn KeyItems,
 ) -> Found {
-    let held = if again {
+    // A key that did not read, read again once its backoff has passed (#8684), under the same
+    // lock as the press's read.
+    let retry = !again
+        && cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unread_due(std::time::Instant::now());
+    let held = if again || retry {
         match renewing.try_lock() {
             Ok(held) => Some(held),
             Err(std::sync::TryLockError::Poisoned(held)) => Some(held.into_inner()),
@@ -233,7 +277,12 @@ fn found_unless_renewing(
     let found = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .found(held.is_some(), items);
+        .found_at(
+            again && held.is_some(),
+            held.is_some(),
+            std::time::Instant::now(),
+            items,
+        );
     drop(held);
     found
 }
@@ -244,7 +293,7 @@ fn found_by_the_press(again: bool) -> Found {
     FOUND
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .found(again, &OsKeyItems)
+        .found_at(again, true, std::time::Instant::now(), &OsKeyItems)
 }
 
 /// The seal's key, made the first time the app asks; none in any other process, in a fenced
@@ -1256,7 +1305,10 @@ fn fresh(items: &dyn KeyItems) -> Found {
     let hex = zeroize::Zeroizing::new(crate::extension::hex(&fresh));
     match items.make_own(SERVICE, ACCOUNT, &hex) {
         Ok(()) => Found::Held(fresh),
-        Err(_) => Found::Unread,
+        Err(why) => {
+            tracing::warn!("purlis: the seal's key could not be made ({why})");
+            Found::Unread
+        }
     }
 }
 
@@ -1352,27 +1404,71 @@ pub(crate) fn forget_kept_for_this_test() {
     TEST_THEIRS.with(|theirs| theirs.borrow_mut().clear());
 }
 
+/// **This thread's test keyring of kept seals**, for another thread to stand in as the same
+/// keyring ([`set_kept_for_this_test`]): the app's keyring is one for the process.
+#[cfg(test)]
+pub(crate) fn kept_for_this_test() -> std::collections::BTreeMap<String, String> {
+    TEST_KEPT.with(|kept| kept.borrow().clone())
+}
+
+/// **A test's keyring of kept seals is `kept`** on this thread ([`kept_for_this_test`]).
+#[cfg(test)]
+pub(crate) fn set_kept_for_this_test(kept: std::collections::BTreeMap<String, String>) {
+    TEST_KEPT.with(|held| *held.borrow_mut() = kept);
+}
+
 /// The keyring account a kept seal of `kind` for the clone keyed `clone` is under.
 fn kept_account(kind: &str, clone: &str) -> String {
     format!("{kind}:{clone}")
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's keyring that refuses to make a kept seal again after it deleted the one there,
+    /// with what it says ([`set_keep_fails_for_this_test`]).
+    static TEST_KEEP_FAILS: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **A test's keyring refuses every kept seal from now, with `why`, after the delete that makes
+/// the item again** (#8684), as a Keychain that locks or refuses an add part way through does:
+/// the anchor that was there is gone. `None` is a keyring that answers again.
+#[cfg(test)]
+pub(crate) fn set_keep_fails_for_this_test(why: Option<&str>) {
+    TEST_KEEP_FAILS.with(|fails| *fails.borrow_mut() = why.map(str::to_owned));
+}
+
 /// **Keeps the seal of `text` in the keyring**, an item only the app makes (the review of #6992,
 /// S4): a presence marker, so an answer's file that is deleted or edited where the app did not
-/// write it is told from one that was never written. `false` where this process cannot seal.
-pub fn keep(kind: &str, clone: &str, text: &str) -> bool {
+/// write it is told from one that was never written.
+///
+/// **Why it was not kept, where it was not** (#8684): this process cannot seal, or what the
+/// keyring said (locked, an access refused, an item in the way), never a value. The item is made
+/// again by a delete and an add ([`super::keyhold::make_own`]), so one the keyring refused may
+/// have taken the anchor that was there with it.
+pub fn keep(kind: &str, clone: &str, text: &str) -> Result<(), String> {
     let Some(seal) = sealed(kind, clone, text) else {
-        return false;
+        return Err(
+            "this process cannot seal: it is not purlis's app, or the seal's key did not \
+                    read"
+                .to_owned(),
+        );
     };
     let account = kept_account(kind, clone);
     #[cfg(test)]
     {
         // Another program's item is in the way of the app's write, as on macOS.
         if TEST_THEIRS.with(|theirs| theirs.borrow().contains(&account)) {
-            return false;
+            return Err(format!(
+                "another program's item is where '{account}' is kept"
+            ));
+        }
+        if let Some(why) = TEST_KEEP_FAILS.with(|fails| fails.borrow().clone()) {
+            TEST_KEPT.with(|kept| kept.borrow_mut().remove(&account));
+            return Err(why);
         }
         TEST_KEPT.with(|kept| kept.borrow_mut().insert(account, seal));
-        true
+        Ok(())
     }
     #[cfg(not(test))]
     {
@@ -1381,10 +1477,14 @@ pub fn keep(kind: &str, clone: &str, text: &str) -> bool {
             return held
                 .kept
                 .lock()
-                .map(|mut kept| kept.insert(account, seal))
-                .is_ok();
+                .map(|mut kept| {
+                    kept.insert(account, seal);
+                })
+                .map_err(|_| "the in-memory seals' lock was poisoned".to_owned());
         }
-        super::keyhold::make_own(SERVICE, &account, &seal).is_ok()
+        super::keyhold::make_own(SERVICE, &account, &seal)
+            .map(|_| ())
+            .map_err(|why| why.to_string())
     }
 }
 
@@ -2250,6 +2350,91 @@ mod tests {
         items.forget(SERVICE);
         let items = items.with(SERVICE, &"ef".repeat(KEY_BYTES), false);
         assert_eq!(held(cache.found(true, &items)), made);
+    }
+
+    /// A keyring that fails every call while `locked`, as a Keychain locked at the login does,
+    /// and is `items` once it is unlocked.
+    struct Locked {
+        locked: std::cell::Cell<bool>,
+        items: Items,
+    }
+
+    impl Locked {
+        fn refused<T>(&self) -> Option<Result<T, String>> {
+            self.locked
+                .get()
+                .then(|| Err("User interaction is not allowed.".to_owned()))
+        }
+    }
+
+    impl KeyItems for Locked {
+        fn read(&self, service: &str, account: &str) -> Result<Option<String>, Unreadable> {
+            match self.refused::<()>() {
+                Some(Err(why)) => Err(Unreadable::Failed(why)),
+                _ => self.items.read(service, account),
+            }
+        }
+
+        fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
+            self.refused()
+                .unwrap_or_else(|| self.items.owned_here(service, account, value))
+        }
+
+        fn make_own(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
+            self.refused()
+                .unwrap_or_else(|| self.items.make_own(service, account, value))
+        }
+
+        fn accounts(&self, service: &str) -> Result<Vec<String>, String> {
+            self.refused()
+                .unwrap_or_else(|| self.items.accounts(service))
+        }
+
+        fn delete(&self, service: &str, account: &str) -> Result<(), Removal> {
+            if self.locked.get() {
+                return Err(Removal::Failed(
+                    "User interaction is not allowed.".to_owned(),
+                ));
+            }
+            self.items.delete(service, account)
+        }
+    }
+
+    #[test]
+    fn a_key_that_did_not_read_at_launch_is_read_again_after_its_backoff_with_no_press() {
+        // #8684: a keychain locked at the launch left every seal unverified for the app's whole
+        // run. Read again on a later use, never sooner than its backoff, each one longer.
+        let keychain = Locked {
+            locked: std::cell::Cell::new(true),
+            items: Items::default().with(SERVICE, &"ab".repeat(KEY_BYTES), true),
+        };
+        let mut cache = KeyCache::default();
+        let launch = std::time::Instant::now();
+        assert!(matches!(
+            cache.found_at(false, true, launch, &keychain),
+            Found::Unread
+        ));
+        keychain.locked.set(false);
+        assert!(
+            matches!(
+                cache.found_at(false, true, launch + backoff(1) / 2, &keychain),
+                Found::Unread
+            ),
+            "not before the backoff"
+        );
+        assert!(
+            matches!(
+                cache.found_at(false, false, launch + backoff(1), &keychain),
+                Found::Unread
+            ),
+            "only where the caller holds the press's lock"
+        );
+        assert_eq!(
+            held(cache.found_at(false, true, launch + backoff(1), &keychain)),
+            vec![0xab; KEY_BYTES]
+        );
+        assert!(backoff(2) > backoff(1));
+        assert_eq!(backoff(40), std::time::Duration::from_secs(300));
     }
 
     /// A machine whose keyring service is missing altogether.

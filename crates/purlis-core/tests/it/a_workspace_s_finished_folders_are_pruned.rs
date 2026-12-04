@@ -34,7 +34,7 @@ fn plain(f: &support::Fixture, name: &str) -> PathBuf {
         None,
         None,
         &Who::here(None, None, None),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |_| {},
     );
     assert_eq!(code, 0, "{name} was not cut");
@@ -60,6 +60,11 @@ fn pruned_by(
     live: Option<&[Live]>,
 ) -> (u8, String) {
     let mut said = Vec::new();
+    // Who is open is `live`, read as the app reads it; no chat stands in a folder.
+    let open = || purlis_core::dispatchplace::OpenChats {
+        live: live.map(<[Live]>::to_vec),
+        ..purlis_core::dispatchplace::OpenChats::nobody()
+    };
     let code = prune::prune(
         &Asked {
             ws: &f.ws,
@@ -67,6 +72,7 @@ fn pruned_by(
             dry_run,
             keep_branches,
             forge: purlis_core::finished::Forge::none(),
+            open: &open,
             records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
@@ -76,7 +82,7 @@ fn pruned_by(
             stands_in: None,
         },
         &f.plane,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |line| said.push(spoken(&line)),
     );
     (code, said.join("\n"))
@@ -287,7 +293,7 @@ fn a_folder_an_open_chat_holds_stays_until_it_declares_done() {
         "held",
         None,
         &holder,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     )
     .unwrap();
     let person = Who::here(None, None, None);
@@ -333,6 +339,7 @@ fn pruned_for_a_chat(
             persona: None,
             harnessed: true,
             unsandboxed: false,
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
@@ -351,7 +358,7 @@ fn pruned_for_a_chat(
             },
         },
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     );
     let said = match &answer {
         Answer::Said { lines, .. } => lines.iter().map(spoken).collect::<Vec<_>>().join("\n"),
@@ -457,6 +464,7 @@ fn pruned_asking(
             dry_run,
             keep_branches: false,
             forge: Forge::asking(forge),
+            open: &purlis_core::prune::by_a_terminal,
             records: &purlis_core::sweep::Memory::new().unwrap(),
         },
         &Asker {
@@ -466,7 +474,7 @@ fn pruned_asking(
             stands_in: None,
         },
         &f.plane,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |line| said.push(spoken(&line)),
     );
     (code, said.join("\n"))
@@ -689,6 +697,11 @@ fn removed_from_the_explorer(
         false,
         || false,
         forge,
+        &purlis_core::dispatchplace::ExplorerRemove {
+            open: &purlis_core::dispatchplace::OpenChats::nobody,
+            isolation: &purlis_core::worktree::git::Isolated::default(),
+            now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        },
     )
 }
 
@@ -781,7 +794,7 @@ fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_i
         "held",
         None,
         &holder,
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     )
     .unwrap();
     let linked = plain(&f, "linked");
@@ -791,7 +804,31 @@ fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_i
     let linking = plain(&f, "linking");
     std::os::unix::fs::symlink(linked.join("two"), linking.join("two-link")).unwrap();
 
-    assert!(removed_from_the_explorer(&f, "held", Forge::none()).is_err());
+    // Chat 9 is open: the window's Remove asks who is, and its claim holds the folder.
+    let nine_open = || purlis_core::dispatchplace::OpenChats {
+        live: Some(vec![purlis_core::piececlaim::Live {
+            id: "chat-id-9".to_owned(),
+            chat: Some(9),
+            back: true,
+            title: None,
+        }]),
+        ..purlis_core::dispatchplace::OpenChats::nobody()
+    };
+    let removed = purlis_core::dispatchplace::remove_from_the_explorer(
+        &f.plane,
+        &f.ws,
+        &f.repo,
+        "held",
+        false,
+        || false,
+        Forge::none(),
+        &purlis_core::dispatchplace::ExplorerRemove {
+            open: &nine_open,
+            isolation: &purlis_core::worktree::git::Isolated::default(),
+            now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+        },
+    );
+    assert!(removed.is_err(), "{removed:?}");
     assert!(held.is_dir());
     assert!(removed_from_the_explorer(&f, "linked", Forge::none()).is_err());
     assert!(linked.is_dir());
@@ -969,6 +1006,7 @@ fn a_chats_remove_delete_branch_on_a_gone_folder_deletes_its_branch_config_and_a
             persona: None,
             harnessed: true,
             unsandboxed: false,
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             unreadable: Vec::new(),
@@ -987,7 +1025,7 @@ fn a_chats_remove_delete_branch_on_a_gone_folder_deletes_its_branch_config_and_a
             },
         },
         &Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
     );
 
     let said = match &answer {

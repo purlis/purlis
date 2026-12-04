@@ -1113,12 +1113,14 @@ fn two_chats_in_one_host_keep_their_grants_apart() {
 /// **Where a chat's command runs**, as it says itself: its folder, whether it is held by
 /// seccomp and no-new-privileges, its user namespace beside the first process's, and the command
 /// lines of its ancestors. What a red run's reader needs to tell a wrapped chat from one that is
-/// not (Linux; elsewhere what the system says).
+/// not (Linux; elsewhere what the system says). Each `$p` is quoted: the merge hold refuses a
+/// line where a value it cannot read (a command's output) is split into words, which may be a
+/// command's (#8686).
 #[cfg(unix)]
 const WHERE_AM_I: &str = "echo cwd=$(pwd); grep -E 'Seccomp|NoNewPrivs' /proc/self/status 2>/dev/null; \
      echo ns=$(readlink /proc/self/ns/user 2>/dev/null) init=$(readlink /proc/1/ns/user 2>/dev/null); \
-     p=$$; for i in 1 2 3 4 5; do p=$(awk '/^PPid/{print $2}' /proc/$p/status 2>/dev/null); \
-     [ -n \"$p\" ] || break; echo \"up$i: $(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-300)\"; done";
+     p=$$; for i in 1 2 3 4 5; do p=$(awk '/^PPid/{print $2}' \"/proc/$p/status\" 2>/dev/null); \
+     [ -n \"$p\" ] || break; echo \"up$i: $(tr '\\0' ' ' < \"/proc/$p/cmdline\" 2>/dev/null | cut -c1-300)\"; done";
 
 /// A chat's two turns: the first played before the restart, the second typed after it.
 #[cfg(unix)]

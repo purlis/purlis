@@ -166,6 +166,14 @@ pub fn being_removed(state: &Path, folder: &Folder) -> io::Result<bool> {
     being_removed_with(state, folder, &|path| std::fs::symlink_metadata(path))
 }
 
+/// **The mark id `folder`'s open marker under `state` holds**, read through its folders' held
+/// descriptors, following no link: `None` where there is no marker, and `Err` where it cannot
+/// be read, which a caller takes as held (fail closed). What it holds is said as written: one
+/// that does not read as a mark id is still a marker.
+pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String>> {
+    StateRecords::at(state).marker_of(folder)
+}
+
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].
 #[derive(Clone)]
 pub struct StateRecords {
@@ -301,6 +309,11 @@ impl StateRecords {
     /// **Appends `line` to its mark's file** under the newline rule (R-101): synced, the
     /// folder synced after the first line, and a write cut short taken back.
     fn append(&self, line: &IntentLine) -> io::Result<()> {
+        self.append_to(&mark_file(line.mark), line)
+    }
+
+    /// `line`, appended to the file `name` of `<state>/removing` under the newline rule.
+    fn append_to(&self, name: &str, line: &impl serde::Serialize) -> io::Result<()> {
         use std::os::unix::fs::FileExt as _;
 
         let mut text = serde_json::to_vec(line).map_err(io::Error::other)?;
@@ -308,8 +321,7 @@ impl StateRecords {
         let dir = self
             .removing(true)?
             .ok_or_else(|| io::Error::other("the intent record's folder was not made"))?;
-        let name = mark_file(line.mark);
-        let file = dir.append_file(&name)?;
+        let file = dir.append_file(name)?;
         let len = file.metadata()?.len();
         let mut bytes = Vec::with_capacity(text.len() + 1);
         if len > 0 {
@@ -567,10 +579,62 @@ impl StateRecords {
 
     /// Mark `id`'s lock, tried: `None` where another holds it.
     fn lock(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock_named(&format!("{id}.lock"))
+    }
+
+    /// **Appends one line to mark `id`'s restore record** (R-173, design §3.7):
+    /// `<state>/removing/<mark>.restore.jsonl`, under the newline rule, synced, the reserve
+    /// spent on a full disk as a mark's line is. Never the mark's own file.
+    pub fn restore_step(&self, id: ulid::Ulid, line: &impl serde::Serialize) -> io::Result<()> {
+        self.spending_reserve(|| self.append_to(&restore_file(id), line))
+    }
+
+    /// **Mark `id`'s restore record, read**: each whole line as JSON, a torn tail dropped; a
+    /// whole line that is not JSON is an error, so nothing is decided on what cannot be read.
+    /// Empty where there is none.
+    pub fn restore_lines(&self, id: ulid::Ulid) -> io::Result<Vec<serde_json::Value>> {
+        use std::io::Read as _;
+        let Some(dir) = self.removing(false)? else {
+            return Ok(Vec::new());
+        };
+        let mut bytes = Vec::new();
+        match dir
+            .open_file(&restore_file(id))
+            .and_then(|mut file| file.read_to_end(&mut bytes))
+        {
+            Ok(_) => {}
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(why) => return Err(why),
+        }
+        let mut whole: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+        whole.pop();
+        whole
+            .iter()
+            .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+            .map(|line| {
+                serde_json::from_slice(line).map_err(|why| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("the restore record of {id} cannot be read: {why}"),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// **Restore's own lock on mark `id`** (R-173): `<state>/removing/<mark>.restore.lock`,
+    /// tried; `None` where another Restore holds it. Never the mark's lock, so a deletion in
+    /// flight and a Restore do not wait on each other.
+    pub fn lock_restore(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock_named(&format!("{id}.restore.lock"))
+    }
+
+    /// The lock file `name` of `<state>/removing`, tried: `None` where another holds it.
+    fn lock_named(&self, name: &str) -> io::Result<Option<Held>> {
         let dir = self
             .removing(true)?
             .ok_or_else(|| io::Error::other("the intent record's folder was not made"))?;
-        let file = dir.append_file(&format!("{id}.lock"))?;
+        let file = dir.append_file(name)?;
         match file.try_lock() {
             Ok(()) => Ok(Some(Held::locked(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
@@ -765,6 +829,14 @@ impl Records for StateRecords {
             );
         }
         Ok(begun)
+    }
+
+    fn keep_manifest(&self, mark: &Mark, lines: &[u8]) -> io::Result<()> {
+        super::trash::keep_manifest(&self.state, mark.id, lines)
+    }
+
+    fn forget_manifest(&self, mark: &Mark) -> io::Result<()> {
+        super::trash::forget_manifest(&self.state, mark.id)
     }
 }
 

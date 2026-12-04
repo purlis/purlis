@@ -28,8 +28,8 @@ test("the_main_scheduler_runs_a_listed_branch_entry", () => {
   // The branch is one variable: the checkouts and the list's location all read it.
   const branches = [...code.matchAll(/^ {2}BRANCH: (\S+)$/gm)];
   assert.equal(branches.length, 1);
-  assert.equal(branches[0][1], "phase-1-proven");
-  assert.doesNotMatch(code.replace(/^ {2}BRANCH: .*$/m, ""), /phase-1-proven/);
+  assert.equal(branches[0][1], "main");
+  assert.doesNotMatch(code, /phase-1-proven/);
 
   const list = job("list");
   assert.match(list.text, /ref: \$\{\{ env\.BRANCH \}\}/);

@@ -95,7 +95,7 @@ test("the_release_profile_job_runs_nightly_and_on_pull_requests_that_change_an_e
   assert.equal(planOf({ event: "merge_group", entries }).releaseProfile, false);
   const plan = readFileSync(join(root, "tools/sandbox-scenarios-plan.mjs"), "utf8");
   assert.match(plan, /releaseProfile/);
-  const list = readFileSync(join(root, ".github/nightly-on-phase-1-proven.txt"), "utf8");
+  const list = readFileSync(join(root, ".github/nightly-on-main.txt"), "utf8");
   assert.match(list, /^linux-release-profile\s+ubuntu-24\.04\s+\d+/m);
   const nightly = readFileSync(join(root, ".github/actions/nightly/action.yml"), "utf8");
   assert.match(nightly, /"linux-release-profile"/);

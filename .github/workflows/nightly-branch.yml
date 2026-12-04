@@ -1,7 +1,7 @@
 # Copyright 2026 Purlis
 # SPDX-License-Identifier: Apache-2.0
 
-name: nightly on the integration branch
+name: nightly
 
 # **The integration branch's nightlies, scheduled from main** (M74.1, T1.1-09; Q285). GitHub runs
 # `schedule` only from the default branch, and dispatches only workflows whose files are there, so
@@ -38,8 +38,8 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
   CARGO_NET_RETRY: "10"
-  # The branch whose nightlies run. Ticket 55 sets it to main.
-  BRANCH: phase-1-proven
+  # The branch whose nightlies run: main, since the gate (ticket 55, slice P1).
+  BRANCH: main
 
 jobs:
   list:
