@@ -14479,7 +14479,8 @@ export type RequestRef = {
 
 /**
  *  **A chat the core started again, or ended, because its project's Claude Code settings no
- *  longer pass**, as the window redraws it.
+ *  longer pass**, as the window redraws it. Also a chat Publish started again so that its
+ *  sandbox holds the `.git` Publish made (#8892).
  */
 export type Rescreened = {
 	plane: PlaneId,

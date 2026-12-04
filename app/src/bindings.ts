@@ -3870,6 +3870,10 @@ export const commands = {
 	 *  purlis recorded (their own `git init` after the project was registered, say). The press is the
 	 *  person's in their window, so this command is the window's alone
 	 *  (`session_protocol::ui::WINDOW_ONLY`). Answers where the sealed answers stand now.
+	 * 
+	 *  **Refused while a chat of the project could still write that `.git`** (#8892,
+	 *  [`refused_while_unheld`]): what the person vouches for is what the `.git` holds as they press,
+	 *  and nothing may change it after.
 	 */
 	recordRootGit: (plane: PlaneId) => typedError<AnswersShown, string>(__TAURI_INVOKE("record_root_git", { plane })),
 	/**  **What chat `chat`'s ask offers the person**, decided by the host now. The window's alone. */
@@ -17987,7 +17991,8 @@ export type RequestRef = {
 
 /**
  *  **A chat the core started again, or ended, because its project's Claude Code settings no
- *  longer pass**, as the window redraws it.
+ *  longer pass**, as the window redraws it. Also a chat Publish started again so that its
+ *  sandbox holds the `.git` Publish made (#8892).
  */
 export type Rescreened = {
 	plane: PlaneId,
