@@ -194,6 +194,7 @@ pub(crate) fn document<'a>(schema: &Schema, doc: &'a Document<'a, &'a str>) -> V
             }
         }
     }
+    walk.errors.extend(infinite_loops(doc, &fragments));
     for (name, f) in &fragments {
         if !walk.spread.contains(*name) {
             walk.errors.push(located(
@@ -205,6 +206,51 @@ pub(crate) fn document<'a>(schema: &Schema, doc: &'a Document<'a, &'a str>) -> V
         }
     }
     walk.errors
+}
+
+/// graphql-ruby's `FragmentsAreFinite`: each fragment that reaches itself through the fragments
+/// it spreads, in document order. Unverified: the error's shape past its message and code waits
+/// for a capture (A7c).
+fn infinite_loops<'q>(
+    doc: &'q Document<'q, &'q str>,
+    fragments: &HashMap<&'q str, &'q graphql_parser::query::FragmentDefinition<'q, &'q str>>,
+) -> Vec<Value> {
+    let mut errors = Vec::new();
+    for definition in &doc.definitions {
+        let Definition::Fragment(f) = definition else {
+            continue;
+        };
+        let mut reached = BTreeSet::new();
+        let mut next = Vec::new();
+        spreads(&f.selection_set, &mut next);
+        while let Some(name) = next.pop() {
+            if reached.insert(name)
+                && let Some(spread) = fragments.get(name)
+            {
+                spreads(&spread.selection_set, &mut next);
+            }
+        }
+        if reached.contains(f.name) {
+            errors.push(located(
+                format!("Fragment {} contains an infinite loop", f.name),
+                f.position,
+                &[format!("fragment {}", f.name)],
+                json!({"code": "infiniteLoop", "fragmentName": f.name}),
+            ));
+        }
+    }
+    errors
+}
+
+/// The name of each fragment `set` spreads, inline fragments and fields' selections included.
+fn spreads<'q>(set: &'q SelectionSet<'q, &'q str>, names: &mut Vec<&'q str>) {
+    for selection in &set.items {
+        match selection {
+            Selection::Field(f) => spreads(&f.selection_set, names),
+            Selection::InlineFragment(i) => spreads(&i.selection_set, names),
+            Selection::FragmentSpread(s) => names.push(s.fragment_name),
+        }
+    }
 }
 
 /// Every variable `set` uses, through the fragments it spreads, with where it is first used.
@@ -353,7 +399,7 @@ impl<'q> Walk<'_, 'q> {
                 )),
                 Some(arg) => {
                     let mut problems = Vec::new();
-                    literal_problems(self.schema, &arg.value_type, value, "", &mut problems);
+                    literal_problems(self.schema, &arg.value_type, value, &mut problems);
                     if !problems.is_empty() {
                         self.errors.push(located(
                             format!(
@@ -457,42 +503,60 @@ pub(crate) fn shown<'a>(value: &Gql<'a, &'a str>) -> String {
     }
 }
 
+/// One thing wrong with an input value: where in the value (input field names and list
+/// places), and graphql-ruby's explanation.
+struct Problem {
+    path: Vec<Value>,
+    explanation: String,
+}
+
+impl Problem {
+    /// As graphql-ruby words it in a message: `for <path> (<explanation>)`, or the bare
+    /// explanation at the top.
+    fn worded(&self) -> String {
+        if self.path.is_empty() {
+            return self.explanation.clone();
+        }
+        let at: Vec<String> = self
+            .path
+            .iter()
+            .map(|p| p.as_str().map_or_else(|| p.to_string(), str::to_owned))
+            .collect();
+        format!("for {} ({})", at.join("."), self.explanation)
+    }
+}
+
 /// What is wrong with a literal argument for type `ty`: an input field its type does not have,
 /// or a required one left out. A variable inside it is checked where the variable is.
 fn literal_problems<'a, 'b>(
     schema: &Schema,
     ty: &Type<'a, &'a str>,
     value: &Gql<'b, &'b str>,
-    at: &str,
-    problems: &mut Vec<String>,
+    problems: &mut Vec<Problem>,
 ) {
     if let Gql::Variable(_) = value {
         return;
     }
     let json = to_json(value, &Map::new());
-    input_problems(schema, ty, &json, at, problems);
+    input_problems(schema, ty, &json, &mut Vec::new(), problems);
 }
 
-/// What is wrong with input value `value` for type `ty`: each problem as graphql-ruby words it,
-/// `for <path> (<explanation>)`, or the bare explanation at the top.
+/// What is wrong with input value `value`, at `at` in the whole, for type `ty`.
 fn input_problems<'a>(
     schema: &Schema,
     ty: &Type<'a, &'a str>,
     value: &Value,
-    at: &str,
-    problems: &mut Vec<String>,
+    at: &mut Vec<Value>,
+    problems: &mut Vec<Problem>,
 ) {
-    let problem = |explanation: &str| {
-        if at.is_empty() {
-            explanation.to_owned()
-        } else {
-            format!("for {at} ({explanation})")
-        }
+    let problem = |at: &[Value], explanation: String| Problem {
+        path: at.to_vec(),
+        explanation,
     };
     match ty {
         Type::NonNullType(inner) => {
             if value.is_null() {
-                problems.push(problem("Expected value to not be null"));
+                problems.push(problem(at, "Expected value to not be null".to_owned()));
             } else {
                 input_problems(schema, inner, value, at, problems);
             }
@@ -501,12 +565,9 @@ fn input_problems<'a>(
             Value::Null => {}
             Value::Array(items) => {
                 for (i, item) in items.iter().enumerate() {
-                    let at = if at.is_empty() {
-                        i.to_string()
-                    } else {
-                        format!("{at}.{i}")
-                    };
-                    input_problems(schema, inner, item, &at, problems);
+                    at.push(json!(i));
+                    input_problems(schema, inner, item, at, problems);
+                    at.pop();
                 }
             }
             one => input_problems(schema, inner, one, at, problems),
@@ -517,36 +578,30 @@ fn input_problems<'a>(
                 let defs = schema.input_fields(name);
                 for key in fields.keys() {
                     if !defs.iter().any(|d| d.name == key) {
-                        let at = if at.is_empty() {
-                            key.clone()
-                        } else {
-                            format!("{at}.{key}")
-                        };
-                        problems.push(format!("for {at} (Field is not defined on {name})"));
+                        at.push(json!(key));
+                        problems.push(problem(at, format!("Field is not defined on {name}")));
+                        at.pop();
                     }
                 }
                 for def in defs {
-                    let at = if at.is_empty() {
-                        def.name.to_owned()
-                    } else {
-                        format!("{at}.{}", def.name)
-                    };
                     let given = fields.get(def.name).unwrap_or(&Value::Null);
                     if def.default_value.is_some() && given.is_null() {
                         continue;
                     }
-                    input_problems(schema, &def.value_type, given, &at, problems);
+                    at.push(json!(def.name));
+                    input_problems(schema, &def.value_type, given, at, problems);
+                    at.pop();
                 }
             }
-            (Some(TypeKind::Input), _) => problems.push(problem(&format!("Expected {name}"))),
+            (Some(TypeKind::Input), _) => problems.push(problem(at, format!("Expected {name}"))),
             (Some(TypeKind::Enum), Value::String(v))
                 if !schema.enum_values(name).iter().any(|e| e.name == v) =>
             {
                 let names: Vec<&str> = schema.enum_values(name).iter().map(|e| e.name).collect();
-                problems.push(problem(&format!(
-                    "Expected \"{v}\" to be one of: {}",
-                    names.join(", ")
-                )));
+                problems.push(problem(
+                    at,
+                    format!("Expected \"{v}\" to be one of: {}", names.join(", ")),
+                ));
             }
             _ => {}
         },
@@ -593,7 +648,7 @@ pub(crate) fn variables(
             schema,
             &def.var_type,
             value.as_ref().unwrap_or(&Value::Null),
-            "",
+            &mut Vec::new(),
             &mut problems,
         );
         if problems.is_empty() {
@@ -602,7 +657,7 @@ pub(crate) fn variables(
             }
             continue;
         }
-        let top = problems.iter().any(|p| !p.starts_with("for "));
+        let top = problems.iter().any(|p| p.path.is_empty());
         let message = if top {
             format!(
                 "Variable ${} of type {} was provided invalid value",
@@ -614,9 +669,19 @@ pub(crate) fn variables(
                 "Variable ${} of type {} was provided invalid value {}",
                 def.name,
                 written(&def.var_type),
-                problems.join(", ")
+                problems
+                    .iter()
+                    .map(Problem::worded)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )
         };
+        // Unverified: each problem's `path` and `explanation` are graphql-ruby's
+        // `extensions.problems`; GitHub's own waits for a capture (A7c).
+        let problems: Vec<Value> = problems
+            .iter()
+            .map(|p| json!({"path": p.path, "explanation": p.explanation}))
+            .collect();
         errors.push(json!({
             "extensions": {"value": value, "problems": problems},
             "locations": [{"line": def.position.line, "column": def.position.column}],

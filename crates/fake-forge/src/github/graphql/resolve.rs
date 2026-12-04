@@ -267,14 +267,18 @@ fn query(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
             let id = args.str("id").unwrap_or_default();
             node(cx, id).map(Out::Obj).ok_or_else(|| no_node(id))
         }
-        "nodes" => {
-            let ids = args.strs("ids").unwrap_or_default();
-            let mut nodes = Vec::new();
-            for id in &ids {
-                nodes.push(Out::Obj(node(cx, id).ok_or_else(|| no_node(id))?));
-            }
-            Ok(Out::List(nodes))
-        }
+        // An id that names nothing is a null in its place, with its `NOT_FOUND`; the others
+        // are read all the same.
+        "nodes" => Ok(Out::List(
+            args.strs("ids")
+                .unwrap_or_default()
+                .iter()
+                .map(|id| match node(cx, id) {
+                    Some(obj) => Out::Obj(obj),
+                    None => Out::Error("NOT_FOUND", not_found_message(id)),
+                })
+                .collect(),
+        )),
         "search" => search(cx, args),
         "rateLimit" => {
             // As REST's `rate_limit` reads it: nothing is ever spent.
@@ -303,9 +307,11 @@ fn query(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
 
 /// GitHub's error for an id that names nothing.
 pub(crate) fn no_node(id: &str) -> Fail {
-    Fail::NotFound(format!(
-        "Could not resolve to a node with the global id of '{id}'"
-    ))
+    Fail::NotFound(not_found_message(id))
+}
+
+fn not_found_message(id: &str) -> String {
+    format!("Could not resolve to a node with the global id of '{id}'")
 }
 
 /// The object global id `id` names, as the model's REST renders ids (`PR_1`, `I_2`, `LA_101`).

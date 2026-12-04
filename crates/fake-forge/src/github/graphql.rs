@@ -12,7 +12,8 @@
 //! - A document GitHub would refuse is refused with GitHub's own words and no `data`
 //!   ([`validate`]): `Field 'x' doesn't exist on type 'Y'`, an argument a field does not take or
 //!   lacks, a selection on a scalar or none on an object, an undeclared or unused variable, a
-//!   fragment used and not defined or defined and not used, an operation name missing where there
+//!   fragment used and not defined or defined and not used, a fragment that spreads itself (an
+//!   infinite loop), an operation name missing where there
 //!   are several, a non-null variable sent as null, an input field its type does not have.
 //! - What GitHub would answer `NOT_FOUND` or `UNPROCESSABLE` is answered so, with a `null` where
 //!   the object would be ([`resolve`], [`mutate`]).

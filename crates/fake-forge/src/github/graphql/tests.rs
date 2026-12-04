@@ -910,3 +910,234 @@ fn the_transcribed_documents_execute_and_leave_only_two_search_terms_unmodelled(
         ]
     );
 }
+
+// ---- round 2 (the Fable review of #8998) ----
+
+#[test]
+fn a_fragment_that_spreads_itself_is_refused_as_an_infinite_loop_before_it_runs() {
+    let fx = Fx::new();
+    fx.seeded();
+    let body = fx.graphql(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequest(number: 1) { ...F } } }
+         fragment F on PullRequest { repository { pullRequest(number: 1) { ...F } } }",
+        &json!({}),
+    );
+    let error = first_error(&body);
+    assert_eq!(error["message"], "Fragment F contains an infinite loop");
+    assert_eq!(
+        error["extensions"],
+        json!({"code": "infiniteLoop", "fragmentName": "F"})
+    );
+    assert!(body.get("data").is_none(), "{body:#}");
+    let body = fx.graphql(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequest(number: 1) { ...A } } }
+         fragment A on PullRequest { repository { ...B } }
+         fragment B on Repository { pullRequest(number: 1) { ...A } }",
+        &json!({}),
+    );
+    let loops: Vec<&Value> = body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["message"])
+        .collect();
+    assert_eq!(
+        loops,
+        [
+            "Fragment A contains an infinite loop",
+            "Fragment B contains an infinite loop"
+        ],
+        "a cycle through two fragments names each: {body:#}"
+    );
+}
+
+#[test]
+fn a_document_nested_past_the_depth_bound_is_an_error_never_a_crash() {
+    let fx = Fx::new();
+    fx.seeded();
+    // The parser bounds nesting in the text, so the depth comes from a chain of 40 fragments,
+    // none spreading itself, each a pull request's repository and its pull request again: past
+    // 80 objects deep.
+    let mut query = String::from(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequest(number: 1) { ...F0 } } }",
+    );
+    for i in 0..40 {
+        query.push_str(&format!(
+            " fragment F{i} on PullRequest {{ number repository {{ pullRequest(number: 1) {{ ...F{} }} }} }}",
+            i + 1
+        ));
+    }
+    query.push_str(" fragment F40 on PullRequest { number }");
+    let body = fx.graphql(&query, &json!({}));
+    let error = first_error(&body);
+    assert_eq!(
+        error["message"], "the fake forge stops executing at a depth of 64 objects",
+        "{body:#}"
+    );
+    assert!(body["data"]["repository"]["pullRequest"].is_object());
+}
+
+#[test]
+fn a_null_item_of_a_non_null_list_nulls_the_nullable_list_not_its_parent() {
+    let fx = Fx::new();
+    fx.seeded();
+    // `reactionGroups: [ReactionGroup!]`, whose `subject: Reactable!` the fake does not model.
+    let body = fx.graphql(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequest(number: 1) {
+             number reactionGroups { content subject { __typename } } } } }",
+        &json!({}),
+    );
+    assert_eq!(
+        body["data"]["repository"]["pullRequest"],
+        json!({"number": 1, "reactionGroups": null}),
+        "{body:#}"
+    );
+    assert_eq!(
+        first_error(&body)["path"],
+        json!(["repository", "pullRequest", "reactionGroups", 0, "subject"])
+    );
+}
+
+#[test]
+fn nodes_with_one_unknown_id_is_null_in_its_slot_and_not_found_the_rest_intact() {
+    let fx = Fx::new();
+    fx.seeded();
+    let body = fx.graphql(
+        "{ nodes(ids: [\"PR_1\", \"PR_9\", \"I_2\"]) { id } }",
+        &json!({}),
+    );
+    assert_eq!(
+        body["data"]["nodes"],
+        json!([{"id": "PR_1"}, null, {"id": "I_2"}]),
+        "{body:#}"
+    );
+    let error = first_error(&body);
+    assert_eq!(error["type"], "NOT_FOUND");
+    assert_eq!(error["path"], json!(["nodes", 1]));
+    assert_eq!(
+        error["message"],
+        "Could not resolve to a node with the global id of 'PR_9'"
+    );
+}
+
+#[test]
+fn a_variables_problems_are_listed_each_with_its_path_and_explanation() {
+    let fx = Fx::new();
+    let body = fx.graphql(
+        "mutation($input: CreatePullRequestInput!) { createPullRequest(input: $input) { clientMutationId } }",
+        &json!({"input": {"repositoryId": "R_acme_app", "baseRefName": "main", "headRefName": "fix", "title": "t", "colour": "red"}}),
+    );
+    assert_eq!(
+        first_error(&body)["extensions"]["problems"],
+        json!([{"path": ["colour"], "explanation": "Field is not defined on CreatePullRequestInput"}])
+    );
+    let body = fx.graphql(
+        "query($owner: String!) { repository(owner: $owner, name: \"app\") { id } }",
+        &json!({}),
+    );
+    assert_eq!(
+        first_error(&body)["extensions"]["problems"],
+        json!([{"path": [], "explanation": "Expected value to not be null"}])
+    );
+}
+
+#[test]
+fn paging_errors_are_typed_see_through_fragments_and_refuse_first_with_last() {
+    let fx = Fx::new();
+    let ask = |query: &str| fx.graphql(query, &json!({}));
+    let body = ask(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequests { ...P } } }
+         fragment P on PullRequestConnection { nodes { number } }",
+    );
+    let error = first_error(&body);
+    assert_eq!(
+        error["message"],
+        "You must provide a `first` or `last` value to properly paginate the `pullRequests` connection.",
+        "{body:#}"
+    );
+    assert_eq!(error["type"], "MISSING_PAGINATION_BOUNDARIES");
+    let body = ask(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequests { ... on PullRequestConnection { edges { cursor } } } } }",
+    );
+    assert_eq!(first_error(&body)["type"], "MISSING_PAGINATION_BOUNDARIES");
+    let body = ask(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequests(last: 101) { totalCount } } }",
+    );
+    assert_eq!(first_error(&body)["type"], "EXCESSIVE_PAGINATION");
+    let body = ask(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequests(first: 1, last: 1) { totalCount } } }",
+    );
+    assert_eq!(
+        first_error(&body)["message"],
+        "Passing both `first` and `last` to paginate the `pullRequests` connection is not supported."
+    );
+    let body = ask(
+        "{ repository(owner: \"acme\", name: \"app\") { pullRequests(first: 1, after: \"nope\") { totalCount } } }",
+    );
+    let error = first_error(&body);
+    assert_eq!(error["type"], "INVALID_CURSOR_ARGUMENTS");
+    assert_eq!(
+        error["message"],
+        "`nope` does not appear to be a valid cursor."
+    );
+}
+
+#[test]
+fn update_pull_request_with_a_base_rest_refuses_changes_nothing() {
+    let fx = Fx::new();
+    fx.seeded();
+    let body = fx.graphql(
+        "mutation { updatePullRequest(input: {pullRequestId: \"PR_1\", title: \"renamed\", labelIds: [], baseRefName: \"nowhere\"}) { clientMutationId } }",
+        &json!({}),
+    );
+    let error = first_error(&body);
+    assert_eq!(error["type"], "UNPROCESSABLE", "{body:#}");
+    let read = fx.get("pulls/1");
+    assert_eq!(read.body["title"], "Pull fix");
+    assert_eq!(read.body["labels"][0]["name"], "bug");
+    assert_eq!(read.body["base"]["ref"], "main");
+}
+
+#[test]
+fn mark_ready_for_review_needs_an_open_draft_and_the_timeline_says_so() {
+    let fx = Fx::new();
+    fx.seeded();
+    let mark = "mutation { markPullRequestReadyForReview(input: {pullRequestId: \"PR_1\"}) { pullRequest { isDraft } } }";
+    let body = fx.graphql(mark, &json!({}));
+    let error = first_error(&body);
+    assert_eq!(error["type"], "UNPROCESSABLE", "{body:#}");
+    assert_eq!(error["message"], "Pull request is not a draft");
+    fx.branch("wip", "wip.txt", "wip\n");
+    let made = fx.call(
+        "POST",
+        "pulls",
+        &json!({"title": "t", "head": "wip", "base": "main", "draft": true}),
+    );
+    assert_eq!(made.status, 201);
+    let n = made.body["number"].as_u64().unwrap();
+    let closed = fx.call("PATCH", &format!("pulls/{n}"), &json!({"state": "closed"}));
+    assert_eq!(closed.status, 200);
+    let mark_n = mark.replace("PR_1", &format!("PR_{n}"));
+    let body = fx.graphql(&mark_n, &json!({}));
+    assert_eq!(
+        first_error(&body)["message"],
+        "Pull request is closed",
+        "{body:#}"
+    );
+    assert_eq!(fx.get(&format!("pulls/{n}")).body["draft"], true);
+    let opened = fx.call("PATCH", &format!("pulls/{n}"), &json!({"state": "open"}));
+    assert_eq!(opened.status, 200);
+    let data = fx.data(&mark_n, &json!({}));
+    assert_eq!(
+        data["markPullRequestReadyForReview"]["pullRequest"]["isDraft"],
+        false
+    );
+    let timeline = fx.get(&format!("issues/{n}/timeline")).body;
+    let events: Vec<&str> = timeline
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["event"].as_str())
+        .collect();
+    assert_eq!(events, ["closed", "reopened", "ready_for_review"]);
+}

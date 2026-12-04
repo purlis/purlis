@@ -5,7 +5,8 @@
 //! (`createPullRequest` is `POST pulls`, `createIssue` is `POST issues`, `updatePullRequestBranch` is `PUT
 //! pulls/{n}/update-branch`, …), so GraphQL and REST refuse alike and leave the same model: a
 //! REST `422` is GraphQL's `UNPROCESSABLE` with its message. `markPullRequestReadyForReview`,
-//! which REST has no route for, changes the model itself.
+//! which REST has no route for, goes through the model's own method for it, which REST's
+//! timeline then shows (GraphQL's `timelineItems` is not modelled yet: A7c).
 //!
 //! Every input field is read before anything changes, and one the fake does not model
 //! (`assigneeIds`, `projectIds`, `updateMethod: REBASE`) is an error naming it, so a mutation
@@ -152,6 +153,9 @@ fn update_pull_request(cx: &Cx<'_>, input: &Args) -> Result<Vec<(&'static str, O
     let _ = input.get("maintainerCanModify");
     let issue = labels_and_milestone(cx, input)?;
     all_read(input)?;
+    // The mutation never half-happens: REST refuses the first patch only for a base that names
+    // no branch, which it checks before it changes anything, and the second only for a milestone
+    // that is not there, which `labels_and_milestone` has already resolved.
     if !pull.is_empty() {
         rest(cx, "PATCH", &format!("pulls/{n}"), &Value::Object(pull))?;
     }
@@ -229,16 +233,9 @@ fn mark_ready(cx: &Cx<'_>, input: &Args) -> Result<Vec<(&'static str, Out)>, Fai
     let n = pull_request(cx, input, "pullRequestId")?;
     all_read(input)?;
     let now = cx.forge.clock.now();
-    {
-        let mut model = cx.forge.model();
-        if let Some(item) = model.github.items.get_mut(&n) {
-            item.updated_at = now;
-            if let Some(pull) = item.pull.as_mut() {
-                pull.draft = false;
-            }
-        }
-    }
+    let marked = cx.forge.model().github.ready_for_review(n, now);
     cx.pulls.borrow_mut().clear();
+    marked.map_err(Fail::Unprocessable)?;
     Ok(pull_payload(n))
 }
 

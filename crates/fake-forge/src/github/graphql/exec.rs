@@ -7,9 +7,14 @@
 //! specification collects them: by response key (alias or name), through inline fragments and
 //! named ones whose type condition the object meets, `@skip` and `@include` honoured, so one key
 //! selected twice merges its selections. A `null` where the schema says non-null goes up to the
-//! nearest field that may be null, with an error, as the specification has it.
+//! nearest field that may be null, with an error, as the specification has it: a null item of
+//! a `[T!]` list nulls the list where the list may be null, never more.
+//!
+//! A fragment that spreads itself is refused before execution ([`super::validate`]); as a
+//! defence in depth, execution also stops [`MAX_DEPTH`] objects down with an error, so no
+//! document can run the executor out of stack.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 
 use base64::Engine as _;
@@ -32,6 +37,9 @@ pub(crate) enum Out {
     Leaf(Value),
     Obj(Obj),
     List(Vec<Out>),
+    /// No value, and an error of GitHub's `type` at this place: one item of a list that is not
+    /// found, while the others are.
+    Error(&'static str, String),
 }
 
 impl Out {
@@ -55,7 +63,20 @@ pub(crate) enum Fail {
     NotFound(String),
     /// GitHub's `UNPROCESSABLE`: what a mutation refused.
     Unprocessable(String),
+    /// A connection's paging refused, with GitHub's `type` for it.
+    Paging(&'static str, String),
 }
+
+/// How many objects deep execution goes before it answers an error in place of the object.
+/// GitHub's own documents go nowhere near it; it is there so that a document the validation
+/// let through cannot overflow the stack.
+pub(crate) const MAX_DEPTH: usize = 64;
+
+/// GitHub's error types for a connection's paging. Unverified: the types wait for a capture
+/// (A7c); the messages are GitHub's as its documentation and clients show them.
+const MISSING_PAGINATION_BOUNDARIES: &str = "MISSING_PAGINATION_BOUNDARIES";
+const EXCESSIVE_PAGINATION: &str = "EXCESSIVE_PAGINATION";
+const INVALID_CURSOR_ARGUMENTS: &str = "INVALID_CURSOR_ARGUMENTS";
 
 /// A field's arguments, as sent: an argument the client left out is not here, and each
 /// resolver gives its own default, as GitHub's do. Reading one marks it, so an argument a
@@ -146,6 +167,8 @@ pub(crate) struct Cx<'q> {
     fragments: HashMap<&'q str, &'q FragmentDefinition<'q, &'q str>>,
     variables: Map<String, Value>,
     errors: RefCell<Vec<Value>>,
+    /// How many objects deep execution is now.
+    depth: Cell<usize>,
     /// Each pull request read in full in this execution, as REST's `pulls/{n}` reads it: a
     /// mutation clears it.
     pub(crate) pulls: RefCell<HashMap<u64, Value>>,
@@ -171,6 +194,7 @@ impl<'q> Cx<'q> {
             fragments,
             variables,
             errors: RefCell::new(Vec::new()),
+            depth: Cell::new(0),
             pulls: RefCell::new(HashMap::new()),
         }
     }
@@ -186,7 +210,7 @@ impl<'q> Cx<'q> {
         type_name: &'static str,
         set: &'q SelectionSet<'q, &'q str>,
     ) -> Option<Value> {
-        self.object(root, type_name, &[set], &mut Vec::new())
+        self.object(root, type_name, &[set], &mut Vec::new(), set.span.0)
     }
 
     fn record(&self, kind: Option<&str>, message: String, path: &[Value], pos: Pos) {
@@ -283,7 +307,32 @@ impl<'q> Cx<'q> {
         }
     }
 
+    /// `obj`'s fields that `sets` select, where field `pos` reads it.
     fn object(
+        &self,
+        obj: &Obj,
+        declared: &'static str,
+        sets: &[&'q SelectionSet<'q, &'q str>],
+        path: &mut Vec<Value>,
+        pos: Pos,
+    ) -> Option<Value> {
+        if self.depth.get() >= MAX_DEPTH {
+            // Unverified: the fake's own words, as GitHub answers no such depth (A7c).
+            self.record(
+                None,
+                format!("the fake forge stops executing at a depth of {MAX_DEPTH} objects"),
+                path,
+                pos,
+            );
+            return None;
+        }
+        self.depth.set(self.depth.get() + 1);
+        let value = self.fields(obj, declared, sets, path);
+        self.depth.set(self.depth.get() - 1);
+        value
+    }
+
+    fn fields(
         &self,
         obj: &Obj,
         declared: &'static str,
@@ -341,8 +390,8 @@ impl<'q> Cx<'q> {
             if nullable { Some(Value::Null) } else { None }
         };
         let args = self.args(def, f);
-        if let Some(message) = paging(def, group, &args) {
-            self.record(None, message, path, f.position);
+        if let Some((kind, message)) = self.paging(def, group, &args) {
+            self.record(kind, message, path, f.position);
             return fail(self);
         }
         let named_here = format!("{runtime}.{}", f.name);
@@ -377,7 +426,89 @@ impl<'q> Cx<'q> {
                 self.record(Some("UNPROCESSABLE"), message, path, f.position);
                 fail(self)
             }
+            Err(Fail::Paging(kind, message)) => {
+                self.record(Some(kind), message, path, f.position);
+                fail(self)
+            }
         }
+    }
+
+    /// A list's `items`, each completed as type `inner`: `None` where an item's null met a
+    /// non-null `inner`, which the list's own place then answers.
+    fn items(
+        &self,
+        inner: &'static TypeRef,
+        items: Vec<Out>,
+        sets: &[&'q SelectionSet<'q, &'q str>],
+        path: &mut Vec<Value>,
+        field: &str,
+        pos: Pos,
+    ) -> Option<Value> {
+        let mut values = Vec::with_capacity(items.len());
+        for (i, item) in items.into_iter().enumerate() {
+            path.push(json!(i));
+            let value = self.complete(inner, item, sets, path, field, pos);
+            path.pop();
+            values.push(value?);
+        }
+        Some(Value::Array(values))
+    }
+
+    /// GitHub's own errors for a connection's paging, with their types: `first` and `last`
+    /// together, more than 100 of either, or its `nodes` or `edges` asked for (directly or
+    /// through a fragment) with neither. Unverified: the message for `first` with `last` and the
+    /// types wait for a capture (A7c).
+    fn paging(
+        &self,
+        def: &FieldDef,
+        group: &Group<'q>,
+        args: &Args,
+    ) -> Option<(Option<&'static str>, String)> {
+        let takes = |name: &str| def.arguments.iter().any(|a| a.name == name);
+        let connection = named(&def.field_type);
+        if !(takes("first") && takes("last") && connection.ends_with("Connection")) {
+            return None;
+        }
+        let name = group[0].name;
+        let first = args.values.get("first").and_then(Value::as_i64);
+        let last = args.values.get("last").and_then(Value::as_i64);
+        if first.is_some() && last.is_some() {
+            return Some((
+                None,
+                format!(
+                    "Passing both `first` and `last` to paginate the `{name}` connection is not supported."
+                ),
+            ));
+        }
+        for (arg, n) in [("first", first), ("last", last)] {
+            if let Some(n) = n.filter(|n| *n > 100) {
+                return Some((
+                    Some(EXCESSIVE_PAGINATION),
+                    format!(
+                        "Requesting {n} records on the `{name}` connection exceeds the `{arg}` limit of 100 records."
+                    ),
+                ));
+            }
+        }
+        if first.is_some() || last.is_some() {
+            return None;
+        }
+        let sets: Vec<&'q SelectionSet<'q, &'q str>> =
+            group.iter().map(|f| &f.selection_set).collect();
+        let mut groups = Vec::new();
+        self.collect(connection, &sets, &mut groups, &mut BTreeSet::new());
+        let lists = groups
+            .iter()
+            .flat_map(|(_, fields)| fields)
+            .any(|f| f.name == "nodes" || f.name == "edges");
+        lists.then(|| {
+            (
+                Some(MISSING_PAGINATION_BOUNDARIES),
+                format!(
+                    "You must provide a `first` or `last` value to properly paginate the `{name}` connection."
+                ),
+            )
+        })
     }
 
     /// `out` completed as type `ty`: `None` where a null met a non-null type.
@@ -412,23 +543,20 @@ impl<'q> Cx<'q> {
             // A nullable position: a null from below stops here.
             TypeRef::ListType(inner) => match out {
                 Out::Null => Some(Value::Null),
-                Out::List(items) => {
-                    let mut values = Vec::with_capacity(items.len());
-                    for (i, item) in items.into_iter().enumerate() {
-                        path.push(json!(i));
-                        let value = self.complete(inner, item, sets, path, field, pos);
-                        path.pop();
-                        values.push(value?);
-                    }
-                    Some(Value::Array(values))
-                }
+                Out::List(items) => self.items(inner, items, sets, path, field, pos),
                 one => self.complete(inner, one, sets, path, field, pos),
             }
             .or(Some(Value::Null)),
             TypeRef::NamedType(name) => match out {
                 Out::Null => Some(Value::Null),
                 Out::Leaf(value) => Some(value),
-                Out::Obj(obj) => self.object(&obj, name, sets, path).or(Some(Value::Null)),
+                Out::Obj(obj) => self
+                    .object(&obj, name, sets, path, pos)
+                    .or(Some(Value::Null)),
+                Out::Error(kind, message) => {
+                    self.record(Some(kind), message, path, pos);
+                    Some(Value::Null)
+                }
                 Out::List(_) => {
                     self.record(
                         None,
@@ -455,38 +583,6 @@ fn listed(ty: &TypeRef, value: Value) -> Value {
     }
 }
 
-/// GitHub's own errors for a connection's paging: its `nodes` or `edges` asked for with neither
-/// `first` nor `last`, or more than 100 of them.
-fn paging(def: &FieldDef, group: &Group<'_>, args: &Args) -> Option<String> {
-    let takes = |name: &str| def.arguments.iter().any(|a| a.name == name);
-    if !(takes("first") && takes("last") && named(&def.field_type).ends_with("Connection")) {
-        return None;
-    }
-    let first = args.values.get("first").and_then(Value::as_i64);
-    let last = args.values.get("last").and_then(Value::as_i64);
-    for (name, n) in [("first", first), ("last", last)] {
-        if let Some(n) = n.filter(|n| *n > 100) {
-            return Some(format!(
-                "Requesting {n} records on the `{}` connection exceeds the `{name}` limit of 100 records.",
-                group[0].name
-            ));
-        }
-    }
-    let lists = group.iter().any(|f| {
-        f.selection_set
-            .items
-            .iter()
-            .any(|s| matches!(s, Selection::Field(f) if f.name == "nodes" || f.name == "edges"))
-    });
-    if lists && first.is_none() && last.is_none() {
-        return Some(format!(
-            "You must provide a `first` or `last` value to properly paginate the `{}` connection.",
-            group[0].name
-        ));
-    }
-    None
-}
-
 /// A connection's page: what `nodes`, `edges`, `pageInfo` and `totalCount` read.
 #[derive(Clone)]
 pub(crate) struct Page {
@@ -497,7 +593,9 @@ pub(crate) struct Page {
     pub(crate) has_previous: bool,
 }
 
-/// The cursor of the item at 1-based place `n`.
+/// The cursor of the item at 1-based place `n`. **A cursor is a position**, not an item's
+/// identity: it is stable only while the list does not change, so a page read after an item was
+/// added, closed or reordered may repeat or skip one, where GitHub's cursor names the item.
 pub(crate) fn cursor(n: usize) -> String {
     base64::engine::general_purpose::STANDARD.encode(format!("cursor:{n}"))
 }
@@ -526,7 +624,10 @@ pub(crate) fn page(all: Vec<Out>, args: &Args) -> Result<Page, Fail> {
             continue;
         };
         let n = place(c).ok_or_else(|| {
-            Fail::Unprocessable(format!("`{c}` does not appear to be a valid cursor."))
+            Fail::Paging(
+                INVALID_CURSOR_ARGUMENTS,
+                format!("`{c}` does not appear to be a valid cursor."),
+            )
         })?;
         items.retain(|(i, _)| if keep_after { *i > n } else { *i < n });
     }
