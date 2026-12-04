@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796412725023,
+  "lastUpdate": 1796414641393,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68922,6 +68922,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6821615,
             "unit": "ms",
             "extra": "median of 5 runs: 100.531, 100.870, 101.682, 102.462, 102.596 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "af35326094c464eba9e802cee95bfa70264eb432",
+          "message": "Sweeper: a not-known reading keeps the known one's chats, and a sleeping chat's recorded stand holds its folder before its put back (#8965, #8974) (#8991)\n\n* Prune: a chat with no id holds only a folder it stands in or a claim could name (#8867, #8905)\n\nAn open chat with no id held every folder, so prune, tidy and the sweep removed nothing while\none was open (195 of 201 folders in the smart-ide workspace). It now keeps a folder only where\nit stands in it, or where a claim names a chat not open by its id, which may be its own.\n\nAlso a test that a task folder removed by plain git worktree remove reads as gone and its\nmerged branch goes, an ADR 0110 amendment, and a changelog fragment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZY6FEYNZPZY6TFCX8FCVNM\nPurlis-Persona: steward\n\n* Prune: a chat the window composed is known to the sweep by its id, so an ended task's claim holds nothing (#8926)\n\nThe session host names a chat only where its start did, and a start the window composes\nnames none, so nearly every open chat read as one with no id, and every claim of a chat not\nopen by its id kept its folder (#8867). The window now tells its host which chat each one is\n(SessionHost::known_as, after each start and put back), kept on the program it runs under\nthat number, and fills it into the host's answer of who is open. A program the window does\nnot know stays unnamed and still keeps such folders.\n\nNot the chat's id as the start's program: a restart starts the new run before the old one\ncloses, and the host refuses a second program under one id.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M906H69XN83HJH6A6VQJQD05\nPurlis-Persona: steward\n\n* Prune: a hibernated chat's claimed folder is kept, and a program's end forgets its name (#8926)\n\nThe host forgets a program it hibernated, so its answer of who is open names\na hibernated chat nowhere. The sweeper's host-side reading now adds the\nwindow's chats that no program runs for (hibernated, ended with their runner,\nrestoring, waiting to start), so their claims hold and their stand counts.\nUntil the window has put its record's chats back, any claim of a chat not open\nby its id is kept. A program's end clears the id the window told for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90AZMZ3A2J95RRF3VYKRTP8\nPurlis-Persona: steward\n\n* Prune: the window is read before and after the host answers, a refused record leaves its sleepers not known, and #8952's two red checks (#8926)\n\nThe sweeper's host-side reading of who is open read the window's chats\nwithout a program only after the host answered: a chat woken, put back\nor started by a Retry meanwhile was in neither reading. It reads them\nbefore as well, and merges both. A refused record's empty put back no\nlonger says which chats sleep. The R-606 guard's recv_timeout and the\ncosts test's first-8 wait (now seeing the known line) are fixed.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90F8A5VPBZBAJKA1AMM1SY0\nPurlis-Persona: steward\n\n* Prune: name the listed shape in the test of the chats without a program, for clippy\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90F8A5VPBZBAJKA1AMM1SY0\nPurlis-Persona: steward\n\n* Sweeper: a reading of the window that does not know its chats still passes on the one that does (#8965)\n\nWhen either of the window's two readings of its chats without a program\nwas not known, the stands and ids of the reading that did know were\ndropped: only unnamed was set. A launch sweep straddling the start of the\nput back then offered a folder a hibernated chat stands in, and no claim\nnames, for removal. Both readings' chats are now passed on, and unnamed\nis still set where either was not known.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90PBVYK8WZE603R94DY5TQ8\nPurlis-Persona: steward\n\n* Sweeper: a sleeping chat's recorded stand holds its folder before its put back, and an unreadable record keeps every folder (#8974)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90XCM06D6PHEKQ73WKCP6CR\nPurlis-Persona: steward\n\n* Merge: costs.rs back to main's, whose Pretend host keeps the chat's known names apart (#8975 dropped #8963's filter)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90TT5TQR16CXQC9BG0PHEV0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T18:20:53Z",
+          "tree_id": "47aa067f51fc6d197ba97844902e18827d12e834",
+          "url": "https://github.com/purlis/purlis/commit/af35326094c464eba9e802cee95bfa70264eb432"
+        },
+        "date": 1796414630653,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3506495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.340, 0.340, 0.351, 0.354, 0.357 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3683105,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.352, 16.365, 16.368, 16.576, 16.859 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5559505,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.505, 100.724, 101.556, 102.032, 102.797 ms"
           }
         ]
       }
