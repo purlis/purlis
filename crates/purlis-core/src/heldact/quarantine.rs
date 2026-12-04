@@ -688,6 +688,7 @@ impl Quarantine {
 
     /// The pushed tip is no object of the pack: it is taken only if it is in this repo's own
     /// advertised history.
+    #[expect(dead_code, reason = "A1 mutation 2: the #7487 fix is reverted")]
     fn take_in_from_refs(
         &self,
         tip: &HeadSha,
