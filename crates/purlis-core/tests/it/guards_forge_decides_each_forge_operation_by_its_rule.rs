@@ -441,3 +441,103 @@ fn a_request_refused_for_its_second_act_spends_no_grant_of_its_first() {
     assert!(forwarded(&out), "{out:?}");
     assert_eq!(left, 0, "an allowed request did not spend its grants");
 }
+
+#[test]
+fn one_act_named_twice_in_a_request_is_judged_once_and_spends_one_grant() {
+    purlis_core::unsteered!();
+    // #8755: two `updatePullRequestBranch` on one head are one act. Judged as two, both were
+    // foreseen on one Once grant; the first spent it and the second was refused, so the request
+    // was refused and its grant lost.
+    let objects = || ObjectsWithHeads::default().pull("acme/app", "PR_7", 7, "acme/app", "feature");
+    let tip = "1".repeat(40);
+    let twice = graphql(
+        "mutation($a: UpdatePullRequestBranchInput!, $b: UpdatePullRequestBranchInput!) { \
+         a: updatePullRequestBranch(input: $a) { pullRequest { id } } \
+         b: updatePullRequestBranch(input: $b) { pullRequest { id } } }",
+        serde_json::json!({"a": {"pullRequestId": "PR_7"}, "b": {"pullRequestId": "PR_7"}}),
+    );
+    let grants = Arc::new(OnceGrants {
+        left: Mutex::new(1),
+        refused: "",
+    });
+    let judge = grants.clone();
+    let s = Scene::tuned_owning(objects(), &[("feature", &tip)], move |p| {
+        p.with_judge(judge)
+    });
+    let out = s.send("POST", "api.github.com", "/graphql", &twice);
+    assert!(forwarded(&out), "{out:?}");
+    assert_eq!(*grants.left.lock().unwrap(), 0, "one act spent one grant");
+}
+
+/// A credential source whose secret would break a header: the route refuses the request once it
+/// holds it ([`Refusal::NoCredential`]).
+struct BrokenCredential;
+
+impl purlis_core::forge::proxy::CredentialSource for BrokenCredential {
+    fn credential_for(
+        &self,
+        _: &purlis_core::forge::proxy::CredentialRequest,
+    ) -> Result<purlis_core::forge::proxy::Credential, purlis_core::forge::proxy::CredentialError>
+    {
+        Ok(purlis_core::forge::proxy::Credential {
+            token_kind: purlis_core::forge::proxy::TokenKind::Oauth,
+            secret: purlis_core::secrets::keyring::Secret::new("a\nbroken".to_owned()),
+            account: None,
+        })
+    }
+}
+
+#[test]
+fn a_request_refused_for_its_credential_spends_no_grant() {
+    purlis_core::unsteered!();
+    // #8755: the policy spends a request's Once grants only once nothing after it can refuse.
+    let mut known = std::collections::HashMap::new();
+    known.insert("I_7".to_owned(), "acme/app".to_owned());
+    let grants = Arc::new(OnceGrants {
+        left: Mutex::new(1),
+        refused: "",
+    });
+    let proxy = purlis_core::forge::proxy::ForgeProxy::new(
+        Box::new(BrokenCredential),
+        Box::new(Objects(known)),
+    )
+    .with_judge(grants.clone());
+    let chat = ChatId::new("chat-a");
+    let repo = purlis_core::forge::proxy::AllowedRepo::new(
+        purlis_core::forge::proxy::Kind::GitHub,
+        "github.com",
+        443,
+        "acme/app",
+        "main",
+    )
+    .unwrap();
+    let sentinel = proxy.enrol(&chat, vec![repo]);
+    let body = graphql(
+        "mutation($i:AddCommentInput!){ addComment(input:$i){ clientMutationId } }",
+        serde_json::json!({"i": {"subjectId": "I_7", "body": "x"}}),
+    );
+    let head =
+        purlis_core::forge::proxy::RequestHead::new("POST", "api.github.com", 443, "/graphql");
+    let headers = vec![
+        ("Accept".to_owned(), "application/json".to_owned()),
+        (
+            "Authorization".to_owned(),
+            format!("Bearer {}", sentinel.expose()),
+        ),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+    ];
+    let out = proxy.handle(
+        &chat,
+        &purlis_core::forge::proxy::Inbound {
+            head: &head,
+            headers: &headers,
+            body: &body,
+        },
+    );
+    assert!(is_refused(&out, Refusal::NoCredential), "{out:?}");
+    assert_eq!(
+        *grants.left.lock().unwrap(),
+        1,
+        "a request refused for its credential spent a Once grant"
+    );
+}
