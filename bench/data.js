@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796385395886,
+  "lastUpdate": 1796385854259,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68460,6 +68460,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7424755,
             "unit": "ms",
             "extra": "median of 5 runs: 100.938, 101.411, 101.742, 102.115, 102.159 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "249ba47343df7617b22219ce0a540f2144fee7c8",
+          "message": "Prune: a folder kept for a chat with no id says the way out, and #8923's review should-fixes (#8934)\n\n* Prune: a chat with no id holds only a folder it stands in or a claim could name (#8867, #8905)\n\nAn open chat with no id held every folder, so prune, tidy and the sweep removed nothing while\none was open (195 of 201 folders in the smart-ide workspace). It now keeps a folder only where\nit stands in it, or where a claim names a chat not open by its id, which may be its own.\n\nAlso a test that a task folder removed by plain git worktree remove reads as gone and its\nmerged branch goes, an ADR 0110 amendment, and a changelog fragment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZY6FEYNZPZY6TFCX8FCVNM\nPurlis-Persona: steward\n\n* Prune: a folder kept for a chat with no id says the way out, and the review's should-fixes of #8923 (#8905, #8867)\n\nThe hold reason names `purlis worktree done` from the person's terminal. held() reads the\nclaim log once per folder (Hold::NotOpen). ADR 0110's amendment says a chat holds the folder it\nstarted in, that a chat with no id at claim time takes no claim, and that it supersedes ADR\n0068's 2026-12-01 sentence. The removed-outside-purlis test is named for what it covers, and\nstale docs say what a chat with no id holds now. Follow-ups: #8926, #8927.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M903HT23NNRKHY52SK7XFNS9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T11:13:57Z",
+          "tree_id": "5aa529abd3be7412793271601fdbdd402fbee9b0",
+          "url": "https://github.com/purlis/purlis/commit/249ba47343df7617b22219ce0a540f2144fee7c8"
+        },
+        "date": 1796385844321,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6887305,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.671, 0.689, 0.702, 0.731 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.667738,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.564, 16.602, 16.668, 16.674, 16.888 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.717704,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.218, 101.451, 101.718, 102.048, 102.328 ms"
           }
         ]
       }
