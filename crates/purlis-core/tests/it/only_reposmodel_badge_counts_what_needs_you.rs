@@ -61,6 +61,7 @@ fn counts_the_badge(line: &str) -> bool {
 
 #[test]
 fn only_reposmodel_badge_counts_what_needs_you() {
+    purlis_core::unsteered!();
     let root = root();
     let mut found = Vec::new();
     for dir in ["crates/purlis-core/src", "app/src-tauri/src"] {
@@ -101,6 +102,7 @@ fn only_reposmodel_badge_counts_what_needs_you() {
 /// The check sees a count where one is made, so its silence above means something.
 #[test]
 fn the_badge_check_sees_a_count_where_one_is_made() {
+    purlis_core::unsteered!();
     assert!(counts_the_badge("ws.counts.needs_you + failed"));
     assert!(counts_the_badge("let n = failed + ws.counts.needs_you;"));
     assert!(counts_the_badge("counts.needs_you.saturating_add(failed)"));
