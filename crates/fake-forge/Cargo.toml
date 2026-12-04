@@ -16,6 +16,11 @@ publish = false
 [dependencies]
 # The listener's `Upstream` seam the fake stands behind, and the fork lock its `git` runs under.
 purlis-core.workspace = true
+# The scrubber (`scrub`): a capture's shape, the token shapes, and the encodings a value hides in.
+# Each the version purlis-core takes, so they add no crate to the tree and no licence to review.
+base64 = "0.23"
+regex = "1"
+serde.workspace = true
 serde_json.workspace = true
 # A `Basic` credential is read as git sends it, to find a sentinel inside it.
 base64 = "0.23"

@@ -8862,8 +8862,9 @@ fn the_asking_chat_is_told_once_that_its_task_waits_on_a_sandbox_block() {
     working(&held, &id, steward, Tell::Start);
     let told = |held: &Held| working(held, &id, steward, Tell::Turn).waiting_on_you;
 
-    // The Notice goes up mid-turn: still running, nothing to tell yet.
+    // The Notice goes up mid-turn, with its ask: still running, nothing to tell yet.
     let turn = held.board().glance(task).turns;
+    held.chats().blocks().heard(task, a_write_block());
     held.chats().blocks().raised(task, turn);
     assert!(told(&held).is_empty(), "its turn has not ended");
 
@@ -8878,6 +8879,219 @@ fn the_asking_chat_is_told_once_that_its_task_waits_on_a_sandbox_block() {
     // A new turn moves it on, and a later end of turn is no block's.
     rests(&held, task);
     assert!(told(&held).is_empty());
+}
+
+/// A block of a write the person may answer, as the app holds its ask.
+fn a_write_block() -> crate::taskblocks::HeldBlock {
+    crate::taskblocks::HeldBlock {
+        operation: "write".to_owned(),
+        kind: "home".to_owned(),
+        what: crate::sandboxing::GrantWhat::Write,
+        target: "/Users/dev/cache".to_owned(),
+    }
+}
+
+/// A pre-tool line of chat `chat`, or of its helper `agent`: it runs a command. Both lines a
+/// harness's pre-tool hook sends, the call and what it is doing, each as the socket hears it,
+/// from the run the chat adopted.
+fn runs_a_command(held: &Held, chat: u32, agent: Option<&str>) {
+    use purlis_core::hookwire::{Conversation, Doing, Speaker};
+    held.chats().called(&purlis_core::hookwire::ToolCall {
+        chat,
+        tool_hook: "pretooluse".to_owned(),
+        tool: Some("Bash".to_owned()),
+        call: Some("toolu_8904".to_owned()),
+        args: None,
+        decision: purlis_core::hookwire::Decision::Allow,
+        rule: None,
+        arm: None,
+        hook_ms: 0,
+        agent: agent.map(str::to_owned),
+        at_ms: 0,
+        skill: None,
+    });
+    let conversation = held
+        .board()
+        .conversation(chat)
+        .map_or(Conversation::Unknown, Conversation::Named);
+    held.hooks().doing_as_the_socket_does(&Doing {
+        chat,
+        doing: purlis_core::doing::Said::Began {
+            kind: purlis_core::doing::Kind::Command,
+            name: None,
+        },
+        agent: agent.map(str::to_owned),
+        // One pid for the chat's whole run, as `the_board_hears` has it.
+        speaker: Speaker {
+            pid: Some(4000 + chat),
+            conversation,
+        },
+    });
+}
+
+/// Chat `chat`'s prompt, as the socket hears it: its turn begins everywhere a prompt begins
+/// one, its asks of a turn before withdrawn as blocks.
+fn its_prompt_is_heard(held: &Held, chat: u32) {
+    use purlis_core::hookwire::{Conversation, Report};
+    let conversation = held
+        .board()
+        .conversation(chat)
+        .map_or(Conversation::Unknown, Conversation::Named);
+    held.hooks().hear_as_the_socket_does(&Report {
+        chat,
+        event: Event::UserPromptSubmit,
+        conversation,
+        pid: Some(4000 + chat),
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    });
+}
+
+#[test]
+fn a_task_is_told_as_stopped_on_a_block_only_while_its_ask_is_open() {
+    // #8904: three tasks dispatched after an upgrade were each told to their chat as "waiting
+    // on the person to answer a sandbox block's Notice", with none in the Inbox. The mark
+    // stands only while the ask is open.
+    use purlis_core::awareness::{Prompt, Tell};
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    its_prompt_is_heard(&held, task);
+    working(&held, &id, steward, Tell::Start);
+    let told = |held: &Held| {
+        working(held, &id, steward, Tell::Turn)
+            .waiting_on_you
+            .iter()
+            .map(|one| one.prompt)
+            .collect::<Vec<_>>()
+    };
+
+    // Its ask is open as its turn ends: told.
+    held.chats().blocks().heard(task, a_write_block());
+    held.chats()
+        .blocks()
+        .raised(task, held.board().glance(task).turns);
+    the_board_hears(&held, task, Event::Stop);
+    assert_eq!(told(&held), [Prompt::SandboxBlock], "an open ask");
+
+    // A block no answer names went up: no ask, so nothing to wait on.
+    its_prompt_is_heard(&held, task);
+    assert!(
+        !held.chats().blocks().holds(task, &a_write_block()),
+        "the new turn withdrew the ask"
+    );
+    held.chats()
+        .blocks()
+        .raised(task, held.board().glance(task).turns);
+    the_board_hears(&held, task, Event::Stop);
+    assert!(told(&held).is_empty(), "no ask was raised for it");
+
+    // An ask that left without an answer, with the mark of its turn left behind.
+    its_prompt_is_heard(&held, task);
+    let turn = held.board().glance(task).turns;
+    held.chats().blocks().heard(task, a_write_block());
+    held.chats().blocks().raised(task, turn);
+    held.chats().blocks().turn_began(task);
+    held.chats().blocks().raised(task, turn);
+    the_board_hears(&held, task, Event::Stop);
+    assert!(told(&held).is_empty(), "its ask has gone");
+}
+
+/// #8904, round 2: a task whose Notice went up with its ask, and that then made `calls` in the
+/// same turn, is still told to its chat as stopped on the block when that turn ends, and its
+/// dispatcher's wait counts the Notice (#3878, `dispatched::waits_as`).
+fn still_stopped_on_its_block_after(calls: impl Fn(&Held, u32)) {
+    use purlis_core::awareness::{Prompt, Tell};
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    its_prompt_is_heard(&held, task);
+    working(&held, &id, steward, Tell::Start);
+    let turn = held.board().glance(task).turns;
+    held.chats().blocks().heard(task, a_write_block());
+    held.chats().blocks().raised(task, turn);
+
+    calls(&held, task);
+    assert_eq!(held.board().glance(task).turns, turn, "the same turn");
+    the_board_hears(&held, task, Event::Stop);
+
+    assert!(
+        crate::dispatched::waits_as(&held, task, true).on_a_notice,
+        "the turn ended on the Notice"
+    );
+    assert_eq!(
+        working(&held, &id, steward, Tell::Turn)
+            .waiting_on_you
+            .iter()
+            .map(|one| one.prompt)
+            .collect::<Vec<_>>(),
+        [Prompt::SandboxBlock]
+    );
+}
+
+#[test]
+fn a_command_the_task_runs_after_its_notice_went_up_leaves_it_stopped_on_the_block() {
+    still_stopped_on_its_block_after(|held, task| runs_a_command(held, task, None));
+}
+
+#[test]
+fn a_helper_s_command_after_its_notice_went_up_leaves_the_task_stopped_on_the_block() {
+    still_stopped_on_its_block_after(|held, task| runs_a_command(held, task, Some("helper-1")));
+}
+
+#[test]
+fn a_retried_command_whose_block_the_throttle_holds_back_leaves_the_task_stopped_on_it() {
+    // The same command again, refused again: its block is a repeat the throttle holds back
+    // (`hooks::heard_block`), so no Notice is raised again for it.
+    still_stopped_on_its_block_after(|held, task| {
+        runs_a_command(held, task, None);
+        runs_a_command(held, task, None);
+    });
+}
+
+#[test]
+fn a_command_its_own_run_starts_after_its_turn_ended_begins_the_turn_whose_prompt_was_missed() {
+    // #8904: a task's board stayed at Waiting while it ran commands, its prompt lost after a
+    // slow worktree cut. A tool of its own begins only in a turn, so the turn begins on the
+    // board: Working, counted, and the Notice of the turn before is over.
+    use purlis_core::awareness::Tell;
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    its_prompt_is_heard(&held, task);
+    working(&held, &id, steward, Tell::Start);
+    let turn = held.board().glance(task).turns;
+    held.chats().blocks().heard(task, a_write_block());
+    held.chats().blocks().raised(task, turn);
+    the_board_hears(&held, task, Event::Stop);
+    assert_eq!(held.board().now(task).state, "waiting");
+    working(&held, &id, steward, Tell::Turn);
+
+    // A helper's tool is no turn of the chat's own.
+    runs_a_command(&held, task, Some("helper-1"));
+    assert_eq!(held.board().now(task).state, "waiting", "a helper's tool");
+
+    runs_a_command(&held, task, None);
+
+    assert_eq!(held.board().now(task).state, "running");
+    assert_eq!(held.board().glance(task).turns, turn + 1, "a turn counted");
+    assert!(
+        !held.chats().blocks().holds(task, &a_write_block()),
+        "its ask of the turn before left as a block"
+    );
+    the_board_hears(&held, task, Event::Stop);
+    assert!(
+        working(&held, &id, steward, Tell::Turn)
+            .waiting_on_you
+            .is_empty(),
+        "the Notice was of the turn before"
+    );
 }
 
 #[test]

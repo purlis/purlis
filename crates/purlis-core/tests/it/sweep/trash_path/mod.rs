@@ -197,6 +197,7 @@ impl Bench {
             rename: &self.rename,
             deleter: &self.deleter,
             time: &self.clock,
+            queue: None,
         }
     }
 

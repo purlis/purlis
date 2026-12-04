@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+pub mod scrub;
+
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
 };
