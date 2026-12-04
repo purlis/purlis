@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796382450260,
+  "lastUpdate": 1796385395886,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68418,6 +68418,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2339175,
             "unit": "ms",
             "extra": "median of 5 runs: 99.319, 100.300, 101.234, 102.008, 104.614 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dcf73fbfb44c8ba1d99d4124a3c5756152897cbd",
+          "message": "Repos view M2a: NeedsYou from its sources, reposmodel::badge, and Land the change on a change's branch (#8883)\n\n* Repos view M2: red tests for NeedsYou's sources, urgency order, Unwired and the badge (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: NeedsYou comes from its sources in urgency order, and reposmodel::badge counts it in one place (#8168)\n\nneeds_you makes a folder's facts from the RequestCache's open request\n(Conflict, MergeWaiting), the forge cache's recorded ci (CheckFailed), the\nsweep's reading (BehindDirty) and the plane's layers against the folder's\n(Unwired, only where the folder lacks one). badge is needs_you plus failed\nclones, and a grep test keeps it the only place that counts it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: red test that a row's needs come from what its sweeper read, and the model carries the badge (#8168)\n\nAdds NeedsRead, Seen::needs, Status::needs and the badge fields on the\nmodel and the glance, not yet read or filled.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: red tests that an open request carries how it merges, from the forge's own answer (#8168, D28.32)\n\nRequest::Open gains mergeable and checks, and forge::pr::Request gains\nmergeable, still Unknown everywhere.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: an open merge request carries how it merges from GitLab's own record; GitHub's is not known (#8168, D28.32)\n\nNo forge request is added: GitLab's list answer says has_conflicts and\ndetailed_merge_status, and GitHub's list does not, so it reads Unknown\nuntil the follow-up reads it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: the sweeper reads each folder's needs while the view is open, and the model and glance carry the badge (#8168)\n\nStatus::needs reads each listed folder's recorded pipeline (the forge\ncache, aged on the sweeper's clock through cistate::read_at) and its\nlayers against the plane's; the sweeper's status adds the RequestCache's\nopen request. The assembly passes them through reposmodel::needs_you, and\nReposModel.badge and ReposGlance.badge are badge_of's count. BehindDirty\nwaits for the reading's behind (D28.33).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: GitLab's mergeability cases, the file the last forge commit named (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: red test that a branch's change is read from the records and starts no process (#8168, R-611)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: red tests that a change's branch carries Land the change in Merge's place (#8168, R-611)\n\nNeedsAct gains LandChange (landChange) in its one list.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: a change's branch carries Land the change in Merge's place, read from the change records (#8168, R-611)\n\nprovenance::change_of splits into change_of_branch, which reads only the\nchange store, so the model starts no process and the merge refusal (M2b)\nreads the same answer. The assembly reads it for needs-you rows only.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: a folder's layers are found by their files, one per mirrored folder, and the needs reader starts no process (#8168)\n\nFrom the self-review: guest::status read every mirrored file again for\neach folder and ran git for any layer not current; a mirrored folder\ncounted one Unwired fact per file.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: changelog fragment (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: red tests that a folder's needs are read on every sweep, starting no process, and the badge counts with the view closed (#8168, D28.35)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: a folder's needs are read after every sweep run, the view open or closed, starting no process (#8168, D28.35)\n\nThe StateCache round keeps M5's rule for git; the needs, files and memory\nonly, no longer wait for the view, and a closing view no longer clears\nthem, so the badge counts while the view is closed. The badge guard is\nlisted in ci-scope as code-only and as a window-walk miss, as #8806.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: red test that a plane's layers are its documents and its mirrored roots (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: the plane's layers are named once a sweep by guest::layers, without any file's text; Request::open(number); the review's nits (#8168)\n\n- guest::layers groups by mirrors(), each generated document its own\n  layer, and reads no text; Status::needs is asked once a sweep with\n  every workspace's folders.\n- Request::open(number): Unknown / None, for callers with the number\n  only (C3.1 switches to it).\n- Time::wall_seconds in place of a bare /1000; cistate's 9.0e15 guard\n  dropped (as saturates, from_millisecond refuses).\n- Docs: the badge guard's limit, urgency's ordinals, the smoke cases'\n  hand port.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n* Repos view M2: the badge guard's tests shed the shell's steering, as every it test does (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YQ6VTNHXMZ24RMZ13R1T0H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T10:46:28Z",
+          "tree_id": "b6e762eac09d0b9db9b5d0855807650a5b417fcd",
+          "url": "https://github.com/purlis/purlis/commit/dcf73fbfb44c8ba1d99d4124a3c5756152897cbd"
+        },
+        "date": 1796385385161,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5854085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.583, 0.585, 0.589, 0.602 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.312846,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.201, 16.269, 16.313, 16.325, 16.338 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7424755,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.938, 101.411, 101.742, 102.115, 102.159 ms"
           }
         ]
       }
