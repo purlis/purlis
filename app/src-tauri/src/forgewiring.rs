@@ -399,6 +399,12 @@ pub struct ProjectContext {
     /// gate does is what it does for the app.
     #[cfg(test)]
     as_the_person: Option<Arc<AsThePerson>>,
+    /// **The project's held acts, for a test** (J4 step 7, #8834): where a test sets it, these
+    /// are the held acts the context reads, and the person is there to answer them, in place of
+    /// the open project's (`held`, which a test cannot build without the window). The ask is
+    /// raised by production's `Handoff` over them; only its window is the test's.
+    #[cfg(test)]
+    held_acts: Option<Arc<crate::heldacts::HeldActState>>,
 }
 
 /// What [`ProjectContext::as_the_person`] stands in for: the repo served, its REST reads as the
@@ -550,6 +556,8 @@ pub fn branch_tip_as_the_person(
         held: std::sync::Weak::new(),
         #[cfg(test)]
         as_the_person: None,
+        #[cfg(test)]
+        held_acts: None,
     };
     let repo = Repo::try_from(repo_path).map_err(|_| format!("{repo_path} is not a repo name"))?;
     let base = Base::try_from(branch).map_err(|_| format!("{branch} is not a branch name"))?;
@@ -579,6 +587,10 @@ impl HeldContext for ProjectContext {
 
     /// The person's window is this app's: where it holds the project, a person can answer.
     fn attended(&self) -> bool {
+        #[cfg(test)]
+        if self.held_acts.is_some() {
+            return true;
+        }
         self.held.upgrade().is_some()
     }
 
@@ -1129,6 +1141,10 @@ impl ProjectContext {
 
     /// Whether a held act of chat `session` in `repo` waits on the person in this project.
     fn waits_in(&self, session: u32, repo: &Repo) -> bool {
+        #[cfg(test)]
+        if let Some(held_acts) = &self.held_acts {
+            return held_acts.waits_in(session, repo.as_str());
+        }
         self.held
             .upgrade()
             .is_some_and(|held| held.held_acts().waits_in(session, repo.as_str()))
@@ -1221,6 +1237,8 @@ impl AppHeldSinks {
             held: Arc::downgrade(&held),
             #[cfg(test)]
             as_the_person: None,
+            #[cfg(test)]
+            held_acts: None,
         });
         held.held_acts().set_context(context.clone());
         let reads = context.clone();

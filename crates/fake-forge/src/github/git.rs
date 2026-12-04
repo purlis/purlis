@@ -44,6 +44,27 @@ fn run_bytes(bare: &Path, args: &[&str]) -> (Option<i32>, Vec<u8>) {
     (out.code, out.out)
 }
 
+/// The unified diff of what `head` changes against its merge base with `base`, as GitHub's
+/// `application/vnd.github.diff` answers a pull request: `git diff` with no colour and full
+/// index lines. Empty where the two share no history.
+pub(crate) fn unified_diff(bare: &Path, base: &str, head: &str) -> Vec<u8> {
+    let Some(from) = merge_base(bare, base, head) else {
+        return Vec::new();
+    };
+    run_bytes(
+        bare,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--full-index",
+            &from,
+            head,
+        ],
+    )
+    .1
+}
+
 /// The empty tree, which a root commit's diff is taken against.
 pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 

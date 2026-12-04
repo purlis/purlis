@@ -128,6 +128,7 @@ fn context(open: bool, config_root: &std::path::Path) -> Arc<ProjectContext> {
         cache_parent: None,
         held: std::sync::Weak::new(),
         as_the_person: None,
+        held_acts: None,
     })
 }
 

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Journey J4: a chat's branch push**, steps 1 to 5 and 11 (spec-verified-forge §6.2, #8828).
+//! **Journey J4: a chat's branch push**, steps 1 to 11 (spec-verified-forge §6.2; #8828, #8834).
 //!
 //! The real `git`, in exactly a chat's environment (`forgewire::compose_at` and `apply` over the
 //! route's own `Inputs`, as the app wires a chat), pushes through core's real `ForgeListener` to
@@ -22,9 +22,9 @@
 //! |---|---|---|
 //! | The fake forge behind the listener (`CoreListenerTo`, the same route as `CoreListener`) | `StrictUpstream`'s TLS to github.com | the forge-live nightly (A5) |
 //! | `Recorded::repos` answers `acme/app` (`OneRepo`); the rest of the record is `ConfirmedRecorded` | the enrolment's keyring, `clones_of` and its read of the forge as the person | not by a test of `ConfirmedRecorded::repos` itself; its parts: `crates/purlis-core/src/forge/apptoken/tests.rs::a_chat_s_tokens_cover_the_clones_its_workspace_had_when_it_started`, `crates/purlis-core/src/forge/confirmed/tests.rs::a_repo_is_served_only_when_the_clone_is_trusted_and_its_id_is_confirmed` |
-//! | No `Gate` (`ChatGate`): the proxy's credential is the project's account, through `Credentials` | slice G's gate by repo id | `crates/purlis-core/tests/it/a_chats_route_is_given_a_credential_only_for_what_the_person_confirmed.rs::a_repo_replaced_under_the_same_name_by_another_id_is_given_no_credential` (`ChatRoute`; `ChatGate`'s adapter has no test of its own) |
-//! | `Credentials` is the token in memory (`RealToken`) | `AccountCredentials`, `SignedIn::credential_of` and the keyring | `crates/purlis-core/src/forge/credential/tests.rs::an_account_the_project_is_bound_to_is_the_only_one_that_answers` |
-//! | No held acts' sink (`HeldSinks::sink` is `None`), so no `with_held` | `AppHeldSinks::sink`, which needs the window's `Planes` | `app/src-tauri/src/handoff/tests/held_ci_pushes.rs::a_held_ci_file_push_from_a_dispatched_task_is_in_asks_and_the_persons_press_performs_it` |
+//! | The route's `Gate` is the token in memory, renewed when the forge refuses it by asking the fake for a new one (`RenewsOnTheFakesClock`, step 8) | slice G's `ChatGate` by repo id, and slice C's refresh of the sign-in | `crates/purlis-core/tests/it/a_chats_route_is_given_a_credential_only_for_what_the_person_confirmed.rs::a_repo_replaced_under_the_same_name_by_another_id_is_given_no_credential` (`ChatRoute`; `ChatGate`'s adapter has no test of its own) |
+//! | `Credentials` is the token in memory (`RealToken`), asked only where the gate answers nothing | `AccountCredentials`, `SignedIn::credential_of` and the keyring | `crates/purlis-core/src/forge/credential/tests.rs::an_account_the_project_is_bound_to_is_the_only_one_that_answers` |
+//! | The held acts are a live `HeldActState` the context holds for a test (`ProjectContext::held_acts`), under production's `Handoff`, its window `Raised` (step 7) | the open project's `Held`, `sink_of` and `heldacts::InTheWindow`, which need the window's `Planes` | `app/src-tauri/src/handoff/tests/held_ci_pushes.rs::a_held_ci_file_push_from_a_dispatched_task_is_in_asks_and_the_persons_press_performs_it` |
 //! | The push gate is made by `GateOverFake` as `AppHeldSinks::push_gate` makes it | `AppHeldSinks::context_of` (the window's `Planes`, `machine::config_root`) | none apart; the fields are the ones `context_of` sets |
 //! | `ProjectContext::as_the_person`, in `served` and `candidates` | `clones_of`, `confirmed::serves`, `accounts::listed` and `confirmed::account_for` | `crates/purlis-core/src/forge/confirmed/tests.rs::a_repo_is_served_only_when_the_clone_is_trusted_and_its_id_is_confirmed`, `crates/purlis-core/tests/it/a_project_is_served_by_the_account_its_person_chose.rs::a_chats_route_for_a_repo_is_the_account_the_person_chose_for_it` |
 //! | `ProjectContext::as_the_person`, in `person` (the fake's REST, read by `http::reply_of`) | `HostScope::claim`, the keyring and `forgeaccounts::token_check` | `crates/purlis-core/src/forge/route.rs::the_host_scope_is_refused_inside_a_chats_process_tree`; `token_check`: none |
@@ -32,8 +32,8 @@
 //! | The Allow press: `windowonly::let_chat_push` itself, with `HostScope::for_a_test` and the fake's tip | `chatpush::allow_chat_push`'s window proof and `branch_tip_as_the_person` | none apart |
 //! | The chat's egress proxy: a `DoorRelay` to the route's door | the sandbox's egress proxy | `crates/purlis-core/tests/it/a_confined_chat_reaches_its_own_forge_route_and_no_other_run_s.rs` |
 //!
-//! The fake answers `401` to any git request without the person's token, and step 11 checks
-//! that every one carried it.
+//! The fake answers `401` to any git request without the person's token (or, after step 8, the
+//! token the route renewed it to), and step 11 checks that every one carried one of them.
 //!
 //! **Run on Linux, built on unix.** CI runs it with the app's lib tests (`rust tests (part N of
 //! 2, app)`, ubuntu-24.04), and in its own `forge-journeys` job once that lands; no macOS job runs
@@ -51,7 +51,7 @@
 //! | #7487 a push of no new objects was refused for an empty quarantine | step 2 |
 //! | #7486 a push the gate refused showed only HTTP 403, never purlis's reason | step 4, the gate's refusal (step 3's refusals are the policy's, which #7409 put in git's output) |
 //! | #7841 after an Allow, a force push onto another chat's branch went through | step 4 |
-//! | #8025 a 401 to the route's credential was not renewed | step 8 (ticket A3); until then `crates/purlis-core/tests/it/a_chats_forge_listener_renews_a_credential_the_forge_refuses_and_sends_once_more.rs` |
+//! | #8025 a 401 to the route's credential was not renewed | step 8 |
 //! | #7875 `worktree update --base` replayed main's commits | not this journey: covered by `crates/purlis-core/tests/it/a_branch_folder_is_kept_current.rs::a_piece_moved_onto_a_branch_behind_main_replays_only_its_own_commits` |
 //! | #7928 `worktree commit` with named paths committed the whole index | not this journey: covered by `crates/purlis-core/src/gitbroker/commit/plain/tests.rs::a_named_path_is_committed_alone_and_what_else_was_staged_stays_staged` |
 //! | #8570 a steward needs an Allow to push to its ended task's branch | not this journey: open, a policy ruling, tracked by #8570 itself |
@@ -66,7 +66,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fake_forge::{Change, FakeForge, authorization_carries};
@@ -75,10 +75,13 @@ use purlis_core::forge::accounts::{ForgeAccount, Method, State};
 use purlis_core::forge::confirmed::ConfirmedRepo;
 use purlis_core::forge::createdbranches::{CreatedBranch, OwnedTip};
 use purlis_core::forge::proxy::listener::{PushGate, UpstreamRequest};
-use purlis_core::forge::proxy::{AllowedRepo, Credential, ForgeProxy, ForgeRepoId, TokenKind};
+use purlis_core::forge::proxy::{
+    AllowedRepo, Credential, CredentialError, CredentialRefused, CredentialRequest, ForgeProxy,
+    ForgeRepoId, TokenKind,
+};
 use purlis_core::forge::transport::{Call, Endpoint, NoAnswer, Reply};
 use purlis_core::forge::{Forge, ForgeError};
-use purlis_core::heldact::ObjectCache;
+use purlis_core::heldact::{AsksWindow, ObjectCache};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 use purlis_core::secrets::keyring::Secret;
@@ -87,8 +90,9 @@ use purlis_core::windowonly::{self, Control};
 use super::{AsThePerson, CiPushGate, ProjectContext, Quarantines, Served};
 use crate::forgeroute::prod::{ConfirmedRecorded, CoreListenerTo};
 use crate::forgeroute::{
-    Credentials, ForgeRoutes, HeldSinks, Recorded, Seams, SessionOfRun, SignInFailure,
+    Credentials, ForgeRoutes, Gate, HeldSinks, Recorded, Seams, SessionOfRun, SignInFailure,
 };
+use crate::heldacts::HeldActState;
 
 /// The person's token, which only the fake forge may see.
 const REAL: &str = "J4realFORGEtoken-5c19e0";
@@ -180,32 +184,24 @@ impl Credentials for RealToken {
     }
 }
 
-/// **The app's push gate for each route**, made as `AppHeldSinks::push_gate` makes it, with a
-/// `ProjectContext` whose reads as the person reach the fake ([`ProjectContext::as_the_person`]).
-/// No sink of held acts: the app's needs its window's `Planes`.
+/// **The app's push gate and held acts' sink for each route**, made as `AppHeldSinks` makes
+/// them (`context_of`, `sink_of`, `push_gate`), with a `ProjectContext` whose reads as the person
+/// reach the fake ([`ProjectContext::as_the_person`]) and whose held acts are a live
+/// `HeldActState` ([`ProjectContext::held_acts`]): the open project's need the window's `Planes`.
+/// The sink is production's `Handoff` over them; only its window is [`Raised`].
 struct GateOverFake {
     config: PathBuf,
     quarantines: Arc<Quarantines>,
     parent: PathBuf,
     cache_parent: PathBuf,
     person: Arc<AsThePerson>,
+    held_acts: Arc<HeldActState>,
+    window: Arc<Raised>,
 }
 
-impl HeldSinks for GateOverFake {
-    fn sink(
-        &self,
-        _: &Path,
-        _: Arc<dyn SessionOfRun>,
-    ) -> Option<Box<dyn purlis_core::forge::proxy::HeldSink>> {
-        None
-    }
-
-    fn push_gate(
-        &self,
-        project: &Path,
-        sessions: Arc<dyn SessionOfRun>,
-        proxy: Arc<ForgeProxy>,
-    ) -> Option<Arc<dyn PushGate>> {
+impl GateOverFake {
+    /// The project's context, set on its held acts as `AppHeldSinks::context_of` sets it.
+    fn context(&self, project: &Path, sessions: Arc<dyn SessionOfRun>) -> Arc<ProjectContext> {
         let context = Arc::new(ProjectContext {
             project: project.to_path_buf(),
             config_root: self.config.clone(),
@@ -214,7 +210,34 @@ impl HeldSinks for GateOverFake {
             cache_parent: Some(self.cache_parent.clone()),
             held: std::sync::Weak::new(),
             as_the_person: Some(self.person.clone()),
+            held_acts: Some(self.held_acts.clone()),
         });
+        self.held_acts.set_context(context.clone());
+        let reads = context.clone();
+        self.held_acts
+            .set_sign_in_check(Arc::new(move |repo: &super::Repo| reads.ci_sign_in(repo)));
+        context
+    }
+}
+
+impl HeldSinks for GateOverFake {
+    fn sink(
+        &self,
+        project: &Path,
+        sessions: Arc<dyn SessionOfRun>,
+    ) -> Option<Box<dyn purlis_core::forge::proxy::HeldSink>> {
+        self.context(project, sessions);
+        let handoff = self.held_acts.handoff(self.window.clone())?;
+        Some(Box::new(handoff))
+    }
+
+    fn push_gate(
+        &self,
+        project: &Path,
+        sessions: Arc<dyn SessionOfRun>,
+        proxy: Arc<ForgeProxy>,
+    ) -> Option<Arc<dyn PushGate>> {
+        let context = self.context(project, sessions);
         Some(Arc::new(CiPushGate {
             context,
             proxy,
@@ -222,6 +245,71 @@ impl HeldSinks for GateOverFake {
             parent: self.parent.clone(),
             cache_parent: Some(self.cache_parent.clone()),
         }))
+    }
+}
+
+/// **The window's Asks, as the held acts' [`AsksWindow`]**, where the app's is
+/// `heldacts::InTheWindow`: each ask raised, recorded as `(session, id)`.
+#[derive(Default)]
+struct Raised(Mutex<Vec<(u32, u64)>>);
+
+impl Raised {
+    fn asks(&self) -> Vec<(u32, u64)> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl AsksWindow for Raised {
+    fn raised(&self, session: u32, id: u64) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((session, id));
+        Ok(())
+    }
+}
+
+/// **The person's sign-in as the route's gate**, where the app's is `ChatGate` over slice C's
+/// keyring: the token in memory, renewed when the forge refuses it (#8025) by asking the fake
+/// for a new one, as the sign-in's refresh would. Each token it handed out is kept, in order.
+struct RenewsOnTheFakesClock {
+    fake: Arc<FakeForge>,
+    tokens: Mutex<Vec<String>>,
+}
+
+impl RenewsOnTheFakesClock {
+    fn tokens(&self) -> Vec<String> {
+        self.tokens
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Gate for RenewsOnTheFakesClock {
+    fn enrol(&self, _: &str, _: &Path) {}
+    fn leave(&self, _: &str) {}
+    fn credential(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+        let token = self
+            .tokens()
+            .last()
+            .cloned()
+            .ok_or(CredentialError::Unavailable)?;
+        Ok(Credential {
+            token_kind: TokenKind::Oauth,
+            secret: Secret::new(token),
+            account: Some(ACCOUNT.to_owned()),
+        })
+    }
+    fn refused(&self, _: &CredentialRequest, _: &[u8]) -> CredentialRefused {
+        let mut tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        let renewed = format!("J4renewedTOKEN-{}", tokens.len());
+        self.fake.expect_token(&renewed);
+        tokens.push(renewed);
+        CredentialRefused::Renewed
     }
 }
 
@@ -332,6 +420,12 @@ struct Journey {
     config: PathBuf,
     env: Vec<(String, String)>,
     work: PathBuf,
+    /// The held acts' window: each ask the push gate's held push raised.
+    raised: Arc<Raised>,
+    /// The project's held acts, as the push gate's context reads them.
+    held_acts: Arc<HeldActState>,
+    /// The route's sign-in, and each token it handed out.
+    sign_in: Arc<RenewsOnTheFakesClock>,
     steps: Vec<(&'static str, Duration)>,
     dir: tempfile::TempDir,
 }
@@ -416,13 +510,22 @@ impl Journey {
         seams.recorded = Arc::new(OneRepo {
             record: ConfirmedRecorded::new(config.clone()),
         });
+        let raised = Arc::new(Raised::default());
+        let held_acts = Arc::new(HeldActState::default());
         seams.held = Arc::new(GateOverFake {
             config: config.clone(),
             quarantines: Arc::new(Quarantines::default()),
             parent: quarantine,
             cache_parent: cache.clone(),
             person,
+            held_acts: held_acts.clone(),
+            window: raised.clone(),
         });
+        let sign_in = Arc::new(RenewsOnTheFakesClock {
+            fake: fake.clone(),
+            tokens: Mutex::new(vec![REAL.to_owned()]),
+        });
+        seams.gate = Some(sign_in.clone() as Arc<dyn Gate>);
         seams.pin = Arc::new(|project| Arc::new(purlis_core::forge::pin::PolicyPin::of(project)));
         seams.merges = Arc::new(|project, floors| {
             Arc::new(purlis_core::forge::mergestance::PolicyMergeStance::for_chat(project, floors))
@@ -488,6 +591,9 @@ impl Journey {
             config,
             env,
             work,
+            raised,
+            held_acts,
+            sign_in,
             steps: Vec::new(),
             dir,
         }
@@ -767,6 +873,176 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
         assert_eq!(j.fake.tip("main").as_deref(), Some(main.as_str()), "step 5");
     });
 
+    // 6. A large push, over git's 1 MiB `http.postBuffer`: git sends its probe first, then the
+    // pack chunked with `Expect: 100-continue`, and both reach the forge (#7878, #7888).
+    j.step("6. a push over 1 MiB", |j| {
+        // Two MiB no compression shrinks: a xorshift stream, the same on every run.
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let bytes: Vec<u8> = (0..2 * 1024 * 1024)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state.to_le_bytes()[0]
+            })
+            .collect();
+        std::fs::write(j.work.join("large.bin"), bytes).unwrap();
+        j.ok(&["add", "-A"]);
+        j.ok(&["commit", "-q", "-m", "large"]);
+        let large = j.ok(&["rev-parse", "HEAD"]);
+        let ran = j.git(&["push", "origin", "task/x"]);
+        assert!(ran.ok, "step 6: the large push:\n{}", ran.said);
+        assert_eq!(
+            j.fake.tip("task/x").as_deref(),
+            Some(large.as_str()),
+            "step 6"
+        );
+    });
+
+    // 7. A push that changes `.github/workflows/x.yml` is **held** by `CiPushGate`: the ask is
+    // raised in the window, the chat is told so in git's own output, and nothing reaches the
+    // forge. "Held acts are not on here" is a red step, never a pass. What the person does with
+    // the Ask is J3's.
+    j.step("7. a push of a workflow file is held", |j| {
+        let before = j.fake.tip("task/x");
+        std::fs::create_dir_all(j.work.join(".github/workflows")).unwrap();
+        std::fs::write(
+            j.work.join(".github/workflows/x.yml"),
+            "on: push\njobs: {}\n",
+        )
+        .unwrap();
+        j.ok(&["add", "-A"]);
+        j.ok(&["commit", "-q", "-m", "a workflow"]);
+        let ran = j.git(&["push", "origin", "task/x"]);
+        let reason = ran.refused_by_purlis("step 7");
+        assert!(
+            !reason.contains("held acts are not on here"),
+            "step 7: the gate found no held acts' sink: {reason}"
+        );
+        assert!(
+            reason.starts_with("purlis holds") && reason.contains("It has asked the person"),
+            "step 7: the push is held, and the person asked: {reason}"
+        );
+        let raised = j.raised.asks();
+        assert_eq!(
+            raised.len(),
+            1,
+            "step 7: one ask raised in the window: {raised:?}"
+        );
+        assert_eq!(
+            raised[0].0, SESSION,
+            "step 7: the chat's own ask: {raised:?}"
+        );
+        assert!(
+            reason.contains(&format!("Ask {}", raised[0].1)),
+            "step 7: the chat is told which ask: {reason}"
+        );
+        assert!(
+            j.held_acts.waits_in(SESSION, "acme/app"),
+            "step 7: the held push waits on the person"
+        );
+        assert_eq!(
+            j.fake.tip("task/x"),
+            before,
+            "step 7: the push reached the forge"
+        );
+        // The chat goes on without it.
+        j.ok(&["reset", "-q", "--hard", "HEAD~1"]);
+    });
+
+    // 8. The token expires mid-session, on the fake's clock: the next fetch gets a 401, the route
+    // renews once, the fetch and then a push succeed, and no 401 reaches git (the core half of
+    // #8025).
+    j.step("8. the token expires and is renewed once", |j| {
+        j.fake
+            .token_expires_at(j.fake.clock().now() + Duration::from_secs(3600));
+        j.fake.clock().advance(Duration::from_secs(3601));
+        let ran = j.git(&["fetch", "origin"]);
+        assert!(
+            ran.ok,
+            "step 8: the fetch after the token expired:\n{}",
+            ran.said
+        );
+        for not in ["401", "Authentication failed", "could not read Username"] {
+            assert!(
+                !ran.said.contains(not),
+                "step 8: git saw {not:?}:\n{}",
+                ran.said
+            );
+        }
+        let tip = j.commit("after-renewal.txt");
+        let ran = j.git(&["push", "origin", "task/x"]);
+        assert!(ran.ok, "step 8: the push after the renewal:\n{}", ran.said);
+        assert_eq!(
+            j.fake.tip("task/x").as_deref(),
+            Some(tip.as_str()),
+            "step 8"
+        );
+        assert_eq!(
+            j.sign_in.tokens().len(),
+            2,
+            "step 8: the route renewed once, and only once: {:?}",
+            j.sign_in.tokens().len()
+        );
+    });
+
+    // 9. A `refs/`-prefixed or case-variant ref name gets the gate's verdict for the name the
+    // forge would store: `refs/heads/refs/x` makes a branch named `refs/x`, recorded as such;
+    // `Task/X` beside the chat's own `task/x` is not made (a case-folding filesystem would take
+    // one for the other).
+    j.step("9. refs/-prefixed and case-variant names", |j| {
+        let ran = j.git(&["push", "origin", "HEAD:refs/heads/refs/x"]);
+        assert!(ran.ok, "step 9: a branch named refs/x:\n{}", ran.said);
+        assert!(
+            j.fake.tip("refs/x").is_some(),
+            "step 9: the forge stores refs/x"
+        );
+        assert!(
+            j.own_branches().contains(&"refs/x".to_owned()),
+            "step 9: the record names the branch the forge stores: {:?}",
+            j.own_branches()
+        );
+        let ran = j.git(&["push", "origin", "HEAD:refs/heads/Task/X"]);
+        ran.refused_by_purlis("step 9, Task/X beside task/x");
+        assert!(
+            j.fake.tip("Task/X").is_none(),
+            "step 9: Task/X reached the forge"
+        );
+        assert!(
+            !j.own_branches().contains(&"Task/X".to_owned()),
+            "step 9: {:?}",
+            j.own_branches()
+        );
+    });
+
+    // 10. Deleting branches. ADR 0128 D3f refuses every delete by push today, the chat's own
+    // branch's too, where §6.2 step 10 reads "allowed for its own". The amendment
+    // `docs/adr/0128/2026-11-27-forge-operations-under-policy.md` schedules own-branch delete, by
+    // push, for M81 ("Forge operations under policy"): when M81 builds it, the own-branch half of
+    // this step flips to a delete that goes through and ends the branch's record. Until then
+    // both are refused with the policy's sentence for a ref a chat may not move
+    // (`Refusal::ProtectedRef`, `gitsay::reason_for`) in git's own output, and both branches
+    // stay.
+    j.step("10. deletes", |j| {
+        for (what, branch) in [("its own", "task/x-again"), ("another chat's", "theirs")] {
+            let before = j.fake.tip(branch);
+            assert!(before.is_some(), "step 10: {branch} is on the forge");
+            let ran = j.git(&["push", "origin", "--delete", branch]);
+            let reason = ran.refused_by_purlis(&format!("step 10, {what} branch"));
+            assert_eq!(
+                reason,
+                "purlis: a chat pushes only a branch it made, from the tip it last pushed; ask \
+                 the person to push this one",
+                "step 10: {what} branch's delete is refused as D3f refuses a delete"
+            );
+            assert_eq!(
+                j.fake.tip(branch),
+                before,
+                "step 10: {what} branch was deleted"
+            );
+        }
+    });
+
     // 11. Throughout: the forge saw the person's token, never the sentinel, and was asked
     // nothing it has no answer for.
     j.step("11. what the forge saw", |j| {
@@ -782,6 +1058,7 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
         );
         let seen = j.fake.seen();
         let git: Vec<&UpstreamRequest> = seen.iter().filter(|r| r.url.contains(".git/")).collect();
+        let tokens = j.sign_in.tokens();
         assert!(
             git.iter().any(|r| r.url.ends_with("/git-receive-pack")),
             "step 11: no push reached the forge"
@@ -790,7 +1067,8 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
             .iter()
             .filter(|r| {
                 !r.headers.iter().any(|(n, v)| {
-                    n.eq_ignore_ascii_case("authorization") && authorization_carries(v, REAL)
+                    n.eq_ignore_ascii_case("authorization")
+                        && tokens.iter().any(|token| authorization_carries(v, token))
                 })
             })
             .map(|r| format!("{} {}", r.method, r.url))
@@ -819,8 +1097,10 @@ fn made(branch: &str, tip: &str) -> CreatedBranch {
 /// §6.1). Every `.rs` file with `journey` or `smoke` in any part of its path, under `crates/` and
 /// `app/src-tauri/src`, names none of: the listener's gate that forwards every push, the route's
 /// gate that holds nothing, a gate of its own (an `impl` of `PushGate`), or core's test listener
-/// support module (`tests/support`), whose gates are stand-ins. **Each forge journey (`journey_j<N>.rs`) names the app's
-/// `CiPushGate`**, the judge it runs.
+/// support module (`tests/support`), whose gates are stand-ins. **Each forge journey
+/// (`journey_j<N>.rs`) names the app's `CiPushGate`**, the judge it runs, except J1, which pushes
+/// nothing and runs `gh` over `tests/support/gh_route.rs`. That route is read too: its one gate
+/// is `RefuseEveryPush`, which refuses every push, and it names no other gate.
 #[test]
 fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
     let forbidden = [
@@ -849,12 +1129,16 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
                     })
         })
         .collect();
-    assert!(
-        journeys
-            .iter()
-            .any(|p| p.ends_with("forgewiring/journey_j4.rs")),
-        "J4's own file is read: {journeys:?}"
-    );
+    for own in [
+        "forgewiring/journey_j4.rs",
+        "tests/it/journey_j1_a_chat_uses_gh_on_its_repo.rs",
+        "tests/it/forge_smoke.rs",
+    ] {
+        assert!(
+            journeys.iter().any(|p| p.ends_with(own)),
+            "{own} is read: {journeys:?}"
+        );
+    }
     for path in journeys {
         let text = std::fs::read_to_string(path).unwrap();
         for name in forbidden {
@@ -864,12 +1148,17 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
                 path.display()
             );
         }
-        let forge_journey = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_prefix("journey_j"))
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let forge_journey = name
+            .strip_prefix("journey_j")
             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
-        if forge_journey {
+        if name.starts_with("journey_j1_") {
+            assert!(
+                text.contains(concat!("support::gh", "_route")),
+                "{} is J1 and does not run over gh_route, whose gate refuses every push",
+                path.display()
+            );
+        } else if forge_journey {
             assert!(
                 text.contains(concat!("CiPush", "Gate")),
                 "{} is a forge journey and does not name the app's push gate",
@@ -877,6 +1166,42 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
             );
         }
     }
+
+    // J1's and the smoke's route: exactly one gate, `RefuseEveryPush`, and it allows nothing.
+    let route = root.join("crates/purlis-core/tests/support/gh_route.rs");
+    let text = std::fs::read_to_string(&route).unwrap();
+    let gates: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(concat!("impl Push", "Gate for")))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        gates,
+        [concat!("impl Push", "Gate for RefuseEveryPush {")],
+        "{}: its one push gate is RefuseEveryPush",
+        route.display()
+    );
+    for name in &forbidden[..2] {
+        assert!(
+            !text.contains(name),
+            "{} names {name}: its route refuses every push",
+            route.display()
+        );
+    }
+    let gate = &text[text
+        .find(concat!("impl Push", "Gate for RefuseEveryPush"))
+        .unwrap()..];
+    let gate = &gate[..gate.find("\n}\n").unwrap()];
+    assert!(
+        gate.contains("PushVerdict::Refuse(") && gate.matches("PushVerdict::").count() == 1,
+        "{}: RefuseEveryPush answers a refusal and nothing else:\n{gate}",
+        route.display()
+    );
+    assert!(
+        text.contains("push: Arc::new(RefuseEveryPush)"),
+        "{}: the listener's gate is RefuseEveryPush",
+        route.display()
+    );
 }
 
 fn walk(dir: &Path, into: &mut Vec<PathBuf>) {
