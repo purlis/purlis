@@ -176,6 +176,8 @@ export const READ_BY_RUST = [
   "app/src/invisible.cases.json",
   "app/src/reposModel.rows.json",
   "app/src/ReposView.tracer.json",
+  // Core's words test writes the long branch's name that `ExplorerHead.stories` draws (#8804).
+  "app/src/aLongBranchNamed.json",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",
