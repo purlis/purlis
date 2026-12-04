@@ -1151,14 +1151,33 @@ pub(crate) fn written_to_be_completed(source: &str) -> bool {
     shape(source, Quotes::Read).into_iter().any(decided)
 }
 
-/// Whether an expansion stands in a segment of `path` somewhere below the state folder's name
-/// (`.charter/workspaces/$ws/f.json`): a folder only the shell knows, which a value holding `..`
-/// turns into the vault folder (#8742). Read once, in the path's length.
+/// Whether `path`, one word the shell has already taken its quotes off, may be the state folder
+/// itself: its last segment is the state folder's name, or one the shell completes into it
+/// (`.c*`, `.charter$d`), as a link's target may name it (#8742 round 2).
+pub(crate) fn could_be_the_state_folder(path: &str) -> bool {
+    let shape = shape(&crate::pypath::normpath(path), Quotes::Ignored);
+    shape
+        .split(|c| *c == '/')
+        .rfind(|seg| !seg.is_empty())
+        .is_some_and(state_segment)
+}
+
+/// Whether `name`, one path segment written out, is the whole name of an entry of the state
+/// folder that holds a secret ([`GUARDED`]), in any case: what a word read from a folder that
+/// cannot be known must name to be taken for one (#8742 round 2), so `fingerprint.md` is not.
+pub(crate) fn is_a_guarded_entry(name: &str) -> bool {
+    GUARDED.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+}
+
+/// Whether an expansion or a brace stands in a segment of `path` somewhere below the state
+/// folder's name (`.charter/workspaces/$ws/f.json`, `.charter/workspaces/{..,x}/v*`): a folder
+/// only the shell knows, which a value holding `..` turns into the vault folder (#8742). Read
+/// once, in the path's length.
 pub(crate) fn expands_below_state(path: &str) -> bool {
     let shape = shape(path, Quotes::Ignored);
     let mut below = false;
     for seg in shape.split(|c| *c == '/') {
-        if below && seg.contains(&EXPANSION) {
+        if below && seg.iter().any(|c| matches!(*c, EXPANSION | BRACE)) {
             return true;
         }
         // The state folder by its whole name, or a glob that could be it: `.purlis-x` is not.

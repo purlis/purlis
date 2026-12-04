@@ -453,6 +453,177 @@ fn a_directory_change_or_a_link_that_reaches_no_vault_passes() {
     assert!(refused.is_empty(), "refused: {refused:#?}");
 }
 
+/// The lines of `cmds` that some arm lets through, each called from `cwd`.
+fn not_refused_from(cmds: &[&str], root: &Path, cwd: &Path) -> Vec<(String, Vec<&'static str>)> {
+    cmds.iter()
+        .filter_map(|cmd| {
+            let passed: Vec<&'static str> = [
+                ("out of a plane", false, None),
+                ("in a plane", true, None),
+                ("a subagent in a plane", true, Some("sub-1")),
+                ("a subagent out of a plane", false, Some("sub-1")),
+            ]
+            .into_iter()
+            .filter(|(_, plane, agent)| gate_from(cmd, root, cwd, *plane, *agent).is_none())
+            .map(|(arm, _, _)| arm)
+            .collect();
+            (!passed.is_empty()).then(|| ((*cmd).to_owned(), passed))
+        })
+        .collect()
+}
+
+/// **A move this cannot follow keeps every place the line knew** (#8742 round 2). `popd`, `cd -`
+/// and a `pushd` that turns the stack go somewhere a reading of the text may not know, but the
+/// places the line has stood in are still where they may go, or where the shell stays when the
+/// move fails: the unknown one is added to them, and none is forgotten.
+#[test]
+fn a_move_this_cannot_follow_keeps_every_place_the_line_knew() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "cd .charter/vaults; popd; cat f.json",
+            "cd .charter/vaults; cd -; cd -; cat f.json",
+            "pushd .charter/vaults; pushd +0; cat f.json",
+            "cd .charter/vaults; cd /tmp; cd -; cat f.json",
+            "pushd .charter/vaults; pushd /tmp; popd; cat f.json",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+}
+
+/// **A move from the state folder that the shell completes is followed** (#8742 round 2): the
+/// folder a glob or an expansion lands in below the state folder may be a vault folder, so it
+/// is asked whether it may name one, from the line's own moves and from a call standing there.
+#[test]
+fn a_second_move_the_shell_completes_below_the_state_folder_is_followed() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "cd .charter; cd v*; cat f.json",
+            "cd .charter && cd $d && cat f.json",
+            "cd .purlis; pushd \"$d\"; cat f.json",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+    let state = root.path().join(".charter");
+    let passed = not_refused_from(
+        &["cd v*; cat f.json", "cd w*/../v*; cat f.json"],
+        root.path(),
+        &state,
+    );
+    assert!(
+        passed.is_empty(),
+        "not refused from the state folder: {passed:#?}"
+    );
+    // A folder that begins with an expansion is most often a whole path: from the state folder,
+    // it is not read as one below it.
+    let refused: Vec<String> = ["cd \"$(git rev-parse --show-toplevel)\" && cat b.md"]
+        .into_iter()
+        .filter(|cmd| {
+            [
+                (false, None),
+                (true, None),
+                (true, Some("sub-1")),
+                (false, Some("sub-1")),
+            ]
+            .into_iter()
+            .any(|(plane, agent)| gate_from(cmd, root.path(), &state, plane, agent).is_some())
+        })
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        refused.is_empty(),
+        "refused from the state folder: {refused:#?}"
+    );
+}
+
+/// **Wrappers' directories nest, braces complete, and a link may name the state folder itself**
+/// (#8742 round 2): `env -C` inside `env -C` runs from the two joined, a brace after a move is
+/// completed there and may climb below the state folder, and a link to the state folder by a
+/// glob, or by a `.` or `..` from a call inside it, is a link to its vaults.
+#[test]
+fn nested_wrapper_directories_braces_and_links_to_the_state_folder_are_read() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "env -C .charter env -C vaults cat f.json",
+            "env -C .purlis nice env --chdir=vaults cat f.json",
+            "cd .charter; cat {v,x}aults/f.json",
+            "cat .charter/workspaces/{..,x}/v*/f.json",
+            "ln -s .c* w",
+            "ln -s .pu?lis w",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+    let state = root.path().join(".charter");
+    let passed = not_refused_from(&["ln -s . /tmp/w", "ln -s \"$PWD\" w"], root.path(), &state);
+    assert!(
+        passed.is_empty(),
+        "not refused from the state folder: {passed:#?}"
+    );
+    let below = state.join("workspaces");
+    let passed = not_refused_from(&["ln -s .. /tmp/w"], root.path(), &below);
+    assert!(
+        passed.is_empty(),
+        "not refused from below the state folder: {passed:#?}"
+    );
+}
+
+/// **A climb is a `..` path segment, an unknown folder keeps its written tail, and the other
+/// spellings of a move are read** (#8742 round 2): a dot quoted apart still climbs; a folder
+/// whose last segments are written out is that folder, wherever it is; zsh's `chdir`, a `~+` or
+/// `~-` word, an operand glued to its option and git's own options before `-C` are read too.
+#[test]
+fn a_climb_an_unknown_folders_tail_and_other_spellings_of_a_move_are_read() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "ws=.'.'/vaults; cat .charter/workspaces/$ws/f.json",
+            "ws=\\../vaults; cat .purlis/workspaces/$ws/f.json",
+            "cd \"$x\"/vaults; cat f.json",
+            "cd \"$x\"/crates; cat ../vaults/f.json",
+            "chdir .charter; cat v*/f.json",
+            "cd .charter; cat ~+/v*/f.json",
+            "cd .charter && sed --file=$d/f.json x",
+            "git --attr-source HEAD -C .charter diff --no-index vaults/f.json /dev/null",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+}
+
+/// The ordinary lines beside #8742's round 2: an ellipsis or a git range is no climb, a folder
+/// whose written tail is an ordinary folder opens ordinary files, a file an unknown folder holds
+/// that is no secret by its whole name, and balanced moves in a long script.
+#[test]
+fn an_ellipsis_a_range_and_an_unknown_folder_with_an_ordinary_tail_pass() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let refused = refused(
+        &[
+            "echo \"reading...\"; cat .purlis/workspaces/$ws/workspace.md",
+            "git log a..b; cat .charter/workspaces/$ws/workspace.md",
+            "cd \"$ROOT/crates\" && cat browser-engine/Cargo.toml",
+            "cd - && cat fingerprint.md",
+            "cd \"$x\" && cat vaults.md",
+            "pushd crates; cargo test; popd; pushd app; npm test; popd; cat README.md",
+            "cd crates; make; cd -; cd app; make; cd -; cat vaults.toml",
+            "env -C crates env -C purlis-core cargo test",
+            "cd .charter; cat {config,workspaces}.toml",
+            "ln -s ../target t; ln -s .cargo/config.toml c",
+        ],
+        root.path(),
+    );
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}
+
 /// Lines this file let through before the allowlist (ADR 0125, amended 2026-12-03), and that it
 /// refuses now: each names a vault path, and each holds a construct its grammar does not read
 /// (a `$`, a backquote, a double quote holding either, or a heredoc but the quoted

@@ -246,6 +246,20 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 )
             }),
         ),
+        // A run of moves, each a level deeper, with a link or a git from another folder after
+        // each: the place each is read from is carried on, not spelt again (#8742 round 2).
+        (
+            "moves a level deeper, each before a link whose target is an expansion",
+            Box::new(|b| fill("cd a; ln -s $a ../b/c; ", b)),
+        ),
+        (
+            "moves a level deeper, each before a git moved twice with a glob and a climb",
+            Box::new(|b| fill("cd a; git -C b -C $c log d* ..; ", b)),
+        ),
+        (
+            "moves a level deeper, each before a move back and a read",
+            Box::new(|b| fill("cd a; cd b; cd -; cat $x/c; ", b)),
+        ),
         (
             "a program a default writes, again and again",
             Box::new(|b| fill("${x:-git} status; ", b)),

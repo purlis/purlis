@@ -477,6 +477,13 @@ and each opens, from there, a word the shell completes (`gh release create "a $(
 asset named by `$'…'`, a `$(…)` handed to `tee`). The frozen Python never read a path against the
 call's directory. No other key moved, and no verdict loosened.
 
+Round 2 of #8742 (moves back kept, a second move below the state folder, nested wrapper
+directories, braces, links to the state folder itself, a `..` read per path segment) moved no
+recorded row: the mismatch list of `the_leak_guard_answers_what_the_python_answers` is the same
+on the round's base and on the round. An earlier draft moved two rows' `lr`, a `cd` into a
+substitution's output from the probe directory that is the state folder; a place that begins
+with an expansion is now not read from the call's own directory, and both rows are back.
+
 ## The session recording
 
 Re-record with:
