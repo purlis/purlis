@@ -201,26 +201,25 @@ fn name_of(row: &FolderRow) -> String {
 }
 
 /// **What a folder is called, in every place that names it** (D4.13, D28.37): its title, as one
-/// plain line without a trailing ticket; else its branch as words; a folder on no branch, its
-/// own name as words. A row's [`RowWords::name`] is this, and so is the name the Explorer's
-/// listing carries for its narrowed head, so the window cleans no name of its own (#8804).
+/// plain line without a trailing ticket; else its branch as words; else, on no branch or one that
+/// says nothing, its own name as words; else [`UNNAMED`], so a name is never drawn empty
+/// (D28.30). A row's [`RowWords::name`] is this, and so is the name the Explorer's listing
+/// carries for its narrowed head, so the window cleans no name of its own (#8804).
 pub fn folder_name(title: Option<&str>, branch: Option<&str>, piece: Option<&str>) -> String {
-    let titled = title
+    // A name whose words strip to nothing ("_") is said as it is; one made only of what draws
+    // as nothing says nothing.
+    let said = |name: &str| one_line(&branch_words(name)).or_else(|| one_line(name));
+    title
         .and_then(one_line)
         .map(|title| without_trailing_ticket(&title))
-        .filter(|title| !title.is_empty());
-    titled.unwrap_or_else(|| {
-        // A branch whose words strip to nothing ("_") is named as it is; an empty branch is
-        // none, so the folder's own name says it (D28.30).
-        let branch = branch
-            .filter(|branch| !branch.is_empty())
-            .or(piece)
-            .unwrap_or("");
-        one_line(&branch_words(branch))
-            .or_else(|| one_line(branch))
-            .unwrap_or_default()
-    })
+        .filter(|title| !title.is_empty())
+        .or_else(|| branch.and_then(said))
+        .or_else(|| piece.and_then(said))
+        .unwrap_or_else(|| UNNAMED.to_owned())
 }
+
+/// What a folder is called when neither its title, its branch nor its own name says anything.
+pub const UNNAMED: &str = "Unnamed folder";
 
 // ---------------------------------------------------------------------------------------------
 // The second line, the clamp, the act.

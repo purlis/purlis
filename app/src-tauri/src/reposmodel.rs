@@ -245,7 +245,7 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         piece: Some(folder.piece.clone()),
         branch: listed.branch.clone(),
         path: Some(listed.path.display().to_string()),
-        title: None,
+        title: folder_title(),
         state: reposmodel::state(&facts),
         reasons: Vec::new(),
         size: if listed.gone {
@@ -275,6 +275,14 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
     row.working = reposmodel::working_kind(&facts, row.untouched_since, &say.limits, say.now.at);
     row.words = reposmodel::words(&row, &say.limits, &say.now);
     Some(row)
+}
+
+/// **A folder's title, for its Repos row and for the Explorer's listing alike** (D28.37, #8930's
+/// review): both name the folder by `reposmodel::folder_name`, and the narrowed head draws the
+/// listing's name, so a title given to one and not the other would name one folder twice. None
+/// has a source yet; wire one here, and both get it.
+pub(crate) fn folder_title() -> Option<String> {
+    None
 }
 
 /// **The Repos view's model of the project, as known** (R-308, class `Model`). The asking

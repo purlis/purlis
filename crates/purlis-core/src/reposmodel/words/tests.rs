@@ -911,7 +911,15 @@ fn a_folder_is_named_as_its_row_with_a_title_without_one_and_on_a_long_branch() 
         branch: None,
         ..a_row("repos-view-rows-0000", FolderState::Unfinished)
     };
-    for row in [&titled, &plain, &long, &detached] {
+    let empty = FolderRow {
+        branch: Some(String::new()),
+        ..a_row("repos-view-rows-0000", FolderState::Unfinished)
+    };
+    let unseen = FolderRow {
+        branch: Some("\u{200b}".to_owned()),
+        ..a_row("repos-view-rows-0000", FolderState::Unfinished)
+    };
+    for row in [&titled, &plain, &long, &detached, &empty, &unseen] {
         assert_eq!(
             folder_name(
                 row.title.as_deref(),
@@ -925,6 +933,7 @@ fn a_folder_is_named_as_its_row_with_a_title_without_one_and_on_a_long_branch() 
     }
     assert_eq!(said(&titled).name, "Prototype the narrowed file list");
     assert_eq!(said(&plain).name, "Narrow the explorer");
+    assert_eq!(said(&unseen).name, "Repos view rows 0000");
 }
 
 #[test]
@@ -948,9 +957,23 @@ fn the_narrowed_head_s_story_reads_the_long_branch_s_name_as_core_makes_it() {
 
 #[test]
 fn a_folder_whose_branch_is_said_as_nothing_is_named_by_its_own_name() {
-    // D28.30: a name is never drawn empty; an empty branch is no branch.
+    // D28.30: a name is never drawn empty; an empty branch is no branch, nor is one git accepts
+    // made only of what draws as nothing (#8930's review).
+    for branch in ["", "\u{200b}", "\u{200b}\u{feff}\u{2066}"] {
+        assert_eq!(
+            folder_name(None, Some(branch), Some("repos-view-rows")),
+            "Repos view rows",
+            "{branch:?}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_whose_branch_and_own_name_say_nothing_is_still_named() {
+    // D28.30: with nothing to say, the fixed word, never "".
     assert_eq!(
-        folder_name(None, Some(""), Some("repos-view-rows")),
-        "Repos view rows"
+        folder_name(None, Some("\u{200b}"), Some("\u{200b}")),
+        "Unnamed folder"
     );
+    assert_eq!(folder_name(None, None, None), "Unnamed folder");
 }

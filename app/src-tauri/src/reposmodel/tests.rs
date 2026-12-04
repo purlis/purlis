@@ -698,6 +698,21 @@ fn the_explorer_s_listing_names_each_folder_as_its_row_is_named() {
     // the row's `RowWords.name`, so the window has one name for a folder and cleans none.
     let long = "7998-narrow-the-explorer-to-one-branch-folder-and-say-so-in-its-head-t7dxtpke";
     let project = a_project_of(&[("api", &["on-base", long])]);
+    // A folder cut by plain git on a branch git accepts and that draws as nothing (D28.30, #8930's
+    // review): named by the folder's own name, in both places.
+    let beside = project.folder("api", "on-base");
+    let unseen = beside.with_file_name("zero-width-0000");
+    git(
+        &project.root.join("workspaces/alpha/api"),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "\u{200b}",
+            unseen.to_str().expect("a path"),
+        ],
+    );
     let (clock, scope) = (a_clock(), a_scope());
     let planes = sweeping(&clock, &scope, &project, None);
     let plane = planes.open(&project.root);
@@ -720,7 +735,11 @@ fn the_explorer_s_listing_names_each_folder_as_its_row_is_named() {
         .into_iter()
         .map(|piece| (piece.piece, piece.name))
         .collect();
-    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    assert!(
+        listed.contains(&("zero-width-0000".to_owned(), "Zero width 0000".to_owned())),
+        "{listed:?}"
+    );
     for named in &listed {
         assert!(
             rows.contains(named),

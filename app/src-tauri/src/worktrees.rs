@@ -268,9 +268,9 @@ pub(crate) fn pieces_of(plane: &Path, workspace: &str, repo: &str) -> Result<Vec
             pieces
                 .into_iter()
                 .map(|p| Piece {
-                    // No title: the listing has none, nor yet the Repos row (D28.37).
+                    // Its title from where its Repos row takes it (D28.37).
                     name: purlis_core::reposmodel::folder_name(
-                        None,
+                        crate::reposmodel::folder_title().as_deref(),
                         p.branch.as_deref(),
                         Some(&p.piece),
                     ),
