@@ -951,8 +951,11 @@ fn a_record_with_one_of_each(host: &Pretend) -> Record {
     record
 }
 
+/// A chat without a program: its number, its id and the folder it stands in.
+type Listed = (Option<u32>, Option<String>, String);
+
 /// The numbers and ids of the chats without a program, with the folders they stand in.
-fn without_a_program(chats: &Chats) -> Option<Vec<(Option<u32>, Option<String>, String)>> {
+fn without_a_program(chats: &Chats) -> Option<Vec<Listed>> {
     chats.without_a_program().map(|none| {
         none.into_iter()
             .map(|one| {
@@ -966,7 +969,7 @@ fn without_a_program(chats: &Chats) -> Option<Vec<(Option<u32>, Option<String>, 
     })
 }
 
-fn listed(numbers: &[u32]) -> Option<Vec<(Option<u32>, Option<String>, String)>> {
+fn listed(numbers: &[u32]) -> Option<Vec<Listed>> {
     Some(
         numbers
             .iter()
