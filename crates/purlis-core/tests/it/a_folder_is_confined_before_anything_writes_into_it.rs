@@ -24,7 +24,12 @@ fn a_plain_folder_is_answered_as_the_path_that_was_checked() {
 
     let confined = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").expect("confined");
 
-    assert_eq!(confined, folder);
+    assert_eq!(confined.folder, folder);
+    assert_eq!(
+        confined.exclude,
+        f.clone.join(".git").join("info").join("exclude"),
+        "the clone's own exclude, as written"
+    );
 }
 
 #[cfg(unix)]
@@ -115,4 +120,112 @@ fn a_folder_whose_commondir_points_outside_the_clone_is_refused() {
     let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
 
     assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// The path the folder's `.git` file names as its git directory.
+fn gitdir_of(folder: &std::path::Path) -> std::path::PathBuf {
+    let text = std::fs::read_to_string(folder.join(".git")).unwrap();
+    std::path::PathBuf::from(text.trim().trim_start_matches("gitdir:").trim())
+}
+
+/// **A `commondir` that reaches the clone's `.git` through a link is refused** (M2): the common
+/// directory is compared as written, never resolved, so a link that leads there today and
+/// elsewhere at write time is not taken.
+#[cfg(unix)]
+#[test]
+fn a_commondir_through_a_link_to_the_clone_s_git_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    let link = f.clone.parent().unwrap().join("linked-git");
+    std::os::unix::fs::symlink(f.clone.join(".git"), &link).unwrap();
+    std::fs::write(
+        gitdir_of(&folder).join("commondir"),
+        format!("{}\n", link.display()),
+    )
+    .unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// **A clone whose `.git/info` is a link out is refused** (M2): the exclude file is checked down
+/// to itself, the `info` directory included.
+#[cfg(unix)]
+#[test]
+fn a_clone_whose_info_dir_is_a_link_out_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    cut(&f, "piece");
+    let info = f.clone.join(".git").join("info");
+    let outside = tempfile::tempdir().unwrap();
+    if info.exists() {
+        std::fs::rename(&info, outside.path().join("info")).unwrap();
+    } else {
+        std::fs::create_dir_all(outside.path().join("info")).unwrap();
+    }
+    std::os::unix::fs::symlink(outside.path().join("info"), &info).unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// **A git directory outside the workspace is refused even when it leads back** (M2): a `.git`
+/// file naming a `gitdir` elsewhere, whose `commondir` names the clone's own `.git`.
+#[test]
+fn a_gitdir_outside_whose_commondir_leads_back_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    let outside = tempfile::tempdir().unwrap();
+    let gitdir = outside.path().join("gitdir");
+    std::fs::create_dir_all(&gitdir).unwrap();
+    std::fs::write(
+        gitdir.join("commondir"),
+        format!("{}\n", f.clone.join(".git").display()),
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(".git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// **The wire writes its exclude block only to the file it was handed** (M2): `guest::wire_to`
+/// never looks the file up from the folder's `.git` again, so the file `confined` checked is
+/// the one written, and the one git would find is left as it was.
+#[test]
+fn the_wire_writes_only_the_exclude_file_it_was_handed() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    std::fs::create_dir_all(f.plane.join(".claude")).unwrap();
+    std::fs::write(
+        f.plane.join(".claude").join("settings.json"),
+        r#"{"permissions":{"deny":["Bash(rm -rf /)"]}}"#,
+    )
+    .unwrap();
+    let folder = cut(&f, "piece");
+    let found = f.clone.join(".git").join("info").join("exclude");
+    let before = std::fs::read_to_string(&found).unwrap_or_default();
+    let handed = f.clone.join(".git").join("info").join("handed-exclude");
+
+    purlis_core::guest::wire_to(&f.plane, &folder, &handed);
+
+    let written = std::fs::read_to_string(&handed).expect("the handed file is written");
+    assert!(
+        written.contains(purlis_core::guest::EXCLUDE_BEGIN),
+        "{written}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&found).unwrap_or_default(),
+        before,
+        "the file a lookup would find is untouched"
+    );
 }

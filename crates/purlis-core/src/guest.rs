@@ -1970,6 +1970,15 @@ pub fn git_dir(root: &Path) -> Option<PathBuf> {
 /// pattern in the main repository's `.git/info/exclude` hides it. `commondir` is the pointer
 /// git itself leaves for this, holding a path relative to the worktree's gitdir.
 pub fn exclude_file(root: &Path) -> Option<PathBuf> {
+    if let Some(pinned) = PINNED.with(|pinned| {
+        pinned
+            .borrow()
+            .as_ref()
+            .filter(|(tree, _)| tree == root)
+            .map(|(_, exclude)| exclude.clone())
+    }) {
+        return Some(pinned);
+    }
     let mut dir = git_dir(root)?;
     if let Ok(common) = std::fs::read_to_string(dir.join("commondir")) {
         let common = common.trim();
@@ -1981,9 +1990,33 @@ pub fn exclude_file(root: &Path) -> Option<PathBuf> {
     Some(dir.join("info").join("exclude"))
 }
 
+thread_local! {
+    /// The exclude file [`wire_to`] was handed for its tree, while that wire runs: every
+    /// [`exclude_file`] of that tree answers it, so the file is never looked up again.
+    static PINNED: std::cell::RefCell<Option<(PathBuf, PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **[`wire`], writing the exclude block only to `exclude`**, the file its caller confined
+/// ([`crate::worktree::confined`]): nothing in the wire looks the file up from `tree`'s `.git`
+/// again, so what was checked is what is written.
+pub fn wire_to(plane: &Path, tree: &Path, exclude: &Path) -> Wired {
+    struct Unpin;
+    impl Drop for Unpin {
+        fn drop(&mut self) {
+            PINNED.with(|pinned| *pinned.borrow_mut() = None);
+        }
+    }
+    PINNED.with(|pinned| {
+        *pinned.borrow_mut() = Some((tree.to_path_buf(), exclude.to_path_buf()));
+    });
+    let _unpin = Unpin;
+    wire(plane, tree)
+}
+
 /// A path with its `.` and `..` folded lexically. Not `canonicalize`: `commondir` is git's own
 /// `../..`, and resolving would also follow symlinks charter was not asked to follow.
-fn normalise(path: &Path) -> PathBuf {
+pub(crate) fn normalise(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {

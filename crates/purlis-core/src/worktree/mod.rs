@@ -2170,38 +2170,69 @@ pub fn merge(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Merged, 
     merge_at(plane, ws, repo, piece, None)
 }
 
+/// **A branch folder and the exclude file its wire writes, both confined** ([`confined`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confined {
+    /// The folder, as checked.
+    pub folder: PathBuf,
+    /// The workspace clone's own `.git/info/exclude`, checked down to the file: the one file
+    /// [`crate::guest::wire_to`] is to write.
+    pub exclude: PathBuf,
+}
+
 /// **The folder of `piece`, confined for a caller that writes into it** (the contract
 /// [`crate::guest::wire`] states): no relocated worktrees, inside workspace `ws`, and reached
-/// through no link, the same checks [`merge_at`] makes. And the git directory the folder's
-/// `.git` names, through its `gitdir` and then `commondir` (where [`crate::guest::wire`] writes
-/// `info/exclude`), must be the workspace clone's own `.git`, itself confined: a `.git` file
-/// pointing anywhere else is refused. Answers the path that was checked, which is the one to
-/// write through.
+/// through no link, the same checks [`merge_at`] makes. And its git directory: the `gitdir`
+/// its `.git` file names must be inside the workspace, and the common directory that names
+/// (`commondir`) must be the workspace clone's own `.git`, compared as written, links never
+/// resolved. Answers the folder and that clone's `info/exclude`, checked down to the file, which
+/// are the paths to write through ([`crate::guest::wire_to`]).
 ///
 /// A check before the write, as [`merge_at`]'s is: a folder swapped for a link between this
 /// answer and the write is not caught here (`guest::wire` confines each path below the folder
 /// as it opens it, not the folder itself). The answer is not a held handle.
-pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<PathBuf, Refusal> {
+pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Confined, Refusal> {
     relocation_refusal(plane)?;
-    let path = path_for(plane, ws, repo, piece)?;
-    let path = within_workspace(plane, ws, &path)?;
-    let own = within_workspace(plane, ws, &clone_folder(plane, ws, repo)?.join(".git"))?;
-    let common = crate::guest::exclude_file(&path)
-        .and_then(|exclude| exclude.parent()?.parent().map(Path::to_path_buf));
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    };
-    match common {
-        Some(common) if same(&common, &own) => Ok(path),
-        other => Err(Refusal::Outside(confine::Outside::NotInWorkspace {
-            path: other
-                .unwrap_or_else(|| path.join(".git"))
-                .display()
-                .to_string(),
+    let folder = within_workspace(plane, ws, &path_for(plane, ws, repo, piece)?)?;
+    let own = clone_folder(plane, ws, repo)?.join(".git");
+    let outside = |path: &Path| {
+        Refusal::Outside(confine::Outside::NotInWorkspace {
+            path: path.display().to_string(),
             ws: ws.to_string(),
-        })),
+        })
+    };
+    // git writes the plane's real path; the plane as given may be reached through a link above
+    // it (macOS's `/var`), which confinement never judges. Only that prefix is rebased.
+    let real_plane = plane.canonicalize().ok();
+    let as_given = |path: PathBuf| match real_plane
+        .as_deref()
+        .and_then(|real| path.strip_prefix(real).ok())
+    {
+        Some(below) => plane.join(below),
+        None => path,
+    };
+    let dot = folder.join(".git");
+    let named = std::fs::read_to_string(&dot)
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("gitdir:"))
+                .map(|dir| PathBuf::from(dir.trim()))
+        })
+        .ok_or_else(|| outside(&dot))?;
+    let gitdir = as_given(crate::guest::normalise(&folder.join(named)));
+    let gitdir = within_workspace(plane, ws, &gitdir)?;
+    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
+        Ok(common) if !common.trim().is_empty() => {
+            as_given(crate::guest::normalise(&gitdir.join(common.trim())))
+        }
+        _ => gitdir.clone(),
+    };
+    if common != own {
+        return Err(outside(&common));
     }
+    let exclude = within_workspace(plane, ws, &own.join("info").join("exclude"))?;
+    Ok(Confined { folder, exclude })
 }
 
 /// Whether `commit` is a full commit id as git prints one: 40 or 64 lowercase hex digits.

@@ -121,15 +121,16 @@ fn put_back_if_stopped(root: &Path, ws: &str, repo: &str, clone: &pieceupdate::C
 /// with the sentence that names the path and the repair.
 pub(crate) fn wire_in(root: &Path, ws: &str, repo: &str, piece: &str) -> Result<String, String> {
     let _turn = crate::worktrees::turn(root, ws, repo)?;
-    // Confined per guest::wire's contract, and written through the path that was checked.
-    let folder = worktree::confined(root, ws, repo, piece).map_err(|why| why.in_window())?;
+    // Confined per guest::wire's contract, and written through the paths that were checked.
+    let worktree::Confined { folder, exclude } =
+        worktree::confined(root, ws, repo, piece).map_err(|why| why.in_window())?;
     if !folder.is_dir() {
         return Err(format!(
             "The folder of '{piece}' is not there, so there is nothing to wire. Cut the branch's \
              folder again, then wire it."
         ));
     }
-    let wired = purlis_core::guest::wire(root, &folder);
+    let wired = purlis_core::guest::wire_to(root, &folder, &exclude);
     if wired.complete() {
         Ok("This folder has the project's ask rules again.".to_owned())
     } else {
