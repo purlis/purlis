@@ -7755,8 +7755,13 @@ impl HostedSessions {
             Box::new(move |ending| {
                 // Only the program that ended: a chat closed and put back under its number is
                 // another program, which runs on.
+                // Nor is it named any more: a host started again may deal its number to a
+                // program of another chat, which it must not answer by this one's id (#8926).
                 match lock(&running).get_mut(&id) {
-                    Some(chat) if chat.id == ended => chat.process = None,
+                    Some(chat) if chat.id == ended => {
+                        chat.process = None;
+                        chat.chat = None;
+                    }
                     _ => return,
                 }
                 if let Some(relayed) = &relayed {

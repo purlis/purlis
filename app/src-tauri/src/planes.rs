@@ -3114,6 +3114,16 @@ impl Held {
             .collect()
     }
 
+    /// **The chats it holds that no program of theirs runs for** (#8926,
+    /// [`crate::chats::Chats::without_a_program`]): `None` where its record has not been read
+    /// into its chats, not yet or not at all, so which of them sleep is not known.
+    pub(crate) fn without_a_program(&self) -> Option<Vec<crate::chats::NoProgram>> {
+        if matches!(*lock_put_back(self), PutBack::NotAsked | PutBack::Unread) {
+            return None;
+        }
+        self.chats.without_a_program()
+    }
+
     /// **Whether its chats are back**: its record has been put back, every chat tried. Until
     /// then who is open is not known (R-069).
     pub(crate) fn chats_are_back(&self) -> bool {

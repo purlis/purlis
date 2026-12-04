@@ -24,6 +24,7 @@ use purlis_host::standin::StandIns;
 use purlis_session_protocol::session::{self, Answer, OpenChat};
 
 use super::{Project, a_clock, a_project, a_scope, every_folder, on_base, sweeping};
+use crate::chats::NoProgram;
 use crate::hostedsessions::{Connection, Dial, HostedSessions, open_within};
 use crate::planes::Held;
 
@@ -190,6 +191,41 @@ impl InTheHost {
             Arc::clone(clock) as _,
             Limits::default().host_answer_within,
         ))
+    }
+
+    /// The same, the window holding what `asleep` holds as its chats no program runs for
+    /// (#8926): `None` where it does not know its chats yet.
+    fn who_is_open_holding(
+        &self,
+        clock: &Arc<VirtualClock>,
+        asleep: &Arc<Mutex<Option<Vec<NoProgram>>>>,
+    ) -> Arc<crate::sweeper::HostSide> {
+        let asleep = Arc::clone(asleep);
+        Arc::new(
+            crate::sweeper::HostSide::over(
+                Arc::clone(&self.sessions) as _,
+                Arc::clone(clock) as _,
+                Limits::default().host_answer_within,
+            )
+            .holding(move || asleep.lock().unwrap().clone()),
+        )
+    }
+
+    /// A chat the window composes, its start naming no id of its own, under `wanted` where
+    /// given: its number.
+    fn composes(&self, wanted: Option<u32>) -> u32 {
+        use crate::host::SessionHost as _;
+        self.sessions
+            .open(
+                wanted,
+                &crate::host::Opening {
+                    program: Some("/bin/sh".to_owned()),
+                    args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+                    ..crate::host::Opening::default()
+                },
+                &|_| {},
+            )
+            .expect("the chat starts in the host")
     }
 }
 
@@ -459,6 +495,9 @@ fn an_older_session_host_reads_unknown() {
 /// The window's id for the chat it starts in [`a_chat_the_window_composed_is_known_by_its_id`].
 const WINDOW_CHAT: &str = "01J9WINDOWCHAT000000000000";
 
+/// The task chat that claims the second folder ([`claimed_by_an_ended_task`]).
+const ENDED_TASK: &str = "01J9ENDEDTASK0000000000000";
+
 /// The second folder, claimed by a task chat that has ended: open by its id nowhere.
 fn claimed_by_an_ended_task(project: &Project) {
     purlis_core::piececlaim::take(
@@ -469,7 +508,7 @@ fn claimed_by_an_ended_task(project: &Project) {
             piece: "second".to_owned(),
         },
         &purlis_core::pieces::Who {
-            chat: Some("01J9ENDEDTASK0000000000000".to_owned()),
+            chat: Some(ENDED_TASK.to_owned()),
             ..purlis_core::pieces::Who::here(None, None, None)
         },
         None,
@@ -507,12 +546,6 @@ fn a_chat_the_window_composed_is_known_by_its_id() {
             &|_| {},
         )
         .expect("the chat starts in the host");
-    let unnamed_to_the_host = |number| OpenChat {
-        chat: None,
-        number,
-        cwd: None,
-        ended: false,
-    };
     host.answers(Answers::Chats(vec![unnamed_to_the_host(number)]));
     host.sessions.known_as(number, WINDOW_CHAT);
 
@@ -555,5 +588,183 @@ fn a_chat_the_window_composed_is_known_by_its_id() {
     held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
     let swept = until_run(&clock, &held, 2);
     assert_eq!(proposed(&swept), [on_base()], "{swept:?}");
+    drop(project.dir);
+}
+
+/// A chat the host leaves unnamed, running under `number`.
+fn unnamed_to_the_host(number: u32) -> OpenChat {
+    OpenChat {
+        chat: None,
+        number,
+        cwd: None,
+        ended: false,
+    }
+}
+
+/// The ids who is open names its live chats by, with their numbers.
+fn live_of(open: &OpenChats) -> Vec<(String, Option<u32>)> {
+    open.live
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|live| (live.id.clone(), live.chat))
+        .collect()
+}
+
+/// Whether the second folder is proposed for removal with nothing holding it.
+fn second_is_free(swept: &Swept) -> bool {
+    swept
+        .proposed
+        .iter()
+        .any(|(at, removal)| *at == second() && !matches!(removal, Removal::Held { .. }))
+}
+
+/// **A hibernated chat's claimed folder is kept** (#8926): the host forgets a program it
+/// hibernated, so its answer names the chat neither as live nor as standing anywhere. The window
+/// still holds it, and tells who is open so: its claim holds, and so does a folder it stands in.
+/// Where the window does not know its chats yet, a claim of a chat not open by its id is kept.
+#[test]
+fn a_hibernated_chat_s_claimed_folder_is_kept() {
+    let project = a_project();
+    let second_at = a_second_folder(&project);
+    claimed_by_an_ended_task(&project);
+    let (clock, scope) = (a_clock(), a_scope());
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    // The task chat is hibernated: open in the window, with no program in the host.
+    let asleep = Arc::new(Mutex::new(Some(vec![NoProgram {
+        id: Some(ENDED_TASK.to_owned()),
+        number: Some(7),
+        cwd: None,
+    }])));
+    let open = host.who_is_open_holding(&clock, &asleep);
+
+    let known = open.open_chats();
+    assert_eq!(
+        live_of(&known),
+        [(ENDED_TASK.to_owned(), Some(7))],
+        "{known:?}"
+    );
+    assert!(!known.unnamed && !known.unknown, "{known:?}");
+    let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&open) as _));
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    let swept = until_run(&clock, &held, 1);
+    assert!(
+        !second_is_free(&swept),
+        "the hibernated task's claim keeps its folder: {swept:?}"
+    );
+
+    // One with no id, standing in the folder, keeps it by its stand.
+    *asleep.lock().unwrap() = Some(vec![NoProgram {
+        id: None,
+        number: Some(8),
+        cwd: Some(second_at),
+    }]);
+    let stands = open.open_chats();
+    assert!(stands.unnamed, "{stands:?}");
+    held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
+    let swept = until_run(&clock, &held, 2);
+    assert!(!second_is_free(&swept), "{swept:?}");
+
+    // The window does not know its chats yet: any claim of a chat not open by its id holds.
+    *asleep.lock().unwrap() = None;
+    let not_yet = open.open_chats();
+    assert!(not_yet.unnamed && !not_yet.unknown, "{not_yet:?}");
+    held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
+    let swept = until_run(&clock, &held, 3);
+    assert!(!second_is_free(&swept), "{swept:?}");
+
+    // None asleep: the ended task's claim holds nothing, and both may go.
+    *asleep.lock().unwrap() = Some(Vec::new());
+    held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
+    let swept = until_run(&clock, &held, 4);
+    assert!(second_is_free(&swept), "{swept:?}");
+    drop(project.dir);
+}
+
+/// **A program that ended is no longer named by its chat's id** (#8926): a host started again
+/// may deal its number to another chat's program, which it answers unnamed, and that is not this
+/// chat.
+#[test]
+fn a_program_that_ended_is_no_longer_named_by_its_chat_s_id() {
+    use crate::host::SessionHost as _;
+    let project = a_project();
+    let clock = a_clock();
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    let open = host.who_is_open(&clock);
+    let (ended, ends) = mpsc::channel();
+    let ended = Mutex::new(ended);
+    host.sessions.when_one_ends(Arc::new(move |number, _| {
+        let _ = ended.lock().unwrap().send(number);
+    }));
+    let number = host.composes(None);
+    host.sessions.known_as(number, WINDOW_CHAT);
+    host.answers(Answers::Chats(vec![unnamed_to_the_host(number)]));
+    assert_eq!(
+        live_of(&open.open_chats()),
+        [(WINDOW_CHAT.to_owned(), Some(number))]
+    );
+
+    assert_eq!(host.sessions.stop_every_program(), 1);
+    assert_eq!(
+        ends.recv_timeout(std::time::Duration::from_secs(30)),
+        Ok(number),
+        "its program ends"
+    );
+
+    let after = open.open_chats();
+    assert!(after.unnamed, "{after:?}");
+    assert_eq!(live_of(&after), [], "{after:?}");
+    drop(project.dir);
+}
+
+/// **A chat closed and started again under its number is unnamed until it is told again**
+/// (#8926): the name was the program's, and the new program is another.
+#[test]
+fn a_chat_started_again_under_its_number_is_unnamed_until_it_is_known_again() {
+    use crate::host::SessionHost as _;
+    let project = a_project();
+    let clock = a_clock();
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    let open = host.who_is_open(&clock);
+    let number = host.composes(None);
+    host.sessions.known_as(number, WINDOW_CHAT);
+    host.sessions.close(number).expect("it closes");
+
+    assert_eq!(host.composes(Some(number)), number, "under the same number");
+    host.answers(Answers::Chats(vec![unnamed_to_the_host(number)]));
+    let again = open.open_chats();
+    assert!(again.unnamed, "{again:?}");
+    assert_eq!(live_of(&again), [], "{again:?}");
+
+    const ANOTHER: &str = "01J9ANOTHERCHAT00000000000";
+    host.sessions.known_as(number, ANOTHER);
+    let known = open.open_chats();
+    assert!(!known.unnamed, "{known:?}");
+    assert_eq!(live_of(&known), [(ANOTHER.to_owned(), Some(number))]);
+    drop(project.dir);
+}
+
+/// **A name told for a number that runs nothing is kept nowhere** (#8926): a program started
+/// under that number later is unnamed.
+#[test]
+fn a_name_told_for_a_number_that_runs_nothing_is_kept_nowhere() {
+    use crate::host::SessionHost as _;
+    let project = a_project();
+    let clock = a_clock();
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    let open = host.who_is_open(&clock);
+    host.sessions.known_as(41, WINDOW_CHAT);
+
+    let number = host.composes(Some(41));
+    assert_eq!(number, 41);
+    host.answers(Answers::Chats(vec![unnamed_to_the_host(number)]));
+    let later = open.open_chats();
+    assert!(later.unnamed, "{later:?}");
+    assert_eq!(live_of(&later), [], "{later:?}");
     drop(project.dir);
 }

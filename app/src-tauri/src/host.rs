@@ -2249,6 +2249,9 @@ pub(crate) mod pretend {
         fn note_strays(&self, id: u32) {
             lock(&self.seen.terminal).push(format!("noted strays {id}"));
         }
+        fn known_as(&self, id: u32, chat: &str) {
+            lock(&self.seen.terminal).push(format!("known {id} as {chat}"));
+        }
         fn hold(&self, id: u32, still: bool) {
             let said = if still { "held" } else { "let go" };
             lock(&self.seen.terminal).push(format!("{said} {id}"));

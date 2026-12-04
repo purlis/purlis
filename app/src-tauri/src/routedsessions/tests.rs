@@ -1368,6 +1368,40 @@ fn a_chat_on_a_pool_is_named_by_its_pool_and_one_here_by_none() {
     assert_eq!(world.sessions.pool_of(there), None);
 }
 
+/// **Who a chat is reaches the host it runs in** (#8926): a pool's runner for one on a pool,
+/// which answers who is open there, and this machine's host for one here.
+#[test]
+fn who_a_chat_is_is_told_to_the_host_it_runs_in() {
+    let world = a_world();
+    let there = world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap()
+        .number;
+    let here = world
+        .sessions
+        .open(None, &Opening::default(), &|_| {})
+        .unwrap();
+
+    world.sessions.known_as(there, "01J9ONAPOOL000000000000000");
+    world.sessions.known_as(here, "01J9HERE000000000000000000");
+
+    let known = |host: &Pretend| {
+        host.terminal()
+            .into_iter()
+            .filter(|line| line.starts_with("known "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        known(&world.builds),
+        [format!("known {there} as 01J9ONAPOOL000000000000000")]
+    );
+    assert_eq!(
+        known(&world.here),
+        [format!("known {here} as 01J9HERE000000000000000000")]
+    );
+}
+
 /// #2025: the browsers this machine's host kept from before this window reach the put back
 /// through the routing, which every app's project is held through: none was taken back before.
 #[test]
