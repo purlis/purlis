@@ -297,6 +297,7 @@ fn let_through(shapes: &[Shape]) -> (Vec<String>, usize) {
 
 #[test]
 fn the_generator_is_small_enough_to_run_on_every_change_and_holds_every_dimension() {
+    purlis_core::unsteered!();
     let shapes = generated();
     assert_eq!(shapes.len(), 7 * 4 * 9 * 4 * 6, "one line per combination");
     for join in JOINS {
