@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796398188711,
+  "lastUpdate": 1796400664674,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68712,6 +68712,48 @@ window.BENCHMARK_DATA = {
             "value": 100.4972065,
             "unit": "ms",
             "extra": "median of 5 runs: 100.035, 100.303, 100.497, 100.791, 102.297 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "43e975b54008f9e1e990b9acbcb605feb5b6a3ad",
+          "message": "#8940's should-fixes: production wiring tested, the missed prompt re-checked under the board's hold (#8957)\n\n* Dispatch: a task is stopped on a sandbox block's Notice only while its ask is open (#8904)\n\nA task was told to its dispatching chat as waiting on a block's Notice while\nno ask was in the Inbox and it kept running commands: the mark asked only for\nthe turn count and a Waiting board. It now needs an open (not quiet) ask, and\nthe task's next pre-tool line clears it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZY166G2DX72YSSZG5JZMZN\nPurlis-Persona: steward\n\n* Keep a task stopped on a block while its ask is open; a missed prompt begins its turn (#8904)\n\nRound 2 of #8928. The pre-tool clear in Blocks::called hid real open asks\n(a retried, throttled command; any later call in the turn; a helper's call),\nso it is gone. The real cause, a board left at Waiting because the task's\nUserPromptSubmit was missed after a slow start, is fixed where it happens:\na tool of the chat's own, from the run it adopted, while its turn has ended\nis heard as that prompt, through the listener's own report path (not\nrecorded). A block that raised no ask no longer writes \"an ask raised\" or\nsets the mark at the writer.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M904EP2WBCPY2KHYGG938KEC\nPurlis-Persona: steward\n\n* Tests for #8940's should-fixes, seen red: the missed-prompt wiring removed and the block twin past the throttle (#8904)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90CMGN5S6VNRVS7E02ZBJV8\nPurlis-Persona: steward\n\n* Keep the red commit building: the missed-prompt wiring is a no-op, not deleted (#8904)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90CMGN5S6VNRVS7E02ZBJV8\nPurlis-Persona: steward\n\n* A missed prompt is re-checked under the board's hold, and the tests' wiring is back (#8904)\n\nThe listener begins the turn whose prompt was missed again, and the block twin goes through the throttle: the two tests CI saw red on the commit before now pass.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90CMGN5S6VNRVS7E02ZBJV8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T15:31:41Z",
+          "tree_id": "2b199efdc51c1af42086b2bed6a03cf846ace0c0",
+          "url": "https://github.com/purlis/purlis/commit/43e975b54008f9e1e990b9acbcb605feb5b6a3ad"
+        },
+        "date": 1796400656370,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6907570000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.685, 0.688, 0.691, 0.703, 0.725 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3166305,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.096, 16.256, 16.317, 16.387, 16.651 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8591765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.270, 100.637, 100.859, 101.671, 102.055 ms"
           }
         ]
       }
