@@ -792,6 +792,9 @@ impl Lexer {
                         self.braces_read_to = self.braces_read_to.max(self.instream.i);
                         self.instream.i = mark.at;
                         self.pushback_chars = mark.pushed;
+                        // `mark.len` is a byte length taken right after the `{` was pushed, and
+                        // the token never shrinks below it while the mark lives, so this cut is on
+                        // a char boundary. `String::truncate` panics off one: keep that true.
                         self.token.truncate(mark.len);
                         (self.bare, self.start, quoted) = (mark.bare, mark.start, mark.quoted);
                         self.braces = 0;
