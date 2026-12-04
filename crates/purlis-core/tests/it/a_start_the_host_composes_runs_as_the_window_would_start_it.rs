@@ -98,6 +98,11 @@ struct Host {
     armed: RefCell<Option<Vec<session::ArmedSkill>>>,
     /// What the start said the chat started without here (#2977).
     not_there: RefCell<Option<session::SkillsNotThere>>,
+    /// What opens the chat's forge streams, where this host opens them (#8734).
+    #[cfg(unix)]
+    opens: Option<purlis_session_protocol::forge::Opens>,
+    /// What the start held with the chat's confinement (#8734).
+    held: RefCell<Vec<Box<dyn std::any::Any + Send + Sync>>>,
 }
 
 impl Beside for Host {
@@ -132,6 +137,15 @@ impl Beside for Host {
 
     fn not_there(&self, not: session::SkillsNotThere) {
         *self.not_there.borrow_mut() = Some(not);
+    }
+
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        self.opens.clone()
+    }
+
+    fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
+        self.held.borrow_mut().push(held);
     }
 }
 
@@ -844,20 +858,113 @@ fn composed_with(
     kit: &Kit,
     host: &dyn Beside,
 ) -> Result<Launch, String> {
-    let start = asking(|_| {});
+    composed_starting(project, &asking(|_| {}), ready, kit, host)
+}
+
+/// [`composed_with`], for `start`.
+fn composed_starting(
+    project: &Project,
+    start: &StartProgram,
+    ready: purlis_core::start::Ready,
+    kit: &Kit,
+    host: &dyn Beside,
+) -> Result<Launch, String> {
     hoststart::compose_ready(
         &Starting {
             root: project.root(),
             number: 3,
-            start: &start,
+            start,
             reporting: None,
-            started_by: "terminal",
+            started_by: "remote-link",
             prompt_key: None,
         },
         ready,
         kit,
         host,
     )
+}
+
+/// A start on a runner, carrying its forge route on the desktop (#8734).
+#[cfg(unix)]
+fn on_a_runner_with_its_forge_route() -> StartProgram {
+    use purlis_session_protocol::forge::{Forwarded, Repo, RepoKind};
+    asking(|start| {
+        start.forge = Some(Forwarded {
+            sentinel: "purlis-sentinel-of-the-run".into(),
+            ca: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n".into(),
+            hosts: vec!["github.com".into()],
+            repos: vec![Repo {
+                host: "github.com".into(),
+                owner: "purlis".into(),
+                name: "purlis".into(),
+                kind: RepoKind::GitHub,
+            }],
+        });
+    })
+}
+
+/// **#8734: a chat on a runner whose host opens no forge streams is wired to no route**, and
+/// keeps what it had: its confinement plans no forge door, and nothing is held with it.
+#[cfg(unix)]
+#[test]
+fn a_runner_chat_whose_host_opens_no_forge_streams_is_wired_to_no_route() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+
+    composed_starting(
+        &project,
+        &on_a_runner_with_its_forge_route(),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+
+    assert_eq!(host.confined.borrow().len(), 1, "one confinement");
+    assert_eq!(host.confined.borrow()[0].forge, None);
+    assert!(host.held.borrow().is_empty());
+}
+
+/// **#8734: a chat on a runner whose host opens forge streams is wired to doors of its own**,
+/// held with its confinement: its proxy hands the route's hosts to a loopback door with the
+/// run's hand-off, as a desktop chat's proxy hands them to the desktop's. Binds its doors, so
+/// it runs where a test may bind.
+#[cfg(unix)]
+#[test]
+fn a_runner_chat_whose_host_opens_forge_streams_is_wired_to_doors_held_with_its_confinement() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let opens: purlis_session_protocol::forge::Opens = std::sync::Arc::new(|_| {
+        let (near, _far) = std::os::unix::net::UnixStream::pair()?;
+        Ok(near)
+    });
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        opens: Some(opens),
+        ..Host::default()
+    };
+
+    composed_starting(
+        &project,
+        &on_a_runner_with_its_forge_route(),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+
+    let forge = host.confined.borrow()[0]
+        .forge
+        .clone()
+        .expect("its proxy hands its forge hosts to its doors");
+    assert_eq!(forge.hosts, ["github.com"]);
+    assert!(forge.door.is_loopback());
+    assert!(!forge.handoff.is_empty());
+    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
 }
 
 /// #2636: the line a sandboxed Claude Code start is composed with is read as Claude Code's own
