@@ -595,11 +595,6 @@ impl Blocks {
     /// ended and the same agent made this next call. Each is answered once, for the proxy's
     /// board to give up, so the one timeout path withdraws its ask and writes its block.
     pub fn called(&self, call: &purlis_core::hookwire::ToolCall) -> Vec<String> {
-        // A command it runs after a block's Notice went up is no wait on that Notice (#8904):
-        // the ask stays in the Inbox, and the chat is not stopped on it.
-        if call.tool_hook.starts_with("pretooluse") {
-            self.noticed().remove(&call.chat);
-        }
         let mut calls = self.calls();
         let mine = calls.entry(call.chat).or_default();
         // A call comes back, or the harness's own check refused it: either way it is over.
@@ -916,8 +911,10 @@ impl Blocks {
     /// went up in the turn its board counts as `turn` now, that turn has ended (`waiting`),
     /// and an ask the person answers is still open for it (#8904): never a block that raised
     /// none, one only read back, or one whose ask has gone. A new turn, a start again (whose
-    /// count begins anew), a command it runs after the Notice, an answer and an end each move
-    /// it on.
+    /// count begins anew), an answer and an end each move it on. A command it runs in the turn
+    /// the Notice went up in does not: a retried command, a read or a helper's call leaves the
+    /// person's ask standing. A turn its own run began that the app heard no prompt for is a
+    /// new turn (`hooks::a_prompt_it_missed`).
     pub fn waits_on_a_notice(&self, session: u32, turn: u32, waiting: bool) -> bool {
         // Let go of `noticed` before the asks are read: never two of these locks at once.
         let raised = self.noticed().get(&session) == Some(&turn);

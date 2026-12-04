@@ -129,6 +129,84 @@ fn the_window_is_told_a_chat_is_stopped_on_its_prompt_until_its_turn_ends() {
 }
 
 #[test]
+fn a_tool_its_own_run_begins_after_its_turn_ended_is_heard_as_the_prompt_the_app_missed() {
+    // #8904: a task's board stayed at Waiting while it ran commands, its prompt lost after a
+    // slow start. No harness runs a tool of its own outside a turn.
+    use purlis_core::doing::{Kind, Said};
+    use purlis_core::hookwire::Doing;
+    use purlis_core::state::{Event, Waits};
+    let line = |agent: Option<&str>, speaker, doing| Doing {
+        chat: 7,
+        doing,
+        agent: agent.map(str::to_owned),
+        speaker,
+    };
+    let began = || Said::Began {
+        kind: Kind::Command,
+        name: None,
+    };
+    let hooks = claude_code_chat(7);
+    // Mid-turn, nothing was missed.
+    assert!(a_prompt_it_missed(&hooks.board, &line(None, ours(), began())).is_none());
+    apply(
+        &hooks.board,
+        &hooks.plane,
+        &adopted(7, Event::Stop),
+        Waits::default(),
+    );
+    let turns = hooks.board().turns(7);
+
+    // A helper's tool, a nested harness's, a tool that came back and a helper begun are no
+    // turn of the chat's own.
+    for not_its_own in [
+        line(Some("helper-1"), ours(), began()),
+        line(None, speaker(9999, OUR_CONVERSATION), began()),
+        line(
+            None,
+            ours(),
+            Said::Ended {
+                kind: Some(Kind::Command),
+            },
+        ),
+        line(
+            None,
+            ours(),
+            Said::Began {
+                kind: Kind::Helper,
+                name: None,
+            },
+        ),
+    ] {
+        hooks.doing_as_the_socket_does(&not_its_own);
+        assert_eq!(hooks.board().state(7), purlis_core::state::State::Waiting);
+    }
+
+    hooks.doing_as_the_socket_does(&line(None, ours(), began()));
+
+    assert_eq!(hooks.board().state(7), purlis_core::state::State::Running);
+    assert_eq!(hooks.board().turns(7), turns + 1, "a turn counted");
+    // Once: the turn it began is running.
+    assert!(a_prompt_it_missed(&hooks.board, &line(None, ours(), began())).is_none());
+}
+
+#[test]
+fn a_chat_stopped_on_its_prompt_has_missed_no_prompt_when_a_tool_begins() {
+    // #1601 owns that case: the tool about to run may be the call the prompt asks about.
+    use purlis_core::doing::{Kind, Said};
+    let (hooks, _) = stopped_on_its_prompt(7);
+    let began = purlis_core::hookwire::Doing {
+        chat: 7,
+        doing: Said::Began {
+            kind: Kind::Command,
+            name: None,
+        },
+        agent: None,
+        speaker: ours(),
+    };
+    assert!(a_prompt_it_missed(&hooks.board, &began).is_none());
+}
+
+#[test]
 fn a_tool_of_its_own_that_came_back_takes_a_chat_past_its_prompt() {
     // #1601: the person answered the prompt in the task's own pane, which no hook says.
     use purlis_core::doing::{Kind, Said};
