@@ -112,8 +112,8 @@ fn ended_tcp(mut stream: TcpStream) -> bool {
 
 #[test]
 fn a_chats_doors_are_in_a_folder_only_its_user_opens() {
-    use std::os::unix::fs::PermissionsExt;
     purlis_core::unsteered!();
+    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let (opens, _told) = window();
     let (doors, _) =

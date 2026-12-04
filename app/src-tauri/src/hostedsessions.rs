@@ -560,7 +560,7 @@ fn ignores_its_forge_route(
     version: purlis_session_protocol::version::Version,
     carried: bool,
 ) -> bool {
-    carried && version < session::CARRIES_FORGE_ROUTE && !std::hint::black_box(true)
+    carried && version < session::CARRIES_FORGE_ROUTE
 }
 
 /// **Whether a host lists every program it holds for the window on a link** (`ProgramsOf`,
