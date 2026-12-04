@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use purlis_core::dispatchplace::OpenChats;
-use purlis_core::forge::budget::VirtualClock;
+use purlis_core::forge::budget::{SystemClock, Time as _, VirtualClock};
 use purlis_core::sweep::child::{self, Outcome};
 use purlis_core::sweep::deleter::{Deleter, HeldWalk};
 use purlis_core::sweep::intent::StateRecords;
@@ -125,7 +125,7 @@ impl Bench {
             plane,
             state,
             project_state,
-            clock: VirtualClock::new(1_764_000_000_000, 0),
+            clock: VirtualClock::new(START, 0),
             rename: Scripted::default(),
             handed: Handed::default(),
             limits: Limits::default(),
@@ -214,8 +214,13 @@ impl Bench {
             &[OsString::from(mark.to_string())],
             deleter,
             &self.limits,
-            jiff::Timestamp::now(),
+            self.now(),
         )
+    }
+
+    /// Now on the bench's clock.
+    pub fn now(&self) -> jiff::Timestamp {
+        at(self.clock.wall())
     }
 
     /// The kinds of `mark`'s lines.
@@ -245,7 +250,15 @@ impl Bench {
 
 /// A timestamp's text for a line appended by hand.
 pub fn ts() -> String {
-    jiff::Timestamp::now().to_string()
+    at(START).to_string()
+}
+
+/// Where every bench's clock starts, in milliseconds since the epoch.
+pub const START: u64 = 1_764_000_000_000;
+
+/// The time `ms` milliseconds after the epoch.
+pub fn at(ms: u64) -> jiff::Timestamp {
+    jiff::Timestamp::from_millisecond(i64::try_from(ms).unwrap()).unwrap()
 }
 
 /// **A spawn spy** (the queue's `Spawner` seam): it records each command and answers it with
@@ -351,12 +364,11 @@ impl purlis_core::sweep::queue::Spawner for Spy {
     }
 }
 
-/// A mark's id no other in the test holds: its time now, its random part a count.
+/// A mark's id no other in the test holds: its time the clocks' start, its random part a count.
 pub fn fresh() -> ulid::Ulid {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let ms = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap();
     ulid::Ulid::from_parts(
-        ms,
+        START,
         u128::from(COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)),
     )
 }
@@ -409,15 +421,17 @@ pub fn driven_for(
 ) -> purlis_core::sweep::queue::Passed {
     let poll = u64::try_from(limits.deleter_poll.as_millis()).unwrap();
     let beyond = u64::try_from(limits.deleter_runs_at_most.as_millis()).unwrap() + 1;
-    let began = std::time::Instant::now();
+    let real = SystemClock::new();
+    let wall = u64::try_from(wall.as_millis()).unwrap();
+    let began = real.monotonic();
     std::thread::scope(|scope| {
         let pass = scope.spawn(|| q.pass());
         while !pass.is_finished() {
             if pending(clock) {
-                if began.elapsed() > wall {
+                if real.monotonic() - began > wall {
                     clock.advance(beyond);
                 } else {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    real.wait_until(real.monotonic() + 1);
                     clock.advance(poll);
                 }
             }

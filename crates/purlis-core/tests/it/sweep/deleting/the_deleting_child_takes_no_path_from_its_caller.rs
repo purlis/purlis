@@ -26,7 +26,7 @@ fn the_deleting_child_takes_no_path_from_its_caller() {
             args,
             &HeldWalk::new(),
             &Limits::default(),
-            jiff::Timestamp::now(),
+            bench.now(),
         )
     };
 

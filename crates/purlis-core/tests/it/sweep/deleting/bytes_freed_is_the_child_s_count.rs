@@ -31,11 +31,7 @@ fn bytes_freed_is_the_child_s_count() {
     };
     assert_eq!(bytes, 300 + 700 + beside, "{out:?}");
     let read = Removed::at(&bench.state)
-        .read(
-            &bench.f.ws,
-            jiff::Timestamp::now(),
-            std::time::Duration::MAX,
-        )
+        .read(&bench.f.ws, bench.now(), std::time::Duration::MAX)
         .unwrap();
     let line = read.entries.iter().find(|e| e.id == mark).unwrap();
     assert_eq!(line.bytes_freed, Some(bytes));

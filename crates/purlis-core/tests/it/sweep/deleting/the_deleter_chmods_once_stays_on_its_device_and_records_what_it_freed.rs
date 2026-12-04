@@ -52,11 +52,7 @@ fn the_deleter_chmods_once_stays_on_its_device_and_records_what_it_freed() {
         .collect();
     assert_eq!(deleted, [bytes]);
     let read = Removed::at(&bench.state)
-        .read(
-            &bench.f.ws,
-            jiff::Timestamp::now(),
-            std::time::Duration::MAX,
-        )
+        .read(&bench.f.ws, bench.now(), std::time::Duration::MAX)
         .unwrap();
     let line = read
         .entries

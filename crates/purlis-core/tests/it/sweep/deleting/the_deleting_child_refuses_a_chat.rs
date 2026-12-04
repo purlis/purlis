@@ -56,7 +56,8 @@ fn the_child_inside_a_chat_s_sandbox() {
         &[mark],
         &HeldWalk::new(),
         &Limits::default(),
-        jiff::Timestamp::now(),
+        // A fixed time: it refuses before it would stamp anything.
+        jiff::Timestamp::from_second(1_764_000_000).expect("a time"),
     );
     println!("CHILD-CODE {}", out.code);
     println!("CHILD-SAID {}", out.said);
@@ -80,10 +81,11 @@ fn answered(out: &std::process::Output) -> (Option<u8>, String) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    // The test harness prints its own `test … ... ` before the child's first line.
     let code = text
         .lines()
-        .find_map(|line| line.strip_prefix("CHILD-CODE "))
-        .and_then(|code| code.trim().parse().ok());
+        .find_map(|line| line.split_once("CHILD-CODE ").map(|(_, code)| code))
+        .and_then(|code| code.split_whitespace().next()?.parse().ok());
     (code, text)
 }
 
