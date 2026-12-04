@@ -19,10 +19,22 @@ use purlis_core::toolgate::{self, Call, Launched, Plane};
 /// The gate's refusal of `cmd` from `root`, in a plane or out of one, from a chat or from a
 /// subagent of one: the four arms a call is judged in.
 fn gate(cmd: &str, root: &Path, in_a_plane: bool, agent: Option<&str>) -> Option<String> {
-    let cwd = root.to_string_lossy().into_owned();
+    gate_from(cmd, root, root, in_a_plane, agent)
+}
+
+/// [`gate`], the call made from `cwd`.
+fn gate_from(
+    cmd: &str,
+    root: &Path,
+    cwd: &Path,
+    in_a_plane: bool,
+    agent: Option<&str>,
+) -> Option<String> {
+    let cwd = cwd.to_string_lossy().into_owned();
+    let plane_root = root.to_string_lossy().into_owned();
     let forges = forge::known_ordered(root);
     let plane = Plane {
-        root: &cwd,
+        root: &plane_root,
         forges: &forges,
         session_dir: "",
         launched: Launched::default(),
@@ -315,6 +327,126 @@ fn an_ordinary_line_passes_and_a_line_that_names_no_vault_keeps_its_verdict() {
             "cat .charter/./config.toml .charter/x/../config.toml",
             // A heredoc read whole inside its `$(…)` (#8759).
             "git commit -m \"$(cat <<'EOF'\\nread .charter/vaults plainly\\nEOF\\n)\"",
+        ],
+        root.path(),
+    );
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}
+
+/// **A read after a directory change, through a link, or below an expansion that climbs is a
+/// read of where it lands** (#8742). The word a reader opens is relative to the folder a `cd`,
+/// `pushd`, `env -C` or `git -C` moved to, in the line or in a subshell of it; where that folder
+/// cannot be known (`cd "$x"`, `cd -`, `popd`), it may be the state folder. A link names its
+/// target once, as an operand of `ln`, and the read through it names no vault. And an expansion
+/// deeper below the state folder climbs back to its vaults when the line spells a `..`.
+#[test]
+fn a_read_reached_through_a_directory_change_a_link_or_a_climb_is_refused() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            // A directory change, then a word only the shell completes.
+            "cd .charter; cat v*/f.json",
+            "cd .purlis && cat \"$d\"/f.json",
+            "cd .charter && cat $d/f.json",
+            "pushd .charter; cat v*/f.json",
+            "pushd .charter/vaults; cat *",
+            "env -C .charter cat v*/f.json",
+            "(cd .charter; cat v*/f.json)",
+            "cd .charter; echo \"$(cat v*/f.json)\"",
+            "cd .charter/workspaces; cat ../v*/f.json",
+            "cd .c*; cat vaults/f.json",
+            // A directory that cannot be known, then a word that names a vault from there.
+            "cd \"$x\"; cat vaults/f.json",
+            "cd \"$x\" && cat ../vaults/f.json",
+            "cd -; cat vaults/f.json",
+            "popd; cat vaults/f.json",
+            "pushd +1; cat vaults/f.json",
+            "cd *; cat vaults/f.json",
+            // git run from the state folder.
+            "git -C .charter diff --no-index vaults/f.json /dev/null",
+            "git -C .purlis -C vaults grep --no-index -e x",
+            "cd .charter && git -C vaults diff --no-index f.json /dev/null",
+            // A link to a vault, made on the line.
+            "ln -s .charter/vaults v; cat v/f.json",
+            "ln -s \"$PWD/.charter/vaults\" v",
+            "ln .purlis/vaults/f.json g",
+            "ln -sf .charter v; cat v/vaults/f.json",
+            "cd .charter; ln -s vaults v",
+            "ln -s ../vaults .charter/workspaces/v",
+            "link .charter/vaults/f.json g",
+            // An expansion below the state folder, and a `..` on the line.
+            "ws=../vaults; cat .charter/workspaces/$ws/f.json",
+            "for ws in ../vaults; do cat .purlis/workspaces/$ws/f.json; done",
+            "ws=../vaults; cat .charter/workspaces/${ws}/f.json",
+            "ws=../vaults; cd .charter/workspaces/$ws && cat f.json",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+}
+
+/// A call made from inside the state folder (a chat that moved there on an earlier call) opens
+/// its relative words from there (#8742).
+#[test]
+fn a_read_from_a_call_standing_in_the_state_folder_is_read_from_there() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let state = root.path().join(".charter");
+    let arms = [
+        (false, None),
+        (true, None),
+        (true, Some("sub-1")),
+        (false, Some("sub-1")),
+    ];
+    let passed: Vec<(&str, bool, Option<&str>)> = ["cat vaults/f.json", "cat v*/f.json", "cat *"]
+        .into_iter()
+        .flat_map(|cmd| arms.map(|(plane, agent)| (cmd, plane, agent)))
+        .filter(|(cmd, plane, agent)| gate_from(cmd, root.path(), &state, *plane, *agent).is_none())
+        .collect();
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+    let refused: Vec<(&str, String)> = ["cat config.toml", "ls", "cat *.toml"]
+        .into_iter()
+        .filter_map(|cmd| {
+            arms.into_iter()
+                .find_map(|(plane, agent)| gate_from(cmd, root.path(), &state, plane, agent))
+                .map(|why| (cmd, why))
+        })
+        .collect();
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}
+
+/// The ordinary lines beside #8742's: a directory change that reads no vault from where it
+/// lands, an unknown directory read from by a word that names none, a link to an ordinary file,
+/// and an expansion below the state folder on a line that climbs nowhere.
+#[test]
+fn a_directory_change_or_a_link_that_reaches_no_vault_passes() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let refused = refused(
+        &[
+            "cd .purlis/workspaces && ls",
+            "cd .charter && cat config.toml",
+            "cd .charter; cat *.toml",
+            "cd .charter/workspaces; cat */workspace.md",
+            "cd \"$DIR\" && cat README.md",
+            "cd \"${DIR:-.}\" && cat README.md",
+            "cd - && git status",
+            "pushd crates; cargo test; popd",
+            "popd; cat README.md",
+            "cd crates/purlis-core && cargo test -j 3",
+            "cat .purlis/workspaces/$ws/workspace.md",
+            "cd .charter/workspaces/$ws && cat workspace.md",
+            "ln -s ../target t",
+            "ln -s .charter/config.toml c",
+            "ln -sf \"$PWD/tools/x.sh\" bin/x",
+            "git -C .purlis status",
+            "git -C crates/purlis-core log --oneline -- src/vaults.rs",
+            "git log a..b; cat .purlis/workspaces/x/workspace.md",
+            // Found by the replay of real lines: a folder that only holds the state folder's
+            // letters, and git's patterns from a folder held in a variable.
+            "cd ~/Library/Logs/dev.purlis.app && for f in a*.log; do grep -c x $f; done",
+            "git -C $R grep -n \"browser_reach::\" HEAD -- crates",
         ],
         root.path(),
     );

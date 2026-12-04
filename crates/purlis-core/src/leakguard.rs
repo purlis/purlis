@@ -54,7 +54,14 @@
 //! * a relocation is followed however it is spelled — `cd`, `pushd`, and a wrapper's own
 //!   `env -C` / `sudo --chdir=`. The last of those was a live bypass: the value used to be read
 //!   only to be thrown away, which let a flag do exactly what the `cd` branch had been written
-//!   to stop.
+//!   to stop. A word read from where the shell moved is read as the shell completes it there
+//!   (`cd <state folder>` then a glob or an expansion), and from the call's own directory when
+//!   that is inside the state folder; where the shell moved somewhere it cannot know (`cd -`,
+//!   `popd`, a directory in a variable), a later word that names a secret from the state folder
+//!   is refused. A `git -C` moves git's words the same way, a link to a secret is refused, and
+//!   an expansion below the state folder on a line that spells a `..` may climb to the vaults
+//!   (#8742). A link made earlier is the sandbox's: this reads text, and never resolves a path
+//!   on disk for a text arm.
 //!
 //! # Three defects this port found in the frozen Python
 //!
@@ -109,12 +116,19 @@ const READERS: [&str; 16] = [
     "rg", "ag", "awk", "sed",
 ];
 
-/// Builtins that relocate the shell for every LATER segment — `_CHDIR_BUILTINS`.
+/// Builtins that relocate the shell for every LATER segment — `_CHDIR_BUILTINS`, with `popd`.
 ///
 /// `pushd` is `cd` with a stack, and following only `cd` made `pushd .charter/vaults && cat
-/// x.json` a one-word bypass. `popd` is deliberately absent: it returns somewhere this parser
-/// cannot know, and forgetting `here` there would be the fail-OPEN direction.
-const CHDIR_BUILTINS: [&str; 2] = ["cd", "pushd"];
+/// x.json` a one-word bypass. `popd`, `cd -` and a `pushd` that turns the stack go somewhere this
+/// parser cannot know: the shell is then taken to stand in [`UNKNOWN_DIR`], and a later read is
+/// asked as if from the state folder (#8742). Forgetting `here` there, as the Python did, was
+/// the fail-OPEN direction.
+const CHDIR_BUILTINS: [&str; 3] = ["cd", "pushd", "popd"];
+
+/// Where the shell stands after a move this cannot follow (`cd -`, `popd`): the variable the
+/// shell reads for `cd -`, so that it is spelt as an expansion, and every place joined onto it
+/// is one too (#8742).
+const UNKNOWN_DIR: &str = "$OLDPWD";
 
 /// charter itself, by every name it has had — `_CHARTER_PROGS`, widened with `purlis` (RN-3).
 /// Kept because this is a security guard and the cost of an extra alternative is one string,
@@ -366,6 +380,13 @@ pub const READ_REASON: &str = "reads a vault/secret file directly (would print p
      `purlis … secret exec --env NAME=<key> -- <cmd>`, or `--file ENVVAR=<key>` for a tool \
      that needs a path — and do not read a materialised copy back either: no guard covers a \
      path you chose.";
+
+/// The refusal of a link (`ln`, `link`) whose target names a vault/secret path (#8742): a later
+/// read through the link opens the vault without naming it, and a link made by an earlier
+/// command is not on the line at all.
+pub const LINK_REASON: &str = "links to a vault/secret path: a read through the link would \
+     print plaintext without naming the vault. Use `purlis … secret exec --env NAME=<key> -- \
+     <cmd>`, or `--file ENVVAR=<key>` for a tool that needs a path.";
 
 /// `i` as CPython's `(?i)` reads it: the letter, and the two Turkic spellings the `regex`
 /// crate's simple case folding leaves out.
@@ -1541,6 +1562,7 @@ pub(crate) fn read_by_the_arms(cmd: &str, cwd: &str, state_dir: &Path) -> Option
         let mut at = Inward {
             cwd,
             state_dir,
+            line: Line::of(cmd, cwd),
             budget,
             functions: Vec::new(),
             function_sources: Sources::default(),
@@ -1561,10 +1583,37 @@ pub const UNREAD_NEAR_A_VAULT_REASON: &str = "names a vault/secret path and runs
 /// How many directories [`leak_reason`] reads a substitution's command from.
 const RELOCATIONS: usize = 8;
 
+/// What a whole command tells about where its relative paths are opened from, beyond the
+/// directories its `cd`s name (#8742).
+#[derive(Clone, Copy)]
+struct Line<'a> {
+    /// The call's own directory, where it stands inside the state folder (a chat that moved
+    /// there on an earlier call): a relative path is opened from it too.
+    cwd_in_state: Option<&'a str>,
+    /// The command holds a `..` somewhere: an expansion below the state folder may then climb
+    /// back to its vault folder (`.charter/workspaces/$ws/f.json`, `ws=../vaults`).
+    climbs: bool,
+}
+
+impl<'a> Line<'a> {
+    fn of(cmd: &str, cwd: &'a str) -> Self {
+        let in_state = cwd.split('/').any(|seg| {
+            crate::names::STATE_DIR
+                .spellings()
+                .any(|name| seg.eq_ignore_ascii_case(name))
+        });
+        Line {
+            cwd_in_state: in_state.then_some(cwd),
+            climbs: cmd.contains(".."),
+        }
+    }
+}
+
 /// Where [`leak_reason`] reads substitutions from, and how much more of them it reads.
 struct Inward<'a> {
     cwd: &'a str,
     state_dir: &'a Path,
+    line: Line<'a>,
     budget: usize,
     /// The segments of every function definition in force, from its header on
     /// ([`function_bodies`]), read again from each directory a later text could stand in.
@@ -1658,6 +1707,7 @@ impl Inward<'_> {
                 &sources,
                 start,
                 self.cwd,
+                self.line,
                 self.state_dir,
                 &mut heres,
             ) {
@@ -1686,6 +1736,7 @@ impl Inward<'_> {
                     &self.function_sources,
                     here,
                     self.cwd,
+                    self.line,
                     self.state_dir,
                     &mut elsewhere,
                 ) {
@@ -1752,6 +1803,7 @@ fn reason_in(
     sources: &Sources,
     start: &str,
     cwd: &str,
+    line: Line<'_>,
     state_dir: &Path,
     heres: &mut Vec<String>,
 ) -> Option<String> {
@@ -1810,8 +1862,25 @@ fn reason_in(
         }
         let base = base_lower(&it.prog);
         if !it.prog.is_empty() && CHDIR_BUILTINS.contains(&base.as_str()) {
-            // `cd`/`pushd` relocate the shell for every LATER segment.
-            if let Some(dest) = it.argv.iter().skip(1).find(|a| !a.starts_with('-')) {
+            // `cd`/`pushd`/`popd` relocate the shell for every LATER segment. A lone `-` is no
+            // option: `cd -` goes back to `$OLDPWD`.
+            let dest = it
+                .argv
+                .iter()
+                .skip(1)
+                .find(|a| *a == "-" || !a.starts_with('-'));
+            let lost = match dest {
+                _ if base == "popd" => true,
+                // `pushd` alone, or `pushd +N`, turns the stack.
+                None => base == "pushd",
+                Some(dest) => dest == "-" || (base == "pushd" && dest.starts_with('+')),
+            };
+            if lost {
+                here = UNKNOWN_DIR.to_owned();
+                place = pypath::Normalised::of(UNKNOWN_DIR);
+                wheres.lost();
+                moved = true;
+            } else if let Some(dest) = dest {
                 // `here = join(here, dest)`, in place.
                 if pypath::is_abs(dest) {
                     here.clear();
@@ -1824,6 +1893,28 @@ fn reason_in(
                 moved = true;
             }
             continue;
+        }
+        // `git -C <dir>` runs git from `<dir>`, and its words are paths from there
+        // (`git -C <state folder> diff --no-index <vault file> /dev/null` prints it): each word
+        // after git's own options is opened from it, as a reader's operand is (#8742).
+        if base == "git"
+            && let Some((chdir, at)) = git_chdir(&it.chdir, &it.argv)
+        {
+            let words: Vec<String> = it.argv[at..]
+                .iter()
+                .filter(|w| !w.starts_with('-'))
+                .cloned()
+                .collect();
+            let dirs = &mut Dirs {
+                wheres: &mut wheres,
+                chdir: &chdir,
+                spelt: None,
+                line,
+                guess: false,
+            };
+            if let Some(hit) = opens(&words, dirs, sources) {
+                return Some(hit);
+            }
         }
         // A wrapper's chdir moves THIS program only — `env -C d cat x` leaves the shell where it
         // was — so it layers onto `here` for this segment and does not outlive it.
@@ -1840,6 +1931,8 @@ fn reason_in(
             wheres: &mut wheres,
             chdir: &it.chdir,
             spelt: None,
+            line,
+            guess: true,
         };
 
         // Before the `prog` test, because these opens do not depend on what the program turns
@@ -1905,6 +1998,21 @@ fn reason_in(
         {
             return Some(hit);
         }
+        // A link to a vault path reads nothing itself, but the read through it that follows
+        // names no vault (#8742). Its targets are read as written, from where the shell stands,
+        // and from the link's own folder, which is where a relative target of `ln -s` is
+        // resolved. The link is matched as text and not resolved on disk: one made on the same
+        // line does not exist yet when this runs, and one made earlier is the sandbox's, which
+        // denies the vault by its real path.
+        if (base == "ln" || base == "link")
+            && let Some(hit) = opens(&link_operands(&it.argv), dirs, sources)
+        {
+            return Some(if hit == READ_REASON {
+                LINK_REASON.to_owned()
+            } else {
+                hit
+            });
+        }
         // …and the operand that CONTAINS the vault directory without naming it (#474). The two
         // arms above decide on the TEXT of the operand, so `grep -rn TOKEN .` from the plane
         // root printed every vault file while naming none of them. This one decides on where the
@@ -1948,6 +2056,7 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
     if paths.is_empty() {
         return None;
     }
+    let (line, guess) = (dirs.line, dirs.guess);
     let wheres = match dirs.spelt(sources) {
         Ok(wheres) => wheres,
         Err(why) => return Some(unread(*why)),
@@ -1959,22 +2068,34 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
             .chain(spelling.split_whitespace().map(str::to_owned))
             .collect()
     };
-    let heres: Vec<String> = wheres
-        .iter()
-        .flat_map(|w| words(w))
-        .filter(|here| !here.is_empty())
-        .collect();
+    // Every place, the one the shell started in (empty) too: a call standing in the state
+    // folder opens a relative path from each of them (#8742).
+    let places: Vec<String> = wheres.iter().flat_map(|w| words(w)).collect();
+    let heres: Vec<&String> = places.iter().filter(|here| !here.is_empty()).collect();
     for path in paths {
         let spellings = match sources.spelt(path) {
             Ok(spellings) => spellings,
             Err(why) => return Some(unread(why)),
         };
+        // Written with a glob or an expansion the shell completes, and not quoted away.
+        let completed = sources.magic.contains(path);
         for spelling in spellings.iter() {
             for word in words(spelling) {
+                let opened = Opened {
+                    word: &word,
+                    completed,
+                    climbs: line.climbs,
+                    guess,
+                };
                 if names_a_vault_path(&word)
-                    || heres
-                        .iter()
-                        .any(|here| names_a_vault_path(&pypath::join(here, &word)))
+                    || (completed && line.climbs && crate::plainlead::expands_below_state(&word))
+                    || heres.iter().any(|here| opened.from(here, false))
+                    || line.cwd_in_state.is_some_and(|cwd| {
+                        !pypath::is_abs(&word)
+                            && places
+                                .iter()
+                                .any(|here| opened.from(&pypath::join(cwd, here), true))
+                    })
                 {
                     return Some(READ_REASON.to_string());
                 }
@@ -1982,6 +2103,127 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
         }
     }
     None
+}
+
+/// A word a command opens, as [`opens`] asks where it lands (#8742).
+struct Opened<'a> {
+    word: &'a str,
+    /// It was written with a glob or an expansion the shell completes ([`Sources::magic`]).
+    completed: bool,
+    /// The line spells a `..` ([`Line::climbs`]).
+    climbs: bool,
+    /// From a directory that cannot be known, the word is asked as if from the state folder
+    /// ([`Dirs::guess`]).
+    guess: bool,
+}
+
+impl Opened<'_> {
+    /// Whether the word, opened from the directory `here`, may be a vault/secret file: the path
+    /// they make names one, or, where the shell completes the word, may complete to one
+    /// (`cd .charter; cat v*/f.json`), or climb back to one from below the state folder. Where
+    /// `here` is spelt through an expansion or a glob (`cd "$x"`, `cd -`), it may be the state
+    /// folder itself, or a folder of it, and the word is asked as if opened from there.
+    ///
+    /// From the call's own directory (`inside`), the state folder itself is not a path this
+    /// refuses: a walk of it is [`walks_into_guarded_state`]'s to answer, and its reason says so.
+    fn from(&self, here: &str, inside: bool) -> bool {
+        let word = self.word;
+        let path = pypath::join(here, word);
+        let unknown = here.contains(['$', '`', '*', '?', '[']);
+        if (names_a_vault_path(&path) && !(inside && is_the_state_folder(&path)))
+            || (self.completed && crate::plainlead::could_name_a_secret(&path))
+            || (self.climbs
+                && (self.completed || unknown)
+                && crate::plainlead::expands_below_state(&path))
+        {
+            return true;
+        }
+        if pypath::is_abs(word) || !unknown || !self.guess {
+            return false;
+        }
+        // The `..`s that climb out of a folder of the state folder are stepped over.
+        let rest: Vec<&str> = word
+            .split('/')
+            .skip_while(|seg| matches!(*seg, "" | "." | ".."))
+            .collect();
+        if rest.is_empty() {
+            return false;
+        }
+        // Only a word that names a secret by its letters: one the shell completes, from a
+        // directory it decides too, is the sandbox's, or every `cd "$x" && cat "$f"` is refused.
+        let path = format!(
+            "{}/{}",
+            crate::names::STATE_DIR.newest_old(),
+            rest.join("/")
+        );
+        names_a_vault_path(&path) && !is_the_state_folder(&path)
+    }
+}
+
+/// Whether `path`, normalised, is the state folder itself, under any of its names.
+fn is_the_state_folder(path: &str) -> bool {
+    let path = pypath::normpath(path.trim_end_matches('\n'));
+    let last = path.rsplit('/').next().unwrap_or_default();
+    crate::names::STATE_DIR
+        .spellings()
+        .chain([".edm"])
+        .any(|name| last.eq_ignore_ascii_case(name))
+}
+
+/// Where `git -C` moves git to, layered onto a wrapper's own `chdir`, and the index of the first
+/// word after git's own options; `None` where no `-C` is given. git's options that take a value
+/// as the next word are stepped over with it.
+fn git_chdir(chdir: &str, argv: &[String]) -> Option<(String, usize)> {
+    const VALUED: [&str; 7] = [
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+        "--super-prefix",
+    ];
+    let mut dir = chdir.to_owned();
+    let mut moved = false;
+    let mut at = 1;
+    while let Some(word) = argv.get(at) {
+        if !word.starts_with('-') {
+            break;
+        }
+        if VALUED.contains(&word.as_str()) {
+            if word == "-C"
+                && let Some(to) = argv.get(at + 1)
+            {
+                dir = pypath::join(&dir, to);
+                moved = true;
+            }
+            at += 2;
+        } else {
+            at += 1;
+        }
+    }
+    moved.then(|| (dir, at.min(argv.len())))
+}
+
+/// The paths a link names (`ln`, `link`): each operand, and each operand but the last read from
+/// the last one, and from its folder, where a relative target of a symbolic link is resolved.
+fn link_operands(argv: &[String]) -> Vec<String> {
+    let operands: Vec<&String> = argv
+        .iter()
+        .skip(1)
+        .filter(|w| !w.starts_with('-'))
+        .collect();
+    let mut out: Vec<String> = operands.iter().map(|w| (*w).clone()).collect();
+    if let Some((last, targets)) = operands.split_last() {
+        let folder = last.rsplit_once('/').map_or("", |(folder, _)| folder);
+        for target in targets.iter().filter(|t| !pypath::is_abs(t)) {
+            out.push(pypath::join(last, target));
+            if !folder.is_empty() {
+                out.push(pypath::join(folder, target));
+            }
+        }
+    }
+    out
 }
 
 /// Every spelling of the directory the shell stands in ([`reason_in`]), or why it cannot be
@@ -2009,6 +2251,12 @@ impl Wheres {
         self.moves.push(dest.to_owned());
     }
 
+    /// Notes a move this cannot follow (`cd -`, `popd`): the shell stands in [`UNKNOWN_DIR`].
+    fn lost(&mut self) {
+        self.moves.clear();
+        self.spelt = Ok(vec![UNKNOWN_DIR.to_owned()]);
+    }
+
     /// Every spelling of where the shell stands now.
     fn now(&mut self, sources: &Sources) -> &Result<Vec<String>, paramword::Unread> {
         for dest in std::mem::take(&mut self.moves) {
@@ -2024,6 +2272,10 @@ struct Dirs<'a> {
     wheres: &'a mut Wheres,
     chdir: &'a str,
     spelt: Option<Result<Vec<String>, paramword::Unread>>,
+    line: Line<'a>,
+    /// Where the shell stands somewhere it cannot know, a word is asked as if opened from the
+    /// state folder: false for git's words, which are mostly patterns and revisions (#8742).
+    guess: bool,
 }
 
 impl Dirs<'_> {
@@ -2032,6 +2284,7 @@ impl Dirs<'_> {
             wheres,
             chdir,
             spelt,
+            ..
         } = self;
         spelt.get_or_insert_with(|| {
             let here = wheres.now(sources);
@@ -2060,6 +2313,18 @@ fn joined(
                 dest.clone()
             } else {
                 pypath::join(here, dest)
+            };
+            // Kept as `normpath` spells it, so a run of `cd ../a` with a read after each does
+            // not grow the place each read is joined onto (#8742): unless the shell decides a
+            // part of it, which `..` must not cancel, or it names a vault as written, which the
+            // normal spelling may not.
+            let joined = if joined.is_empty()
+                || joined.contains(['$', '`', '*', '?', '['])
+                || names_a_vault_path(&joined)
+            {
+                joined
+            } else {
+                pypath::normpath(&joined)
             };
             if seen.insert(joined.clone()) {
                 out.push(joined);
@@ -2135,6 +2400,10 @@ struct Sources {
     /// sources: an operand that is only part of a word (`--body-file=…`, `-F a=@…`) is read
     /// from its quotes too (#8657 round 3).
     by_tail: HashMap<String, Vec<Option<String>>>,
+    /// The text of each word written with a glob outside quotes or an expansion, which the
+    /// shell completes: only such a word is read as one it completes (#8742). Its quotes are
+    /// gone from its text, so `'**'` would read as a glob without this.
+    magic: std::collections::HashSet<String>,
     /// What [`Sources::spelt`] has answered.
     spelt: std::cell::RefCell<HashMap<String, SpeltOnce>>,
 }
@@ -2151,7 +2420,7 @@ impl Sources {
     fn of_text(text: &str) -> Self {
         // A backtick is a `$(` too, so the test is after it is read as one (#8693 round 4:
         // `env -C .charter`true` cat vaults/f.json`).
-        if !text.contains('$') && !text.contains('`') {
+        if !text.contains(['$', '`', '*', '?', '[']) {
             return Self::default();
         }
         let text = shellseg::unbacktick(text);
@@ -2171,6 +2440,9 @@ impl Sources {
                 continue;
             };
             let source: String = written.iter().collect();
+            if crate::plainlead::written_to_be_completed(&source) {
+                out.magic.insert(t.text.clone());
+            }
             if !source.contains('$') {
                 continue;
             }
@@ -2249,6 +2521,7 @@ impl Sources {
                 }
             }
         }
+        self.magic.extend(other.magic.iter().cloned());
         self.spelt.borrow_mut().clear();
     }
 

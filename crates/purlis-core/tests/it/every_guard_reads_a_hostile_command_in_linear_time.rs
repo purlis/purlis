@@ -224,6 +224,29 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("cd ${x:-a}; cat ${y:-b}; ", b)),
         ),
         (
+            // A read is asked from where a `cd` into the state folder lands, from a directory a
+            // `cd -` or a `popd` loses, through a link and from a `git -C` (#8742).
+            "directory changes into the state folder, lost again, before reads and links",
+            Box::new(|b| {
+                fill(
+                    "cd .charter/workspaces; cat ../w*/x.md; cd -; ln -s a b/c; \
+                     git -C d -C e log f/g; popd; cat README.md; ",
+                    b,
+                )
+            }),
+        ),
+        (
+            // Every read path is walked for an expansion below the state folder, on a line
+            // that climbs (#8742).
+            "long read paths on a line that climbs",
+            Box::new(|b| {
+                fill(
+                    "cd ../a; cat .purlis/workspaces/w/a/b/c/d.md $x/y/../z/.purlis-x/$y; ",
+                    b,
+                )
+            }),
+        ),
+        (
             "a program a default writes, again and again",
             Box::new(|b| fill("${x:-git} status; ", b)),
         ),

@@ -467,6 +467,16 @@ unchanged. No verdict loosened.
   folder's own name with a blank (`.char ter/vaults/x.json`), so no tier-1 trigger fires on
   them, and they keep the backstop's sentence.
 
+**And a read from where the line, or the call, stands (#8742).** The leak guard reads a path a
+command opens from the directory a `cd`, `pushd`, `env -C` or `git -C` moved to, and from the
+call's own directory when that is inside the state folder; a word the shell completes there (a
+glob or an expansion written outside single quotes) is read as one that may complete to a
+secret. One key moved, `lr`, from `null` to the read refusal, on six generated rows, 77, 757, 939,
+1372, 1752 and 1814. Each is recorded from the probe directory that is the state folder itself,
+and each opens, from there, a word the shell completes (`gh release create "a $(env) b"`, an
+asset named by `$'…'`, a `$(…)` handed to `tee`). The frozen Python never read a path against the
+call's directory. No other key moved, and no verdict loosened.
+
 ## The session recording
 
 Re-record with:
