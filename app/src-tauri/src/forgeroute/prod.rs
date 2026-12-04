@@ -563,4 +563,158 @@ mod tests {
         .unwrap();
         assert_eq!(tip("parent", "task/work"), None);
     }
+
+    /// **[`ChatGate`], slice G's source as the route's gate, at its own seam** (#8959; journey J4
+    /// runs with no gate): a run is given the chosen account's token for a repo its **project's**
+    /// clones hold, confirmed by id, only once it is enrolled with that project, and nothing once
+    /// it leaves. Another run, or a run enrolled with a project that has no such clone, is given
+    /// nothing. The sign-in, the trust and the confirmation are the real records, under a temp
+    /// config root; the forge that answers the sign-in is a stand-in.
+    #[test]
+    fn the_chat_gate_serves_a_run_its_projects_confirmed_clone_only_while_it_is_enrolled() {
+        use purlis_core::forge::Kind as ForgeKind;
+        use purlis_core::forge::accounts::Method;
+        use purlis_core::forge::confirmed::Candidate;
+        use purlis_core::forge::route::HostScope;
+        purlis_core::unsteered!();
+        const TOKEN: &str = "chat-GATE-seam-8959";
+
+        /// A forge that says whose token it is.
+        struct WhoAmI;
+        impl purlis_core::forge::transport::Transport for WhoAmI {
+            fn send(
+                &self,
+                _: &purlis_core::forge::Forge,
+                _: &purlis_core::forge::transport::Call,
+            ) -> Result<purlis_core::forge::transport::Reply, purlis_core::forge::transport::NoAnswer>
+            {
+                Ok(purlis_core::forge::transport::Reply {
+                    code: 0,
+                    out: r#"{"login": "octocat"}"#.to_string(),
+                    err: String::new(),
+                    status: Some(200),
+                    headers: Vec::new(),
+                })
+            }
+            fn check_auth(
+                &self,
+                _: &purlis_core::forge::Forge,
+            ) -> Result<(), purlis_core::forge::ForgeError> {
+                Ok(())
+            }
+        }
+
+        let scope = HostScope::for_a_test();
+        let config = tempfile::tempdir().unwrap();
+        let home = config.path();
+        let plane_dir = tempfile::tempdir().unwrap();
+        let plane = std::fs::canonicalize(plane_dir.path()).unwrap();
+        let clone = plane.join("workspaces/ws/app");
+        std::fs::create_dir_all(&clone).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["remote", "add", "origin", "https://github.com/acme/app.git"][..],
+        ] {
+            let ran = purlis_core::forklock::output(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&clone),
+            )
+            .unwrap();
+            assert!(ran.status.success(), "git {args:?}: {ran:?}");
+        }
+
+        // The person signs in, trusts the clone and confirms its repo by id for that account.
+        let granted = purlis_core::forge::oauth::Answer::of(
+            200,
+            &format!(
+                r#"{{"access_token": "{TOKEN}", "token_type": "bearer", "scope": "{}"}}"#,
+                accounts::needed(ForgeKind::GitHub).join(",")
+            ),
+        )
+        .granted()
+        .unwrap();
+        let reach = |_: &purlis_core::forge::Forge,
+                     _: Arc<dyn purlis_core::forge::http::TokenSource>|
+         -> Result<
+            Arc<dyn purlis_core::forge::transport::Transport>,
+            purlis_core::forge::ForgeError,
+        > { Ok(Arc::new(WhoAmI)) };
+        let client_id = purlis_core::forge::registration::on(ForgeKind::GitHub, "github.com")
+            .expect("github.com has purlis's registration")
+            .client_id;
+        let account = accounts::sign_in_with_grant(
+            &scope,
+            home,
+            accounts::keyring_at(home).as_ref(),
+            &reach,
+            ForgeKind::GitHub,
+            "github.com",
+            granted,
+            Method::Device,
+            client_id,
+        )
+        .unwrap();
+        purlis_core::forge::gitcredential::remote::record_for_a_test(
+            home,
+            &clone,
+            "github.com/acme/app",
+        )
+        .unwrap();
+        confirmed::confirm(
+            &scope,
+            home,
+            &clone,
+            &Candidate {
+                kind: ForgeKind::GitHub,
+                host: "github.com".into(),
+                path: "acme/app".into(),
+                repo_id: 77,
+            },
+            &account,
+            &confirmed::application_of(home, &account).unwrap(),
+        )
+        .unwrap();
+
+        let gate = ChatGate::new(ChatRoute::new(&scope, home));
+        let request = |run: &str| CredentialRequest {
+            kind: Kind::GitHub,
+            host: "github.com".into(),
+            port: 443,
+            repo_id: Some(77),
+            chat: ChatId::new(run),
+            repo: "acme/app".into(),
+        };
+        assert!(
+            gate.credential(&request("run-1")).is_err(),
+            "a run not enrolled is given nothing"
+        );
+
+        gate.enrol("run-1", &plane);
+        let given = gate
+            .credential(&request("run-1"))
+            .expect("an enrolled run is given the chosen account's token");
+        assert_eq!(given.account.as_deref(), Some(account.id.as_str()));
+        assert_eq!(given.secret.into_inner(), TOKEN);
+        assert!(
+            gate.credential(&request("run-2")).is_err(),
+            "another run of the same project is not enrolled"
+        );
+        let elsewhere = tempfile::tempdir().unwrap();
+        gate.enrol("run-3", elsewhere.path());
+        assert!(
+            gate.credential(&request("run-3")).is_err(),
+            "a run of a project without the clone is given nothing"
+        );
+
+        gate.leave("run-1");
+        assert!(
+            gate.credential(&request("run-1")).is_err(),
+            "a run that left is given nothing"
+        );
+        assert!(matches!(
+            gate.refused(&request("run-1"), b"bad credentials"),
+            purlis_core::forge::proxy::CredentialRefused::SignInAgain
+        ));
+    }
 }

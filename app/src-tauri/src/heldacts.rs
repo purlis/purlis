@@ -254,6 +254,16 @@ impl HeldActState {
         *self.sign_in.lock().unwrap_or_else(PoisonError::into_inner) = Some(check);
     }
 
+    /// Whether something reads the second sign-in a held CI-file push waits on: for a test of
+    /// what sets it.
+    #[cfg(test)]
+    pub fn checks_sign_ins(&self) -> bool {
+        self.sign_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
     fn context(&self) -> Option<Arc<dyn HeldContext>> {
         self.context
             .lock()

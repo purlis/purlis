@@ -12970,6 +12970,10 @@ mod blocks_are_never_asks;
 /// pushes it (#7685).
 mod held_ci_pushes;
 
+/// The context a project's held acts read, put in place for the project the window holds
+/// (`forgewiring::context_in`, #8959).
+mod held_acts_context;
+
 /// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
 mod merge_tidies_after;
 
