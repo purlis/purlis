@@ -260,3 +260,97 @@ fn pull_brings_the_clone_up_to_its_remote_and_never_over_uncommitted_changes() {
         "mine, not committed\n"
     );
 }
+
+/// **Wire again never writes through a link out of the workspace** (M2, R-300): a folder that
+/// was swapped for a link to somewhere else is refused, and nothing is written there.
+#[cfg(unix)]
+#[test]
+fn wire_again_never_writes_through_a_link_out_of_the_workspace() {
+    let (dir, root, _clone, _origin) = plane();
+    std::fs::create_dir_all(root.join(".claude")).unwrap();
+    std::fs::write(
+        root.join(".claude/settings.json"),
+        r#"{"permissions":{"deny":["Bash(rm -rf /)"]}}"#,
+    )
+    .unwrap();
+    let added = worktree::add(&root, "alpha", "thing", "piece", None).unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    // A repository of its own, so a wire that reached it would have somewhere to hide files.
+    git(&outside, &["init", "-q", "-b", "main", "."]);
+    std::fs::rename(&added.path, dir.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&outside, &added.path).unwrap();
+
+    let said = wire_in(&root, "alpha", "thing", "piece");
+
+    assert!(said.is_err(), "{said:?}");
+    let written: Vec<_> = std::fs::read_dir(&outside)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name != ".git")
+        .collect();
+    assert_eq!(
+        written,
+        Vec::<std::ffi::OsString>::new(),
+        "nothing written outside"
+    );
+    assert_eq!(
+        git(&outside, &["status", "--porcelain", "--ignored"]),
+        "",
+        "nothing hidden there either"
+    );
+}
+
+/// **A pull that stops on a conflict puts the clone back** (M2, R-300): the window has no
+/// Continue or Abort, so the clone is never left part-way through a rebase.
+#[test]
+fn a_pull_that_stops_on_a_conflict_puts_the_clone_back() {
+    let (dir, root, clone, origin) = plane();
+    let other = dir.path().join("other");
+    git(
+        dir.path(),
+        &["clone", "-q", &origin.display().to_string(), "other"],
+    );
+    std::fs::write(other.join("README.md"), "theirs\n").unwrap();
+    git(&other, &["commit", "-q", "-am", "theirs"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    std::fs::write(clone.join("README.md"), "mine\n").unwrap();
+    git(&clone, &["commit", "-q", "-am", "mine"]);
+    let mine = git(&clone, &["rev-parse", "HEAD"]);
+
+    let pulled = pull_in(&root, "alpha", "thing");
+
+    assert!(pulled.is_err(), "{pulled:?}");
+    assert!(
+        purlis_core::gitstate::stopped(&clone).is_none(),
+        "the clone is not left part-way: {pulled:?}"
+    );
+    assert_eq!(git(&clone, &["rev-parse", "HEAD"]), mine);
+    assert_eq!(git(&clone, &["symbolic-ref", "--short", "HEAD"]), "main");
+}
+
+/// **Merge when checks pass is pinned to the folder's own commit** (M2, R-300): the forge's
+/// head is taken only where it is the branch's commit here; a commit pushed since is refused.
+#[test]
+fn merge_when_checks_pass_takes_only_the_commit_the_folder_has() {
+    let (_dir, root, clone, _origin) = plane();
+    let added = worktree::add(&root, "alpha", "thing", "piece", None).unwrap();
+    commit(&added.path, "fix");
+    let here = git(&added.path, &["rev-parse", "HEAD"]);
+
+    assert_eq!(
+        at_the_folder_s_commit(&clone, &added.branch, &here, "#12"),
+        Ok(())
+    );
+    let pushed_since = "f".repeat(40);
+    let refused = at_the_folder_s_commit(&clone, &added.branch, &pushed_since, "#12");
+    assert_eq!(
+        refused,
+        Err(
+            "Not set to merge: #12 is at a commit this folder does not have, pushed since. Look \
+             at what was pushed, then press Merge when checks pass again."
+                .to_owned()
+        )
+    );
+    assert!(at_the_folder_s_commit(&clone, "no-such-branch", &here, "#12").is_err());
+}

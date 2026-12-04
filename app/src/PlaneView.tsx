@@ -6980,7 +6980,7 @@ export const PlaneView = memo(function PlaneView({
         if (found.data === null)
           return {
             ok: false,
-            refused: `${branch} is part of no change, so there is none to land.`,
+            refused: `${branch} is part of no change, so there is none to land. Use Merge instead.`,
           };
         const change = found.data;
         const asked = await askLand(plane, workspace, change, repo);

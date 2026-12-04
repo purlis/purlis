@@ -503,15 +503,37 @@ pub fn change_of(plane: &Path, top: &Path) -> Option<String> {
 }
 
 /// **The change `branch` of `repo` in workspace `ws` belongs to** (M2, R-611): the one whose
-/// record has a member for that repo on that branch. Read from the change records alone, never
-/// stored, and starting no process, so the Repos view's model and every merge carrier's refusal
-/// read the same answer (R-279). `None` where no change names it.
+/// record has a member for that repo on that branch, and whose landing log records no landing
+/// of that member yet: once it has landed with its change, the branch is no change's any more.
+/// Read from the change records and their landing logs alone, never stored, and starting no
+/// process, so the Repos view's model and every merge carrier's refusal read the same answer
+/// (R-279). `None` where no change names it, and where the records cannot be read (the row
+/// then offers no landing; the refusal refuses on that, [`merge_alone_refused`]).
 pub fn change_of_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
-    crate::change::store::read_all(plane, ws)
+    change_of_branch_read(plane, ws, repo, branch)
+        .ok()
+        .flatten()
+}
+
+/// [`change_of_branch`], or why the workspace's change records could not be listed.
+fn change_of_branch_read(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+) -> Result<Option<String>, crate::change::store::Unread> {
+    let listing = crate::change::store::read_all(plane, ws);
+    if let Some(unread) = listing.unread {
+        return Err(unread);
+    }
+    Ok(listing
         .records
         .into_iter()
-        .find(|record| record.member(repo).is_some_and(|m| m.branch == branch))
-        .map(|record| record.change)
+        .filter(|record| record.member(repo).is_some_and(|m| m.branch == branch))
+        .find(|record| {
+            !crate::change::landing::landings(plane, ws, &record.change).contains_key(repo)
+        })
+        .map(|record| record.change))
 }
 
 /// **The words a merge of a change's branch on its own is refused with** (M2, R-611, D21.1):
@@ -530,7 +552,16 @@ pub fn not_merged_alone(change: &str) -> String {
 /// `mergeWorktree` and the task's merge meet it in [`crate::worktree::merge_at`], and
 /// Merge when checks pass before it asks the forge.
 pub fn merge_alone_refused(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
-    change_of_branch(plane, ws, repo, branch).map(|change| not_merged_alone(&change))
+    match change_of_branch_read(plane, ws, repo, branch) {
+        Ok(change) => change.map(|change| not_merged_alone(&change)),
+        // Fails closed: a store that cannot be listed may hold the change this branch is in.
+        Err(unread) => Some(format!(
+            "Not merged: purlis could not read this workspace's changes ({}), so it cannot tell \
+             whether this branch is part of one. Make {} readable, then merge again.",
+            unread.why,
+            unread.path.display()
+        )),
+    }
 }
 
 /// What a commit's trailers claim for one of the provenance keys, read by the one rule every

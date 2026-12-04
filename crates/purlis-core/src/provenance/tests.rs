@@ -880,3 +880,57 @@ fn a_model_as_long_as_one_is_kept_still_fits_beside_every_harness_and_reads_back
     };
     assert_eq!(too_long.trailers(Form::Full)[0], "Assisted-by: claude-code");
 }
+
+/// **A member that landed with its change is no change's any more** (M2, R-611): its landing
+/// recorded, the row offers no Land the change… and a merge of the branch is not refused, so a
+/// branch name the change once used is never held by a finished change.
+#[test]
+fn a_member_that_landed_with_its_change_is_no_change_s_any_more() {
+    let (plane, _clone) = project_with_a_change("main");
+    let at = || merge_alone_refused(plane.path(), "ws", "api", "change/billing-v2");
+    assert_eq!(at(), Some(not_merged_alone("billing-v2")));
+
+    let landed = crate::change::landing::Landing::new(
+        "billing-v2",
+        "api",
+        12,
+        &"a".repeat(40),
+        "merge",
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+    );
+    crate::change::landing::append(plane.path(), "ws", "device", &landed).unwrap();
+
+    assert_eq!(
+        change_of_branch(plane.path(), "ws", "api", "change/billing-v2"),
+        None
+    );
+    assert_eq!(at(), None);
+}
+
+/// **A change store that cannot be listed refuses the merge** (M2, R-611): it may hold the
+/// change this branch is in, so the refusal fails closed and names what to make readable, while
+/// the row, which only offers, offers no landing.
+#[cfg(unix)]
+#[test]
+fn a_change_store_that_cannot_be_listed_refuses_the_merge() {
+    let (plane, _clone) = project_with_a_change("main");
+    let changes = crate::change::store::dir(plane.path(), "ws");
+    let elsewhere = plane.path().join("elsewhere");
+    std::fs::rename(&changes, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &changes).unwrap();
+
+    let refused = merge_alone_refused(plane.path(), "ws", "api", "change/billing-v2")
+        .expect("refused while the changes cannot be read");
+    assert!(
+        refused.starts_with("Not merged: purlis could not read this workspace's changes"),
+        "{refused}"
+    );
+    assert!(
+        merge_alone_refused(plane.path(), "ws", "api", "a-branch-in-no-change").is_some(),
+        "any branch: an unread store can't say it is in none"
+    );
+    assert_eq!(
+        change_of_branch(plane.path(), "ws", "api", "change/billing-v2"),
+        None
+    );
+}

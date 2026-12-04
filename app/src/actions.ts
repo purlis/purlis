@@ -3782,13 +3782,6 @@ export function readOnlyOffers(offers: Offer[], sentence: string | undefined): O
  */
 const piecesBusy = new Map<string, string>();
 
-/**
- * Sends one of a piece's mutating verbs unless one is already on its way for that piece.
- *
- * A second press of the same verb sends nothing and says nothing: the first press's answer is
- * the one to read. A different verb is refused with what the piece is busy with. The hold is
- * let go on every way out, landed, refused or thrown, so a refused verb can be pressed again.
- */
 /** What a Repos act answers in a window with no project, where no Repos view is drawn. */
 const NO_REPOS_VIEW: Ran = {
   ok: false,
@@ -3899,6 +3892,13 @@ export function reposActDoes(act: string, at: ReposActAt): Does | undefined {
   return Object.prototype.hasOwnProperty.call(REPOS_ACTS, act) ? REPOS_ACTS[act](at) : undefined;
 }
 
+/**
+ * Sends one of a piece's mutating verbs unless one is already on its way for that piece.
+ *
+ * A second press of the same verb sends nothing and says nothing: the first press's answer is
+ * the one to read. A different verb is refused with what the piece is busy with. The hold is
+ * let go on every way out, landed, refused or thrown, so a refused verb can be pressed again.
+ */
 function onePerPiece(cut: Cut, doingNow: string, send: () => Promise<Ran>): Ran | Promise<Ran> {
   const key = JSON.stringify([cut.workspace, cut.repo, cut.piece]);
   const busy = piecesBusy.get(key);

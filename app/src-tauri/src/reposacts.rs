@@ -71,7 +71,35 @@ pub(crate) fn pull_in(root: &Path, ws: &str, repo: &str) -> Result<Vec<String>, 
             &mut |line| said.push(line),
         )
     });
+    if code != 0 && put_back_if_stopped(root, ws, repo, &clone) {
+        said.push(Say::Fail(
+            "The pull stopped on a conflict with this clone's own commits, so purlis put the \
+             clone back as it was. Resolve it in a chat in the clone, or pull from a terminal."
+                .into(),
+        ));
+    }
     said_of(code, said)
+}
+
+/// **A pull the window starts never leaves the clone stopped part-way** (the window has no
+/// Continue or Abort for it): where git stopped in the clone, its update is taken back.
+/// Answers whether it was.
+fn put_back_if_stopped(root: &Path, ws: &str, repo: &str, clone: &pieceupdate::CloneAt) -> bool {
+    let Ok(folder) = repofolder::folder(root, ws, repo) else {
+        return false;
+    };
+    if purlis_core::gitstate::stopped(&folder).is_none() {
+        return false;
+    }
+    crate::forgeaccounts::window_git(|| {
+        pieceupdate::update_clone(
+            clone,
+            &UpdateStep::Abort,
+            &pieceupdate::Reach::default(),
+            &mut |_| {},
+        )
+    });
+    purlis_core::gitstate::stopped(&folder).is_none()
 }
 
 /// [`repo_folder_wire_again`], without a runtime: the project's layer written into the folder
@@ -80,9 +108,15 @@ pub(crate) fn pull_in(root: &Path, ws: &str, repo: &str) -> Result<Vec<String>, 
 pub(crate) fn wire_in(root: &Path, ws: &str, repo: &str, piece: &str) -> Result<String, String> {
     let _turn = crate::worktrees::turn(root, ws, repo)?;
     let folder = worktree::path_for(root, ws, repo, piece).map_err(|why| why.in_window())?;
-    if folder.symlink_metadata().is_err() {
+    // Confined before anything is written, as a cut confines its own (guest::wire leaves that
+    // to its caller): a folder reached through a link out of the workspace is never wired.
+    let folder = worktree::confine::within_workspace(root, ws, &folder).map_err(|why| {
+        format!("Not wired: {why}. purlis writes the project's layer only inside the workspace.")
+    })?;
+    if !folder.is_dir() {
         return Err(format!(
-            "The folder of '{piece}' is not there, so there is nothing to wire."
+            "The folder of '{piece}' is not there, so there is nothing to wire. Use New folder \
+             to cut it again."
         ));
     }
     let wired = purlis_core::guest::wire(root, &folder);
@@ -106,6 +140,38 @@ pub(crate) fn check_page_in(
     Ok(pr::checks_page(&on.forge, &on.path, request))
 }
 
+/// **Merge when checks pass is pinned to what the person has** (#1511's rule): the request's
+/// head, `forge_head`, must be `branch`'s own commit in `clone`, never whatever the forge has by
+/// the press, else a commit pushed since would merge unseen.
+pub(crate) fn at_the_folder_s_commit(
+    clone: &Path,
+    branch: &str,
+    forge_head: &str,
+    named: &str,
+) -> Result<(), String> {
+    let here = worktree::git::run(
+        clone,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}^{{commit}}"),
+        ],
+        worktree::git::READ,
+    )
+    .ok()
+    .filter(|run| run.ok())
+    .map(|run| run.line().trim().to_owned());
+    if here.as_deref() == Some(forge_head) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Not set to merge: {named} is at a commit this folder does not have, pushed since. \
+             Look at what was pushed, then press Merge when checks pass again."
+        ))
+    }
+}
+
 /// [`repo_branch_merge_when_checks_pass`], without a runtime: the refusal for a change's
 /// branch first, then `forge`, which asks the forge, only where nothing refused.
 pub(crate) fn merge_when_checks_pass_in(
@@ -115,6 +181,9 @@ pub(crate) fn merge_when_checks_pass_in(
     branch: &str,
     forge: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
+    // In the repo's turn, the refusal and the forge's answer both: a change written for this
+    // branch meanwhile waits for it, as it does for a merge (`merge_piece`).
+    let _turn = crate::worktrees::turn(root, ws, repo)?;
     if let Some(refused) = provenance::merge_alone_refused(root, ws, repo, branch) {
         return Err(refused);
     }
@@ -122,7 +191,8 @@ pub(crate) fn merge_when_checks_pass_in(
 }
 
 /// **The forge asked to merge `branch`'s open request once its checks pass**, pinned to the
-/// head the forge has on it now, so a commit pushed later is never merged unseen
+/// head the forge has on it, and only where that is the branch's own commit in the clone, so a
+/// commit pushed elsewhere is never merged unseen
 /// ([`purlis_core::forge::backend::Requests::request_auto_merge`]).
 fn merge_when_checks_pass_on_the_forge(
     root: &Path,
@@ -153,6 +223,7 @@ fn merge_when_checks_pass_on_the_forge(
     let head = forge
         .head(&caller, &on.path, &request)
         .map_err(|why| why.to_string())?;
+    at_the_folder_s_commit(&clone, branch, &head.sha, &named)?;
     match forge
         .request_auto_merge(&caller, &on.path, &request, &head.sha)
         .map_err(|why| why.to_string())?
