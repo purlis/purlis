@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796417049064,
+  "lastUpdate": 1796418752562,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -8946,6 +8946,126 @@ window.BENCHMARK_DATA = {
             "value": 128,
             "unit": "ms",
             "extra": "median of 10 switches: 135, 134, 125, 119, 140, 124, 125, 142, 129, 127 ms; worst 142 ms; commit 4ee0ebd339ac6703c2e7f635b7832925d02c2a50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d88acbaf87a655b41ebfee2f49be722d97df4557",
+          "message": "Repos view: an open removal mark reaches the model, so a Removing row shows (#8803) (#8929)\n\n* Repos view: an open mark's start and end reach the model, tests first (#8803)\n\nRed tests for R-033 and R-301: a mark's start and end are told to its\nproject's holder, the sweeper keeps each workspace's open marks as last\nheard, and repos_model reads a marked row Removing with its bytes out of\nthe totals, then as before once the mark ends released.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n* Repos view: an open mark's start and end reach the model, so a Removing row shows (#8803)\n\nA removal's marked, released, removed, deleted and set_aside lines, written\nthrough records that know their project's root (every removal path's do),\ntell that root's holder the workspace's open marks as F1.2's view_marks\nreads them (core's marksmoved, in-process, as foldermoved is). The app\nhands them to the project's sweeper as Heard::Marks, kept in Seen.marks,\nand the Repos view's event follows (R-301). The assembly reads them into\neach row's mark, so a marked folder is Removing, in no count and with its\nbytes out of the totals, and reads as before once the mark ends released\n(R-033). Nothing polls.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n* Repos view: a mark not seen written is read with the listing (#8803, review)\n\nThe review found the marks a removal's line tells were the only ones heard:\na mark open before the project was held here, an earlier launch's or\nanother process's, read Finished, and could be offered for removal. Each\nlisting the sweeper hears now reads its workspace's open marks, outside\nthe lock and with no event of its own. marksmoved.rs, left out of the last\ncommit, is in this one, with a test of its letting go. A changelog\nfragment, and the docs say what the code does.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n* Repos view: a mark's telling hands on only its workspace, and every read of the marks is ordered (#8803, review)\n\nThe telling now scans nothing and takes no lock under the claims lock (R-113): records take\nthe teller when built, and a line that changes the view sends only the workspace's name to\nthe sweeper's marks thread. Every read of the open marks, a telling's and each run's, takes a\nnumber before it scans, and a read begun earlier is never kept over a later one (MarksReads),\nso a stale snapshot can neither drop a mark nor bring back a released one. A run reads every\nworkspace's marks in one scan, once recovery has settled. The telling kinds are one list next\nto view_mark (changes_the_view), and all five are tested.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZVBX01PHM9MH6KBM91TQ0D\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T19:16:42Z",
+          "tree_id": "a4b6df95a540f55462bb50c948f6c441e15fa266",
+          "url": "https://github.com/purlis/purlis/commit/d88acbaf87a655b41ebfee2f49be722d97df4557"
+        },
+        "date": 1796418744329,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 42, 43, 41, 41, 43, 39, 37, 44 ms; worst 46 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 43, 43, 42, 45, 45, 42, 44, 42 ms; worst 56 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 49, 45, 51, 49, 52, 46, 51, 66, 52 ms; worst 66 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 50, 48, 49, 50, 49, 45, 50, 54 ms; worst 54 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 36, 44, 41, 43, 37, 41, 44, 39, 44 ms; worst 45 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 310.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 309, 311, 304, 326, 310, 313, 314, 306, 332 ms; worst 332 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 50, 38, 50, 35, 50, 71, 42, 39, 45 ms; worst 71 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 128, 127, 139, 127, 123, 140, 125, 136, 139 ms; worst 140 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 41, 43, 41, 42, 38, 45, 43, 37, 42 ms; worst 50 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 38, 40, 39, 38, 39, 39, 39, 38, 38 ms; worst 51 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 37, 43, 38, 44, 43, 43, 42, 41 ms; worst 44 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 37, 43, 41, 44, 41, 44, 47, 42, 39 ms; worst 47 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 42, 42, 50, 42, 42, 37, 47, 41, 43 ms; worst 50 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 267, 268, 262, 262, 258, 259, 263, 264, 264, 282 ms; worst 282 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 52, 40, 41, 43, 40, 38, 50, 45, 44 ms; worst 52 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 146, 129, 121, 121, 128, 116, 127, 145, 137, 127 ms; worst 146 ms; commit d88acbaf87a655b41ebfee2f49be722d97df4557, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
