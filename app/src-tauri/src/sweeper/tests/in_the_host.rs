@@ -708,11 +708,9 @@ fn a_program_that_ended_is_no_longer_named_by_its_chat_s_id() {
     );
 
     assert_eq!(host.sessions.stop_every_program(), 1);
-    assert_eq!(
-        ends.recv_timeout(std::time::Duration::from_secs(30)),
-        Ok(number),
-        "its program ends"
-    );
+    // Waited for as the host's other answers here are (R-606): a program that never ends hangs
+    // the test, which the runner's own bound ends.
+    assert_eq!(ends.recv(), Ok(number), "its program ends");
 
     let after = open.open_chats();
     assert!(after.unnamed, "{after:?}");
@@ -766,5 +764,100 @@ fn a_name_told_for_a_number_that_runs_nothing_is_kept_nowhere() {
     let later = open.open_chats();
     assert!(later.unnamed, "{later:?}");
     assert_eq!(live_of(&later), [], "{later:?}");
+    drop(project.dir);
+}
+
+/// The sweeper's side of who is open over `host`'s chats, the window answering its `n`th
+/// reading of its chats without a program with `readings[n]` (the last one from then on).
+fn reading_in_turn(
+    host: &InTheHost,
+    clock: &Arc<VirtualClock>,
+    readings: Vec<Option<Vec<NoProgram>>>,
+) -> crate::sweeper::HostSide {
+    let read = std::sync::atomic::AtomicUsize::new(0);
+    crate::sweeper::HostSide::over(
+        Arc::clone(&host.sessions) as _,
+        Arc::clone(clock) as _,
+        Limits::default().host_answer_within,
+    )
+    .holding(move || {
+        let n = read.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        readings[n.min(readings.len() - 1)].clone()
+    })
+}
+
+/// **A chat woken while the host answers keeps what it claimed** (#8926's review): the host
+/// answers before the wake's new program exists, and the wake ends before the window is read
+/// again, its hibernated entry gone. The chat is in neither the host's answer nor that reading,
+/// but it is in the window's reading from before the host was asked: its claim holds. A put back
+/// or a Retry's start has the same shape.
+#[test]
+fn a_chat_woken_while_the_host_answers_keeps_what_it_claimed() {
+    let project = a_project();
+    let clock = a_clock();
+    // The host answers without the woken chat's program: it does not exist yet.
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    let hibernated = NoProgram {
+        id: Some(ENDED_TASK.to_owned()),
+        number: Some(7),
+        cwd: None,
+    };
+    // Asleep when first read, gone from the window's list by its reading after the answer.
+    let open = reading_in_turn(
+        &host,
+        &clock,
+        vec![Some(vec![hibernated]), Some(Vec::new())],
+    );
+
+    let known = open.open_chats();
+
+    assert!(!known.unknown && !known.unnamed, "{known:?}");
+    assert_eq!(
+        live_of(&known),
+        [(ENDED_TASK.to_owned(), Some(7))],
+        "the woken chat is open by its id"
+    );
+    drop(project.dir);
+}
+
+/// **A chat in both of the window's readings is named once** (#8926's review): the readings are
+/// joined, not added up.
+#[test]
+fn a_chat_in_both_readings_of_the_window_is_named_once() {
+    let project = a_project();
+    let clock = a_clock();
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    let asleep = NoProgram {
+        id: Some(ENDED_TASK.to_owned()),
+        number: Some(7),
+        cwd: None,
+    };
+    let open = reading_in_turn(
+        &host,
+        &clock,
+        vec![Some(vec![asleep.clone()]), Some(vec![asleep])],
+    );
+
+    assert_eq!(
+        live_of(&open.open_chats()),
+        [(ENDED_TASK.to_owned(), Some(7))]
+    );
+    drop(project.dir);
+}
+
+/// **Where either of the window's readings does not know its chats, a claim of a chat not open
+/// by its id is kept** (#8926): the reading that knows is not trusted alone.
+#[test]
+fn a_reading_of_the_window_that_does_not_know_its_chats_leaves_who_is_open_unnamed() {
+    let project = a_project();
+    let clock = a_clock();
+    let host = in_the_host(&project, Answers::Chats(Vec::new()));
+    host.holds();
+    for readings in [vec![None, Some(Vec::new())], vec![Some(Vec::new()), None]] {
+        let known = reading_in_turn(&host, &clock, readings.clone()).open_chats();
+        assert!(known.unnamed && !known.unknown, "{readings:?}: {known:?}");
+    }
     drop(project.dir);
 }

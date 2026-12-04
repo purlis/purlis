@@ -619,13 +619,35 @@ fn with_those_without_a_program(
     open
 }
 
+/// **The chats without a program in either of the window's two readings** (#8926's review), each
+/// once. Where either does not know its chats, neither is trusted: `None`.
+fn either_reading(
+    before: Option<Vec<crate::chats::NoProgram>>,
+    after: Option<Vec<crate::chats::NoProgram>>,
+) -> Option<Vec<crate::chats::NoProgram>> {
+    let (mut both, after) = (before?, after?);
+    for chat in after {
+        if !both.contains(&chat) {
+            both.push(chat);
+        }
+    }
+    Some(both)
+}
+
 impl WhoIsOpen for HostSide {
     fn open_chats(&self) -> OpenChats {
         let Some(sessions) = self.sessions.upgrade() else {
             return not_known();
         };
+        // **The window is read before the host is asked, and again after** (#8926's review): a
+        // chat moves between the two readings while the host answers. One woken, put back or
+        // started again by a Retry may have no program yet when the host answers, and leave the
+        // window's list before its second reading; one hibernated may have had its program when
+        // the window was first read. Each is in one of the two readings, so both are kept.
+        let before = (self.without_a_program)();
         let open = self.ask.open_chats(|said| sessions.ask_who_is_open(said));
-        with_those_without_a_program(open, (self.without_a_program)())
+        let after = (self.without_a_program)();
+        with_those_without_a_program(open, either_reading(before, after))
     }
 }
 

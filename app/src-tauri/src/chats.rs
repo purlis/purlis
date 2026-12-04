@@ -1010,6 +1010,9 @@ pub struct Chats {
     /// until then a chat it would put back hibernated is not among [`Self::without_a_program`]
     /// (#8926).
     put_back_begun: AtomicBool,
+    /// Whether the record the launch put back was refused ([`Self::put_back_unread`]): what it
+    /// registered is then not what the chats are, so which of them sleep is not known either.
+    put_back_unread: AtomicBool,
     /// What lets a few of them start at once, across every project.
     gate: Arc<crate::restoring::Gate>,
     /// In a test: the numbers of the launch's chats, in the order each was taken to start
@@ -2009,6 +2012,7 @@ impl Chats {
             would_not_start: Mutex::new(Vec::new()),
             coming: Mutex::new(Vec::new()),
             put_back_begun: AtomicBool::new(false),
+            put_back_unread: AtomicBool::new(false),
             gate: crate::restoring::Gate::shared(),
             #[cfg(test)]
             taken: Mutex::new(Vec::new()),
@@ -9870,6 +9874,13 @@ impl Chats {
         lock(&self.open).insert(number, running);
     }
 
+    /// **Whether the record about to be put back was refused** (#8926's review): told before
+    /// [`Self::begin_put_back`] registers it, so from its first chat to its last, and after,
+    /// [`Self::without_a_program`] does not know. A record read again by a Retry tells it again.
+    pub(crate) fn put_back_unread(&self, refused: bool) {
+        self.put_back_unread.store(refused, Ordering::SeqCst);
+    }
+
     /// **The chats the window holds that no program of theirs runs for** (#8926), each by its
     /// id where it has one, its number and the folder it stands in: one open hibernated or ended
     /// with its runner, and one not back yet, still restoring or waiting to start. The session
@@ -9878,7 +9889,9 @@ impl Chats {
     /// counts. `None` until a launch has registered the chats its record holds: which of them
     /// sleep is not known yet.
     pub(crate) fn without_a_program(&self) -> Option<Vec<NoProgram>> {
-        if !self.put_back_begun.load(Ordering::SeqCst) {
+        if !self.put_back_begun.load(Ordering::SeqCst)
+            || self.put_back_unread.load(Ordering::SeqCst)
+        {
             return None;
         }
         let of = |chat: &Chat, number: Option<u32>| NoProgram {

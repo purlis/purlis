@@ -1829,12 +1829,20 @@ fn a_chats_paste_keys_resizes_and_view_reach_its_host_in_the_order_the_pane_sent
     );
     assert_eq!(closed.answer, Ok(Value::Null));
 
+    // What the pane sent, in the order the host took it: the name the window told the host
+    // its chat by (#8926) is no send of the pane's.
+    let sent = || {
+        host.terminal()
+            .into_iter()
+            .filter(|one| !one.starts_with("known "))
+            .collect::<Vec<_>>()
+    };
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    while host.terminal().len() < 8 && std::time::Instant::now() < deadline {
+    while sent().len() < 8 && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
-        host.terminal(),
+        sent(),
         vec![
             format!("typed {session} \u{1b}[200~pasted\u{1b}[201~"),
             format!("typed {session} x"),
