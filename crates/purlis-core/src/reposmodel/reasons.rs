@@ -201,6 +201,7 @@ fn ahead_unasked(why: &Unasked) -> Reason {
         )
     };
     let said = match why {
+        // A moment, not a deferral: the forge is asked on the sweep's next pass (D28.31, #8152).
         Unasked::NotAskedYet(_) => "purlis has not checked its pull request yet.".to_owned(),
         // The forge's transport: no network, no CLI or a deadline (`forge::Failure::Transport`).
         Unasked::Offline(_) => could_not("the forge could not be reached"),
@@ -222,7 +223,7 @@ fn unread(why: &str) -> Reason {
     // The core's clauses end on the command that clears them ("…: `purlis worktree remove …`
     // clears it"), which stays in the terminal: the cause is said up to the clause that names
     // one, and git's "worktree" never reaches the window (`CONTEXT.md`).
-    let cause = without_commands(why);
+    let cause = without_git_records(&without_commands(why));
     let cause =
         one_line(cause.trim_end_matches('.')).unwrap_or_else(|| "git would not say why".to_owned());
     // EACCES, EPERM and an owner that is not this user's (D28.31): the system's own words.
@@ -232,7 +233,7 @@ fn unread(why: &str) -> Reason {
         "operation not permitted",
         "os error 13",
         "os error 1)",
-        "owner",
+        "dubious ownership",
     ]
     .iter()
     .any(|said| lower.contains(said))
@@ -448,6 +449,7 @@ fn proposed(because: &Because) -> Reason {
         Because::Listed => "Finished. Listed: purlis asks before removing.".to_owned(),
         Because::AnotherWindowSweeps => sweep_said::ANOTHER_WINDOW_SWEEPS.to_owned(),
         Because::NewerVersion => sweep_said::NEWER_VERSION.to_owned(),
+        // The sweep's own words for it, reused, never copied: its `{why}` made one line.
         Because::StateUnwritable(why) => {
             sweep_said::state_unwritable(&one_line(why).unwrap_or_default())
         }
@@ -462,7 +464,7 @@ fn proposed(because: &Because) -> Reason {
 }
 
 /// **A failed removal** (design §3.9): `why` is a `FailWhy`'s words; Try again is its act.
-pub fn failed(why: &str) -> Reason {
+fn failed(why: &str) -> Reason {
     Reason {
         act: Some(Act::TryAgain),
         ..reason(
@@ -474,28 +476,56 @@ pub fn failed(why: &str) -> Reason {
 }
 
 /// A `FailWhy`'s words for a `{why}` slot.
+/// `short` carries the system's or git's own text, so it is said as one plain line, with git's
+/// record of a branch folder named as what it is.
 fn fail_said(why: &crate::sweep::FailWhy) -> String {
-    why.short()
+    let short = why.short();
+    one_line(&without_git_records(&short)).unwrap_or(short)
+}
+
+/// The path where a folder is, said whole as one plain line.
+fn path_said(path: &str) -> String {
+    crate::finished::held::plain(path).unwrap_or_default()
+}
+
+/// **`text` with git's record of each branch folder named as what it is**: a path into
+/// `.git/worktrees/` is git's, never the folder's, and "worktree" is not said on screen
+/// (`CONTEXT.md`, *Piece*).
+fn without_git_records(text: &str) -> String {
+    const RECORDS: &str = ".git/worktrees/";
+    const SAID: &str = "git's record of it";
+    let ends = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | ':' | ',');
+    let mut said = text.to_owned();
+    while let Some(at) = said.find(RECORDS) {
+        let start = said[..at].rfind(ends).map_or(0, |end| end + 1);
+        let end = said[at..].find(ends).map_or(said.len(), |end| at + end);
+        said.replace_range(start..end, SAID);
+    }
+    said
 }
 
 /// **A set-aside entry purlis could not finish** (C70): `why` is a `FailWhy`'s words.
-pub fn set_aside_could_not_finish(why: &str, path: &str) -> Reason {
+fn set_aside_could_not_finish(why: &str, path: &str) -> Reason {
     reason(
         ReasonKind::SetAside,
         format!(
-            "purlis moved this folder aside and could not finish: {}. It is at `{path}`.",
-            why.trim_end_matches('.')
+            "purlis moved this folder aside and could not finish: {}. It is at `{}`.",
+            why.trim_end_matches('.'),
+            path_said(path)
         ),
         None,
     )
 }
 
 /// **A set-aside entry** (design §3.4, C70): the four sentences, each with where it is.
-pub fn set_aside_said(why: &SetAsideWhy, path: &str) -> Reason {
+fn set_aside_said(why: &SetAsideWhy, path: &str) -> Reason {
     let kept = |what: &str| {
         reason(
             ReasonKind::SetAside,
-            format!("purlis kept this folder aside: {what}. It is at `{path}`."),
+            format!(
+                "purlis kept this folder aside: {what}. It is at `{}`.",
+                path_said(path)
+            ),
             None,
         )
     };

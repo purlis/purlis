@@ -335,18 +335,31 @@ pub async fn folder_why_kept(
     ws: String,
     id: String,
 ) -> Result<Vec<Reason>, String> {
-    let read = why_kept(&planes, &plane, &ws, &id)?;
+    let read = why_kept(&planes, &plane, &ws, &id, AskedBy::Window)?;
     crate::answer("folder_why_kept", WHY_KEPT, read).await
 }
 
 /// What [`folder_why_kept`] reads off the window's thread: the row's reasons from the model as
-/// known, and the folder handed to its sweeper to read again. It starts no process (ADR 0086
+/// known, and, asked by the person's window, the folder handed to its sweeper to read again,
+/// once however often it is asked before a run takes it. Asked over a link, it reads only what
+/// is held: a link's handler passes [`AskedBy::Link`]. It starts no process (ADR 0086
 /// 2026-11-27, row A1): the reading is the sweeper's, on its own thread.
+/// Who asked why a folder was kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskedBy {
+    /// The person's own window, through its command.
+    Window,
+    /// A link, served the same read.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no host serves the UI RPC yet"))]
+    Link,
+}
+
 pub(crate) fn why_kept(
     planes: &Planes,
     plane: &PlaneId,
     ws: &str,
     id: &str,
+    by: AskedBy,
 ) -> Result<impl FnOnce() -> Result<Vec<Reason>, String> + Send + 'static, String> {
     let held = planes.held(plane)?;
     let (ws, id) = (ws.to_owned(), id.to_owned());
@@ -362,8 +375,9 @@ pub(crate) fn why_kept(
         else {
             return Ok(Vec::new());
         };
-        if let Some(piece) = &row.piece {
-            held.read_folder_again(&Folder {
+        // A re-read is the person's window's alone: a link reads what is held (F2.1).
+        if let (AskedBy::Window, Some(piece)) = (by, &row.piece) {
+            held.read_folder_once(Folder {
                 ws: ws.clone(),
                 repo: row.repo.clone(),
                 piece: piece.clone(),

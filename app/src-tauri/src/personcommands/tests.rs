@@ -29,11 +29,66 @@ const THE_FIFTEEN: [&str; 15] = [
     "branch_delete_question",
 ];
 
-/// **The trash's readers** (B-7; design §3.5, §7.3), as calls: A3b.1's kept-manifest reader,
-/// A4.1's `trash::leftovers`, and M4's question walk, which walks the set-aside entry again
-/// (`manifest::again`). A name not yet in the tree is looked for all the same, so the ticket
-/// that adds it is held by this test in its own pull request.
-const TRASH_READERS: [&str; 3] = ["kept_manifest(", "leftovers(", "manifest::again("];
+/// **The trash's readers** (B-7; design §3.5, §7.3), as calls: A3b.1's kept-manifest reader (and
+/// `Records::kept_manifest`, which reads it), A4.1's `trash::leftovers`, and the walk of a
+/// set-aside entry again (`manifest::again`). A name not yet in the tree is looked for all the
+/// same, so the ticket that adds it is held by this test in its own pull request.
+const TRASH_READERS: [&str; 3] = ["kept_manifest(", "trash::leftovers(", "manifest::again("];
+
+/// **Where a person command's core entry or a trash reader may be called outside the person's
+/// own commands**, each by its file, the function the call is in, and the call: the removal
+/// path's own steps, and each reader's definition and the `Records` that carry it. Anything
+/// else in any crate fails, so a wrapper added beside one of these, in a file named here, fails
+/// too: its function is not named.
+const MAY_CALL: &[(&str, &str, &str)] = &[
+    (
+        "crates/purlis-core/src/sweep/restore.rs",
+        "folder_restore",
+        "folder_restore(",
+    ),
+    (
+        "crates/purlis-core/src/sweep/trash.rs",
+        "kept_manifest",
+        "kept_manifest(",
+    ),
+    // `Records::kept_manifest`, the trait, its stand-ins, and the records that keep them.
+    (
+        "crates/purlis-core/src/sweep.rs",
+        "kept_manifest",
+        "kept_manifest(",
+    ),
+    (
+        "crates/purlis-core/src/sweep/memory.rs",
+        "kept_manifest",
+        "kept_manifest(",
+    ),
+    (
+        "crates/purlis-core/src/sweep/intent.rs",
+        "kept_manifest",
+        "kept_manifest(",
+    ),
+    (
+        "crates/purlis-core/src/sweep/sweeper.rs",
+        "kept_manifest",
+        "kept_manifest(",
+    ),
+    // The removal path's own steps (design §3.4): step 8's walk, and step 10's.
+    (
+        "crates/purlis-core/src/sweep/removing.rs",
+        "unchanged_since_judged",
+        "manifest::again(",
+    ),
+    (
+        "crates/purlis-core/src/sweep/removing/moving.rs",
+        "through_the_trash",
+        "manifest::again(",
+    ),
+    (
+        "crates/purlis-core/src/sweep/removing/moving.rs",
+        "delete",
+        "kept_manifest(",
+    ),
+];
 
 /// The workspace's root, from the app's crate.
 fn repo() -> PathBuf {
@@ -41,6 +96,22 @@ fn repo() -> PathBuf {
         .join("../..")
         .canonicalize()
         .expect("the repo")
+}
+
+/// **Every place a chat's route could be written** (B-3): every crate of the workspace (the
+/// session host, the browser engine, the terminal and the core among them) and the app.
+fn chat_routes() -> Vec<PathBuf> {
+    let repo = repo();
+    let mut dirs = vec![repo.join("app/src-tauri/src")];
+    let mut crates: Vec<PathBuf> = std::fs::read_dir(repo.join("crates"))
+        .expect("the crates")
+        .flatten()
+        .map(|entry| entry.path().join("src"))
+        .filter(|src| src.is_dir())
+        .collect();
+    crates.sort();
+    dirs.extend(crates);
+    dirs
 }
 
 /// Every Rust source under `dir`, its tests left out.
@@ -55,7 +126,7 @@ fn sources(dir: &Path) -> Vec<PathBuf> {
                 if name != "tests" {
                     stack.push(path);
                 }
-            } else if name.ends_with(".rs") && !name.ends_with("tests.rs") && name != "tests.rs" {
+            } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 found.push(path);
             }
         }
@@ -102,8 +173,11 @@ fn is_the_person_s_alone(source: &str) -> bool {
             .all(|command| person.contains(&command.as_str()))
 }
 
-/// Each place in `dirs`' sources that calls one of `calls`, outside a file of person commands.
+/// **Each place in `dirs`' sources that calls one of `calls`**, outside a file of person
+/// commands and outside [`MAY_CALL`]: `file:line: call (in fn …)`. A call is matched in the code
+/// of a line, never in a comment, and the function it is in is the nearest `fn` above it.
 fn calls_outside_the_person_s_commands(dirs: &[PathBuf], calls: &[String]) -> Vec<String> {
+    let repo = repo();
     let mut found = Vec::new();
     for dir in dirs {
         for path in sources(dir) {
@@ -111,13 +185,23 @@ fn calls_outside_the_person_s_commands(dirs: &[PathBuf], calls: &[String]) -> Ve
             if is_the_person_s_alone(&source) {
                 continue;
             }
+            let file = path
+                .strip_prefix(&repo)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let mut within = String::new();
             for (n, line) in source.lines().enumerate() {
-                if line.trim_start().starts_with("//") {
-                    continue;
+                let code = line.split("//").next().unwrap_or("");
+                if let Some(name) = fn_named(code) {
+                    within = name;
                 }
                 for call in calls {
-                    if line.contains(call.as_str()) {
-                        found.push(format!("{}:{}: {call}", path.display(), n + 1));
+                    let allowed = MAY_CALL.iter().any(|(at, function, named)| {
+                        *at == file && *function == within && named == call
+                    });
+                    if code.contains(call.as_str()) && !allowed {
+                        found.push(format!("{file}:{}: {call} (in fn {within})", n + 1));
                     }
                 }
             }
@@ -126,14 +210,19 @@ fn calls_outside_the_person_s_commands(dirs: &[PathBuf], calls: &[String]) -> Ve
     found
 }
 
-/// Where a chat's routes are written: the app (its hook socket's answers, its chat tools'
-/// handling) and the `purlis` binary (every subcommand, the chat tool server among them).
-fn chat_routes() -> Vec<PathBuf> {
-    let repo = repo();
-    vec![
-        repo.join("app/src-tauri/src"),
-        repo.join("crates/purlis-cli/src"),
-    ]
+/// The name of the function `code` begins, where it begins one.
+fn fn_named(code: &str) -> Option<String> {
+    let (_, rest) = code.split_once("fn ")?;
+    let before = code.split("fn ").next().unwrap_or("");
+    let a_keyword = before
+        .chars()
+        .last()
+        .is_none_or(|c| c.is_whitespace() || c == '(');
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    (a_keyword && !name.is_empty()).then_some(name)
 }
 
 #[test]
@@ -164,20 +253,32 @@ fn no_chat_reaches_the_person_s_commands_every_act_is_the_person_s() {
 
 #[test]
 fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_is_registered() {
-    // A Repos view command the window can invoke is in the registry, with its flag: a new act
-    // the window can invoke and the registry does not name fails here.
+    // A Repos view command the window can invoke, from whichever module, is in the registry
+    // with its flag: one is told by its name, as design §7.3 names them.
+    const REPOS_NAMES: [&str; 9] = [
+        "folder_",
+        "folders_",
+        "branch_delete",
+        "sweep_",
+        "set_aside_",
+        "task_start_anyway",
+        "merge_watch_",
+        "removed_earlier",
+        "proposal_",
+    ];
+    // Commands of other views whose names start the same way.
+    const NOT_THE_REPOS_VIEW: [&str; 2] = [
+        // The opener's check that a folder is a project.
+        "folder_is_a_project",
+        // The inbox's findings set aside.
+        "set_aside_inbox_findings",
+    ];
     let listed = std::fs::read_to_string(repo().join("app/src-tauri/src/ipc_commands.rs"))
         .expect("the command list");
-    let repos_modules = [
-        "reposmodel::",
-        "personcommands::",
-        "mergewatch::",
-        "reposacts::",
-    ];
     let unregistered: Vec<String> = listed
         .lines()
         .map(str::trim)
-        .filter(|line| repos_modules.iter().any(|module| line.starts_with(module)))
+        .filter(|line| line.contains("::") && line.ends_with(','))
         .map(|line| {
             line.trim_end_matches(',')
                 .rsplit("::")
@@ -185,6 +286,8 @@ fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_
                 .unwrap_or("")
                 .to_owned()
         })
+        .filter(|name| REPOS_NAMES.iter().any(|start| name.starts_with(start)))
+        .filter(|name| !NOT_THE_REPOS_VIEW.contains(&name.as_str()))
         .filter(|name| !REGISTRY.iter().any(|entry| entry.name == name))
         .collect();
     assert!(
@@ -195,10 +298,10 @@ fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_
 
 #[test]
 fn no_chat_reaches_the_person_s_commands_by_a_chat_tool_a_hook_s_ask_or_a_subcommand() {
-    // R-319 (b), (c): no chat tool's handling, no answer to a hook's ask and no `purlis`
-    // subcommand calls a person command's core entry; only the person's own commands do. The
-    // subcommands that reach one, which must refuse under a chat's identity, are therefore none
-    // on main: the deleting child joins this route once A4.1 registers its core entry here.
+    // R-319 (b), (c): no chat tool's handling, no answer to a hook's ask, no `purlis`
+    // subcommand and nothing the session host serves calls a person command's core entry, in
+    // any crate; only the person's own commands and the entry's definition do. A subcommand
+    // that reaches one, refused under a chat's identity, is A4.1's deleting child's (#8881).
     let calls: Vec<String> = REGISTRY
         .iter()
         .filter(|entry| entry.person_only)
@@ -254,8 +357,8 @@ fn no_chat_reaches_the_person_s_commands_over_a_link() {
 
 #[test]
 fn no_chat_reaches_the_person_s_commands_the_trash_is_read_only_by_the_person_s_commands() {
-    // R-319 (d), B-7: every call of a trash reader in the app or the binary is in a file of
-    // person commands alone.
+    // R-319 (d), B-7: every call of a trash reader in any crate or the app is in a file of
+    // person commands alone, or one of the removal path's own (`MAY_CALL`).
     let calls: Vec<String> = TRASH_READERS
         .iter()
         .map(|call| (*call).to_owned())

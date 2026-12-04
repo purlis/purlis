@@ -1443,3 +1443,76 @@ fn only_the_asking_window_gets_the_act_result() {
         "the asking window"
     );
 }
+
+/// What `f` logs, as the log's formatter writes it, on this thread.
+fn logged(f: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Kept {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let kept = Kept::default();
+    let writer = kept.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, f);
+    String::from_utf8(kept.0.lock().unwrap().clone()).expect("text")
+}
+
+fn an_act(id: &str) -> purlis_core::reposmodel::changed::ActResult {
+    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied};
+    ActResult {
+        id: id.to_owned(),
+        outcome: ActOutcome::Applied(Applied {
+            removed: vec!["api · secret-name".to_owned()],
+            ..Applied::default()
+        }),
+    }
+}
+
+#[test]
+fn an_act_result_no_window_holds_is_logged_by_its_id_alone() {
+    // R-303: the asking window let the view go; its result is logged by id, never its content.
+    let ours = plane("ours");
+    let (app, _kept) = windows_keeping(&[MAIN]);
+    app.state::<Showing>().in_window(
+        MAIN,
+        Holding {
+            planes: vec![ours.clone()],
+            active: Some(0),
+        },
+    );
+    let event = purlis_core::reposmodel::changed::unmoved(&a_model(1, None))
+        .numbered(ours.as_str().to_owned(), 1);
+    let said = logged(|| {
+        crate::windows::emit_repos_model_changed(
+            app.handle(),
+            &ours,
+            &event,
+            &[(MAIN.to_owned(), an_act("act-7"))],
+        );
+    });
+    assert!(said.contains("act-7"), "{said}");
+    assert!(!said.contains("secret-name"), "{said}");
+}
+
+#[test]
+fn an_act_result_told_as_the_emitter_stops_is_logged() {
+    // R-303: an act told just before the project is let go of has no event to go in.
+    let ours = plane("ours");
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let source = Source::of(a_model(1, None));
+    let emitter = an_emitter(&ours, &clock, &source, sent.sends(), Carried::default());
+    emitter.acted(MAIN, an_act("act-8"));
+    let said = logged(|| drop(emitter));
+    assert!(said.contains("act-8"), "{said}");
+    assert!(!said.contains("secret-name"), "{said}");
+}

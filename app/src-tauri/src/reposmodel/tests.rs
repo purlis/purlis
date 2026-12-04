@@ -694,7 +694,17 @@ fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
 
 /// `folder_why_kept`, asked of `alpha`'s row `id`, driven to its answer on this thread.
 pub(crate) fn why_kept(app: &tauri::App<MockRuntime>, plane: &PlaneId, id: &str) -> Vec<String> {
-    let read = super::why_kept(&app.state::<Planes>(), plane, "alpha", id).expect("held");
+    why_kept_by(app, plane, id, super::AskedBy::Window)
+}
+
+/// [`why_kept`], asked `by`.
+fn why_kept_by(
+    app: &tauri::App<MockRuntime>,
+    plane: &PlaneId,
+    id: &str,
+    by: super::AskedBy,
+) -> Vec<String> {
+    let read = super::why_kept(&app.state::<Planes>(), plane, "alpha", id, by).expect("held");
     tauri::async_runtime::block_on(crate::answer("folder_why_kept", super::WHY_KEPT, read))
         .expect("an answer")
         .iter()
@@ -760,6 +770,56 @@ fn why_kept_of_a_row_not_known_answers_none() {
             .expect("held")
             .folders_read_again(),
         0
+    );
+    drop(project.dir);
+}
+
+/// **A link's `folder_why_kept` reads only what is held** (F2.1): the same answer as the
+/// window's, and no pass of the sweeper; a re-read is the person's window's alone.
+#[test]
+fn a_link_s_why_kept_reads_what_is_held_and_starts_no_pass() {
+    let project = a_project_of(&[("api", &["dirty"])]);
+    std::fs::write(project.folder("api", "dirty").join("a.md"), "one\n").unwrap();
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+
+    let id = id_of("api", "dirty");
+    assert_eq!(
+        why_kept_by(&app, &plane, &id, super::AskedBy::Link),
+        ["Has uncommitted changes (`a.md`). Commit or discard them."]
+    );
+    let held = app.state::<Planes>().held(&plane).expect("held");
+    assert_eq!(held.folders_read_again(), 0, "no pass for a link");
+    drop(project.dir);
+}
+
+/// **Quick asks from the window are one pass** (F2.1): asked five times while the sweeper is
+/// busy, the folder is handed to it once, and one run follows the one under way.
+#[test]
+fn quick_asks_of_why_kept_from_the_window_start_one_pass() {
+    let project = a_project();
+    let (clock, scope, gate) = (a_clock(), a_scope(), Arc::new(Gate::default()));
+    let planes = sweeping(&clock, &scope, &project, Some(&gate));
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    let released = Released(Arc::clone(&gate));
+    gate.until_held();
+
+    let id = id_of("web", "dirty");
+    for _ in 0..5 {
+        why_kept(&app, &plane, &id);
+    }
+    let held = app.state::<Planes>().held(&plane).expect("held");
+    assert_eq!(held.folders_read_again(), 1, "handed once");
+    drop(released);
+    clock.until_waiting(1);
+    assert_eq!(
+        held.sweeper_seen().expect("seen").runs,
+        2,
+        "the open sweep, then one pass"
     );
     drop(project.dir);
 }

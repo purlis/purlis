@@ -120,17 +120,7 @@ fn said(title: Option<&str>, number: Option<u32>) -> String {
 /// characters. `None` where nothing is left to say. What goes is every character
 /// [`crate::worktree::name::unseen`] names, the one test of D28.14's characters.
 pub fn one_line(text: &str) -> Option<String> {
-    // A control character (a line end, a tab, a bell) parts words; what draws as nothing, or
-    // turns the text around, goes.
-    let spaced: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .filter(|c| !crate::worktree::name::unseen(*c))
-        .collect();
-    let words: Vec<String> = purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
+    let words = words_of(text);
     if words.is_empty() {
         return None;
     }
@@ -157,6 +147,27 @@ pub fn one_line(text: &str) -> Option<String> {
     }
     out.push('…');
     Some(out)
+}
+
+/// **Text anyone could write, as one plain line, uncut**: [`one_line`]'s cleaning without its
+/// cap, for what must be said whole, such as the path where a folder was set aside.
+pub fn plain(text: &str) -> Option<String> {
+    let words = words_of(text);
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// The words of `text`: a control character (a line end, a tab, a bell) parts words; what
+/// draws as nothing, or turns the text around, goes.
+fn words_of(text: &str) -> Vec<String> {
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !crate::worktree::name::unseen(*c))
+        .collect();
+    purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

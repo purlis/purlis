@@ -313,6 +313,15 @@ impl Drop for Emitter {
         {
             let _ = thread.join();
         }
+        // An act told as it stopped has no event to go in: said in the log by its id alone,
+        // never dropped unseen (R-303).
+        for (window, result) in std::mem::take(&mut self.state().acts) {
+            tracing::warn!(
+                window = window.as_str(),
+                act = result.id.as_str(),
+                "an act's result was told as the Repos view's events stopped"
+            );
+        }
     }
 }
 

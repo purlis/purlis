@@ -419,12 +419,19 @@ fn no_reason_s_words_say_worktree() {
     }
     // The core's own clauses carry `purlis worktree done` and git's "worktree"; none reaches
     // the window through a reason.
-    let unread = not(NotFinished::Unread(
-        "git would not say what purlis · fix is: run `purlis worktree done`".to_owned(),
-    ));
-    for reason in said(&unread, &Limits::default(), &now()) {
-        if reason.sentence().to_lowercase().contains("worktree") {
-            said_it.push(reason.sentence());
+    // And git's own record of a branch folder, `.git/worktrees/<name>`, is said as what it is.
+    for unread in [
+        not(NotFinished::Unread(
+            "git would not say what purlis · fix is: run `purlis worktree done`".to_owned(),
+        )),
+        not(NotFinished::Unread(
+            "fatal: not a git repository: /p/.git/worktrees/fix".to_owned(),
+        )),
+    ] {
+        for reason in said(&unread, &Limits::default(), &now()) {
+            if reason.sentence().to_lowercase().contains("worktree") {
+                said_it.push(reason.sentence());
+            }
         }
     }
     assert!(said_it.is_empty(), "{said_it:#?}");
@@ -555,6 +562,22 @@ fn an_unread_cause_keeps_its_words_and_loses_only_the_command_that_clears_it() {
           `git status` in it to see."
         ]
     );
+    // Who owns it is the step for git's own refusal of another's folder, and only that: a
+    // cause that names an owner for another reason is git's to explain.
+    assert_eq!(
+        read("detected dubious ownership in repository at /p/x"),
+        [
+            "purlis could not read this folder: detected dubious ownership in repository at \
+          /p/x. Check who owns it."
+        ]
+    );
+    assert_eq!(
+        read("the code owners file is unreadable"),
+        [
+            "purlis could not read this folder: the code owners file is unreadable. Run `git \
+          status` in it to see."
+        ]
+    );
 }
 
 #[test]
@@ -624,5 +647,59 @@ fn a_chat_with_no_title_is_named_by_its_number_unquoted() {
     assert_eq!(
         held("chat 12").sentence(),
         "Chat 12 holds it. Close that chat, or mark the branch done."
+    );
+}
+
+#[test]
+fn a_system_s_or_git_s_cause_and_a_path_are_said_as_one_plain_line() {
+    // `FailWhy::short` carries the system's or git's own text: several lines, bidi controls, and
+    // git's record of a branch folder, which is said as what it is, never as its path.
+    use crate::sweep::FailWhy;
+    let failed =
+        |why: FailWhy| said_with(&finished(Removal::Failed(why)), &Limits::default(), &now());
+    assert_eq!(
+        failed(FailWhy::Git(
+            "error: unable to unlink\nhint: try again".to_owned()
+        )),
+        ["purlis could not remove it: git refused: error: unable to unlink hint: try again."]
+    );
+    assert_eq!(
+        failed(FailWhy::NoPermission(
+            "Permission denied \u{202e}x".to_owned()
+        )),
+        ["purlis could not remove it: purlis may not change it: Permission denied x."]
+    );
+    assert_eq!(
+        failed(FailWhy::Git(
+            "fatal: not a git repository: /p/.git/worktrees/fix".to_owned()
+        )),
+        [
+            "purlis could not remove it: git refused: fatal: not a git repository: git's record \
+          of it."
+        ]
+    );
+    let set_aside = |why: SetAsideWhy| {
+        said_with(
+            &finished(Removal::SetAside {
+                why,
+                path: "/trash/\u{202e}x\nb".to_owned(),
+            }),
+            &Limits::default(),
+            &now(),
+        )
+    };
+    assert_eq!(
+        set_aside(SetAsideWhy::Unexpected),
+        [
+            "purlis kept this folder aside: it found it where it did not expect it. It is at \
+          `/trash/x b`."
+        ]
+    );
+    assert_eq!(
+        set_aside(SetAsideWhy::CouldNotDelete(FailWhy::Git("a\nb".to_owned()))),
+        [
+            "purlis moved this folder aside and could not finish: git refused: a b. It is at \
+          `/trash/x b`."
+        ]
     );
 }
