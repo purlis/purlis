@@ -308,7 +308,10 @@ fn the_terminal_remove_and_a_chat_s_removal_leave_nothing_in_the_trash() {
     ];
     for (path, run) in paths {
         let (f, _, left) = run();
-        assert!(left.steps.contains(&StepKind::GitRemoving), "{path}: {left:?}");
+        assert!(
+            left.steps.contains(&StepKind::GitRemoving),
+            "{path}: {left:?}"
+        );
         assert!(!left.steps.contains(&StepKind::Moved), "{path}: {left:?}");
         let state = purlis_core::appstate::dir(&f.plane).expect("the state");
         let project = purlis_core::names::state(&f.plane);
@@ -320,7 +323,11 @@ fn the_terminal_remove_and_a_chat_s_removal_leave_nothing_in_the_trash() {
                 .map(|entry| entry.file_name())
                 .filter(|name| ulid::Ulid::from_string(&name.to_string_lossy()).is_ok())
                 .collect();
-            assert!(entries.is_empty(), "{path}: {} holds {entries:?}", trash.display());
+            assert!(
+                entries.is_empty(),
+                "{path}: {} holds {entries:?}",
+                trash.display()
+            );
         }
     }
 }

@@ -142,7 +142,9 @@ impl Deleting {
             .name("purlis-deleting".to_owned())
             .spawn(move || deleting(&data, &state, &from));
         if let Err(why) = started {
-            tracing::warn!("purlis: the deleting queue did not start, so it deletes in-process: {why}");
+            tracing::warn!(
+                "purlis: the deleting queue did not start, so it deletes in-process: {why}"
+            );
             return None;
         }
         Some(Self { to })
@@ -175,7 +177,8 @@ fn deleting(data: &Path, state: &Path, from: &mpsc::Receiver<ulid::Ulid>) {
     };
     loop {
         let handed = if queue.waiting().is_empty() {
-            from.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            from.recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         } else {
             from.recv_timeout(limits.deleter_lock_retry)
         };

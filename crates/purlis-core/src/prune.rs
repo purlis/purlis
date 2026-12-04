@@ -406,7 +406,17 @@ pub fn prune(
                     now,
                 );
             }
-            pruned(plane, asked, asker, &isolation, &limits, sizes.as_ref(), trash, now, &mut said)
+            pruned(
+                plane,
+                asked,
+                asker,
+                &isolation,
+                &limits,
+                sizes.as_ref(),
+                trash,
+                now,
+                &mut said,
+            )
         });
         let left = if asked.no_wait {
             foreground.waiting()

@@ -23,8 +23,13 @@ fn a_prune_leaves_a_marked_mark_whose_folder_may_be_in_the_trash() {
     let records = StateRecords::at(&state);
     let moved = mark("fix-moved", 1);
     records.step(&moved, marked(&moved, 1)).unwrap();
-    std::fs::create_dir_all(state.join("trash").join(moved.id.to_string()).join("fix-moved"))
-        .unwrap();
+    std::fs::create_dir_all(
+        state
+            .join("trash")
+            .join(moved.id.to_string())
+            .join("fix-moved"),
+    )
+    .unwrap();
 
     purlis_core::prune::records_for(&g.plane, false, false, now).unwrap();
     let kinds = match records.read(moved.id).unwrap() {

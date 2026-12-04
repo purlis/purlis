@@ -206,7 +206,11 @@ fn a_terminal_prune_deletes_through_the_real_child() {
     };
     // `<home>/Library/Application Support/purlis` on macOS, `<home>/.local/share/purlis` on
     // Linux: the `$HOME` that names the same data home to the prune.
-    let home = data.ancestors().nth(3).expect("a home above it").to_path_buf();
+    let home = data
+        .ancestors()
+        .nth(3)
+        .expect("a home above it")
+        .to_path_buf();
     let p = Project::new();
     let state = purlis_core::appstate::in_data(&data, &p.root);
     // Nothing of this project's is there before it: what it removes is its own.

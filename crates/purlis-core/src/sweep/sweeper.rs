@@ -648,7 +648,10 @@ impl Steps for Real {
         // Through this machine's trash (A4.2's switch, R-622): what it removes moves first, and
         // the marks its workspaces left in the trash are rolled forward, once a run (R-119).
         let records = self.records();
-        let queue = self.deleting.as_deref().map(|queue| queue as &dyn super::Later);
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
         super::here::with_trash_at(&self.plane, &self.state, queue, |trash| {
             run_once_through(
                 pending,
@@ -716,10 +719,16 @@ impl Real {
                 limits: &limits,
             };
             if let Err(why) = super::restore::recover(&with, ws, id) {
-                tracing::warn!("purlis: a restore of {id} cut short waits: {}", why.in_window());
+                tracing::warn!(
+                    "purlis: a restore of {id} cut short waits: {}",
+                    why.in_window()
+                );
             }
         };
-        let queue = self.deleting.as_deref().map(|queue| queue as &dyn super::Later);
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
         let recovered = super::here::with_trash_at(&self.plane, &self.state, queue, |trash| {
             super::recover(
                 &self.plane,

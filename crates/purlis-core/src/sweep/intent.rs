@@ -272,12 +272,12 @@ impl StateRecords {
         let name = id.to_string();
         std::iter::once(&self.state)
             .chain(self.project.as_ref())
-            .any(|root| {
-                match root.join(super::trash::DIR).join(&name).symlink_metadata() {
+            .any(
+                |root| match root.join(super::trash::DIR).join(&name).symlink_metadata() {
                     Ok(_) => true,
                     Err(why) => why.kind() != io::ErrorKind::NotFound,
-                }
-            })
+                },
+            )
     }
 
     /// `<state>`.

@@ -425,7 +425,9 @@ pub async fn worktree_remove(
             &piece,
             force,
             &|| reading.open_chats(),
-            deleting.as_deref().map(|queue| queue as &dyn purlis_core::sweep::Later),
+            deleting
+                .as_deref()
+                .map(|queue| queue as &dyn purlis_core::sweep::Later),
         )
     })
     .await

@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use purlis_core::filelock::Held;
 use purlis_core::sweep::{
     BranchFate, Folder, Mark, Memory, Records, Recovered, RemovedLine, Step, StepKind,
-    Unrecorded, UnreadableMark,
+    UnreadableMark, Unrecorded,
 };
 
 use super::super::manifest::plane_and_folder;
@@ -150,10 +150,14 @@ fn after(died: Died) -> Option<String> {
     let mut wrong = Vec::new();
     let steps = kinds_of(&records, "done");
     // Before anything recovers: the files are somewhere whole, or the record says they went.
-    let in_trash = entries(&bench).iter().any(|entry| whole(&entry.join("done")));
+    let in_trash = entries(&bench)
+        .iter()
+        .any(|entry| whole(&entry.join("done")));
     let deleting = steps.contains(&StepKind::Deleting);
     if !(whole(&done) || in_trash || deleting) {
-        wrong.push(format!("{died:?}: the files are lost before recovery: {steps:?}"));
+        wrong.push(format!(
+            "{died:?}: the files are lost before recovery: {steps:?}"
+        ));
     }
 
     let recovered = recover(&f, &records, &bench);
@@ -211,6 +215,9 @@ fn a_crash_at_any_step_leaves_the_files_or_a_recoverable_mark() {
             }
         }
     }
-    assert!(lines >= 5, "a removal through the trash writes at least five lines: {lines}");
+    assert!(
+        lines >= 5,
+        "a removal through the trash writes at least five lines: {lines}"
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
