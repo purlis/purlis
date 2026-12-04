@@ -598,7 +598,9 @@ fn placed(left: &[crate::host::LeftBrowser]) -> Vec<(Option<&str>, Option<&str>,
         .map(|left| {
             (
                 left.pool.as_deref(),
-                left.runner.as_deref(),
+                left.runner
+                    .as_ref()
+                    .map(crate::host::DrainingRunner::as_str),
                 left.browser.program.as_str(),
             )
         })
@@ -734,7 +736,9 @@ fn a_browser_left_on_a_draining_runner_is_taken_back_and_driven_there() {
         browsers.taken_back(
             &root,
             left.pool.as_deref(),
-            left.runner.as_deref(),
+            left.runner
+                .as_ref()
+                .map(crate::host::DrainingRunner::as_str),
             &left.browser.program,
         );
         let browsed = browsers.act(
@@ -1013,7 +1017,9 @@ fn a_browser_on_a_runner_that_began_to_drain_during_the_put_back_is_taken_back_a
         browsers.taken_back(
             &root,
             left.pool.as_deref(),
-            left.runner.as_deref(),
+            left.runner
+                .as_ref()
+                .map(crate::host::DrainingRunner::as_str),
             &left.browser.program,
         );
         let browsed = browsers.act(
@@ -2333,6 +2339,37 @@ fn a_driverless_browsers_end_followed_with_no_link_ever_open_is_told_as_its_runn
     assert!(!window.to_a_pool("builds").waits_for_a_link(&root));
 }
 
+/// **A driverless browser's end, followed with no link open after the runner it was listed on
+/// already went, is told at once** (#8906's review): no sweep of the runners gone comes again for
+/// that runner, so the follower is not left waiting for one.
+#[test]
+fn a_driverless_browsers_end_followed_after_its_runner_went_is_told_at_once() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = routed_until_moved_off(&pool, &window, &root, Arc::default());
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    sessions.browsers_put_back(&left);
+    sessions.let_go_has_run();
+    window.links_to_pool_end("builds");
+    pool.follows();
+    the_runner_leaves_the_list(&pool, OLD);
+
+    sessions.follow_the_ends_of(&left);
+
+    until(
+        "the routing holds no link for the browser whose runner went",
+        || {
+            sessions.let_go_has_run();
+            !sessions.a_browser_goes_over("builds")
+        },
+    );
+    assert!(!window.to_a_pool("builds").waits_for_a_link(&root));
+}
+
 /// **A host a fetch made after the put back, over a link a browser was taken back over, is let go
 /// of as that browser ends** (#8630 a): the fetch's end keeps it for the browser, and the routing
 /// does not hold it on once the browser has ended.
@@ -2995,9 +3032,8 @@ fn a_chat_lost_on_a_forgotten_pool_is_never_said_lost_with_its_runner() {
             LostChat {
                 with_the_runner: false,
                 pool_forgotten,
-                left_behind_in: None,
-                left_behind_container: None,
-                on: Some(OLD.to_owned()),
+                left_behind: None,
+                on: Some(RunnerName::named(OLD)),
             },
         );
     }
@@ -3393,15 +3429,14 @@ fn a_gone_runner_tells_only_the_chats_lost_on_it_and_only_once() {
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
-                left_behind_in: None,
-                left_behind_container: None,
-                on: Some(on.to_owned()),
+                left_behind: None,
+                on: Some(RunnerName::named(on)),
             },
         );
     }
 
-    let went = |on: Option<&str>| {
-        if on == Some("old") {
+    let went = |on: Option<&RunnerName>| {
+        if on.map(RunnerName::as_str) == Some("old") {
             purlis_core::runners::Whereabouts::Gone
         } else {
             purlis_core::runners::Whereabouts::Kept
@@ -3455,9 +3490,8 @@ fn a_host_let_go_of_as_its_runner_left_the_list_still_marks_the_chats_lost_on_it
         LostChat {
             with_the_runner: false,
             pool_forgotten: false,
-            left_behind_in: None,
-            left_behind_container: None,
-            on: Some(OLD.to_owned()),
+            left_behind: None,
+            on: Some(RunnerName::named(OLD)),
         },
     );
     assert!(
@@ -3534,8 +3568,7 @@ fn a_chat_lost_on_a_host_that_named_no_runner_is_marked_as_its_recorded_runner_g
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
-                left_behind_in: None,
-                left_behind_container: None,
+                left_behind: None,
                 on: None,
             },
         );
@@ -3601,8 +3634,7 @@ fn a_host_let_go_of_marks_a_chat_lost_on_it_whose_host_named_no_runner_by_its_re
         LostChat {
             with_the_runner: false,
             pool_forgotten: false,
-            left_behind_in: None,
-            left_behind_container: None,
+            left_behind: None,
             on: None,
         },
     );
@@ -3944,9 +3976,8 @@ fn a_chat_lost_on_a_runner_since_left_behind_is_told_so_and_one_on_a_gone_runner
             LostChat {
                 with_the_runner: false,
                 pool_forgotten: false,
-                left_behind_in: None,
-                left_behind_container: None,
-                on: Some(on.to_owned()),
+                left_behind: None,
+                on: Some(RunnerName::named(on)),
             },
         );
     }
