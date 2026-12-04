@@ -1066,12 +1066,16 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
         });
     }
     // Where git does not find and read the `.git` purlis found (a `HEAD` that names nothing,
-    // another user's repository, a link purlis will not follow), it does not read as the plane's.
-    let Ok(held) = held_repository(root) else {
-        return every(Committed::Unread {
-            file: None,
-            why: "git does not read the plane's .git as its repository".to_owned(),
-        });
+    // another user's repository, a link purlis will not follow), it does not read as the plane's;
+    // where purlis could not look, it says that (#8978).
+    let held = match held_repository(root) {
+        Ok(held) => held,
+        Err(why) => {
+            return every(Committed::Unread {
+                file: None,
+                why: why.to_owned(),
+            });
+        }
     };
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("git");
@@ -1345,8 +1349,8 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// top and its git directory, to which every git call of a committed read is held, so git never
 /// reads another `.git` than the first one purlis finds up from `root` (git skips one that is
 /// no repository, an empty folder, and goes on up). None where no `.git` stands at or above
-/// `root`, as the walk that looked found it ([`crate::worktree::link::of_own`]); the error where
-/// purlis will not follow the folder's link, or could not look.
+/// `root`, as the walk that looked found it ([`crate::worktree::link::of_own`]); the error, the
+/// sentence that says why, where purlis will not follow the folder's link, or could not look.
 ///
 /// **A clone is one git itself finds and reads at its top**: naming a git directory outright
 /// skips git's ownership check (`safe.directory`), so git is first asked unpinned where its git
@@ -1357,16 +1361,19 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// **And only one the plane's record holds, as found** (#8761): the repository purlis found is
 /// checked after it was found ([`crate::secrets::answers::opened_as_recorded`]), so a `.git` put
 /// there after the check of the record is the error too.
-pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
+pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
     let held = found_repository(root)?;
     if let Some((top, _)) = &held {
-        crate::secrets::answers::opened_as_recorded(root, top).map_err(|_| ())?;
+        crate::secrets::answers::opened_as_recorded(root, top)?;
     }
     Ok(held)
 }
 
+/// What the committed read says where git does not find and read the `.git` purlis found.
+pub(crate) const NOT_GITS: &str = "git does not read the plane's .git as its repository";
+
 /// [`held_repository`], before the repository found is checked against the plane's record.
-fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
+fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
     use crate::worktree::link::{self, Link};
     match link::of_own(root) {
         Ok(Link::Clone { top }) => {
@@ -1376,20 +1383,20 @@ fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
             // top would otherwise never be read as its repository's (#8388).
             let found =
                 crate::worktree::git::run(&top, &["rev-parse", "--absolute-git-dir"], GIT_WAIT)
-                    .map_err(|_| ())?;
+                    .map_err(|_| NOT_GITS)?;
             let same = found.ok()
                 && matches!(
                     (std::fs::canonicalize(found.line()), std::fs::canonicalize(&git_dir)),
                     (Ok(theirs), Ok(ours)) if theirs == ours
                 );
             if !same {
-                return Err(());
+                return Err(NOT_GITS);
             }
             Ok(Some((top, git_dir)))
         }
         Ok(Link::Linked { top, git_dir }) => Ok(Some((top, git_dir))),
         Ok(Link::None) => Ok(None),
-        Err(_) => Err(()),
+        Err(why) => Err(why),
     }
 }
 

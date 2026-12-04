@@ -215,7 +215,12 @@ fn is_commit_id(said: &str) -> bool {
 /// Kept by what it was read from ([`kept`], #7901): read again with `HEAD`, the manifest there,
 /// the upstream fetched and the repository's grafts and shallow file unchanged, it starts no
 /// program.
+///
+/// **Only from the `.git` purlis recorded at an anchored project's root** (#8761, #8978): where
+/// the `.git` there is not the one recorded, no commit of it is the project's, so none turns the
+/// sandbox off, as none of its committed policy is read.
 fn arrival(root: &Path) -> Option<Arrival> {
+    crate::secrets::answers::root_git_as_recorded(root).ok()?;
     let stamp = kept::stamp(root);
     if let Some(arrival) = stamp.as_ref().and_then(|stamp| kept::kept(root, stamp)) {
         return arrival;

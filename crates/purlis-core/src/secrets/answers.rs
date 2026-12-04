@@ -2236,7 +2236,9 @@ pub use rootgit::{
     root_git_before_own_act,
 };
 #[cfg(test)]
-pub(crate) use rootgit::{listed_for_test, recorded_for_test, seam as rootgit_seam};
+pub(crate) use rootgit::{
+    UNSEEN as ROOT_GIT_UNSEEN, listed_for_test, recorded_for_test, seam as rootgit_seam,
+};
 
 #[cfg(test)]
 #[path = "answers_tests.rs"]

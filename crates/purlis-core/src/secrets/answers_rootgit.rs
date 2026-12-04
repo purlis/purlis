@@ -44,7 +44,7 @@ pub const BETWEEN: &str = "the repository this project's folder is in is not one
      none of the policy committed there and the project is strict";
 
 /// What the committed read says where the root's `.git` cannot be looked at.
-const UNSEEN: &str = "purlis could not look at the .git at the project's folder, so it reads none \
+pub(crate) const UNSEEN: &str = "purlis could not look at the .git at the project's folder, so it reads none \
      of the policy committed there and the project is strict";
 
 /// What the committed read says where the list of anchored planes cannot be read.

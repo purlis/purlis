@@ -514,7 +514,9 @@ impl Asks for Asked {
         // asks git about the folder it is given and never one above it, so a command run
         // below a clone's top would otherwise be asked about no repository at all. The same
         // read the runner makes of a `.git` file, so a link it will not follow is known here.
-        let holds = match link::of(Path::new(dir), Check::Whole) {
+        // "No repository" skips the guard's check, so it is only the walk's own answer: a
+        // folder it cannot look into is unread, never one with no `.git` (#8978).
+        let holds = match link::of_seen(Path::new(dir), Check::Whole) {
             Ok(Link::None) => return Top::NoRepository,
             Ok(Link::Clone { top } | Link::Linked { top, .. }) => top,
             Err(why) => return Top::Unread(why),

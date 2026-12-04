@@ -109,9 +109,20 @@ pub fn of(dir: &Path, check: Check) -> Result<Link, &'static str> {
     of_in(dir, check, &crate::plane::is_plane)
 }
 
-/// What [`of_own`] says where its walk could not look for a `.git` at every folder up from
-/// `dir`: the folder did not resolve, or a lookup failed other than for "not there".
-const UNSEEN: &str = "purlis could not look for this folder's git link, so it is not reading it";
+/// **[`of`], where a folder purlis cannot look into is never one in no repository** (#8978):
+/// [`Link::None`] only where `dir` is not there, or where it resolved and a `.git` was looked for
+/// at it and at every folder above, from the folder itself, and was not there. A folder that
+/// cannot be searched, or one moved while it was looked at, is [`UNSEEN`]. For a guard that skips
+/// its check where there is no repository: what it cannot see, it does not skip.
+pub fn of_seen(dir: &Path, check: Check) -> Result<Link, &'static str> {
+    of_seen_in(dir, check, &crate::plane::is_plane)
+}
+
+/// What [`of_own`] and [`of_seen`] say where their walk could not look for a `.git` at every
+/// folder up from `dir`: the folder did not resolve or open, a lookup failed other than for "not
+/// there", or a folder held was no longer the one its path names (moved during the walk, #8978).
+pub(crate) const UNSEEN: &str =
+    "purlis could not look for this folder's git link, so it is not reading it";
 
 /// How a walk answers where it could not look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +131,9 @@ enum Walk {
     /// there: the runner's git then discovers for itself, and refuses what it cannot read. For
     /// [`of`] and what it serves, none of which reads "no repository" as a plane's answer.
     Lenient,
+    /// As [`Walk::Bound`], but a folder that is not there holds no repository: git run there
+    /// writes nothing. For [`of_seen`] (#8978).
+    Seen,
     /// "No repository" only where the folder resolved and every `.git` up from it was looked
     /// for and was not there; anything else is [`UNSEEN`]. For [`of_own`], whose "no
     /// repository" decides a plane's committed policy, so it is the walk's own answer and never
@@ -127,9 +141,99 @@ enum Walk {
     Bound,
 }
 
+/// What stands where a `.git` goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Dir,
+    File,
+    /// A link, or anything else.
+    Other,
+}
+
+impl Kind {
+    fn of(found: std::fs::FileType) -> Self {
+        if found.is_dir() {
+            Self::Dir
+        } else if found.is_file() {
+            Self::File
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// **The folder a walk looks in, held open** (#8978): each `.git` is looked up from the folder
+/// itself, never by its path, and each folder above is opened from the one below it (`..`). A
+/// folder renamed away between the walk's resolving it and its look is then still the folder
+/// looked in, not a path that names nothing there for a moment (gone, present, gone) and reads
+/// as no `.git`. Each folder held is checked to be the one its path names before it is looked
+/// in, so a folder moved during the walk is never read as the place it was.
+///
+/// A folder is opened for reading, so a walk that holds one needs to read every folder from
+/// `dir` up, as listing a folder does: one it cannot open is not seen.
+#[cfg(unix)]
+struct Held {
+    fd: rustix::fd::OwnedFd,
+    /// Whether `fd` was looked in, so the next look is from its parent.
+    looked: bool,
+}
+
+#[cfg(unix)]
+impl Held {
+    const FLAGS: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
+        .union(rustix::fs::OFlags::DIRECTORY)
+        .union(rustix::fs::OFlags::CLOEXEC);
+
+    /// The folder `here`, as the kernel names it, held open.
+    fn open(here: &Path) -> Option<Self> {
+        let fd = rustix::fs::open(here, Self::FLAGS, rustix::fs::Mode::empty()).ok()?;
+        Some(Self { fd, looked: false })
+    }
+
+    /// What stands where `.git` goes in `top`, the folder held (the one `here` names, then each
+    /// one above it in turn); none where nothing does. The error where the folder held is not
+    /// the one `top` names, or it cannot be opened or looked in.
+    fn git_at(&mut self, top: &Path) -> Result<Option<Kind>, ()> {
+        use rustix::fs::{AtFlags, FileType, Mode};
+        if std::mem::replace(&mut self.looked, true) {
+            self.fd =
+                rustix::fs::openat(&self.fd, "..", Self::FLAGS, Mode::empty()).map_err(|_| ())?;
+        }
+        let held = rustix::fs::fstat(&self.fd).map_err(|_| ())?;
+        let named = rustix::fs::lstat(top).map_err(|_| ())?;
+        if (held.st_dev, held.st_ino) != (named.st_dev, named.st_ino) {
+            return Err(());
+        }
+        match rustix::fs::statat(&self.fd, ".git", AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(found) => Ok(Some(match FileType::from_raw_mode(found.st_mode) {
+                FileType::Directory => Kind::Dir,
+                FileType::RegularFile => Kind::File,
+                _ => Kind::Other,
+            })),
+            Err(rustix::io::Errno::NOENT) => Ok(None),
+            Err(_) => Err(()),
+        }
+    }
+}
+
+/// What stands at `entry`, looked up by its path, as `mode` answers where it could not look.
+fn looked_by_path(entry: &Path, mode: Walk) -> Result<Option<Kind>, &'static str> {
+    match std::fs::symlink_metadata(entry) {
+        Ok(found) => Ok(Some(Kind::of(found.file_type()))),
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) if mode == Walk::Lenient => Ok(None),
+        Err(_) => Err(UNSEEN),
+    }
+}
+
 /// [`of`], where `is_project` says which folders are a project's top.
 fn of_in(dir: &Path, check: Check, is_project: IsProject<'_>) -> Result<Link, &'static str> {
     walk(dir, check, is_project, Walk::Lenient)
+}
+
+/// [`of_seen`], where `is_project` says which folders are a project's top.
+fn of_seen_in(dir: &Path, check: Check, is_project: IsProject<'_>) -> Result<Link, &'static str> {
+    walk(dir, check, is_project, Walk::Seen)
 }
 
 /// [`of_in`], answering as `mode` says where it could not look.
@@ -142,22 +246,37 @@ fn walk(
     let here = match std::fs::canonicalize(dir) {
         Ok(here) => here,
         Err(_) if mode == Walk::Lenient => return Ok(Link::None),
+        Err(gone) if mode == Walk::Seen && gone.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Link::None);
+        }
         Err(_) => return Err(UNSEEN),
     };
+    // Every walk but the lenient one looks from the folder it holds open (#8978).
+    #[cfg(unix)]
+    let mut held = match mode {
+        Walk::Lenient => None,
+        Walk::Seen | Walk::Bound => Some(Held::open(&here).ok_or(UNSEEN)?),
+    };
+    #[cfg(test)]
+    crate::secrets::answers::rootgit_seam::at("walk");
     for top in here.ancestors() {
         let entry = top.join(".git");
-        let found = match std::fs::symlink_metadata(&entry) {
-            Ok(found) => found,
-            Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) if mode == Walk::Lenient => continue,
-            Err(_) => return Err(UNSEEN),
+        #[cfg(unix)]
+        let found = match held.as_mut() {
+            Some(held) => held.git_at(top).map_err(|()| UNSEEN)?,
+            None => looked_by_path(&entry, mode)?,
         };
-        if found.file_type().is_dir() {
+        #[cfg(not(unix))]
+        let found = looked_by_path(&entry, mode)?;
+        let Some(found) = found else {
+            continue;
+        };
+        if found == Kind::Dir {
             return Ok(Link::Clone {
                 top: top.to_path_buf(),
             });
         }
-        if !found.file_type().is_file() {
+        if found != Kind::File {
             // A link, or anything else, standing where `.git` goes: followed only where a
             // person's own layout is, only to a directory, and never to one the folder's
             // own chat writes.
@@ -577,6 +696,65 @@ mod tests {
         }
         assert!(lenient.is_ok(), "{lenient:?}");
         assert_eq!(own, Err(UNSEEN));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plane_s_own_walk_never_reads_a_folder_moved_away_during_it_as_no_repository() {
+        // #8978: a walk that looks `.git` up by path, once the folder resolved, reads a folder
+        // renamed away between the two (gone, present, gone) as having none, and so does every
+        // folder above where it was. The walk looks from the folder it opened.
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let root = std::fs::canonicalize(dir.path()).expect("resolves");
+        let plane = root.join("plane");
+        let away = root.join("away");
+        std::fs::create_dir_all(plane.join(".git")).expect("a clone's .git");
+        let (from, to) = (plane.clone(), away.clone());
+        crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |point| {
+            if point == "walk" && from.exists() {
+                std::fs::rename(&from, &to).expect("moved away");
+            }
+        })));
+        let own = of_own_in(&plane, &a_project);
+        crate::secrets::answers::rootgit_seam::set(None);
+        assert!(away.join(".git").is_dir(), "the seam moved the folder");
+        assert_eq!(own, Err(UNSEEN));
+    }
+
+    #[test]
+    fn a_seen_walk_says_no_repository_for_a_folder_not_there_and_never_for_one_it_cannot_see() {
+        // #8978: the clone-move guard's walk. A folder that is not there holds no repository (git
+        // run there writes nothing); one that cannot be looked into is not known to hold none.
+        let dir = tempfile::tempdir().expect("a temp dir");
+        assert_eq!(
+            of_seen_in(&dir.path().join("missing"), Check::Whole, &a_project),
+            Ok(Link::None)
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shut = dir.path().join("shut");
+            std::fs::create_dir_all(shut.join("inner")).expect("a folder");
+            let set = |mode: u32| {
+                std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(mode))
+                    .expect("mode")
+            };
+            set(0o600);
+            let looked = std::fs::symlink_metadata(shut.join(".git"));
+            let kept_out =
+                matches!(&looked, Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied);
+            let (at, below) = (
+                of_seen_in(&shut, Check::Whole, &a_project),
+                of_seen_in(&shut.join("inner"), Check::Whole, &a_project),
+            );
+            set(0o700);
+            if !kept_out {
+                // Run where a mode holds no one back (as root): there is nothing to see.
+                return;
+            }
+            assert_eq!(at, Err(UNSEEN));
+            assert_eq!(below, Err(UNSEEN));
+        }
     }
 
     #[test]

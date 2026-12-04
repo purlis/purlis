@@ -70,10 +70,11 @@ type Kept = (Stamp, Option<Arrival>);
 static KEPT: LazyLock<Mutex<HashMap<PathBuf, Kept>>> = LazyLock::new(Default::default);
 
 /// What the arrival of the off in the project at `root` would be read from now, or none where
-/// purlis cannot say: no repository [`crate::worktree::git::head::open`] reads there, no commit
-/// at `HEAD`, or a file it cannot read.
+/// purlis cannot say: no repository [`crate::worktree::git::head::open_own`] reads there (the
+/// project's own, and at an anchored root only the `.git` purlis recorded, #8761, #8978), no
+/// commit at `HEAD`, or a file it cannot read.
 pub(super) fn stamp(root: &Path) -> Option<Stamp> {
-    let head = crate::worktree::git::head::open(root)?;
+    let head = crate::worktree::git::head::open_own(root)?;
     let at = head.path_of(&crate::names::manifest(root))?;
     let manifest = head.entry(&at)?.map(|entry| entry.object_id());
     let repo = head.repo();

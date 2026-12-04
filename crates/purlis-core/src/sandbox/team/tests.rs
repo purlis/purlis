@@ -1081,3 +1081,28 @@ fn a_shallow_clone_s_first_parent_present_with_its_tree_missing_is_unanswered() 
     assert_eq!(written_arrival(&history, &sha), None);
     assert!(!history.answered(), "the parent's tree is missing");
 }
+
+/// #8978: **an off is read only from the `.git` purlis recorded at an anchored project's
+/// root** (#8761): a `.git` it holds no record of, or one other than the one recorded, turns
+/// nothing off, so nobody is asked; and the read is never kept under a stamp of that
+/// repository. The `.git` recorded is read as before.
+#[test]
+fn an_off_in_a_git_purlis_did_not_record_at_an_anchored_root_turns_nothing_off() {
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    for record in [None, Some("none")] {
+        crate::secrets::answers::listed_for_test(root.path(), record);
+        assert_eq!(kept::stamp(root.path()), None, "{record:?}: stamped");
+        let off = team_off(root.path());
+        assert_eq!(off, TeamOff::NotCommitted, "{record:?}");
+    }
+    crate::secrets::answers::recorded_for_test(root.path());
+    assert!(kept::stamp(root.path()).is_some(), "the recorded .git");
+    let off = team_off(root.path());
+    assert_eq!(
+        upstream(&off).map(|a| a.commit.as_str()),
+        Some(sha.as_str())
+    );
+}
