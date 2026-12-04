@@ -2297,6 +2297,42 @@ fn a_driverless_browsers_end_followed_while_its_link_is_down_is_heard_over_the_l
     );
 }
 
+/// **A driverless browser's end, followed before any link of its pool was open, is told as the
+/// runner the put back listed it on goes** (#8875): no link reaches that runner again, so the
+/// routing holds no link for the browser after it.
+#[test]
+fn a_driverless_browsers_end_followed_with_no_link_ever_open_is_told_as_its_runner_goes() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    a_runner_browser(&pool.connection, &root);
+    let window = pool.window_restarts(&runtime);
+    let sessions = routed_until_moved_off(&pool, &window, &root, Arc::default());
+    sessions.close_what_was_not_reattached();
+    let left = sessions.browsers_left();
+    sessions.browsers_put_back(&left);
+    sessions.let_go_has_run();
+    window.links_to_pool_end("builds");
+    sessions.follow_the_ends_of(&left);
+    assert!(
+        window.to_a_pool("builds").waits_for_a_link(&root),
+        "its end waits for the next link, having followed over none"
+    );
+    pool.follows();
+
+    the_runner_leaves_the_list(&pool, OLD);
+    window.links_to_gone_runners_end(pool.config.path());
+
+    until(
+        "the routing holds no link for the browser whose runner went",
+        || {
+            sessions.let_go_has_run();
+            !sessions.a_browser_goes_over("builds")
+        },
+    );
+    assert!(!window.to_a_pool("builds").waits_for_a_link(&root));
+}
+
 /// **A host a fetch made after the put back, over a link a browser was taken back over, is let go
 /// of as that browser ends** (#8630 a): the fetch's end keeps it for the browser, and the routing
 /// does not hold it on once the browser has ended.
@@ -4126,6 +4162,7 @@ fn following_a_programs_end_over_a_host_with_no_link_open_dials_nothing() {
 
     host.when_a_program_ends(
         "a-browser",
+        None,
         Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)
@@ -4172,6 +4209,7 @@ fn a_programs_end_the_link_let_go_of_before_it_was_followed_is_still_told() {
 
     host.when_a_program_ends(
         &program,
+        None,
         Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)
@@ -4283,6 +4321,7 @@ fn a_link_that_ends_with_its_runner_tells_the_follower_a_link_its_host_let_go_of
     let told = Arc::new(AtomicBool::new(false));
     host.when_a_program_ends(
         &program,
+        None,
         Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)
@@ -4320,6 +4359,7 @@ fn an_end_followed_while_no_link_is_open_is_told_as_the_pool_is_removed() {
     let told = Arc::new(AtomicBool::new(false));
     host.when_a_program_ends(
         "a-browser",
+        None,
         Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)
@@ -4351,6 +4391,7 @@ fn an_end_followed_while_no_link_is_open_is_told_as_its_draining_runner_goes() {
     let told = Arc::new(AtomicBool::new(false));
     host.when_a_program_ends(
         "a-browser",
+        None,
         Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)
@@ -4412,6 +4453,7 @@ fn follows_the_end_of(window: &Arc<Connection>, root: &Path, program: &str) -> A
     let told = Arc::new(AtomicBool::new(false));
     host.when_a_program_ends(
         program,
+        None,
         Box::new({
             let told = Arc::clone(&told);
             move || told.store(true, Ordering::SeqCst)

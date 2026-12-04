@@ -103,7 +103,7 @@ const CASES: [&str; 40] = [
 /// The cases the live run does not run, each with why and the ticket that will run it. Each one
 /// would merge or queue the fixture's one open request, which the read cases need open; running
 /// them needs a request opened afresh for each run.
-const NOT_LIVE: [(&str, &str); 16] = [
+const NOT_LIVE: [(&str, &str); 14] = [
     (
         "open_draft",
         "each run would leave one more draft on the fixture; it needs a request opened per run (#712)",
@@ -139,10 +139,6 @@ const NOT_LIVE: [(&str, &str); 16] = [
          its own order; it needs fixture issues indexed under fixed words (#742)",
     ),
     (
-        "owners_to_create_under",
-        "the fixture account's organisations are the operator's to provision (#712)",
-    ),
-    (
         "create_repo",
         "it makes a repo on the fixture owner, which only a run that can delete it may (#712)",
     ),
@@ -168,11 +164,6 @@ const NOT_LIVE: [(&str, &str); 16] = [
     (
         "open_draft_from_fork",
         "each run would leave one more draft on the fixture, from a fork it does not have (#712)",
-    ),
-    (
-        "ruleset_protects",
-        "it needs a ruleset (GitHub) or a protected branch (GitLab) on the fixture's default \
-         branch, which the operator provisions (#712)",
     ),
 ];
 
@@ -968,6 +959,33 @@ mod cases {
             return;
         };
         let owners = over.backend.owners_to_create_under(&over.caller).unwrap();
+        if let How::Live = how {
+            // The machine account first, then the owners it may make a repo under. On GitHub it
+            // is a member of the fixture org (`docs/forges.md`); on GitLab it is a Developer of
+            // `api` alone, not of the group, so the group is not among them.
+            let you = &owners[0];
+            assert_eq!(
+                you.kind,
+                OwnerKind::You,
+                "the account itself first: {owners:?}"
+            );
+            assert!(!you.name.is_empty() && you.id.is_some(), "{you:?}");
+            let fixture = owners
+                .iter()
+                .find(|o| o.name.eq_ignore_ascii_case(&over.scene.owner));
+            if kind == "github" {
+                let org = fixture.expect("GitHub lists the fixture org the account belongs to");
+                assert_eq!(org.kind, OwnerKind::Organisation, "{org:?}");
+                assert!(org.id.is_some(), "{org:?}");
+            } else {
+                assert_eq!(
+                    fixture, None,
+                    "the account is no member of the fixture group"
+                );
+            }
+            spent(&over);
+            return;
+        }
         let named: Vec<(&str, OwnerKind, Option<&str>)> = owners
             .iter()
             .map(|o| {
