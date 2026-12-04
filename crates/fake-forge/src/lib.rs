@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+mod github;
 pub mod scrub;
 
 use purlis_core::forge::proxy::listener::{
@@ -69,6 +70,8 @@ struct Model {
     saw: Vec<String>,
     /// The token every git request must carry ([`FakeForge::expect_token`]).
     token: Option<String>,
+    /// `acme/app`'s pull requests, issues, labels and milestones.
+    github: github::model::Repo,
 }
 
 impl FakeForge {
@@ -244,7 +247,12 @@ impl FakeForge {
         let before = self.tips();
         let reply = self.git("git-receive-pack", false, body);
         let changed = receive::events(&before, &self.tips(), self.clock.now());
+        let moved = !changed.is_empty();
         self.model().events.extend(changed);
+        // A head or a base the push moved makes its pull requests' `mergeable` unknown from now.
+        if moved {
+            self.note_pulls();
+        }
         reply
     }
 
@@ -360,6 +368,9 @@ impl FakeForge {
                 br#"{"message":"Requires authentication"}"#.to_vec(),
             );
         }
+        if let Some(reply) = self.github_rest(&request.method, url, &request.body) {
+            return reply;
+        }
         match (request.method.as_str(), path) {
             ("GET", "api.github.com/user") => Self::json(r#"{"login":"octocat","id":1}"#),
             ("GET", "api.github.com/repos/acme/app") => Self::json(
@@ -429,7 +440,7 @@ impl FakeForge {
     }
 
     /// A request with no answer: a `404` whose body names it, and an unknown row.
-    fn unknown_path(&self, method: &str, path: &str) -> Reply {
+    pub(crate) fn unknown_path(&self, method: &str, path: &str) -> Reply {
         let row = format!("{method} {path}");
         let body = serde_json::json!({
             "message": format!("the fake forge has no {row}"),
@@ -446,14 +457,22 @@ impl FakeForge {
 impl Upstream for FakeForge {
     fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
         self.watch_for_sentinels(&request);
-        let reply = self.answer(&request);
+        let mut reply = self.answer(&request);
+        if request.method == "GET"
+            && reply.status == 200
+            && path_of(&request.url).starts_with("api.github.com/")
+        {
+            reply = reply.tagged(&request);
+        }
         self.seen().push(request);
+        let mut headers = vec![
+            ("Content-Type".into(), reply.content_type),
+            ("Content-Length".into(), reply.body.len().to_string()),
+        ];
+        headers.extend(reply.headers);
         Ok(UpstreamResponse {
             status: reply.status,
-            headers: vec![
-                ("Content-Type".into(), reply.content_type),
-                ("Content-Length".into(), reply.body.len().to_string()),
-            ],
+            headers,
             body: Box::new(std::io::Cursor::new(reply.body)),
         })
     }
@@ -488,6 +507,8 @@ const JOB: &str = r#"{"id":5,"name":"build","stage":"test","status":"success","r
 struct Reply {
     status: u16,
     content_type: String,
+    /// Headers besides `Content-Type` and `Content-Length`: `Link`, `Location`, `ETag`.
+    headers: Vec<(String, String)>,
     body: Vec<u8>,
 }
 
@@ -496,8 +517,35 @@ impl Reply {
         Self {
             status,
             content_type: content_type.to_string(),
+            headers: Vec::new(),
             body,
         }
+    }
+
+    fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// **GitHub's `ETag` and `304`**: a weak tag of the body, and, where the request's
+    /// `If-None-Match` names it, a `304` with no body in place of the answer.
+    fn tagged(self, request: &UpstreamRequest) -> Self {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.body.hash(&mut hasher);
+        let etag = format!("W/\"{:016x}\"", hasher.finish());
+        let matches = request.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("if-none-match")
+                && value
+                    .split(',')
+                    .any(|v| v.trim().trim_start_matches("W/") == etag.trim_start_matches("W/"))
+        });
+        if matches {
+            let mut not_modified = Self::new(304, &self.content_type, Vec::new());
+            not_modified.headers = self.headers;
+            return not_modified.with_header("ETag", &etag);
+        }
+        self.with_header("ETag", &etag)
     }
 }
 
@@ -532,6 +580,10 @@ fn graphql_answer(body: &str) -> String {
     }
     if body.contains("issueOrPullRequest(") {
         return r#"{"data":{"repository":{"hasIssuesEnabled":true,"issue":{"__typename":"Issue","id":"I_1","number":1,"title":"t","state":"OPEN","body":"b","url":"https://github.com/acme/app/issues/1","createdAt":"2020-01-01T00:00:00Z","author":{"login":"octocat"},"assignees":{"nodes":[],"totalCount":0},"labels":{"nodes":[],"totalCount":0},"comments":{"nodes":[],"totalCount":0},"reactionGroups":[]}}}}"#.to_string();
+    }
+    // The merge queue is a static empty one until A2e models it.
+    if body.contains("mergeQueue") {
+        return r#"{"data":{"repository":{"mergeQueue":{"id":"MQ_1","url":"https://github.com/acme/app/queue/main","entries":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#.to_string();
     }
     let page = r#""totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}"#;
     let repo = if body.contains("pullRequests(") {
