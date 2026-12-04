@@ -503,7 +503,12 @@ pub async fn pool_setup_try_now(
 pub async fn pool_setup_standing(pool: String) -> Result<PoolSetupStanding, String> {
     #[cfg(unix)]
     {
-        standing_under(config_root, pool).await
+        crate::answer(
+            "pool_setup_standing",
+            "reading where a pool's link stands",
+            move || standing_under(&config_root()?, &pool),
+        )
+        .await
     }
     #[cfg(not(unix))]
     {
@@ -512,23 +517,16 @@ pub async fn pool_setup_standing(pool: String) -> Result<PoolSetupStanding, Stri
     }
 }
 
-/// [`pool_setup_standing`], under the config home `config` names, asked on the door's thread as
-/// the command asks it: this machine's for the command, a test's own for the spawn-count gate
-/// (#8972), since a fenced test build refuses this machine's.
+/// [`pool_setup_standing`]'s read, under the config home `config`: this machine's for the
+/// command, a test's own for the spawn-count gate (#8972), since a fenced test build refuses
+/// this machine's. The command asks it through its door; this is the work alone.
 #[cfg(unix)]
-pub(crate) async fn standing_under(
-    config: impl FnOnce() -> Result<std::path::PathBuf, String> + Send + 'static,
-    pool: String,
+pub(crate) fn standing_under(
+    config: &std::path::Path,
+    pool: &str,
 ) -> Result<PoolSetupStanding, String> {
-    crate::answer(
-        "pool_setup_standing",
-        "reading where a pool's link stands",
-        move || {
-            crate::poolstatus::answer(&config()?, crate::poolstatus::kept(), &pool)
-                .map(|standing| PoolSetupStanding::of(&standing))
-        },
-    )
-    .await
+    crate::poolstatus::answer(config, crate::poolstatus::kept(), pool)
+        .map(|standing| PoolSetupStanding::of(&standing))
 }
 
 /// **Where a pool's link stands, as the status bar's strip reads it** (#7865): the core's

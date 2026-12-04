@@ -126,7 +126,12 @@ async fn pool_setup_standing_asked() -> Result<crate::poolsetuptab::PoolSetupSta
     {
         let home = tempfile::tempdir().expect("a config home");
         let config = home.path().to_path_buf();
-        crate::poolsetuptab::standing_under(move || Ok(config), "builds".to_owned()).await
+        crate::answer(
+            "pool_setup_standing",
+            "reading where a pool's link stands",
+            move || crate::poolsetuptab::standing_under(&config, "builds"),
+        )
+        .await
     }
     #[cfg(not(unix))]
     {
