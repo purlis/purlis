@@ -102,6 +102,35 @@ fn read_store(config: &Path) -> Vec<Pairing> {
     all
 }
 
+/// **The runner a relayed link reached**, as its device and the key this desktop pinned for it
+/// (#8734): what a forge stream that came over that link was sent by. `reached` is what the
+/// window's host answered `relay_to` with: `<pool>/<runner>` for a Docker pool's runner, and
+/// `<pool>/<runner>@<key>` for a cluster's or a chat's fresh runner, whose key must be the one
+/// kept. A runner this desktop is out of the peers of, one it does not keep, or a store that
+/// cannot be read, is no one.
+pub fn peer_reached(config: &Path, reached: &str) -> Option<RunnerPeer> {
+    use purlis_core::runners;
+    let peer = |pinned: &purlis_session_protocol::hostlink::Pinned| RunnerPeer {
+        device: pinned.device.clone(),
+        key: *pinned.key.as_bytes(),
+    };
+    if reached.contains('@') {
+        let fresh = runners::fresh_runners(config).unwrap_or_default();
+        let cluster = runners::cluster_runners(config).unwrap_or_default();
+        return fresh
+            .iter()
+            .chain(&cluster)
+            .find(|kept| kept.reached() == reached)
+            .map(|kept| peer(&kept.pinned));
+    }
+    let (pool, name) = reached.split_once('/')?;
+    runners::read(config)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|kept| !kept.unpaired && kept.pool() == pool && kept.name() == name)
+        .map(|kept| peer(&kept.pinned))
+}
+
 impl RunnerLink for DesktopPairings {
     fn paired(&self, peer: &RunnerPeer) -> bool {
         self.of(peer).is_some()
@@ -399,6 +428,60 @@ mod tests {
                 .replace_file(purlis_core::machine::RUNNERS_FILE, text.as_bytes())
                 .unwrap();
             assert!(read_store(config.path()).is_empty(), "{text}");
+        }
+    }
+
+    // ---- the runner a relayed link reached (#8734) ----
+
+    #[test]
+    fn a_docker_pools_runner_is_known_by_the_pool_and_name_its_link_reached() {
+        let config = tempfile::tempdir().unwrap();
+        store(
+            config.path(),
+            vec![
+                docker_row("first", DOCKER, 1, false),
+                docker_row("first-01234567", DOCKER_GONE, 2, true),
+            ],
+        );
+        assert_eq!(
+            peer_reached(config.path(), "first/first"),
+            Some(peer(DOCKER, 1))
+        );
+        // A runner this desktop is out of the peers of, and one it does not keep, are no one.
+        for reached in ["first-01234567/first-01234567", "first/second", "first", ""] {
+            assert_eq!(peer_reached(config.path(), reached), None, "{reached}");
+        }
+    }
+
+    #[test]
+    fn a_cluster_or_fresh_runner_is_known_by_its_name_and_the_key_it_was_pinned_with() {
+        let config = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let plane = purlis_core::scaffold::planefile::id_to_hold_by(root.path()).unwrap();
+        store(
+            config.path(),
+            vec![
+                cluster_row(POOL, 3),
+                fresh_row(FRESH, 4, "chat-x", &plane, Some(root.path())),
+            ],
+        );
+        let rows = purlis_core::runners::fresh_runners(config.path())
+            .unwrap()
+            .into_iter()
+            .chain(purlis_core::runners::cluster_runners(config.path()).unwrap());
+        for row in rows {
+            let reached = row.reached();
+            let expected = if row.chat.is_some() {
+                peer(FRESH, 4)
+            } else {
+                peer(POOL, 3)
+            };
+            assert_eq!(peer_reached(config.path(), &reached), Some(expected));
+            // The same name with another key reached another runner than the one kept.
+            let (name, _) = reached.split_once('@').unwrap();
+            let other = format!("{name}@{}", "ee".repeat(32));
+            assert_eq!(peer_reached(config.path(), &other), None, "{other}");
+            assert_eq!(peer_reached(config.path(), name), None, "{name}");
         }
     }
 }

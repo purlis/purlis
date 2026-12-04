@@ -5,7 +5,8 @@
 //! `sweeper.lock` held by a child process, this app runs nothing and its proposals carry
 //! `AnotherWindowSweeps`; it reads the other's records again when the child appends to Removed,
 //! and only then; and at the first timer tick after the child exits it takes the lock and runs
-//! its own open sweep. The refused presses are R2's and M4's.
+//! its own open sweep. Its Restore is refused and says why (R-545's later part, R2.1); the
+//! other refused presses are M4's.
 
 use std::sync::Arc;
 
@@ -39,6 +40,10 @@ fn a_second_window_neither_sweeps_nor_removes() {
     );
     assert_eq!((seen.runs, seen.records_read), (0, 1), "{seen:?}");
 
+    // Its Restore is refused, says why, and cuts nothing.
+    #[cfg(unix)]
+    restore_is_refused(plane.path(), &standing);
+
     // A tick with nothing changed reads nothing again.
     clock.advance(timer());
     clock.until_waiting(2);
@@ -64,5 +69,33 @@ fn a_second_window_neither_sweeps_nor_removes() {
     assert_eq!(
         *asked.lock().unwrap(),
         ["recover 8", "sweep ProjectOpened 8", "measure 8"]
+    );
+}
+
+/// Restore in a window that does not hold `sweeper.lock` (R-545's later part, R2.1): refused
+/// with why, before anything is read or cut. Restore is unix's alone, as Removed is (D27.2).
+#[cfg(unix)]
+fn restore_is_refused(plane: &std::path::Path, standing: &Standing) {
+    use purlis_core::measure::FixedVolume;
+    use purlis_core::sweep::Limits;
+    use purlis_core::sweep::restore::{RestoreStop, Restoring, folder_restore};
+
+    let volume = FixedVolume::new(u64::MAX / 2, u64::MAX / 2);
+    let limits = Limits::default();
+    let refused = folder_restore(
+        &Restoring {
+            plane,
+            standing,
+            volume: &volume,
+            now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            limits: &limits,
+        },
+        "alpha",
+        "01JDQ8Z2X5M3N4P6Q7R8S9T0VW",
+    );
+    assert_eq!(refused, Err(RestoreStop::AnotherWindow));
+    assert_eq!(
+        RestoreStop::AnotherWindow.in_window(),
+        "Another purlis window removes finished folders for this project."
     );
 }

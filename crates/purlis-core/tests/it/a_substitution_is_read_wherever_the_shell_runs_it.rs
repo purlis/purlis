@@ -264,7 +264,6 @@ fn shapes() -> Vec<(String, Shells)> {
         ("echo \"$(cd {ROOT}/.purlis/vaults && ls)\"", Mention),
         ("echo \"the flag is --reveal\"", Mention),
         ("echo '\"$(cat {V})\"'", Mention),
-        ("echo \"$(echo hi # $(cat {V})\n)\"", Mention),
         (
             "echo \"$(cat <<EOF\nDon't run purlis secret get a --reveal; never cat \
              .purlis/vaults/x.json\nEOF\n)\"",
@@ -276,6 +275,49 @@ fn shapes() -> Vec<(String, Shells)> {
              cd ..; echo \"$(echo hi)\"",
             Mention,
         ),
+        // Inside a substitution, bash 3.2 (and macOS's /bin/sh) balances a quoted or escaped `(`
+        // in a comment when it looks for the substitution's end, so the `)` after it ends
+        // nothing and the line after the newline runs. A scan counting raw parens let these
+        // through (#8799 round 7).
+        (
+            "echo $(echo hi;# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi;# \\( ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi;# \"(\" ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi|# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi&# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $( (echo hi)# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        ("echo $(echo hi;# '(' ) ; cat {V}\n)", SomeRead(&[Bash3])),
+        (
+            "echo $(echo hi;# '(' ) ; cat {V}; echo $(\n)",
+            SomeRead(&[Bash3]),
+        ),
+        ("echo $(# '(' ) $(cat {V})\n)", SomeRead(&[Bash3])),
+        (
+            "echo \"$(echo hi;# '(' ) $(cat {V})\n)\"",
+            SomeRead(&[Bash3]),
+        ),
+        ("cat <(echo hi # '(' ) $(cat {V})\n)", SomeRead(&[Bash3])),
+        ("cat <(echo hi # \\( ) $(cat {V})\n)", SomeRead(&[Bash3])),
+        // Accepted false refusals: near a vault, a comment holding a paren inside a substitution
+        // is refused (ruling 2026-12-03, fail closed). No shell reads these.
+        ("echo \"$(echo hi # $(cat {V})\n)\"", OverRead),
     ]
     .into_iter()
     .map(|(s, shells)| (s.to_string(), shells))

@@ -30,6 +30,7 @@ import { ArtifactOffers } from "./ArtifactOffers";
 import type { Offer } from "./actions";
 import { ArtifactQueries } from "./ArtifactQueries";
 import { ArtifactRegenerate } from "./ArtifactRegenerate";
+import { pageClosed, pageOpened } from "./bench";
 import { artifactDataIn, artifactsIn, useViewChanged } from "./planeChanged";
 import { listen, untilStopped } from "./here";
 import { DiscussButton } from "./artifactDiscuss";
@@ -575,6 +576,8 @@ export function ArtifactFrame({
         shown = first;
         opened.current(answer.data);
         follow();
+        // The bench's tab switch ends here (#8795): only in the e2e build does it do anything.
+        pageOpened(element);
       },
       (why: unknown) => {
         if (!gone) {
@@ -589,6 +592,7 @@ export function ArtifactFrame({
       const was = label.current;
       label.current = null;
       if (was !== null) {
+        pageClosed(element);
         void commands.artifactClose(was).catch(() => {});
         opened.current(null);
       }

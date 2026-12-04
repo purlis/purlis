@@ -529,6 +529,8 @@ const WALK_ONLY_CODE = {
   "crates/purlis-core/tests/it/the_local_layer_has_one_reader.rs": "crates/ and app/src-tauri/ Rust",
   "crates/purlis-core/tests/it/the_press_is_made_only_by_the_windows_command_layer.rs":
     "crates/ and app/src-tauri/ Rust",
+  "crates/purlis-core/tests/it/the_repos_model_s_names_are_its_own.rs":
+    "crates/purlis-core/src and app/src-tauri/src Rust, and the Repos view's app/src sources",
 };
 
 test("a test that walks the repository from its root is a whole-tree guard or walks code", () => {
@@ -596,6 +598,8 @@ const WINDOW_WALK_MISSES = {
     "a unit test of the app crate, whose test build needs Tauri: one call site of mergeSaveRequest",
   "crates/purlis-core/src/theme/part_fills_tests.rs":
     "a unit test of the theme manifest, which reads its parts' private grounds: finds each part's stylesheet under app/src/ui (#5573)",
+  "crates/purlis-core/tests/it/the_repos_model_s_names_are_its_own.rs":
+    "joining WINDOW_SOURCE_GUARDS needs its line in ci.yml's whole-tree guards step, which a chat cannot push: asked of the person on #8806",
 };
 
 // `files` is every tracked path, `read` reads one. Each string literal of a Rust file is read

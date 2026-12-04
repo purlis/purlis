@@ -39,14 +39,17 @@
 //!   asks: each is keyed by the digest of its whole request.
 //! - **Runners** ([`ForgeRoutes::for_runner`]): a runner's chat is forwarded to this app's proxy
 //!   only for a runner paired with this desktop (D9), and the project is the pairing's, never
-//!   the caller's.
+//!   the caller's. Its chat's connections come as forge streams over the link, each served only
+//!   through the route made for its run for that same runner ([`forwarded`], #8734), and a
+//!   runner holds at most [`forwarded::MOST_ROUTES_PER_RUNNER`] live routes.
 //!
 //! **Stubs, each filled by the slice named.** [`Listener`]: A2. [`RouteParams`] into the chat's
 //! environment: B. [`HeldActs`] and its list of held refusals: F (F2's registry replaces
 //! [`HeldAsks`]). [`Recorded`]: G. [`Notices`]'s sink: the app's ([`crate::forgewiring::AppNotices`]). [`RunnerLink`]:
-//! the pools' pairing, read by [`pairings::DesktopPairings`]; **nothing calls [`ForgeRoutes::for_runner`]
-//! yet** (the forwarding channel is ADR 0078's, not built), so a runner's chat keeps its token
-//! connections.
+//! the pools' pairing, read by [`pairings::DesktopPairings`]. The channel is built (the forge
+//! stream, #8734), but **nothing calls [`ForgeRoutes::for_runner`] yet**: the desktop's start of a
+//! runner chat does from #8734's runner side, so until then a runner's chat keeps its token
+//! connections and every forge stream is refused.
 //!
 //! **Tier** (ADR 0069): the root is Machine, device-bound, transient, named in
 //! `docs/plane-format.md`. The sentinels, policies, asks and audit are memory only.
@@ -71,6 +74,7 @@ use purlis_core::forge::proxy::{
 };
 use purlis_core::secrets::keyring::Secret;
 
+pub mod forwarded;
 pub mod objects;
 pub mod pairings;
 pub mod prod;
@@ -747,8 +751,9 @@ struct Live {
     project: PathBuf,
     trouble: Arc<SignInTrouble>,
     dir: PathBuf,
-    /// The paired runner's device, for a run forwarded from one.
-    peer: Option<String>,
+    /// The paired runner, by its device and its key, for a run forwarded from one: a runner
+    /// paired again under the same device with another key is another runner (#8734).
+    peer: Option<RunnerPeer>,
     /// Dropped before the folder goes.
     bound: Option<Bound>,
     /// What the run's sandbox was wired from: the app's own git for this chat ([`ForgeRoutes::git_route`])
@@ -795,7 +800,8 @@ pub struct ForgeRoutes {
 /// How a start ended: it made a route (or had nothing to proxy), or the run was another owner's.
 enum Started {
     Route(Option<RouteParams>),
-    /// A runner asked for a run live for another peer or a desktop chat: nothing was changed.
+    /// A runner asked for a run live for another peer or a desktop chat, or holds as many live
+    /// routes as a runner may: nothing was changed.
     Taken,
 }
 
@@ -852,7 +858,7 @@ impl ForgeRoutes {
         chat: &str,
         run: &str,
         project: &Path,
-        peer: Option<String>,
+        peer: Option<RunnerPeer>,
         chain: Option<&str>,
     ) -> io::Result<Started> {
         let pin = (self.seams.pin)(project);
@@ -877,12 +883,17 @@ impl ForgeRoutes {
         let _starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         // **A runner never takes another route**: a run live for another peer or a desktop chat
         // is refused before anything of it is stopped.
-        if let Some(device) = peer.as_deref() {
+        if let Some(runner) = peer.as_ref() {
             let taken = self
                 .live()
                 .get(run)
-                .is_some_and(|live| live.peer.as_deref() != Some(device));
+                .is_some_and(|live| live.peer.as_ref() != Some(runner));
             if taken {
+                return Ok(Started::Taken);
+            }
+            // **At most `MOST_ROUTES_PER_RUNNER` live routes a runner** (#8734), under the same
+            // lock, so two starts cannot both pass it; its own run starting again is not counted.
+            if self.routes_of(runner, run) >= forwarded::MOST_ROUTES_PER_RUNNER {
                 return Ok(Started::Taken);
             }
         }
@@ -1383,7 +1394,7 @@ impl ForgeRoutes {
         let runs: Vec<String> = self
             .live()
             .iter()
-            .filter(|(_, live)| live.peer.as_deref() == Some(device))
+            .filter(|(_, live)| live.peer.as_ref().is_some_and(|peer| peer.device == device))
             .map(|(run, _)| run.clone())
             .collect();
         for run in runs {
@@ -1471,7 +1482,7 @@ impl ForgeRoutes {
             chat,
             run,
             &project,
-            Some(peer.device.clone()),
+            Some(peer.clone()),
             // A runner's chat carries no record of its chain here, so its merges are held.
             Some(&purlis_core::enforcement::Resolved::strict().spelled()),
         ) {
