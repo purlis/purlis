@@ -240,9 +240,9 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "a progress bar's value, said politely as it changes, at most once a second (#3674): a live value, not a line",
   },
-  "Cockpit.tsx": {
+  "ExplorerHead.tsx": {
     count: 1,
-    why: "a branch's apart count, said as it changes: a live value, not a line",
+    why: "why the narrowed head could not read how far its branch is, after its facts: a live value, not a line (N2.1)",
   },
   "ChatAsk.tsx": {
     count: 1,
