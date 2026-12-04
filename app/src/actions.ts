@@ -3878,7 +3878,8 @@ function startChatInRow(at: ReposActAt): Does | undefined {
 
 /**
  * **The acts design §7.1 maps to a command not built yet**, by the command and the ticket that
- * builds it. Mapped now and offered on no row: each moves into [`REPOS_ACTS`] with its command.
+ * builds it, within the Repos view effort (#7990). Mapped now and offered on no row: each moves
+ * into [`REPOS_ACTS`] with its command.
  */
 export const REPOS_ACTS_NOT_YET: Readonly<Record<string, string>> = {
   tryAgain: "folder_try_again (§7.3)",

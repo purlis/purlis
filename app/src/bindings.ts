@@ -6034,7 +6034,11 @@ export const commands = {
 	repoClonePull: (plane: PlaneId, workspace: string, repo: string) => typedError<string[], string>(__TAURI_INVOKE("repo_clone_pull", { plane, workspace, repo })),
 	/**  **Wire again**: the project's layer written into the folder again. */
 	repoFolderWireAgain: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<string, string>(__TAURI_INVOKE("repo_folder_wire_again", { plane, workspace, repo, piece })),
-	/**  **See check**: the page of request `request`'s checks on the repo's forge. */
+	/**
+	 *  **See check**: the page of request `request`'s checks on the repo's forge. `request` is a
+	 *  `u32`, as the row's `RequestRef` gives it to the window (a JavaScript number), widened to the
+	 *  core's `u64`.
+	 */
 	repoCheckPage: (plane: PlaneId, workspace: string, repo: string, request: number) => typedError<string, string>(__TAURI_INVOKE("repo_check_page", { plane, workspace, repo, request })),
 	/**
 	 *  **Merge when checks pass**: the forge asked to merge `branch`'s open request once its checks
