@@ -7323,6 +7323,13 @@ impl Planes {
     }
 
     /// The plane a command is acting for, or the one sentence saying it is not open.
+    /// **What tells the windows of a chat the core started again in its place**
+    /// ([`crate::projectsettings::Rescreened`]), as the window redraws it: for its project
+    /// settings, and for Publish making its chats hold the `.git` it made (#8892).
+    pub(crate) fn restarted_teller(&self) -> crate::projectsettings::Teller {
+        Arc::clone(&self.project_settings)
+    }
+
     pub fn held(&self, plane: &PlaneId) -> Result<Arc<Held>, String> {
         self.map()
             .get(plane)

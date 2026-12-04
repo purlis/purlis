@@ -14,6 +14,7 @@ export const HOLDS: AnswersShown = {
   owner_records_lost: false,
   root_git_unrecorded: false,
   root_git_settling: false,
+  root_git_unheld: [],
   root_git_above: false,
   device: { state: "confirmed", id: "01JABCDEFGHJKMNPQRSTVWXYZ0" },
 };
@@ -57,6 +58,12 @@ export const ROOT_GIT_UNRECORDED: AnswersShown = {
 export const ROOT_GIT_SETTLING: AnswersShown = {
   ...HOLDS,
   root_git_settling: true,
+};
+
+export const ROOT_GIT_UNHELD: AnswersShown = {
+  ...HOLDS,
+  root_git_unrecorded: true,
+  root_git_unheld: [3, 5],
 };
 
 export const ROOT_GIT_ABOVE: AnswersShown = {

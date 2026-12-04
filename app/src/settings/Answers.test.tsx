@@ -15,6 +15,7 @@ import {
   OWNER_RECORDS_LOST,
   ROOT_GIT_ABOVE,
   ROOT_GIT_SETTLING,
+  ROOT_GIT_UNHELD,
   ROOT_GIT_UNRECORDED,
   WAITING_FOR_CONFIRM,
 } from "./answersFixture";
@@ -263,9 +264,9 @@ describe("the sealed answers' Notices", () => {
     expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull();
   });
 
-  it("a_recorded_repository_says_the_project_is_strict_until_its_chats_restart", async () => {
-    // #8892: the press answers with the record settling, and the Notice says why it is still
-    // strict, with no press that would record it again.
+  it("a_recorded_repository_says_the_project_is_strict_until_its_chats_hold_it", async () => {
+    // #8892: a record left settling (an app that quit before it looked again) says why the
+    // project is still strict, with no press that would record it again.
     mockIPC((cmd) => {
       if (cmd === "answers_shown") return ROOT_GIT_UNRECORDED;
       if (cmd === "record_root_git") return ROOT_GIT_SETTLING;
@@ -281,10 +282,33 @@ describe("the sealed answers' Notices", () => {
       expect(found).not.toBeNull();
       return found as HTMLElement;
     });
-    expect(settling).toHaveTextContent("restarts the chats that were running");
+    expect(settling).toHaveTextContent("has not yet seen every chat start with it held");
     expect(settling).toHaveTextContent("the project runs as strict");
     expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+  });
+
+  it("a_repository_chats_can_still_write_offers_restart_chats_before_record", async () => {
+    // #8892: while a chat that started before the repository runs on, Record is not offered:
+    // Restart chats is, and it restarts exactly those chats.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_UNHELD;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    const restarted: number[][] = [];
+    render(
+      <AnswersNotices plane={PLANE} restartThem={(sessions) => restarted.push([...sessions])} />,
+    );
+    const notice = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-unrecorded"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("Chats that started before it can still write to it");
+    expect(notice).toHaveTextContent("What it holds when you press is what purlis trusts");
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restart chats" }));
+    expect(restarted).toEqual([[3, 5]]);
   });
 
   it("a_repository_above_the_project_not_recorded_says_so_with_a_way_out", async () => {

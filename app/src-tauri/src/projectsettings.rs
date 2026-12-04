@@ -74,7 +74,8 @@ fn identity(folder: &Path) -> Option<(u64, u64)> {
 pub const EVENT: &str = "chat-project-settings-changed";
 
 /// **A chat the core started again, or ended, because its project's Claude Code settings no
-/// longer pass**, as the window redraws it.
+/// longer pass**, as the window redraws it. Also a chat Publish started again so that its
+/// sandbox holds the `.git` Publish made (#8892).
 #[derive(serde::Serialize, specta::Type)]
 pub(crate) struct Rescreened {
     pub(crate) plane: PlaneId,

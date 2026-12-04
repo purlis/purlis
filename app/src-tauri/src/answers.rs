@@ -16,9 +16,13 @@
 //!   window's alone for the same reason.
 //! - [`record_root_git`] is the person's press of "Record this repository" (#8761): the Notice's way out
 //!   where the project's committed policy reads strict because the `.git` at its folder is not the
-//!   one purlis recorded. The window's alone for the same reason. A record written while chats
-//!   of the project run restarts each of them ([`crate::chats::Chats::restart_for_a_recorded_git`],
-//!   #8892), and the project reads strict until they have.
+//!   one purlis recorded. The window's alone for the same reason. **Refused while a chat of the
+//!   project runs without that `.git` held** (#8892, [`crate::chats::Chats::unheld_root_git`]):
+//!   the Notice offers Restart chats first, then the press. What the `.git` holds when the person
+//!   presses is theirs to vouch for, as in #8761; after it no chat can write it.
+//! - [`chats_hold_root_git`] is Publish's wait (#8892): with the `.git` it made standing, empty,
+//!   each chat of the project running without it held is restarted at its next pause, and
+//!   Publish goes on to `git init` only once every chat holds it.
 
 use purlis_core::secrets::answers::{self, Device, Import, State};
 
@@ -57,10 +61,14 @@ pub struct AnswersShown {
     /// Whether the `.git` at the project's folder is not the one purlis recorded, or none is
     /// recorded (#8761): the project's committed policy reads strict until the person records it.
     pub root_git_unrecorded: bool,
-    /// Whether the record of the `.git` at the project's folder was written while chats of the
-    /// project ran, and some of them have not restarted yet (#8892): the committed policy reads
-    /// strict until they have.
+    /// Whether the record of the `.git` at the project's folder was written and purlis has not
+    /// yet seen every chat of the project hold it since (#8892): the committed policy reads
+    /// strict until it has.
     pub root_git_settling: bool,
+    /// **The chats of the project, by number, whose program runs without the `.git` at its
+    /// folder held** (#8892): they could still write it, so Record this repository is refused
+    /// until each has restarted, and the Notice's Restart chats restarts them.
+    pub root_git_unheld: Vec<u32>,
     /// Whether the repository the project's folder is in, above it, is not one purlis recorded,
     /// or a `.git` stands between the folder and it (#8892): the committed policy reads strict,
     /// and recording this project's folder does not change that.
@@ -98,7 +106,7 @@ fn device_shown() -> DeviceShown {
 
 /// Everything [`answers_shown`] reads, for the project at `root`, after registering it and
 /// importing its old nevers.
-fn read(root: &std::path::Path) -> AnswersShown {
+fn read(root: &std::path::Path, chats: &crate::chats::Chats) -> AnswersShown {
     // First open: registered before anything is sealed, so a process inside is never plane-less.
     let _ = answers::register(root);
     let refused = purlis_core::enforcement::root_git_refused(root);
@@ -129,6 +137,7 @@ fn read(root: &std::path::Path) -> AnswersShown {
         root_git_unrecorded: refused
             .is_some_and(|why| why != answers::SETTLING && why != answers::BETWEEN),
         root_git_settling: refused == Some(answers::SETTLING),
+        root_git_unheld: chats.unheld_root_git(),
         root_git_above: refused == Some(answers::BETWEEN),
         device: device_shown(),
     }
@@ -145,10 +154,10 @@ pub(crate) async fn answers_shown(
     let held = planes.held(&plane)?;
     let root = plane.root().to_path_buf();
     crate::answer("answers_shown", "reading the sealed answers", move || {
-        // A record left settling (an earlier run of the app quit before its chats restarted)
-        // restarts the chats running now, so it settles (#8892).
-        restart_for_the_record(held.chats(), &root);
-        Ok(read(&root))
+        // A record left settling (an earlier run of the app quit before it looked again) settles
+        // where every chat running now holds the `.git` (#8892).
+        held.chats().settle_root_git();
+        Ok(read(&root, held.chats()))
     })
     .await
 }
@@ -190,7 +199,7 @@ pub(crate) async fn forget_lost_owner_records(
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: PlaneId,
 ) -> Result<AnswersShown, String> {
-    planes.held(&plane)?;
+    let held = planes.held(&plane)?;
     let root = plane.root().to_path_buf();
     let press = answers::Press::of_the_persons_press();
     crate::answer(
@@ -200,7 +209,7 @@ pub(crate) async fn forget_lost_owner_records(
             purlis_core::policy::owner::forget_lost_records(&press, &root).map_err(|why| {
                 format!("purlis could not forget the lost owner records, so nothing changed: {why}")
             })?;
-            Ok(read(&root))
+            Ok(read(&root, held.chats()))
         },
     )
     .await
@@ -211,6 +220,10 @@ pub(crate) async fn forget_lost_owner_records(
 /// purlis recorded (their own `git init` after the project was registered, say). The press is the
 /// person's in their window, so this command is the window's alone
 /// (`session_protocol::ui::WINDOW_ONLY`). Answers where the sealed answers stand now.
+///
+/// **Refused while a chat of the project could still write that `.git`** (#8892,
+/// [`refused_while_unheld`]): what the person vouches for is what the `.git` holds as they press,
+/// and nothing may change it after.
 #[tauri::command]
 #[specta::specta]
 #[allow(
@@ -228,28 +241,147 @@ pub(crate) async fn record_root_git(
         "record_root_git",
         "recording the project's .git",
         move || {
+            refused_while_unheld(held.chats())?;
             answers::record_root_git(&press, &root).map_err(|why| {
                 format!("purlis could not record the project's .git, so nothing changed: {why}")
             })?;
-            restart_for_the_record(held.chats(), &root);
-            Ok(read(&root))
+            // Every chat holds it: the mark goes at once.
+            held.chats().settle_root_git();
+            Ok(read(&root, held.chats()))
         },
     )
     .await
 }
 
-/// **Every chat of the project at `root` running now restarts, where the record of its root
-/// `.git` is settling** (#8892): after the person's press, Publish's init or take-back, and any
-/// read that finds a mark left settling. Nothing where none is.
-pub(crate) fn restart_for_the_record(chats: &crate::chats::Chats, root: &std::path::Path) {
-    if let Some(since) = answers::root_git_settling(root) {
-        chats.restart_for_a_recorded_git(since);
+/// **Why the person's press of Record this repository is refused now, if it is** (#8892): a chat
+/// of the project runs without the `.git` at its folder held, or one is starting. Nothing is
+/// recorded then.
+pub(crate) fn refused_while_unheld(chats: &crate::chats::Chats) -> Result<(), String> {
+    let unheld = chats.unheld_root_git();
+    if !unheld.is_empty() {
+        return Err(format!(
+            "purlis did not record the repository: {} started before it and can still write \
+             to it. Press Restart chats, and record it once they have started again.",
+            chats_named(&unheld)
+        ));
+    }
+    if chats.starts_under_way() {
+        return Err(
+            "purlis did not record the repository: a chat of this project is starting. Try \
+             again once it has started."
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// The chats numbered `sessions`, as a sentence names them: "chat 3", "chats 3 and 5",
+/// "chats 3, 5 and 8".
+fn chats_named(sessions: &[u32]) -> String {
+    let numbers: Vec<String> = sessions.iter().map(u32::to_string).collect();
+    match numbers.as_slice() {
+        [] => "no chat".to_owned(),
+        [one] => format!("chat {one}"),
+        [first @ .., last] => format!("chats {} and {last}", first.join(", ")),
+    }
+}
+
+/// **How long Publish waits for the project's chats to hold the `.git` it made** (#8892): a chat
+/// restarts at its next pause, so one in a long turn may not come back in it, and Publish then
+/// stops and takes the `.git` back rather than fill one a chat can still write.
+pub(crate) const HOLD_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long a restart's old run may still have programs left once its close returned: its
+/// process group is hung up at the close and killed half a second later (`purlis_terminal`'s
+/// `HANGUP_GRACE`), on a thread of its own. Waited out once after any restart, before Publish
+/// goes on.
+const OLD_RUNS_GONE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How often Publish looks again while it waits.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// What Publish's wait ([`chats_hold_root_git`]) does with the project's chats: the window's own
+/// acts, a test's stand-ins.
+pub(crate) struct Restarts<'a> {
+    /// Whether chat `session` is at a pause between turns, where a restart cuts nothing off.
+    pub(crate) at_a_pause: &'a dyn Fn(u32) -> bool,
+    /// Restarts chat `session` on its conversation: the new run's number, or none where it is
+    /// not restarted yet and still owed it.
+    pub(crate) restart: &'a dyn Fn(u32) -> Result<Option<u32>, String>,
+    /// Whether the person called Publish off.
+    pub(crate) called_off: &'a dyn Fn() -> bool,
+}
+
+/// **Every chat of the project holds its root `.git`, or Publish stops** (#8892): each chat that
+/// runs without it held ([`crate::chats::Chats::unheld_root_git`]) is owed a restart and
+/// restarted at its next pause, and this waits, at most `wait`, until none runs without it and no
+/// start is under way, then the old runs' process groups' grace. The error, the sentence
+/// Publish says, names the chats that did not come back holding it.
+pub(crate) fn chats_hold_root_git(
+    chats: &crate::chats::Chats,
+    how: &Restarts<'_>,
+    wait: std::time::Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + wait;
+    let mut old_runs_gone_at: Option<std::time::Instant> = None;
+    let mut trouble: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
+    loop {
+        if (how.called_off)() {
+            return Err("you cancelled it".to_owned());
+        }
+        let unheld = chats.owe_restart_for_root_git();
+        if unheld.is_empty() && !chats.starts_under_way() {
+            match old_runs_gone_at {
+                Some(at) if std::time::Instant::now() < at => {}
+                _ => return Ok(()),
+            }
+        }
+        for session in &unheld {
+            if !(how.at_a_pause)(*session) {
+                continue;
+            }
+            match (how.restart)(*session) {
+                Ok(Some(_)) => {
+                    trouble.remove(session);
+                    old_runs_gone_at = Some(std::time::Instant::now() + OLD_RUNS_GONE);
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    trouble.insert(*session, why);
+                }
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            let mut said = if unheld.is_empty() {
+                "a chat of this project was still starting".to_owned()
+            } else {
+                format!(
+                    "{} did not start again with the project's .git held within {} seconds, so \
+                     it could still write it",
+                    chats_named(&unheld),
+                    wait.as_secs()
+                )
+            };
+            for (session, why) in trouble.iter().filter(|(one, _)| unheld.contains(one)) {
+                said.push_str(&format!(" (chat {session}: {why})"));
+            }
+            said.push_str(". Let each chat finish its turn, or end it, then Retry");
+            return Err(said);
+        }
+        std::thread::sleep(LOOK_AGAIN);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chats_are_named_as_a_sentence_names_them() {
+        assert_eq!(chats_named(&[3]), "chat 3");
+        assert_eq!(chats_named(&[3, 5]), "chats 3 and 5");
+        assert_eq!(chats_named(&[3, 5, 8]), "chats 3, 5 and 8");
+    }
 
     #[test]
     fn the_device_is_said_in_one_of_three_words() {

@@ -30,7 +30,18 @@ export const FORGET_LOST_OWNER_RECORDS = "Forget the lost owner records";
  * recorded (#8761): the committed policy reads strict until the person records it.
  */
 export const ROOT_GIT_UNRECORDED_SAYS =
-  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. A chat may have made it, so look at the folder's .git before you record it. If you made or removed it yourself, for example with git init, press Record this repository. If you did not, put the folder back as it was: the project stays strict until it matches.";
+  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. A chat may have made it, so look at the folder's .git before you record it. If you made or removed it yourself, for example with git init, press Record this repository: what the .git holds when you press is what purlis trusts from then on, and no chat can change it after. If you did not, put the folder back as it was: the project stays strict until it matches.";
+
+/**
+ * What the Notice says where the repository is not the one recorded and chats that started
+ * before it run on, able to write it (#8892): Record this repository is refused until each has
+ * restarted with it held.
+ */
+export const ROOT_GIT_UNHELD_SAYS =
+  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. Chats that started before it can still write to it, so purlis records it only once each has restarted. Press Restart chats: each restarts when its turn ends. Then look at the folder's .git and press Record this repository. What it holds when you press is what purlis trusts from then on.";
+
+/** The press that restarts those chats: the Notice's first way out (#8892). */
+export const RESTART_CHATS = "Restart chats";
 
 /** The press that records it: the Notice's way out (#8761). */
 export const RECORD_ROOT_GIT = "Record this repository";
@@ -40,7 +51,7 @@ export const RECORD_ROOT_GIT = "Record this repository";
  * not all restarted (#8892): the committed policy reads strict until they have.
  */
 export const ROOT_GIT_SETTLING_SAYS =
-  "purlis recorded the repository at this project's folder and restarts the chats that were running, so that their sandbox keeps them from writing it. Until each of them has restarted, purlis reads none of the policy committed there and the project runs as strict. A chat restarts when its turn ends, and one you end counts too.";
+  "purlis recorded the repository at this project's folder but has not yet seen every chat start with it held, so purlis reads none of the policy committed there and the project runs as strict. A chat that started before the repository can still write to it. Press Restart chats if it is offered: each restarts when its turn ends, and the project reads its committed policy again once all have. A chat you end counts too.";
 
 /**
  * What the Notice says where the project's folder is inside a repository purlis did not record,
@@ -48,6 +59,10 @@ export const ROOT_GIT_SETTLING_SAYS =
  */
 export const ROOT_GIT_ABOVE_SAYS =
   "This project's folder is inside a repository purlis did not record, or a .git stands between the folder and that repository, so purlis reads none of the policy committed there and the project runs as strict. Recording this folder does not change that. Open the repository's own folder as a project and record it there, or remove the .git between if you did not make it.";
+
+/** How often the answers are read again after Restart chats, and how many times at most. */
+const RESTART_LOOK_EVERY_MS = 2000;
+const RESTART_LOOKS = 150;
 
 /** Whether `data` is the shape the core answers: a window under test may answer anything. */
 function readable(data: unknown): data is AnswersShown {
@@ -74,8 +89,18 @@ function readable(data: unknown): data is AnswersShown {
  * this repository. Reading the state registers the project and imports the nevers,
  * so it is the first thing the window asks.
  */
-export function AnswersNotices({ plane }: { plane: PlaneId }) {
+export function AnswersNotices({
+  plane,
+  restartThem,
+}: {
+  plane: PlaneId;
+  /** The window's restart of each chat named, when its turn ends (#8892). */
+  restartThem?: (sessions: readonly number[]) => void;
+}) {
   const [shown, setShown] = useState<AnswersShown>();
+  /** Counts the person's presses of Restart chats: each one reads the answers again until
+   *  every chat holds the repository (#8892). */
+  const [restartsAsked, setRestartsAsked] = useState(0);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [forgetting, setForgetting] = useState(false);
   const [forgetFailed, setForgetFailed] = useState<string>();
@@ -93,7 +118,40 @@ export function AnswersNotices({ plane }: { plane: PlaneId }) {
       gone = true;
     };
   }, [plane]);
+  useEffect(() => {
+    if (restartsAsked === 0) return;
+    let gone = false;
+    let looks = 0;
+    // Each chat restarts when its turn ends, so the answers are read again for a while.
+    const timer = setInterval(() => {
+      looks += 1;
+      if (looks > RESTART_LOOKS) clearInterval(timer);
+      void commands
+        .answersShown(plane)
+        .then((done) => {
+          if (gone || done.status !== "ok" || !readable(done.data)) return;
+          setShown(done.data);
+          if (done.data.root_git_unheld.length === 0) clearInterval(timer);
+        })
+        .catch(() => undefined);
+    }, RESTART_LOOK_EVERY_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [plane, restartsAsked]);
   if (shown === undefined) return null;
+  const unheld = shown.root_git_unheld ?? [];
+  const restart =
+    restartThem !== undefined && unheld.length > 0
+      ? {
+          label: RESTART_CHATS,
+          onPress: () => {
+            restartThem(unheld);
+            setRestartsAsked((asked) => asked + 1);
+          },
+        }
+      : undefined;
   const dismiss = (cause: string) => setDismissed((was) => new Set(was).add(cause));
   const forget = () => {
     if (forgetting) return;
@@ -162,13 +220,23 @@ export function AnswersNotices({ plane }: { plane: PlaneId }) {
     });
   }
   if (shown.root_git_unrecorded === true) {
-    lines.push({
-      cause: "answers-root-git-unrecorded",
-      tone: "trouble",
-      label: "Repository not recorded",
-      text: ROOT_GIT_UNRECORDED_SAYS,
-      fixes: [{ label: RECORD_ROOT_GIT, onPress: record, busy: recording }],
-    });
+    lines.push(
+      restart !== undefined
+        ? {
+            cause: "answers-root-git-unrecorded",
+            tone: "trouble",
+            label: "Repository not recorded",
+            text: ROOT_GIT_UNHELD_SAYS,
+            fixes: [restart],
+          }
+        : {
+            cause: "answers-root-git-unrecorded",
+            tone: "trouble",
+            label: "Repository not recorded",
+            text: ROOT_GIT_UNRECORDED_SAYS,
+            fixes: [{ label: RECORD_ROOT_GIT, onPress: record, busy: recording }],
+          },
+    );
   }
   if (shown.root_git_settling === true) {
     lines.push({
@@ -176,6 +244,7 @@ export function AnswersNotices({ plane }: { plane: PlaneId }) {
       tone: "attention",
       label: "Chats restarting",
       text: ROOT_GIT_SETTLING_SAYS,
+      ...(restart !== undefined ? { fixes: [restart] as const } : {}),
     });
   }
   if (shown.root_git_above === true) {

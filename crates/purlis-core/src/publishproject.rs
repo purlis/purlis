@@ -348,6 +348,12 @@ impl Run<'_> {
     }
 }
 
+/// **What makes every chat of the project at a root hold the `.git` Publish just made there**
+/// (#8892), before `git init` fills it: the window restarts each chat of the project that runs
+/// without it held and waits, a bounded time, until every one does. The error, the sentence
+/// Publish says (which chat did not come back holding it), where they do not.
+pub type Hold = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
 /// The window's [`Hands`]: the window's git, purlis's own credential helper for the push, and
 /// the push record.
 pub struct OnThisMachine {
@@ -355,6 +361,12 @@ pub struct OnThisMachine {
     /// forge's URL, with no credential.
     #[cfg(any(test, feature = "fenced"))]
     pub push_to: Option<PathBuf>,
+    /// **What makes the project's chats hold the `.git` this run makes** (#8892), between its
+    /// make and its `git init`: none where no chat can run (a test, the scenario stand-in).
+    pub hold: Option<Hold>,
+    /// **The config `git init` wrote in the repository this run made** (#8892), as bytes: the
+    /// commit and the push each find it unchanged first. None where this run made none.
+    pub inits_config: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
 impl OnThisMachine {
@@ -363,7 +375,41 @@ impl OnThisMachine {
         OnThisMachine {
             #[cfg(any(test, feature = "fenced"))]
             push_to: None,
+            hold: None,
+            inits_config: std::sync::Mutex::new(None),
         }
+    }
+
+    /// [`Self::for_the_window`], with `hold` making the project's chats hold the `.git` it
+    /// makes before `git init` fills it (#8892).
+    pub fn holding(self, hold: Hold) -> OnThisMachine {
+        OnThisMachine {
+            hold: Some(hold),
+            ..self
+        }
+    }
+
+    /// **The config of the repository this run made is still the one `git init` wrote**
+    /// (#8892): asked right before the commit and right before the push, so a key put into it
+    /// after the init's own check never reaches either. Nothing where this run made none.
+    fn inits_config_unchanged(&self, root: &Path) -> Result<(), String> {
+        let wrote = self
+            .inits_config
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(wrote) = wrote else {
+            return Ok(());
+        };
+        let now = std::fs::read(crate::sandbox::real(root).join(".git").join("config"));
+        if now.is_ok_and(|now| now == wrote) {
+            return Ok(());
+        }
+        Err(
+            "purlis did not publish the project: the config of the repository it made was \
+             changed after git wrote it. Look at the folder's .git, then Retry"
+                .to_owned(),
+        )
     }
 
     /// The credential helper the push gets: purlis's own for the account on the project's host,
@@ -444,9 +490,13 @@ fn scanned(root: &Path, head: &str, branch: &str) -> Result<(), String> {
 
 /// **Makes the project at `root` a repository**, for Publish: its `.git` made here first, where
 /// none stands, so the one `git init` fills and the record follows is the app's own, never one
-/// put there before it (#8761). **A failed init takes back the `.git` purlis made** (#8892), so
-/// a Retry can make it again; one swapped in since is left as it is.
-fn made_a_repository(root: &Path) -> Result<(), String> {
+/// put there before it (#8761). **Then every chat of the project holds it** (#8892, `hold`):
+/// a chat's sandbox holds the `.git` only where it stood as the chat started, so the window
+/// restarts the chats that started before it and waits until each holds it; only then is it
+/// asked to be still empty, filled and recorded. **A failure takes back the `.git` purlis made**,
+/// so a Retry can make it again; one swapped in since is left as it is. The config `git init`
+/// wrote, where it made one.
+fn made_a_repository(root: &Path, hold: Option<&Hold>) -> Result<Vec<u8>, String> {
     let before = crate::secrets::answers::root_git_before_own_act(root);
     let ours = crate::secrets::answers::make_root_git(root).map_err(|why| {
         format!(
@@ -454,8 +504,16 @@ fn made_a_repository(root: &Path) -> Result<(), String> {
              could not be made ({why}). Look at the folder, then Retry"
         )
     })?;
-    let Err(why) = init_made(root, &before, &ours) else {
-        return Ok(());
+    let made = match hold {
+        Some(hold) => {
+            hold(root).map_err(|why| format!("purlis did not publish the project: {why}"))
+        }
+        None => Ok(()),
+    }
+    .and_then(|()| init_made(root, &before, &ours));
+    let why = match made {
+        Ok(config) => return Ok(config),
+        Err(why) => why,
     };
     Err(
         match crate::secrets::answers::remove_made_root_git(root, &ours) {
@@ -471,12 +529,13 @@ fn made_a_repository(root: &Path) -> Result<(), String> {
 
 /// **`git init` into the `.git` purlis just made at `root`** (#8892), and the record following
 /// it: refused where that `.git` holds anything before the init, or where the config the init
-/// leaves holds a key that would send git's reads or runs elsewhere ([`config_is_inits_own`]).
+/// leaves holds any key `git init` does not write ([`config_is_inits_own`]). The config, as
+/// the init left it.
 fn init_made(
     root: &Path,
     before: &crate::secrets::answers::GitBefore,
     ours: &crate::secrets::answers::GitMade,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("init");
     if !crate::secrets::answers::made_root_git_still_empty(root, ours) {
@@ -493,62 +552,111 @@ fn init_made(
     )?;
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("config");
-    config_is_inits_own(root)?;
+    let config = config_is_inits_own(root)?;
     // The record of the root's `.git` follows this act of the app's own (#8761).
     crate::secrets::answers::follow_own_init(root, before, ours)
-        .map_err(|why| format!("purlis could not record the repository it made: {why}"))
+        .map_err(|why| format!("purlis could not record the repository it made: {why}"))?;
+    Ok(config)
 }
 
-/// The keys of a repository's config that send git's reads or runs somewhere else than the
-/// repository: a work tree, a folder of hooks, another config file to read. `git init` writes
-/// none of them, so where one is there, someone else wrote it.
-fn sends_git_elsewhere(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    key == "core.worktree"
-        || key == "core.hookspath"
-        || key.starts_with("include.")
-        || key.starts_with("includeif.")
+/// **The keys `git init` writes into a new repository's config** (#8892): the format version
+/// and whether it is bare always, and what it finds of the folder's file system (whether file
+/// modes, links and names in any case hold, and Unicode spelling on macOS), the reflog, and the
+/// object and ref formats where this machine's defaults ask for others. Which of these a given
+/// init writes depends on the file system it probes, so the set is bounded both ways rather
+/// than read off one init: every key must be one of these, once, and the first two are there.
+const INITS_KEYS: [&str; 9] = [
+    "core.repositoryformatversion",
+    "core.bare",
+    "core.filemode",
+    "core.logallrefupdates",
+    "core.ignorecase",
+    "core.precomposeunicode",
+    "core.symlinks",
+    "extensions.objectformat",
+    "extensions.refstorage",
+];
+
+/// What of [`INITS_KEYS`] every `git init` writes.
+const INITS_KEYS_ALWAYS: usize = 2;
+
+/// **Whether `listed`, a repository's config as `git config --list` gives it, holds exactly what
+/// `git init` writes** (#8892): only keys of [`INITS_KEYS`], each once, the ones every init
+/// writes among them, and a repository that is not bare. The error names the first key that is
+/// not, as Publish says it.
+fn only_inits_keys(listed: &str) -> Result<(), String> {
+    let mut seen: Vec<String> = Vec::new();
+    for line in listed.lines() {
+        let (key, value) = line.split_once('=').unwrap_or((line, ""));
+        let key = key.to_ascii_lowercase();
+        if !INITS_KEYS.contains(&key.as_str()) || seen.contains(&key) {
+            return Err(format!(
+                "the config of the .git it made holds {key}, which purlis did not write"
+            ));
+        }
+        if key == "core.bare" && value != "false" {
+            return Err(format!(
+                "the config of the .git it made holds core.bare = {value}, which purlis did not \
+                 write"
+            ));
+        }
+        seen.push(key);
+    }
+    match INITS_KEYS[..INITS_KEYS_ALWAYS]
+        .iter()
+        .find(|key| !seen.iter().any(|one| one == *key))
+    {
+        Some(key) => Err(format!("the config of the .git it made has no {key}")),
+        None => Ok(()),
+    }
 }
 
 /// **The config of the repository purlis just made at `root` holds only what `git init` wrote**
-/// (#8892), as far as it can send git elsewhere ([`sends_git_elsewhere`]). Read as a file, its
-/// includes not followed. The error, the sentence Publish says, anywhere else.
-fn config_is_inits_own(root: &Path) -> Result<(), String> {
+/// (#8892, [`only_inits_keys`]). Read as a file, its includes not followed. The error, the
+/// sentence Publish says, anywhere else; the config's bytes, as read, where it holds.
+fn config_is_inits_own(root: &Path) -> Result<Vec<u8>, String> {
     let config = crate::sandbox::real(root).join(".git").join("config");
     let refused = |why: &str| {
         format!(
             "purlis did not make the project a repository: {why}. Look at the folder, then Retry"
         )
     };
+    // Read once, as bytes, and the listing made of those bytes: what is checked is what the
+    // commit and the push find again.
+    let bytes = std::fs::read(&config)
+        .map_err(|why| refused(&format!("git's config could not be read ({why})")))?;
     let config = config
         .to_str()
         .ok_or_else(|| refused("its config is at a path purlis cannot name"))?;
-    let run = git::run(
-        root,
-        &["config", "--file", config, "--list", "--name-only"],
-        git::READ,
-    )
-    .map_err(|unavailable| format!("purlis could not start git: {unavailable}"))?;
+    let run = git::run(root, &["config", "--file", config, "--list"], git::READ)
+        .map_err(|unavailable| format!("purlis could not start git: {unavailable}"))?;
     if !run.ok() {
         return Err(refused(&format!(
             "git could not read the config it wrote ({})",
             git_words(&run)
         )));
     }
-    match run.out.lines().find(|key| sends_git_elsewhere(key)) {
-        Some(key) => Err(refused(&format!(
-            "the config of the .git it made holds {key}, which purlis did not write"
-        ))),
-        None => Ok(()),
+    only_inits_keys(&run.out).map_err(|why| refused(&why))?;
+    if std::fs::read(crate::sandbox::real(root).join(".git").join("config")).ok()
+        != Some(bytes.clone())
+    {
+        return Err(refused("its config was changed while purlis read it"));
     }
+    Ok(bytes)
 }
 
 impl Hands for OnThisMachine {
     fn commit(&self, root: &Path, plan: &Plan, author: &Author) -> Result<bool, String> {
         let made = !is_its_own_repo(root);
         if made {
-            made_a_repository(root)?;
+            let config = made_a_repository(root, self.hold.as_ref())?;
+            *self
+                .inits_config
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(config);
         }
+        // Right before what is staged and committed, as right before the push (#8892).
+        self.inits_config_unchanged(root)?;
         let stages = crate::planegit::save_stages();
         let stages: Vec<&str> = stages.iter().map(String::as_str).collect();
         // Each file committed is the one name it has on disk, as a save's are: staged from one
@@ -598,6 +706,8 @@ impl Hands for OnThisMachine {
         let head =
             git::commit_at(root, &name).ok_or("The project has no commit to publish".to_owned())?;
         scanned(root, &head, &branch)?;
+        // Right before `origin` is written into it and the push runs (#8892).
+        self.inits_config_unchanged(root)?;
         git_in(root, &["remote", "add", "origin", &url], "name the remote")?;
         let refspec = git::push_refspec(&head, &name);
         let args = ["push", "-q", "origin", refspec.as_str()];

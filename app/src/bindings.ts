@@ -7032,11 +7032,17 @@ export type AnswersShown = {
 	 */
 	root_git_unrecorded: boolean,
 	/**
-	 *  Whether the record of the `.git` at the project's folder was written while chats of the
-	 *  project ran, and some of them have not restarted yet (#8892): the committed policy reads
-	 *  strict until they have.
+	 *  Whether the record of the `.git` at the project's folder was written and purlis has not
+	 *  yet seen every chat of the project hold it since (#8892): the committed policy reads
+	 *  strict until it has.
 	 */
 	root_git_settling: boolean,
+	/**
+	 *  **The chats of the project, by number, whose program runs without the `.git` at its
+	 *  folder held** (#8892): they could still write it, so Record this repository is refused
+	 *  until each has restarted, and the Notice's Restart chats restarts them.
+	 */
+	root_git_unheld: number[],
 	/**
 	 *  Whether the repository the project's folder is in, above it, is not one purlis recorded,
 	 *  or a `.git` stands between the folder and it (#8892): the committed policy reads strict,

@@ -359,6 +359,7 @@ pub async fn publish_project(
     let kind = Kind::from(ask.forge);
     let off = start_running()?;
     let stopped = Arc::clone(&off);
+    let hold = chats_hold_what_publish_makes(&held, planes.restarted_teller(), &plane, &off);
     let answer = tauri::async_runtime::spawn_blocking(move || {
         let Some((host, backend)) = forge_for(kind, "publish")? else {
             return Err(format!(
@@ -387,7 +388,7 @@ pub async fn publish_project(
             .iter()
             .map(|s| purlis_core::publishproject::words(*s, kind))
             .collect();
-        let hands = publish_hands();
+        let hands = publish_hands(hold);
         // The person's own publish, run by the window: their purlis account for its host
         // (#752), and no other credential helper.
         let made = crate::forgeaccounts::window_git(|| {
@@ -415,9 +416,9 @@ pub async fn publish_project(
             Ok(Created::CalledOff { kept, .. }) => keep(asked, kept.as_ref()),
             Err(refused) => keep(asked, refused.kept.as_deref()),
         }
-        // Whatever became of it, a `.git` it made or took back restarts the project's chats
-        // running now, so their sandbox holds it (#8892).
-        crate::answers::restart_for_the_record(held.chats(), &root);
+        // Its chats were made to hold the `.git` before it was recorded (#8892): the record
+        // settles now, where every chat still holds it.
+        held.chats().settle_root_git();
         Ok(made)
     })
     .await;
@@ -444,14 +445,58 @@ pub fn cancel_create_project() {
     }
 }
 
+/// **What makes every chat of the project `held` hold the `.git` Publish makes** (#8892): each
+/// that runs without it is restarted at its next pause by the window's own restart, and the
+/// window is told to redraw it as after any restart the core made
+/// ([`crate::projectsettings::Rescreened`]); Publish waits for them
+/// ([`crate::answers::chats_hold_root_git`]), and stops where the person calls it off (`off`).
+fn chats_hold_what_publish_makes(
+    held: &Arc<crate::planes::Held>,
+    told: crate::projectsettings::Teller,
+    plane: &PlaneId,
+    off: &Arc<AtomicBool>,
+) -> purlis_core::publishproject::Hold {
+    let (held, plane, off) = (Arc::clone(held), plane.clone(), Arc::clone(off));
+    Box::new(move |_root| {
+        let restart = |session: u32| {
+            let size = held.chats().last_size(session);
+            match held.restart_chat(session, size, crate::planes::When::AtAPause)? {
+                crate::planes::Restarted::Started(started) => {
+                    told(crate::projectsettings::Rescreened {
+                        plane: plane.clone(),
+                        session,
+                        chat: crate::drawn(&held, started).ok(),
+                        notices: held.chats().start_notes(started),
+                        ended: None,
+                    });
+                    Ok(Some(started))
+                }
+                crate::planes::Restarted::NotYet(_) => Ok(None),
+            }
+        };
+        crate::answers::chats_hold_root_git(
+            held.chats(),
+            &crate::answers::Restarts {
+                at_a_pause: &|session| !held.board().glance(session).in_its_turn(),
+                restart: &restart,
+                called_off: &|| off.load(Ordering::SeqCst),
+            },
+            crate::answers::HOLD_WAIT,
+        )
+    })
+}
+
 /// The work on this machine for a publish: the window's own, or in the scenario build the
-/// stand-in's.
-fn publish_hands() -> Box<dyn purlis_core::publishproject::Hands + Send> {
+/// stand-in's, each with `hold` making the project's chats hold the `.git` it makes (#8892).
+fn publish_hands(
+    hold: purlis_core::publishproject::Hold,
+) -> Box<dyn purlis_core::publishproject::Hands + Send> {
     #[cfg(feature = "e2e")]
-    if let Some(stand_in) = scenario::publish_hands() {
-        return stand_in;
-    }
-    Box::new(purlis_core::publishproject::OnThisMachine::for_the_window())
+    let hold = match scenario::publish_hands(hold) {
+        Ok(stand_in) => return stand_in,
+        Err(hold) => hold,
+    };
+    Box::new(purlis_core::publishproject::OnThisMachine::for_the_window().holding(hold))
 }
 
 /// The work on this machine: the window's own, or in the scenario build the stand-in's.
@@ -512,14 +557,22 @@ mod scenario {
     }
 
     /// The window's own publishing hands, pushing to the stand-in's repository after the hold
-    /// (#1820): `publish.json` answers the forge's side.
-    pub fn publish_hands() -> Option<Box<dyn purlis_core::publishproject::Hands + Send>> {
-        let dir = dir()?;
-        Some(Box::new(HeldPublish {
+    /// (#1820): `publish.json` answers the forge's side. `chats_hold` back where the run names
+    /// no stand-in.
+    pub fn publish_hands(
+        chats_hold: purlis_core::publishproject::Hold,
+    ) -> Result<Box<dyn purlis_core::publishproject::Hands + Send>, purlis_core::publishproject::Hold>
+    {
+        let Some(dir) = dir() else {
+            return Err(chats_hold);
+        };
+        Ok(Box::new(HeldPublish {
             hold: dir.join("hold-before-push"),
             inner: purlis_core::publishproject::OnThisMachine {
                 push_to: Some(dir.join("remote.git")),
-            },
+                ..purlis_core::publishproject::OnThisMachine::for_the_window()
+            }
+            .holding(chats_hold),
         }))
     }
 

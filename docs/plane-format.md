@@ -5409,16 +5409,20 @@ write into this folder cannot make its own text arrive as the person's.
   the press. Save and update keep the root's `.git` folder as it is, so they leave the record
   alone. The cost: a person's own `git init` at a plane's root after it was registered reads
   strict, with a Notice, until they press.
-- **Settling** (#8892): every write of the record after registration (Publish's init or
-  take-back, the press) also writes `settling`, the time it was written in milliseconds since
-  the Unix epoch. A chat's sandbox holds the root's `.git` only where it stood when the chat
-  started, so the app restarts every chat of the plane running then on its conversation, as
-  for a sandbox Allow, and while `settling` stands the committed read is **strict** for every
-  reader. The app takes the field away (`answers::root_git_settled`) once each of those chats
-  has restarted or ended, and leaves a mark written later than the one it waited on. A mark
-  left by an app that quit first is found at the window's next read of the plane's answers,
-  which restarts the chats running then the same way. The field is absent where nothing
-  settles; a registration keeps whatever the file held.
+- **Settling** (#8892): every write of the record of a `.git` after registration (Publish's
+  init, the press) also writes `settling`, in milliseconds since the Unix epoch: the time it was
+  written, and never less than one past the mark the file held, so a clock stepped back cannot
+  make a later mark one an earlier look takes away. A record of `none` (Publish's take-back)
+  writes none. A chat's sandbox holds the root's `.git` only where it stood when the chat
+  started, so the app writes such a record only once every chat of the plane running then holds
+  it: Publish restarts them between making the `.git` and `git init`, and the press is refused
+  until they have restarted. While `settling` stands the committed read is **strict** for every
+  reader. The field is crash safety: the app takes it away (`answers::root_git_settled`) only
+  once every chat running holds the `.git`, no start is under way, and the `.git` standing at
+  the root is still the one recorded; a mark written later than the one it looked at stays. A
+  mark left by an app that quit first is looked at again at the window's next read of the
+  plane's answers. The field is absent where nothing settles; a registration keeps whatever the
+  file held.
 - **Status:** **internal** — **purlis only**.
 - **Tier:** Machine, device-bound — never synced. **The list is rebuildable** (the app writes a
   plane's path again at the next commit or open that registers it); **the record of the root's
