@@ -362,6 +362,12 @@ path = "tests/it/main.rs"
 [lints]
 workspace = true
 
+[target."cfg(unix)".dev-dependencies]
+# The time a test's own thread spends on the CPU (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`): the
+# guards' linear-time tests compare two sizes by it, which a loaded machine moves far less than it
+# moves the wall clock (#8868). The `rustix` below, with `time` too.
+rustix = { version = "1", features = ["time"] }
+
 [target."cfg(unix)".dependencies]
 # The session host's browsers (#2012): the engine and the host's seam it is started behind; and
 # the host's seam that reads a stop written elsewhere (#2190). Neither links the core, so this is
