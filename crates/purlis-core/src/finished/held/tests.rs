@@ -91,6 +91,10 @@ fn an_open_chat_with_no_id_holds_only_a_folder_it_stands_in_or_a_claim_could_nam
         panic!("a claim the chat with no id could make keeps it");
     };
     assert!(why.contains("a chat with no id is open"), "{why}");
+    assert!(
+        why.contains("run `purlis worktree done` in it from your terminal"),
+        "the reason says the way out: {why}"
+    );
     // The same claim with no chat open at all: nothing holds it, as before.
     assert_eq!(
         held(&root, &at(), Some(&folder), &OpenChats::nobody(), None),
