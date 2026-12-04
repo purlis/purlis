@@ -3543,6 +3543,12 @@ export type AnswersShown = {
 	 *  and recording this project's folder does not change that.
 	 */
 	root_git_above: boolean,
+	/**
+	 *  Whether the `.git` at the project's folder is a file or a link, not a folder (#8892):
+	 *  it names a repository elsewhere, and Record this repository refuses it, so the Notice
+	 *  says so and offers no press.
+	 */
+	root_git_not_a_folder: boolean,
 	/**  The device id. */
 	device: DeviceShown,
 };

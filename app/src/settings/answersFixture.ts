@@ -16,6 +16,7 @@ export const HOLDS: AnswersShown = {
   root_git_settling: false,
   root_git_unheld: [],
   root_git_above: false,
+  root_git_not_a_folder: false,
   device: { state: "confirmed", id: "01JABCDEFGHJKMNPQRSTVWXYZ0" },
 };
 
@@ -69,4 +70,10 @@ export const ROOT_GIT_UNHELD: AnswersShown = {
 export const ROOT_GIT_ABOVE: AnswersShown = {
   ...HOLDS,
   root_git_above: true,
+};
+
+export const ROOT_GIT_NOT_A_FOLDER: AnswersShown = {
+  ...HOLDS,
+  root_git_unrecorded: true,
+  root_git_not_a_folder: true,
 };

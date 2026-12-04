@@ -322,6 +322,14 @@ fn own_files(root: &Path) -> io::Result<Vec<(PathBuf, Option<Shadow>)>> {
     Ok(own)
 }
 
+/// **Whether the `.git` at the project's folder `root` is a file or a link** (#8892), looked at
+/// as itself, never followed: one that names a repository elsewhere, which
+/// [`record_root_git`] refuses, so the window says so in place of offering the press.
+pub fn root_git_not_a_folder(root: &Path) -> bool {
+    std::fs::symlink_metadata(crate::sandbox::real(root).join(".git"))
+        .is_ok_and(|meta| !meta.is_dir())
+}
+
 /// **The person's press of Record this repository** (#8761): every file of the list that is the plane's
 /// at `root` records the `.git` standing at its root now (or `none`), and the plane's own file is
 /// written where it is missing. The window's command layer alone makes it, on the person's press
@@ -332,9 +340,7 @@ fn own_files(root: &Path) -> io::Result<Vec<(PathBuf, Option<Shadow>)>> {
 /// not the plane's to vouch for, and the press is refused.
 pub fn record_root_git(_press: &Press, root: &Path) -> io::Result<()> {
     let _turn = store_lock()?;
-    if std::fs::symlink_metadata(crate::sandbox::real(root).join(".git"))
-        .is_ok_and(|meta| !meta.is_dir())
-    {
+    if root_git_not_a_folder(root) {
         return Err(io::Error::other(
             "the .git at the project's folder is not a folder (a file or a link names a \
              repository elsewhere), so purlis does not record it",

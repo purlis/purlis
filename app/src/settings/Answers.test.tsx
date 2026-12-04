@@ -14,6 +14,7 @@ import {
   IMPORT_FAILED,
   OWNER_RECORDS_LOST,
   ROOT_GIT_ABOVE,
+  ROOT_GIT_NOT_A_FOLDER,
   ROOT_GIT_SETTLING,
   ROOT_GIT_UNHELD,
   ROOT_GIT_UNRECORDED,
@@ -307,7 +308,7 @@ describe("the sealed answers' Notices", () => {
     });
     expect(notice).toHaveTextContent("kept running from before this window opened");
     expect(notice).toHaveTextContent(
-      "If a chat may have left a program running, restart purlis first",
+      "If a chat may have left a program running, end that program yourself, or log out or restart the computer, first: restarting purlis does not end it.",
     );
     expect(notice).toHaveTextContent("What it holds when you press is what purlis trusts");
     expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
@@ -330,6 +331,26 @@ describe("the sealed answers' Notices", () => {
     });
     expect(notice).toHaveTextContent("Recording this folder does not change that");
     expect(notice).toHaveTextContent("remove the .git between");
+    expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show sealed answers" })).toBeTruthy();
+  });
+
+  it("a_root_git_that_is_a_file_or_a_link_is_said_with_no_record_press", async () => {
+    // #8892: Record this repository refuses a .git that is a file or a link, so the Notice says
+    // why and offers no press that always fails.
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_NOT_A_FOLDER;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    const notice = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-not-a-folder"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("is a file or a link");
+    expect(notice).toHaveTextContent("purlis records only a .git folder");
+    expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "Record this repository" })).toBeNull();
     expect(screen.getByRole("button", { name: "Show sealed answers" })).toBeTruthy();
   });

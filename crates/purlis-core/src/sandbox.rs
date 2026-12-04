@@ -8379,8 +8379,14 @@ pub(crate) fn applied_of(
     {
         held.push(keychains);
     }
-    // Held for a chat of every harness wherever it stands ([`Applied::chain`]).
-    let roots_git = Some(roots_git_held(root, machine.os).path);
+    // Held for a chat of every harness wherever it stands ([`Applied::chain`]), and so in the
+    // list every profile made from the chat's `Confines` reads, a brokered run's among them
+    // (#8892): the path the app saves and updates for the chat is the one held.
+    let roots_git_deny = roots_git_held(root, machine.os);
+    let roots_git = Some(roots_git_deny.path.clone());
+    if !held.contains(&roots_git_deny) {
+        held.push(roots_git_deny);
+    }
     let pools_held = pools_held(&held, machine);
     Ok(Applied {
         harness,

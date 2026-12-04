@@ -5417,7 +5417,9 @@ write into this folder cannot make its own text arrive as the person's.
   before the window opened (from a session host, perhaps started by an earlier purlis that
   denied the `.git` only where it stood) is not vouched for: while one runs, the press and
   Publish are refused, naming it. A program a chat left running keeps the sandbox it started
-  in; purlis does not look for one, and says to restart purlis first where one may be.
+  in; purlis does not look for one. Restarting purlis does not end it (it left its chat's
+  process tree, and the session host keeps chat programs across an app restart), so the
+  refusal and the Notice say to end it by hand, or log out or restart the computer.
 - **Recorded only as a folder** (#8892): the press refuses a root `.git` that is a file or a
   link, which names a repository elsewhere.
 - **Settling** (#8892): every write of the record of a `.git` after registration (Publish's

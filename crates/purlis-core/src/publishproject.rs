@@ -598,6 +598,12 @@ const NOT_INITS: [&str; 3] = ["commondir", "config.worktree", "objects/info/alte
 
 /// **The `.git` purlis just made at `root` holds none of [`NOT_INITS`]** (#8892), each looked at
 /// as itself, never followed. The error, the sentence Publish says, names the first found.
+///
+/// It looks once, right after `git init` and before the commit, and only at those three paths,
+/// each at its own depth in the `.git`: it walks nothing, so a name made elsewhere in the `.git`,
+/// or one of these made after the look, is not seen here. What holds the `.git` from then on is
+/// that no chat can write it ([`crate::sandbox`]'s root `.git` deny), and the config is read
+/// again right before the commit and the push.
 fn holds_only_inits_own(root: &Path) -> Result<(), String> {
     let dot_git = crate::sandbox::real(root).join(".git");
     match NOT_INITS

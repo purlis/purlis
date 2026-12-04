@@ -39,7 +39,7 @@ export const ROOT_GIT_UNRECORDED_SAYS =
  * writing the repository, whether or not it was there as the chat started.
  */
 export const ROOT_GIT_UNHELD_SAYS =
-  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. Some chats kept running from before this window opened, and purlis cannot tell that they cannot write to it, so purlis records it only once each has restarted. Press Restart chats: each restarts when its turn ends. Then look at the folder's .git and press Record this repository. What it holds when you press is what purlis trusts from then on. If a chat may have left a program running, restart purlis first.";
+  "The repository at this project's folder is not the one purlis recorded for it, so purlis reads none of the policy committed there and the project runs as strict. Some chats kept running from before this window opened, and purlis cannot tell that they cannot write to it, so purlis records it only once each has restarted. Press Restart chats: each restarts when its turn ends. Then look at the folder's .git and press Record this repository. What it holds when you press is what purlis trusts from then on. If a chat may have left a program running, end that program yourself, or log out or restart the computer, first: restarting purlis does not end it.";
 
 /** The press that restarts those chats: the Notice's first way out (#8892). */
 export const RESTART_CHATS = "Restart chats";
@@ -61,6 +61,13 @@ export const ROOT_GIT_SETTLING_SAYS =
  */
 export const ROOT_GIT_ABOVE_SAYS =
   "This project's folder is inside a repository purlis did not record, or a .git stands between the folder and that repository, so purlis reads none of the policy committed there and the project runs as strict. Recording this folder does not change that. Open the repository's own folder as a project and record it there, or remove the .git between if you did not make it.";
+
+/**
+ * What the Notice says where the .git at the project's folder is a file or a link (#8892): it
+ * names a repository elsewhere, and Record this repository refuses it.
+ */
+export const ROOT_GIT_NOT_A_FOLDER_SAYS =
+  "The .git at this project's folder is a file or a link, which names a repository somewhere else, so purlis reads none of the policy committed there and the project runs as strict. purlis records only a .git folder. Open the repository's own folder as a project and record it there, or remove the .git if you did not make it.";
 
 /** How often the answers are read again after Restart chats, and how many times at most. */
 const RESTART_LOOK_EVERY_MS = 2000;
@@ -221,7 +228,15 @@ export function AnswersNotices({
       link,
     });
   }
-  if (shown.root_git_unrecorded === true) {
+  if (shown.root_git_unrecorded === true && shown.root_git_not_a_folder === true) {
+    lines.push({
+      cause: "answers-root-git-not-a-folder",
+      tone: "trouble",
+      label: "Repository not recorded",
+      text: ROOT_GIT_NOT_A_FOLDER_SAYS,
+      link,
+    });
+  } else if (shown.root_git_unrecorded === true) {
     lines.push(
       restart !== undefined
         ? {

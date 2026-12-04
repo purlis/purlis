@@ -14267,6 +14267,36 @@ fn only_a_chat_whose_start_is_not_on_record_holding_the_root_git_is_unheld() {
     }
 }
 
+/// #8892, round 4: a chat whose start held the root `.git` under the project's real path is held
+/// in a window that opened the project through a link to it, and the other way round: the paths
+/// are compared as they are on disk, never as spelt, so a linked project lists no chat for ever.
+#[cfg(unix)]
+#[test]
+fn a_chat_holding_the_root_git_is_held_whatever_path_the_project_was_opened_by() {
+    let scratch = tempfile::tempdir().expect("a folder");
+    let real = scratch.path().join("project");
+    std::fs::create_dir(&real).expect("the project");
+    let linked = scratch.path().join("linked");
+    std::os::unix::fs::symlink(&real, &linked).expect("a link to it");
+    // Opened through the link, a start that held the real path.
+    let chats = Chats::new().in_project(&linked);
+    running_in(&chats, 1, &real.canonicalize().expect("real"), true);
+    assert!(chats.unheld_root_git().is_empty(), "opened through a link");
+    chats.close(1).ok();
+    // Opened by its real path, a start that held it through the link.
+    let chats = Chats::new().in_project(&real);
+    running_in(&chats, 2, &linked, true);
+    assert!(chats.unheld_root_git().is_empty(), "held through a link");
+    chats.close(2).ok();
+    // A start that held another project's `.git` is still not vouched for.
+    let other = scratch.path().join("other");
+    std::fs::create_dir(&other).expect("another project");
+    let chats = Chats::new().in_project(&real);
+    running_in(&chats, 3, &other, true);
+    assert_eq!(chats.unheld_root_git(), [3], "another project's .git");
+    chats.close(3).ok();
+}
+
 /// #8892, round 3: a chat kept running from before the window opened refuses the press of
 /// Record this repository and Publish, each naming it and saying to restart it, until a run the
 /// window started holding the `.git` replaces it.
@@ -14284,7 +14314,14 @@ fn a_chat_kept_running_from_before_the_window_refuses_record_and_publish_until_i
         assert!(refused.starts_with(lead), "{refused}");
         assert!(refused.contains("chat 4"), "{refused}");
         assert!(refused.contains("Restart chats"), "{refused}");
-        assert!(refused.contains("restart purlis first"), "{refused}");
+        assert!(
+            refused.contains("end that program yourself, or log out or restart the computer"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("restarting purlis does not end it"),
+            "{refused}"
+        );
     }
     // Its restart: a run this window started, whose sandbox denies the `.git`.
     running_in(&chats, 7, project.path(), true);

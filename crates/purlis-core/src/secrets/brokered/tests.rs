@@ -6742,3 +6742,62 @@ fn under_seatbelt_a_run_writes_through_uv_s_marker_and_cannot_remove_or_replace_
         );
     }
 }
+
+/// **A brokered run is held from the project root's `.git` as its chat is** (#8892): its profile
+/// is made from the chat's `Confines`, so the root's `.git` is denied there too, whether or not
+/// one stands as the chat starts, under every spelling on macOS. Read with the profile reader
+/// purlis's own wrap uses on Linux, so both sides are judged by the one text.
+#[test]
+fn a_brokered_runs_profile_holds_the_roots_git_as_the_chat_is() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let project = project();
+    let root = project.path().canonicalize().unwrap();
+    assert!(!root.join(".git").exists(), "no .git as the chat starts");
+    let tmp = root.join("tmp");
+    // A chat at the project's root, whose run's own folder is the root itself.
+    let mut names = vec![".git"];
+    if Os::this() == Os::MacOs {
+        names.extend([".GIT", ".Git"]);
+    }
+    for harness in [Harness::ClaudeCode, Harness::Codex] {
+        for level in [crate::sandbox::Level::Full, crate::sandbox::Level::Floor] {
+            let confines = Confines {
+                level,
+                ..confines_of(harness, &root, &machine())
+            };
+            let profile = profile_on(&confines, &[], &[], &root, &tmp, &[4242]).expect("a profile");
+            let read = Profile::parse(&profile).expect("it reads");
+            for name in &names {
+                let dot_git = root.join(name);
+                let refused =
+                    |what, path: &Path, kind| !read.allows(&Op::File { what, path, kind });
+                assert!(
+                    refused(FileOp::Create, &dot_git, Kind::Directory),
+                    "{harness:?} {level:?}: made {}",
+                    dot_git.display()
+                );
+                assert!(
+                    refused(FileOp::Create, &dot_git, Kind::Symlink),
+                    "{harness:?} {level:?}: linked {}",
+                    dot_git.display()
+                );
+                for what in [FileOp::Create, FileOp::WriteData] {
+                    assert!(
+                        refused(what, &dot_git.join("HEAD"), Kind::Regular),
+                        "{harness:?} {level:?}: {what:?} {}/HEAD",
+                        dot_git.display()
+                    );
+                }
+            }
+            // The project itself stays the run's to write.
+            assert!(
+                read.allows(&Op::File {
+                    what: FileOp::WriteData,
+                    path: &root.join("notes.txt"),
+                    kind: Kind::Regular,
+                }),
+                "{harness:?} {level:?}: the run's own folder"
+            );
+        }
+    }
+}

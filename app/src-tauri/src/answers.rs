@@ -77,6 +77,10 @@ pub struct AnswersShown {
     /// or a `.git` stands between the folder and it (#8892): the committed policy reads strict,
     /// and recording this project's folder does not change that.
     pub root_git_above: bool,
+    /// Whether the `.git` at the project's folder is a file or a link, not a folder (#8892):
+    /// it names a repository elsewhere, and Record this repository refuses it, so the Notice
+    /// says so and offers no press.
+    pub root_git_not_a_folder: bool,
     /// The device id.
     pub device: DeviceShown,
 }
@@ -143,6 +147,7 @@ fn read(root: &std::path::Path, chats: &crate::chats::Chats) -> AnswersShown {
         root_git_settling: refused == Some(answers::SETTLING),
         root_git_unheld: chats.unheld_root_git(),
         root_git_above: refused == Some(answers::BETWEEN),
+        root_git_not_a_folder: answers::root_git_not_a_folder(root),
         device: device_shown(),
     }
 }
@@ -262,7 +267,9 @@ pub(crate) async fn record_root_git(
 /// ([`crate::chats::Chats::unheld_root_git`]). Nothing is recorded then. The sentence, after
 /// `lead` ("purlis did not record the repository"), names each chat and says to restart it; it
 /// ends with the one limit purlis does not look for: a program a chat left running keeps the
-/// sandbox it started in.
+/// sandbox it started in, and restarting purlis does not end it (it is no longer in its chat's
+/// tree, and the session host keeps chat programs across an app restart), so the sentence says
+/// what does.
 pub(crate) fn refused_while_unheld(chats: &crate::chats::Chats, lead: &str) -> Result<(), String> {
     let unheld = chats.unheld_root_git();
     if unheld.is_empty() {
@@ -278,7 +285,8 @@ pub(crate) fn refused_while_unheld(chats: &crate::chats::Chats, lead: &str) -> R
         "{lead}: {} kept running from before this window opened, so purlis cannot tell that \
          {they} cannot write the project's repository. Restart {them} (Restart chats), or end \
          {them}, and try again once {have} started again. If a chat may have left a program \
-         running, restart purlis first.",
+         running, end that program yourself, or log out or restart the computer, first: \
+         restarting purlis does not end it.",
         chats_named(&unheld),
     ))
 }

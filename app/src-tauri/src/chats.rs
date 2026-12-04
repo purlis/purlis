@@ -3769,8 +3769,12 @@ impl Chats {
     /// sandbox, which the person let write anything, this machine's record of the `.git`
     /// among it, so holding the `.git` would vouch for nothing; and a runner's chat, which works
     /// in the runner's own copy of the project, sent by git, never in this folder (ADR 0078).
+    ///
+    /// The `.git` a start held and the project's are compared as they are on disk, never as
+    /// spelt ([`real_dot_git`]), so a project opened through a link, or a start that named it
+    /// through one, lists no chat for ever.
     pub fn unheld_root_git(&self) -> Vec<u32> {
-        let dot_git = self.project.join(".git");
+        let dot_git = real_dot_git(&self.project.join(".git"));
         // Each read on its own: a lock is never taken while another of these is held.
         let ended = lock(&self.ended).clone();
         let mut unheld: Vec<u32> = lock(&self.open)
@@ -3789,7 +3793,9 @@ impl Chats {
                 one.confines
                     .as_ref()
                     .and_then(|confines| confines.roots_git.as_deref())
-                    != Some(dot_git.as_path())
+                    .map(real_dot_git)
+                    .as_ref()
+                    != Some(&dot_git)
             })
             .map(|(session, _)| *session)
             .collect();
@@ -11745,3 +11751,15 @@ mod switching_tests;
 #[cfg(all(test, unix))]
 #[path = "chats/tests/a_start_in_a_folder_being_removed.rs"]
 mod a_start_in_a_folder_being_removed_tests;
+
+/// **`dot_git`, a `.git` path, as it is on disk** (#8892): its folder's real path joined with its
+/// own name, never followed itself, so a `.git` that is a link, or that is not there yet, is
+/// still named. Its folder as given where that cannot be read.
+fn real_dot_git(dot_git: &std::path::Path) -> std::path::PathBuf {
+    match (dot_git.parent(), dot_git.file_name()) {
+        (Some(folder), Some(name)) => folder
+            .canonicalize()
+            .map_or_else(|_| dot_git.to_path_buf(), |real| real.join(name)),
+        _ => dot_git.to_path_buf(),
+    }
+}
