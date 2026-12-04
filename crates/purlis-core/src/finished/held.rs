@@ -90,16 +90,16 @@ pub(crate) fn held(
     }
     match claim {
         // An open chat with no id holds what a claim could name it the holder of (#8867): a
-        // claim whose chat is not open by its id may be that chat's. Read with no live chats, a
-        // claim says so of any holder; with none, nothing names the folder and nothing holds it.
-        None if open.unnamed => {
-            piececlaim::claim_hold(plane, at, me, None).map(|_| Holder::NotKnown {
-                why: "a chat with no id is open, and the chat that claimed it may be that one"
-                    .to_owned(),
-                host: None,
-            })
-        }
-        None => None,
+        // claim whose chat is not open by its id may be that chat's. With no claim, nothing
+        // names the folder and nothing holds it.
+        Some(Hold::NotOpen) if open.unnamed => Some(Holder::NotKnown {
+            why: "a chat with no id is open, and the chat that claimed it may be that one: once \
+                  that chat is done with the folder, run `purlis worktree done` in it from your \
+                  terminal"
+                .to_owned(),
+            host: None,
+        }),
+        None | Some(Hold::NotOpen) => None,
         Some(Hold::NotKnown(why)) => Some(Holder::NotKnown { why, host: None }),
         Some(Hold::Chat { why, number, title }) => Some(Holder::Chat {
             by: said(title.as_deref(), number),

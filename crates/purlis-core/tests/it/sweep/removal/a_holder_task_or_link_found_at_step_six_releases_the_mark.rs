@@ -5,8 +5,8 @@
 //! each arrives once the folder's open marker stands, before anything moves (a task or a link
 //! as its `marked` is written, a chat as who is open is read again); the mark ends `released`,
 //! the marker goes, the folder stays and its branch with it. What cannot be read there keeps it
-//! the same way (fail closed): a host that did not answer, a chat with no id, a task record
-//! that does not read.
+//! the same way (fail closed): a host that did not answer, a chat with no id beside a claim
+//! whose chat is not open by its id (#8867), a task record that does not read.
 
 use std::path::Path;
 use std::sync::Once;
