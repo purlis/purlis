@@ -650,7 +650,7 @@ impl Quarantine {
         let first = match self.read_in(pack.to_vec(), tip, base) {
             Ok(()) => return Ok(()),
             Err(Refused::Otherwise(why)) => return Err(why),
-            Err(Refused::TipNotHere) => return self.take_in_from_refs(tip, base, from),
+            Err(Refused::TipNotHere) => return Err("the pushed tip is not in its pack".to_owned()),
             Err(Refused::ForWantOfObjects(why)) => why,
         };
         let (tips, cut) = self.advertised_tips(from);
