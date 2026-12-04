@@ -55,6 +55,9 @@ outputs:
   outcome-bars:
     description: Whether a pull request needs the Skill studio's outcome bars.
     value: ${{ steps.scope.outputs.outcome-bars }}
+  forge-journeys:
+    description: Whether a pull request needs the forge journeys.
+    value: ${{ steps.scope.outputs.forge-journeys }}
 runs:
   using: composite
   steps:

@@ -151,6 +151,7 @@ jobs:
       bench: ${{ steps.scope.outputs.bench }}
       outcome-bars: ${{ steps.scope.outputs.outcome-bars }}
       pool-setup: ${{ steps.scope.outputs.pool-setup }}
+      forge-journeys: ${{ steps.scope.outputs.forge-journeys }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -794,6 +795,53 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
+  # **The forge journeys** (spec-verified-forge §6.1, #8828): J4, a chat's branch push, with the
+  # real `git` through the real listener to the fake forge, judged by both production judges
+  # (`Policy::decide` and the app's `CiPushGate`). Ready-gated (ADR 0127): a draft never starts it,
+  # a ready pull request does when its gate (`tools/ci-scope.mjs`, `forge-journeys`) says it
+  # touches the forge route, and the merge group always does. Run from `rust-build-app`'s archive,
+  # never a cold build. No test asserts on wall time: `timeout-minutes` bounds the run, and each
+  # step's time goes to the job summary. Linux only: the push gate has no macOS code of its own.
+  forge-journeys:
+    name: forge journeys (ubuntu-24.04)
+    needs: [changes, rust-build-app]
+    if: ${{ !cancelled() && needs.rust-build-app.result == 'success' && (github.event_name != 'pull_request' || needs.changes.outputs.forge-journeys != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # git is the runner's own, never pinned: below the minimum `tools/forge-clients.toml` names
+      # is red, above it is not (spec-verified-forge §4.2).
+      - name: The runner's git, against the minimum
+        run: |
+          minimum=$(sed -n 's/^minimum = "\(.*\)"$/\1/p' tools/forge-clients.toml)
+          found=$(git --version | awk '{print $3}')
+          echo "::notice title=git::the runner's git is $found; the journeys' minimum is $minimum"
+          echo "git $found (minimum $minimum)" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$minimum" ] || [ "$(printf '%s\n%s\n' "$minimum" "$found" | sort -V | head -n1)" != "$minimum" ]; then
+            echo "::error file=tools/forge-clients.toml::git $found is older than the minimum, ${minimum:-unread}"
+            exit 1
+          fi
+      - name: Tauri's Linux build dependencies
+        timeout-minutes: 11
+        uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - run: mkdir -p app/dist target/tmp
+      - name: The tests' archive, from the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-tests-archive-app
+          path: ${{ runner.temp }}/rust-tests
+      - name: J4
+        run: tools/no-orphans.sh --reap -- cargo nextest run --archive-file "$RUNNER_TEMP/rust-tests/purlis-tests-app.tar.zst" --extract-to . --extract-overwrite --workspace-remap . --profile ci --no-tests fail -E 'package(purlis-app) & test(/^forgewiring::journey_j4::/)'
+
   # **The app's tests with the `e2e` feature on** (#7872). Every other run of the app's tests
   # leaves it off, so a test or module gated on it (the scenario seams of `poolfollow`,
   # `chatevents` and `opener`, and `e2eforge`) compiled nowhere and could rot, and a test of code
