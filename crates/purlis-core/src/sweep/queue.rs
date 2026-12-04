@@ -37,11 +37,7 @@ use crate::forge::budget::Time;
 use super::Limits;
 use super::child;
 
-/// **Where the core hands a removed entry on** (D28.34): the mark's id, after the core has let go
-/// of its lock.
-pub trait Later: Sync {
-    fn later(&self, mark: ulid::Ulid);
-}
+pub use super::Later;
 
 /// The `PATH` the child is given on macOS and Linux: the system's alone, so the priority
 /// wrappers resolve only from there (R-618).

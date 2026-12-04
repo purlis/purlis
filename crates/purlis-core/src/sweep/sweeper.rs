@@ -609,9 +609,29 @@ pub struct Real {
     pub ask: Asks,
     /// The project's measure worker (D2); none where it did not start.
     pub measure: Option<Arc<crate::measure::worker::Worker>>,
+    /// **The queue its removed entries go to** (A4.2, D28.34): the app's
+    /// [`super::here::Deleting`]; none where the data home was moved, and they are deleted on
+    /// this thread, under the core's lock.
+    pub deleting: Option<Arc<dyn super::Later + Send + Sync>>,
+    /// **Whether the project's app state has followed its arrival** (R-147): set by the app once
+    /// `appstate::follow_arrival` has run and its chats are back. Until then [`Steps::recover`]
+    /// recovers nothing, so no mark is read from a state a move has yet to carry.
+    pub arrival_followed: Arc<AtomicBool>,
 }
 
 impl Steps for Real {
+    /// **Recovery, before each run** (A4.2, R-147, R-072): every mark of the project's
+    /// workspaces that it can lock, settled row for row ([`super::recover`]), once the app state
+    /// has followed the project's arrival. On this thread, through this machine's trash path; a
+    /// restore cut short goes to R2.1's `restore::recover`.
+    fn recover(&self, _: &Limiter) {
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(unix)]
+        self.recover_marks();
+    }
+
     fn sweep(
         &self,
         pending: &Pending,
@@ -649,6 +669,57 @@ impl Steps for Real {
                 Scope::Folders(_) => Vec::new(),
             };
             worker.swept(&swept.ignored, &whole);
+        }
+    }
+}
+
+impl Real {
+    #[cfg(unix)]
+    fn recover_marks(&self) {
+        let records = super::intent::StateRecords::at(&self.state)
+            .with_project(&crate::names::state(&self.plane))
+            .with_plane(&self.plane);
+        let workspaces: Vec<String> = every_folder(&self.plane)
+            .workspaces()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        // Production's clock (R-606 binds tests): the wall, as the deleting child reads it.
+        let wall = crate::forge::budget::SystemClock::new().wall();
+        let now = i64::try_from(wall)
+            .ok()
+            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        let limits = Limits::default();
+        let restore = |ws: &str, id: ulid::Ulid| {
+            let with = super::restore::Restoring {
+                plane: &self.plane,
+                standing: &Standing::Sweeps,
+                volume: &crate::measure::volume::ThisMachine,
+                now,
+                limits: &limits,
+            };
+            if let Err(why) = super::restore::recover(&with, ws, id) {
+                tracing::warn!("purlis: a restore of {id} cut short waits: {}", why.in_window());
+            }
+        };
+        let queue = self.deleting.as_deref().map(|queue| queue as &dyn super::Later);
+        let recovered = super::here::with_trash(&self.plane, queue, |trash| {
+            super::recover(
+                &self.plane,
+                &workspaces,
+                &super::Recovering {
+                    records: &records,
+                    trash,
+                    limits: &limits,
+                    isolation: &self.isolation,
+                    restore: &restore,
+                },
+                now,
+            )
+        });
+        if recovered != super::Recovered::default() {
+            tracing::info!(?recovered, "purlis: recovery settled what a run left");
         }
     }
 }

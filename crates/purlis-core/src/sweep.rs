@@ -462,6 +462,14 @@ pub fn recover(
     }
 }
 
+pub use here::{removes_through_the_trash, removes_through_the_trash_on};
+
+/// **Where the core hands a removed entry on** (D28.34): the mark's id, after the core has let go
+/// of its lock. [`queue::Queue`] is one, and so is the app's [`here::Deleting`].
+pub trait Later: Sync {
+    fn later(&self, mark: ulid::Ulid);
+}
+
 /// What `clear` cleared of build outputs (phase 4's D4).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {}
@@ -2214,6 +2222,7 @@ pub const TRASH: &str = "trash";
 pub mod child;
 #[cfg(unix)]
 pub mod deleter;
+pub mod here;
 #[cfg(unix)]
 pub mod intent;
 pub mod kept;

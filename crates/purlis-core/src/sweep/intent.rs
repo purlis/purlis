@@ -265,6 +265,21 @@ impl StateRecords {
         self
     }
 
+    /// **Whether mark `id` has a folder in a trash place**, `trash/<id>` in `<state>` or in the
+    /// project's state folder, read without following a link. One that cannot be read may be
+    /// there.
+    fn in_trash(&self, id: ulid::Ulid) -> bool {
+        let name = id.to_string();
+        std::iter::once(&self.state)
+            .chain(self.project.as_ref())
+            .any(|root| {
+                match root.join(super::trash::DIR).join(&name).symlink_metadata() {
+                    Ok(_) => true,
+                    Err(why) => why.kind() != io::ErrorKind::NotFound,
+                }
+            })
+    }
+
     /// `<state>`.
     pub fn state(&self) -> &Path {
         &self.state
@@ -1038,8 +1053,12 @@ pub fn recover_between(
             }
             None => continue,
         };
+        // A `marked` mark whose folder may be in the trash (a run that died between its rename
+        // and `moved`) is not released here: `sweep::recover` puts its folder back first.
         let settles = match lines.as_slice() {
-            [only] if only.step.kind() == StepKind::Marked => folder_of(&lines),
+            [only] if only.step.kind() == StepKind::Marked && !records.in_trash(id) => {
+                folder_of(&lines)
+            }
             _ => None,
         };
         let done = if let Some(folder) = settles {

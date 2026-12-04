@@ -15,6 +15,7 @@ use purlis_core::sweep::{Heard, Limits, Pending, Swept};
 
 mod a_folder_purlis_may_not_touch_says_so;
 mod a_link_in_another_window_s_records_is_not_followed;
+mod a_panicked_run_s_mark_is_settled_at_the_next_run;
 mod a_lock_failure_that_is_not_would_block_reads_state_unwritable;
 mod a_second_sweeper_cannot_take_the_lock_and_does_not_run;
 mod a_second_window_neither_sweeps_nor_removes;
