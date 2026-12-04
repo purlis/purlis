@@ -383,7 +383,7 @@ pub fn prune(
     // app. A chat's own prune records nothing (`records_for`), so never reaches the trash or
     // starts a deleting child; the app's brokered one does, as the app.
     let removes = !asked.dry_run && asked.records.unrecorded().is_none();
-    let may_start = removes && (asker.brokered || asker.who.chat.is_none());
+    let may_start = starts_a_deleting_child(removes, asker.brokered, asker.who.chat.is_some());
     let (swept, left) = crate::sweep::here::with_foreground(plane, may_start, |foreground| {
         let queue = foreground.later();
         let swept = crate::sweep::here::with_trash(plane, queue, |trash| {
@@ -445,6 +445,13 @@ pub fn prune(
         .into(),
     ));
     u8::from(failed.get() || !swept.failed.is_empty())
+}
+
+/// **Whether a prune starts a deleting child of its own** (A4.2, D28.34): only the person's own
+/// terminal, and only where it `removes`. A chat never starts one (B-6): its brokered prune
+/// deletes in the app's process, under the core's lock, and its own records nothing.
+pub fn starts_a_deleting_child(removes: bool, brokered: bool, by_a_chat: bool) -> bool {
+    removes && !brokered && !by_a_chat
 }
 
 /// **What the terminal says of `n` removed folders it left in the trash** (R-157): handed to the

@@ -145,9 +145,9 @@ fn said(out: &Output) -> String {
 fn kept_line(text: &str, piece: &str) -> bool {
     text.lines().any(|line| {
         line.contains(&format!("Removed svc · {piece}"))
+            // D24.4's interim words: a shipped build mounts no Repos view yet.
             && line.ends_with(&format!(
-                ". You can restore it from Repos for 30 days, or cut it again with `purlis \
-                 worktree add` on `{piece}`."
+                ". Cut it again with `purlis worktree add` on `{piece}`."
             ))
     })
 }

@@ -26,10 +26,10 @@ use super::{Bench, Scripted, kinds_of, removed_by_you};
 
 /// **Records that die just after their `after`th step line is written**, as a process killed
 /// there: the line is kept, and nothing after it runs.
-struct Crashing<'a> {
-    inner: &'a Memory,
-    after: usize,
-    written: AtomicUsize,
+pub struct Crashing<'a> {
+    pub inner: &'a dyn Records,
+    pub after: usize,
+    pub written: AtomicUsize,
 }
 
 impl Records for Crashing<'_> {

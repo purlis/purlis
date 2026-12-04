@@ -111,6 +111,7 @@ fn a_panicked_run_s_mark_is_settled_at_the_next_run() {
         measure: None,
         deleting: None,
         arrival_followed: Arc::clone(&followed),
+        time: Arc::new(VirtualClock::new(1_764_000_000_000, 0)),
     };
     let limiter = Limiter::new(Limits::default().readers);
     let pending = Pending::new(
@@ -138,4 +139,103 @@ fn a_panicked_run_s_mark_is_settled_at_the_next_run() {
         "git's lock that names the mark is taken off"
     );
     assert!(swept.failed.is_empty(), "{swept:?}");
+}
+
+/// **The open sweep reads no mark before the arrival either** (R-147): a run that died after
+/// `moved` left a mark whose row is a roll-forward's. The sweeper's run before the app state has
+/// followed the project's arrival goes through no trash and rolls nothing forward; the first
+/// run after it recovers and finishes the removal.
+#[test]
+fn the_open_sweep_rolls_nothing_forward_before_the_arrival() {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::super::trash_path::a_crash_at_any_step_leaves_the_files_or_a_recoverable_mark::Crashing;
+
+    purlis_core::unsteered!();
+    let (f, done) = plane_and_folder("done");
+    let now = "2026-11-29T09:00:00Z".parse().unwrap();
+    drop(purlis_core::prune::records_for(&f.plane, false, false, now).unwrap());
+    let state = purlis_core::appstate::dir(&f.plane).expect("made");
+    let plane = f.plane.canonicalize().unwrap();
+    let project_state = purlis_core::names::state(&plane);
+    std::fs::create_dir_all(&project_state).unwrap();
+    let records = StateRecords::at(&state)
+        .with_project(&project_state)
+        .with_plane(&plane);
+
+    // The run dies just after its `moved` line.
+    let rename = Scripted::default();
+    let clock = VirtualClock::new(1_764_000_000_000, 0);
+    let deleter = HeldWalk::new();
+    let path = TrashPath {
+        places: Places {
+            plane: &plane,
+            state: &state,
+            project_state: &project_state,
+        },
+        rename: &rename,
+        deleter: &deleter,
+        time: &clock,
+        queue: None,
+    };
+    let crashing = Crashing {
+        inner: &records,
+        after: 2,
+        written: AtomicUsize::new(0),
+    };
+    let died = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        swept_as(
+            &f.plane,
+            Scope::Folders(vec![folder(&f, "done")]),
+            removal::you(),
+            &crashing,
+            &OpenChats::nobody,
+            &How {
+                trigger: Trigger::You,
+                mounts: None,
+                trash: Some(&path),
+            },
+        )
+    }));
+    assert!(died.is_err());
+    assert_eq!(kinds(&state), [[StepKind::Marked, StepKind::Moved]]);
+
+    let followed = Arc::new(AtomicBool::new(false));
+    let real = Real {
+        plane: f.plane.clone(),
+        open: Arc::new(Nobody),
+        isolation: Default::default(),
+        state: state.clone(),
+        cache: Arc::new(purlis_core::finished::RequestCache::empty()),
+        ask: Arc::new(|ws: &str, repo: &str, branch: &str| {
+            purlis_core::finished::Forges::unasked()(ws, repo, branch)
+        }),
+        measure: None,
+        deleting: None,
+        arrival_followed: Arc::clone(&followed),
+        time: Arc::new(VirtualClock::new(1_764_000_000_000, 0)),
+    };
+    let limiter = Limiter::new(Limits::default().readers);
+    let pending = Pending::new(
+        sweeper::every_folder(&f.plane),
+        Trigger::ProjectOpened,
+        Freshness::CacheOnly,
+    );
+    let run = |real: &Real| {
+        real.recover(&limiter);
+        real.sweep(&pending, &limiter, &|| false, &|_| {})
+    };
+
+    run(&real);
+    assert_eq!(
+        kinds(&state),
+        [[StepKind::Marked, StepKind::Moved]],
+        "nothing before the arrival"
+    );
+
+    followed.store(true, Ordering::SeqCst);
+    run(&real);
+    let after = kinds(&state);
+    assert_eq!(after[0].last(), Some(&StepKind::Deleted), "{after:?}");
+    assert!(!done.exists());
 }

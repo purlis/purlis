@@ -615,8 +615,11 @@ pub struct Real {
     pub deleting: Option<Arc<dyn super::Later + Send + Sync>>,
     /// **Whether the project's app state has followed its arrival** (R-147): set by the app once
     /// `appstate::follow_arrival` has run and its chats are back. Until then [`Steps::recover`]
-    /// recovers nothing, so no mark is read from a state a move has yet to carry.
+    /// recovers nothing and its runs go through no trash, so no mark is read from a state a move
+    /// has yet to carry.
     pub arrival_followed: Arc<AtomicBool>,
+    /// **Its clock**, the app's: recovery's time and the trash path's (R-606).
+    pub time: Arc<dyn Time>,
 }
 
 impl Steps for Real {
@@ -652,7 +655,25 @@ impl Steps for Real {
             .deleting
             .as_deref()
             .map(|queue| queue as &dyn super::Later);
-        super::here::with_trash_at(&self.plane, &self.state, queue, |trash| {
+        // Before the app state has followed the project's arrival, no mark is read: the open
+        // sweep goes through no trash and rolls nothing forward (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return run_once_heard(
+                pending,
+                &Run {
+                    plane: &self.plane,
+                    open: &*self.open,
+                    records: &records,
+                    isolation: &self.isolation,
+                    limits: &limits,
+                    stopped,
+                    cache: &self.cache,
+                    ask: &*self.ask,
+                },
+                heard,
+            );
+        }
+        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
             run_once_through(
                 pending,
                 &Run {
@@ -704,7 +725,7 @@ impl Real {
             .map(str::to_owned)
             .collect();
         // Production's clock (R-606 binds tests): the wall, as the deleting child reads it.
-        let wall = crate::forge::budget::SystemClock::new().wall();
+        let wall = self.time.wall();
         let Some(now) = i64::try_from(wall)
             .ok()
             .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
@@ -732,22 +753,23 @@ impl Real {
             .deleting
             .as_deref()
             .map(|queue| queue as &dyn super::Later);
-        let recovered = super::here::with_trash_at(&self.plane, &self.state, queue, |trash| {
-            super::recover(
-                &self.plane,
-                &workspaces,
-                &super::Recovering {
-                    records: &records,
-                    trash,
-                    limits: &limits,
-                    isolation: &self.isolation,
-                    restore: &restore,
-                    // The run that follows on this thread rolls them forward, once (R-119).
-                    rolls_forward: false,
-                },
-                now,
-            )
-        });
+        let recovered =
+            super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+                super::recover(
+                    &self.plane,
+                    &workspaces,
+                    &super::Recovering {
+                        records: &records,
+                        trash,
+                        limits: &limits,
+                        isolation: &self.isolation,
+                        restore: &restore,
+                        // The run that follows on this thread rolls them forward, once (R-119).
+                        rolls_forward: false,
+                    },
+                    now,
+                )
+            });
         if recovered != super::Recovered::default() {
             tracing::info!(?recovered, "purlis: recovery settled what a run left");
         }

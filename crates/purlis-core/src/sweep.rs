@@ -1696,7 +1696,8 @@ pub mod said {
 
     /// **The terminal's line for a removal it recorded** (R-157, design §3.6 *The person's
     /// terminal prune*): `named` as prune names the folder, `bytes` its checkout's size (none
-    /// said where it is 0), its branch, what became of it, and the mark that kept its tip.
+    /// said where it is 0), its branch, what became of it, and the mark that kept its tip. Repos
+    /// is named only once [`super::view_is_mounted`] (D24.4).
     pub fn removed(
         named: &str,
         bytes: u64,
@@ -1709,8 +1710,14 @@ pub mod said {
         } else {
             format!(" · {}", crate::browserfiles::bytes_said(bytes))
         };
+        // Until the Repos view is mounted (X1), nothing points at it (D24.4).
+        let mounted = super::view_is_mounted();
         let back = match fate {
+            _ if branch.is_empty() && !mounted => return format!("Removed {named}{sized}."),
             _ if branch.is_empty() => "You can restore it from Repos for 30 days.".to_owned(),
+            super::BranchFate::Kept if !mounted => {
+                format!("Cut it again with `purlis worktree add` on `{branch}`.")
+            }
             super::BranchFate::Kept => format!(
                 "You can restore it from Repos for 30 days, or cut it again with `purlis \
                  worktree add` on `{branch}`."

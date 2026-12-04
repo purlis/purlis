@@ -413,6 +413,7 @@ fn starting(
             _ => held.deleting(),
         };
         let arrival_followed = held.arrival_followed();
+        let real_time = Arc::clone(&time);
         let built = Built {
             plane: root.clone(),
             state: Box::new(move || {
@@ -432,6 +433,7 @@ fn starting(
                     ask: Arc::clone(&ask),
                     deleting: deleting.clone(),
                     arrival_followed: Arc::clone(&arrival_followed),
+                    time: Arc::clone(&real_time),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),

@@ -130,3 +130,28 @@ fn windows_keeps_remove_as_until_its_tests_gate() {
         removes_through_the_trash_on(Platform::this())
     );
 }
+
+/// **Only the person's own terminal prune starts a deleting child** (A4.2, D28.34; "a chat can
+/// never start it"): a chat's prune the app brokers deletes its entries in the app's process,
+/// under the core's lock, and a chat's own prune records nothing, so reaches no trash; a dry
+/// run removes nothing.
+#[test]
+fn only_the_person_s_own_prune_starts_a_deleting_child() {
+    use purlis_core::prune::starts_a_deleting_child;
+
+    purlis_core::unsteered!();
+    assert!(
+        starts_a_deleting_child(true, false, false),
+        "the person's terminal"
+    );
+    assert!(
+        !starts_a_deleting_child(true, true, true),
+        "a chat's, brokered"
+    );
+    assert!(!starts_a_deleting_child(true, true, false), "brokered");
+    assert!(!starts_a_deleting_child(true, false, true), "a chat's own");
+    assert!(
+        !starts_a_deleting_child(false, false, false),
+        "nothing removed"
+    );
+}

@@ -64,20 +64,26 @@ pub fn with_trash<T>(
     else {
         return then(None);
     };
-    through(plane, &state, queue, then)
+    #[cfg(unix)]
+    let clock = SystemClock::new();
+    #[cfg(not(unix))]
+    let clock = crate::forge::budget::SystemClock::new();
+    through(plane, &state, queue, &clock, then)
 }
 
-/// [`with_trash`], its app state `state`: the one the caller's records are kept in.
+/// [`with_trash`], its app state `state`, the one the caller's records are kept in, and its
+/// clock `time`, the caller's.
 pub fn with_trash_at<T>(
     plane: &Path,
     state: &Path,
     queue: Option<&dyn Later>,
+    time: &dyn crate::forge::budget::Time,
     then: impl FnOnce(Option<&TrashPath<'_>>) -> T,
 ) -> T {
     if !removes_through_the_trash() {
         return then(None);
     }
-    through(plane, state, queue, then)
+    through(plane, state, queue, time, then)
 }
 
 #[cfg(unix)]
@@ -85,10 +91,10 @@ fn through<T>(
     plane: &Path,
     state: &Path,
     queue: Option<&dyn Later>,
+    clock: &dyn crate::forge::budget::Time,
     then: impl FnOnce(Option<&TrashPath<'_>>) -> T,
 ) -> T {
     let project_state = crate::names::state(plane);
-    let clock = SystemClock::new();
     #[cfg(target_os = "linux")]
     let mounts = super::mounts::MountInfo::of_this_process();
     let deleter = HeldWalk::new();
@@ -102,7 +108,7 @@ fn through<T>(
         },
         rename: &trash::OnDisk,
         deleter: &deleter,
-        time: &clock,
+        time: clock,
         queue,
     };
     then(Some(&path))
@@ -113,6 +119,7 @@ fn through<T>(
     _: &Path,
     _: &Path,
     _: Option<&dyn Later>,
+    _: &dyn crate::forge::budget::Time,
     then: impl FnOnce(Option<&TrashPath<'_>>) -> T,
 ) -> T {
     then(None)
@@ -175,20 +182,26 @@ fn deleting(data: &Path, state: &Path, from: &mpsc::Receiver<ulid::Ulid>) {
             return;
         }
     };
+    use crate::forge::budget::Time as _;
+    let retry = u64::try_from(limits.deleter_lock_retry.as_millis()).unwrap_or(u64::MAX);
     loop {
-        let handed = if queue.waiting().is_empty() {
-            from.recv()
-                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        if queue.waiting().is_empty() {
+            // Nothing waits: until a mark is handed on, or the last handle goes.
+            match from.recv() {
+                Ok(mark) => queue.later(mark),
+                Err(_) => return,
+            }
         } else {
-            from.recv_timeout(limits.deleter_lock_retry)
-        };
-        match handed {
-            Ok(mark) => queue.later(mark),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            // Marks wait for a lock another holds: the next pass after its wait, on the clock.
+            clock.wait_until(clock.monotonic().saturating_add(retry));
         }
-        while let Ok(mark) = from.try_recv() {
-            queue.later(mark);
+        loop {
+            match from.try_recv() {
+                Ok(mark) => queue.later(mark),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) if queue.waiting().is_empty() => return,
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            }
         }
         // What each child said is logged by the pass.
         let _ = queue.pass();
