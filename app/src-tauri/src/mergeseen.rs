@@ -4,19 +4,24 @@
 //! **A newly merged request makes its folders due** (C3.1, #8166; design §4.2 steps 1-4): the
 //! merge watch's one consumer ([`crate::mergewatch::Hears`]). On each changed closed list:
 //!
-//! 1. **Only what is new** (R-216): an own entry newer than the repo's watermark
-//!    ([`purlis_core::sweep::merges`]). Each folder of a held project whose branch is exactly a
+//! 1. **Only what is new** (R-216): an own entry newer than the repo's watermark, or at its
+//!    second and not yet handled ([`purlis_core::sweep::merges`]). Each folder of a held project whose branch is exactly a
 //!    new entry's head ref is **due**, and its RequestCache answer is dropped. The list entry is
 //!    never kept as the folder's answer: it says neither that the request merged nor that it is
 //!    the branch's newest.
 //! 2. **One fetch** (R-217): the clone's `origin`, which the watch reads the list of and the base
 //!    tracks, is fetched once with `fetch_remote`, never per branch, so the finished test sees
-//!    the merge commit. A failed fetch is counted, and its folders stay due: the next read of
-//!    the repo, changed or not, fetches for them again.
+//!    the merge commit. A failed fetch is counted, and its folders stay due: the repo's reads
+//!    fetch for them again once a backoff is out, `Limits::merge_fetch_retry` doubling to
+//!    `Limits::merge_fetch_retry_cap`.
 //! 3. **One trigger** (R-218): once fetched, each project's due folders are handed to its
-//!    sweeper as one `PrMergeSeen`, scoped to them. That run is fresh, so its finished test asks
-//!    `by_head` for those branches ([`MergesSeen::asks`]), each as background, as the watch's own
-//!    reads are.
+//!    sweeper as one `PrMergeSeen`, scoped to them. Where several requests are handed at once
+//!    it carries the smallest of their numbers: the run reads every folder its scope names.
+//!    That run is fresh, so its finished test asks `by_head` for those branches
+//!    ([`MergesSeen::asks`]), each as background, as the watch's own reads are.
+//! 4. **Due until answered** (design §4.2 step 5, as far as C3.1 goes): a folder handed on stays
+//!    due until the cache its sweeper's runs read holds an answer for its branch, and is handed
+//!    on again at the repo's next read. A trigger merged into a cache-only run asks nothing.
 //!
 //! **Making a folder due removes nothing** (R-221). The sweeper's judge decides, and only
 //! `merged::holding`'s whole-commit check and ancestry test on the local tip reach
@@ -29,7 +34,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-use purlis_core::finished::Request;
+use purlis_core::finished::{Request, RequestCache};
+use purlis_core::forge::budget::Time;
 use purlis_core::forge::poll::WatchKey;
 use purlis_core::forge::pr::Polled;
 use purlis_core::forge::{Caller, ForgeError};
@@ -62,8 +68,28 @@ pub(crate) use purlis_core::sweep::sweeper::Asks;
 pub(crate) struct MergesSeen {
     heads: Arc<dyn Heads>,
     fetches: Fetches,
+    /// The shared clock a failing fetch's next try is read on.
+    time: Arc<dyn Time>,
+    limits: purlis_core::sweep::Limits,
     watches: OnceLock<Weak<MergeWatches>>,
     state: Mutex<State>,
+}
+
+/// **A held project's sweeper**, as registered: its token, its hand, and the RequestCache
+/// its runs read, the one a match forgets in and a handed folder's answer is looked for in.
+struct Handing {
+    token: u64,
+    hand: Hand,
+    cache: Arc<RequestCache>,
+}
+
+/// **When a clone whose fetch failed is fetched again**: `at`, on the shared clock's monotonic
+/// milliseconds, and the wait that led there, doubled at each failure up to
+/// [`purlis_core::sweep::Limits::merge_fetch_retry_cap`].
+#[derive(Debug, Clone, Copy)]
+struct Backoff {
+    at: u64,
+    wait: std::time::Duration,
 }
 
 /// A due folder: the request it was matched to, and its branch.
@@ -81,10 +107,12 @@ struct State {
     asking: BTreeMap<CloneAt, Due>,
     /// Fetches that failed, counted in the merge watch (R-217).
     fetch_failures: u64,
-    /// The clones whose last fetch failed: each is warned of once until one is made.
-    failing: std::collections::BTreeSet<CloneAt>,
+    /// **The clones whose last fetch failed**, and when each is fetched again (R-217): a read
+    /// before then fetches nothing, and its folders stay due. Each is warned of once until a
+    /// fetch is made.
+    failing: BTreeMap<CloneAt, Backoff>,
     /// Each held project's sweeper, by its plane, with the token it was registered under.
-    hands: BTreeMap<PathBuf, (u64, Hand)>,
+    hands: BTreeMap<PathBuf, Handing>,
     /// The token the next registration gets.
     tokens: u64,
     /// Every trigger handed, for a test: to which project, and what.
@@ -97,18 +125,25 @@ fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl MergesSeen {
-    pub(crate) fn new(heads: Arc<dyn Heads>, fetches: Fetches) -> Arc<MergesSeen> {
+    pub(crate) fn new(
+        heads: Arc<dyn Heads>,
+        fetches: Fetches,
+        time: Arc<dyn Time>,
+    ) -> Arc<MergesSeen> {
         Arc::new(MergesSeen {
             heads,
             fetches,
+            time,
+            limits: purlis_core::sweep::Limits::default(),
             watches: OnceLock::new(),
             state: Mutex::default(),
         })
     }
 
-    /// **The app's**: the forge's own `by_head`, and `fetch_remote` of the clone's `origin`.
-    pub(crate) fn for_the_app() -> Arc<MergesSeen> {
-        Self::new(Arc::new(OfTheForge), Arc::new(fetch_origin))
+    /// **The app's**: the forge's own `by_head`, and `fetch_remote` of the clone's `origin`,
+    /// on the app's one clock `time`.
+    pub(crate) fn for_the_app(time: Arc<dyn Time>) -> Arc<MergesSeen> {
+        Self::new(Arc::new(OfTheForge), Arc::new(fetch_origin), time)
     }
 
     /// What the merge watches tell: each read, heard here.
@@ -126,14 +161,24 @@ impl MergesSeen {
         let _ = self.watches.set(Arc::downgrade(watches));
     }
 
-    /// The project at `plane`'s sweeper is handed its triggers through `hand`: answers the
-    /// token [`MergesSeen::let_go`] names this registration by.
-    pub(crate) fn handing(&self, plane: &Path, hand: Hand) -> u64 {
+    /// The project at `plane`'s sweeper is handed its triggers through `hand`, and its runs
+    /// read `cache`: answers the token [`MergesSeen::let_go`] names this registration by.
+    pub(crate) fn handing(&self, plane: &Path, hand: Hand, cache: Arc<RequestCache>) -> u64 {
         let mut state = lock(&self.state);
         state.tokens = state.tokens.wrapping_add(1);
         let token = state.tokens;
-        state.hands.insert(plane.to_path_buf(), (token, hand));
+        state
+            .hands
+            .insert(plane.to_path_buf(), Handing { token, hand, cache });
         token
+    }
+
+    /// The RequestCache the sweeper of the project at `plane` reads, where one is registered.
+    fn cache_of(state: &State, plane: &Path) -> Option<Arc<RequestCache>> {
+        state
+            .hands
+            .get(plane)
+            .map(|handing| Arc::clone(&handing.cache))
     }
 
     /// The project at `plane`, registered under `token`, is let go of: nothing more is handed
@@ -141,13 +186,13 @@ impl MergesSeen {
     /// held again before this one's sweeper ended, is not touched.
     pub(crate) fn let_go(&self, plane: &Path, token: u64) {
         let mut state = lock(&self.state);
-        if state.hands.get(plane).is_none_or(|(own, _)| *own != token) {
+        if state.hands.get(plane).is_none_or(|own| own.token != token) {
             return;
         }
         state.hands.remove(plane);
         state.due.retain(|at, _| at.plane != plane);
         state.asking.retain(|at, _| at.plane != plane);
-        state.failing.retain(|at| at.plane != plane);
+        state.failing.retain(|at, _| at.plane != plane);
     }
 
     /// How many fetches failed (R-217): the merge watch's count, which `purlis doctor`'s
@@ -200,7 +245,7 @@ impl MergesSeen {
                 let Some(asking) = state.asking.remove(at) else {
                     continue;
                 };
-                let Some(cache) = watches.held_cache(&at.plane) else {
+                let Some(cache) = Self::cache_of(&state, &at.plane) else {
                     continue;
                 };
                 let unanswered: Due = asking
@@ -224,7 +269,7 @@ impl MergesSeen {
                 let new = state.marks.entry(key.clone()).or_default().new_in(list);
                 for (at, folders) in &clones {
                     let matched = purlis_core::sweep::merges::matched(&new, folders);
-                    let Some(cache) = watches.held_cache(&at.plane) else {
+                    let Some(cache) = Self::cache_of(&state, &at.plane) else {
                         continue;
                     };
                     for (folder, number) in matched {
@@ -255,13 +300,21 @@ impl MergesSeen {
                 }
             }
         }
-        // Each clone with a folder due is fetched once, outside the lock: it reaches origin.
+        // Each clone with a folder due is fetched once, outside the lock: it reaches origin. A
+        // clone whose fetch failed waits out its backoff first, its folders still due.
+        let now = self.time.monotonic();
         let due: Vec<CloneAt> = {
             let state = lock(&self.state);
             clones
                 .iter()
                 .map(|(at, _)| at)
                 .filter(|at| state.due.get(*at).is_some_and(|due| !due.is_empty()))
+                .filter(|at| {
+                    state
+                        .failing
+                        .get(*at)
+                        .is_none_or(|backoff| backoff.at <= now)
+                })
                 .cloned()
                 .collect()
         };
@@ -281,9 +334,27 @@ impl MergesSeen {
                     state.asking.entry(at).or_default().extend(folders);
                 }
                 Err(why) => {
-                    // Its folders stay due: the next read of the repo fetches for them again.
+                    // Its folders stay due, and it is fetched again once its backoff is out.
                     state.fetch_failures = state.fetch_failures.saturating_add(1);
-                    if state.failing.insert(at) {
+                    let wait =
+                        state
+                            .failing
+                            .get(&at)
+                            .map_or(self.limits.merge_fetch_retry, |was| {
+                                was.wait
+                                    .saturating_mul(2)
+                                    .min(self.limits.merge_fetch_retry_cap)
+                            });
+                    let first = !state.failing.contains_key(&at);
+                    let after = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+                    state.failing.insert(
+                        at,
+                        Backoff {
+                            at: now.saturating_add(after),
+                            wait,
+                        },
+                    );
+                    if first {
                         tracing::warn!(
                             "purlis: a merged request's base was not fetched, so its folders \
                              wait for a read of the repo that fetches it: {}",
@@ -306,7 +377,7 @@ impl MergesSeen {
             let hand = lock(&self.state)
                 .hands
                 .get(&plane)
-                .map(|(_, hand)| Arc::clone(hand));
+                .map(|handing| Arc::clone(&handing.hand));
             // Handed outside the lock: the sweeper's own takes it at once.
             if let Some(hand) = hand {
                 hand(trigger, scope);

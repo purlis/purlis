@@ -7,12 +7,17 @@
 //! its folder unfinished:
 //!
 //! - a fork's request whose head ref is the folder's branch;
-//! - the same branch name in another repo, whose request merged;
-//! - a reopened request;
-//! - a newer open request under a closed one;
+//! - the same branch name in another repo, whose request merged, at the very commit this
+//!   repo's folder is at: only the cache's key, which names the repo, keeps them apart;
+//! - a reopened request, whose older answer, merged at the tip, the cache held: the list naming
+//!   the branch drops it (`RequestCache::forget`), and the forge says it is open;
+//! - a newer open request under a closed one, likewise;
 //! - a merged head the tip is not inside.
 //!
 //! The positive control: the request of the repo's own branch, merged at its tip, finishes it.
+//! Each case is shown red by a mutation of the code that holds it: the ancestry check
+//! (`fork`, `past-head`), `forget` (`reopened`, `newer-open`) and the cache key's repo path
+//! (`web`'s `lane`).
 
 use std::path::Path;
 
@@ -21,7 +26,7 @@ use purlis_core::forge::Kind;
 use purlis_core::sweep::{Freshness, Pending, Trigger};
 
 use super::super::support::{self, git};
-use super::{ahead, another_clone, folders, swept_by};
+use super::{ahead, cut, folders, swept_by};
 
 fn sha(dir: &Path, rev: &str) -> String {
     String::from_utf8(git(dir, &["rev-parse", rev]).stdout)
@@ -43,8 +48,7 @@ fn merged(number: u64, head: String) -> Request {
 fn forge_data_cannot_finish_a_folder() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
-    another_clone(&f, "alpha", "web");
-    // The origin both clones' `api` is reached at: a bare repo, holding main.
+    // The origin the clones are reached at: a bare repo, holding main.
     let away = tempfile::tempdir().unwrap();
     let origin = away.path().join("origin.git");
     git(
@@ -65,11 +69,22 @@ fn forge_data_cannot_finish_a_folder() {
     git(&fork, &["push", "-q", "origin", "HEAD:refs/pull/21/head"]);
     let fork_head = sha(&fork, "HEAD");
 
+    // `web`, another repo with the same history, its folder on a branch named `lane` cut
+    // before `api`'s `lane` is pushed, then moved to the very commit that `lane` merged at.
+    let web = f.plane.join("workspaces/alpha/web");
+    std::fs::create_dir_all(&web).unwrap();
+    git(&web, &["init", "-q", "-b", "main", "."]);
+    git(&web, &["remote", "add", "origin", origin_url]);
+    git(&web, &["fetch", "-q", "origin"]);
+    git(&web, &["reset", "-q", "--hard", "origin/main"]);
+    let web_lane = cut(&f.plane, "alpha", "web", "lane");
     ahead(&f.plane, "alpha", "api", "forked");
     let lane = ahead(&f.plane, "alpha", "api", "lane");
-    ahead(&f.plane, "alpha", "web", "lane");
-    ahead(&f.plane, "alpha", "api", "reopened");
-    ahead(&f.plane, "alpha", "api", "newer-open");
+    git(&f.clone, &["push", "-q", "origin", "lane"]);
+    git(&web, &["fetch", "-q", "origin"]);
+    git(&web_lane, &["reset", "-q", "--hard", "origin/lane"]);
+    let reopened = ahead(&f.plane, "alpha", "api", "reopened");
+    let newer_open = ahead(&f.plane, "alpha", "api", "newer-open");
     let past = ahead(&f.plane, "alpha", "api", "past-head");
     std::fs::write(past.join("README.md"), "after the head\n").unwrap();
     git(&past, &["commit", "-q", "-a", "-m", "after the head"]);
@@ -77,10 +92,16 @@ fn forge_data_cannot_finish_a_folder() {
     let cache = RequestCache::empty();
     cache.bind("alpha", "api", Kind::GitHub, "github.com", "acme/api");
     cache.bind("alpha", "web", Kind::GitHub, "github.com", "acme/web");
-    // What lists and earlier answers left in the cache: `api`'s `lane` merged at its tip, and
-    // `newer-open`'s older request closed at its tip.
+    // What earlier answers left in the cache: `api`'s `lane` merged at its tip, and the older
+    // requests of `reopened` and `newer-open`, merged at their tips too.
     let api = |branch: &str| CacheKey::new(Kind::GitHub, "github.com", "acme/api", branch);
     cache.keep(api("lane"), merged(11, sha(&lane, "HEAD")));
+    cache.keep(api("reopened"), merged(30, sha(&reopened, "HEAD")));
+    cache.keep(api("newer-open"), merged(40, sha(&newer_open, "HEAD")));
+    // A list since named both branches: their answers are dropped, as the merge watch drops
+    // them, and the forge is asked again.
+    cache.forget(&api("reopened"));
+    cache.forget(&api("newer-open"));
     let past_head = sha(&past, "HEAD~1");
     // What the forge answers each miss with: the newest request whose head is the branch.
     let forge = |_: &str, repo: &str, branch: &str| match (repo, branch) {

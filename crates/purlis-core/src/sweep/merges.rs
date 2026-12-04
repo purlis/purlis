@@ -21,21 +21,41 @@
 use super::{Folder, ListedFolder};
 use crate::forge::pr::Closed;
 
-/// **A repo's watermark** (design §4.3, C58): the newest `updated_at` handled; none before the
-/// first list is handled, when every own entry is new.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Watermark(Option<jiff::Timestamp>);
+/// **A repo's watermark** (design §4.2 steps 1 and 5, §4.3, C58): the newest `updated_at`
+/// handled, and the numbers of the entries handled at that same second. A forge stamps
+/// `updated_at` to the second, and a merge queue closes several requests in one, so an entry
+/// stamped with the mark's own second is new unless its number was handled (review3 C7, J12).
+/// None before the first list is handled, when every own entry is new.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Watermark {
+    mark: Option<jiff::Timestamp>,
+    at_mark: std::collections::BTreeSet<u64>,
+}
 
 impl Watermark {
     /// **The entries of `list` that are new** (design §4.2 step 1): own, and newer than the
-    /// watermark. The watermark moves to the newest of them.
+    /// watermark, or at its second and not handled. The watermark moves to the newest of them.
     pub fn new_in<'a>(&mut self, list: &'a [Closed]) -> Vec<&'a Closed> {
         let new: Vec<&Closed> = list
             .iter()
-            .filter(|entry| entry.own && self.0.is_none_or(|mark| entry.updated_at > mark))
+            .filter(|entry| {
+                entry.own
+                    && self.mark.is_none_or(|mark| {
+                        entry.updated_at > mark
+                            || (entry.updated_at == mark && !self.at_mark.contains(&entry.number))
+                    })
+            })
             .collect();
         if let Some(newest) = new.iter().map(|entry| entry.updated_at).max() {
-            self.0 = Some(newest);
+            if self.mark != Some(newest) {
+                self.mark = Some(newest);
+                self.at_mark.clear();
+            }
+            self.at_mark.extend(
+                new.iter()
+                    .filter(|entry| entry.updated_at == newest)
+                    .map(|entry| entry.number),
+            );
         }
         new
     }

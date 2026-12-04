@@ -315,7 +315,9 @@ pub fn repo_of(plane: &Path, ws: &str, repo: &str) -> Result<Repo, String> {
 /// **Fetches the base's remote of clone `repo` of `ws`** (C3.1, R-217; design §4.2 step 3):
 /// `origin`, the remote the merge watch reads the closed list of, whole and once, with
 /// [`crate::repocmd::sync::fetch_remote`], so the base's upstream moves and the finished test
-/// sees the merge commit. Never a ref at a time: `fetch_ref` writes no remote-tracking branch.
+/// sees the merge commit. Never a ref at a time: `fetch_ref` fetches the one ref it names. It
+/// prunes too, so once the forge deletes a merged head its `origin/<branch>` goes, and a judge
+/// that reads the branch's upstream finds none, which keeps the folder.
 pub fn fetch_the_base(plane: &Path, ws: &str, repo: &str) -> Result<(), String> {
     let clone = worktree::clone_dir(plane, ws, repo).map_err(|why| why.to_string())?;
     crate::repocmd::sync::fetch_remote(plane, &clone, "origin", None)

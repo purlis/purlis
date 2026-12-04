@@ -742,6 +742,7 @@ fn a_match_sends_one_trigger_for_the_due_folders() {
     let seen = crate::mergeseen::MergesSeen::new(
         Arc::new(crate::mergeseen::tests::NoRequest(Arc::clone(&asked))),
         Arc::new(|_: &crate::mergewatch::CloneAt| Ok(())),
+        Arc::clone(&clock) as _,
     );
     seen.attach(&watches);
     // Nobody is open, so each folder is read, and not kept as held.

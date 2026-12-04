@@ -15,7 +15,7 @@ use purlis_core::forge::poll::WatchKey;
 use purlis_core::forge::pr::{Closed, Polled};
 use purlis_core::forge::{Account, Caller, ForgeError, Kind};
 use purlis_core::sweep::sweeper::Listing;
-use purlis_core::sweep::{Folder, ListedFolder, Scope, Trigger};
+use purlis_core::sweep::{Folder, Limits, ListedFolder, Scope, Trigger};
 
 use super::{Fetches, Heads, MergesSeen};
 use crate::mergewatch::{CloneAt, MergeWatches};
@@ -108,12 +108,18 @@ fn closed(number: u64, branch: &str, own: bool, at: &str) -> Closed {
 }
 
 /// The consumer under test, attached to merge watches holding project `PLANE` with a folder on
-/// each of `branches`, its sweeper's triggers recorded.
+/// each of `branches`, its sweeper's triggers recorded and its `by_head` asks counted.
 struct Bench {
+    clock: Arc<VirtualClock>,
     seen: Arc<MergesSeen>,
     watches: Arc<MergeWatches>,
     fetched: Fetched,
     handed: Handed,
+    asked: Asked,
+    /// The sweeper's hold of `PLANE` in the watches, and its registration with the consumer.
+    held: (u64, u64),
+    /// The RequestCache the sweeper's runs read.
+    cache: Arc<purlis_core::finished::RequestCache>,
 }
 
 impl Bench {
@@ -121,25 +127,58 @@ impl Bench {
         let clock = Arc::new(VirtualClock::new(1_800_000_000_000, 0));
         let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
         let fetched = Fetched::default();
+        let asked = Asked::default();
         let seen = MergesSeen::new(
-            Arc::new(NoRequest(Asked::default())),
+            Arc::new(NoRequest(Arc::clone(&asked))),
             fetching(&fetched, fetch_ok),
+            Arc::clone(&clock) as Arc<dyn purlis_core::forge::budget::Time>,
         );
         seen.attach(&watches);
         let handed = Handed::default();
-        {
-            let handed = Arc::clone(&handed);
-            seen.handing(
-                Path::new(PLANE),
-                Arc::new(move |trigger, scope| handed.lock().unwrap().push((trigger, scope))),
-            );
-        }
+        let (held, cache) = Self::hold(&watches, &seen, &handed);
         watches.listed(Path::new(PLANE), "alpha", &listing(branches));
         Bench {
+            clock,
             seen,
             watches,
             fetched,
             handed,
+            asked,
+            held,
+            cache,
+        }
+    }
+
+    /// `PLANE` held by a sweeper, as `sweeper.rs` holds it: in the watches first, then its
+    /// cache taken and registered with the consumer, its triggers told to `handed`.
+    fn hold(
+        watches: &Arc<MergeWatches>,
+        seen: &Arc<MergesSeen>,
+        handed: &Handed,
+    ) -> ((u64, u64), Arc<purlis_core::finished::RequestCache>) {
+        let holding = watches.holding(Path::new(PLANE));
+        let cache = watches.cache(Path::new(PLANE));
+        let handed = Arc::clone(handed);
+        let registered = seen.handing(
+            Path::new(PLANE),
+            Arc::new(move |trigger, scope| handed.lock().unwrap().push((trigger, scope))),
+            Arc::clone(&cache),
+        );
+        ((holding, registered), cache)
+    }
+
+    /// A fresh run of every handed folder not yet run, as the sweeper runs it: from `cache`,
+    /// asking `by_head` on a miss through the consumer, keeping what it heard.
+    fn run(&self, cache: &purlis_core::finished::RequestCache, from: usize) {
+        let ask = self.seen.asks(PathBuf::from(PLANE));
+        let forges = purlis_core::finished::Forges::cached(&*ask, cache);
+        let handed = self.handed.lock().unwrap().clone();
+        for (_, scope) in handed.into_iter().skip(from) {
+            if let Scope::Folders(folders) = scope {
+                for folder in folders {
+                    forges.ask(&folder.ws, &folder.repo, &folder.piece);
+                }
+            }
         }
     }
 
@@ -152,15 +191,12 @@ impl Bench {
     }
 
     fn keep(&self, branch: &str) {
-        self.watches
-            .cache(Path::new(PLANE))
+        self.cache
             .keep(Self::cache_key(branch), Request::Open { number: 1 });
     }
 
     fn answer(&self, branch: &str) -> Option<Request> {
-        self.watches
-            .cache(Path::new(PLANE))
-            .answer(&Self::cache_key(branch))
+        self.cache.answer(&Self::cache_key(branch))
     }
 
     /// The folders each trigger handed was scoped to, and its trigger.
@@ -184,7 +220,18 @@ impl Bench {
 #[test]
 fn only_a_new_own_entry_makes_its_folder_due() {
     // R-216 (design §4.2 steps 1-2; D6.3, D6.4, C22, C58).
-    let bench = Bench::over(&["first", "old", "forked", "new", "lane"], true);
+    let bench = Bench::over(
+        &[
+            "first",
+            "old",
+            "forked",
+            "new",
+            "lane",
+            "same-second",
+            "queued",
+        ],
+        true,
+    );
     for branch in ["old", "forked", "new"] {
         bench.keep(branch);
     }
@@ -206,6 +253,7 @@ fn only_a_new_own_entry_makes_its_folder_due() {
         closed(1, "first", true, "2026-12-01T10:00:00Z"),
         closed(3, "forked", false, "2026-12-01T11:00:00Z"),
         closed(4, "la", true, "2026-12-01T11:00:00Z"),
+        closed(6, "Lane", true, "2026-12-01T11:00:00Z"),
         closed(5, "new", true, "2026-12-01T11:00:00Z"),
     ]);
     assert_eq!(
@@ -233,6 +281,24 @@ fn only_a_new_own_entry_makes_its_folder_due() {
     bench.keep("new");
     bench.hear(vec![closed(5, "new", true, "2026-12-01T11:00:00Z")]);
     assert_eq!(bench.handed().len(), 2, "{:?}", bench.handed());
+
+    // A merge queue closed another request in the watermark's own second, and a later read
+    // names it: it is new, and only it.
+    bench.hear(vec![
+        closed(8, "same-second", true, "2026-12-01T11:00:00Z"),
+        closed(5, "new", true, "2026-12-01T11:00:00Z"),
+    ]);
+    assert_eq!(
+        bench.handed()[2..],
+        [(Trigger::PrMergeSeen(8), vec![folder("same-second")])],
+        "a request closed in the watermark's second is new"
+    );
+    bench.keep("same-second");
+    bench.hear(vec![
+        closed(8, "same-second", true, "2026-12-01T11:00:00Z"),
+        closed(5, "new", true, "2026-12-01T11:00:00Z"),
+    ]);
+    assert_eq!(bench.handed().len(), 3, "{:?}", bench.handed());
 }
 
 #[test]
@@ -254,13 +320,8 @@ fn one_match_or_three_fetch_the_base_once() {
     );
     assert_eq!(bench.handed().len(), 1, "and hand one trigger");
     assert!(bench.seen.due().is_empty(), "handed on, none is left due");
-    let source =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mergeseen.rs"))
-            .unwrap();
-    assert!(
-        !source.contains("fetch_ref"),
-        "a merge is fetched by the remote, never by a ref"
-    );
+    // That the fetch is the remote's, whole, and never a ref's: core's
+    // `fetching_the_base_moves_origin_s_branches`, over a bare origin.
 
     // A failing fetch is counted, and all three stay due, handed nowhere.
     let failing = Bench::over(&["one", "two", "three"], false);
@@ -272,11 +333,30 @@ fn one_match_or_three_fetch_the_base_once() {
     assert_eq!(due, [folder("one"), folder("three"), folder("two")]);
     assert!(failing.handed().is_empty(), "{:?}", failing.handed());
 
-    // The repo's next read, though nothing changed, fetches for them again.
-    failing.seen.heard(&octocat_api(), &Ok(Polled::Unchanged));
-    assert_eq!(failing.fetches(), 2, "the next read fetches again");
+    // Reads inside the backoff fetch nothing; the first read after it fetches again, and its
+    // failure doubles the wait.
+    let unchanged = || failing.seen.heard(&octocat_api(), &Ok(Polled::Unchanged));
+    let retry = u64::try_from(Limits::default().merge_fetch_retry.as_millis()).unwrap();
+    for _ in 0..3 {
+        unchanged();
+    }
+    assert_eq!(failing.fetches(), 1, "no fetch inside the backoff");
+    failing.clock.advance(retry);
+    unchanged();
+    assert_eq!(
+        failing.fetches(),
+        2,
+        "the first read after it fetches again"
+    );
     assert_eq!(failing.seen.fetch_failures(), 2);
     assert_eq!(failing.seen.due().len(), 3, "and they stay due");
+    failing.clock.advance(retry);
+    unchanged();
+    assert_eq!(failing.fetches(), 2, "the wait doubled");
+    failing.clock.advance(retry);
+    unchanged();
+    assert_eq!(failing.fetches(), 3);
+    assert!(failing.handed().is_empty(), "{:?}", failing.handed());
 }
 
 #[test]
@@ -313,24 +393,39 @@ fn a_folder_handed_on_stays_due_until_a_fresh_run_keeps_an_answer() {
 }
 
 #[test]
-fn a_project_held_again_keeps_its_sweeper_when_the_old_one_lets_go() {
-    // A project closed and held again: its old sweeper's end lets go of its own registration
-    // only, and the new sweeper is still handed its merges.
+fn a_project_held_again_asks_by_head_once_for_a_merge() {
+    // Review of #8868, finding 1: a project closed and held again before its old sweeper ended.
+    // The old sweeper's end lets go of its own hold and registration only, so the new sweeper's
+    // cache is the one a match forgets in and its runs keep answers in: one merge, then two
+    // unchanged reads, ask `by_head` once and hand one trigger.
     let bench = Bench::over(&["lane"], true);
-    let old = bench.seen.handing(Path::new(PLANE), Arc::new(|_, _| {}));
+    let old = bench.held;
     let again = Handed::default();
-    {
-        let again = Arc::clone(&again);
-        bench.seen.handing(
-            Path::new(PLANE),
-            Arc::new(move |trigger, scope| again.lock().unwrap().push((trigger, scope))),
-        );
-    }
-    bench.seen.let_go(Path::new(PLANE), old);
+    let (_, cache) = Bench::hold(&bench.watches, &bench.seen, &again);
+    // The old sweeper ends, as `TellsTheWatches` lets go.
+    bench.watches.let_go(Path::new(PLANE), old.0);
+    bench.seen.let_go(Path::new(PLANE), old.1);
+    // The new sweeper's next listing.
+    bench
+        .watches
+        .listed(Path::new(PLANE), "alpha", &listing(&["lane"]));
+
+    let run_again = |from: usize| {
+        let handed = again.lock().unwrap().clone();
+        *bench.handed.lock().unwrap() = handed;
+        bench.run(&cache, from);
+    };
     bench.hear(vec![closed(7, "lane", true, "2026-12-01T10:00:00Z")]);
-    assert_eq!(
-        again.lock().unwrap().len(),
-        1,
-        "the new sweeper is handed the merge"
+    run_again(0);
+    for _ in 0..2 {
+        let before = again.lock().unwrap().len();
+        bench.seen.heard(&octocat_api(), &Ok(Polled::Unchanged));
+        run_again(before);
+    }
+    let (handed, asked) = (
+        again.lock().unwrap().clone(),
+        bench.asked.lock().unwrap().clone(),
     );
+    assert_eq!(handed.len(), 1, "one trigger: {handed:?}");
+    assert_eq!(asked.len(), 1, "one by_head: {asked:?}");
 }

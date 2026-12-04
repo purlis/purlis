@@ -5013,7 +5013,7 @@ pub fn run() {
             // merges and asks the forge for its fresh runs.
             let app_clock: std::sync::Arc<dyn purlis_core::forge::budget::Time> =
                 std::sync::Arc::new(purlis_core::forge::budget::SystemClock::new());
-            let merges_seen = mergeseen::MergesSeen::for_the_app();
+            let merges_seen = mergeseen::MergesSeen::for_the_app(std::sync::Arc::clone(&app_clock));
             let merge_watches = mergewatch::MergeWatches::for_the_app(
                 std::sync::Arc::clone(&app_clock),
                 merges_seen.hears(),

@@ -129,6 +129,10 @@ struct Inner {
     /// Each watched clone's folders, as its project's last listing named them: what a changed
     /// list is matched against (C3.1).
     folders: BTreeMap<CloneAt, Vec<ListedFolder>>,
+    /// The token of the sweeper that holds each plane now ([`MergeWatches::holding`]).
+    holders: BTreeMap<PathBuf, u64>,
+    /// The token the next hold gets.
+    tokens: u64,
 }
 
 fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -166,12 +170,6 @@ impl MergeWatches {
                 .entry(plane.to_path_buf())
                 .or_insert_with(|| Arc::new(RequestCache::new(Arc::clone(&self.parts.time)))),
         )
-    }
-
-    /// The RequestCache of the project at `plane`, where it is still held; none once it is let
-    /// go of. Never made here.
-    pub(crate) fn held_cache(&self, plane: &Path) -> Option<Arc<RequestCache>> {
-        lock(&self.inner).caches.get(plane).cloned()
     }
 
     /// **A workspace's listing** (R-210): each of its clones with a branch folder is watched,
@@ -269,10 +267,31 @@ impl MergeWatches {
         }
     }
 
-    /// **The project at `plane` is let go of**: none of its clones is watched, and its cache
-    /// goes.
-    pub(crate) fn let_go(&self, plane: &Path) {
+    /// **The project at `plane` is held by a sweeper**: answers the token
+    /// [`MergeWatches::let_go`] names this hold by, so the end of an older sweeper of the same
+    /// plane lets go of nothing a newer one holds.
+    pub(crate) fn holding(&self, plane: &Path) -> u64 {
         let mut inner = lock(&self.inner);
+        inner.tokens = inner.tokens.wrapping_add(1);
+        let token = inner.tokens;
+        inner.holders.insert(plane.to_path_buf(), token);
+        token
+    }
+
+    /// **The project at `plane`, held under `token`, is let go of**: none of its clones is
+    /// watched, and its cache goes. Where a newer sweeper holds the plane, the project held
+    /// again before this one's sweeper ended, nothing is let go: its cache and clones are that
+    /// sweeper's now.
+    pub(crate) fn let_go(&self, plane: &Path, token: u64) {
+        let mut inner = lock(&self.inner);
+        if inner
+            .holders
+            .get(plane)
+            .is_some_and(|holder| *holder != token)
+        {
+            return;
+        }
+        inner.holders.remove(plane);
         let clones: Vec<CloneAt> = inner
             .clones
             .keys()

@@ -348,6 +348,9 @@ fn starting(
         });
         // Its project's RequestCache (R-087, R-222), and the listings its merge watch learns
         // the clones with folders from; a project with no merge watch answers from an empty one.
+        // Held first, then its cache taken: an older sweeper of the plane that ends meanwhile
+        // lets go of nothing this one holds.
+        let holding = hands.watches.as_ref().map(|watches| watches.holding(&root));
         let cache = hands.watches.as_ref().map_or_else(
             || Arc::new(purlis_core::finished::RequestCache::new(Arc::clone(&time))),
             |watches| watches.cache(&root),
@@ -365,6 +368,8 @@ fn starting(
                             held.hand_to_sweeper(trigger, scope);
                         }
                     }),
+                    // The cache its runs read: the one a list's match forgets in.
+                    Arc::clone(&cache),
                 ));
                 seen.asks(root.clone())
             }
@@ -375,6 +380,7 @@ fn starting(
         let listed = hands.watches.as_ref().map(|watches| {
             let told = TellsTheWatches {
                 watches: Arc::clone(watches),
+                holding: holding.unwrap_or_default(),
                 seen: hands.seen.clone().zip(handing),
                 plane: root.clone(),
             };
@@ -473,6 +479,8 @@ impl Status for TellingStatus {
 /// its project is let go of, and none of its clones is watched.
 struct TellsTheWatches {
     watches: Arc<crate::mergewatch::MergeWatches>,
+    /// The token it holds the plane under in the watches.
+    holding: u64,
     /// What a changed list makes due, and the token its sweeper was registered under there.
     seen: Option<(Arc<crate::mergeseen::MergesSeen>, u64)>,
     plane: std::path::PathBuf,
@@ -480,7 +488,7 @@ struct TellsTheWatches {
 
 impl Drop for TellsTheWatches {
     fn drop(&mut self) {
-        self.watches.let_go(&self.plane);
+        self.watches.let_go(&self.plane, self.holding);
         if let Some((seen, token)) = &self.seen {
             seen.let_go(&self.plane, *token);
         }
