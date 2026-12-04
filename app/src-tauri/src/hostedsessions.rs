@@ -693,6 +693,15 @@ async fn whether_it_ended(client: Arc<Client>, shared: Arc<Shared>, asked: Asked
     }
 }
 
+/// **The browsers a host listed as the window first held the project** (#2025), and the runner
+/// the link it listed them over reached ([`HostLink::reached_runner`], #8875), where its host
+/// said: the one each of them runs on.
+#[derive(Default)]
+struct BrowsersListed {
+    on: Option<String>,
+    browsers: Vec<HeldProgram>,
+}
+
 /// What is told the link of a project open now, or else the next one opened (#8805): none, where
 /// no link of it will be opened again, as its pool was removed.
 pub(crate) type OnceLinked = Box<dyn FnOnce(Option<Arc<HostLink>>) + Send>;
@@ -4842,7 +4851,7 @@ pub struct HostedSessions {
     keys_started: Mutex<HashMap<u32, Option<purlis_core::skillspan::PromptSalt>>>,
     /// Each browser the host still had for this project as the window first held it, from
     /// before this window, until the put back takes them (#2025): `None` until that first hold.
-    browsers_left: Arc<Mutex<Option<Vec<HeldProgram>>>>,
+    browsers_left: Arc<Mutex<Option<BrowsersListed>>>,
     /// Why the board the host kept could not be taken as the window held the project, where it
     /// could not (#2006).
     untaken: Arc<Mutex<Option<String>>>,
@@ -5551,7 +5560,10 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
                         .map(|program| (program.number, program))
                         .collect();
                 }
-                lock(browsers_left).get_or_insert(browsers);
+                lock(browsers_left).get_or_insert(BrowsersListed {
+                    on: link.reached_runner().map(str::to_owned),
+                    browsers,
+                });
             }
             // Whether a chat runs there without the sandbox is not known: on a pool's runner it
             // counts as one that does (D-2050-27).
@@ -5851,7 +5863,7 @@ struct Holding {
     relayed: Arc<Mutex<Option<Arc<Relayed>>>>,
     opened: Arc<AtomicU32>,
     left: Arc<Mutex<HashMap<u32, HeldProgram>>>,
-    browsers_left: Arc<Mutex<Option<Vec<HeldProgram>>>>,
+    browsers_left: Arc<Mutex<Option<BrowsersListed>>>,
     /// Why the board the host kept could not be taken, where it could not (#2006).
     untaken: Arc<Mutex<Option<String>>>,
     root: PathBuf,
@@ -7500,13 +7512,15 @@ impl SessionHost for HostedSessions {
             return Vec::new();
         }
         let pool = self.connection.pool().map(str::to_owned);
-        lock(&self.browsers_left)
-            .replace(Vec::new())
-            .unwrap_or_default()
+        let BrowsersListed { on, browsers } = lock(&self.browsers_left)
+            .replace(BrowsersListed::default())
+            .unwrap_or_default();
+        browsers
             .into_iter()
             .map(|browser| crate::host::LeftBrowser {
                 pool: pool.clone(),
                 runner: None,
+                listed_on: on.clone(),
                 browser,
             })
             .collect()
@@ -7517,7 +7531,12 @@ impl SessionHost for HostedSessions {
     /// leave. With none open, on the next one opened for the project (#8805), and again on the
     /// next where its host lets the link go, since a link down for a moment is no end
     /// (D-8733-3, [`FollowedEnd`]).
-    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
+    fn when_a_program_ends(
+        &self,
+        program: &str,
+        listed_on: Option<&str>,
+        tell: Box<dyn FnOnce() + Send>,
+    ) {
         let project = purlis_core::scaffold::planefile::id_to_hold_by(&self.root)
             .inspect_err(|why| {
                 tracing::warn!(
@@ -7532,7 +7551,9 @@ impl SessionHost for HostedSessions {
             stays_on: Arc::downgrade(&self.stays_on),
             project,
             program: program.to_owned(),
-            runner: None,
+            // A follower that has followed over no link yet waits after the runner the host
+            // that listed the program reached: its going is the program's end (#8875).
+            runner: listed_on.map(str::to_owned),
             tell: TellOnce::new(tell),
         }
         .over_the_link_open_now();
