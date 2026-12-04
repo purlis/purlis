@@ -608,7 +608,9 @@ pub fn relaying(
         if let Some(behind) = behind(&machine, &kept) {
             tracing::warn!("purlis: pool {pool}: {behind}");
         }
-        let resolved = format!("{}/{}", kept.pool(), kept.name());
+        // With the key the link is pinned to, so the window knows the runner by the key it was
+        // proved with (#8734).
+        let resolved = kept.reached();
         let to = ToARunner::of_kept_waking(&machine, &kept)?;
         // Only ever this runner: a pool moved after an update, or a runner made again, leaves this
         // link where it was until it ends (#4168), and what comes next is relayed anew to the

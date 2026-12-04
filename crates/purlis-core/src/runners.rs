@@ -662,6 +662,18 @@ impl Kept {
     pub fn pool(&self) -> &str {
         self.of.as_deref().unwrap_or(self.name())
     }
+
+    /// **The name a link to this runner reports** (`relay_to`'s answer, #4071, #8734):
+    /// `<pool>/<runner>` with the link key it was pinned with, as a cluster's runner reports
+    /// ([`ClusterKept::reached`]): a link is bound to the key it was proved with.
+    pub fn reached(&self) -> String {
+        format!(
+            "{pool}/{runner}@{key}",
+            pool = self.pool(),
+            runner = self.name(),
+            key = crate::runnerlink::hex_of(self.pinned.key.as_bytes())
+        )
+    }
 }
 
 /// What the file holds: the pools, then the runners, each in the order they were kept.

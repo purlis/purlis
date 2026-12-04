@@ -14,8 +14,9 @@
 //!   it): a project moved away names none, and one replaced at the same path names none **only
 //!   where it holds a stored `[project] id`**; with none stored, `id_to_hold_by` is a hash of the
 //!   path, which a replacement at that path shares. A known limit, the same as
-//!   `FreshOf::is_of`'s. A pool's own runner serves any project's chats, so no pairing names one: it is refused, and its chats keep
-//!   their token connections. A fresh runner's row with no checkout (written before it) is
+//!   `FreshOf::is_of`'s. A pool's own runner serves any project's chats, so no pairing names one: its chat's route
+//!   takes the project this desktop started the chat in instead ([`pool_runner_of`],
+//!   `ForgeRoutes::guard_pool_runner`, #8734 C), never one the runner names. A fresh runner's row with no checkout (written before it) is
 //!   refused the same way.
 //! - **The chat is the pairing's too.** A fresh runner is its one chat's, so it is served for
 //!   that chat alone; where several rows match a device and key and disagree on project or chat,
@@ -77,9 +78,8 @@ fn read_store(config: &Path) -> Vec<Pairing> {
 
 /// One runner the store pins, as a relayed link names it and as its pairing reads.
 struct Row {
-    /// What the window's host answers `relay_to` with for a link to it: `<pool>/<runner>` for a
-    /// Docker pool's runner, and `<pool>/<runner>@<key>` for a cluster's or a chat's fresh
-    /// runner, whose key is the one kept.
+    /// What the window's host answers `relay_to` with for a link to it: `<pool>/<runner>@<key>`,
+    /// the key the link was pinned to, so a runner is known by the key it was proved with.
     reached: String,
     pairing: Pairing,
 }
@@ -97,7 +97,7 @@ fn rows(config: &Path) -> Vec<Row> {
     for kept in runners::read(config).unwrap_or_default() {
         if !kept.unpaired {
             all.push(Row {
-                reached: format!("{}/{}", kept.pool(), kept.name()),
+                reached: kept.reached(),
                 pairing: pinned(&kept.pinned, None, None),
             });
         }
@@ -134,6 +134,22 @@ pub fn peer_reached(config: &Path, reached: &str) -> Option<RunnerPeer> {
         .into_iter()
         .find(|row| row.reached == reached)
         .map(|row| row.pairing.peer())
+}
+
+/// **The runner a chat started on pool `pool` reaches** (#8734, C), as its pairing pinned it:
+/// the one a link to the pool is relayed to now, read as the window's host reads it (a cluster
+/// pool's runner, or a Docker pool's where new chats start), by the key it was pinned with. A
+/// chat's route on a pool's runner is made for it. None where the pool keeps none, this desktop
+/// is out of its peers, or the store cannot be read.
+pub fn pool_runner_of(config: &Path, pool: &str) -> Option<RunnerPeer> {
+    let reached = match crate::runnerlinks::cluster_reached(config, pool).ok()? {
+        Some((_, kept)) => kept.reached(),
+        None => purlis_core::runners::reachable(config, pool)
+            .ok()?
+            .0
+            .reached(),
+    };
+    peer_reached(config, &reached)
 }
 
 /// **The fresh runner of chat `chat`** (#8734), as its pairing pinned it: the runner its route is
@@ -464,7 +480,7 @@ mod tests {
     // ---- the runner a relayed link reached (#8734) ----
 
     #[test]
-    fn a_docker_pools_runner_is_known_by_the_pool_and_name_its_link_reached() {
+    fn a_docker_pools_runner_is_known_by_its_name_and_the_key_it_was_pinned_with() {
         let config = tempfile::tempdir().unwrap();
         store(
             config.path(),
@@ -473,12 +489,20 @@ mod tests {
                 docker_row("first-01234567", DOCKER_GONE, 2, true),
             ],
         );
-        assert_eq!(
-            peer_reached(config.path(), "first/first"),
-            Some(peer(DOCKER, 1))
-        );
-        // A runner this desktop is out of the peers of, and one it does not keep, are no one.
-        for reached in ["first-01234567/first-01234567", "first/second", "first", ""] {
+        let kept = format!("first/first@{}", "01".repeat(32));
+        assert_eq!(peer_reached(config.path(), &kept), Some(peer(DOCKER, 1)));
+        // A runner this desktop is out of the peers of, one it does not keep, the name with
+        // another key than the one pinned, and the name with no key are no one.
+        let gone = format!("first-01234567/first-01234567@{}", "02".repeat(32));
+        let other_key = format!("first/first@{}", "ee".repeat(32));
+        for reached in [
+            gone.as_str(),
+            &other_key,
+            "first/first",
+            "first/second",
+            "first",
+            "",
+        ] {
             assert_eq!(peer_reached(config.path(), reached), None, "{reached}");
         }
     }
@@ -513,6 +537,25 @@ mod tests {
             assert_eq!(peer_reached(config.path(), &other), None, "{other}");
             assert_eq!(peer_reached(config.path(), name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_pools_runner_is_the_one_a_link_to_the_pool_reaches_by_the_key_it_was_pinned_with() {
+        let config = tempfile::tempdir().unwrap();
+        store(
+            config.path(),
+            vec![docker_row("first", DOCKER, 1, false), cluster_row(POOL, 3)],
+        );
+        assert_eq!(
+            pool_runner_of(config.path(), "first"),
+            Some(peer(DOCKER, 1))
+        );
+        assert_eq!(pool_runner_of(config.path(), "team"), Some(peer(POOL, 3)));
+        assert_eq!(pool_runner_of(config.path(), "nowhere"), None);
+
+        // A runner that answered that this desktop is out of its peers is no one's.
+        store(config.path(), vec![docker_row("first", DOCKER, 1, true)]);
+        assert_eq!(pool_runner_of(config.path(), "first"), None);
     }
 
     #[test]

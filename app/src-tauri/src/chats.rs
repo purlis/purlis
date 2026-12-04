@@ -5792,11 +5792,25 @@ impl Chats {
                     .zip(identity.run.as_deref())
                     .zip(self.pools_in.as_ref())
                     .and_then(|((chat_id, run), config)| {
-                        let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
-                        crate::forgeroute::guard_runner_reattached(
+                        if let Some(peer) =
+                            crate::forgeroute::pairings::fresh_runner_of(config, chat_id)
+                        {
+                            return crate::forgeroute::guard_runner_reattached(
+                                &peer,
+                                chat_id,
+                                run,
+                                runner_sandbox,
+                            );
+                        }
+                        // On its pool's own runner (#8734, C): of the project this window
+                        // holds it in, never one the runner names.
+                        let pool = self.sessions.pool_of(chat.number?)?;
+                        let peer = crate::forgeroute::pairings::pool_runner_of(config, &pool)?;
+                        crate::forgeroute::guard_pool_runner_reattached(
                             &peer,
                             chat_id,
                             run,
+                            &self.project,
                             runner_sandbox,
                         )
                     }));
@@ -5877,12 +5891,14 @@ impl Chats {
             _ => None,
         };
         // **Its route on this desktop, made for the runner it starts on** (#8734; ADR 0128 D9 as
-        // amended 2026-12-03): only a chat's fresh runner names the project and the chat it serves
-        // ([`crate::forgeroute::pairings`]), and its pairing names this checkout, written at its
-        // making, so only one started there gets one. Its start carries it to the runner, which
-        // opens doors for its chat from it. A pool's own runner, a chat the runner runs without
-        // its sandbox (nothing there is wired to a route), or a route that cannot be made, leaves
-        // the chat the token connections it had; a project whose every repo is pinned is refused,
+        // amended 2026-12-03 and 2026-12-04): a chat's fresh runner names the project and the
+        // chat it serves ([`crate::forgeroute::pairings`]), and its pairing names this checkout,
+        // written at its making. **A pool's own runner** serves any project's chats, so its
+        // chat's route is of the project this window starts it in, for the pool's runner as a
+        // link to the pool reaches it now, by the key it was pinned with. Its start carries it to
+        // the runner, which opens doors for its chat from it. A chat the runner runs without its
+        // sandbox (nothing there is wired to a route), or a route that cannot be made, leaves the
+        // chat the token connections it had; a project whose every repo is pinned is refused,
         // with or without the sandbox.
         #[cfg(feature = "forge-wiring")]
         let route = match (route, own_runner.as_ref(), &self.pools_in) {
@@ -5893,6 +5909,25 @@ impl Chats {
                 .and_then(|(chat_id, run)| {
                     let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
                     crate::forgeroute::guard_runner(&peer, chat_id, run, runner_sandbox).transpose()
+                })
+                .transpose()?,
+            (None, None, Some(config)) if on_the_runner => identity
+                .id
+                .as_deref()
+                .zip(identity.run.as_deref())
+                .and_then(|(chat_id, run)| {
+                    let pool = self
+                        .sessions
+                        .pool_for(workspace.as_deref(), chat.runs_on.as_ref())?;
+                    let peer = crate::forgeroute::pairings::pool_runner_of(config, &pool)?;
+                    crate::forgeroute::guard_pool_runner(
+                        &peer,
+                        chat_id,
+                        run,
+                        &self.project,
+                        runner_sandbox,
+                    )
+                    .transpose()
                 })
                 .transpose()?,
             (route, ..) => route,

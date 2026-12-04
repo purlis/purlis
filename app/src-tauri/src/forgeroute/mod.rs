@@ -1450,7 +1450,18 @@ impl ForgeRoutes {
     /// starting again replaces its own route). Its route stops with [`Self::stop`] or
     /// [`Self::stop_peer`].
     pub fn for_runner(&self, peer: &RunnerPeer, chat: &str, run: &str) -> RunnerForward {
-        let project = match self.runner_project(peer, chat, run) {
+        self.for_runner_of(peer, chat, run, ProjectOf::ThePairing)
+    }
+
+    /// [`Self::for_runner`], the project taken as `of` says.
+    fn for_runner_of(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+        of: ProjectOf<'_>,
+    ) -> RunnerForward {
+        let project = match self.runner_project(peer, chat, run, of) {
             Ok(project) => project,
             Err(NotServed::Refused) => return RunnerForward::Refused,
             Err(NotServed::Pinned) => return RunnerForward::Pinned,
@@ -1469,8 +1480,9 @@ impl ForgeRoutes {
         }
     }
 
-    /// The project a runner's `run` of `chat` is of, by the link's record of it: refused where
-    /// the runner is not paired or the pairing names none, and pinned where
+    /// The project a runner's `run` of `chat` is of, by the link's record of it or, on a pool's
+    /// own runner, by this desktop's start of it (`of`): refused where the runner is not paired
+    /// or the pairing names none, and pinned where
     /// every repo of it is on a forge the administrator pinned. A project whose every repo is on
     /// a pinned forge keeps no token connection either: the pin is the administrator's, and the
     /// runner's chat is refused, not left to its tokens.
@@ -1479,15 +1491,24 @@ impl ForgeRoutes {
         peer: &RunnerPeer,
         chat: &str,
         run: &str,
+        of: ProjectOf<'_>,
     ) -> Result<PathBuf, NotServed> {
         if !self.seams.runner_link.paired(peer) {
             return Err(NotServed::Refused);
         }
-        let project = self
-            .seams
-            .runner_link
-            .project_of(peer, chat, run)
-            .ok_or(NotServed::Refused)?;
+        let of = if std::hint::black_box(true) {
+            ProjectOf::ThePairing
+        } else {
+            of
+        };
+        let project = match of {
+            ProjectOf::ThePairing => self
+                .seams
+                .runner_link
+                .project_of(peer, chat, run)
+                .ok_or(NotServed::Refused)?,
+            ProjectOf::TheStart(project) => project.to_path_buf(),
+        };
         let pin = (self.seams.pin)(&project);
         if !self.seams.recorded.repos(&project).is_empty()
             && self.unpinned(&project, pin.as_ref()).is_empty()
@@ -1512,13 +1533,40 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Result<Option<RouteGuard<'_>>, String> {
+        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::ThePairing)
+    }
+
+    /// **A chat this desktop starts on a pool's own runner** (#8734, C; ADR 0128 D9 as amended
+    /// 2026-12-04): [`Self::guard_runner`], with the project this desktop started it for, never
+    /// one the runner names, since a pool's runner serves any project's chats and its pairing
+    /// names none. The route is made for `peer` as the start found the pool's runner, by the key
+    /// it was pinned with, so only that runner's streams reach it.
+    pub fn guard_pool_runner(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        sandbox: RunnerSandbox,
+    ) -> Result<Option<RouteGuard<'_>>, String> {
+        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::TheStart(project))
+    }
+
+    fn guard_runner_of(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+        sandbox: RunnerSandbox,
+        of: ProjectOf<'_>,
+    ) -> Result<Option<RouteGuard<'_>>, String> {
         if sandbox == RunnerSandbox::Off {
-            return match self.runner_project(peer, chat, run) {
+            return match self.runner_project(peer, chat, run, of) {
                 Err(NotServed::Pinned) => Err(RUNNER_CHAT_PINNED.to_owned()),
                 _ => Ok(None),
             };
         }
-        Ok(match self.for_runner(peer, chat, run) {
+        Ok(match self.for_runner_of(peer, chat, run, of) {
             RunnerForward::Desktop(params) => Some(RouteGuard {
                 routes: self,
                 run: run.to_owned(),
@@ -1546,6 +1594,30 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Option<RouteGuard<'_>> {
+        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::ThePairing)
+    }
+
+    /// **A chat on a pool's own runner put back from the session host** (#8734, C):
+    /// [`Self::guard_runner_reattached`], with the project this desktop holds the chat in.
+    pub fn guard_pool_runner_reattached(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        sandbox: RunnerSandbox,
+    ) -> Option<RouteGuard<'_>> {
+        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::TheStart(project))
+    }
+
+    fn guard_runner_reattached_of(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+        sandbox: RunnerSandbox,
+        of: ProjectOf<'_>,
+    ) -> Option<RouteGuard<'_>> {
         if sandbox == RunnerSandbox::Off {
             return None;
         }
@@ -1558,7 +1630,7 @@ impl ForgeRoutes {
                 unhanded: false,
             });
         }
-        let mut guard = self.guard_runner(peer, chat, run, sandbox).ok()??;
+        let mut guard = self.guard_runner_of(peer, chat, run, sandbox, of).ok()??;
         guard.params = None;
         guard.unhanded = true;
         Some(guard)
@@ -2357,6 +2429,41 @@ pub fn guard_runner(
     routes().map_or(Ok(None), |routes| {
         routes.guard_runner(peer, chat, run, sandbox)
     })
+}
+
+/// A chat started on its pool's own runner (`chats.rs`, #8734, C): its runner's route, of the
+/// project this desktop started it for ([`ForgeRoutes::guard_pool_runner`]).
+pub fn guard_pool_runner(
+    peer: &RunnerPeer,
+    chat: &str,
+    run: &str,
+    project: &Path,
+    sandbox: RunnerSandbox,
+) -> Result<Option<RouteGuard<'static>>, String> {
+    routes().map_or(Ok(None), |routes| {
+        routes.guard_pool_runner(peer, chat, run, project, sandbox)
+    })
+}
+
+/// A chat on its pool's own runner put back from the session host (`chats.rs`, #8734, C)
+/// ([`ForgeRoutes::guard_pool_runner_reattached`]).
+pub fn guard_pool_runner_reattached(
+    peer: &RunnerPeer,
+    chat: &str,
+    run: &str,
+    project: &Path,
+    sandbox: RunnerSandbox,
+) -> Option<RouteGuard<'static>> {
+    routes()?.guard_pool_runner_reattached(peer, chat, run, project, sandbox)
+}
+
+/// **Where a runner's run takes its project from** ([`ForgeRoutes::runner_project`]): a chat's
+/// fresh runner's pairing names it; a pool's own runner serves any project, so its chat's is the
+/// one this desktop started it for, and never a word of the runner's.
+#[derive(Debug, Clone, Copy)]
+enum ProjectOf<'a> {
+    ThePairing,
+    TheStart(&'a Path),
 }
 
 /// Why a runner's run is given no project ([`ForgeRoutes::runner_project`]).
