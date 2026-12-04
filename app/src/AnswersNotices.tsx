@@ -10,7 +10,7 @@ import { SEALED_ANSWERS } from "./settings/Answers";
 /** What the Notice says of the nevers imported from the old files. */
 export function importedSays(nevers: readonly string[]): string {
   const count = nevers.length === 1 ? "1 never" : `${nevers.length} nevers`;
-  return `purlis sealed the ${count} you said before: ${nevers.join(", ")}. They hold as they did. The files they were kept in are safe to delete, and doctor lists them.`;
+  return `purlis sealed the ${count} you said before: ${nevers.join(", ")}. They hold as they did.`;
 }
 
 /** What the Notice says where the answers are in the deny state. */

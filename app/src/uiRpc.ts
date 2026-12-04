@@ -3500,11 +3500,11 @@ export type AnswersShown = {
 	/**  Why the answers are in the deny state, one sentence each; empty otherwise. */
 	deny: string[],
 	/**
-	 *  The nevers imported from the old files, each as `asking -> target`, while those files
-	 *  are still there to delete.
+	 *  The nevers an import just sealed from the old files, each as `asking -> target`: told
+	 *  once, by the first read after the import.
 	 */
 	imported: string[],
-	/**  The old files that are safe to delete. */
+	/**  The files an earlier build kept that purlis no longer reads, so are safe to delete. */
 	old_files: string[],
 	/**
 	 *  What the import could not do, said for the person; none when it went through or had

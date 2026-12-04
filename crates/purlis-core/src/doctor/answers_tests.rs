@@ -105,26 +105,32 @@ fn the_store_row_says_each_state() {
 }
 
 #[test]
-fn doctor_names_the_old_answer_files_as_safe_to_delete() {
+fn doctor_calls_only_the_files_purlis_no_longer_reads_safe_to_delete() {
     let files = vec![
         "app/sandbox.json".to_owned(),
         "app/dispatch-never.json".to_owned(),
         "sandbox-grants/abc.json (in purlis's config folder)".to_owned(),
         "inbox/rules.json (in purlis's data folder)".to_owned(),
     ];
-    let row = old_files_row(&files, Imported::Yes).expect("a row");
-    assert_eq!(row.status, Status::Ok);
-    let (safe, kept) = row
-        .detail
-        .split_once("Keep app/dispatch-never.json")
-        .expect("the nevers file is kept");
-    assert!(safe.contains("safe to delete"), "{}", row.detail);
-    for name in ["app/sandbox.json", "sandbox-grants/", "inbox/rules.json"] {
-        assert!(safe.contains(name), "{name} in {}", row.detail);
+    for imported in [Imported::Yes, Imported::Unknown] {
+        let row = old_files_row(&files, imported).expect("a row");
+        assert_eq!(row.status, Status::Ok);
+        let (safe, kept) = row
+            .detail
+            .split_once("Keep ")
+            .expect("the files still read are kept");
+        assert!(safe.contains("safe to delete"), "{}", row.detail);
+        // The project's old sandbox file is read by nothing (the operator's decision of
+        // 2026-10-12).
+        assert!(safe.contains("app/sandbox.json"), "{}", row.detail);
+        // Each of these still has a reader: the dispatch check, this machine's confirmed hosts
+        // and grants, and Rules I made. None is ever listed among the files to delete.
+        for name in ["dispatch-never", "sandbox-grants/", "inbox/rules.json"] {
+            assert!(!safe.contains(name), "{name} in {}", row.detail);
+            assert!(kept.contains(name), "{name} kept in {}", row.detail);
+        }
+        assert!(kept.contains("still read"), "{}", row.detail);
     }
-    // Its reader still exists, so it is never listed among the files to delete.
-    assert!(!safe.contains("dispatch-never"), "{}", row.detail);
-    assert!(kept.contains("still uses it"), "{}", row.detail);
     // Where it is the only file there is nothing to delete.
     let only = old_files_row(&files[1..2], Imported::Yes).expect("a row");
     assert!(!only.detail.contains("safe to delete"), "{}", only.detail);
@@ -139,18 +145,22 @@ fn doctor_never_calls_old_files_safe_to_delete_before_their_nevers_are_imported(
     assert_eq!(row.status, Status::Warn);
     assert!(!row.detail.contains("safe to delete"), "{}", row.detail);
     assert!(row.detail.contains("not imported yet"), "{}", row.detail);
+    // The project's old sandbox file never held a never purlis imports: it is safe to delete
+    // whatever the import says, and the nevers file beside it is still kept.
     let more = vec![files[0].clone(), "app/sandbox.json".to_owned()];
-    let unknown = old_files_row(&more, Imported::Unknown).expect("a row");
+    let not_yet = old_files_row(&more, Imported::No).expect("a row");
+    assert_eq!(not_yet.status, Status::Warn);
+    let (kept, safe) = not_yet
+        .detail
+        .split_once("safe to delete")
+        .expect("the sandbox file is safe to delete");
     assert!(
-        unknown.detail.contains("once purlis's app has imported"),
+        kept.contains("app/dispatch-never.json"),
         "{}",
-        unknown.detail
+        not_yet.detail
     );
-    assert!(
-        !unknown.detail.starts_with("app/dispatch-never.json"),
-        "{}",
-        unknown.detail
-    );
+    assert!(safe.contains("app/sandbox.json"), "{}", not_yet.detail);
+    assert!(!safe.contains("dispatch-never"), "{}", not_yet.detail);
 }
 
 #[test]
