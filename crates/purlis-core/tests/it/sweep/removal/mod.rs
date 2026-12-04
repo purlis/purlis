@@ -43,6 +43,7 @@ mod ten_concurrent_removals_all_finish;
 mod the_claims_lock_is_held_over_no_process;
 mod the_explorer_s_remove_refuses_an_unfinished_folder_and_keeps_its_ignored_files;
 mod the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch;
+mod the_terminal_says_a_recorded_removal_in_the_design_s_words;
 
 /// The person's Remove of a finished folder.
 pub fn you() -> Mode {
