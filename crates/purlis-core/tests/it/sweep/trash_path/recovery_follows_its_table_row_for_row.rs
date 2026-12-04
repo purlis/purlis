@@ -57,14 +57,14 @@ fn recover_with(
     )
 }
 
-fn recover(f: &Fixture, records: &dyn Records, bench: &Bench) -> Recovered {
+pub fn recover(f: &Fixture, records: &dyn Records, bench: &Bench) -> Recovered {
     recover_with(f, records, bench, &|_, _| {})
 }
 
 /// `f`'s folder `done` removed by the person through a rename whose hook panics, as a process
 /// that died there: `before` the rename (the folder at its place), or `after` it (in the trash,
 /// with no `moved`). git's registration is locked for the mark either way.
-fn crashed(after: bool) -> (Fixture, PathBuf, Memory, Bench) {
+pub fn crashed(after: bool) -> (Fixture, PathBuf, Memory, Bench) {
     let (f, done) = plane_and_folder("done");
     let crash = |_: &Path| panic!("the process died here");
     let rename = if after {
