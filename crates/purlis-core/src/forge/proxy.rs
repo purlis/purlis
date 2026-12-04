@@ -1149,9 +1149,6 @@ impl ForgeProxy {
                 return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
             }
         };
-        if let Some(refused) = self.judged_acts(chat, inbound, &allowed) {
-            return refused;
-        }
         // A `401` is reported against what was asked: the request's repo, or a document's first.
         let asked = match allowed.touched.first() {
             Some(repo) => request(repo.repo_id, &repo.repo),
@@ -1162,6 +1159,11 @@ impl ForgeProxy {
         else {
             return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
         };
+        // The policy is asked last: what it spends (a Once grant) is spent only for a request
+        // nothing after it refuses (#8755).
+        if let Some(refused) = self.judged_acts(chat, inbound, &allowed) {
+            return refused;
+        }
         // One quiet line for a merge `log` let through, once the credential is in and it is sent.
         if logged_merge {
             self.merges
@@ -1215,8 +1217,17 @@ impl ForgeProxy {
         inbound: &Inbound<'_>,
         allowed: &Allowed,
     ) -> Option<Outcome> {
+        // One act named twice (two `updatePullRequestBranch` on one head) is one act: judged
+        // twice, both would be foreseen on one Once grant, and the second refused once the first
+        // spent it (#8755).
+        let mut acts: Vec<&operations::PolicyAct> = Vec::with_capacity(allowed.acts.len());
+        for act in &allowed.acts {
+            if !acts.contains(&act) {
+                acts.push(act);
+            }
+        }
         for pass in [Pass::Foresee, Pass::Spend] {
-            for act in &allowed.acts {
+            for act in &acts {
                 if let Judged::Refuse(said) = self.judge.judge(chat, act, pass) {
                     self.audit.record(
                         chat,
