@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
-import { appStateOf, projectRoot } from "../acting.js";
+import { appStateOf, projectRoot, unapproved } from "../acting.js";
 import {
   closesTheTabsItOpens,
   endTheSessionsStartedSince,
@@ -23,14 +23,25 @@ import { wrapsClaudeCode } from "../harness.js";
  * question shows the profile's command in the picker's sentence; its answer approves that line
  * and starts the chat that was asked for.
  *
- * The profile is one this spec declares, named for it alone, so nobody has approved it whichever
- * spec ran first: a fresh app's case. It runs the `scenario` profile's program. **It leaves the
- * window, the project and its Local file as it found them**; the approval it records names a
- * profile no other spec declares.
+ * The profile is one this spec declares, named for it alone, and its approval is taken out of
+ * the project's record before it starts (`unapproved`), so nobody has approved it whichever spec
+ * ran first: a fresh app's case. It runs the `scenario` profile's program. **It leaves the
+ * window, the project, its Local file and its record of approvals as it found them.**
  */
 
 const PROFILE = "e2e-studio-approval";
 const NAME = "e2e-approve-in-place-probe";
+/**
+ * **Its offer, on the status bar's card**: the newest Skill studio start's refusal there, by the
+ * box its result is drawn in (`ActionResultNotice`'s `data-from`). Not by its `data-cause`, which
+ * is on the notice's sentence alone, beside its ways and not around them, so nothing under it is
+ * ever a button (#8873): `SkillChatApproval.test.tsx` holds the same XPath against the card's
+ * drawing. A curation action's refusal an earlier spec left stands on the card too (#8823), and
+ * the newest is first.
+ */
+const OFFER =
+  '(//*[@data-chip="status/bar/notices"]//*[@data-from="skill-chat"]//button[contains(., "Approve and start…")])[1]';
+
 /** A draft id, as the core names a draft's folder: sixteen hex characters. */
 const ID = "e2e0000000003942";
 
@@ -82,6 +93,8 @@ describeHere("a Skill studio start refused for its profile's approval", function
   /** The Local file as it was, or `null` where there was none. */
   let local: string | null = null;
   let wereRunning: number[] = [];
+  /** Puts the project's record of approved profiles back as it was. */
+  let approvalsBack = () => {};
 
   // Hooks of a kind run in the order they are registered: the strip is read once alpha is
   // focused, and its view tabs are closed once the chats are ended, before the draft and the
@@ -113,6 +126,7 @@ describeHere("a Skill studio start refused for its profile's approval", function
     wereRunning = await runningIn(plane);
     const file = join(root, "charter.local.toml");
     local = existsSync(file) ? readFileSync(file, "utf8") : null;
+    approvalsBack = unapproved(root, PROFILE);
     writeFileSync(file, withTheProfile(local ?? ""));
     drafted(state);
   });
@@ -123,6 +137,7 @@ describeHere("a Skill studio start refused for its profile's approval", function
     const file = join(root, "charter.local.toml");
     if (local === null) rmSync(file, { force: true });
     else writeFileSync(file, local);
+    approvalsBack();
   });
 
   it("offers Approve and start, showing what it runs, and starts the chat asked for", async () => {
@@ -132,12 +147,19 @@ describeHere("a Skill studio start refused for its profile's approval", function
     await draft.waitForExist({ timeout: 20_000 });
     await draft.click();
 
-    // Try it on the profile nobody approved.
+    // Try it on the profile nobody approved. The picker must say it before Try it is pressed:
+    // left on "Where it was drafted", Try it starts on another profile, which may be approved
+    // already, and then no refusal comes at all.
     const page = await $('[data-testid="skill-studio-draft"]');
-    await page.$(".skill-draft-try button").click();
+    const picker = await page.$(".skill-draft-try button");
+    await picker.click();
     const option = await $(`//*[@role="option"][contains(., "${PROFILE}")]`);
     await option.waitForClickable({ timeout: 20_000 });
     await option.click();
+    await browser.waitUntil(async () => (await picker.getText()).includes(PROFILE), {
+      timeout: 20_000,
+      timeoutMsg: `Try it's picker never said ${PROFILE}`,
+    });
     await page.$("button=Try it").click();
 
     // Refused, with the approval offered beside the refusal; nothing started. The refusal pops
@@ -145,15 +167,15 @@ describeHere("a Skill studio start refused for its profile's approval", function
     // earlier in the page's order, where its copy can stand out of its list's sight.
     // No card pops by itself (#6004): the refusal waits behind the Notices item's dot, whose
     // press shows its card, as a person opens it. The card lists every refusal still standing,
-    // so the offer is this start's, by its cause: a Skill studio start's (`skillChatRefused`).
-    // A curation action's refusal an earlier spec left stands above it (#8823).
+    // so the offer is this start's (`OFFER`).
     await openTheStatusCard();
-    const offer = await $(
-      '//*[@data-chip="status/bar/notices"]//*[starts-with(@data-cause, "result:skill-chat:")]//button[contains(., "Approve and start…")]',
-    );
-    await offer.waitForClickable({
-      timeout: 30_000,
-      timeoutMsg: "the refusal offered no Approve and start…",
+    const offer = await $(OFFER);
+    await offer.waitForClickable({ timeout: 30_000 }).catch(async () => {
+      throw new Error(
+        `the refusal offered no Approve and start…; the card said: ${await theCardSaid()}; chats started: ${
+          (await runningIn(plane)).filter((one) => !wereRunning.includes(one)).length
+        }`,
+      );
     });
     expect(await runningIn(plane)).toEqual(wereRunning);
     await offer.click();
@@ -171,3 +193,13 @@ describeHere("a Skill studio start refused for its profile's approval", function
     );
   });
 });
+
+/** **What the status bar's card says**, each notice on it, newest first, for a miss to name. */
+async function theCardSaid(): Promise<string> {
+  const said = await browser.execute(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-chip="status/bar/notices"] [data-from]')].map(
+      (one) => `${one.getAttribute("data-from") ?? ""}: ${(one.textContent ?? "").trim()}`,
+    ),
+  );
+  return said.length === 0 ? "nothing (no card up)" : said.join(" | ");
+}
