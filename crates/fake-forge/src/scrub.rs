@@ -400,14 +400,17 @@ fn names_a_secret(key: &str) -> bool {
 }
 
 /// Whether a value under a key that [`names_a_secret`] holds one: a string that is not
-/// [`a_stand_in`], a list with one, or an object whose `value` holds one (`{token: {value}}`).
-/// A number, a boolean, `null` and an object of other fields (`{token: {expires_at}}`) hold
-/// none.
+/// [`a_stand_in`], a list with one, or an object whose `value` or `plaintext` holds one, at any
+/// depth of objects (`{token: {value}}`, `{secret: {data: {plaintext}}}`). A number, a boolean,
+/// `null` and an object of other fields (`{token: {expires_at, scopes: [...]}}`) hold none.
 fn holds_a_secret(value: &Value) -> bool {
     match value {
         Value::String(text) => !a_stand_in(text),
         Value::Array(items) => items.iter().any(holds_a_secret),
-        Value::Object(fields) => fields.get("value").is_some_and(holds_a_secret),
+        Value::Object(fields) => fields.iter().any(|(key, field)| match field {
+            Value::Object(_) => holds_a_secret(field),
+            _ => matches!(key.as_str(), "value" | "plaintext") && holds_a_secret(field),
+        }),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
@@ -418,26 +421,61 @@ fn holds_a_secret(value: &Value) -> bool {
 /// or more words of small letters joined by `-`, with no digit and no capital (`minted-for-api`,
 /// as the contract recordings of an App's installation token hold it). A token, a client secret
 /// or a runner's token is random, so it has a digit or a capital; a single word is still
-/// refused.
+/// refused. A variable's name is a name: none of its `_`-separated words of eight or more
+/// characters mixes letters and digits (`$S3_TOKEN` is a name), so `$` before a random value
+/// (`$DEADBEEF0123…`) makes no stand-in.
 fn a_stand_in(value: &str) -> bool {
     static ONCE: OnceLock<Regex> = OnceLock::new();
-    ONCE.get_or_init(|| {
-        Regex::new(r"\A(?:|true|false|\$\{?[A-Z_][A-Z0-9_]*\}?|[a-z]+(?:-[a-z]+)+)\z")
-            .expect("a pattern this module wrote")
-    })
-    .is_match(value)
+    let shape = ONCE
+        .get_or_init(|| {
+            Regex::new(r"\A(?:|true|false|\$\{?[A-Z_][A-Z0-9_]*\}?|[a-z]+(?:-[a-z]+)+)\z")
+                .expect("a pattern this module wrote")
+        })
+        .is_match(value);
+    let mixed = |word: &str| {
+        word.len() >= 8
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic())
+    };
+    shape && !(value.starts_with('$') && value.split(['_', '{', '}', '$']).any(mixed))
 }
 
 /// Whether `text` holds a JSON fragment with a telling key, `"token": "…"`, outside a document
-/// [`read`] parses: in a log line, or in text that is not JSON as a whole.
+/// [`read`] parses: in a log line, or in text that is not JSON as a whole. Also in its other
+/// spellings, held to a value that is no word, since prose quotes and lists keys too: a Python
+/// mapping's `'token': '…'` (eight characters or more, no blank) and a YAML line's
+/// `token: …` (a value that [`looks_like_a_credential`], quoted or not).
 fn a_secret_fragment(text: &str) -> bool {
-    static ONCE: OnceLock<Regex> = OnceLock::new();
-    ONCE.get_or_init(|| {
+    static JSON: OnceLock<Regex> = OnceLock::new();
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    static YAML: OnceLock<Regex> = OnceLock::new();
+    let json = JSON.get_or_init(|| {
         Regex::new(r#"\\?"(?P<key>[A-Za-z0-9_.-]{1,64})\\?"\s*:\s*\\?"(?P<value>[^"\\]*)\\?""#)
             .expect("a pattern this module wrote")
-    })
-    .captures_iter(text)
-    .any(|caps| names_a_secret(&caps["key"]) && !a_stand_in(&caps["value"]))
+    });
+    let quoted = QUOTED.get_or_init(|| {
+        Regex::new(r"'(?P<key>[A-Za-z0-9_.-]{1,64})'\s*:\s*'(?P<value>[^'\\]*)'")
+            .expect("a pattern this module wrote")
+    });
+    let yaml = YAML.get_or_init(|| {
+        Regex::new(concat!(
+            r#"(?m)^[ \t]*(?:-[ \t]+)?(?P<key>[A-Za-z0-9_.-]{1,64}):[ \t]+"#,
+            r#"["']?(?P<value>[^\s"'#]+)["']?[ \t]*(?:#.*)?$"#,
+        ))
+        .expect("a pattern this module wrote")
+    });
+    json.captures_iter(text)
+        .any(|caps| names_a_secret(&caps["key"]) && !a_stand_in(&caps["value"]))
+        || quoted.captures_iter(text).any(|caps| {
+            let value = &caps["value"];
+            names_a_secret(&caps["key"])
+                && !a_stand_in(value)
+                && value.chars().count() >= 8
+                && !value.contains(char::is_whitespace)
+        })
+        || yaml
+            .captures_iter(text)
+            .any(|caps| names_a_secret(&caps["key"]) && looks_like_a_credential(&caps["value"]))
 }
 
 /// `text`, as it is and as each encoding it may be in decodes. Past [`DEPTH`] layers, text that
@@ -446,14 +484,30 @@ fn a_secret_fragment(text: &str) -> bool {
 /// Its escapes (`%XX`, `&#64;`, `\u0040`) are decoded together, and the decoding is read at the
 /// same depth when it is shorter than `text`, which it is unless a `%XX` decodes to a byte that
 /// is not UTF-8: so one `%20` deep in a document does not cost the whole document a layer, and
-/// the reading still ends, since each one is shorter.
+/// the reading still ends, since each one is shorter. Only [`REREADS`] such readings in a row
+/// are free; the next costs a layer, so escapes nested in each other (`%252525…41`, each
+/// reading peeling one off) are read a bounded number of times, not once per escape.
 fn read(text: &str, at: &str, token: Option<&str>, depth: u8) -> Result<(), Refusal> {
+    read_again(text, at, token, depth, 0)
+}
+
+/// How many shorter decodings of escapes in a row [`read`] reads at the same depth.
+const REREADS: u8 = 8;
+
+/// [`read`], `rereads` decodings of escapes in a row into the same depth.
+fn read_again(
+    text: &str,
+    at: &str,
+    token: Option<&str>,
+    depth: u8,
+    rereads: u8,
+) -> Result<(), Refusal> {
     if let Some(why) = rule(text, token, true) {
         return Err(refusal(at, why));
     }
     if let Some(unescaped) = unescaped(text) {
-        if unescaped.len() < text.len() {
-            read(&unescaped, at, token, depth)?;
+        if unescaped.len() < text.len() && rereads < REREADS {
+            read_again(&unescaped, at, token, depth, rereads + 1)?;
         } else if depth >= DEPTH {
             return Err(refusal(at, Why::TooDeep));
         } else {
@@ -666,8 +720,8 @@ fn jwt() -> &'static Regex {
 }
 
 /// A signed URL's query or a credential in one: an S3 or a Google Cloud Storage signature or
-/// credential, GitLab's session cookie anywhere, and a parameter right after `?`, `&`, `;`, `#`
-/// or a line's start (so `signature=verified` in prose passes) named as a credential is: any
+/// credential, GitLab's session cookie anywhere, and a parameter right after `?`, `&`, `;`, `#`,
+/// a quote, an apostrophe, `(` or a line's start (so `signature=verified` in prose passes) named as a credential is: any
 /// name that ends in `token` (`feed_token`, `X-Amz-Security-Token`), `secret`, `password`,
 /// `passwd` or `api_key`/`apikey`, but for the paging names `page_token`, `next_page_token` and
 /// `continuation_token`; a signature (`sig`, `signature`, `urlsignature`, `hmac`) or a `jwt`;
@@ -686,7 +740,7 @@ fn signed_query(text: &str) -> bool {
     });
     let param = PARAM.get_or_init(|| {
         Regex::new(concat!(
-            r"(?im)(?:^|[?&;#]|(?P<blank>[ \t]))",
+            r#"(?im)(?:^|[?&;#"'(]|(?P<blank>[ \t]))"#,
             r"(?P<name>[a-z0-9_-]*(?:token|secret|password|passwd|api_?key)",
             r"|sig|signature|urlsignature|hmac|jwt|code|key|auth)",
             r#"=(?P<value>[^&#;\s"'<>]*)"#,
@@ -815,7 +869,10 @@ fn email_address() -> &'static Regex {
 /// Whether an address may be written:
 ///
 /// - what only looks like one: a version (`actions/checkout@v4.1.7`, `react@18.2.0`), or any
-///   name whose last label is not two letters or more (an IDN's `xn--` label aside). A number
+///   name whose last label does not start with two letters or more (an IDN's `xn--` label
+///   aside). A last label that does, with more glued after (`realcorp.io-notes` in a branch's
+///   name), is judged by those letters, unless it is all hex (a digest) or a label of digits
+///   stands before it (a version, `1.4.beta2`). A number
 ///   after a domain is a sentence's, not a version's: an address at `realcorp.io` followed by
 ///   `.2026` (a year at a sentence's end) is still the address;
 /// - the `git@` of an SSH remote with its path (`git@host:owner/repo.git`,
@@ -837,13 +894,24 @@ fn may_be_written(text: &str, caps: &regex::Captures<'_>) -> bool {
     let a_word = |label: &str| label.chars().count() >= 2 && label.chars().all(char::is_alphabetic);
     let labels: Vec<String> = domain.split('.').map(str::to_owned).collect();
     let tld = labels.last().map_or("", String::as_str);
+    let letters: String = tld.chars().take_while(|c| c.is_alphabetic()).collect();
+    let before = &labels[..labels.len() - 1];
     if tld.chars().all(|c| c.is_ascii_digit())
         && labels.len() > 2
         && a_word(labels[labels.len() - 2].as_str())
     {
-        domain = labels[..labels.len() - 1].join(".");
+        domain = before.join(".");
     } else if !(a_word(tld) || tld.starts_with("xn--")) {
-        return true;
+        // A suffix glued after the TLD (`realcorp.io-notes`, `realcorp.io2`, in a file's or a
+        // branch's name): the TLD is its leading letters. Not a digest (all hex), nor a version
+        // (a label of digits before it, `1.4.beta2`).
+        let glued = a_word(&letters)
+            && !tld.chars().all(|c| c.is_ascii_hexdigit())
+            && !before.iter().any(|l| l.chars().all(|c| c.is_ascii_digit()));
+        if !glued {
+            return true;
+        }
+        domain = format!("{}.{letters}", before.join("."));
     }
     let labels: Vec<&str> = domain.split('.').collect();
     let tld = labels.last().copied().unwrap_or("");
