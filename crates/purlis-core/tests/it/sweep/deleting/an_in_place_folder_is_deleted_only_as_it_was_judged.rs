@@ -10,7 +10,8 @@
 //! - The project's folder that holds it is never made writable: where that folder refuses the
 //!   last `rmdir`, its mode is as it was, and the empty folder is kept and set aside, with why.
 //! - A delete that stops puts back the mode of every folder of it that it made writable and
-//!   that still stands, the folder itself and one below it, as the person had them.
+//!   that still stands, the folder itself and one below it, as the person had them: also where
+//!   the last `rmdir` is refused, and where the emptied folder is no longer the one removed.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -159,4 +160,54 @@ fn an_in_place_folder_is_deleted_only_as_it_was_judged() {
     assert!(c.join("g-late.md").is_file());
     let kinds = bench.kinds(the_mark(&bench));
     assert_eq!(kinds.last(), Some(&StepKind::SetAside), "{kinds:?}");
+
+    // A read-only folder in a read-only project folder: emptied, its `rmdir` refused, and its
+    // mode put back.
+    let (bench, done) = in_place();
+    let parent = done.parent().unwrap().to_path_buf();
+    let mark = stopped_before_deleting(&bench);
+    let was = mode_of(&parent);
+    std::fs::set_permissions(&done, std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = bench.child(mark);
+    let after = mode_of(&done);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(was)).unwrap();
+    std::fs::set_permissions(&done, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(after, 0o555, "the mode the person had: {out:?}");
+    assert!(
+        matches!(out.ended, Some(Ended::SetAside(_))),
+        "kept, and why said: {out:?}"
+    );
+
+    // A read-only folder, emptied, then swapped for another before its `rmdir`: the delete
+    // stops, and the emptied folder's mode is put back.
+    let (bench, done) = in_place();
+    let mark = stopped_before_deleting(&bench);
+    std::fs::set_permissions(&done, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let moved = done.with_file_name("done-was");
+    let swap = {
+        let (done, moved) = (done.clone(), moved.clone());
+        move || {
+            std::fs::rename(&done, &moved).unwrap();
+            std::fs::create_dir(&done).unwrap();
+        }
+    };
+    let out = bench.child_with(mark, &HeldWalk::new().emptied(swap));
+    let after = mode_of(&moved);
+    std::fs::set_permissions(&moved, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(after, 0o555, "the mode the person had: {out:?}");
+    assert!(done.is_dir(), "the folder in its place stays");
+    let kinds = bench.kinds(mark);
+    assert!(!kinds.contains(&StepKind::Deleted), "{kinds:?}");
+}
+
+/// The person's Remove of `done`, its app gone before the child deletes: its mark.
+fn stopped_before_deleting(bench: &Bench) -> ulid::Ulid {
+    assert!(!removed(
+        bench,
+        &HeldWalk::new().midway(|| panic!("the app dies here"))
+    ));
+    let mark = the_mark(bench);
+    assert_eq!(bench.kinds(mark).last(), Some(&StepKind::InPlace));
+    mark
 }
