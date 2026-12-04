@@ -872,7 +872,7 @@ impl ChatPolicy {
 
     /// Decide one request. `body` is what [`body_need`] asked for: nothing for most requests.
     pub fn decide(&self, head: &RequestHead, body: &[u8], objects: &dyn ObjectRepo) -> Decision {
-        self.decide_as(head, body, objects, false)
+        self.decide_as(head, body, objects, Merging::Shut)
     }
 
     /// [`Self::decide`] with the merge routes open, for `guards.merge` = `log` or `off`: the REST
@@ -894,7 +894,26 @@ impl ChatPolicy {
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Decision {
-        refuse_unpinned(self.decide_as(head, body, objects, true))
+        refuse_unpinned(self.decide_as(head, body, objects, Merging::Pinned))
+    }
+
+    /// **Whether a pin to its head is all that keeps `guards.merge` from carrying this merge**
+    /// (#9023): [`Self::decide_merging`] refuses it, and would carry the same request were its
+    /// head pinned. A merge refused for anything else (a merge command in its text, a merge when
+    /// the pipeline succeeds) is not one a pin carries, so a chat is not told to pin it.
+    pub(super) fn lacks_only_its_pin(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        objects: &dyn ObjectRepo,
+    ) -> bool {
+        matches!(
+            self.decide_merging(head, body, objects),
+            Decision::Refuse(_)
+        ) && matches!(
+            self.decide_as(head, body, objects, Merging::AnyHead),
+            Decision::Allow(_)
+        )
     }
 
     /// **The merge a GraphQL merge mutation asks for, to be held for the person** (#7543): what
@@ -918,7 +937,7 @@ impl ChatPolicy {
     ) -> Option<Result<crate::heldact::Requested, &'static str>> {
         // The merge routes as they open, before the pin [`Self::decide_merging`] asks of a merge
         // it carries: the person's press merges the head it showed them, pinned or not.
-        let Decision::Allow(allowed) = self.decide_as(head, body, objects, true) else {
+        let Decision::Allow(allowed) = self.decide_as(head, body, objects, Merging::Pinned) else {
             return None;
         };
         let Class::GraphqlMutation(name) = &allowed.class else {
@@ -952,7 +971,7 @@ impl ChatPolicy {
         head: &RequestHead,
         body: &[u8],
         objects: &dyn ObjectRepo,
-        merging: bool,
+        merging: Merging,
     ) -> Decision {
         match self.try_decide(head, body, objects, merging) {
             Ok(allowed) => Decision::Allow(allowed),
@@ -1026,7 +1045,7 @@ impl ChatPolicy {
         head: &RequestHead,
         body: &[u8],
         objects: &dyn ObjectRepo,
-        merging: bool,
+        merging: Merging,
     ) -> Result<Allowed, Refusal> {
         let method = request::method(head).ok_or(Refusal::NotOnList)?;
         let host = request::host(head)?;
@@ -1178,7 +1197,7 @@ impl ChatPolicy {
                 &document.canonical,
                 objects,
                 &|r, h, w| self.owns_head(r, h, w),
-                merging,
+                merging != Merging::Shut,
             )?;
             // Every id in the document was tied to one of the chat's repos, and the credential is
             // asked for each of them, not for the first: a document naming repo B is never sent
@@ -1246,7 +1265,8 @@ impl ChatPolicy {
                 objects,
                 &|r, h, w| self.owns_head(r, h, w),
                 &|r, file| self.dispatches(r, file),
-                merging,
+                merging != Merging::Shut,
+                merging == Merging::Pinned,
             )?;
             let mut parsed = parsed;
             // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
@@ -1882,6 +1902,19 @@ impl crate::heldact::Recorded for RecordedRepos {
             .iter()
             .any(|r| r.path.eq_ignore_ascii_case(repo.as_str()))
     }
+}
+
+/// **What a decision opens the merge routes to** (#9023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Merging {
+    /// Shut, as `enforce` keeps them: [`ChatPolicy::decide`].
+    Shut,
+    /// Open, as `log` and `off` open them, to a REST merge that pins its head
+    /// ([`ChatPolicy::decide_merging`]; a GraphQL pin is [`refuse_unpinned`]'s).
+    Pinned,
+    /// Open, a REST merge's pin unasked: what a merge lacks but its pin
+    /// ([`ChatPolicy::lacks_only_its_pin`]).
+    AnyHead,
 }
 
 /// **A GraphQL merge or enqueue the merge routes would carry, refused where it does not pin its

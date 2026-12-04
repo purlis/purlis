@@ -777,14 +777,40 @@ pub fn handed_said(request: &Request) -> String {
     )
 }
 
-/// **How a chat has `guards.merge = "log"` carry its merge or enqueue** (#9023): `log` carries
-/// only one pinned to its head, so the chat that sent it unpinned is told to send the same request
-/// with `field` set to the head's full commit id.
-pub fn pinned_is_carried(field: &str) -> String {
+/// **How a chat has `guards.merge` = `mode` (`log` or `off`) carry its merge or enqueue**
+/// (#9023): it carries only one pinned to its head, so the chat that sent it unpinned is told to
+/// send the same request with `field` set to the head's full commit id.
+pub fn pinned_is_carried(mode: &str, field: &str) -> String {
     format!(
-        "Under guards.merge = \"log\", the same request goes through without an ask when it pins \
-         the head: send it again with {field} set to the head's full commit id."
+        "Under guards.merge = \"{mode}\", the same request goes through without an ask when it \
+         pins the head: send it again with {field} set to the head's full commit id."
     )
+}
+
+/// **A press's mark on its ask, while the forge answers** (#9023): dropped armed, as a press
+/// that unwinds from a panicking forge call drops it, it clears the mark, so the ask waits as it
+/// was, pressable and withdrawable, instead of being performed for ever.
+struct Performing<'a> {
+    holds: &'a Holds,
+    session: u32,
+    key: &'a MergeKey,
+    armed: bool,
+}
+
+impl Drop for Performing<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Some(one) = self
+            .holds
+            .lock()
+            .iter_mut()
+            .find(|one| one.session == self.session && one.key == *self.key)
+        {
+            one.performing = false;
+        }
+    }
 }
 
 /// How the app finds a held request and reads it from the forge: its key and what its ask shows,
@@ -1645,6 +1671,13 @@ impl Holds {
             one.performing = true;
             (one.facts.squash, one.act)
         };
+        // Until the forge has answered, an unwinding press puts its ask back as it was.
+        let mut marked = Performing {
+            holds: self,
+            session,
+            key,
+            armed: true,
+        };
         // The method the forge reads now, where it is not the one the row showed.
         let mut method_now = None;
         let merged = forge
@@ -1681,6 +1714,7 @@ impl Holds {
                 }
                 .map_err(NotMerged::Forge)
             });
+        marked.armed = false;
         let mut held = self.lock();
         // The ask the press marked, unless a moved head retired it for a newer one meanwhile,
         // or its chat closed: then nothing of it is put back.
@@ -1708,14 +1742,21 @@ impl Holds {
         }
     }
 
-    /// **The person's Don't merge**: the ask waits no more and nothing is merged. Answers
-    /// whether it was waiting.
-    pub fn dont_merge(&self, session: u32, key: &MergeKey, _by: Answerer) -> bool {
+    /// **The person's Don't merge**: the ask waits no more and nothing is merged. Where none
+    /// waits, [`NotMerged::NotHeld`]; where a press of it is with the forge, which may still merge
+    /// it, it is not withdrawn under the press: [`NotMerged::BeingPerformed`] (#9023). Both are
+    /// read under the one lock that withdraws it, so neither can be read of another moment.
+    pub fn dont_merge(&self, session: u32, key: &MergeKey, _by: Answerer) -> Result<(), NotMerged> {
         let mut held = self.lock();
-        let before = held.len();
-        // A press with the forge is not withdrawn under it (#9023): the forge may still merge it.
-        held.retain(|one| !(one.session == session && one.key == *key && !one.performing));
-        held.len() != before
+        let at = held
+            .iter()
+            .position(|one| one.session == session && one.key == *key)
+            .ok_or(NotMerged::NotHeld)?;
+        if held[at].performing {
+            return Err(NotMerged::BeingPerformed);
+        }
+        held.remove(at);
+        Ok(())
     }
 
     /// Chat `session` has closed: none of its merge asks waits.

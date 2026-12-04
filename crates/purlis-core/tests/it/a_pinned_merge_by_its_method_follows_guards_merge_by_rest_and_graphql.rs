@@ -19,7 +19,7 @@
 use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
-use purlis_core::forge::mergestance::PolicyMergeStance;
+use purlis_core::forge::mergestance::{MergeStance, PolicyMergeStance};
 use purlis_core::forge::proxy::{ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal};
 use purlis_core::heldact::Requested;
 
@@ -518,5 +518,166 @@ fn under_log_a_held_unpinned_merge_or_enqueue_tells_the_chat_to_pin_expected_hea
         gh_pr_merge(&s, "PR_kwDO_7", "MERGE", None),
     ] {
         assert!(!said_of(&out).contains("expectedHeadOid"), "{out:?}");
+    }
+}
+
+/// What the pin hint of #9023 says, in every spelling of its field.
+const PIN_HINT: &str = "full commit id";
+
+/// What `glab api -X PUT projects/group%2Fproj/merge_requests/7/merge` sends with `body`.
+fn gitlab_merge(s: &Scene, body: serde_json::Value) -> Outcome {
+    s.send(
+        "PUT",
+        "gitlab.com",
+        "/api/v4/projects/group%2Fproj/merge_requests/7/merge",
+        &serde_json::to_vec(&body).unwrap(),
+    )
+}
+
+/// #9023: a REST merge held under `log` or `off` only because its `sha` is not the head's whole
+/// commit id, on GitHub or GitLab, is told that the same request pinned goes through, by `sha`.
+#[test]
+fn under_log_and_off_a_rest_merge_held_for_its_pin_alone_is_told_to_pin_its_sha() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines, asked) = scene(mode, true);
+        for out in [
+            rest_merge(&s, "acme/app", "merge", Some(&HEAD[..12])),
+            gitlab_merge(&s, serde_json::json!({ "sha": &HEAD[..12] })),
+        ] {
+            let said = said_of(&out);
+            assert!(said.contains("It has asked the person"), "{mode:?}: {said}");
+            assert!(
+                said.contains("`sha`") && said.contains(PIN_HINT),
+                "{mode:?}: {said}"
+            );
+            assert!(!said.contains("expectedHeadOid"), "{mode:?}: {said}");
+        }
+        assert_eq!(
+            asked.0.lock().unwrap().len(),
+            2,
+            "{mode:?}: each asked once"
+        );
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+/// #9023: under `off` too an unpinned GraphQL merge or enqueue is held, and a pin carries it, so
+/// the chat is told so.
+#[test]
+fn under_off_a_held_unpinned_merge_or_enqueue_tells_the_chat_to_pin_expected_head_oid() {
+    purlis_core::unsteered!();
+    let (s, _, asked) = scene(Mode::Off, true);
+    for out in [
+        enqueue(&s, None),
+        gh_pr_merge(&s, "PR_kwDO_7", "MERGE", None),
+    ] {
+        let said = said_of(&out);
+        assert!(
+            said.contains("expectedHeadOid") && said.contains(PIN_HINT),
+            "{said}"
+        );
+    }
+    assert_eq!(asked.0.lock().unwrap().len(), 2, "each was asked once");
+}
+
+/// #9023: a REST merge that pins its whole head and is held for another reason (a merge command
+/// in its text, a quick action on GitLab) is not told that pinning it carries it: it would not.
+#[test]
+fn a_pinned_rest_merge_held_for_another_reason_is_not_told_to_pin_it() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines, asked) = scene(mode, true);
+        for body in [
+            serde_json::json!({"merge_method": "merge", "sha": HEAD, "commit_message": "bors r+"}),
+            serde_json::json!({"sha": HEAD, "commit_title": "merge"}),
+        ] {
+            let out = rest_merge_body(&s, &body);
+            assert!(asked_for(&out), "{mode:?}, {body}: {out:?}");
+            assert!(
+                !said_of(&out).contains(PIN_HINT),
+                "{mode:?}, {body}: {out:?}"
+            );
+        }
+        let out = gitlab_merge(
+            &s,
+            serde_json::json!({"sha": HEAD, "merge_commit_message": "/merge"}),
+        );
+        assert!(!forwarded(&out), "{mode:?}: {out:?}");
+        if let Outcome::Held(held) = &out {
+            assert!(!held.said.contains(PIN_HINT), "{mode:?}: {}", held.said);
+        }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+        assert!(!asked.0.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+fn rest_merge_body(s: &Scene, body: &serde_json::Value) -> Outcome {
+    s.send(
+        "PUT",
+        "api.github.com",
+        "/repos/acme/app/pulls/7/merge",
+        &serde_json::to_vec(body).unwrap(),
+    )
+}
+
+/// #9023: a held act that is no merge (a tag) is told nothing of a pin, in any mode.
+#[test]
+fn a_held_act_that_is_no_merge_is_told_nothing_of_a_pin() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Off, Mode::Log, Mode::Enforce] {
+        let (s, _, asked) = scene(mode, true);
+        let out = s.send(
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/git/refs",
+            format!(r#"{{"ref":"refs/tags/v1","sha":"{HEAD}"}}"#).as_bytes(),
+        );
+        let said = said_of(&out);
+        assert!(said.contains("It has asked the person"), "{mode:?}: {said}");
+        assert!(!said.contains(PIN_HINT), "{mode:?}: {said}");
+        assert_eq!(asked.0.lock().unwrap().len(), 1, "{mode:?}");
+    }
+}
+
+/// A stance whose `guards.merge` reads `mode` and whose policy this machine has not accepted.
+struct Unaccepted(Mode);
+
+impl MergeStance for Unaccepted {
+    fn mode(&self) -> Mode {
+        self.0
+    }
+
+    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+
+    fn unaccepted(&self) -> bool {
+        true
+    }
+}
+
+/// #9023: where this machine has not accepted the policy, a pin carries nothing the person did
+/// not accept, so a held merge is told nothing of one, by REST or GraphQL.
+#[test]
+fn a_held_merge_is_told_nothing_of_a_pin_where_the_policy_is_not_accepted() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Enforce, Mode::Log] {
+        let asked = Arc::new(Asked::default());
+        let sink = asked.clone();
+        let s = Scene::tuned(Pulls, move |proxy| {
+            proxy
+                .with_merge_stance(Arc::new(Unaccepted(mode)))
+                .with_held(Box::new(Sink(sink)))
+        });
+        for out in [
+            rest_merge(&s, "acme/app", "merge", Some(&HEAD[..12])),
+            enqueue(&s, None),
+            gh_pr_merge(&s, "PR_kwDO_7", "MERGE", None),
+        ] {
+            if let Outcome::Held(held) = &out {
+                assert!(!held.said.contains(PIN_HINT), "{mode:?}: {}", held.said);
+            } else {
+                assert!(!forwarded(&out), "{mode:?}: {out:?}");
+            }
+        }
     }
 }

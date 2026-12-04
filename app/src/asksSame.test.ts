@@ -237,6 +237,7 @@ describe("identical requests from several chats", () => {
           approved_by: null,
           since_viewed: null,
           pushed_here: true,
+          performing: false,
           digest: "d-passed",
         },
       },

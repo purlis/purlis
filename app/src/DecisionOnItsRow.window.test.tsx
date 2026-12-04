@@ -467,6 +467,7 @@ const FACTS: MergeShown = {
   approved_by: null,
   since_viewed: null,
   pushed_here: true,
+  performing: false,
   digest: "d-passed",
 };
 
@@ -800,6 +801,40 @@ describe("a held merge in Asks (R-115)", () => {
       ]),
     );
     expect(asked("merge_held_request")).toEqual([]);
+  });
+
+  it("waits while a press is with the forge: its answers are off and send nothing", async () => {
+    // #9023: the core keeps the ask listed while the forge answers a press; the row says the
+    // merge is being put through, and neither it nor Don't merge sends anything.
+    const performing: Shown = {
+      ...MERGE,
+      options: [
+        { id: "merge", label: "Being put through", allows: true },
+        { id: "dont-merge", label: "Don't merge", allows: false },
+      ],
+      answer: {
+        via: "merge-hold",
+        repo: "o/r",
+        number: 12,
+        head: "0123456789abcdef0123456789abcdef01234567",
+        facts: { ...FACTS, performing: true },
+      },
+    };
+    const { view, asked } = await opened([performing]);
+    const row = rowOf(view, "steward 3");
+    await answersOf(row);
+    const through = await screen.findByRole("button", { name: "Being put through" });
+    const dont = screen.getByRole("button", { name: "Don't merge" });
+    await read();
+
+    expect(through).toHaveAttribute("aria-disabled", "true");
+    expect(dont).toHaveAttribute("aria-disabled", "true");
+    await press.click(through);
+    await press.click(dont);
+
+    expect(asked("merge_held_request")).toEqual([]);
+    expect(asked("dont_merge_held_request")).toEqual([]);
+    expect(asked("reread_held_merge")).toEqual([]);
   });
 });
 

@@ -33,6 +33,7 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   approved_by: null,
   since_viewed: null,
   pushed_here: true,
+  performing: false,
   digest: "d-passed",
   ...shown,
 });
@@ -45,7 +46,8 @@ const hold = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): Shown => 
   ask: `merge:3:o/r#12@${HEAD}`,
   says: "Merge request 12 of o/r at 0123456789ab? There is no undo.",
   options: [
-    { id: "merge", label: "Merge", allows: true },
+    // While a press is with the forge, the core says so in its Merge's words (#9023).
+    { id: "merge", label: shown.performing === true ? "Being put through" : "Merge", allows: true },
     { id: "dont-merge", label: "Don't merge", allows: false },
   ],
   source: "merge-hold",
@@ -197,5 +199,23 @@ export const AMovedHeadNeedsTheOnceMorePress: Story = {
         name: "Merge request 12 of o/r at 0123456 into main?",
       }),
     ).toBeVisible();
+  },
+};
+
+/** **A press with the forge** (#9023): while the forge answers a press, the row says its merge
+ *  is being put through, and neither that nor Don't merge can be pressed. */
+export const APressWithTheForgeWaits: Story = {
+  args: { ruleset: "protects", shown: { performing: true } },
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await answersOf(row);
+    await expect(within(row).getByRole("button", { name: "Being put through" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await expect(within(row).getByRole("button", { name: "Don't merge" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   },
 };

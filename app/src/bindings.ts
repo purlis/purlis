@@ -1078,9 +1078,10 @@ export const commands = {
 	 *  **Merge**, pressed on chat `session`'s merge ask: the app reads the request from the forge
 	 *  again, then asks it, with its own login, to merge request `number` of `repo` at exactly
 	 *  `head`, only while the ruleset state the row showed (`ruleset`) is the one it read (R-150),
-	 *  and the ask shows the facts `digest` is of (T1-41). The ask is answered at the press, so a
-	 *  second press merges nothing; where the forge refuses, it waits again and the refusal is
-	 *  said.
+	 *  and the ask shows the facts `digest` is of (T1-41). From the press until the forge answers,
+	 *  the ask stays listed as being put through (#9023): a second press, or Don't merge, does
+	 *  nothing and says so. A merge made answers the ask; where the forge refuses, the ask waits
+	 *  again, pressable, and the refusal is said.
 	 */
 	mergeHeldRequest: (plane: PlaneId, session: number, repo: string, number: number, head: string, ruleset: RulesetShown, digest: string) => typedError<null, string>(__TAURI_INVOKE("merge_held_request", { plane, session, repo, number, head, ruleset, digest })),
 	/**
@@ -13239,6 +13240,11 @@ export type MergeShown = {
 	 *  flagged.
 	 */
 	pushed_here: boolean,
+	/**
+	 *  **A press of it is with the forge** (#9023): its answers wait, and its Merge or Enqueue
+	 *  says it is being put through, until the forge answers.
+	 */
+	performing: boolean,
 	/**
 	 *  The digest of what these facts show (`purlis_core::mergehold::Facts::digest`): Merge
 	 *  hands it back, and merges only while the ask shows the same.
