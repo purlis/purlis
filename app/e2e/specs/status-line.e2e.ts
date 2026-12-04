@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
 import { untilTheStripLists } from "../reading.js";
 import { goToWorkspace } from "../titleBarWorkspaces.js";
-import { bringSideBack, putSideAway } from "../sides.js";
+import { bringSideBack, putSideAway, sideAs, sideAsFound } from "../sides.js";
 import { tooltipOf } from "../tooltips.js";
 import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
 
@@ -384,24 +384,36 @@ describe("the status line", () => {
     await untilTheStripIsRead();
     await $('[data-testid="explorer"]').waitForExist({ timeout: 20_000 });
 
-    const navigation = await putSideAway("Navigation");
-    const attention = await putSideAway("Attention");
-    // Hidden, never unmounted (#1673, #1678): the right side's views are still there.
-    await browser.waitUntil(
-      async () => !(await $('.region-views[data-region="aside"]').isDisplayed()),
-      {
-        timeout: 20_000,
-        timeoutMsg: "the right-hand region did not go away when it was put away",
-      },
-    );
+    // Both sides out first, whatever an earlier spec left: `motion.e2e.ts` leaves the right one
+    // away, and a part dealt by time may run it just before this one (#8823).
+    const found = [
+      await sideAs("Navigation", "open", "Chats"),
+      await sideAs("Attention", "open", "Asks"),
+    ];
+    let navigation = "";
+    let attention = "";
+    try {
+      navigation = await putSideAway("Navigation");
+      attention = await putSideAway("Attention");
+      // Hidden, never unmounted (#1673, #1678): the right side's views are still there.
+      await browser.waitUntil(
+        async () => !(await $('.region-views[data-region="aside"]').isDisplayed()),
+        {
+          timeout: 20_000,
+          timeoutMsg: "the right-hand region did not go away when it was put away",
+        },
+      );
 
-    expect(await $('[data-testid="status-line"]').isExisting()).toBe(true);
-    expect(
-      Math.abs((await bottomOf('[data-testid="status-line"]')) - (await viewport())),
-    ).toBeLessThanOrEqual(1);
-
-    await bringSideBack("Navigation", navigation);
-    await bringSideBack("Attention", attention);
+      expect(await $('[data-testid="status-line"]').isExisting()).toBe(true);
+      expect(
+        Math.abs((await bottomOf('[data-testid="status-line"]')) - (await viewport())),
+      ).toBeLessThanOrEqual(1);
+    } finally {
+      // Back even when an assertion failed: a side left away fails this case's own retry.
+      if (navigation !== "") await bringSideBack("Navigation", navigation);
+      if (attention !== "") await bringSideBack("Attention", attention);
+    }
     await $('.region-views[data-region="aside"]').waitForDisplayed({ timeout: 20_000 });
+    for (const side of found) await sideAsFound(side);
   });
 });
