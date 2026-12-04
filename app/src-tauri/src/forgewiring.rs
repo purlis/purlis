@@ -413,6 +413,10 @@ struct AsThePerson {
 impl ProjectContext {
     /// Every confirmed repo of the project's clones, with its clone.
     fn candidates(&self) -> Vec<(ConfirmedRepo, PathBuf)> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return vec![(person.served.repo.clone(), person.served.clone.clone())];
+        }
         crate::forgeroute::prod::clones_of(&self.project)
             .into_iter()
             .flat_map(|clone| {

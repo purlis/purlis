@@ -316,3 +316,61 @@ fn a_branchs_ref_is_read_as_the_rest_api_answers_it_and_a_missing_one_is_githubs
     assert!(body.contains("Not Found"), "{body}");
     assert!(forge.unknown().is_empty(), "{:?}", forge.unknown());
 }
+
+fn advertise(forge: &FakeForge, authorization: Option<String>) -> u16 {
+    send(
+        forge,
+        UpstreamRequest {
+            method: "GET".into(),
+            url: "https://github.com/acme/app.git/info/refs?service=git-upload-pack".into(),
+            headers: authorization
+                .map(|value| vec![("Authorization".into(), value)])
+                .unwrap_or_default(),
+            body: vec![],
+        },
+    )
+    .0
+}
+
+#[test]
+fn a_git_request_without_the_expected_token_is_answered_401_and_one_with_it_is_served() {
+    use base64::Engine as _;
+    let dir = tempfile::tempdir().unwrap();
+    let forge = FakeForge::new(dir.path());
+    assert_eq!(advertise(&forge, None), 200, "no token is expected yet");
+
+    forge.expect_token("the-real-token");
+    assert_eq!(advertise(&forge, None), 401, "no credential");
+    assert_eq!(
+        advertise(&forge, Some("token another-token".into())),
+        401,
+        "another credential"
+    );
+    assert_eq!(
+        advertise(&forge, Some("token the-real-token-and-more".into())),
+        401,
+        "a credential that only starts with the token"
+    );
+    assert_eq!(advertise(&forge, Some("token the-real-token".into())), 200);
+    let basic = base64::engine::general_purpose::STANDARD.encode("x-access-token:the-real-token");
+    assert_eq!(advertise(&forge, Some(format!("Basic {basic}"))), 200);
+    assert_eq!(post(&forge, Vec::new()).0, 401, "a push carries none");
+}
+
+#[test]
+fn the_repo_the_rest_api_reads_has_the_id_the_journeys_confirm() {
+    let dir = tempfile::tempdir().unwrap();
+    let forge = FakeForge::new(dir.path());
+    let (status, body) = send(
+        &forge,
+        UpstreamRequest {
+            method: "GET".into(),
+            url: "https://api.github.com/repos/acme/app".into(),
+            headers: vec![],
+            body: vec![],
+        },
+    );
+    assert_eq!(status, 200);
+    let repo: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(repo["id"], 41);
+}

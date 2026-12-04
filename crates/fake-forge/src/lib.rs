@@ -65,6 +65,8 @@ struct Model {
     /// Values no request may carry, and a row for each request that did.
     sentinels: Vec<String>,
     saw: Vec<String>,
+    /// The token every git request must carry ([`FakeForge::expect_token`]).
+    token: Option<String>,
 }
 
 impl FakeForge {
@@ -125,6 +127,14 @@ impl FakeForge {
     /// credential read as git sends it) or its body: [`Self::saw_what_it_must_not`].
     pub fn must_not_see(&self, sentinel: &str) {
         self.model().sentinels.push(sentinel.to_owned());
+    }
+
+    /// **Answers `401` to any git request whose `Authorization` does not carry `token`**
+    /// ([`authorization_carries`]), as a forge answers a request with no credential or another
+    /// one: a route that forwards a git request without the person's token is refused, as it
+    /// would be on github.com.
+    pub fn expect_token(&self, token: &str) {
+        self.model().token = Some(token.to_owned());
     }
 
     /// Each request that carried a value [`Self::must_not_see`] named, as `METHOD host/path` and
@@ -341,10 +351,17 @@ impl FakeForge {
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(Path::new(&dir).join(format!("{n:03}.json")), &request.body);
         }
+        if path.contains(".git/") && !self.carries_the_token(request) {
+            return Reply::new(
+                401,
+                "application/json",
+                br#"{"message":"Requires authentication"}"#.to_vec(),
+            );
+        }
         match (request.method.as_str(), path) {
             ("GET", "api.github.com/user") => Self::json(r#"{"login":"octocat","id":1}"#),
             ("GET", "api.github.com/repos/acme/app") => Self::json(
-                r#"{"id":1,"name":"app","full_name":"acme/app","default_branch":"main","private":false}"#,
+                r#"{"id":41,"name":"app","full_name":"acme/app","default_branch":"main","private":false}"#,
             ),
             // A repo with no README: GitHub's own answer, not an unknown path.
             ("GET", "api.github.com/repos/acme/app/readme") => Reply::new(
@@ -399,6 +416,16 @@ impl FakeForge {
         }
     }
 
+    /// Whether `request` carries the token [`Self::expect_token`] named, where it named one.
+    fn carries_the_token(&self, request: &UpstreamRequest) -> bool {
+        let Some(token) = self.model().token.clone() else {
+            return true;
+        };
+        request.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("authorization") && authorization_carries(value, &token)
+        })
+    }
+
     /// A request with no answer: a `404` whose body names it, and an unknown row.
     fn unknown_path(&self, method: &str, path: &str) -> Reply {
         let row = format!("{method} {path}");
@@ -428,6 +455,29 @@ impl Upstream for FakeForge {
             body: Box::new(std::io::Cursor::new(reply.body)),
         })
     }
+}
+
+/// **Whether the `Authorization` value `value` carries `token`**: plainly (`token <t>`,
+/// `Bearer <t>`), or as the password of a `Basic` pair, as git sends it.
+#[must_use]
+pub fn authorization_carries(value: &str, token: &str) -> bool {
+    use base64::Engine as _;
+    value
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|credential| credential == token)
+        || value
+            .strip_prefix("Basic ")
+            .and_then(|b| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(b.trim())
+                    .ok()
+            })
+            .is_some_and(|d| {
+                String::from_utf8_lossy(&d)
+                    .split_once(':')
+                    .is_some_and(|(_, password)| password == token)
+            })
 }
 
 /// A finished job, as GitLab answers one.

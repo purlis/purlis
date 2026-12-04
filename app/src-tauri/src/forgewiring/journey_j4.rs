@@ -3,21 +3,45 @@
 
 //! **Journey J4: a chat's branch push**, steps 1 to 5 and 11 (spec-verified-forge §6.2, #8828).
 //!
-//! The real `git`, in exactly a chat's environment (`forgewire::compose_at` and `apply`, as the
-//! app wires a chat), pushes through core's real `ForgeListener` to the fake forge
-//! (`crates/fake-forge`). Both production judges decide: `Policy::decide` in the `ForgeProxy`, and
-//! the app's `CiPushGate` with its quarantine, its fetch of the base and its read of the forge.
+//! The real `git`, in exactly a chat's environment (`forgewire::compose_at` and `apply` over the
+//! route's own `Inputs`, as the app wires a chat), pushes through core's real `ForgeListener` to
+//! the fake forge (`crates/fake-forge`). **The route is the app's**: `ForgeRoutes::guard`, then
+//! `commit` to the chat's session, so `ForgeRoutes::start_for` wires the proxy as it wires every
+//! chat's (`with_created`, `with_recorded`, `with_tips`, `with_gone`, `with_held_heads`,
+//! `with_branch_ask`, `with_pin` from `PolicyPin`, `with_merge_stance` from `PolicyMergeStance`),
+//! enrols the run, asks `push_gate()` and runs its `warm()`, whose fill of the object cache J4
+//! waits on before its first push. Both production judges decide: `Policy::decide` in the
+//! `ForgeProxy`, and the app's `CiPushGate`, with its quarantine, its object cache, its fetch of
+//! the base and its read of the forge. Which session a run is comes from the route's own record.
 //! The branches a chat makes are recorded by `forgeroute::prod::ConfirmedRecorded` under a temp
-//! config root, for a temp project that stores no `[project] id`, exactly as the route records
-//! them.
+//! config root, for a temp project that stores no `[project] id`.
 //!
-//! Stubbed, and nothing else: no Tauri app; `SessionOfRun` (one open chat, session 7); the
-//! person's credential (the fake's token, in memory); the person's own reads of the forge
-//! (`ProjectContext::as_the_person`: the fake's REST and its bare repo, where the app would sign
-//! in and reach github.com); the quarantine folder (a temp dir).
+//! **What stands in, and where what it skips is tested instead:**
 //!
-//! Linux CI runs it (`forge-journeys` in `ci.yml`); it binds a loopback port and a unix socket, so
-//! a sandbox that allows neither fails it at its setup.
+//! | Stood in | Skipped | Covered by |
+//! |---|---|---|
+//! | The fake forge behind the listener (`CoreListenerTo`, the same route as `CoreListener`) | `StrictUpstream`'s TLS to github.com | the forge-live nightly (A5) |
+//! | `Recorded::repos` answers `acme/app` (`OneRepo`); the rest of the record is `ConfirmedRecorded` | the enrolment's keyring, `clones_of` and its read of the forge as the person | not by a test of `ConfirmedRecorded::repos` itself; its parts: `crates/purlis-core/src/forge/apptoken/tests.rs::a_chat_s_tokens_cover_the_clones_its_workspace_had_when_it_started`, `crates/purlis-core/src/forge/confirmed/tests.rs::a_repo_is_served_only_when_the_clone_is_trusted_and_its_id_is_confirmed` |
+//! | No `Gate` (`ChatGate`): the proxy's credential is the project's account, through `Credentials` | slice G's gate by repo id | `crates/purlis-core/tests/it/a_chats_route_is_given_a_credential_only_for_what_the_person_confirmed.rs::a_repo_replaced_under_the_same_name_by_another_id_is_given_no_credential` (`ChatRoute`; `ChatGate`'s adapter has no test of its own) |
+//! | `Credentials` is the token in memory (`RealToken`) | `AccountCredentials`, `SignedIn::credential_of` and the keyring | `crates/purlis-core/src/forge/credential/tests.rs::an_account_the_project_is_bound_to_is_the_only_one_that_answers` |
+//! | No held acts' sink (`HeldSinks::sink` is `None`), so no `with_held` | `AppHeldSinks::sink`, which needs the window's `Planes` | `app/src-tauri/src/handoff/tests/held_ci_pushes.rs::a_held_ci_file_push_from_a_dispatched_task_is_in_asks_and_the_persons_press_performs_it` |
+//! | The push gate is made by `GateOverFake` as `AppHeldSinks::push_gate` makes it | `AppHeldSinks::context_of` (the window's `Planes`, `machine::config_root`) | none apart; the fields are the ones `context_of` sets |
+//! | `ProjectContext::as_the_person`, in `served` and `candidates` | `clones_of`, `confirmed::serves`, `accounts::listed` and `confirmed::account_for` | `crates/purlis-core/src/forge/confirmed/tests.rs::a_repo_is_served_only_when_the_clone_is_trusted_and_its_id_is_confirmed`, `crates/purlis-core/tests/it/a_project_is_served_by_the_account_its_person_chose.rs::a_chats_route_for_a_repo_is_the_account_the_person_chose_for_it` |
+//! | `ProjectContext::as_the_person`, in `person` (the fake's REST, read by `http::reply_of`) | `HostScope::claim`, the keyring and `forgeaccounts::token_check` | `crates/purlis-core/src/forge/route.rs::the_host_scope_is_refused_inside_a_chats_process_tree`; `token_check`: none |
+//! | `ProjectContext::as_the_person`, in `fetch_source` (the fake's bare repo by path) | the base fetch's credential helper (`gitcredential::helper_for_account`) | `crates/purlis-core/src/forge/gitcredential/tests/over_http.rs::a_held_pushs_base_is_fetched_with_the_helper_and_the_token_is_in_no_file_of_the_route_root` |
+//! | The Allow press: `windowonly::let_chat_push` itself, with `HostScope::for_a_test` and the fake's tip | `chatpush::allow_chat_push`'s window proof and `branch_tip_as_the_person` | none apart |
+//! | The chat's egress proxy: a `DoorRelay` to the route's door | the sandbox's egress proxy | `crates/purlis-core/tests/it/a_confined_chat_reaches_its_own_forge_route_and_no_other_run_s.rs` |
+//!
+//! The fake answers `401` to any git request without the person's token, and step 11 checks
+//! that every one carried it.
+//!
+//! **Run on Linux, built on unix.** CI runs it with the app's lib tests (`rust tests (part N of
+//! 2, app)`, ubuntu-24.04), and in its own `forge-journeys` job once that lands; no macOS job runs
+//! it (`forge route tests (macos-latest)` runs `forgeroute::` alone). It stays `cfg(unix)`, not
+//! `target_os = "linux"`, because it is the one user of the test seams `as_the_person` and
+//! `CoreListenerTo`: on a Mac's test build they would be dead code, and neither they nor J4 would
+//! be compiled or linted there. It binds a loopback port and a unix socket in `/tmp`, so a sandbox
+//! that allows neither fails it at its setup.
 //!
 //! **Every J4 bug of the escaped-defect audit (2026-12-03), and where it is checked:**
 //!
@@ -45,62 +69,164 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fake_forge::{Change, FakeForge};
+use fake_forge::{Change, FakeForge, authorization_carries};
 use purlis_core::forge::Kind;
 use purlis_core::forge::accounts::{ForgeAccount, Method, State};
 use purlis_core::forge::confirmed::ConfirmedRepo;
-use purlis_core::forge::createdbranches::{self, CreatedBranch, Via};
-use purlis_core::forge::proxy::listener::{RunRoute, UpstreamRequest, Wiring};
-use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, ForgeRepoId, NoObjects, TokenKind,
-};
+use purlis_core::forge::createdbranches::{CreatedBranch, OwnedTip};
+use purlis_core::forge::proxy::listener::{PushGate, UpstreamRequest};
+use purlis_core::forge::proxy::{AllowedRepo, Credential, ForgeProxy, ForgeRepoId, TokenKind};
 use purlis_core::forge::transport::{Call, Endpoint, NoAnswer, Reply};
 use purlis_core::forge::{Forge, ForgeError};
-use purlis_core::forgewire::{self, ForgeKind, SecretString};
+use purlis_core::heldact::ObjectCache;
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 use purlis_core::secrets::keyring::Secret;
+use purlis_core::windowonly::{self, Control};
 
 use super::{AsThePerson, CiPushGate, ProjectContext, Quarantines, Served};
-use crate::forgeroute::prod::ConfirmedRecorded;
-use crate::forgeroute::{Recorded, SessionOfRun};
+use crate::forgeroute::prod::{ConfirmedRecorded, CoreListenerTo};
+use crate::forgeroute::{
+    Credentials, ForgeRoutes, HeldSinks, Recorded, Seams, SessionOfRun, SignInFailure,
+};
 
 /// The person's token, which only the fake forge may see.
 const REAL: &str = "J4realFORGEtoken-5c19e0";
 /// The chat that pushes, and another chat whose branch it must not move.
 const CHAT: &str = "chat-j4";
 const OTHER: &str = "chat-other";
-/// The forge's numeric id of `acme/app`.
+/// The chat's run, as its route names it, and its session once it is open.
+const RUN: &str = "run-j4";
+const SESSION: u32 = 7;
+/// The forge's numeric id of `acme/app`, as the fake's REST answers it.
 const REPO_ID: u64 = 41;
+/// The person's account for `github.com`.
+const ACCOUNT: &str = "01J4ACCOUNT";
 
-/// One chat, `chat-j4`, open as session 7.
-struct OneChat;
+/// **The route's record, with one repo enrolled**: [`Recorded::repos`] answers `acme/app` where
+/// production reads the keyring, `clones_of` and the forge as the person; everything else is the
+/// production record's (`ConfirmedRecorded`) under a temp config root.
+struct OneRepo {
+    record: ConfirmedRecorded,
+}
 
-impl SessionOfRun for OneChat {
-    fn session(&self, run: &str) -> Option<u32> {
-        (run == CHAT).then_some(7)
+impl Recorded for OneRepo {
+    fn repos(&self, _: &Path) -> Vec<AllowedRepo> {
+        vec![
+            AllowedRepo::new(
+                purlis_core::forge::proxy::Kind::GitHub,
+                "github.com",
+                443,
+                "acme/app",
+                "main",
+            )
+            .expect("acme/app is a repo")
+            .with_node_id("R_acme_app")
+            .with_forge_id(ForgeRepoId::for_a_test(REPO_ID)),
+        ]
     }
-    fn is_open(&self, session: u32) -> bool {
-        session == 7
+    fn account(&self, _: &Path, host: &str) -> Option<String> {
+        (host == "github.com").then(|| ACCOUNT.to_owned())
+    }
+    fn own_tip(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<OwnedTip> {
+        self.record.own_tip(project, chat, host, repo_id, branch)
+    }
+    fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
+        self.record.own_branches(project, chat, host, repo_id)
+    }
+    fn record_created(&self, project: &Path, chat: &str, created: &[CreatedBranch]) {
+        self.record.record_created(project, chat, created);
+    }
+    fn forget_created(&self, gone: &[CreatedBranch]) {
+        self.record.forget_created(gone);
+    }
+    fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
+        self.record.branch_owner(host, repo_id, branch)
+    }
+    fn holds_head(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+        oid: &str,
+    ) -> bool {
+        self.record
+            .holds_head(project, chat, host, repo_id, branch, oid)
     }
 }
 
-/// The person's credential, in memory.
+/// The person's sign-in, in memory, where the app reads slice C's keyring.
 struct RealToken;
 
-impl CredentialSource for RealToken {
-    fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+impl Credentials for RealToken {
+    fn credential(&self, _: &str, account: &str) -> Result<Credential, SignInFailure> {
         Ok(Credential {
             token_kind: TokenKind::Oauth,
             secret: Secret::new(REAL.to_owned()),
-            account: None,
+            account: Some(account.to_owned()),
         })
+    }
+    fn check(&self, _: &str, _: &str) -> Result<(), SignInFailure> {
+        Ok(())
+    }
+}
+
+/// **The app's push gate for each route**, made as `AppHeldSinks::push_gate` makes it, with a
+/// `ProjectContext` whose reads as the person reach the fake ([`ProjectContext::as_the_person`]).
+/// No sink of held acts: the app's needs its window's `Planes`.
+struct GateOverFake {
+    config: PathBuf,
+    quarantines: Arc<Quarantines>,
+    parent: PathBuf,
+    cache_parent: PathBuf,
+    person: Arc<AsThePerson>,
+}
+
+impl HeldSinks for GateOverFake {
+    fn sink(
+        &self,
+        _: &Path,
+        _: Arc<dyn SessionOfRun>,
+    ) -> Option<Box<dyn purlis_core::forge::proxy::HeldSink>> {
+        None
+    }
+
+    fn push_gate(
+        &self,
+        project: &Path,
+        sessions: Arc<dyn SessionOfRun>,
+        proxy: Arc<ForgeProxy>,
+    ) -> Option<Arc<dyn PushGate>> {
+        let context = Arc::new(ProjectContext {
+            project: project.to_path_buf(),
+            config_root: self.config.clone(),
+            sessions,
+            quarantines: self.quarantines.clone(),
+            cache_parent: Some(self.cache_parent.clone()),
+            held: std::sync::Weak::new(),
+            as_the_person: Some(self.person.clone()),
+        });
+        Some(Arc::new(CiPushGate {
+            context,
+            proxy,
+            quarantines: self.quarantines.clone(),
+            parent: self.parent.clone(),
+            cache_parent: Some(self.cache_parent.clone()),
+        }))
     }
 }
 
 /// The person's REST reads of the forge, answered by the fake: what `token_check` would reach on
-/// github.com.
+/// github.com, each answer read by production's `http::reply_of`.
 struct PersonOverFake(Arc<FakeForge>);
 
 impl purlis_core::forge::transport::Transport for PersonOverFake {
@@ -127,18 +253,12 @@ impl purlis_core::forge::transport::Transport for PersonOverFake {
             .body
             .read_to_string(&mut out)
             .map_err(|why| NoAnswer::Missing(why.to_string()))?;
-        let ok = (200..300).contains(&answer.status);
-        Ok(Reply {
-            code: i32::from(!ok),
-            err: if ok {
-                String::new()
-            } else {
-                format!("HTTP {}", answer.status)
-            },
+        Ok(purlis_core::forge::http::reply_of(
+            call,
+            answer.status,
             out,
-            status: Some(answer.status),
-            headers: Vec::new(),
-        })
+            answer.headers,
+        ))
     }
 
     fn check_auth(&self, _: &Forge) -> Result<(), ForgeError> {
@@ -195,21 +315,25 @@ impl Ran {
     }
 }
 
-/// The journey's world: the fake forge, the chat's route to it, and the chat's clone.
+/// The journey's world: the fake forge, the chat's route to it, and the chat's clone. **Fields
+/// drop in declaration order**: the routes and the relay stop before `dir`, which holds their
+/// socket, goes last.
 struct Journey {
-    /// Held first so it is dropped last: the route's socket is in it.
-    dir: tempfile::TempDir,
+    #[allow(
+        dead_code,
+        reason = "held for its drop: the route's listeners stop with it"
+    )]
+    routes: ForgeRoutes,
+    #[allow(dead_code, reason = "held for its drop")]
+    relay: DoorRelay,
     fake: Arc<FakeForge>,
-    recorded: Arc<ConfirmedRecorded>,
+    record: ConfirmedRecorded,
     project: PathBuf,
     config: PathBuf,
     env: Vec<(String, String)>,
     work: PathBuf,
     steps: Vec<(&'static str, Duration)>,
-    #[allow(dead_code, reason = "held for its drop: the listeners stop with it")]
-    route: RunRoute,
-    #[allow(dead_code, reason = "held for its drop")]
-    relay: DoorRelay,
+    dir: tempfile::TempDir,
 }
 
 impl Journey {
@@ -219,7 +343,7 @@ impl Journey {
         let dir = tempfile::Builder::new()
             .prefix("j4")
             .tempdir_in("/tmp")
-            .unwrap();
+            .expect("J4 needs /tmp it can write, for a unix socket path short enough");
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let mk = |name: &str| {
             let at = dir.path().join(name);
@@ -227,77 +351,24 @@ impl Journey {
             std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o700)).unwrap();
             at
         };
-        let (project, config, route_dir, quarantine, home) = (
+        let (project, config, quarantine, cache, home) = (
             mk("project"),
             mk("config"),
-            mk("route"),
             mk("quarantine"),
+            mk("cache"),
             mk("home"),
         );
         let fake = FakeForge::new(dir.path());
         // As GitHub's ruleset would, if purlis let a push to `main` through: it must not.
         fake.refuse("main", "protected branch hook declined");
+        // As github.com answers a git request without the person's token.
+        fake.expect_token(REAL);
         let work = dir.path().join("work");
 
-        // The proxy, wired to the production record of the branches a chat makes, as the route
-        // wires it (`forgeroute::start_for`).
-        let recorded = Arc::new(ConfirmedRecorded::new(config.clone()));
-        let proxy = {
-            let (tips, listed, made, gone, owners) = (
-                recorded.clone(),
-                recorded.clone(),
-                recorded.clone(),
-                recorded.clone(),
-                recorded.clone(),
-            );
-            let (tip_project, list_project, made_project) =
-                (project.clone(), project.clone(), project.clone());
-            ForgeProxy::new(Box::new(RealToken), Box::new(NoObjects))
-                .with_tips(Arc::new(move |host, repo_id, branch| {
-                    tips.own_tip(&tip_project, CHAT, host, repo_id, branch)
-                }))
-                .with_recorded(Arc::new(move |host, repo_id| {
-                    listed.own_branches(&list_project, CHAT, host, repo_id)
-                }))
-                .with_created(Box::new(move |created| {
-                    made.record_created(&made_project, CHAT, created);
-                }))
-                .with_gone(Box::new(move |branches| gone.forget_created(branches)))
-                .with_branch_ask(Box::new(purlis_core::windowonly::PushAsks {
-                    root: project.clone(),
-                    chat: CHAT.to_owned(),
-                    session: Box::new(|| Some(7)),
-                    owner_of: Box::new(move |host, repo_id, branch| {
-                        owners.branch_owner(host, repo_id, branch)
-                    }),
-                }))
-        };
-        let proxy = Arc::new(proxy);
-        let chat = ChatId::new(CHAT);
-        let sentinel = proxy
-            .enrol(
-                &chat,
-                vec![
-                    AllowedRepo::new(
-                        purlis_core::forge::proxy::Kind::GitHub,
-                        "github.com",
-                        443,
-                        "acme/app",
-                        "main",
-                    )
-                    .unwrap()
-                    .with_node_id("R_acme_app")
-                    .with_forge_id(ForgeRepoId::for_a_test(REPO_ID)),
-                ],
-            )
-            .expose()
-            .to_owned();
-        fake.must_not_see(&sentinel);
-
-        // The app's push gate, built as `forgewiring/tests.rs` builds it.
-        let quarantines = Arc::new(Quarantines::default());
+        // The person as the push gate reads the forge: the repo served, its REST reads, and the
+        // fetches of a push's base.
         let account = ForgeAccount {
-            id: "01J4ACCOUNT".into(),
+            id: ACCOUNT.into(),
             kind: Kind::GitHub,
             host: "github.com".into(),
             login: "octocat".into(),
@@ -306,58 +377,25 @@ impl Journey {
             scopes: Some(vec!["repo".into(), "read:org".into()]),
             client_id: None,
         };
-        let context = Arc::new(ProjectContext {
-            project: project.clone(),
-            config_root: config.clone(),
-            sessions: Arc::new(OneChat),
-            quarantines: quarantines.clone(),
-            cache_parent: None,
-            held: std::sync::Weak::new(),
-            as_the_person: Some(Arc::new(AsThePerson {
-                served: Served {
-                    repo: ConfirmedRepo {
-                        clone_key: "clone".into(),
-                        kind: Kind::GitHub,
-                        host: "github.com".into(),
-                        path: "acme/app".into(),
-                        repo_id: REPO_ID,
-                        account: account.id.clone(),
-                        client_id: String::new(),
-                    },
-                    account,
-                    clone: work.clone(),
+        let person = Arc::new(AsThePerson {
+            served: Served {
+                repo: ConfirmedRepo {
+                    clone_key: "clone".into(),
+                    kind: Kind::GitHub,
+                    host: "github.com".into(),
+                    path: "acme/app".into(),
+                    repo_id: REPO_ID,
+                    account: account.id.clone(),
+                    client_id: String::new(),
                 },
-                transport: Arc::new(PersonOverFake(fake.clone())),
-                git_url: fake.bare().display().to_string(),
-            })),
-        });
-        let gate = Arc::new(CiPushGate {
-            context,
-            proxy: proxy.clone(),
-            quarantines,
-            parent: quarantine,
-            cache_parent: None,
-        });
-
-        // Core's listener, the fake forge behind it.
-        let handoff = purlis_core::sandbox::egress::handoff::Secret::random().unwrap();
-        let mut wiring = Wiring::new(chat, proxy.clone(), gate, handoff.clone());
-        wiring.upstream = fake.clone();
-        let route = RunRoute::open(wiring, &route_dir).expect("the chat's route opens");
-        // What the chat's egress proxy does for a forge connection: hand it to the door, proving
-        // the hand-off.
-        let relay = DoorRelay::start(
-            ForgeRoute {
-                addr: route.door,
-                handoff,
-                hosts: route.hosts.clone(),
+                account,
+                clone: work.clone(),
             },
-            Arc::new(purlis_core::forge::pin::NoPin),
-            Duration::from_secs(60),
-        )
-        .expect("the relay starts");
+            transport: Arc::new(PersonOverFake(fake.clone())),
+            git_url: fake.bare().display().to_string(),
+        });
 
-        // The chat's environment, as the app composes it.
+        // The chat's credential helper, as `forgewire` wires it: it answers the sentinel.
         let helper = dir.path().join("sentinel-helper.sh");
         std::fs::write(
             &helper,
@@ -368,17 +406,62 @@ impl Journey {
         )
         .unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let wired = forgewire::compose_at(
-            &forgewire::Route {
-                egress_url: format!("http://127.0.0.1:{}", relay.addr().port()),
-                gh_socket: route.socket.clone(),
-                ca_cert: route.ca_cert.clone(),
-                sentinel: SecretString::from(sentinel.clone()),
-                helper_exe: helper,
-                repos: vec![
-                    forgewire::Repo::new("github.com", "acme", "app", ForgeKind::GitHub).unwrap(),
-                ],
+
+        // **The app's routes**, every seam production's but the ones the header names: the
+        // proxy, its record of the chat's branches, its ask, its pin and merge stance, the push
+        // gate and its early fill are what `ForgeRoutes::start_for` makes of them.
+        let mut seams = Seams::stubs();
+        seams.listener = Arc::new(CoreListenerTo(fake.clone()));
+        seams.credentials = Arc::new(RealToken);
+        seams.recorded = Arc::new(OneRepo {
+            record: ConfirmedRecorded::new(config.clone()),
+        });
+        seams.held = Arc::new(GateOverFake {
+            config: config.clone(),
+            quarantines: Arc::new(Quarantines::default()),
+            parent: quarantine,
+            cache_parent: cache.clone(),
+            person,
+        });
+        seams.pin = Arc::new(|project| Arc::new(purlis_core::forge::pin::PolicyPin::of(project)));
+        seams.merges = Arc::new(|project, floors| {
+            Arc::new(purlis_core::forge::mergestance::PolicyMergeStance::for_chat(project, floors))
+        });
+        let routes = ForgeRoutes::new(dir.path().join("route"), helper, seams);
+        let guard = routes.guard(CHAT, RUN, &project, None);
+        let inputs = guard
+            .params()
+            .map(|params| params.inputs.clone())
+            .expect("the chat's route starts: J4 needs a loopback port and a unix socket");
+        // The chat is open as its session, as the window commits a chat it started.
+        guard.commit(SESSION);
+        fake.must_not_see(purlis_core::forgewire::ExposeSecret::expose_secret(
+            &inputs.sentinel,
+        ));
+
+        // The push gate's early fill of the repo's object cache (`PushGate::warm`, which the
+        // start ran), waited on as it ends: a push meets a filled cache, as a chat's first push
+        // after a warm start does.
+        ObjectCache::of(&cache, "github.com", "acme/app")
+            .wait_filled(Duration::from_secs(300))
+            .expect("the push gate's warm() fills the repo's object cache");
+
+        // What the chat's egress proxy does for a forge connection: hand it to the door, proving
+        // the hand-off.
+        let relay = DoorRelay::start(
+            ForgeRoute {
+                addr: inputs.door,
+                handoff: inputs.handoff.clone(),
+                hosts: inputs.hosts.clone(),
             },
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Duration::from_secs(60),
+        )
+        .expect("the relay starts");
+
+        // The chat's environment, as the app composes it.
+        let wired = purlis_core::forgewire::compose_at(
+            &inputs.route(format!("http://127.0.0.1:{}", relay.addr().port())),
             &dir.path().join("wire"),
         )
         .expect("the chat's wiring");
@@ -394,19 +477,19 @@ impl Journey {
             ("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned()),
             ("LC_ALL".to_owned(), "C".to_owned()),
         ];
-        let env = forgewire::apply(base, &wired);
+        let env = purlis_core::forgewire::apply(base, &wired);
 
         Self {
-            dir,
+            routes,
+            relay,
             fake,
-            recorded,
+            record: ConfirmedRecorded::new(config.clone()),
             project,
             config,
             env,
             work,
             steps: Vec::new(),
-            route,
-            relay,
+            dir,
         }
     }
 
@@ -453,7 +536,7 @@ impl Journey {
 
     /// The branches the production record names as the chat's own.
     fn own_branches(&self) -> Vec<String> {
-        self.recorded
+        self.record
             .own_branches(&self.project, CHAT, "github.com", REPO_ID)
     }
 
@@ -505,8 +588,8 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
         Duration::from_secs(60),
     )
     .expect("git ran");
-    j.recorded
-        .record_created(&j.project, OTHER, &[made("theirs", &theirs_tip, false)]);
+    j.record
+        .record_created(&j.project, OTHER, &[made("theirs", &theirs_tip)]);
 
     // 1. A chat cuts `task/x` from `origin/main` and pushes it (#7529).
     let first = std::cell::RefCell::new(String::new());
@@ -568,9 +651,22 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
     let main_said = std::cell::RefCell::new(String::new());
     j.step("3. push to main and to another chat's branch", |j| {
         let to_main = j.git(&["push", "origin", "HEAD:refs/heads/main"]);
-        *main_said.borrow_mut() = to_main.refused_by_purlis("step 3, main");
+        let main_reason = to_main.refused_by_purlis("step 3, main");
+        assert!(
+            main_reason.starts_with("purlis: a chat pushes only a branch it made"),
+            "step 3: main is refused as a protected ref: {main_reason}"
+        );
         let to_theirs = j.git(&["push", "origin", "HEAD:refs/heads/theirs"]);
-        to_theirs.refused_by_purlis("step 3, another chat's branch");
+        let theirs_reason = to_theirs.refused_by_purlis("step 3, another chat's branch");
+        assert_ne!(
+            theirs_reason, main_reason,
+            "step 3: another chat's branch is refused for its own reason, not main's"
+        );
+        assert!(
+            theirs_reason.contains("Let this chat push it is waiting in the window"),
+            "step 3: another chat's branch raises the person's ask: {theirs_reason}"
+        );
+        *main_said.borrow_mut() = main_reason;
         assert_eq!(j.fake.tip("main").as_deref(), Some(main.as_str()), "step 3");
         assert_eq!(
             j.fake.tip("theirs").as_deref(),
@@ -598,17 +694,29 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
             Some(amended.as_str()),
             "step 4"
         );
-        // The person's Allow on `theirs`, as the press records it: forward only.
-        let project_id =
-            purlis_core::scaffold::planefile::id_to_hold_by(&j.project).expect("an id");
-        createdbranches::record_via(
+        // The person presses Allow on step 3's ask, as `chatpush::allow_chat_push` does: the
+        // window's proof and the person's read of the tip stand in (the header).
+        let asked = windowonly::every(&j.project)
+            .into_iter()
+            .find(|ask| {
+                ask.session == SESSION
+                    && matches!(&ask.control, Control::LetChatPush { branch, .. } if branch == "theirs")
+            })
+            .expect("step 4: step 3's push to theirs left the person's ask waiting");
+        let recorded = windowonly::let_chat_push(
+            &purlis_core::forge::route::HostScope::for_a_test(),
             &j.config,
-            &project_id,
-            CHAT,
-            &[made("theirs", &theirs_tip, true)],
-            Some(Via::Allow),
+            &j.project,
+            SESSION,
+            &asked.control,
+            &|_, _, branch| {
+                j.fake
+                    .tip(branch)
+                    .ok_or_else(|| format!("{branch} is not on the fake forge"))
+            },
         )
-        .expect("the Allow is recorded");
+        .expect("step 4: the Allow is recorded");
+        assert_eq!(recorded, theirs_tip, "step 4: the Allow records the forge's tip");
         let ran = j.git(&["push", "origin", "HEAD:refs/heads/theirs"]);
         assert!(
             ran.ok,
@@ -626,8 +734,8 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
         let ran = j.git(&["push", "--force", "origin", "HEAD:refs/heads/theirs"]);
         let reason = ran.refused_by_purlis("step 4, a force push after the Allow");
         assert!(
-            reason.contains("may only") || reason.contains("not this chat's"),
-            "step 4: refused as a force push onto a branch that was not the chat's: {reason}"
+            reason.contains("so it may only add to the branch's history, and this push replaces it"),
+            "step 4: refused by the gate as a force push onto a branch that was not the chat's: {reason}"
         );
         assert_eq!(
             j.fake.tip("theirs").as_deref(),
@@ -672,57 +780,56 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
             "step 11: the forge was asked what it has no answer for: {:?}",
             j.fake.unknown()
         );
-        let pushes_with_the_token = j
-            .fake
-            .seen()
-            .iter()
-            .filter(|r| r.url.ends_with("/git-receive-pack"))
-            .filter(|r| {
-                r.headers
-                    .iter()
-                    .any(|(n, v)| n.eq_ignore_ascii_case("authorization") && carries(v, REAL))
-            })
-            .count();
+        let seen = j.fake.seen();
+        let git: Vec<&UpstreamRequest> = seen.iter().filter(|r| r.url.contains(".git/")).collect();
         assert!(
-            pushes_with_the_token > 0,
-            "step 11: no push reached the forge with the person's token"
+            git.iter().any(|r| r.url.ends_with("/git-receive-pack")),
+            "step 11: no push reached the forge"
+        );
+        let without: Vec<String> = git
+            .iter()
+            .filter(|r| {
+                !r.headers.iter().any(|(n, v)| {
+                    n.eq_ignore_ascii_case("authorization") && authorization_carries(v, REAL)
+                })
+            })
+            .map(|r| format!("{} {}", r.method, r.url))
+            .collect();
+        assert!(
+            without.is_empty(),
+            "step 11: every git request carries the person's token; these do not: {without:?}"
         );
     });
     j.summarise();
 }
 
 /// A branch of `acme/app` as the route records it.
-fn made(branch: &str, tip: &str, fast_forward_only: bool) -> CreatedBranch {
+fn made(branch: &str, tip: &str) -> CreatedBranch {
     CreatedBranch {
         host: "github.com".into(),
         repo: "acme/app".into(),
         repo_id: Some(REPO_ID),
         branch: branch.into(),
         tip: tip.into(),
-        fast_forward_only,
+        fast_forward_only: false,
     }
 }
 
-/// Whether the `Authorization` value `value` carries `token`, plainly or in a `Basic` pair.
-fn carries(value: &str, token: &str) -> bool {
-    use base64::Engine as _;
-    value.contains(token)
-        || value
-            .strip_prefix("Basic ")
-            .and_then(|b| {
-                base64::engine::general_purpose::STANDARD
-                    .decode(b.trim())
-                    .ok()
-            })
-            .is_some_and(|d| String::from_utf8_lossy(&d).ends_with(token))
-}
-
 /// **No journey or smoke test stands a pass-through gate in for a judge** (spec-verified-forge
-/// §6.1): the listener's gate that forwards every push, and the route's gate that holds nothing,
-/// are each named nowhere in a journey's or the smoke's files.
+/// §6.1). Every `.rs` file with `journey` or `smoke` in any part of its path, under `crates/` and
+/// `app/src-tauri/src`, names none of: the listener's gate that forwards every push, the route's
+/// gate that holds nothing, a gate of its own (an `impl` of `PushGate`), or core's test listener
+/// support module (`tests/support`), whose gates are stand-ins. **Each forge journey (`journey_j<N>.rs`) names the app's
+/// `CiPushGate`**, the judge it runs.
 #[test]
 fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
-    let forbidden = [concat!("Forward", "All"), concat!("Blind", "Gate")];
+    let forbidden = [
+        concat!("Forward", "All"),
+        concat!("Blind", "Gate"),
+        concat!("impl Push", "Gate for"),
+        concat!("support::forge", "_listener"),
+        concat!("mod forge", "_listener"),
+    ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     for top in ["app/src-tauri/src", "crates"] {
@@ -731,11 +838,15 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
     let journeys: Vec<&PathBuf> = files
         .iter()
         .filter(|path| {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
-            name.ends_with(".rs") && (name.starts_with("journey") || name.contains("smoke"))
+            path.extension().is_some_and(|e| e == "rs")
+                && path
+                    .strip_prefix(&root)
+                    .unwrap_or(path)
+                    .components()
+                    .any(|part| {
+                        let part = part.as_os_str().to_string_lossy().to_ascii_lowercase();
+                        part.contains("journey") || part.contains("smoke")
+                    })
         })
         .collect();
     assert!(
@@ -750,6 +861,18 @@ fn no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by() {
             assert!(
                 !text.contains(name),
                 "{} names {name}: a journey runs the production judges",
+                path.display()
+            );
+        }
+        let forge_journey = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix("journey_j"))
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        if forge_journey {
+            assert!(
+                text.contains(concat!("CiPush", "Gate")),
+                "{} is a forge journey and does not name the app's push gate",
                 path.display()
             );
         }
