@@ -428,7 +428,7 @@ impl StateRecords {
     /// where a line of `kind` starts or ends one, or sets its folder aside: the lines between
     /// change nothing the view reads. Nothing is read where these records know no project root
     /// or nobody holds it. Marks that cannot be read tell nothing: the row stays as it was
-    /// drawn, and the sweeper's next run reads them again.
+    /// drawn, and the sweeper reads them again with the workspace's next listing.
     fn tell_marks(&self, ws: &str, kind: StepKind) {
         if !matches!(
             kind,

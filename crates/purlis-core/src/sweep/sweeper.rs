@@ -608,6 +608,8 @@ impl Steps for Real {
             &Run {
                 plane: &self.plane,
                 open: &*self.open,
+                // No project root: a run's own marks tell no one ([`crate::marksmoved`]), so
+                // the app's telling never waits on this thread; the run's listings read them.
                 records: &StateRecords::at(&self.state),
                 isolation: &self.isolation,
                 limits: &limits,
@@ -761,6 +763,32 @@ impl Seen {
             }
         }
         asks
+    }
+}
+
+/// **`ws`'s open removal marks, as the intent record in `state` reads them** (#8803, F1.2's
+/// `view_marks`). `None` where the app state was not made or the marks could not be read: the
+/// marks last heard stand, and a mark's own line tells them again ([`crate::marksmoved`]).
+/// Windows records no removal yet (D27.2), so none is open there.
+fn open_marks(
+    state: &Result<PathBuf, String>,
+    ws: &str,
+) -> Option<Vec<(Folder, crate::reposmodel::Marked)>> {
+    #[cfg(unix)]
+    {
+        let state = state.as_ref().ok()?;
+        match super::intent::StateRecords::at(state).view_marks(ws) {
+            Ok(marks) => Some(marks),
+            Err(why) => {
+                tracing::warn!(%why, "purlis: the open removal marks were not read for the Repos view");
+                None
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, ws);
+        Some(Vec::new())
     }
 }
 
@@ -1200,8 +1228,21 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                     Heard::Listed { ws, .. } => Some(ws.clone()),
                     Heard::Read { .. } | Heard::Marks { .. } => None,
                 };
+                // A listed workspace's open marks are read with it, outside the lock (#8803):
+                // a mark this process did not see written, an earlier launch's or another
+                // process's, is heard by the same event as the listing.
+                let marks = ws.as_deref().and_then(|ws| open_marks(&state, ws));
                 let mut seen = lock(&shared.seen);
                 seen.heard(one, at);
+                if let (Some(ws), Some(marks)) = (&ws, marks) {
+                    seen.heard(
+                        Heard::Marks {
+                            ws: ws.clone(),
+                            marks,
+                        },
+                        at,
+                    );
+                }
                 let listing = ws.and_then(|ws| Some((seen.listings.get(&ws)?.clone(), ws)));
                 drop(seen);
                 if let (Some(listed), Some((listing, ws))) = (listed, listing) {
