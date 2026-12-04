@@ -5315,13 +5315,15 @@ impl Planes {
                     // (T1-10). One held as an ask is one once its ask leaves
                     // (`Chats::write_stops_with`).
                     if crate::taskblocks::held_of(&told).is_none() {
+                        // It raised no ask, so neither the chat's Chat log nor the chat that
+                        // asked for it is told one was, and it waits on nobody (#8904).
                         blocked_at_once(&strong, &told);
-                    }
-                    // The chat now waits on the person for this Notice, until its turn moves
-                    // on: what the chat that asked for it is told (#1663). purlis's own block
-                    // is a bug to report, which the chat is not told to wait on, and neither is
-                    // a block it only read back (#1884), whose quiet line nobody has to answer.
-                    if !told.ours && told.quiet.is_none() {
+                    } else if !told.ours && told.quiet.is_none() {
+                        // The chat now waits on the person for this Notice, until its turn
+                        // moves on: what the chat that asked for it is told (#1663). purlis's
+                        // own block is a bug to report, which the chat is not told to wait on,
+                        // and neither is a block it only read back (#1884), whose quiet line
+                        // nobody has to answer.
                         // R-229: an ask raised, in the chat's Chat log.
                         crate::chatlog::raised(
                             strong.hooks(),

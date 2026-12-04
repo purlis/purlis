@@ -908,11 +908,24 @@ impl Blocks {
     }
 
     /// **Whether chat `session` waits on the person over a block's Notice** (#1663): a Notice
-    /// went up in the turn its board counts as `turn` now, and that turn has ended
-    /// (`waiting`). A new turn, a start again (whose count begins anew), an answer and an end
-    /// each move it on.
+    /// went up in the turn its board counts as `turn` now, that turn has ended (`waiting`),
+    /// and an ask the person answers is still open for it (#8904): never a block that raised
+    /// none, one only read back, or one whose ask has gone. A new turn, a start again (whose
+    /// count begins anew), an answer and an end each move it on. A command it runs in the turn
+    /// the Notice went up in does not: a retried command, a read or a helper's call leaves the
+    /// person's ask standing. A turn its own run began that the app heard no prompt for is a
+    /// new turn (`hooks::a_prompt_it_missed`).
     pub fn waits_on_a_notice(&self, session: u32, turn: u32, waiting: bool) -> bool {
-        waiting && self.noticed().get(&session) == Some(&turn)
+        // Let go of `noticed` before the asks are read: never two of these locks at once.
+        let raised = self.noticed().get(&session) == Some(&turn);
+        waiting && raised && self.asks_open(session)
+    }
+
+    /// Whether chat `session` has an ask open in the Inbox: a block held that is not quiet.
+    fn asks_open(&self, session: u32) -> bool {
+        let held = self.held().get(&session).cloned().unwrap_or_default();
+        let quiet = self.quiet().get(&session).cloned().unwrap_or_default();
+        held.iter().any(|one| !quiet.contains(one))
     }
 }
 

@@ -1153,6 +1153,24 @@ pub trait SessionHost: Send + Sync {
     }
 }
 
+/// **The name a pool's draining runner is reached by, `<pool>/<runner>`** (#4271, #8484): never
+/// the pool's name alone, which reaches the pool's runner now, nor the runner's alone
+/// ([`crate::hostedsessions::RunnerName`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DrainingRunner(String);
+
+impl DrainingRunner {
+    /// The draining runner reached by `named`, `<pool>/<runner>`.
+    pub(crate) fn named(named: &str) -> DrainingRunner {
+        DrainingRunner(named.to_owned())
+    }
+
+    /// **Its name, `<pool>/<runner>`**, as a link to it is dialled by.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// **A browser left in a session host from before this window** (#2025), and the pool whose
 /// runner it runs on, none for this machine's host (#3380): where it is taken back, or ended.
 #[derive(Debug, Clone, PartialEq)]
@@ -1160,7 +1178,7 @@ pub struct LeftBrowser {
     pub pool: Option<String>,
     /// The draining runner of `pool` it runs on, as `<pool>/<runner>` (#8484): reached by its own
     /// name, not the pool's, whose runner is another now. None on the pool's runner now.
-    pub runner: Option<String>,
+    pub runner: Option<DrainingRunner>,
     /// The runner the link the host listed it over reached, by its name in its pool, where the
     /// host said (`HostLink::reached_runner`, #8875): the one it runs on, which a follower of its
     /// end waits after while no link is open. A runner's name alone, never the pool's or

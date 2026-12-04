@@ -48,6 +48,7 @@ mod chatskept;
 use chatskept::KeptPlaces;
 use chatskept::{ChatsKept, OnThisMachine};
 
+use crate::host::DrainingRunner;
 use crate::host::{
     Composed, Ends, Named, Opening, Readiness, Reconnecting, SessionHost, Sink, Watching, Whole,
 };
@@ -1052,7 +1053,7 @@ impl RoutedSessions {
             .into_iter()
             .map(|browser| crate::host::LeftBrowser {
                 pool: Some(pool.to_owned()),
-                runner: runner.map(str::to_owned),
+                runner: runner.map(DrainingRunner::named),
                 ..browser
             })
             .collect();
@@ -2626,7 +2627,7 @@ impl SessionHost for RoutedSessions {
                 .into_iter()
                 .map(|browser| crate::host::LeftBrowser {
                     pool: Some(pool.to_owned()),
-                    runner: runner.map(str::to_owned),
+                    runner: runner.map(DrainingRunner::named),
                     ..browser
                 })
                 .collect::<Vec<_>>()
@@ -2696,7 +2697,10 @@ impl SessionHost for RoutedSessions {
             let mut over = lock(&self.shared.browsers_over);
             let ended = std::mem::take(&mut *lock(&self.shared.ended_meanwhile));
             over.extend(kept.iter().filter_map(|kept| {
-                let link = RunnerLink::to(kept.pool.as_deref()?, kept.runner.as_deref());
+                let link = RunnerLink::to(
+                    kept.pool.as_deref()?,
+                    kept.runner.as_ref().map(DrainingRunner::as_str),
+                );
                 let program = kept.browser.program.clone();
                 if ended.contains(&program) {
                     return None;
@@ -2745,7 +2749,7 @@ impl SessionHost for RoutedSessions {
             .iter()
             .filter_map(|one| {
                 let pool = one.pool.as_deref()?;
-                let link = RunnerLink::to(pool, one.runner.as_deref());
+                let link = RunnerLink::to(pool, one.runner.as_ref().map(DrainingRunner::as_str));
                 let host = host_over(&self.shared, &link)?;
                 Some((one.browser.program.clone(), one.listed_on.clone(), host))
             })

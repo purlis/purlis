@@ -3,8 +3,9 @@
 
 //! **A chat opening after the first read keeps the folder** (R-070): who is open is read again
 //! for each folder before its mark, so a chat that opens in a folder after the run's reading
-//! keeps it, with no mark taken; a chat with no id, or a host that did not answer, keeps it
-//! the same way (fail closed).
+//! keeps it, with no mark taken; a host that did not answer keeps it the same way (fail
+//! closed), and so does a chat with no id beside a claim whose chat is not open by its id
+//! (#8867).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
