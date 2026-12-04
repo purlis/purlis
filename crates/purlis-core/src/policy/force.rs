@@ -303,8 +303,13 @@ fn head_commit(root: &Path) -> Tip {
     // (#8761).
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("git");
+    // Only where the plane's folder is there: one that is gone is unread, as git's answer was.
     if held.is_none() {
-        return Tip::None;
+        return if crate::enforcement::folder_is_there(root) {
+            Tip::None
+        } else {
+            Tip::Unread
+        };
     }
     let git_dir = held
         .as_ref()

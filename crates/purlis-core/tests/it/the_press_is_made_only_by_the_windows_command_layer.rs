@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 const NAME: &str = "of_the_persons_press";
 
 /// Where it may be named, and why.
-const ALLOWED: [(&str, &str); 14] = [
+const ALLOWED: [(&str, &str); 15] = [
     (
         "crates/purlis-core/src/secrets/answers.rs",
         "the definition",
@@ -76,6 +76,11 @@ const ALLOWED: [(&str, &str); 14] = [
     (
         "crates/purlis-core/src/localproject/tests.rs",
         "a test plays the person's press",
+    ),
+    (
+        "crates/purlis-core/src/secrets/answers_rootgit_tests.rs",
+        "a test plays the person's press: Record this repository (#8761), whose press only the \
+         window's command layer makes (`app/src-tauri/src/answers.rs`); core takes it as `&Press`",
     ),
 ];
 

@@ -1066,8 +1066,15 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
     #[cfg(test)]
     crate::secrets::answers::rootgit_seam::at("git");
     // No `.git` at or above the plane, as purlis read it: git is not asked, so it never finds
-    // one put there since (#8761).
+    // one put there since (#8761). Only where the plane's folder is there: git asked in one that
+    // is not never said "not a git repository", so a folder that is gone stays unread, strict.
     if held.is_none() {
+        if !folder_is_there(root) {
+            return every(Committed::Unread {
+                file: None,
+                why: "the project's folder is not there to read".to_owned(),
+            });
+        }
         return every(Committed::NoHead { repository: false });
     }
     let git_dir = held
@@ -1351,6 +1358,13 @@ pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>,
         crate::secrets::answers::opened_as_recorded(root, top).map_err(|_| ())?;
     }
     Ok(held)
+}
+
+/// **Whether the plane's folder `root` is there**, a folder: where purlis found no `.git` at or
+/// above a plane, it is a plane with no repository only then (#8761). Git asked in a folder that
+/// is not there said something other than "not a git repository", which read strict.
+pub(crate) fn folder_is_there(root: &Path) -> bool {
+    std::fs::metadata(root).is_ok_and(|meta| meta.is_dir())
 }
 
 /// [`held_repository`], before the repository found is checked against the plane's record.

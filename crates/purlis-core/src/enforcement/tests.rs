@@ -2227,6 +2227,23 @@ fn a_repository_that_is_gone_reads_strict_never_as_no_repository() {
 }
 
 #[test]
+fn a_plane_whose_folder_is_gone_reads_strict_never_as_no_repository() {
+    // #8761: where purlis finds no `.git`, git is not asked; a folder that is not there is still
+    // unread, as git's answer for it was, never a plane with no repository and the default.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    let gone = root.path().join("gone");
+    let read = committed_text(&gone, &manifest_names());
+    assert!(matches!(read, Committed::Unread { .. }), "{read:?}");
+    assert!(crate::policy::force::Version::head_sha(&gone).is_none());
+    assert_eq!(
+        committed_text(root.path(), &manifest_names()),
+        Committed::NoHead { repository: false },
+        "the folder that is there still reads as no repository"
+    );
+}
+
+#[test]
 fn a_git_folder_git_cannot_read_is_strict_and_never_the_working_tree_file() {
     // #7073: git calls a plane whose `.git/HEAD` is corrupted no repository, as it calls one
     // with no `.git`. Only one with no `.git` at all reads its working tree's file.

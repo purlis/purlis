@@ -285,11 +285,13 @@ const CEILINGS: &[(&str, [Starts; 2])] = &[
         [Starts { cold: 2, warm: 2 }, Starts { cold: 0, warm: 0 }],
     ),
     // The project's committed policy at `HEAD` (#8068, FS-C1c): read in this process in a
-    // repository, where git was asked for `HEAD` and the file before (2 starts); the sandbox-on
-    // project is no repository, which git is still asked.
+    // repository, where git was asked for `HEAD` and the file before (2 starts). The sandbox-on
+    // project is no repository: since #8761 git is not asked whether it is one where purlis found
+    // no `.git` at or above it (`enforcement::committed_files`), so a `.git` put there after that
+    // look is never read; its 2 starts are the local file's ignore ask, as `sandbox_state`'s.
     (
         "dispatch_away",
-        [Starts { cold: 3, warm: 3 }, Starts { cold: 0, warm: 0 }],
+        [Starts { cold: 2, warm: 2 }, Starts { cold: 0, warm: 0 }],
     ),
 ];
 
@@ -298,10 +300,10 @@ const CEILINGS: &[(&str, [Starts; 2])] = &[
 /// FS-C1c). In the app it reads the committed manifest at `HEAD`
 /// ([`purlis_core::enforcement::in_force`]) in this process, so a repository's starts none for it:
 /// a committed off reads the manifest's history once, kept as `sandbox_state`'s is (#7901,
-/// FS-C1b). The sandbox-on project is no repository: git is asked once whether it is one
-/// (`rev-parse`), and once more, with the config listing before it, whether the local file is
-/// ignored.
-const ALLOWED_LEVELS: [Starts; 2] = [Starts { cold: 3, warm: 3 }, Starts { cold: 3, warm: 0 }];
+/// FS-C1b). The sandbox-on project is no repository: git is asked, with the config listing
+/// before it, whether the local file is ignored, and never whether the folder is a repository
+/// (`rev-parse`), since purlis found no `.git` at or above it (#8761).
+const ALLOWED_LEVELS: [Starts; 2] = [Starts { cold: 2, warm: 2 }, Starts { cold: 3, warm: 0 }];
 
 /// **What a read reads of the project's sandbox manifest and the sandbox's locks**, on each
 /// fixture (`[sandbox on, team off committed]`), the same cold and warm (#7900, FS-C1a). Each
