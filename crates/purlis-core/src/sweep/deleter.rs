@@ -181,6 +181,8 @@ pub struct HeldWalk<'a> {
     mounts: Option<&'a (dyn super::mounts::Mounts + Sync)>,
     #[cfg(any(test, feature = "test-support"))]
     midway: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    emptied: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
 }
 
 impl std::fmt::Debug for HeldWalk<'_> {
@@ -196,6 +198,8 @@ impl<'a> HeldWalk<'a> {
             mounts: None,
             #[cfg(any(test, feature = "test-support"))]
             midway: std::sync::Mutex::new(None),
+            #[cfg(any(test, feature = "test-support"))]
+            emptied: std::sync::Mutex::new(None),
         }
     }
 
@@ -217,16 +221,32 @@ impl<'a> HeldWalk<'a> {
         self
     }
 
+    /// **Runs `emptied` once, after the entry is emptied and before it is read again for its
+    /// last `rmdir`** (test support): the point where another process may swap the empty folder.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn emptied(self, emptied: impl FnOnce() + Send + 'a) -> Self {
+        *self
+            .emptied
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(emptied));
+        self
+    }
+
     /// Runs `midway`, where a test gave one, once.
     #[cfg(any(test, feature = "test-support"))]
     fn run_midway(&self) {
-        let midway = self
-            .midway
+        Self::run_once(&self.midway);
+    }
+
+    /// Runs the hook `held`, where a test gave one, once.
+    #[cfg(any(test, feature = "test-support"))]
+    fn run_once(held: &std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>) {
+        let hook = held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        if let Some(midway) = midway {
-            midway();
+        if let Some(hook) = hook {
+            hook();
         }
     }
 
@@ -356,29 +376,34 @@ impl Deleter for HeldWalk<'_> {
                 NotDeleted::Failed(why)
             }
         })?;
-        // The entry itself, now empty: still the folder, read through its parent's handle.
-        let read = above.stat(&name).map_err(NotDeleted::Failed)?;
-        if (read.dev, read.ino) != (entry.dev, entry.ino) {
-            return Err(changed(format!(
-                "{} is not the folder that was removed",
-                named()
-            )));
-        }
-        // The folder that holds a folder in place is the project's, never the mark's: it is never
-        // made writable, and a refusal there keeps the empty entry, as the system says why.
-        let gone = if in_place {
-            above.remove_dir(&name)
-        } else {
-            writable_once(&above, &mut None, || above.remove_dir(&name))
-        };
-        if let Err(why) = gone {
+        #[cfg(any(test, feature = "test-support"))]
+        Self::run_once(&self.emptied);
+        let gone = (|| {
+            // The entry itself, now empty: still the folder, read through its parent's handle.
+            let read = above.stat(&name).map_err(NotDeleted::Failed)?;
+            if (read.dev, read.ino) != (entry.dev, entry.ino) {
+                return Err(changed(format!(
+                    "{} is not the folder that was removed",
+                    named()
+                )));
+            }
+            // The folder that holds a folder in place is the project's, never the mark's: it is
+            // never made writable, and a refusal there keeps the empty entry, as the system
+            // says why.
+            if in_place {
+                above.remove_dir(&name)
+            } else {
+                writable_once(&above, &mut None, || above.remove_dir(&name))
+            }
+            .map_err(NotDeleted::Failed)
+        })();
+        if gone.is_err() {
             // The empty folder stays, as it was: the mode the walk changed, put back.
             if let Some((root, was)) = root {
                 put_back(&root, was);
             }
-            return Err(NotDeleted::Failed(why));
         }
-        Ok(bytes)
+        gone.map(|()| bytes)
     }
 
     #[cfg(any(test, feature = "test-support"))]
