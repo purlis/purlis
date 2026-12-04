@@ -10,9 +10,10 @@
 //!
 //! Every input field is read before anything changes, and one the fake does not model
 //! (`assigneeIds`, `projectIds`, `updateMethod: REBASE`) is an error naming it, so a mutation
-//! never half-happens. The merge and the queue (`mergePullRequest`, `enqueuePullRequest`,
-//! `dequeuePullRequest`, `enablePullRequestAutoMerge`, `disablePullRequestAutoMerge`) are ticket
-//! A2e's model and answer an error that says so.
+//! never half-happens. `mergePullRequest` is `PUT pulls/{n}/merge`; `enqueuePullRequest` and
+//! `dequeuePullRequest` go through the queue's own model (GitHub has no REST route for it), and
+//! a mismatched `expectedHeadOid` is refused in GitHub's words, as REST's `sha` is.
+//! `enablePullRequestAutoMerge` and `disablePullRequestAutoMerge` are not modelled and say why.
 
 use std::rc::Rc;
 
@@ -21,20 +22,16 @@ use serde_json::{Value, json};
 use super::exec::{Args, Cx, Fail, Out};
 use super::resolve::{Obj, map, no_node, node};
 
-/// The mutations the merge model, ticket A2e, brings.
-const MERGE_MODEL: &[&str] = &[
-    "mergePullRequest",
-    "enqueuePullRequest",
-    "dequeuePullRequest",
-    "enablePullRequestAutoMerge",
-    "disablePullRequestAutoMerge",
-];
+/// The mutations that set a pull request to merge itself, which the fake does not model: GitHub
+/// refuses one on a pull request that is already clean ("in clean status"), and has it merge
+/// itself only once required checks pass, and the fake has no required check to wait on.
+const AUTO_MERGE: &[&str] = &["enablePullRequestAutoMerge", "disablePullRequestAutoMerge"];
 
 pub(crate) fn field(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
-    if MERGE_MODEL.contains(&name) {
+    if AUTO_MERGE.contains(&name) {
         let _ = args.get("input");
         return Err(Fail::NotModelled(
-            "the merge and its queue until ticket A2e models them".to_owned(),
+            "auto-merge: the fake has no required checks for a pull request to wait on".to_owned(),
         ));
     }
     let input = args.object("input");
@@ -47,6 +44,9 @@ pub(crate) fn field(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
         "markPullRequestReadyForReview" => mark_ready(cx, &input)?,
         "addComment" => add_comment(cx, &input)?,
         "closePullRequest" => close_pull_request(cx, &input)?,
+        "mergePullRequest" => merge_pull_request(cx, &input)?,
+        "enqueuePullRequest" => enqueue_pull_request(cx, &input)?,
+        "dequeuePullRequest" => dequeue_pull_request(cx, &input)?,
         _ => return Err(Fail::NoResolver),
     };
     payload.push(("clientMutationId", Out::Leaf(client)));
@@ -277,4 +277,70 @@ fn close_pull_request(cx: &Cx<'_>, input: &Args) -> Result<Vec<(&'static str, Ou
         &json!({"state": "closed"}),
     )?;
     Ok(pull_payload(n))
+}
+
+/// `mergePullRequest`: `PUT pulls/{n}/merge`, with the headline and body as the commit's title
+/// and message, and `expectedHeadOid` as its `sha`.
+fn merge_pull_request(cx: &Cx<'_>, input: &Args) -> Result<Vec<(&'static str, Out)>, Fail> {
+    let n = pull_request(cx, input, "pullRequestId")?;
+    let mut body = json!({});
+    for (graphql, rest) in [
+        ("commitHeadline", "commit_title"),
+        ("commitBody", "commit_message"),
+        ("expectedHeadOid", "sha"),
+    ] {
+        if let Some(value) = input.str(graphql) {
+            body[rest] = json!(value);
+        }
+    }
+    // `MERGE` where it is not sent, as the schema's default.
+    body["merge_method"] = json!(
+        input
+            .str("mergeMethod")
+            .unwrap_or("MERGE")
+            .to_ascii_lowercase()
+    );
+    // The author's email is the committer's identity on GitHub; the fake has the one.
+    if input.has("authorEmail") {
+        return Err(Fail::NotModelled("input {authorEmail}".to_owned()));
+    }
+    all_read(input)?;
+    rest(cx, "PUT", &format!("pulls/{n}/merge"), &body)?;
+    let mut payload = pull_payload(n);
+    payload.push(("actor", Out::Obj(Obj::User)));
+    Ok(payload)
+}
+
+/// `enqueuePullRequest`: the pull request joins its base's queue, only while its head is
+/// `expectedHeadOid`.
+fn enqueue_pull_request(cx: &Cx<'_>, input: &Args) -> Result<Vec<(&'static str, Out)>, Fail> {
+    let n = pull_request(cx, input, "pullRequestId")?;
+    let expected = input.str("expectedHeadOid").map(str::to_owned);
+    // Jumping the queue is not modelled: it would put the entry first.
+    if input.bool("jump") == Some(true) {
+        let _ = input.get("jump");
+        return Err(Fail::NotModelled("input {jump: true}".to_owned()));
+    }
+    let _ = input.get("jump");
+    all_read(input)?;
+    let made = cx.forge.queue_enqueue(n, expected.as_deref());
+    cx.pulls.borrow_mut().clear();
+    let view = made.map_err(Fail::Unprocessable)?;
+    Ok(vec![(
+        "mergeQueueEntry",
+        Out::Obj(Obj::QueueEntry(Rc::new(view))),
+    )])
+}
+
+/// `dequeuePullRequest`: the pull request (its `id`) leaves its queue.
+fn dequeue_pull_request(cx: &Cx<'_>, input: &Args) -> Result<Vec<(&'static str, Out)>, Fail> {
+    let n = pull_request(cx, input, "id")?;
+    all_read(input)?;
+    let left = cx.forge.queue_dequeue(n);
+    cx.pulls.borrow_mut().clear();
+    let view = left.map_err(Fail::Unprocessable)?;
+    Ok(vec![(
+        "mergeQueueEntry",
+        Out::Obj(Obj::QueueEntry(Rc::new(view))),
+    )])
 }

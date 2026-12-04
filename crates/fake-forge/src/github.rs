@@ -35,8 +35,8 @@
 //! **CI** ([`ci`], #8831): workflow runs, jobs, check runs and suites, statuses, annotations, logs
 //! and artifacts per head sha, scripted by the test and moved by the clock.
 //!
-//! The merge itself and the merge queue are ticket A2e: `PUT pulls/{n}/merge` is still the
-//! listener test's stub, and the queue is a static empty one (`mergeQueue` in GraphQL).
+//! **Merging and the merge queue** ([`queue`], #8833): `PUT pulls/{n}/merge` by merge, squash
+//! or rebase, and a queue of entries per base with merge groups the scripted CI checks.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +49,7 @@ pub(crate) mod ci;
 pub(crate) mod git;
 mod graphql;
 pub(crate) mod model;
+pub(crate) mod queue;
 mod reads;
 pub(crate) mod search;
 
@@ -394,6 +395,9 @@ impl FakeForge {
         };
         let segments: Vec<&str> = rest.split('/').collect();
         let number = |s: &str| s.parse::<u64>().ok();
+        if !top {
+            self.settle_queue();
+        }
         // Only a `GET` here reads a query, so another method's is unmodelled before it changes
         // anything; a `GET`'s is known once its route has read what it models.
         if method != "GET"
@@ -416,6 +420,7 @@ impl FakeForge {
                 ("GET", ["pulls", n, "files"]) => self.pull_files(number(n)?, &req),
                 ("GET", ["pulls", n, "commits"]) => self.pull_commits(number(n)?, &req),
                 ("PUT", ["pulls", n, "update-branch"]) => self.pull_update_branch(number(n)?, &req),
+                ("PUT", ["pulls", n, "merge"]) => self.pull_merge(number(n)?, &req),
                 ("POST", ["issues"]) => self.issue_create(&req),
                 ("GET", ["issues"]) => self.issue_list(&req),
                 ("GET", ["issues", n]) => self.issue_get(number(n)?),
@@ -514,7 +519,7 @@ impl FakeForge {
         let Some(pull) = &mut item.pull else {
             return;
         };
-        if pull.mergeable.answer.is_some() {
+        if pull.mergeable.answer.is_some() || pull.merged.is_some() {
             return;
         }
         match pull.mergeable.asked {
@@ -563,21 +568,27 @@ impl FakeForge {
         let Some(pull) = &item.pull else {
             return Value::Null;
         };
-        let base_sha = tips.get(&pull.base).cloned().unwrap_or_default();
+        let base_sha = pull.base_sha(&tips);
         let mut json = model.github.pull_simple_json(number, &base_sha);
         let files = git::files(&self.bare, &base_sha, &pull.head_sha);
         let commits = git::commits(&self.bare, &base_sha, &pull.head_sha).len();
-        let (mergeable, state) = match &pull.mergeable.answer {
-            None => (Value::Null, "unknown"),
-            Some(Merge::Conflict) => (json!(false), "dirty"),
-            Some(Merge::Clean(_)) if pull.draft => (json!(true), "draft"),
-            Some(Merge::Clean(_)) => (json!(true), "clean"),
+        // A merged pull request has no mergeable to compute: GitHub answers null and `unknown`.
+        // Unverified: waits for a capture (A7c).
+        let (mergeable, state) = match (&pull.merged, &pull.mergeable.answer) {
+            (Some(_), _) | (None, None) => (Value::Null, "unknown"),
+            (None, Some(Merge::Conflict)) => (json!(false), "dirty"),
+            (None, Some(Merge::Clean(_))) if pull.draft => (json!(true), "draft"),
+            (None, Some(Merge::Clean(_))) => (json!(true), "clean"),
         };
-        json["merged"] = json!(false);
+        json["merged"] = json!(pull.merged.is_some());
         json["mergeable"] = mergeable.clone();
         json["rebaseable"] = mergeable;
         json["mergeable_state"] = json!(state);
-        json["merged_by"] = Value::Null;
+        json["merged_by"] = if pull.merged.is_some() {
+            model::user()
+        } else {
+            Value::Null
+        };
         json["comments"] = json!(item.comments.len());
         json["review_comments"] = json!(0);
         json["maintainer_can_modify"] = json!(false);
@@ -651,6 +662,7 @@ impl FakeForge {
                     asked: None,
                     answer: None,
                 },
+                merged: None,
             });
             model.github.items.insert(number, item);
             if let Some(text) = body["body"].as_str() {
@@ -696,10 +708,7 @@ impl FakeForge {
         let list = items
             .iter()
             .filter_map(|i| {
-                let base_sha = tips
-                    .get(&i.pull.as_ref()?.base)
-                    .cloned()
-                    .unwrap_or_default();
+                let base_sha = i.pull.as_ref()?.base_sha(&tips);
                 Some(model.github.pull_simple_json(i.number, &base_sha))
             })
             .collect();
@@ -753,10 +762,7 @@ impl FakeForge {
         let tips = self.note_pulls();
         let model = self.model();
         let pull = model.github.items.get(&number)?.pull.as_ref()?;
-        Some((
-            tips.get(&pull.base).cloned().unwrap_or_default(),
-            pull.head_sha.clone(),
-        ))
+        Some((pull.base_sha(&tips), pull.head_sha.clone()))
     }
 
     fn pull_files(&self, number: u64, req: &Req) -> Reply {
@@ -985,6 +991,21 @@ impl FakeForge {
                 ));
             }
         };
+        // Unverified: the words wait for a capture (A7c).
+        if state == Some(State::Open)
+            && self
+                .model()
+                .github
+                .items
+                .get(&number)
+                .and_then(|i| i.pull.as_ref())
+                .is_some_and(|p| p.merged.is_some())
+        {
+            return Err(invalid(
+                doc,
+                json!({"resource": resource, "code": "custom", "message": "Cannot reopen a merged pull request"}),
+            ));
+        }
         // Unverified: the `422` for a reason GitHub has none of waits for a capture (A7c).
         let reason = match body.get("state_reason") {
             None | Some(Value::Null) => None,

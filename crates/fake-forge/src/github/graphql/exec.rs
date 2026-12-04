@@ -81,6 +81,11 @@ pub(crate) const MAX_DEPTH: usize = 64;
 /// field, not exempt: aliased `ofType` spreads fan out as well as any other field does.
 pub(crate) const MAX_FIELDS: usize = 1_000_000;
 
+/// What a field that spawned `git` costs besides itself, in fields. The budget counts fields,
+/// not work: with this, a document can spawn about `MAX_FIELDS / GIT_COST` processes at most, and
+/// [`Cx::git`] makes a repeated read free.
+pub(crate) const GIT_COST: usize = 5_000;
+
 /// GitHub's error types for a connection's paging. Unverified: the types wait for a capture
 /// (A7c); the messages are GitHub's as its documentation and clients show them.
 const MISSING_PAGINATION_BOUNDARIES: &str = "MISSING_PAGINATION_BOUNDARIES";
@@ -180,9 +185,26 @@ pub(crate) struct Cx<'q> {
     depth: Cell<usize>,
     /// How many fields this execution has resolved, against [`MAX_FIELDS`].
     resolved: Cell<usize>,
+    /// Whether the budget's one error has been answered.
+    stopped: Cell<bool>,
     /// Each pull request read in full in this execution, as REST's `pulls/{n}` reads it: a
     /// mutation clears it.
     pub(crate) pulls: RefCell<HashMap<u64, Value>>,
+    /// What this execution has read from git, by the sha it read (a sha's object never changes):
+    /// a document that names one commit a thousand times spawns one `git`.
+    pub(crate) git: RefCell<GitReads>,
+}
+
+/// What an execution has read from git ([`Cx::git`]).
+#[derive(Default)]
+pub(crate) struct GitReads {
+    pub(crate) commits: HashMap<String, Option<Value>>,
+    /// The commits of `base..head`, by the two shas.
+    pub(crate) ranges: HashMap<(String, String), Vec<Value>>,
+    /// Whether the default branch's tip holds a path, by the tip and the path.
+    pub(crate) paths: HashMap<(String, String), bool>,
+    /// The pull request templates of the default branch's tip, by the tip.
+    pub(crate) templates: HashMap<String, Vec<Out>>,
 }
 
 impl<'q> Cx<'q> {
@@ -207,8 +229,16 @@ impl<'q> Cx<'q> {
             errors: RefCell::new(Vec::new()),
             depth: Cell::new(0),
             resolved: Cell::new(0),
+            stopped: Cell::new(false),
             pulls: RefCell::new(HashMap::new()),
+            git: RefCell::new(GitReads::default()),
         }
+    }
+
+    /// Charges `cost` fields against [`MAX_FIELDS`] for work one field is more than: a read that
+    /// spawned `git`, so a document that fans out over distinct objects stops soon.
+    pub(crate) fn charge(&self, cost: usize) {
+        self.resolved.set(self.resolved.get().saturating_add(cost));
     }
 
     pub(crate) fn into_errors(self) -> Vec<Value> {
@@ -397,7 +427,8 @@ impl<'q> Cx<'q> {
         let resolved = self.resolved.get() + 1;
         self.resolved.set(resolved);
         if resolved > MAX_FIELDS {
-            if resolved == MAX_FIELDS + 1 {
+            // Charged work can jump past `MAX_FIELDS + 1`, so the first field over says why.
+            if !self.stopped.replace(true) {
                 // Unverified: the fake's own words, as GitHub limits a document by its cost
                 // before it runs (A7c). Not modelled, so an unknown row names it.
                 self.not_modelled(

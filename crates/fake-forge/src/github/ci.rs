@@ -296,6 +296,14 @@ pub(crate) enum Phase {
     Done(Conclusion),
 }
 
+/// What a merge group's checks say ([`State::group_checks`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Checks {
+    Waiting,
+    Green,
+    Red,
+}
+
 /// What the model keeps of CI.
 #[derive(Default)]
 pub(crate) struct State {
@@ -559,6 +567,28 @@ impl State {
         self.runs
             .iter()
             .find_map(|r| r.job_run(id).map(|(n, j)| (r, n, j)))
+    }
+
+    /// **What the checks on `sha` say now**, as a merge group reads them: every run on it must be
+    /// seen and completed, and none may have failed. A sha no run was scheduled for has no check
+    /// to wait on, as GitHub merges a group whose branch has none.
+    pub(crate) fn group_checks(&self, sha: &str, now: Duration) -> Checks {
+        let mut checks = Checks::Green;
+        for run in self.runs.iter().filter(|r| r.sha == sha) {
+            if !run.seen(now) {
+                return Checks::Waiting;
+            }
+            match run.state(now) {
+                ("completed", Some("action_required")) | ("queued" | "in_progress", _) => {
+                    checks = Checks::Waiting;
+                }
+                ("completed", Some("failure" | "timed_out" | "cancelled")) => {
+                    return Checks::Red;
+                }
+                _ => {}
+            }
+        }
+        checks
     }
 
     /// The runs seen now on `sha`, oldest first.

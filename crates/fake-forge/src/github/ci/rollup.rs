@@ -8,7 +8,8 @@
 //! `checkSuites`, a suite's `checkRuns`, `workflowRun` and its `workflow`, and a check run's
 //! `steps` and `annotations`. `gh pr checks` and `gh pr view --json statusCheckRollup` read these.
 //!
-//! `isRequired` answers `false`: the fake has no rulesets yet (A2e). A `filterBy` key it does not
+//! `isRequired` answers `false`: a ruleset in the fake requires the merge queue and never a check
+//! (#8833). A `filterBy` key it does not
 //! model is an error naming it, and an unknown row.
 
 use std::rc::Rc;
@@ -16,9 +17,8 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use super::{APP_ID, JobRun, Run, State, View, combined};
-use crate::github::git;
 use crate::github::graphql::exec::{Args, Cx, Fail, Out};
-use crate::github::graphql::resolve::{Obj, conn, map};
+use crate::github::graphql::resolve::{Obj, conn, map, read_commit};
 use crate::github::model::HTML;
 
 /// A CI object a resolver answers, by its id.
@@ -206,10 +206,10 @@ pub(crate) fn commit_field(
 
 /// The commit `sha`, as REST's `commits/{sha}` renders it.
 fn commit(cx: &Cx<'_>, sha: &str) -> Out {
-    git::read_commit(&cx.forge.bare, sha).map_or(Out::Null, |c| Out::Obj(Obj::Commit(Rc::new(c))))
+    read_commit(cx, sha).map_or(Out::Null, |c| Out::Obj(Obj::Commit(Rc::new(c))))
 }
 
-/// `isRequired(pullRequestId:, pullRequestNumber:)`: no ruleset requires a check yet (A2e).
+/// `isRequired(pullRequestId:, pullRequestNumber:)`: no ruleset requires a check (#8833).
 fn is_required(args: &Args) -> Out {
     let _ = (args.get("pullRequestId"), args.get("pullRequestNumber"));
     Out::leaf(false)

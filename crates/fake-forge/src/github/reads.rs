@@ -321,7 +321,8 @@ impl FakeForge {
 
     /// `commits/{ref}`: the commit with its stats and files against its first parent (the empty
     /// tree for a root commit). `None` (an unknown path) for a name with a slash that is no ref,
-    /// which is a sub-resource this fake does not serve yet (`commits/{sha}/check-runs`).
+    /// which is a sub-resource: CI's routes (`commits/{ref}/check-runs`, `status`) answer theirs
+    /// before this one is asked, and any other is the unknown-path rule's.
     fn commit(&self, name: &str) -> Option<Reply> {
         let Some(sha) = git::resolve(&self.bare, name, "commit") else {
             if name.contains('/') {

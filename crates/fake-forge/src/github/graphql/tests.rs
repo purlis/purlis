@@ -590,7 +590,7 @@ fn node_reads_an_object_by_its_id_and_an_unknown_id_is_not_found() {
 }
 
 #[test]
-fn the_merge_queue_is_a_static_empty_one_and_milestones_are_read() {
+fn an_empty_merge_queue_reads_empty_and_milestones_are_read() {
     let fx = Fx::new();
     fx.seeded();
     let data = fx.data(
@@ -849,23 +849,6 @@ fn update_pull_request_branch_merges_the_base_into_the_head() {
             .contains("updateMethod"),
         "a rebase is not modelled: {rebase:#}"
     );
-}
-
-#[test]
-fn the_merge_and_queue_mutations_name_the_ticket_that_models_them() {
-    let fx = Fx::new();
-    fx.seeded();
-    for mutation in [
-        "mergePullRequest(input: {pullRequestId: \"PR_1\"}) { clientMutationId }",
-        "enqueuePullRequest(input: {pullRequestId: \"PR_1\"}) { clientMutationId }",
-        "dequeuePullRequest(input: {id: \"PR_1\"}) { clientMutationId }",
-        "enablePullRequestAutoMerge(input: {pullRequestId: \"PR_1\"}) { clientMutationId }",
-    ] {
-        let body = fx.graphql(&format!("mutation {{ {mutation} }}"), &json!({}));
-        let message = first_error(&body)["message"].as_str().unwrap().to_owned();
-        assert!(message.contains("A2e"), "{mutation}: {body:#}");
-    }
-    assert_eq!(fx.get("pulls/1").body["state"], "open", "nothing merged");
 }
 
 /// The documents transcribed from `gh`'s source (`gh.json`, `gh-detect-status-create.json`):
@@ -1245,4 +1228,82 @@ fn mark_ready_for_review_needs_an_open_draft_and_the_timeline_says_so() {
         .filter_map(|e| e["event"].as_str())
         .collect();
     assert_eq!(events, ["closed", "reopened", "ready_for_review"]);
+}
+
+// ---- the cost of a field that reads git ----
+
+/// A document in which `K` fragments each select `parents` twice under two aliases, over the
+/// next fragment down: `2^K` reads of the same few commits.
+fn doubling_over_parents(k: usize) -> String {
+    let mut text = String::from("fragment F0 on Commit { oid }\n");
+    for i in 1..=k {
+        text.push_str(&format!(
+            "fragment F{i} on Commit {{ a: parents(first: 5) {{ nodes {{ ...F{} }} }} b: parents(first: 5) {{ nodes {{ ...F{} }} }} }}\n",
+            i - 1,
+            i - 1
+        ));
+    }
+    text.push_str(&format!(
+        "{{ repository(owner: \"acme\", name: \"app\") {{ defaultBranchRef {{ target {{ ...F{k} }} }} }} }}"
+    ));
+    text
+}
+
+#[test]
+fn a_document_that_doubles_over_a_git_backed_field_reads_each_commit_once() {
+    let fx = Fx::new();
+    // A history of 12 commits on main.
+    let mut tip = fx.forge.tip("main").unwrap();
+    for n in 0..11 {
+        tip = fx.commit(&tip, "log.txt", &format!("{n}"));
+    }
+    fx.set("main", &tip);
+
+    let before = crate::github::git::spawns();
+    let data = fx.data(&doubling_over_parents(9), &json!({}));
+    let spawned = crate::github::git::spawns() - before;
+
+    // 2^9 reads of the chain's parents, over the 12 commits there are.
+    let target = &data["repository"]["defaultBranchRef"]["target"];
+    assert!(target["a"]["nodes"][0]["a"].is_object(), "{target:#}");
+    assert!(
+        spawned <= 12,
+        "{spawned} git processes for 12 commits: a read of a sha is cached for the execution"
+    );
+}
+
+#[test]
+fn a_document_that_reads_more_distinct_commits_than_the_budget_pays_for_stops() {
+    let fx = Fx::new();
+    let main = fx.forge.tip("main").unwrap();
+    // 260 branches, each one commit of its own on main, made by one `git fast-import`.
+    let mut stream = String::new();
+    let mut aliases = String::new();
+    for n in 0..260 {
+        stream.push_str(&format!(
+            "commit refs/heads/b{n}\ncommitter t <t@example.invalid> {n} +0000\ndata 1\nx\nfrom {main}\n\n"
+        ));
+        aliases.push_str(&format!(
+            "r{n}: ref(qualifiedName: \"refs/heads/b{n}\") {{ target {{ oid }} }} "
+        ));
+    }
+    crate::git_in(
+        fx.forge.bare(),
+        &["fast-import", "--quiet"],
+        stream.as_bytes(),
+    );
+    let before = crate::github::git::spawns();
+    let body = fx.graphql(
+        &format!("{{ repository(owner: \"acme\", name: \"app\") {{ {aliases} }} }}"),
+        &json!({}),
+    );
+    let spawned = crate::github::git::spawns() - before;
+
+    let message = first_error(&body)["message"].as_str().unwrap();
+    assert!(message.contains("resolves more than"), "{message}");
+    assert!(
+        spawned <= 1_000_000 / 5_000 + 2,
+        "{spawned} git processes: each read is charged, so the document stops"
+    );
+    assert!(spawned > 100, "it did read: {spawned}");
 }

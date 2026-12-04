@@ -97,6 +97,7 @@ impl FakeForge {
                 return json!({"errors": [error("Subscriptions are not supported")]});
             }
         };
+        self.settle_queue();
         let cx = Cx::new(self, &document, variables);
         let data = cx.root(&root, operation.root_type, operation.selection_set);
         let mut answer = json!({ "data": data.unwrap_or(Value::Null) });

@@ -15,20 +15,21 @@
 //!
 //! **Empty by the model, not by default.** A list the model has no objects for — reviews, review
 //! requests, assignees, project items, releases — is the empty answer GitHub gives a repo that
-//! has none, because nothing in the fake can make one: the merge queue is A2e's. CI is the
-//! scripted CI's ([`crate::github::ci::rollup`]). Anything else, asked for by a field of the schema, is
+//! has none, because nothing in the fake can make one. The merge queue is the queue model's
+//! ([`crate::github::queue`], #8833); CI is the scripted CI's ([`crate::github::ci::rollup`]). Anything else, asked for by a field of the schema, is
 //! [`Fail::NoResolver`], an error naming it.
 
 use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use super::exec::{Args, Cx, Fail, Out, Page, cursor, page};
+use super::exec::{Args, Cx, Fail, GIT_COST, Out, Page, cursor, page};
 use super::schema::{ArgDef, DirectiveDef, EnumDef, FieldDef, Kind, TypeRef, deprecation};
 use super::validate::shown;
 use crate::github::ci::rollup::{self, Node};
 use crate::github::git;
 use crate::github::model::{HTML, Item, State, issue_id, stamp};
+use crate::github::queue::EntryView;
 use crate::github::search::{Refusal, Search};
 
 /// The one repo, its owner and the one login the fake serves.
@@ -67,8 +68,10 @@ pub(crate) enum Obj {
     PageInfo(Rc<Page>),
     /// A value object (a payload, a summary, the rate limit): its fields.
     Map(Rc<Vec<(&'static str, Out)>>),
-    /// The static empty merge queue of a branch, until A2e.
+    /// The merge queue of a branch.
     MergeQueue(String),
+    /// An entry of a merge queue, as it read when the field was resolved.
+    QueueEntry(Rc<EntryView>),
     ReactionGroup(&'static str),
     /// `__Schema`.
     Schema,
@@ -110,6 +113,7 @@ pub(crate) fn typename(obj: &Obj, declared: &'static str) -> &'static str {
         Obj::PullCommit(_) => "PullRequestCommit",
         Obj::Ref(_) => "Ref",
         Obj::MergeQueue(_) => "MergeQueue",
+        Obj::QueueEntry(_) => "MergeQueueEntry",
         Obj::ReactionGroup(_) => "ReactionGroup",
         Obj::Schema => "__Schema",
         Obj::Type(_) => "__Type",
@@ -182,11 +186,20 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
         Obj::MergeQueue(branch) => match name {
             "id" => Ok(Out::leaf("MQ_1")),
             "url" => Ok(Out::leaf(format!("{HTML}/queue/{branch}"))),
-            "entries" => conn(Vec::new(), args),
+            "resourcePath" => Ok(Out::leaf(format!("/acme/app/queue/{branch}"))),
+            "entries" => conn(
+                cx.forge
+                    .entry_views(branch)
+                    .into_iter()
+                    .map(|v| Out::Obj(Obj::QueueEntry(Rc::new(v))))
+                    .collect(),
+                args,
+            ),
             "repository" => Ok(Out::Obj(Obj::Repo)),
             "nextEntryEstimatedTimeToMerge" => Ok(Out::Null),
             _ => Err(Fail::NoResolver),
         },
+        Obj::QueueEntry(view) => queue_entry(cx, view, name),
         Obj::ReactionGroup(content) => match name {
             "content" => Ok(Out::leaf(*content)),
             "users" | "reactors" => conn(Vec::new(), args),
@@ -260,6 +273,33 @@ pub(crate) fn conn(all: Vec<Out>, args: &Args) -> Result<Out, Fail> {
 /// A value object of `fields`.
 pub(crate) fn map(fields: Vec<(&'static str, Out)>) -> Out {
     Out::Obj(Obj::Map(Rc::new(fields)))
+}
+
+/// Commit `sha` as REST's `commits/{sha}` reads it, read from git once per execution and
+/// charged as the work it is.
+pub(crate) fn read_commit(cx: &Cx<'_>, sha: &str) -> Option<Value> {
+    if let Some(read) = cx.git.borrow().commits.get(sha) {
+        return read.clone();
+    }
+    cx.charge(GIT_COST);
+    let read = git::read_commit(&cx.forge.bare, sha);
+    cx.git
+        .borrow_mut()
+        .commits
+        .insert(sha.to_owned(), read.clone());
+    read
+}
+
+/// The commits `head` has that `base` does not, read once per execution.
+fn commit_range(cx: &Cx<'_>, base: &str, head: &str) -> Vec<Value> {
+    let key = (base.to_owned(), head.to_owned());
+    if let Some(read) = cx.git.borrow().ranges.get(&key) {
+        return read.clone();
+    }
+    cx.charge(GIT_COST);
+    let read = git::commits(&cx.forge.bare, base, head);
+    cx.git.borrow_mut().ranges.insert(key, read.clone());
+    read
 }
 
 fn sha(json: &Value) -> &str {
@@ -596,9 +636,17 @@ fn repo(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
 
 /// Whether `main` holds anything at `path`.
 fn default_branch_has(cx: &Cx<'_>, path: &str) -> bool {
-    cx.forge
-        .tip("main")
-        .is_some_and(|tip| git::entry(&cx.forge.bare, &tip, path).is_some())
+    let Some(tip) = cx.forge.tip("main") else {
+        return false;
+    };
+    let key = (tip, path.to_owned());
+    if let Some(read) = cx.git.borrow().paths.get(&key) {
+        return *read;
+    }
+    cx.charge(GIT_COST);
+    let has = git::entry(&cx.forge.bare, &key.0, path).is_some();
+    cx.git.borrow_mut().paths.insert(key, has);
+    has
 }
 
 /// The pull request template GitHub offers: `pull_request_template.md`, its name read case
@@ -609,6 +657,10 @@ fn pull_request_templates(cx: &Cx<'_>) -> Result<Out, Fail> {
     let Some(tip) = cx.forge.tip("main") else {
         return Ok(Out::List(Vec::new()));
     };
+    if let Some(read) = cx.git.borrow().templates.get(&tip) {
+        return Ok(Out::List(read.clone()));
+    }
+    cx.charge(GIT_COST);
     let bare = &cx.forge.bare;
     let mut templates = Vec::new();
     for dir in ["", ".github/", "docs/"] {
@@ -631,6 +683,7 @@ fn pull_request_templates(cx: &Cx<'_>) -> Result<Out, Fail> {
             }
         }
     }
+    cx.git.borrow_mut().templates.insert(tip, templates.clone());
     Ok(Out::List(templates))
 }
 
@@ -644,6 +697,7 @@ fn is_pull(cx: &Cx<'_>, n: u64) -> Option<bool> {
 fn state(item: &Item) -> &'static str {
     match item.state {
         State::Open => "OPEN",
+        State::Closed if item.pull.as_ref().is_some_and(|p| p.merged.is_some()) => "MERGED",
         State::Closed => "CLOSED",
     }
 }
@@ -781,7 +835,7 @@ fn git_ref(cx: &Cx<'_>, branch: &str, name: &str) -> Result<Out, Fail> {
         "target" => Ok(cx
             .forge
             .tip(branch)
-            .and_then(|tip| git::read_commit(&cx.forge.bare, &tip))
+            .and_then(|tip| read_commit(cx, &tip))
             .map_or(Out::Null, |c| Out::Obj(Obj::Commit(Rc::new(c))))),
         _ => Err(Fail::NoResolver),
     }
@@ -997,13 +1051,42 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
     match name {
         "headRepository" | "baseRepository" => Ok(Out::Obj(Obj::Repo)),
         "headRepositoryOwner" => Ok(Out::Obj(Obj::Org)),
-        "isCrossRepository" | "merged" | "maintainerCanModify" | "isInMergeQueue" => {
-            Ok(Out::leaf(false))
+        "isCrossRepository" | "maintainerCanModify" => Ok(Out::leaf(false)),
+        "merged" => Ok(Out::leaf(full(cx, n)["merged"].clone())),
+        "mergedAt" => Ok(Out::Leaf(full(cx, n)["merged_at"].clone())),
+        "mergedBy" => Ok(if full(cx, n)["merged"] == true {
+            Out::Obj(Obj::User)
+        } else {
+            Out::Null
+        }),
+        "mergeCommit" => Ok(match full(cx, n)["merged_at"] {
+            Value::Null => Out::Null,
+            _ => {
+                let sha = full(cx, n)["merge_commit_sha"].clone();
+                sha.as_str()
+                    .and_then(|sha| read_commit(cx, sha))
+                    .map_or(Out::Null, |c| Out::Obj(Obj::Commit(Rc::new(c))))
+            }
+        }),
+        "isInMergeQueue" => Ok(Out::leaf(cx.forge.queue_entry_of(n).is_some())),
+        "mergeQueueEntry" => Ok(cx
+            .forge
+            .queue_entry_of(n)
+            .map_or(Out::Null, |v| Out::Obj(Obj::QueueEntry(Rc::new(v))))),
+        "isMergeQueueEnabled" | "mergeQueue" => {
+            let base = full(cx, n)["base"]["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let enabled = cx.forge.model().github.queue_required.contains(&base);
+            Ok(match (name, enabled) {
+                ("isMergeQueueEnabled", _) => Out::leaf(enabled),
+                (_, true) => Out::Obj(Obj::MergeQueue(base)),
+                _ => Out::Null,
+            })
         }
-        // The merge is A2e's: nothing is merged, queued or set to merge itself until then.
-        "mergedAt" | "mergedBy" | "mergeCommit" | "autoMergeRequest" | "mergeQueueEntry" => {
-            Ok(Out::Null)
-        }
+        // Auto-merge is not modelled (`enablePullRequestAutoMerge` says why): none is ever set.
+        "autoMergeRequest" => Ok(Out::Null),
         // The head's, as the scripted CI has it now (`null` before the plan's first tick).
         "statusCheckRollup" => Ok(rollup::rollup(
             cx,
@@ -1036,7 +1119,7 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
             let json = full(cx, n);
             let base = json["base"]["sha"].as_str().unwrap_or_default();
             let head = json["head"]["sha"].as_str().unwrap_or_default();
-            let commits = git::commits(&cx.forge.bare, base, head)
+            let commits = commit_range(cx, base, head)
                 .into_iter()
                 .map(|c| Out::Obj(Obj::PullCommit(Rc::new(c))))
                 .collect();
@@ -1078,11 +1161,31 @@ fn commit(cx: &Cx<'_>, json: &Rc<Value>, name: &str, args: &Args) -> Result<Out,
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|p| git::read_commit(&cx.forge.bare, p["sha"].as_str()?))
+                .filter_map(|p| read_commit(cx, p["sha"].as_str()?))
                 .map(|c| Out::Obj(Obj::Commit(Rc::new(c))))
                 .collect();
             conn(parents, args)
         }
+        _ => Err(Fail::NoResolver),
+    }
+}
+
+/// A merge queue entry's fields, as `MergeQueueEntry` has them.
+fn queue_entry(cx: &Cx<'_>, view: &EntryView, name: &str) -> Result<Out, Fail> {
+    let commit =
+        |sha: &str| read_commit(cx, sha).map_or(Out::Null, |c| Out::Obj(Obj::Commit(Rc::new(c))));
+    match name {
+        "id" => Ok(Out::leaf(format!("MQE_{}", view.id))),
+        "position" => Ok(Out::leaf(view.position)),
+        "state" => Ok(Out::leaf(view.state)),
+        "enqueuedAt" => Ok(Out::leaf(stamp(view.at))),
+        "enqueuer" => Ok(Out::Obj(Obj::User)),
+        "estimatedTimeToMerge" => Ok(Out::Null),
+        "headCommit" => Ok(commit(&view.head_sha)),
+        "baseCommit" => Ok(view.group.as_ref().map_or(Out::Null, |g| commit(&g.parent))),
+        "jump" | "solo" => Ok(Out::leaf(false)),
+        "mergeQueue" => Ok(Out::Obj(Obj::MergeQueue(view.base.clone()))),
+        "pullRequest" => Ok(Out::Obj(Obj::Pull(view.number))),
         _ => Err(Fail::NoResolver),
     }
 }

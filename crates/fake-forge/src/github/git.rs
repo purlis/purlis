@@ -19,8 +19,23 @@ fn run(bare: &Path, args: &[&str]) -> (Option<i32>, String) {
     (code, String::from_utf8_lossy(&out).into_owned())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many `git` processes this thread's reads have spawned: a test that executes a
+    /// document counts them, with no wall time in it (a test runs on one thread).
+    static SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The `git` processes this thread's reads have spawned so far.
+#[cfg(test)]
+pub(crate) fn spawns() -> usize {
+    SPAWNS.with(std::cell::Cell::get)
+}
+
 /// [`run`], its output as bytes.
 fn run_bytes(bare: &Path, args: &[&str]) -> (Option<i32>, Vec<u8>) {
+    #[cfg(test)]
+    SPAWNS.with(|n| n.set(n.get() + 1));
     let mut all = vec!["--git-dir=."];
     all.extend_from_slice(args);
     let out = purlis_core::worktree::git::run_with_input(bare, &all, Vec::new(), GIT_TIME)
@@ -139,6 +154,34 @@ pub(crate) fn merge_tree(bare: &Path, base: &str, head: &str) -> Option<String> 
         Some(0) => out.lines().next().map(str::to_owned),
         _ => None,
     }
+}
+
+/// The tree `b` merged into `a` makes where `merge_base` is taken as their common ancestor (a
+/// cherry-pick of `b` onto `a` when it is `b`'s parent), or `None` where they conflict. `git
+/// merge-tree` has no `--merge-base` before git 2.40, so `a` is stood in for by an unreachable
+/// commit of its tree that also has `merge_base` as a parent: the one best common ancestor.
+pub(crate) fn merge_tree_based(bare: &Path, merge_base: &str, a: &str, b: &str) -> Option<String> {
+    if a == merge_base {
+        return merge_tree(bare, a, b);
+    }
+    let tree = resolve(bare, a, "tree")?;
+    let stand_in = commit(bare, &tree, &[a, merge_base], "merge base");
+    merge_tree(bare, &stand_in, b)
+}
+
+/// Whether the commits `head` has that `base` does not include a merge commit, which a rebase
+/// merge cannot replay.
+pub(crate) fn has_merge_commits(bare: &Path, base: &str, head: &str) -> bool {
+    let (_, out) = run(
+        bare,
+        &[
+            "rev-list",
+            "--merges",
+            "--count",
+            &format!("{base}..{head}"),
+        ],
+    );
+    out.trim() != "0"
 }
 
 /// A merge commit of `tree` with `parents`, written into the bare repo.
