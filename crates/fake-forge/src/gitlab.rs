@@ -16,7 +16,10 @@
 //!   branches and tags, read from the same bare repo `acme/app` is served from.
 //! - Protected branches with `push_access_levels` and `merge_access_levels`; a merge into a
 //!   branch whose merge level is above the user's role ([`FakeForge::gitlab_access_level`]) is
-//!   GitLab's `401`.
+//!   GitLab's `401`. **A git push does not read them yet**: `push_access_levels` and
+//!   `allow_force_push` are stored and rendered, but `receive.rs` lets a push or a force push to
+//!   a protected branch through whatever the user's role. A2e (#8833) enforces them, beside
+//!   GitHub's branch rules.
 //!
 //! **Pagination** is GitLab's: `page` and `per_page` (20 by default, at most 100), answered with
 //! `x-page`, `x-per-page`, `x-next-page`, `x-prev-page`, `x-total`, `x-total-pages` and a `Link`.
@@ -372,11 +375,12 @@ impl FakeForge {
 
     /// **Scripts a pipeline on `git_ref`** (a branch or a tag), at its tip: one job for each
     /// `(name, status, trace)`, in order, where a status of `manual` makes a manual job that
-    /// `play` starts.
+    /// `play` starts (and that, as GitLab's are by default, is allowed to fail).
     ///
     /// # Panics
     ///
-    /// When `git_ref` names no commit in the repo.
+    /// When `git_ref` names no commit in the repo, or a status is not one of GitLab's job
+    /// statuses the fake models.
     pub fn gitlab_pipeline(&self, git_ref: &str, jobs: &[(&str, &str, &str)]) -> ScriptedPipeline {
         let sha = git::resolve(&self.bare, git_ref).expect("the pipeline's ref names a commit");
         let now = self.clock.now();
@@ -393,9 +397,10 @@ impl FakeForge {
                     id: job,
                     pipeline: id,
                     name: (*name).to_owned(),
-                    status: (*status).to_owned(),
+                    status: model::job_status(status),
                     trace: (*trace).to_owned(),
                     manual: *status == "manual",
+                    allow_failure: *status == "manual",
                     retried: false,
                     created_at: now,
                 },
@@ -418,17 +423,30 @@ impl FakeForge {
     }
 
     /// Finishes job `job` with `status` and `trace`, as its runner would: the test moves CI.
+    ///
+    /// # Panics
+    ///
+    /// When `status` is not one of GitLab's job statuses the fake models.
     pub fn gitlab_finish_job(&self, job: u64, status: &str, trace: &str) {
+        let status = model::job_status(status);
         let now = self.clock.now();
         let mut model = self.model();
         let project = &mut model.gitlab;
         if let Some(j) = project.jobs.get_mut(&job) {
-            j.status = status.to_owned();
+            j.status = status;
             j.trace = trace.to_owned();
             let pipeline = j.pipeline;
             if let Some(p) = project.pipelines.get_mut(&pipeline) {
                 p.updated_at = now;
             }
+        }
+    }
+
+    /// Marks job `job` `allow_failure: true`, as a job's `allow_failure` in `.gitlab-ci.yml`
+    /// would: its failure no longer fails its pipeline.
+    pub fn gitlab_allow_failure(&self, job: u64) {
+        if let Some(j) = self.model().gitlab.jobs.get_mut(&job) {
+            j.allow_failure = true;
         }
     }
 
@@ -465,7 +483,7 @@ impl FakeForge {
                 "merge_method": "merge",
                 "squash_option": "default_off",
                 "only_allow_merge_if_pipeline_succeeds": false,
-                "remove_source_branch_after_merge": true,
+                "remove_source_branch_after_merge": false,
                 "permissions": {"project_access": {"access_level": level, "notification_level": 3}, "group_access": Value::Null},
             }),
         )
@@ -781,7 +799,7 @@ impl FakeForge {
         }
         self.note_mrs();
         let tips = self.tips();
-        let (source, target, title, head, draft, state) = {
+        let (source, target, title, head, draft, state, conflicts) = {
             let model = self.model();
             let Some(mr) = model.gitlab.mrs.get(&iid) else {
                 return not_found();
@@ -796,9 +814,13 @@ impl FakeForge {
                 mr.sha.clone(),
                 mr.draft(),
                 mr.state,
+                mr.check.clean == Some(false),
             )
         };
-        if state != MrState::Opened || draft {
+        // Unverified (A7c): GitLab's merge API answers 405 where the merge request is not
+        // mergeable as far as it already knows: not open, a draft, a conflict its check has found,
+        // or a source branch that is gone.
+        if state != MrState::Opened || draft || conflicts || !tips.contains_key(&source) {
             return message(405, "405 Method Not Allowed");
         }
         if sha.as_ref().is_some_and(|s| *s != head) {
@@ -807,11 +829,13 @@ impl FakeForge {
                 &format!("SHA does not match HEAD of source branch: {head}"),
             );
         }
+        // Unverified (A7c): a conflict the check had not found yet is the merge service's own
+        // failure, `422 Branch cannot be merged` in GitLab's current documentation.
         let Some(base) = tips.get(&target).cloned() else {
-            return message(406, "Branch cannot be merged");
+            return message(422, "Branch cannot be merged");
         };
         let Some(tree) = crate::github::git::merge_tree(&self.bare, &base, &head) else {
-            return message(406, "Branch cannot be merged");
+            return message(422, "Branch cannot be merged");
         };
         let text = custom.unwrap_or_else(|| {
             format!(
@@ -1095,6 +1119,7 @@ impl FakeForge {
             status: "pending".to_owned(),
             trace: String::new(),
             manual: old.manual,
+            allow_failure: old.allow_failure,
             retried: false,
             created_at: now,
         };

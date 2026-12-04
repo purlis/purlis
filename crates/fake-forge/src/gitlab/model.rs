@@ -20,6 +20,22 @@ pub(crate) const NO_ONE: u64 = 0;
 pub(crate) const DEVELOPER: u64 = 30;
 pub(crate) const MAINTAINER: u64 = 40;
 
+/// The job statuses the fake models, all of them GitLab's. A test that scripts another (a typo,
+/// or one of GitLab's the fake has no rollup for, such as `scheduled`) panics rather than
+/// reading as a passed job.
+pub(crate) const JOB_STATUSES: [&str; 8] = [
+    "created", "pending", "running", "success", "failed", "canceled", "skipped", "manual",
+];
+
+/// Panics unless `status` is one of [`JOB_STATUSES`].
+pub(crate) fn job_status(status: &str) -> String {
+    assert!(
+        JOB_STATUSES.contains(&status),
+        "`{status}` is not a GitLab job status the fake models: {JOB_STATUSES:?}"
+    );
+    status.to_owned()
+}
+
 /// A time on the fake's clock as GitLab writes one: `2026-01-01T00:00:00.000Z`.
 pub(crate) fn stamp(at: Duration) -> String {
     let plain = crate::github::model::stamp(at);
@@ -283,6 +299,9 @@ pub(crate) struct Job {
     pub(crate) trace: String,
     /// A `when: manual` job, which `play` starts.
     pub(crate) manual: bool,
+    /// `allow_failure`: a manual job's by default, any job's where a test says so. Such a job's
+    /// failure does not fail its pipeline.
+    pub(crate) allow_failure: bool,
     pub(crate) retried: bool,
     pub(crate) created_at: Duration,
 }
@@ -404,11 +423,21 @@ impl Project {
             .collect()
     }
 
-    /// A pipeline's status, from its jobs not since retried. Unverified: GitLab's composite
-    /// status has more cases (`waiting_for_resource`, `preparing`, `scheduled`).
+    /// A pipeline's status, from its jobs not since retried: a failed job that is allowed to fail
+    /// counts as passed, and a pipeline whose every job was skipped is skipped. Unverified: GitLab's
+    /// composite status has more cases (`waiting_for_resource`, `preparing`, `scheduled`, and
+    /// `success` with warnings), which [`JOB_STATUSES`] keeps out.
     pub(crate) fn status(&self, pipeline: &Pipeline) -> &'static str {
         let jobs = self.latest_jobs(pipeline);
-        let any = |s: &str| jobs.iter().any(|j| j.status == s);
+        fn counted(j: &Job) -> &str {
+            if j.allow_failure && j.status == "failed" {
+                "success"
+            } else {
+                &j.status
+            }
+        }
+        let any = |s: &str| jobs.iter().any(|j| counted(j) == s);
+        let all = |s: &str| !jobs.is_empty() && jobs.iter().all(|j| counted(j) == s);
         if any("running") {
             "running"
         } else if any("pending") {
@@ -419,7 +448,9 @@ impl Project {
             "failed"
         } else if any("canceled") {
             "canceled"
-        } else if !jobs.is_empty() && jobs.iter().all(|j| j.status == "manual") {
+        } else if all("skipped") {
+            "skipped"
+        } else if all("manual") {
             "manual"
         } else {
             "success"
@@ -492,7 +523,7 @@ impl Project {
             "ref": p.git_ref,
             "tag": false,
             "coverage": Value::Null,
-            "allow_failure": job.manual,
+            "allow_failure": job.allow_failure,
             "created_at": stamp(job.created_at),
             "started_at": if job.status == "manual" || job.status == "created" { Value::Null } else { json!(stamp(job.created_at)) },
             "finished_at": if finished { json!(stamp(job.created_at)) } else { Value::Null },

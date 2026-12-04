@@ -13,6 +13,10 @@
 //!   request it failed on, query and all. Only a command's first request can be seen that way.
 //! - **read**: from glab's source as this fake's author reads it, unverified until a capture
 //!   (A7c) or the listener test confirms it.
+//! - **confirmed by the listener test**: `glab mr view` and `glab ci get -b main`, the real glab
+//!   through a bound listener in CI's `listener` jobs
+//!   (`glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row`), which fails on any
+//!   unknown row. This file stays the sandbox-local copy of those two sequences.
 //!
 //! `glab ci view` needs a terminal (`Ci view requires an interactive terminal (TTY)`), so it
 //! cannot run under any test harness; `glab ci get -b <branch>` reads the same pipeline without

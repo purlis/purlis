@@ -496,6 +496,43 @@ fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
     assert!(s.forge_saw_the_real_token());
 }
 
+/// **The real `glab mr view` and `glab ci get` against GitLab mode** (#8832's acceptance): the
+/// sequences `crates/fake-forge/src/gitlab/glab_tests.rs` replays without a listener, here sent by
+/// glab itself. `glab ci view` needs a terminal, so `ci get` reads the same pipeline.
+#[test]
+fn glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row() {
+    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
+    purlis_core::unsteered!();
+    if !tool("glab") {
+        return;
+    }
+    let s = setup();
+    git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // The merge request is the test's setup, so it goes to the fake directly, not through glab.
+    let opened = s
+        .forge
+        .send(UpstreamRequest {
+            method: "POST".into(),
+            url: "https://gitlab.com/api/v4/projects/group%2Fproj/merge_requests".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: br#"{"source_branch":"fix","target_branch":"main","title":"Fix it"}"#.to_vec(),
+        })
+        .expect("the fake forge answers");
+    assert_eq!(opened.status, 201, "opening the merge request");
+    s.forge.gitlab_pipeline(
+        "main",
+        &[("build", "success", "built\n"), ("deploy", "manual", "")],
+    );
+
+    let (ok, text) = s.glab(&["mr", "view", "1", "-R", "group/proj"]);
+    assert!(ok && text.contains("Fix it"), "glab mr view: {text}");
+    let (ok, text) = s.glab(&["ci", "get", "-b", "main", "-R", "group/proj"]);
+    assert!(ok && text.contains("build"), "glab ci get: {text}");
+
+    s.assert_clean();
+    assert!(s.forge_saw_the_real_token());
+}
+
 #[test]
 fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route() {
     purlis_core::unsteered!();

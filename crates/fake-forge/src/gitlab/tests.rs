@@ -189,6 +189,8 @@ fn a_project_reads_the_same_by_its_url_encoded_path_and_by_its_id() {
     assert_eq!(by_path.body["id"], 42);
     assert_eq!(by_path.body["path_with_namespace"], "group/proj");
     assert_eq!(by_path.body["default_branch"], "main");
+    // As a new merge request's default (`force_remove_source_branch: false`).
+    assert_eq!(by_path.body["remove_source_branch_after_merge"], false);
     // A path below the project answers by its id as by its path.
     fx.open_mr(&{
         fx.branch("fix", "a.txt", "a\n");
@@ -573,9 +575,48 @@ fn put_merge_answers_gitlabs_refusals() {
     fx.call("PUT", "merge_requests/1", &json!({"title": "ready"}));
     let main = fx.forge.tip("main").unwrap();
     fx.set("main", &fx.commit(&main, "a.txt", "other\n"));
+    // The check has not run since main moved: GitLab's merge service finds the conflict itself.
     let conflict = fx.call("PUT", "merge_requests/1/merge", &Value::Null);
-    assert_eq!(conflict.status, 406);
+    assert_eq!(conflict.status, 422);
     assert_eq!(conflict.body, json!({"message": "Branch cannot be merged"}));
+    fx.no_unknown();
+}
+
+#[test]
+fn put_merge_of_a_merge_request_already_known_to_conflict_is_405_as_the_mergeable_gate() {
+    let fx = Fx::new();
+    fx.branch("fix", "README.md", "theirs\n");
+    let main = fx.forge.tip("main").unwrap();
+    fx.set("main", &fx.commit(&main, "README.md", "ours\n"));
+    fx.open_mr("fix");
+    fx.get("merge_requests/1");
+    fx.tick();
+    assert_eq!(fx.get("merge_requests/1").body["has_conflicts"], true);
+
+    let conflict = fx.call("PUT", "merge_requests/1/merge", &Value::Null);
+
+    assert_eq!(conflict.status, 405);
+    assert_eq!(conflict.body, json!({"message": "405 Method Not Allowed"}));
+    fx.no_unknown();
+}
+
+#[test]
+fn put_merge_with_the_source_branch_deleted_is_405_and_moves_nothing() {
+    let fx = Fx::new();
+    let head = fx.branch("fix", "a.txt", "a\n");
+    fx.open_mr("fix");
+    let main = fx.forge.tip("main").unwrap();
+    git_ok(
+        fx.forge.bare(),
+        &["update-ref", "-d", "refs/heads/fix", &head],
+    );
+
+    let merge = fx.call("PUT", "merge_requests/1/merge", &Value::Null);
+
+    assert_eq!(merge.status, 405, "{}", merge.body);
+    assert_eq!(merge.body, json!({"message": "405 Method Not Allowed"}));
+    assert_eq!(fx.forge.tip("main").unwrap(), main);
+    assert_eq!(fx.get("merge_requests/1").body["state"], "opened");
     fx.no_unknown();
 }
 
@@ -838,6 +879,71 @@ fn a_pipelines_retry_retries_its_failed_jobs() {
         .collect();
     assert_eq!(statuses, ["success", "pending"]);
     fx.no_unknown();
+}
+
+#[test]
+fn a_pipeline_whose_jobs_were_all_skipped_is_skipped() {
+    let fx = Fx::new();
+    let p = fx
+        .forge
+        .gitlab_pipeline("main", &[("build", "skipped", ""), ("test", "skipped", "")]);
+
+    assert_eq!(
+        fx.get(&format!("pipelines/{}", p.id)).body["status"],
+        "skipped"
+    );
+    // A skipped job beside a passed one does not hold the pipeline back.
+    let mixed = fx
+        .forge
+        .gitlab_pipeline("main", &[("build", "success", ""), ("lint", "skipped", "")]);
+    assert_eq!(
+        fx.get(&format!("pipelines/{}", mixed.id)).body["status"],
+        "success"
+    );
+}
+
+#[test]
+fn a_failed_job_allowed_to_fail_does_not_fail_its_pipeline() {
+    let fx = Fx::new();
+    let p = fx
+        .forge
+        .gitlab_pipeline("main", &[("build", "success", ""), ("lint", "failed", "")]);
+    assert_eq!(
+        fx.get(&format!("pipelines/{}", p.id)).body["status"],
+        "failed"
+    );
+
+    fx.forge.gitlab_allow_failure(p.jobs[1]);
+
+    assert_eq!(
+        fx.get(&format!("pipelines/{}", p.id)).body["status"],
+        "success"
+    );
+    assert_eq!(
+        fx.get(&format!("jobs/{}", p.jobs[1])).body["allow_failure"],
+        true
+    );
+    assert_eq!(
+        fx.get(&format!("jobs/{}", p.jobs[0])).body["allow_failure"],
+        false
+    );
+}
+
+#[test]
+#[should_panic(expected = "not a GitLab job status")]
+fn a_scripted_job_status_outside_gitlabs_set_panics() {
+    let fx = Fx::new();
+    fx.forge.gitlab_pipeline("main", &[("build", "passed", "")]);
+}
+
+#[test]
+#[should_panic(expected = "not a GitLab job status")]
+fn a_job_finished_with_a_status_outside_gitlabs_set_panics() {
+    let fx = Fx::new();
+    let p = fx
+        .forge
+        .gitlab_pipeline("main", &[("build", "running", "")]);
+    fx.forge.gitlab_finish_job(p.jobs[0], "ok", "");
 }
 
 #[test]
