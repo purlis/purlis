@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796368801739,
+  "lastUpdate": 1796371160876,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68208,6 +68208,48 @@ window.BENCHMARK_DATA = {
             "value": 102.20429100000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.890, 101.506, 102.204, 102.223, 103.587 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1cc9991d613aa82361006ba05d13c696ea442c47",
+          "message": "Forge live: the sweep after a create waits for the listing to name the new issue (#8900)\n\nThe forge-live nightly of 2026-12-04 (run 47273428816) failed create with\n\"4 not among [3]\": GitHub's issue list had not yet caught up with the create.\nlive::sweep now takes the number the case made and lists again after a 1-5 s\nbackoff (20 s in all) until that number is listed, closing each issue once.\nadd_comment's sweep waits the same way. The recorded and native sweeps are\nunchanged.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZSEW10ZV2WJKM9B478Z38B\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T06:57:19Z",
+          "tree_id": "1484686fca54b8ac7bede5d32244412327161d71",
+          "url": "https://github.com/purlis/purlis/commit/1cc9991d613aa82361006ba05d13c696ea442c47"
+        },
+        "date": 1796371152908,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5606005000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.559, 0.561, 0.565, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.284589,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.127, 16.283, 16.285, 16.330, 16.404 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.814292,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.345, 101.474, 101.814, 101.880, 103.208 ms"
           }
         ]
       }
