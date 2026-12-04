@@ -23,8 +23,9 @@ jiff.workspace = true
 ulid = "3"
 
 [dev-dependencies]
-# Fenced, as every crate's tests are (`purlis-core/src/fence.rs`).
-purlis-core = { workspace = true, features = ["fenced"] }
+# Fenced, as every crate's tests are (`purlis-core/src/fence.rs`), and with `test-support` for
+# `purlis_core::bless`, which keeps SCALE_PROJECT_BLESS out of CI.
+purlis-core = { workspace = true, features = ["fenced", "test-support"] }
 tempfile.workspace = true
 # The digest of a whole generated project, to hold its bytes across a change of time crate.
 sha2 = "0.11"
