@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796366297829,
+  "lastUpdate": 1796367891852,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68124,6 +68124,48 @@ window.BENCHMARK_DATA = {
             "value": 101.88800649999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.622, 101.527, 101.888, 102.290, 102.294 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cf0cd8d44c2a8c35744ea95a7ef2daf3d3fb1e9f",
+          "message": "Runners: a driverless browser's end is heard after its runner restarts behind the relay, and the rest of the #8816 review (#8851) (#8869)\n\n* A followed end is asked of the host again as a relayed link comes back (#8851)\n\nA runner whose container starts again behind this machine's relay forgets a\ndriverless browser, and the relay keeps the window's link up, so the follower\nwas never told and the link stayed held until quit. Each link now keeps the\nends followed over it until told, and asks ProgramsOf again for them on\nLinkBack and on a project held anew after NotHeld (D-8851-1). The draining\nPool harness can restart its old runner's host behind the relay to test it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n* ADR 0068's D-8805 amendment keeps its lines within 100 characters (#8851)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n* A link that has ended is no longer handed out as the one open now (#8851)\n\nheld_link_of and link_open_now returned a link its host had let go of\n(#8814 fixed only the asks that dial). held_link_of now forgets an ended link\nas open_link_of does, and a link stayed on that has ended is none. A start and\na fetch after the host let the link go are tested to run over a link dialled\nanew, as a hold was.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n* A followed end waits no more where its connection has gone or its host refused to list (#8851)\n\nA follower waiting for the next link of a connection that has gone is told its\nprogram ended: no link of it opens again. A host that refused ProgramsOf is\nasked again as the link comes back (D-8851-1), now tested. The test hosts\nLists and EndsAsItSubscribes are one, Says, which can also refuse the list and\npush what a test sends. The runner-less follower is #8875.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n* ADR 0068: a named relayed link's leaving out counts as an end only for what the routing follows (#8851)\n\nD-8851-3 records why a browser opened over an unnamed relayed link is never\ncounted ended while it runs, and what a new follower must not do.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n* Tests: a project is held on a link no more once not held or once the link ends; one pool filter (#8851)\n\nThe clearing of held on NotHeld and on link end is tested. The pool's\nconnections are filtered in one place, used by pool_removed and\nlinks_of_pool.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n* Review of #8851: one ask helper, a retry test that waits on the ask, and names that say what they do\n\nThe three asks of a followed end's host go through asks_whether_they_ended.\nThe refusal test waits until the host was asked, not a fixed time, so it\ncannot pass without the LinkBack re-ask. held_link_of says it forgets an\nended link, HeldOnTheLink::asked says why it is bounded, and the Pool's\nbrowsers folder no longer reads as unused.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n* Review of #8869: tests wait on the host's asks, not on time, and clippy's field shorthand\n\nThe relay-restart test waits until the old runner's host was asked for its\nprograms before it starts again, so only the ask as the link comes back can\ntell the end. The refusal test drops its sleep and checks the tell came from\nthe second ask. A new test checks the re-ask as a project is held anew after\nNotHeld (D-8851-1). The fetch test checks fetch_back's answer. Pool's\nbrowsers_in uses the field shorthand clippy asks for.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YS48K2F7GYGAZTESWGPWF1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T06:02:15Z",
+          "tree_id": "bf170b284c384f61a587a617dae107009387d933",
+          "url": "https://github.com/purlis/purlis/commit/cf0cd8d44c2a8c35744ea95a7ef2daf3d3fb1e9f"
+        },
+        "date": 1796367884753,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5680015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.565, 0.568, 0.570, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3849745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.297, 16.320, 16.385, 16.397, 16.438 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8974355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.894, 100.942, 101.897, 102.869, 103.477 ms"
           }
         ]
       }
