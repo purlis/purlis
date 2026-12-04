@@ -291,13 +291,12 @@ pub fn scenario_image(var: impl FnOnce(&str) -> Option<String>) -> Option<Runner
 /// - A build that never looks for updates, a local build with no update channel, is offered
 ///   none, and nothing is read.
 /// - The image a look found named for this version is not read again.
-/// - On the stable channel, this version's own release's manifest is read
-///   ([`purlis_core::updates::Channel::release_endpoint`]), so a machine with an update waiting
-///   is still offered its own version's image. Where that release has no manifest, or it
-///   cannot be read, the channel's is.
-/// - On the dev channel, whose one manifest is always its newest build's, the channel's is
-///   read: of this version, its image; of a newer one, that version's, said to be so, with an
-///   update of purlis to it waiting.
+/// - This version's own release's manifest is read
+///   ([`purlis_core::updates::Channel::release_endpoint`]), on the dev channel too (#8650), so a
+///   machine with an update waiting is still offered its own version's image, and a pool made
+///   in setup starts on this desktop's version. Where that release has no manifest, or it cannot
+///   be read, the channel's is: of this version, its image; of a newer one, that version's, said
+///   to be so, with an update of purlis to it waiting.
 ///
 /// Every image offered is checked as a look checks this version's
 /// ([`purlis_core::runnerimage::offered`]): signed by the updater's key over its line, for the
@@ -331,8 +330,8 @@ pub async fn image_offered<R: Runtime>(
     said(offered)
 }
 
-/// **The runner image the update manifest names for this version**, or none where the
-/// channel's manifest is of another version or names none (a release from before #2749).
+/// **The runner image the update manifest names for this version**, or none where this
+/// version's manifest cannot be found or names none (a release from before #2749).
 /// One updater read ([`crate::updates::this_versions_manifest`]).
 #[cfg(unix)]
 async fn runner_image<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Found, String> {

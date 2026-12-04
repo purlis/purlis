@@ -97,6 +97,16 @@ pub fn offered(manifest: &serde_json::Value, pubkey: &str, ours: &str) -> Result
     })
 }
 
+/// **Whether a runner of purlis `theirs` is behind this desktop's `ours`** (#8650): older by
+/// semver, so the follow to this version's image moves it forward. One that is newer, or whose
+/// version is not one, is not.
+pub fn behind(theirs: &str, ours: &str) -> bool {
+    match (semver::Version::parse(theirs), semver::Version::parse(ours)) {
+        (Ok(theirs), Ok(ours)) => theirs < ours,
+        _ => false,
+    }
+}
+
 /// Whether `signature`, base64 of a minisign signature file, is the updater key `pubkey`'s
 /// over `signed`, for `version` by its trusted comment's `version:` field.
 fn verified(pubkey: &str, signature: &str, signed: &[u8], version: &str) -> Result<(), String> {

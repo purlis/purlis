@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   commands,
+  OLDER_RUNNER_CLUSTER,
+  OLDER_RUNNER_OWN_IMAGE,
   type PlaneId,
   type PoolSetupSee,
   type PoolSetupSizes,
@@ -18,6 +20,7 @@ import {
   saveLimits,
   usePools,
 } from "../pools";
+import { ended } from "../coreSentence";
 import { PoolLimits, ReplaceRunner } from "../settings/PoolLimits";
 import { DRIVEN, PoolProfiles } from "../settings/PoolProfiles";
 import { PoolSignIn } from "../settings/PoolSignIn";
@@ -32,16 +35,10 @@ import { Action, Busy, Options, Say, SeeWhat, StepHead } from "./parts";
 export const STAYS_ON_THE_RUNNER =
   "On this pool, your sign-in stays on your runner's own storage. If you remove your runner, purlis asks you to sign in again in the same place.";
 
-/** The core's words as a sentence of their own. */
-const sentence = (said: string) =>
-  `${said.charAt(0).toUpperCase()}${said.slice(1)}${said.endsWith(".") ? "" : "."}`;
-
 /** What helps where a runner's older purlis holds a profile and the window can't move it (#5175). */
 const OLDER_RUNNER_HELP: Record<"own-image" | "cluster", string> = {
-  "own-image":
-    "purlis never moves your team's image: build it from this version of purlis, remove the pool, then add it again.",
-  cluster:
-    "Ask whoever looks after this pool in the cluster to put its runner on the current image.",
+  "own-image": OLDER_RUNNER_OWN_IMAGE,
+  cluster: OLDER_RUNNER_CLUSTER,
 };
 
 /** "1 profile", "2 profiles". */
@@ -466,10 +463,10 @@ export function SignInsStep({
                   }
                 >
                   {hit.older_runner === null
-                    ? `${sentence(hit.said)} Raising the limit only changes this pool, and applies from the next send.`
+                    ? `${ended(hit.said)} Raising the limit only changes this pool, and applies from the next send.`
                     : hit.older_runner === "move"
-                      ? sentence(hit.said)
-                      : `${sentence(hit.said)} ${OLDER_RUNNER_HELP[hit.older_runner]}`}
+                      ? ended(hit.said)
+                      : `${ended(hit.said)} ${OLDER_RUNNER_HELP[hit.older_runner]}`}
                 </Say>
               ))}
             </li>
