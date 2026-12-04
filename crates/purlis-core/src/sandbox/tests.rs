@@ -8919,6 +8919,61 @@ fn a_chat_can_neither_read_nor_write_the_trash() {
     }
 }
 
+/// **R-110: a chat cannot read a mark's kept manifest** (A3b.1, #8157; D14.1, D24.9): the tree
+/// manifest step 8 keeps at `<state>/trash/<mark>.manifest`, which names every path of the
+/// folder, sits under the trash's read denial, judged by the Linux sandbox's own reading of the
+/// profile purlis's wrap starts a chat under, on the macOS profile and on Linux's: it is neither
+/// read, written, made nor removed.
+#[cfg(unix)]
+#[test]
+fn a_chat_cannot_read_the_kept_manifest() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let plane = tempfile::tempdir().expect("a plane");
+    let mark = ulid::Ulid::from_parts(1_764_000_000_000, 5);
+    for os in [Os::MacOs, Os::Linux] {
+        let on = machine(os);
+        let denied = Denied::of(plane.path(), &on);
+        let profile = seatbelt::profile(
+            &denied.paths,
+            &seatbelt::Own::default(),
+            &plane.path().join("workspaces/alpha"),
+            std::path::Path::new("/private/tmp/chat"),
+            &[4040],
+            None,
+        )
+        .expect("a profile");
+        let read = Profile::parse(&profile).expect("the Linux sandbox reads it");
+        let may = |what, path: &std::path::Path| {
+            read.allows(&Op::File {
+                what,
+                path,
+                kind: Kind::Regular,
+            })
+        };
+        let homes = Homes::data_homes(&on);
+        assert!(!homes.is_empty(), "{os:?}: no data home");
+        for data in homes {
+            let state = super::real(&crate::appstate::in_data(&data, plane.path()));
+            let kept = state
+                .join(crate::sweep::TRASH)
+                .join(crate::sweep::trash::manifest_name(mark));
+            for what in [
+                FileOp::ReadData,
+                FileOp::WriteData,
+                FileOp::Create,
+                FileOp::Unlink,
+            ] {
+                assert!(
+                    !may(what, &kept),
+                    "{os:?}: {} of {} is allowed",
+                    what.name(),
+                    kept.display()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_chat_is_denied_reading_and_writing_the_needs_you_store() {
     // M75 slice 19, review round 2: `<data>/needs-you` holds the asks the person is to decide, so

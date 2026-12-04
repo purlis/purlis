@@ -101,32 +101,9 @@ const ALLOWED: (&str, [(&str, &str); 3]) = (
     ],
 );
 
-/// Why the finished tests read the real clock: to stamp the records they write, before the
-/// shared clock existed. Paid off by the next ticket that edits each file.
-const STAMPS: &str = "stamps the records it writes with the real time";
-
 /// **The calls already there**, as `(file, call, count, why)`, exactly: a new one fails, and one
 /// paid off is taken off here by the ticket that edits its file.
-const DEBTS: [(&str, &str, usize, &str); 3] = [
-    (
-        "crates/purlis-core/tests/it/a_chat_s_finished_branch_folder_is_removed_by_the_app.rs",
-        "jiff::Timestamp::now",
-        5,
-        STAMPS,
-    ),
-    (
-        "crates/purlis-core/tests/it/a_workspace_s_finished_folders_are_pruned.rs",
-        "jiff::Timestamp::now",
-        7,
-        STAMPS,
-    ),
-    (
-        "crates/purlis-core/tests/it/a_finished_task_folder_is_removed_without_force.rs",
-        "jiff::Timestamp::now",
-        1,
-        STAMPS,
-    ),
-];
+const DEBTS: [(&str, &str, usize, &str); 0] = [];
 
 /// One banned call found: its line, the call as R-606 names it, and the line as written.
 #[derive(Debug, Clone, PartialEq, Eq)]

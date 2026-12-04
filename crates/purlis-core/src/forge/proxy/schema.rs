@@ -687,3 +687,6 @@ const GITLAB: Table = &[
     ("CiJob", &["id", "name", "status", "duration", "startedAt", "finishedAt", "webPath", "allowFailure"], &[]),
     ("CiStage", &["id", "name", "status"], &[]),
 ];
+
+#[cfg(test)]
+mod tests;

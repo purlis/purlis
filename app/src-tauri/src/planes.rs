@@ -501,6 +501,10 @@ pub struct Held {
     /// which are finished, where the registry was told to start one
     /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
     sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
+    /// **Who is open, as its sweeper reads it** (R-069, A2.4), on the app's clock: kept when its
+    /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
+    /// while it has no sweeper, and such a prune keeps every folder.
+    app_clock: Mutex<Option<Arc<dyn purlis_core::forge::budget::Time>>>,
     /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
     /// sweeper's steps of each thing they hear, and by a cut or a claim. Started with the
     /// sweeper, where the registry was told where events go; stopped before it.
@@ -3209,6 +3213,32 @@ impl Held {
         }
     }
 
+    /// Keeps `time`, the app's clock its sweeper waits on ([`Self::app_clock`]).
+    pub(crate) fn keep_app_clock(&self, time: Arc<dyn purlis_core::forge::budget::Time>) {
+        *self
+            .app_clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(time);
+    }
+
+    /// The app's clock its sweeper waits on, on which a brokered prune builds a reading of who
+    /// is open of its own (A2.4); `None` while it has no sweeper.
+    pub(crate) fn app_clock(&self) -> Option<Arc<dyn purlis_core::forge::budget::Time>> {
+        self.app_clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The limits its sweeper was built with (R-003); `None` where it has none.
+    pub fn sweeper_limits(&self) -> Option<purlis_core::sweep::Limits> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|sweeper| sweeper.limits().clone())
+    }
+
     /// What its sweeper has seen so far; `None` where it has none. `repos_model` assembles the
     /// Repos view's model from it (V2.4).
     pub fn sweeper_seen(&self) -> Option<purlis_core::sweep::sweeper::Seen> {
@@ -3217,6 +3247,21 @@ impl Held {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map(purlis_core::sweep::sweeper::Sweeper::seen)
+    }
+
+    /// **Whether any window holds the Repos view open** (M5, R-281, D28.21), as
+    /// [`crate::reposevents::Viewers`] records it: while one does, the sweeper asks the
+    /// StateCache for `changed`; while none does, the model starts no status. Nothing where the
+    /// project has no sweeper.
+    pub fn repos_view(&self, open: bool) {
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.repos_view(open);
+        }
     }
 
     /// **`folder` moved: a cut made it, or a chat claimed it** (D28.15): its sweeper reads it
@@ -7154,6 +7199,7 @@ impl Planes {
             start_answers,
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
+            app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
             repos_generation,

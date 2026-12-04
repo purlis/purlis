@@ -37,8 +37,9 @@ afterEach(() => {
   clearMocks();
 });
 
-/** The read rows in the model's order, then the three not read yet (V3's `S:OneRepo` order). */
-const ORDER = ["held", "on-base", "squashed", "dirty", "slow-1", "slow-2", "slow-3"];
+/** The read rows in the model's order by the names core made (M1), then the three not read yet
+ *  (V3's `S:OneRepo` order). */
+const ORDER = ["Held", "On base", "Squashed", "Dirty", "Slow 1", "Slow 2", "Slow 3"];
 
 const listIn = () => screen.getByRole("grid", { name: "Branch folders" });
 
@@ -59,7 +60,7 @@ async function the_view_draws_what_the_app_sent() {
     .slice(0, 4)
     .map((row) => within(row).getByRole("img").getAttribute("aria-label"));
   expect(marks).toEqual(["Finished", "Finished", "Finished", "Not finished"]);
-  expect(rows[3]).toHaveAccessibleName("dirty");
+  expect(rows[3]).toHaveAccessibleName("Dirty");
   expect(rows[3]).toHaveAccessibleDescription("Not finished");
   // The reading line, and the list busy while three are not read.
   expect(screen.getByTestId("repos-reading")).toHaveTextContent(/^Reading 4 of 7 branches…$/);

@@ -107,6 +107,37 @@ impl HeldDirectory {
         &self.path
     }
 
+    /// **What `name` in this folder is, in full** (A3b.1's manifest walk): read through the
+    /// held descriptor and never through a link (`AT_SYMLINK_NOFOLLOW`), so a link is recorded
+    /// as itself. Its device, inode, kind, size, and change and modification times in
+    /// nanoseconds.
+    pub fn stat(&self, name: &str) -> io::Result<Stat> {
+        plain_name(name)?;
+        let found =
+            nix::sys::stat::fstatat(&self.opened, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+                .map_err(io::Error::from)?;
+        let kind = match nix::sys::stat::SFlag::from_bits_truncate(found.st_mode)
+            & nix::sys::stat::SFlag::S_IFMT
+        {
+            nix::sys::stat::SFlag::S_IFDIR => EntryKind::Folder,
+            nix::sys::stat::SFlag::S_IFREG => EntryKind::File,
+            nix::sys::stat::SFlag::S_IFLNK => EntryKind::Link,
+            _ => EntryKind::Other,
+        };
+        let ns = |secs: i64, nsec: i64| i128::from(secs) * 1_000_000_000 + i128::from(nsec);
+        // As `MetadataExt` reads them: `st_dev` is `i32` on macOS and `u64` on Linux, and the
+        // time fields' types differ by platform too.
+        #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+        Ok(Stat {
+            dev: found.st_dev as u64,
+            ino: found.st_ino as u64,
+            kind,
+            size: found.st_size as u64,
+            ctime_ns: ns(found.st_ctime as i64, found.st_ctime_nsec as i64),
+            mtime_ns: ns(found.st_mtime as i64, found.st_mtime_nsec as i64),
+        })
+    }
+
     pub(crate) fn fd(&self) -> &File {
         &self.opened
     }
@@ -138,12 +169,33 @@ impl PrivateDirectory {
         Ok(true)
     }
 
-    /// **Moves `name` out of this directory back into `to` as `to_name`**, by one `renameat`
-    /// between the two held descriptors: what undoes [`PrivateDirectory::rename_from`].
+    /// **Moves `name` out of this directory back into `to` as `to_name`**, by one rename between
+    /// the two held descriptors that never replaces what stands at `to_name` (`RENAME_NOREPLACE`;
+    /// `RENAME_EXCL` on macOS): what undoes [`PrivateDirectory::rename_from`]. Something there,
+    /// even an empty folder made after any look at the name, answers `AlreadyExists` and nothing
+    /// moves. A system without such a rename answers `Unsupported`, and nothing moves.
     pub fn rename_back(&self, name: &str, to: &HeldDirectory, to_name: &str) -> io::Result<()> {
         plain_name(name)?;
         plain_name(to_name)?;
-        nix::fcntl::renameat(&self.opened, name, to.fd(), to_name).map_err(io::Error::from)
+        #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+        {
+            rustix::fs::renameat_with(
+                &self.opened,
+                name,
+                to.fd(),
+                to_name,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )
+            .map_err(io::Error::from)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+        {
+            let _ = to;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this system has no rename that never replaces",
+            ))
+        }
     }
 
     /// **What `name` in this directory is**, read through the held descriptor and never through
@@ -191,6 +243,19 @@ pub struct Entry {
     pub kind: EntryKind,
 }
 
+/// **What a name in a held folder is, in full** ([`HeldDirectory::stat`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stat {
+    pub dev: u64,
+    pub ino: u64,
+    pub kind: EntryKind,
+    pub size: u64,
+    /// Its change time, in nanoseconds since the epoch.
+    pub ctime_ns: i128,
+    /// Its modification time, in nanoseconds since the epoch.
+    pub mtime_ns: i128,
+}
+
 /// The sort of thing an [`Entry`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -236,5 +301,30 @@ mod tests {
         assert!(HeldDirectory::open_below(&root, Path::new("l/b")).is_err());
         assert!(HeldDirectory::open_below(&root, Path::new("a/../a")).is_err());
         assert!(HeldDirectory::open_below(&root.join("l"), Path::new("b")).is_err());
+    }
+
+    #[test]
+    fn a_rename_back_never_replaces_what_stands_at_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let from = crate::PrivateDirectory::open(&root.join("trash/held")).unwrap();
+        std::fs::create_dir_all(root.join("trash/held/piece")).unwrap();
+        std::fs::write(root.join("trash/held/piece/notes.md"), "work\n").unwrap();
+        // An empty folder made at the name after any look at it: a plain `renameat` replaces it.
+        std::fs::create_dir_all(root.join("ws/piece")).unwrap();
+        let into = HeldDirectory::open_below(&root, Path::new("ws")).unwrap();
+
+        let refused = from.rename_back("piece", &into, "piece");
+
+        assert_eq!(
+            refused.as_ref().map_err(io::Error::kind),
+            Err(io::ErrorKind::AlreadyExists),
+            "{refused:?}"
+        );
+        assert!(
+            root.join("trash/held/piece/notes.md").is_file(),
+            "not moved"
+        );
+        assert!(root.join("ws/piece").is_dir(), "what stood there stands");
     }
 }
