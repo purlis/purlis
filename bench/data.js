@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796423089921,
+  "lastUpdate": 1796424120266,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69258,6 +69258,48 @@ window.BENCHMARK_DATA = {
             "value": 100.992399,
             "unit": "ms",
             "extra": "median of 5 runs: 100.646, 100.950, 100.992, 101.288, 101.806 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2f2b593a4aebcfbe0b0c260fee61094d8416ad58",
+          "message": "A2a2: fake forge search/issues, compare, contents, git/trees, commits and rate_limit (#8984) (#9029)\n\n* Fake forge: GitHub REST for pull requests and issues, with mergeable null until computed (#8829)\n\nThe fake answers pulls (create, read, list, patch, files, commits, update-branch) and issues\n(create, read, list, patch, comments, labels, the timeline, sub_issues, dependencies/blocked_by),\nrepo labels and milestones, over one number sequence. mergeable is null on the first read after\na head or base move and git merge-tree's answer once the fake's clock has moved past it. Lists\npage with GitHub's Link header (repositories/41/...), every API GET carries an ETag and answers\n304 to a matching If-None-Match, and the merge queue is a static empty one until A2e.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90XYG72ZSDHX4HTQQBGZF97\nPurlis-Persona: steward\n\n* A2a round 2: the fake forge's GitHub REST, fidelity fixes from the Fable review (#8829)\n\n- POST issues records a labeled event per label and milestoned, through set_labels.\n- A query key or value the fake does not model is a 404 naming it and an unknown row;\n  since (on updated_at), sort=comments for issues and sort/direction for pulls are modelled.\n- pulls?head=<branch> without an owner ignores the filter, as GitHub does (unverified, A7c).\n- Removing a label matches it case aside.\n- PATCH pulls checks the whole patch before moving the base, and ignores labels, a milestone\n  and a state reason.\n- state_reason is validated (422) and changes while an issue stays closed.\n- update-branch: GitHub's documented url and head-mismatch message (unverified, A7c).\n- mergeable: the first read after any move is null, even a tick after it; the answer comes a\n  tick after that read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90Z2RGRE33XJ83GZX8VWB3K\nPurlis-Persona: steward\n\n* A2a2: the fake forge's search/issues, compare, contents, git/trees, commits and rate_limit (#8984)\n\nsearch/issues reads q with a shared matcher (github/search.rs) that A2b's\nGraphQL search can reuse: repo:, is:issue|pr, is:open|closed, state:,\nlabel: (comma is either, two are both, quoted values), author:. A term it\ndoes not model is an unknown row naming it. compare takes slashes in both\nrefs; contents reads a file (base64, lines of 60) and a directory;\ngit/trees recurses on any recursive value; commits lists by sha and path;\ncommits/{ref} carries stats and files; rate_limit is static. A ref is a\nbranch, tag or hex id, never revision syntax. Unread query keys follow\nA2a's rule. Error bodies past Not Found are marked unverified for A7c.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9106EX629ASHH0BXZMAV8ZQ\nPurlis-Persona: steward\n\n* fake-forge: cite #8831 on the check-runs deferral, so every_deferral_names_its_ticket passes\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91B95VSQTJA5VZP0Y8W19GC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T21:36:41Z",
+          "tree_id": "840b5e4cec0ffaebf09436d5d8e2deb6d7a6dacb",
+          "url": "https://github.com/purlis/purlis/commit/2f2b593a4aebcfbe0b0c260fee61094d8416ad58"
+        },
+        "date": 1796424107951,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.375491,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.354, 0.357, 0.375, 0.377, 0.379 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.470502500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.320, 16.452, 16.471, 16.525, 16.763 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.669859,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.446, 101.652, 101.670, 101.804, 102.973 ms"
           }
         ]
       }
