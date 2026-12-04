@@ -321,13 +321,14 @@ fn needs_of(
                 .any(|kept| matches!(kept, Kept::Task(_) | Kept::Held(_)))
     });
     reposmodel::needs_you(&reposmodel::Sources {
-        request: read.request,
+        request: read.request.clone(),
         ci: read.ci.clone(),
         behind: None,
         changed: seen.changed.get(&listed.folder).copied(),
         chat_in_it,
         plane_layers: read.plane_layers.clone(),
         folder_layers: read.folder_layers.clone(),
+        tip: read.tip.clone(),
     })
 }
 
@@ -342,6 +343,10 @@ fn needs_of(
 ///
 /// The forge cache's entries are aged against `now`, in seconds on the sweeper's clock, never
 /// the real one (R-606), and served as Changes serves them: two hours at most.
+///
+/// **The tip** is the commit the folder's branch is at, from git's own files
+/// ([`purlis_core::glrefresh::tip_of`]): the recorded CI stands for an open request's checks
+/// only where it is about that commit (#8855).
 ///
 /// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
 /// document, and each mirrored root as one, never a fact per file, named without reading any
@@ -366,10 +371,13 @@ pub(crate) fn needs_read(
                 .as_ref()
                 .zip(listed.branch.as_deref())
                 .and_then(|(cache, branch)| match cache.about(&listed.path, branch) {
-                    Ci::Fetched { state, change, .. } => Some(RecordedCi {
+                    Ci::Fetched {
+                        state, change, sha, ..
+                    } => Some(RecordedCi {
                         state,
                         request: change,
                         at: cache.written_at(&listed.path)?,
+                        head: sha,
                     }),
                     Ci::NotFetched(_) => None,
                 });
@@ -388,6 +396,8 @@ pub(crate) fn needs_read(
                 ci,
                 plane_layers: plane_layers.clone(),
                 folder_layers,
+                // From git's files alone, as the layers are: the reader starts no process.
+                tip: purlis_core::glrefresh::tip_of(&listed.path),
             };
             (listed.folder.clone(), read)
         })

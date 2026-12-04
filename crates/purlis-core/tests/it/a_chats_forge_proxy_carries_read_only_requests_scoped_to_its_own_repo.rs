@@ -316,3 +316,35 @@ fn an_argument_or_an_input_key_given_twice_is_refused() {
         assert!(forwarded(&out), "{q}: {out:?}");
     }
 }
+
+/// **purlis's own mergeability read, and its rollup read with the commit it is about, are
+/// carried on the chat's repo** (#8855): `open_mergeability.graphql` as it is sent, its owner,
+/// name and cap the variables it names, and the rollup query that now asks the ref target's
+/// `oid`, each decided by the proxy as a chat's read of its own repo.
+#[test]
+fn purlis_s_mergeability_and_rollup_reads_are_carried_on_the_chats_repo() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let mergeability = include_str!("../../src/forge/github/queries/open_mergeability.graphql");
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            mergeability,
+            serde_json::json!({"owner": "acme", "name": "app", "first": purlis_core::forge::pr::OPEN_MERGEABILITY_LISTED}),
+        ),
+    );
+    assert!(forwarded(&out), "{out:?}");
+    let rollup = "\nquery($owner:String!, $name:String!, $ref:String!) {\n  repository(owner:$owner, name:$name) {\n    ref(qualifiedName:$ref) { target { oid ... on Commit {\n      statusCheckRollup { state } } } }\n  }\n}\n";
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            rollup,
+            serde_json::json!({"owner": "acme", "name": "app", "ref": "charter/save"}),
+        ),
+    );
+    assert!(forwarded(&out), "{out:?}");
+}

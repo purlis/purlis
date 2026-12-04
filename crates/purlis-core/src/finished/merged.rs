@@ -49,6 +49,9 @@ pub enum Request {
         number: u64,
         mergeable: crate::forge::pr::Mergeable,
         checks: crate::reposmodel::Checks,
+        /// The commit its head is at, as the forge last named it, a whole commit id: the
+        /// folder's recorded CI stands for its checks only where this is the folder's tip too.
+        head: Option<String>,
     },
     /// No request has the branch as its head.
     None,
@@ -64,6 +67,7 @@ impl Request {
             number,
             mergeable: crate::forge::pr::Mergeable::Unknown,
             checks: crate::reposmodel::Checks::None,
+            head: None,
         }
     }
 }
@@ -282,7 +286,8 @@ impl RequestCache {
 
     /// **How the open requests of clone `repo` of `ws`'s repo merge, as one read of the forge
     /// said** (#8855, R-287): each [`Request::Open`] answer kept for the clone's repo takes the
-    /// word `said` gives its number, and one `said` names nothing for is
+    /// word `said` gives its number, and the commit it names as its head, and one `said` names
+    /// nothing for is
     /// [`Mergeable::Unknown`](crate::forge::pr::Mergeable::Unknown), never Clean: a read that
     /// failed is an empty `said`. When each answer was read is left as it was, so a negative
     /// answer still lasts [`NEGATIVE_LASTS`] from its `by_head`.
@@ -290,7 +295,7 @@ impl RequestCache {
         &self,
         ws: &str,
         repo: &str,
-        said: &std::collections::BTreeMap<u64, crate::forge::pr::Mergeable>,
+        said: &std::collections::BTreeMap<u64, crate::forge::pr::Merging>,
     ) {
         let mut held = self.held();
         let Some(bound) = held.clones.get(&(ws.to_owned(), repo.to_owned())).cloned() else {
@@ -301,13 +306,20 @@ impl RequestCache {
                 continue;
             }
             if let Request::Open {
-                number, mergeable, ..
+                number,
+                mergeable,
+                head,
+                ..
             } = answer
             {
-                *mergeable = said
-                    .get(number)
-                    .copied()
-                    .unwrap_or(crate::forge::pr::Mergeable::Unknown);
+                match said.get(number) {
+                    Some(read) => {
+                        *mergeable = read.mergeable;
+                        *head = read.head.clone();
+                    }
+                    // Not listed: how it merges is not known, and its head is as it was.
+                    None => *mergeable = crate::forge::pr::Mergeable::Unknown,
+                }
             }
         }
     }
@@ -464,6 +476,7 @@ pub fn answered(
                 number: request.number,
                 mergeable: request.mergeable,
                 checks: crate::reposmodel::Checks::None,
+                head: crate::forge::pr::whole_commit(&request.head),
             },
         },
         Ok(None) => Request::None,

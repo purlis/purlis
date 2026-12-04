@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::forge::Kind;
-use crate::forge::pr::{Mergeable, Request as Pull, State};
+use crate::forge::pr::{Mergeable, Merging, Request as Pull, State};
 use crate::reposmodel::Checks;
 
 fn pull(number: u64, state: State) -> Pull {
@@ -27,6 +27,7 @@ fn an_open_request_by_its_number_alone_says_nothing_of_how_it_merges() {
             number: 12,
             mergeable: crate::forge::pr::Mergeable::Unknown,
             checks: crate::reposmodel::Checks::None,
+            head: None,
         }
     );
 }
@@ -40,6 +41,8 @@ fn an_open_request_carries_its_number_and_no_request_reads_none() {
             number: 8005,
             mergeable: Mergeable::Unknown,
             checks: Checks::None,
+            // The commit `by_head` named as its head (#8855).
+            head: Some("a".repeat(40)),
         }
     );
     // An open request carries how it merges as its forge answered (M2, R-287, D28.32): the
@@ -54,6 +57,7 @@ fn an_open_request_carries_its_number_and_no_request_reads_none() {
             number: 8006,
             mergeable: Mergeable::Conflicts,
             checks: Checks::None,
+            head: Some("a".repeat(40)),
         }
     );
     assert_eq!(answered(Kind::GitHub, Ok(None)), Request::None);
@@ -167,10 +171,23 @@ fn cache_with(
 }
 
 fn open_as(number: u64, mergeable: Mergeable) -> Request {
+    open_at(number, mergeable, None)
+}
+
+fn open_at(number: u64, mergeable: Mergeable, head: Option<&str>) -> Request {
     Request::Open {
         number,
         mergeable,
         checks: Checks::None,
+        head: head.map(str::to_owned),
+    }
+}
+
+fn merging(number: u64, mergeable: Mergeable, head: Option<&str>) -> Merging {
+    Merging {
+        number,
+        mergeable,
+        head: head.map(str::to_owned),
     }
 }
 
@@ -206,8 +223,9 @@ fn the_cache_names_the_open_requests_it_keeps_of_a_clone_s_repo() {
 }
 
 /// **One read of the forge says how each open request merges** (#8855, R-287): a number it
-/// names takes its word; one it names nothing for, and every one after a read that failed (an
-/// empty answer), is Unknown and never Clean. Each answer still ends a day from its `by_head`.
+/// names takes its word and the head it names; one it names nothing for, and every one after a
+/// read that failed (an empty answer), is Unknown and never Clean, its head as it was. Each
+/// answer still ends a day from its `by_head`.
 #[test]
 fn a_read_s_word_is_kept_and_a_missing_one_is_unknown_never_clean() {
     let (cache, clock) = cache_with(&[
@@ -215,12 +233,14 @@ fn a_read_s_word_is_kept_and_a_missing_one_is_unknown_never_clean() {
         ("fix", open_as(8, Mergeable::Clean)),
     ]);
     let key = |branch| CacheKey::new(Kind::GitHub, "github.com", "acme/api", branch);
-    let said = std::collections::BTreeMap::from([(7, Mergeable::Conflicts)]);
+    let sha = "1".repeat(40);
+    let said =
+        std::collections::BTreeMap::from([(7, merging(7, Mergeable::Conflicts, Some(&sha)))]);
     clock.advance(60_000);
     cache.merging("alpha", "api", &said);
     assert_eq!(
         cache.answer(&key("lane")),
-        Some(open_as(7, Mergeable::Conflicts))
+        Some(open_at(7, Mergeable::Conflicts, Some(&sha)))
     );
     assert_eq!(
         cache.answer(&key("fix")),
@@ -231,7 +251,7 @@ fn a_read_s_word_is_kept_and_a_missing_one_is_unknown_never_clean() {
     cache.merging("alpha", "api", &std::collections::BTreeMap::new());
     assert_eq!(
         cache.answer(&key("lane")),
-        Some(open_as(7, Mergeable::Unknown)),
+        Some(open_at(7, Mergeable::Unknown, Some(&sha))),
         "a read that failed makes every open request Unknown"
     );
 

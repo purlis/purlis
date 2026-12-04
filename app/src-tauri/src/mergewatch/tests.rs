@@ -169,6 +169,7 @@ impl Bench {
             let heard = Arc::clone(&heard);
             Arc::new(move |key: &WatchKey, read: &Read| {
                 heard.lock().unwrap().push((key.clone(), said(read)));
+                0
             })
         };
         let watches = MergeWatches::new(Parts {
@@ -818,7 +819,7 @@ pub(crate) fn every_clone_as(clock: &Arc<VirtualClock>, account: Account) -> Arc
     MergeWatches::new(Parts {
         time: Arc::clone(clock) as Arc<dyn Time>,
         lists: Fake::answering(|_| Ok(Polled::Unchanged)),
-        hears: Arc::new(|_: &WatchKey, _: &Read| {}),
+        hears: Arc::new(|_: &WatchKey, _: &Read| 0),
         resolves: Arc::new(move |at: &CloneAt| {
             Some(WatchKey {
                 account: account.clone(),
@@ -829,4 +830,97 @@ pub(crate) fn every_clone_as(clock: &Arc<VirtualClock>, account: Account) -> Arc
         floor: Duration::from_secs(60),
         counts: None,
     })
+}
+
+/// **An hour of GitHub rounds stays within the paced hour, mergeability reads and all**
+/// (#8855, the #8988 review, R-533, R-229): thirty repos on one account at a Work view's pace,
+/// each with 150 open requests kept, of which GitHub's read lists 100, one in Conflict and one
+/// it has not worked out, and a closed list that changes every round, so each round reads how
+/// its requests merge: the worst case. The watch paces each repo's possible read as a read of
+/// its own, so its lists and the mergeability reads together send no more than
+/// [`purlis_core::forge::poll::PACED`] in the hour, and no `by_head`.
+#[test]
+fn an_hour_of_github_rounds_stays_within_the_paced_hour_mergeability_reads_and_all() {
+    use crate::mergeseen::MergesSeen;
+    use crate::mergeseen::tests::{Asked, Merging, NoRequest};
+    use purlis_core::finished::{CacheKey, Request};
+    use purlis_core::forge::pr::Mergeable;
+    const REPOS: usize = 30;
+    const OPEN: usize = 150;
+    const HOUR: u64 = 60 * MINUTE;
+
+    let clock = Arc::new(VirtualClock::new(START, 0));
+    let fake = Fake::merging();
+    let merging = Merging::default();
+    merging.says(Ok((1..=100)
+        .map(|n| {
+            let said = match n {
+                1 => Mergeable::Conflicts,
+                2 => Mergeable::Unknown,
+                _ => Mergeable::Clean,
+            };
+            (n, said)
+        })
+        .collect()));
+    let asked = Asked::default();
+    let seen = MergesSeen::new(
+        Arc::new(NoRequest(Arc::clone(&asked), merging.clone())),
+        Arc::new(|_: &CloneAt| Ok(())),
+        Arc::clone(&clock) as Arc<dyn Time>,
+        purlis_core::sweep::Limits::default(),
+    );
+    let watches = MergeWatches::new(Parts {
+        time: Arc::clone(&clock) as Arc<dyn Time>,
+        lists: Arc::clone(&fake) as Arc<dyn Lists>,
+        hears: seen.hears(),
+        resolves: Arc::new(resolve),
+        shown: Arc::new(|| true),
+        floor: Duration::from_secs(60),
+        counts: None,
+    });
+    seen.attach(&watches);
+    let plane = Path::new("/p");
+    let token = watches.holding(plane);
+    let cache = watches.cache(plane);
+    seen.handing(plane, Arc::new(|_, _| {}), Arc::clone(&cache));
+    let repos: Vec<String> = (0..REPOS).map(|n| format!("r{n}")).collect();
+    let names: Vec<&str> = repos.iter().map(String::as_str).collect();
+    watches.listed(plane, "alpha", &listing("alpha", &names, OPEN));
+    for repo in &repos {
+        for n in 0..OPEN {
+            cache.keep(
+                CacheKey::new(
+                    Kind::GitHub,
+                    "github.com",
+                    &format!("acme/{repo}"),
+                    &format!("lane-{n}"),
+                ),
+                Request::open(n as u64 + 1),
+            );
+        }
+    }
+
+    // Hidden until told: its first wait is for nothing, and the focus ends it.
+    clock.until_waiting(1);
+    let begun = clock.waits_begun();
+    watches.focus(MergeFocus::Work);
+    clock.until_waiting(begun + 1);
+    loop {
+        let next = clock.waiting_for()[0];
+        if next >= HOUR {
+            break;
+        }
+        let begun = clock.waits_begun();
+        clock.advance(next - clock.monotonic());
+        clock.until_waiting(begun + 1);
+    }
+
+    let (lists, reads) = (fake.count(), merging.count());
+    assert!(reads > 0, "the mergeability reads were made");
+    assert!(
+        lists + reads <= usize::try_from(purlis_core::forge::poll::PACED).unwrap(),
+        "{lists} lists and {reads} mergeability reads in the hour"
+    );
+    assert_eq!(asked.lock().unwrap().len(), 0, "no by_head is sent");
+    watches.let_go(plane, token);
 }

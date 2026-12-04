@@ -27,11 +27,14 @@ use super::{Checks, CloneState, FolderNeedsYou, ReposModel, WorkspaceRepos};
 pub use crate::forge::pr::Mergeable;
 
 /// **An open request of a folder's branch**, as the RequestCache keeps it (design §4.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenRequest {
     pub number: u64,
     pub mergeable: Mergeable,
     pub checks: Checks,
+    /// The commit the forge last said its head is at, where its mergeability read named one
+    /// (#8855): the checks stand for the folder only where this is its tip too.
+    pub head: Option<String>,
 }
 
 /// **The forge cache's last recorded state for a folder** (`glrefresh`'s entry for its path):
@@ -42,6 +45,9 @@ pub struct RecordedCi {
     pub state: Option<String>,
     pub request: Option<u64>,
     pub at: Timestamp,
+    /// The commit the CI word is about, as the refresh recorded it (#8855); `None` where it
+    /// recorded none, as every entry the Python charter wrote.
+    pub head: Option<String>,
 }
 
 /// **What the sweeper read of a folder's wiring and pipeline** (R-287, R-288): asked on its
@@ -57,6 +63,8 @@ pub struct NeedsRead {
     pub plane_layers: Vec<String>,
     /// The layers wired into the folder.
     pub folder_layers: Vec<String>,
+    /// The commit its branch is at, read from git's files alone ([`crate::glrefresh::tip_of`]).
+    pub tip: Option<String>,
 }
 
 /// **What each source says of one folder** (R-287).
@@ -76,6 +84,8 @@ pub struct Sources {
     pub plane_layers: Vec<String>,
     /// The layers wired into the folder.
     pub folder_layers: Vec<String>,
+    /// The commit its branch is at, as the folder's own git files say (#8855).
+    pub tip: Option<String>,
 }
 
 /// **The open request of `branch` of clone `repo` of `ws`, as the RequestCache keeps it**
@@ -92,10 +102,12 @@ pub fn open_request(
             number,
             mergeable,
             checks,
+            head,
         } => Some(OpenRequest {
             number,
             mergeable,
             checks,
+            head,
         }),
         _ => None,
     }
@@ -111,13 +123,17 @@ pub fn open_request(
 /// - `Unwired`, once per layer the plane carries and the folder lacks; a folder wired as the
 ///   plane is, or with more, shows nothing (D8.5);
 /// - `MergeWaiting` where its open request merges cleanly and passed every check: its own, or
-///   where it carries none, the CI recorded for that same request ([`checks_of`], D28.35). A
+///   where it carries none, the CI recorded for that same request at the folder's own tip
+///   ([`checks_of`], D28.35, #8855). A
 ///   request whose checks are running, failing or none, or whose mergeability is not known,
 ///   waits on nothing the person can do.
 pub fn needs_you(sources: &Sources) -> Vec<FolderNeedsYou> {
     let mut needs = Vec::new();
-    if let Some(request) = sources.request {
-        match (request.mergeable, checks_of(request, sources.ci.as_ref())) {
+    if let Some(request) = &sources.request {
+        match (
+            request.mergeable,
+            checks_of(request, sources.ci.as_ref(), sources.tip.as_deref()),
+        ) {
             (Mergeable::Conflicts, _) => needs.push(FolderNeedsYou::Conflict {
                 request: request.number,
             }),
@@ -159,13 +175,21 @@ pub fn needs_you(sources: &Sources) -> Vec<FolderNeedsYou> {
 
 /// **An open request's checks** (#8855, D28.35): what the request carries, and where it says
 /// nothing, as `by_head` never does, the folder's recorded CI, but only where that record names
-/// this same request. A record of another request, or none, says nothing.
-fn checks_of(request: OpenRequest, ci: Option<&RecordedCi>) -> Checks {
-    match (request.checks, ci) {
-        (Checks::None, Some(ci)) if ci.request == Some(request.number) => {
+/// this same request **and is about the folder's own tip**: the commit the record names is
+/// `tip`, and so is the request's head where the forge named one. A record of another request
+/// or another commit, a push or force-push since, a local commit not yet pushed, or a record or
+/// a folder whose commit is not known, says nothing.
+fn checks_of(request: &OpenRequest, ci: Option<&RecordedCi>, tip: Option<&str>) -> Checks {
+    match (request.checks, ci, tip) {
+        (Checks::None, Some(ci), Some(tip))
+            if ci.request == Some(request.number)
+                && ci.head.as_deref() == Some(tip)
+                && request.head.as_deref().is_none_or(|head| head == tip) =>
+        {
             Checks::of_ci(ci.state.as_deref())
         }
-        (checks, _) => checks,
+        (Checks::None, _, _) => Checks::None,
+        (checks, _, _) => checks,
     }
 }
 

@@ -101,6 +101,9 @@ fn entry(branch: &str, now: f64, state: &State) -> Value {
         },
     );
     row.insert("sigil".into(), Value::String(state.sigil.clone()));
+    if let Some(sha) = &state.sha {
+        row.insert("sha".into(), Value::String(sha.clone()));
+    }
     Value::Object(row)
 }
 
@@ -112,12 +115,15 @@ fn number(value: f64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// `{"change": …, "ci": …, "sigil": …}` for one clone's branch.
+/// `{"change": …, "ci": …, "sigil": …, "sha"?: …}` for one clone's branch.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
     pub change: Option<u64>,
     pub ci: Option<String>,
     pub sigil: String,
+    /// The commit `ci` is about, as the forge named it (#8855): written only where it is one,
+    /// so an entry the forge named none for is the entry Python wrote, field for field.
+    pub sha: Option<String>,
 }
 
 /// `glstate._EMPTY`: no change, no CI word, and no sigil either.
@@ -331,6 +337,56 @@ pub fn branch_of(tree: &Path) -> String {
     text.chars().take(7).collect()
 }
 
+/// **The commit `tree`'s branch is at**, read from git's files alone, as [`branch_of`] reads
+/// the branch (#8855): `HEAD`, then the ref it names as a loose file, in the tree's own git
+/// directory and then the common one a linked worktree shares, then `packed-refs`. A detached
+/// `HEAD` is its own commit. `None` where any of it cannot be read, or is not a whole commit
+/// id: a reftable repository's refs, above all, which only git reads. Never git itself: the
+/// Repos view asks it on every sweep, and a read model starts no process (R-279).
+pub fn tip_of(tree: &Path) -> Option<String> {
+    let own = git_dir(tree)?;
+    let head = std::fs::read_to_string(own.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(name) = head.strip_prefix("ref:") else {
+        return crate::forge::pr::whole_commit(head);
+    };
+    let name = name.trim();
+    // A ref is a path under `refs/`: one that climbs out of it names no ref, and is not read.
+    if !name.starts_with("refs/")
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    // A linked worktree keeps its branches in the common directory its `commondir` names,
+    // relative to its own unless absolute.
+    let common = match std::fs::read_to_string(own.join("commondir")) {
+        Ok(named) => {
+            let named = PathBuf::from(named.trim());
+            if named.is_absolute() {
+                named
+            } else {
+                own.join(named)
+            }
+        }
+        Err(_) => own.clone(),
+    };
+    for dir in [&own, &common] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
+            return crate::forge::pr::whole_commit(text.trim());
+        }
+    }
+    let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
+    packed
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.starts_with('^'))
+        .find_map(|line| match line.split_once(' ') {
+            Some((sha, named)) if named == name => crate::forge::pr::whole_commit(sha),
+            _ => None,
+        })
+}
+
 /// The git directory backing `tree`, or `None` when `tree` is not a working tree.
 ///
 /// Both shapes, because both are normal and a reader that handled only the first reported
@@ -403,14 +459,15 @@ pub fn state_for_repo_as(plane: &Path, tree: &Path, branch: &str, caller: &Calle
         Ok(value) => change_or_none(value.as_ref()),
         Err(Raised) => return empty(),
     };
-    let ci = match backend.ci_word(caller, &path, branch) {
-        Ok(word) => word,
+    let ci = match backend.ci_at(caller, &path, branch) {
+        Ok(ci) => ci,
         Err(Raised) => return empty(),
     };
     State {
         change,
-        ci,
+        ci: ci.word,
         sigil: found.kind.change_sigil().to_string(),
+        sha: ci.at,
     }
 }
 
@@ -629,12 +686,89 @@ mod tests {
         assert_eq!(branch_of(&tree), "piece-x");
     }
 
+    /// **An entry names the commit its CI word is about, and only where the forge named one**
+    /// (#8855): last, after the fields Python writes, so an entry with none is Python's, byte
+    /// for byte.
+    #[test]
+    fn an_entry_names_the_commit_its_ci_is_about_only_where_the_forge_named_one() {
+        let sha = "1111111111111111111111111111111111111111";
+        let state = State {
+            change: Some(41),
+            ci: Some("success".into()),
+            sigil: "#".into(),
+            sha: Some(sha.into()),
+        };
+        let written = crate::pyjson::dumps(&entry("main", 1777980737.0, &state), None, ", ", ": ");
+        assert_eq!(
+            written,
+            format!(
+                r##"{{"branch": "main", "ts": 1777980737.0, "change": 41, "ci": "success", "sigil": "#", "sha": "{sha}"}}"##
+            )
+        );
+    }
+
+    /// **A tree's tip is read from its files alone** (#8855): a loose ref in its own git
+    /// directory, one in the common directory a linked worktree shares, a packed one, and a
+    /// detached `HEAD`; a ref that is not there, or holds no whole commit id, is no tip.
+    #[test]
+    fn a_tree_s_tip_is_read_from_its_files_alone() {
+        let one = "1111111111111111111111111111111111111111";
+        let two = "2222222222222222222222222222222222222222";
+        let three = "3333333333333333333333333333333333333333";
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &std::path::Path, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+
+        // A clone, its branch a loose ref.
+        let clone = dir.path().join("clone");
+        write(&clone.join(".git/HEAD"), "ref: refs/heads/lane\n");
+        write(&clone.join(".git/refs/heads/lane"), &format!("{one}\n"));
+        assert_eq!(tip_of(&clone).as_deref(), Some(one), "a loose ref");
+
+        // Its packed refs, for a branch with no loose file.
+        write(
+            &clone.join(".git/packed-refs"),
+            &format!(
+                "# pack-refs with: peeled fully-peeled sorted\n{two} refs/heads/packed\n^{three}\n"
+            ),
+        );
+        write(&clone.join(".git/HEAD"), "ref: refs/heads/packed\n");
+        assert_eq!(tip_of(&clone).as_deref(), Some(two), "a packed ref");
+
+        // A linked worktree: `.git` is a file, its own HEAD, refs in the common directory.
+        let tree = dir.path().join("tree");
+        let own = clone.join(".git/worktrees/tree");
+        write(&tree.join(".git"), &format!("gitdir: {}\n", own.display()));
+        write(&own.join("HEAD"), "ref: refs/heads/lane\n");
+        write(&own.join("commondir"), "../..\n");
+        assert_eq!(
+            tip_of(&tree).as_deref(),
+            Some(one),
+            "a ref in the common directory"
+        );
+
+        // Detached.
+        write(&own.join("HEAD"), &format!("{three}\n"));
+        assert_eq!(tip_of(&tree).as_deref(), Some(three), "a detached HEAD");
+
+        // Nothing there, and not a commit id.
+        write(&clone.join(".git/HEAD"), "ref: refs/heads/gone\n");
+        assert_eq!(tip_of(&clone), None, "a ref that is not there");
+        write(&clone.join(".git/HEAD"), "ref: refs/heads/odd\n");
+        write(&clone.join(".git/refs/heads/odd"), "not-a-commit\n");
+        assert_eq!(tip_of(&clone), None, "a ref that holds no commit id");
+        assert_eq!(tip_of(&dir.path().join("none")), None, "no tree at all");
+    }
+
     #[test]
     fn an_entry_is_written_in_the_order_python_builds_it() {
         let state = State {
             change: Some(41),
             ci: Some("success".into()),
             sigil: "#".into(),
+            sha: None,
         };
         let written = crate::pyjson::dumps(&entry("main", 1777980737.0, &state), None, ", ", ": ");
 

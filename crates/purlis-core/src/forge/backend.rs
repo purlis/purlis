@@ -674,6 +674,16 @@ pub struct NewWorkItem {
     pub workspace_label: Option<String>,
 }
 
+/// **A branch's last CI word and the commit it is about** ([`Requests::ci_at`], #8855).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CiAt {
+    /// One of `cistate::CI_STATES`, or `None` where the forge said none.
+    pub word: Option<String>,
+    /// The commit the word is about, a whole commit id, lowercase; `None` where the forge
+    /// named none, or named something that is not one.
+    pub at: Option<String>,
+}
+
 /// Pull requests, merge requests on GitLab: opening, reading, merging and their checks.
 pub trait Requests {
     /// Open a request from `head` into `base` in the repo at `path`, or update charter's own
@@ -812,15 +822,17 @@ pub trait Requests {
 
     /// **How each open request into the repo at `path` merges as it stands**, in one read
     /// (#8855, R-287): each one's number and [`Mergeable`](super::pr::Mergeable), for the
-    /// merge watch to keep with the open answers `by_head` gave. A request the forge has not
-    /// worked out is `Unknown`, and one the answer does not list is not in it. A read that fails,
+    /// merge watch to keep with the open answers `by_head` gave, and the commit each one's head
+    /// is at. At most [`OPEN_MERGEABILITY_LISTED`](super::pr::OPEN_MERGEABILITY_LISTED), the
+    /// ones updated most lately. A request the forge has not worked out is `Unknown`, and one
+    /// the answer does not list is not in it. A read that fails,
     /// or an answer that cannot be read, is an error. Only a forge whose request list does not
     /// already say it is asked (D28.32): GitLab's does, so it answers an error.
     fn open_mergeability(
         &self,
         caller: &Caller,
         path: &str,
-    ) -> Result<Vec<(u64, super::pr::Mergeable)>, ForgeError>;
+    ) -> Result<Vec<super::pr::Merging>, ForgeError>;
 
     /// The newest request whose head is `branch`, in any state (ADR 0060).
     fn by_head(
@@ -916,7 +928,16 @@ pub trait Requests {
     ) -> Result<Option<Value>, Raised>;
 
     /// The branch's last CI result as one of `cistate::CI_STATES`. Permissive, as above.
-    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised>;
+    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+        self.ci_at(caller, path, branch).map(|ci| ci.word)
+    }
+
+    /// **The branch's last CI result and the commit it is about** (#8855): the word as
+    /// [`Self::ci_word`] has it, from the same one read, and the commit the forge said it is
+    /// about, a whole commit id or `None`. What `gl-refresh` records, so a reader can tell the
+    /// word is about the commit it has, and not one a push has since moved the branch from.
+    /// Permissive, as above.
+    fn ci_at(&self, caller: &Caller, path: &str, branch: &str) -> Result<CiAt, Raised>;
 
     /// Keep `images` where `pr`'s page can show them, and answer the address of each, in
     /// order (browser proof, #2026). GitHub has no API for a comment's attachments, so a

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::graphql::open_mergeability;
 use crate::forge::backend::Caller;
-use crate::forge::pr::Mergeable;
+use crate::forge::pr::{Mergeable, Merging, OPEN_MERGEABILITY_LISTED};
 use crate::forge::recorded::Recorded;
 use crate::forge::{Forge, ForgeBackend, Kind};
 
@@ -19,7 +19,8 @@ fn over(out: &Value) -> (Box<dyn ForgeBackend>, Arc<Recorded>) {
     let exchange = json!({"call": {"endpoint": "graphql",
                                    "fields": [{"text": ["query", open_mergeability::QUERY]},
                                               {"text": ["owner", "acme"]},
-                                              {"text": ["name", "api"]}]},
+                                              {"text": ["name", "api"]},
+                                              {"typed": ["first", OPEN_MERGEABILITY_LISTED.to_string()]}]},
                           "reply": {"code": 0, "out": out.to_string()}});
     let text = json!({"source": "GitHub GraphQL schema", "exchanges": [exchange]});
     let recorded = Arc::new(Recorded::parse(&text.to_string()).unwrap());
@@ -29,26 +30,34 @@ fn over(out: &Value) -> (Box<dyn ForgeBackend>, Arc<Recorded>) {
 
 /// **Every open request's mergeability is one read** (#8855): GitHub's `MERGEABLE` is Clean,
 /// `CONFLICTING` Conflicts, and `UNKNOWN`, a word purlis does not know, or none, is Unknown.
+/// Each one's head is the commit GitHub named, where it is a whole commit id, lowercased, and
+/// the read lists at most [`OPEN_MERGEABILITY_LISTED`], asked as a typed `first`.
 #[test]
 fn every_open_request_s_mergeability_is_one_read() {
+    let sha = "1111111111111111111111111111111111111111";
     let (github, recorded) = over(&json!({"data": {"repository": {"pullRequests": {"nodes": [
-        {"number": 7, "mergeable": "MERGEABLE"},
-        {"number": 8, "mergeable": "CONFLICTING"},
-        {"number": 9, "mergeable": "UNKNOWN"},
-        {"number": 10, "mergeable": "SOMETHING_NEW"},
+        {"number": 7, "mergeable": "MERGEABLE", "headRefOid": sha},
+        {"number": 8, "mergeable": "CONFLICTING", "headRefOid": sha.to_uppercase()},
+        {"number": 9, "mergeable": "UNKNOWN", "headRefOid": "1111"},
+        {"number": 10, "mergeable": "SOMETHING_NEW", "headRefOid": null},
         {"number": 11, "mergeable": null}
     ]}}}}));
     let said = github
         .open_mergeability(&Caller::command(), "acme/api")
         .unwrap();
+    let merging = |number, mergeable, head: Option<&str>| Merging {
+        number,
+        mergeable,
+        head: head.map(str::to_owned),
+    };
     assert_eq!(
         said,
         [
-            (7, Mergeable::Clean),
-            (8, Mergeable::Conflicts),
-            (9, Mergeable::Unknown),
-            (10, Mergeable::Unknown),
-            (11, Mergeable::Unknown),
+            merging(7, Mergeable::Clean, Some(sha)),
+            merging(8, Mergeable::Conflicts, Some(sha)),
+            merging(9, Mergeable::Unknown, None),
+            merging(10, Mergeable::Unknown, None),
+            merging(11, Mergeable::Unknown, None),
         ]
     );
     assert_eq!(

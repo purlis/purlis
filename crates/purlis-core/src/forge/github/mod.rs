@@ -63,7 +63,7 @@ const CI: [(&str, &str); 5] = [
 /// GitHub does not.
 const ROLLUP_QUERY: &str = "\nquery($owner:String!, $name:String!, $ref:String!) {\n  \
                             repository(owner:$owner, name:$name) {\n    \
-                            ref(qualifiedName:$ref) { target { ... on Commit {\n      \
+                            ref(qualifiedName:$ref) { target { oid ... on Commit {\n      \
                             statusCheckRollup { state } } } }\n  }\n}\n";
 
 /// What a GitHub repo allows, and the PR's node id, in one question.
@@ -256,7 +256,12 @@ impl GitHub {
     ///
     /// **Not percent-encoded**: these are GraphQL variables, JSON strings GitHub never
     /// decodes. Encoding would send `feature%2Fx` for `feature/x` and match no ref.
-    fn rollup(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+    fn rollup(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<super::backend::CiAt, Raised> {
         let (owner, name) = owner_name(path);
         let call = Call::graphql(
             ROLLUP_QUERY,
@@ -267,23 +272,33 @@ impl GitHub {
             ],
             STATUS_TIMEOUT,
         );
+        let nothing = Ok(super::backend::CiAt::default());
         let Ok(answer) = self.0.send(caller, &call) else {
-            return Ok(None);
+            return nothing;
         };
         if !answer.ok() {
-            return Ok(None);
+            return nothing;
         }
         let Ok(data) = serde_json::from_str::<Value>(&answer.out) else {
-            return Ok(None);
+            return nothing;
         };
         // `(x or {}).get(…)` five times over. The `or {}` is what makes a MISSING key
         // harmless; a key that is present and is not an object is where the next `.get`
         // makes Python raise, and that distinction is the whole of this loop.
         let mut node = data;
+        let mut at = None;
         for key in ["data", "repository", "ref", "target", "statusCheckRollup"] {
             let Some(map) = node.as_object() else {
                 return Err(Raised);
             };
+            if key == "statusCheckRollup" {
+                // The target's own commit, the one its rollup is about (#8855): Python did not
+                // ask it, and its absence changes nothing of what was.
+                at = map
+                    .get("oid")
+                    .and_then(Value::as_str)
+                    .and_then(super::pr::whole_commit);
+            }
             let found = map.get(key).cloned().unwrap_or(Value::Null);
             node = if falsy(&found) {
                 Value::Object(serde_json::Map::new())
@@ -294,7 +309,10 @@ impl GitHub {
         let Some(rollup) = node.as_object() else {
             return Err(Raised);
         };
-        Ok(mapped(&CI, word_of(rollup.get("state"))))
+        Ok(super::backend::CiAt {
+            word: mapped(&CI, word_of(rollup.get("state"))),
+            at,
+        })
     }
 }
 
@@ -978,14 +996,18 @@ impl Requests for GitHub {
         &self,
         caller: &Caller,
         path: &str,
-    ) -> Result<Vec<(u64, super::pr::Mergeable)>, ForgeError> {
+    ) -> Result<Vec<super::pr::Merging>, ForgeError> {
         let (owner, name) = owner_name(path);
         let doing = format!("reading how the open pull requests of {path} merge");
         let answer = self.0.ask(
             caller,
             &Call::graphql(
                 graphql::open_mergeability::QUERY,
-                vec![Field::text("owner", owner), Field::text("name", name)],
+                vec![
+                    Field::text("owner", owner),
+                    Field::text("name", name),
+                    Field::typed("first", &super::pr::OPEN_MERGEABILITY_LISTED.to_string()),
+                ],
                 LIST_TIMEOUT,
             ),
             &doing,
@@ -1004,7 +1026,13 @@ impl Requests for GitHub {
                     Some("CONFLICTING") => super::pr::Mergeable::Conflicts,
                     _ => super::pr::Mergeable::Unknown,
                 };
-                Ok((number, mergeable))
+                Ok(super::pr::Merging {
+                    number,
+                    mergeable,
+                    head: node["headRefOid"]
+                        .as_str()
+                        .and_then(super::pr::whole_commit),
+                })
             })
             .collect()
     }
@@ -1459,7 +1487,12 @@ impl Requests for GitHub {
         first_field(self.0.best_effort(caller, &asked), "number")
     }
 
-    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+    fn ci_at(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<super::backend::CiAt, Raised> {
         self.rollup(caller, path, branch)
     }
 
