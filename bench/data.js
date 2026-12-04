@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796367891852,
+  "lastUpdate": 1796368801739,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68166,6 +68166,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8974355,
             "unit": "ms",
             "extra": "median of 5 runs: 99.894, 100.942, 101.897, 102.869, 103.477 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "75bd0595838cd49d8fa43f7f9f91511801520ff5",
+          "message": "Verified forge A0: the fake forge crate, from the listener test's stand-in (#8859)\n\n* Verified forge A0: the fake forge crate, from the listener test's stand-in (#8826)\n\nThe listener test's in-process Forge moves into crates/fake-forge as FakeForge (impl Upstream),\ndev-only and publish = false. A request it has no answer for is a 404 naming it and an unknown\nrow; the real-clients listener test fails on any. tools/release-features.mjs fails if a build\nthat ships resolves fake-forge (TEST_ONLY_CRATES, with purlis-core's tests as its canary), and\none-login-proxy-listener.yml runs on a change to the crate.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YKWA0XGE8K389M2Z6CSFZP\nPurlis-Persona: steward\n\n* Verified forge A0: the fake forge runs git through purlis's one runner (#8826)\n\nevery_git_call_goes_through_the_runner found crates/fake-forge/src/lib.rs starting git\nitself. The fake now runs every git call through purlis_core::worktree::git, naming its\nbare repo with --git-dir (the runner's safe.bareRepository=explicit). It writes the one\ncommit it serves with plumbing in the bare repo, where it used to clone a work tree, because\nthe runner refuses a clone outside its network entry point. The guard's empty ALLOWED list\nis unchanged.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YKWA0XGE8K389M2Z6CSFZP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T06:39:57Z",
+          "tree_id": "56d2d82bd7a05e68ffdc75a6fa506a71ec5978cb",
+          "url": "https://github.com/purlis/purlis/commit/75bd0595838cd49d8fa43f7f9f91511801520ff5"
+        },
+        "date": 1796368792821,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.520816,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.517, 0.519, 0.521, 0.532, 0.540 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.304406,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.289, 16.303, 16.304, 16.429, 16.718 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.20429100000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.890, 101.506, 102.204, 102.223, 103.587 ms"
           }
         ]
       }
