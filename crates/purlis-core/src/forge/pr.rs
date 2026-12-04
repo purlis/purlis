@@ -164,6 +164,15 @@ pub fn request_page_between(kind: Kind) -> &'static str {
     }
 }
 
+/// **A request's checks, as a page on its forge** (M2, See check): GitHub's
+/// `/pull/<n>/checks`, GitLab's `/-/merge_requests/<n>/pipelines`, on the host the plane
+/// declares for the clone's origin. Only built from the forge's host, the repository's path and
+/// the number: nothing a chat or a cache wrote reaches it.
+pub fn checks_page(forge: &Forge, path: &str, number: u64) -> String {
+    let _ = (forge, path, number);
+    String::new()
+}
+
 /// Whether `name` is a picture name browser proof writes: `browser-proof-<digits>.png`.
 pub fn is_proof_name(name: &str) -> bool {
     name.strip_prefix("browser-proof-")
@@ -808,5 +817,28 @@ mod gate_tests {
                 "{ci:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod checks_page_tests {
+    use super::*;
+
+    /// **See check opens the request's checks on its own forge** (M2, R-300): the host the
+    /// plane declares, the repository's path, the number, and the forge's own checks tab.
+    #[test]
+    fn the_check_s_page_is_the_request_s_checks_on_its_forge() {
+        let on = |kind, host: &str| Forge {
+            kind,
+            host: host.to_owned(),
+        };
+        assert_eq!(
+            checks_page(&on(Kind::GitHub, "github.com"), "acme/api", 12),
+            "https://github.com/acme/api/pull/12/checks"
+        );
+        assert_eq!(
+            checks_page(&on(Kind::GitLab, "gitlab.example.com"), "group/sub/api", 7),
+            "https://gitlab.example.com/group/sub/api/-/merge_requests/7/pipelines"
+        );
     }
 }

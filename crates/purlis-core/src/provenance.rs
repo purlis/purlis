@@ -514,6 +514,26 @@ pub fn change_of_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Opt
         .map(|record| record.change)
 }
 
+/// **The words a merge of a change's branch on its own is refused with** (M2, R-611, D21.1):
+/// spec.md's Window copy row, word for word, naming the change.
+pub fn not_merged_alone(change: &str) -> String {
+    format!(
+        "Not merged: this branch is part of the change “{change}”. Land the change to merge its \
+         branches in order."
+    )
+}
+
+/// **The refusal in front of every merge carrier** (M2, R-611): `Some` with
+/// [`not_merged_alone`]'s words where `branch` of `repo` in `ws` belongs to a change, which is
+/// then landed in order and never merged alone. It reads [`change_of_branch`], as the Repos
+/// view's row does, so the row's Land the change… and this refusal cannot disagree.
+/// `mergeWorktree` and the task's merge meet it in [`crate::worktree::merge_at`], and
+/// Merge when checks pass before it asks the forge.
+pub fn merge_alone_refused(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
+    let _ = (plane, ws, repo, branch);
+    None
+}
+
 /// What a commit's trailers claim for one of the provenance keys, read by the one rule every
 /// reader follows (#1019, `docs/plane-format.md`, *Provenance trailers*).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

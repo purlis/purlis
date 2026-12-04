@@ -249,6 +249,7 @@ mod repolist;
 mod reportconsent;
 mod reportdrafts;
 mod reposevents;
+mod reposacts;
 mod reposmodel;
 mod restored;
 mod restoring;

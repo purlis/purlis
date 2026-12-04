@@ -776,7 +776,7 @@ pub async fn worktree_merge(
 }
 
 /// The merge itself, against a root the registry has already vouched for.
-fn merge_piece(plane: &Path, workspace: &str, repo: &str, piece: &str) -> Result<Merged, String> {
+pub(crate) fn merge_piece(plane: &Path, workspace: &str, repo: &str, piece: &str) -> Result<Merged, String> {
     let _turn = turn(plane, workspace, repo)?;
     not_a_task_s(plane, workspace, repo, piece, true, false)?;
     worktree::merge(plane, workspace, repo, piece)
