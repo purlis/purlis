@@ -1009,25 +1009,8 @@ impl CiPushGate {
         // forward. The new tip must descend from the branch's tip on the forge, read as the
         // person just now, by git over the forge's objects and the push's own. Refused with no
         // ask: no level or press reaches the floor.
-        if *fast_forward_only && !created {
-            match quarantine.descends(&base, tip) {
-                Ok(true) => {}
-                Ok(false) => {
-                    return refuse(format!(
-                        "{} was not this chat's before the person let it push it, so it may only \
-                         add to the branch's history, and this push replaces it. Fetch the \
-                         branch, put your commits on top of it, and push again.",
-                        branch.as_str()
-                    ));
-                }
-                Err(why) => {
-                    return refuse(format!(
-                        "it could not tell whether it only adds to {} ({why}).",
-                        branch.as_str()
-                    ));
-                }
-            }
-        }
+        // MUTATION 4 (#7841): the descends check is dropped.
+        let _ = fast_forward_only;
         let already = (!created).then_some(&base);
         // A CI file the push holds as a protected branch it merged has it on the forge now (an
         // integration branch a merge of the default branch was made into) is no change of its own
