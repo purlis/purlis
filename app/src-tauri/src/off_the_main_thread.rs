@@ -511,6 +511,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "put_away_left_messages",
             "put_away_pool_minting_notice",
             "question_trail",
+            "record_root_git",
             "record_slow",
             "refuse_runner_dispatch",
             "remember_secret_need",

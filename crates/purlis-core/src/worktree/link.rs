@@ -277,7 +277,13 @@ fn temp_folders() -> Vec<PathBuf> {
 /// as git does (`git clone --separate-git-dir`), is the error: nothing there names the folder
 /// back, so a link a chat wrote to a git directory it prepared reads the same. What decides a
 /// project's committed policy reads only this.
+///
+/// **And only the `.git` purlis recorded at an anchored plane's root** (#8761): where the plane
+/// at `dir` is anchored, a `.git` at `dir` that is not the one recorded, or no record at all, is
+/// the error ([`crate::secrets::answers::root_git_as_recorded`]), so a `.git` a chat made at a
+/// nested or un-versioned plane's root never reads as the plane's repository.
 pub fn of_own(dir: &Path) -> Result<Link, &'static str> {
+    crate::secrets::answers::root_git_as_recorded(dir)?;
     of_own_in(dir, &crate::plane::is_plane)
 }
 

@@ -613,6 +613,7 @@ macro_rules! app_commands {
                 answers::answers_shown,
                 answers::confirm_device_id,
                 answers::forget_lost_owner_records,
+                answers::record_root_git,
                 timedgrants::ask_offered,
                 timedgrants::give_timed_grant,
                 timedgrants::allowed_answers,

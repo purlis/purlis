@@ -3864,6 +3864,14 @@ export const commands = {
 	 *  (`session_protocol::ui::WINDOW_ONLY`). Answers where the sealed answers stand now.
 	 */
 	forgetLostOwnerRecords: (plane: PlaneId) => typedError<AnswersShown, string>(__TAURI_INVOKE("forget_lost_owner_records", { plane })),
+	/**
+	 *  **The person records the `.git` standing at the open project's folder** (#8761): the Notice's
+	 *  way out where the project's committed policy reads strict because that `.git` is not the one
+	 *  purlis recorded (their own `git init` after the project was registered, say). The press is the
+	 *  person's in their window, so this command is the window's alone
+	 *  (`session_protocol::ui::WINDOW_ONLY`). Answers where the sealed answers stand now.
+	 */
+	recordRootGit: (plane: PlaneId) => typedError<AnswersShown, string>(__TAURI_INVOKE("record_root_git", { plane })),
 	/**  **What chat `chat`'s ask offers the person**, decided by the host now. The window's alone. */
 	askOffered: (plane: PlaneId, chat: number, action: string, kind: string, resource: string) => typedError<OfferShown, string>(__TAURI_INVOKE("ask_offered", { plane, chat, action, kind, resource })),
 	/**  **"Allow for this chat, for…"**: [`give`], on the person's press. The window's alone. */
@@ -7018,6 +7026,11 @@ export type AnswersShown = {
 	 *  it reads as no one's, and no new owner record is made while it is listed.
 	 */
 	owner_records_lost: boolean,
+	/**
+	 *  Whether the `.git` at the project's folder is not the one purlis recorded, or none is
+	 *  recorded (#8761): the project's committed policy reads strict until the person records it.
+	 */
+	root_git_unrecorded: boolean,
 	/**  The device id. */
 	device: DeviceShown,
 };

@@ -14,6 +14,9 @@
 //! - [`forget_lost_owner_records`] is the person's press of "Forget the lost owner records"
 //!   (#7748): the Notice's way out of an owner record that is missing or was changed, and the
 //!   window's alone for the same reason.
+//! - [`record_root_git`] is the person's press of "Record this repository" (#8761): the Notice's way out
+//!   where the project's committed policy reads strict because the `.git` at its folder is not the
+//!   one purlis recorded. The window's alone for the same reason.
 
 use purlis_core::secrets::answers::{self, Device, Import, State};
 
@@ -49,6 +52,9 @@ pub struct AnswersShown {
     /// Whether the store lists an owner record that is missing or fails its seal (Q339.8, #7748):
     /// it reads as no one's, and no new owner record is made while it is listed.
     pub owner_records_lost: bool,
+    /// Whether the `.git` at the project's folder is not the one purlis recorded, or none is
+    /// recorded (#8761): the project's committed policy reads strict until the person records it.
+    pub root_git_unrecorded: bool,
     /// The device id.
     pub device: DeviceShown,
 }
@@ -109,6 +115,7 @@ fn read(root: &std::path::Path) -> AnswersShown {
         import_failed,
         notices: standing.notices.clone(),
         owner_records_lost: standing.owner_records_lost(),
+        root_git_unrecorded: answers::root_git_as_recorded(root).is_err(),
         device: device_shown(),
     }
 }
@@ -182,6 +189,37 @@ pub(crate) async fn forget_lost_owner_records(
     .await
 }
 
+/// **The person records the `.git` standing at the open project's folder** (#8761): the Notice's
+/// way out where the project's committed policy reads strict because that `.git` is not the one
+/// purlis recorded (their own `git init` after the project was registered, say). The press is the
+/// person's in their window, so this command is the window's alone
+/// (`session_protocol::ui::WINDOW_ONLY`). Answers where the sealed answers stand now.
+#[tauri::command]
+#[specta::specta]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the window's command layer is the one place that makes the person's press"
+)]
+pub(crate) async fn record_root_git(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: PlaneId,
+) -> Result<AnswersShown, String> {
+    planes.held(&plane)?;
+    let root = plane.root().to_path_buf();
+    let press = answers::Press::of_the_persons_press();
+    crate::answer(
+        "record_root_git",
+        "recording the project's .git",
+        move || {
+            answers::record_root_git(&press, &root).map_err(|why| {
+                format!("purlis could not record the project's .git, so nothing changed: {why}")
+            })?;
+            Ok(read(&root))
+        },
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,7 +236,11 @@ mod tests {
     fn the_presses_on_the_sealed_answers_are_the_windows_alone() {
         // Each is the person's press in their window: a link or a chat that reached one would
         // confirm a device id or free a lost owner's branch for a first claim unseen.
-        for command in ["confirm_device_id", "forget_lost_owner_records"] {
+        for command in [
+            "confirm_device_id",
+            "forget_lost_owner_records",
+            "record_root_git",
+        ] {
             assert!(
                 purlis_session_protocol::ui::WINDOW_ONLY.contains(&command),
                 "{command}"

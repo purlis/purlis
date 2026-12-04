@@ -5378,8 +5378,13 @@ write into this folder cannot make its own text arrive as the person's.
 
 ### `~/.config/purlis/app/anchored-planes/` — the list of anchored planes (outside the plane)
 - **What:** one small file per plane the [registry](#configpurlisappanswerssealed-here--the-planes-sealed-marker-outside-the-plane)
-  holds, named by the plane's anchor key (a digest of its path), whose whole text is the plane's
-  real path. **No secret**: a path the registry holds too. It exists because `purlis hook
+  holds, named by the plane's anchor key (a digest of its path). Its text is a JSON object:
+  `root`, the plane's real path, and `git`, **the record of the plane root's `.git`** (#8761):
+  the identity of the `.git` that stood at the root when it was recorded (its volume's UUID and
+  inode, as a clone key names it; `st_dev` where the volume has no UUID), or the explicit word
+  `none` where no `.git` stood there. A file whose whole text is a path, with no JSON, is one an
+  earlier build wrote: it still says the plane is anchored, and it holds **no record**.
+  **No secret**: a path the registry holds too. It exists because `purlis hook
   pretooluse` and every other process that is not the app has no seal key, so the registry reads
   as unreadable there: this list is how such a process learns a plane is anchored (slice 07b), so
   that a merge it is asked about in one is refused, never judged by the shipped default. A
@@ -5388,11 +5393,32 @@ write into this folder cannot make its own text arrive as the person's.
   `answers/`, not inside it, because anything inside that folder counts as "something is kept".
   A chat's sandbox keeps it from writing here; an unsandboxed chat is not kept from deleting it,
   which is the weakness of every file a process outside the app must trust.
+- **The record of the root's `.git`** is what the committed policy read trusts (#8761). Where a
+  plane is anchored, its committed files are read from the repository at its root only where the
+  `.git` standing there now is the one recorded; where `none` is recorded, only where no `.git`
+  stands there. A `.git` that does not match, a record that is missing or does not read, and a
+  `.git` at the root of a folder inside an anchored plane that holds no record of its own, all
+  read **strict**: a `.git` a chat made at a plane's root never becomes the plane's committed
+  policy. It is not sealed, so the hook and the CLI read it too; the sandbox keeping chats from
+  writing this folder is what makes it hold.
+- **When the record is written:** when the registry first holds the plane (its registration),
+  and again only when the app's own act makes or removes the root's `.git` (Publish making the
+  folder a repository, or taking that back), each only where the record held the `.git` that
+  stood there before the act; or on the person's press of **Record this repository** in the window.
+  Never on an open: a plane the registry already holds whose file has no record keeps none until
+  the press. Save and update keep the root's `.git` folder as it is, so they leave the record
+  alone. The cost: a person's own `git init` at a plane's root after it was registered reads
+  strict, with a Notice, until they press.
 - **Status:** **internal** — **purlis only**.
-- **Tier:** Machine, device-bound, rebuildable — never synced; the app writes the plane's file
-  again at the next commit or open that registers it.
+- **Tier:** Machine, device-bound — never synced. **The list is rebuildable** (the app writes a
+  plane's path again at the next commit or open that registers it); **the record of the root's
+  `.git` is not**: a file deleted and written again at an open holds no record, and the plane
+  reads strict until the person's press records the `.git` again.
 - **Written by:** `purlis_core::secrets::answers::register`, in the app's own process alone,
-  after the registry holds the plane. **Read by:** `answers::anchored_roots`, by the hook.
+  after the registry holds the plane, and `answers::record_root_git` (the person's press) and
+  `answers::follow_own_git_act` (Publish). **Read by:** `answers::anchored_roots`, by the hook;
+  `answers::root_git_as_recorded`, by every committed read (`worktree::link::of_own`,
+  `enforcement::committed_files`).
 
 ### The answer store's anchors — keyring accounts of `purlis-seal`
 - **What:** what keeps the [answer store](#configpurlisappanswersclone-key--the-sealed-answer-store-outside-the-plane)

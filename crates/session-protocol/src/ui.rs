@@ -210,6 +210,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The person's press that forgets the lost owner records (#7748): it frees what they named for
     // a first claim, so only a press in a window makes it, never a link or a chat.
     "forget_lost_owner_records",
+    // The person's press that records the `.git` at the project's folder (#8761): it makes that
+    // repository's committed policy the project's, so only a press in a window makes it, never a
+    // link or a chat.
+    "record_root_git",
     // The timed grant and the Allowed list (M75-21, spec §8.8): what an ask offers, the person's
     // press that allows it for a while, and the list that shows and removes what was allowed.
     // Only the person in their window answers an ask, so no link and no chat reaches them.

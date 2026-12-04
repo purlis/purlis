@@ -12,6 +12,7 @@ export const HOLDS: AnswersShown = {
   import_failed: null,
   notices: [],
   owner_records_lost: false,
+  root_git_unrecorded: false,
   device: { state: "confirmed", id: "01JABCDEFGHJKMNPQRSTVWXYZ0" },
 };
 
@@ -44,4 +45,9 @@ export const IMPORT_FAILED: AnswersShown = {
 export const OWNER_RECORDS_LOST: AnswersShown = {
   ...HOLDS,
   owner_records_lost: true,
+};
+
+export const ROOT_GIT_UNRECORDED: AnswersShown = {
+  ...HOLDS,
+  root_git_unrecorded: true,
 };

@@ -2193,3 +2193,15 @@ fn a_nested_path_through_a_link_is_not_still_a_folder_of_its_own() {
     );
     assert!(!still_a_folder(&real.join("gone")));
 }
+
+#[test]
+fn the_persons_press_records_the_git_standing_at_the_root() {
+    // #8761: a person's own `git init` after registration reads strict until they record it.
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let root = tempfile::tempdir().expect("a plane");
+    rootgit::at_registration(root.path(), true).expect("registered with none");
+    std::fs::create_dir(root.path().join(".git")).expect("their own git init");
+    assert_eq!(root_git_as_recorded(root.path()), Err(DIFFERS));
+    record_root_git(&press(), root.path()).expect("recorded");
+    assert_eq!(root_git_as_recorded(root.path()), Ok(()));
+}

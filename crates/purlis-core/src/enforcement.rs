@@ -1048,6 +1048,13 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
         return answers;
     }
     let every = |answer: Committed| vec![answer; files.len()];
+    // An anchored plane's root `.git` is read only where it is the one purlis recorded (#8761).
+    if let Err(why) = crate::secrets::answers::root_git_as_recorded(root) {
+        return every(Committed::Unread {
+            file: None,
+            why: why.to_owned(),
+        });
+    }
     // Where git does not find and read the `.git` purlis found (a `HEAD` that names nothing,
     // another user's repository, a link purlis will not follow), it does not read as the plane's.
     let Ok(held) = held_repository(root) else {

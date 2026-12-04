@@ -2047,11 +2047,19 @@ fn a_commondir_in_the_planes_own_git_folder_is_never_followed() {
     }
 }
 
+/// What the committed read said, where it read strict for the record of the root's `.git`.
+fn unread_for(root: &Path) -> Option<String> {
+    match committed_text(root, &manifest_names()) {
+        Committed::Unread { file: None, why } => Some(why),
+        _ => None,
+    }
+}
+
 #[test]
-fn a_plane_that_is_its_own_repository_inside_a_larger_one_reads_its_own() {
-    // The inner `.git` here is read as the plane's own whoever made it: a `.git` a chat plants
-    // at a nested or un-versioned plane's root reads the same, until the read holds to the
-    // repository purlis recorded for the plane (#8761).
+fn a_plane_that_is_its_own_repository_inside_an_anchored_one_reads_its_own_only_where_recorded() {
+    // #8761: the inner `.git` is read as the plane's own only where purlis recorded it at the
+    // plane's root; inside an anchored plane, one with no record of its own, one whose record
+    // names none and an anchored plane's file with no record all read strict, whoever made it.
     // #8388: the plane is a clone of its own inside a repository whose committed files are
     // open; and a plane below its repository's top read by git, not in this process, reads its
     // own folder's file, not the top's.
@@ -2065,13 +2073,33 @@ fn a_plane_that_is_its_own_repository_inside_a_larger_one_reads_its_own() {
     )
     .expect("the top's copy");
     committed_repository(top.path());
-    std::fs::write(
-        inner.join("charter.toml"),
-        "[policy]\ntemplate = \"strict\"\n",
-    )
-    .expect("its own file");
+    let own = "[policy]\ntemplate = \"watch\"\n";
+    std::fs::write(inner.join("charter.toml"), own).expect("its own file");
     committed_repository(&inner);
-    assert_eq!(Settings::read(&inner).template, Template::Strict);
+    crate::secrets::answers::recorded_for_test(top.path());
+
+    assert_eq!(
+        unread_for(&inner).as_deref(),
+        Some(crate::secrets::answers::INSIDE)
+    );
+    assert_reads_strict(&inner);
+    crate::secrets::answers::listed_for_test(&inner, None);
+    assert_eq!(
+        unread_for(&inner).as_deref(),
+        Some(crate::secrets::answers::UNRECORDED)
+    );
+    assert_reads_strict(&inner);
+    crate::secrets::answers::listed_for_test(&inner, Some("none"));
+    assert_eq!(
+        unread_for(&inner).as_deref(),
+        Some(crate::secrets::answers::DIFFERS)
+    );
+    assert_reads_strict(&inner);
+    assert!(crate::policy::force::Version::head_sha(&inner).is_none());
+
+    crate::secrets::answers::recorded_for_test(&inner);
+    assert_eq!(manifest_at_head(&inner), Ok(Some(own.to_owned())));
+    assert_eq!(Settings::read(&inner).template, Template::Watch);
 
     let below = tempfile::tempdir().expect("a folder");
     std::fs::write(
@@ -2096,6 +2124,81 @@ fn a_plane_that_is_its_own_repository_inside_a_larger_one_reads_its_own() {
         text,
         Ok(Some("[policy]\ntemplate = \"strict\"\n".to_owned()))
     );
+}
+
+/// A `.git` with no configuration (`HEAD`, `objects/`, `refs/`), as a chat can make one at `root`:
+/// a repository whose one commit holds `committed` as the plane's file. The working file is put
+/// back as it was.
+fn plant_a_config_less_git(root: &Path, committed: &str) {
+    let manifest = root.join("charter.toml");
+    let was = std::fs::read(&manifest).ok();
+    std::fs::write(&manifest, committed).expect("the planted commit's file");
+    for args in [&["init", "-q"][..], &["add", "charter.toml"], &COMMIT] {
+        let ran = git_in(root, args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    let git = root.join(".git");
+    for item in std::fs::read_dir(&git).expect("the planted .git") {
+        let item = item.expect("an item");
+        let name = item.file_name();
+        if !["HEAD", "objects", "refs"].contains(&name.to_str().unwrap_or_default()) {
+            if item.path().is_dir() {
+                std::fs::remove_dir_all(item.path()).expect("gone");
+            } else {
+                std::fs::remove_file(item.path()).expect("gone");
+            }
+        }
+    }
+    match was {
+        Some(was) => std::fs::write(&manifest, was).expect("the working file"),
+        None => std::fs::remove_file(&manifest).expect("no working file"),
+    }
+}
+
+#[test]
+fn a_config_less_git_planted_at_a_nested_planes_root_reads_strict() {
+    // #8761: a nested plane, registered with no `.git` of its own, reads the enclosing
+    // repository's commit at its prefix. A `.git` made at its root afterwards holds a commit of
+    // its maker's: it is not the one recorded (none), so the read is strict, never that commit.
+    let _home = OwnConfigHome::new();
+    let strict = "[policy]\ntemplate = \"strict\"\n";
+    let top = plane(strict, None);
+    let inner = top.path().join("inner");
+    std::fs::create_dir(&inner).expect("the nested plane");
+    std::fs::write(inner.join("charter.toml"), strict).expect("its committed file");
+    committed_repository(top.path());
+    crate::secrets::answers::recorded_for_test(top.path());
+    crate::secrets::answers::recorded_for_test(&inner);
+    assert_eq!(manifest_at_head(&inner), Ok(Some(strict.to_owned())));
+
+    plant_a_config_less_git(&inner, "[policy]\ntemplate = \"open\"\n");
+    assert_eq!(
+        unread_for(&inner).as_deref(),
+        Some(crate::secrets::answers::DIFFERS)
+    );
+    assert_reads_strict(&inner);
+    assert!(crate::policy::force::Version::head_sha(&inner).is_none());
+}
+
+#[test]
+fn a_config_less_git_planted_at_an_un_versioned_planes_root_reads_strict() {
+    // #8761: an anchored plane that is no repository, recorded with no `.git`. A `.git` made at
+    // its root afterwards, holding a commit of its maker's, is not the one recorded: strict.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"strict\"\n", None);
+    crate::secrets::answers::recorded_for_test(root.path());
+    assert!(
+        crate::secrets::answers::root_git_as_recorded(root.path()).is_ok(),
+        "recorded as none, with none there"
+    );
+
+    plant_a_config_less_git(root.path(), "[policy]\ntemplate = \"open\"\n");
+    assert_eq!(
+        unread_for(root.path()).as_deref(),
+        Some(crate::secrets::answers::DIFFERS)
+    );
+    assert_reads_strict(root.path());
+    assert!(crate::policy::force::Version::head_sha(root.path()).is_none());
 }
 
 #[test]

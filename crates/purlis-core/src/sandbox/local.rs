@@ -202,6 +202,32 @@ fn seen(folder: &Path) -> Option<Seen> {
     }
 }
 
+/// **The identity of the `.git` that stands at the plane root `root` now** (#8761), as the record
+/// of it in `app/anchored-planes/` holds it: its volume's UUID and inode as a clone key names them
+/// ([`Seen`]), the `.git` itself never followed. `None` where no `.git` stands there; the error
+/// where one does and cannot be looked at, or this platform says nothing that tells one `.git`
+/// from another. Where there is no inode (not unix), its creation time, which a `.git` made
+/// again does not keep.
+pub(crate) fn root_git_identity(root: &Path) -> Result<Option<String>, ()> {
+    let dot_git = super::real(root).join(".git");
+    let meta = match std::fs::symlink_metadata(&dot_git) {
+        Ok(meta) => meta,
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    #[cfg(unix)]
+    {
+        let _ = meta;
+        seen(&dot_git).map(|seen| Some(seen.identity())).ok_or(())
+    }
+    #[cfg(not(unix))]
+    {
+        let made = meta.created().map_err(|_| ())?;
+        let since = made.duration_since(std::time::UNIX_EPOCH).map_err(|_| ())?;
+        Ok(Some(format!("created:{}", since.as_nanos())))
+    }
+}
+
 /// The UUID of the volume `folder` is on ([`purlis_same_user::volume::uuid_of`]), `dev` its
 /// `st_dev`.
 #[cfg(unix)]
