@@ -1945,6 +1945,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::NotYourBranch => {
             "the push updates a branch this chat has no record of (the person can let it)"
         }
+        Refusal::RefWrite => {
+            "a ref is moved only by a push, never through the API: push with `purlis worktree push`"
+        }
         Refusal::PushOption => "the push carried push options",
         Refusal::BodyUnreadable => "the body was missing, too big or could not be read",
         Refusal::GraphqlParse => "the GraphQL document could not be read as one request",

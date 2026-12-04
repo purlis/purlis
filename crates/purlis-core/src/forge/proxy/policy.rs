@@ -74,6 +74,13 @@ pub enum Refusal {
     /// A push to the default branch, a protected one, a ref that is not a branch, a delete, or a
     /// branch the chat owns but from a tip it did not leave there.
     ProtectedRef,
+    /// **A write to a ref through the API** (#9035): GitHub's `POST git/refs`, a `PATCH` or
+    /// `DELETE` of a ref under `git/refs`, or a GraphQL `createRef`, `updateRef`, `deleteRef` or
+    /// `updateRefs`. It is a push by another name, which would skip the push's own checks, so it
+    /// is refused and the chat is told the way a branch is carried: `purlis worktree push`, or
+    /// `git push` through the chat's route. A tag made this way is still held for the person's
+    /// press ([`super::held::is_a_held_route`]).
+    RefWrite,
     /// An update to a branch that is not protected and that this chat has no record of owning:
     /// no one's, or another chat's. **The one push refusal the person may answer**: an ask in the
     /// window lets this chat push it ([`crate::windowonly::Control::LetChatPush`]); nothing else
@@ -162,6 +169,9 @@ pub enum DispatchRef {
     NotListed,
 }
 
+/// What a chat refused [`Refusal::RefWrite`] is told to do instead (#9035).
+const REF_WRITE_ADVICE: &str = "a ref moves by a push, not through the API: push the branch with `purlis worktree push`, or with `git push` through this chat's forge route, which checks it as the push it is. A tag or a release is the person's to make";
+
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
     #[must_use]
@@ -191,6 +201,7 @@ impl Refusal {
             Self::ProtectedPullHead => Some(
                 "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip). A branch the person pushed for this chat, from a branch folder this chat cut and holds at that very commit, takes only the merge form: `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch`, never a rebase",
             ),
+            Self::RefWrite => Some(REF_WRITE_ADVICE),
             Self::WorkflowDispatch(why) => Some(why.advice()),
             _ => None,
         }

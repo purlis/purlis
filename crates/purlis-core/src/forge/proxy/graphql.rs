@@ -509,6 +509,13 @@ fn named_mutation_refusal(name: &str) -> Refusal {
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
     // `gh pr edit --add-label` and `--add-assignee` (#8677): labels go by id, which REST names
     // by name; assignees go by id, and no route of a chat's sets them.
+    // A ref moved through GraphQL is a push by another name, as REST's `git/refs` is (#9035).
+    if matches!(
+        n.as_str(),
+        "createref" | "updateref" | "deleteref" | "updaterefs"
+    ) {
+        return Refusal::RefWrite;
+    }
     if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
         return Refusal::LabelById;
     }
