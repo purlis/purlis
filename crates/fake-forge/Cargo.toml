@@ -17,6 +17,8 @@ publish = false
 # The listener's `Upstream` seam the fake stands behind, and the fork lock its `git` runs under.
 purlis-core.workspace = true
 serde_json.workspace = true
+# A `Basic` credential is read as git sends it, to find a sentinel inside it.
+base64 = "0.23"
 
 [dev-dependencies]
 tempfile.workspace = true
