@@ -1,0 +1,65 @@
+{
+  "about": "A day as purlis says it (E-7): day and short month within the year it is now where the person is, with the year added otherwise, as app/src/ages.ts's daySaid writes it (en-GB, so September is \"Sept\"). Read by purlis-core's reposmodel::day_said test and by the window's helper beside daySaid (U6). Each case: the zone it is said in, the time said, the time now, and the words.",
+  "cases": [
+    {
+      "zone": "Europe/London",
+      "at": "2026-11-29T10:00:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "29 Nov"
+    },
+    {
+      "zone": "Europe/London",
+      "at": "2025-10-28T10:00:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "28 Oct 2025"
+    },
+    {
+      "zone": "Europe/London",
+      "at": "2026-09-03T10:00:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "3 Sept"
+    },
+    {
+      "zone": "Europe/London",
+      "at": "2026-05-01T00:30:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "1 May"
+    },
+    {
+      "zone": "America/Los_Angeles",
+      "at": "2026-11-30T07:30:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "29 Nov"
+    },
+    {
+      "zone": "America/Los_Angeles",
+      "at": "2026-11-30T08:30:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "30 Nov"
+    },
+    {
+      "zone": "Asia/Tokyo",
+      "at": "2025-12-31T16:00:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "1 Jan"
+    },
+    {
+      "zone": "UTC",
+      "at": "2025-12-31T16:00:00Z",
+      "now": "2026-12-03T15:30:00Z",
+      "said": "31 Dec 2025"
+    },
+    {
+      "zone": "Asia/Tokyo",
+      "at": "2026-12-30T03:00:00Z",
+      "now": "2026-12-31T20:00:00Z",
+      "said": "30 Dec 2026"
+    },
+    {
+      "zone": "UTC",
+      "at": "2026-12-30T03:00:00Z",
+      "now": "2026-12-31T20:00:00Z",
+      "said": "30 Dec"
+    }
+  ]
+}

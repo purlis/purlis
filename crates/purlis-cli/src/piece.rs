@@ -652,6 +652,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                             &purlis_core::forge::Caller::command(),
                         ),
                     ),
+                    open: &purlis_core::prune::by_a_terminal,
                     records: &*records,
                 },
                 &purlis_core::prune::Asker {

@@ -201,6 +201,7 @@ fn broker_asker(root: &Path, number: u32, id: &str, live: &[(&str, u32)]) -> Ask
         persona: None,
         harnessed: true,
         unsandboxed: true,
+        open: crate::gitbroker::Open::FromAsker,
         roots_git_held: false,
         unreadable: Vec::new(),
         config: None,

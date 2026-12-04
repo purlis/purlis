@@ -21,7 +21,7 @@ const HOLD: Duration = Duration::from_millis(100);
 /// order, which is all the cache relies on: a poll's walk can reach a marker made after a
 /// change before it reaches the change, so a marker's event is held back a few polls; and a
 /// marker removed between a poll's listing and its look at it is an error, not a removal.
-fn polled(
+pub(crate) fn polled(
     events: std::sync::mpsc::Sender<notify::Event>,
 ) -> Option<Box<dyn notify::Watcher + Send>> {
     let config = poll_config();
