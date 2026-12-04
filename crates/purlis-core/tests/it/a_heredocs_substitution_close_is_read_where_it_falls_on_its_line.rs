@@ -1,0 +1,159 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A heredoc's substitution is read through each of its closes, in time proportional to the
+//! command's length** (#8941).
+//!
+//! The layout reads each heredoc opened inside substitutions on through their closes. It reads
+//! each close of the header's substitutions, up to the outermost, where it falls on its line,
+//! whatever the line opens after it. And a reading of the lines after one header is kept for the
+//! next, so a substitution that spans many heredocs is read to its close once, not once for
+//! each.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use purlis_core::heredoc::{LayoutLine, heredoc_layout};
+
+/// A shape: its name, and the command at a given size in bytes.
+type Shape = (&'static str, Box<dyn Fn(usize) -> String>);
+
+/// `unit` repeated to about `bytes`.
+fn fill(unit: &str, bytes: usize) -> String {
+    unit.repeat(bytes / unit.len() + 1)
+}
+
+/// How long `heredoc_layout` takes on `cmd`, on a thread of its own: the layouts a thread has
+/// read are kept on it, so a reading on the test's thread could be a memo's answer.
+fn cold(cmd: &str) -> Duration {
+    let cmd = cmd.to_owned();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let began = Instant::now();
+        let layout = heredoc_layout(&cmd);
+        tx.send((began.elapsed(), layout.len()))
+            .expect("the test waits for it");
+    })
+    .join()
+    .expect("the layout does not panic");
+    let (took, lines) = rx.recv().expect("one reading");
+    assert!(lines > 0);
+    took
+}
+
+/// The faster of two cold readings, so a moment of load on the machine is not the measure.
+fn time(cmd: &str) -> Duration {
+    cold(cmd).min(cold(cmd))
+}
+
+#[test]
+fn heredocs_in_substitutions_are_laid_out_in_time_proportional_to_their_length() {
+    purlis_core::unsteered!();
+    let shapes: [Shape; 6] = [
+        (
+            "closed and reopened on one line",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E'\n-n\nE\n)\" ", b)),
+        ),
+        (
+            "closed and reopened in backticks",
+            Box::new(|b| fill("git commit -m \"`cat <<'E'\n-n\nE\n`\" ", b)),
+        ),
+        (
+            "closed, then reopened after a semicolon",
+            Box::new(|b| {
+                fill(
+                    "x=\"$(cat <<'E'\n-n\nE\n)\"; y=\"$(true)\"; git commit -m \"$(cat <<'E'\n-n\nE\n)\" ",
+                    b,
+                )
+            }),
+        ),
+        (
+            "nested, an inner one closed and another opened, the outer closed after",
+            Box::new(|b| fill("echo \"$(echo $(cat <<'E'\nx\nE\n) $(true\n))\" | wc; ", b)),
+        ),
+        (
+            "one substitution around many heredocs",
+            Box::new(|b| format!("echo \"$({})\" | wc", fill("cat <<'E'\nx\nE\n", b))),
+        ),
+        (
+            "one substitution around many substitutions with a heredoc each",
+            Box::new(|b| format!("echo \"$({})\" | wc", fill("x=$(cat <<'E'\nx\nE\n)\n", b))),
+        ),
+    ];
+    for (shape, line) in shapes {
+        // Four times the command may take a little over four times as long; read at the square
+        // of its length, the larger took about sixteen times the smaller (6 s to 30 s at 32 KB
+        // in a debug build).
+        let (small, large) = (line(8 * 1024), line(32 * 1024));
+        let (t_small, t_large) = (time(&small), time(&large));
+        assert!(
+            t_large < t_small * 8 + Duration::from_millis(100),
+            "{shape}: 8 KB took {t_small:?}, 32 KB took {t_large:?}"
+        );
+    }
+}
+
+/// Every line of the layout but its text, which is not the same on the close's line.
+fn shape(layout: &[LayoutLine]) -> Vec<LayoutLine> {
+    layout
+        .iter()
+        .map(|l| LayoutLine {
+            text: String::new(),
+            ..l.clone()
+        })
+        .collect()
+}
+
+/// Whether every body line of `cmd`'s layout is one a shell runs, fed to it.
+fn body_runs(cmd: &str) -> bool {
+    let layout = heredoc_layout(cmd);
+    let body: Vec<&LayoutLine> = layout.iter().filter(|l| l.body).collect();
+    !body.is_empty() && body.iter().all(|l| l.executed && l.fed && !l.drop)
+}
+
+/// The body each case's heredoc holds: a harmless line.
+const BODY: &str = "echo hello";
+
+#[test]
+fn a_heredoc_s_body_is_read_through_every_substitution_close() {
+    purlis_core::unsteered!();
+    // A line that closes the header's substitution and opens another: laid out as the command
+    // that opens nothing after the close.
+    for (alone, reopened) in [
+        (
+            format!("echo \"$(cat <<'E'\n{BODY}\nE\n)\" | bash"),
+            format!("echo \"$(cat <<'E'\n{BODY}\nE\n)\" | bash; x=$(true\n)"),
+        ),
+        (
+            format!("echo \"`cat <<'E'\n{BODY}\nE\n`\" | bash"),
+            format!("echo \"`cat <<'E'\n{BODY}\nE\n`\" | bash; x=`true\n`"),
+        ),
+    ] {
+        let (a, r) = (heredoc_layout(&alone), heredoc_layout(&reopened));
+        assert_eq!(
+            shape(&r[..a.len()]),
+            shape(&a),
+            "{reopened:?} is laid out as {alone:?} is"
+        );
+        assert!(body_runs(&alone), "{alone:?}");
+    }
+    // Substitutions around the header's, and ones it opens itself, closed on later lines: each
+    // close is read, up to the outermost, and the pipeline it goes on into runs the body.
+    for cmd in [
+        format!("echo \"$(echo $(cat <<'E'\n{BODY}\nE\n) $(true\n))\" | bash"),
+        format!("echo $(echo $(cat <<'E'\n{BODY}\nE\n) $(true\n)) | bash"),
+        format!("echo \"$(echo \"$(cat <<'E'\n{BODY}\nE\n)\" $(true\n))\" | bash"),
+        format!("echo \"$(echo \"$(cat <<'E'\n{BODY}\nE\n)\"\n)\" | bash"),
+        format!("echo \"$(cat <<'E'; x=$(true\n{BODY}\nE\n)\n)\" | bash"),
+    ] {
+        assert!(body_runs(&cmd), "{cmd:?}: {:?}", heredoc_layout(&cmd));
+        // And where no close goes on into a program that runs text, no body is fed to one.
+        let counted = cmd.replace("| bash", "| wc -l");
+        assert!(
+            heredoc_layout(&counted).iter().all(|l| !l.fed),
+            "{counted:?}: {:?}",
+            heredoc_layout(&counted)
+        );
+    }
+}
