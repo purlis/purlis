@@ -1130,8 +1130,17 @@ pub trait SessionHost: Send + Sync {
     /// **`tell` is told once program `program`, run over this host's link, ends** (#8680), or
     /// the link ends with its host. The link is never held or dialled again for it (#8733): where
     /// none is open now, the end is followed over the next one opened (#8805).
-    fn when_a_program_ends(&self, program: &str, tell: Box<dyn FnOnce() + Send>) {
-        let _ = (program, tell);
+    ///
+    /// `listed_on` is the runner the host that listed the program reached, where it said
+    /// ([`LeftBrowser::listed_on`]): one followed while no link is open is told as that runner
+    /// goes (#8875).
+    fn when_a_program_ends(
+        &self,
+        program: &str,
+        listed_on: Option<&crate::hostedsessions::RunnerName>,
+        tell: Box<dyn FnOnce() + Send>,
+    ) {
+        let _ = (program, listed_on, tell);
     }
 }
 
@@ -1143,6 +1152,11 @@ pub struct LeftBrowser {
     /// The draining runner of `pool` it runs on, as `<pool>/<runner>` (#8484): reached by its own
     /// name, not the pool's, whose runner is another now. None on the pool's runner now.
     pub runner: Option<String>,
+    /// The runner the link the host listed it over reached, by its name in its pool, where the
+    /// host said (`HostLink::reached_runner`, #8875): the one it runs on, which a follower of its
+    /// end waits after while no link is open. A runner's name alone, never the pool's or
+    /// `<pool>/<runner>` as `runner` is (#8885).
+    pub listed_on: Option<crate::hostedsessions::RunnerName>,
     pub browser: purlis_session_protocol::session::HeldProgram,
 }
 
@@ -2432,6 +2446,7 @@ pub(crate) mod pretend {
                 .map(|browser| crate::host::LeftBrowser {
                     pool: None,
                     runner: None,
+                    listed_on: None,
                     browser,
                 })
                 .collect()

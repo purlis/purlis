@@ -5549,6 +5549,15 @@ fn main() -> ExitCode {
     if let Some(code) = purlis_core::sandbox::sshproxy::proxy_if_asked() {
         std::process::exit(code);
     }
+    // Started by the sweep's queue as a deleting child (A4.1, #8159): the hidden
+    // `purlis _delete-removed <mark>`, with its environment cleared. It takes the mark's lock,
+    // deletes what the mark's record allows, and exits, before anything else of the command
+    // runs; before the panic exit below too, whose 70 the queue reads as the background
+    // wrapper's refusal.
+    #[cfg(unix)]
+    if let Some(code) = purlis_core::sweep::child::delete_if_asked() {
+        std::process::exit(code);
+    }
     // FIRST, before anything that could panic, argv and clap included: a guard that crashed
     // must refuse the tool call, not allow it (#349).
     if is_a_pretooluse_call(&std::env::args_os().collect::<Vec<_>>()) {
