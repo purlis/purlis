@@ -245,7 +245,7 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
                 match w.push.check(&w.chat, &push) {
                     PushVerdict::Forward => {}
                     PushVerdict::Refuse(why) | PushVerdict::Held(why) => {
-                        return gate_refused(&mut framed.stream, &rh.target, &body, &why);
+                        return write_answer(&mut framed.stream, 403, &message(&why));
                     }
                 }
             }
