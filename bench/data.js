@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796391946494,
+  "lastUpdate": 1796396680017,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68628,6 +68628,48 @@ window.BENCHMARK_DATA = {
             "value": 102.217706,
             "unit": "ms",
             "extra": "median of 5 runs: 101.373, 102.095, 102.218, 102.411, 102.550 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "376e9e64dcbab628082a69e640b856232e0b8610",
+          "message": "Scrubber follow-ups before A7b: a glued TLD suffix, nested escapes in linear time, quoted query anchors, telling-key edges (#8948) (#8962)\n\n* Verified forge A6a: the capture scrubber, fail-closed (#8836)\n\nfake_forge::scrub keeps a capture's step to its status, the declared\nprojection and the header allowlist (Content-Type, Link, Location,\nX-OAuth-Scopes). A projection that ends on an object or a list, or meets\na shape it did not declare, is refused. One check aborts on the nightly\ntoken's value, GitHub and GitLab token shapes, signed query strings,\ncredential headers and any e-mail that is not a noreply one, reading each\nstring as it is, URL-decoded, base64-decoded and as nested JSON. A\ncapture is written only through Capture::to_checked_json, and the PR test\nholds crates/fake-forge/captures/**, the client captures and the contract\nrecordings to the same check. Test addresses and tokens are put together\nat run time, so the source holds none as a literal.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M904J9WYAJTG3CWHG0HDRRHE\nPurlis-Persona: steward\n\n* Verified forge A6a round 2: the scrubber reads wrapped and misaligned base64, refuses secret keys, JWTs, query and URL credentials, and passes prose (#8836)\n\nThe review of #8933 found the check half leaking and over-refusing:\n\n- base64 is read with wrapped lines joined (the contents API's 60 columns), at all four\n  offsets and split at / - _, so a token behind blob_, id- or refs/ is read\n- any string under a key ending in token/secret/password/passwd/private_key/credential(s) is\n  refused, except a fixture's lowercase-words stand-in (minted-for-api)\n- JWTs, jwt=, code=, client_secret=, password=, key=, the GitLab session cookie,\n  ://user:pass@, GitLab's runner GR1348941 prefix, glrt- at any length and x_glcbt- are refused\n- e-mail is Unicode-aware; noreply, reserved TLDs and git@ remotes are exceptions only as\n  they truly are; versions, @2x.png, .internal and .local pass\n- past four layers, text that still decodes is refused; hex, HTML entities and \\u escapes\n  are read; any twelve characters of the nightly token are the token\n- prose passes: basic settings, Authorization: required, laughs_at, page_token=\n- no capture type is Serialize: to_checked_json(&str) and to_blessed_json are the only\n  writers; check_capture_text also checks the raw text (duplicate keys)\n- the tree check refuses a stray file among the recordings and a missing or empty corpus\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90606GBPFPRDKTQVHS4J7CW\nPurlis-Persona: steward\n\n* Verified forge A6a round 3: the scrubber passes random values, refuses glued tokens, …_token= queries and duplicate keys (#8836)\n\nRound 3 of the capture scrubber after the re-review of #8938: the e-mail\nrule reads only text decodings with a TLD of two letters or more; glued\nGitHub/GitLab tokens are refused from twenty characters; query names ending\nin token, plus secret, password, api_key and hmac, are credentials; telling\nkeys with empty or boolean values pass; duplicate JSON keys are refused;\nescapes cost no decoding layer; wrapped base64 and colon hex are read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90AE5BX1QYB4EB2CVE6KRCE\nPurlis-Persona: steward\n\n* Scrubber follow-ups before A7b: a glued TLD suffix, nested escapes in linear time, quoted query anchors, telling-key edges (#8948)\n\n- An address with a suffix glued after its TLD (realcorp.io-notes, .io2) is judged by the\n  TLD's leading letters; a hex digest or a version (a label of digits before it) still passes.\n- Escapes nested in each other are re-read at the same depth at most 8 times, then cost a\n  layer: a 100 KB %2525...41 string is refused in 0.5 s, where it overflowed the stack.\n- A query credential after a quote, an apostrophe or a bracket is anchored.\n- Telling keys: single-quoted (Python) and YAML keys in text, a value or plaintext at any\n  object depth under one, and a $-prefixed random value is no stand-in.\n- captures/README.md: an address in a mostly-binary decoding is not checked, and why a\n  duplicate key in text that is not wholly JSON hides nothing.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90G9RBP51E1635RVB3M8PH1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T14:06:32Z",
+          "tree_id": "baaac4ce2d39f11282c0e9b8d3542eb397da13fe",
+          "url": "https://github.com/purlis/purlis/commit/376e9e64dcbab628082a69e640b856232e0b8610"
+        },
+        "date": 1796396672596,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.716283,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.708, 0.714, 0.716, 0.719, 0.719 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.623070499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.384, 16.427, 16.623, 16.710, 16.887 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0899585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.602, 101.899, 102.090, 102.236, 102.326 ms"
           }
         ]
       }
