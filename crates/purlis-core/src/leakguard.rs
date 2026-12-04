@@ -2781,13 +2781,12 @@ fn joined(
                 pypath::join(here, dest)
             };
             // Kept as `normpath` spells it, so a run of `cd ../a` with a read after each does
-            // not grow the place each read is joined onto (#8742): unless the shell decides a
-            // part of it, which `..` must not cancel, or it names a vault as written, which the
-            // normal spelling may not.
-            let joined = if joined.is_empty()
-                || joined.contains(['$', '`', '*', '?', '['])
-                || names_a_vault_path(&joined)
-            {
+            // not grow the place each read is joined onto (#8742): unless it names a vault as
+            // written, which the normal spelling may not. A part the shell decides is never
+            // climbed out of, but what follows it is ([`normalised`], round 4): a run taken out
+            // below a glob or an expansion is climbed one segment at a time, as below a plain
+            // folder, and not read later as one segment by a `normpath` that cannot count it.
+            let joined = if joined.is_empty() || names_a_vault_path(&joined) {
                 joined
             } else {
                 normalised(&joined)
@@ -2827,8 +2826,15 @@ fn elided(seg: &str) -> Option<usize> {
 /// `path` as `normpath` spells it, a run [`shortened`] took out read as the plain segments it
 /// stands for (#8742 round 3): a `..` climbs out of one of them, not out of the whole run, so a
 /// run of `cd ..` after a deep move lands where the shell does.
+///
+/// A segment the shell decides (a glob, an expansion, or the [`CUT`] that stands for one) is
+/// never climbed out of (#8742 round 4): it may stand for more than one folder, or for none, so
+/// a `..` right after it is kept as written. The plain and elided segments after it are still
+/// climbed, as the shell climbs them, so a deep move below a glob or an expansion, climbed back
+/// up in any grouping, lands on that glob or expansion: the place keeps the head that may be
+/// the state folder, and no later reader counts a run taken out as one segment.
 fn normalised(path: &str) -> String {
-    if !path.contains(ELIDED) {
+    if !path.contains(ELIDED) && !path.contains(SHELL_DECIDES) {
         return pypath::normpath(path);
     }
     let slashes = if path.starts_with("//") && !path.starts_with("///") {
@@ -2848,6 +2854,7 @@ fn normalised(path: &str) -> String {
                         comps.pop();
                     }
                 }
+                Some(last) if last.contains(SHELL_DECIDES) => comps.push("..".to_owned()),
                 Some(last) if last != ".." => {
                     comps.pop();
                 }
@@ -4165,6 +4172,121 @@ mod tests {
             let _ = forge_file_operands("gh", &argv);
             let _ = forge_file_operands("glab", &argv);
             let _ = is_charter(&prog, &argv);
+        }
+    }
+
+    /// The place [`joined`] keeps after each of `moves`, made on the line `line` from where the
+    /// shell starts.
+    fn place_after(line: &str, moves: &[&str]) -> Vec<String> {
+        let sources = Sources::of_text(line);
+        let bound = Line::of(line, "").bound;
+        let mut heres: Result<Vec<String>, paramword::Unread> = Ok(vec![String::new()]);
+        for dest in moves {
+            heres = joined(&heres, dest, &sources, bound);
+        }
+        heres.expect("a place")
+    }
+
+    /// **A `..` climbs out of a run [`shortened`] took out even below a part the shell decides,
+    /// and never out of that part** (#8742 round 4): a glob or an expansion may stand for more
+    /// than one folder, so a climb right after it is kept as written, but the plain segments
+    /// after it are the shell's own text to climb.
+    #[test]
+    fn normalised_climbs_plain_and_elided_segments_but_never_a_part_the_shell_decides() {
+        for (path, want) in [
+            (".c*/app/\u{1}2/guarded/x/y/../../../../../..", ".c*"),
+            ("\"$d\"/a/\u{1}2/d/e/f/../../../../../..", "\"$d\""),
+            ("$d/a/b/c/d/../../../..", "$d"),
+            (".p*/a/b/c/d/../..", ".p*/a/b"),
+            ("x*/../a", "x*/../a"),
+            ("$d/a/../..", "$d/.."),
+            ("$(pwd)/../a/./b//c/..", "$(pwd)/../a/b"),
+            ("a/[b]/../c", "a/[b]/../c"),
+            // A place with nothing the shell decides is spelt as `normpath` spells it.
+            ("a/b/../../../c", "../c"),
+            ("/a/../../b", "/b"),
+            ("//a/./b/..", "//a"),
+            ("", "."),
+        ] {
+            assert_eq!(normalised(path), want, "{path}");
+        }
+    }
+
+    /// **A place whose head the shell decides keeps it through any spelling of climbs** (#8742
+    /// round 4): grouped, mixed or one at a time, a deep move below a glob or an expansion
+    /// climbed back up lands on that glob or expansion, as the shell does, and not above it.
+    #[test]
+    fn a_place_whose_head_the_shell_decides_keeps_it_through_grouped_climbs() {
+        for (moves, want) in [
+            (&[".c*/a/b/c/d", "../..", "../.."][..], ".c*"),
+            (&[".p*/a/b/c/d/e", "../..", "../..", ".."][..], ".p*"),
+            (
+                &[
+                    ".c*/app/tools/steward/guarded/x/y",
+                    "../..",
+                    "../..",
+                    "../..",
+                ][..],
+                ".c*",
+            ),
+            (&["$d/a/b/c/d/e/f", "../..", "../..", "../.."][..], "$d"),
+            (&[".c*/a/b/c/d/e/f", "../../..", "../..", ".."][..], ".c*"),
+            (&[".c*/a/b/c/d", "../..", "x", "../..", ".."][..], ".c*"),
+            (
+                &[
+                    ".c*/a/b/c/d/e/f/g/h/i",
+                    "../..",
+                    "../..",
+                    "../..",
+                    "../..",
+                    "..",
+                ][..],
+                ".c*",
+            ),
+            (&["$d/a/b/c/d", "..", "..", "..", "..", ".."][..], "$d/.."),
+        ] {
+            let line = moves
+                .iter()
+                .map(|dest| format!("cd {dest}; "))
+                .collect::<String>();
+            let places = place_after(&line, moves);
+            assert_eq!(places.first().map(String::as_str), Some(want), "{line}");
+        }
+    }
+
+    /// The bound a place keeps holds for a place with a glob in front, as for a plain one
+    /// (#8742 round 4): a long run of grouped climbs below a glob leaves a place no longer than
+    /// its head.
+    #[test]
+    fn bounded_keeps_a_climbed_place_below_a_glob_short() {
+        let deep = format!("x*/{}", "a/".repeat(80));
+        let line = format!("cd {deep}; {}", "cd ../..; ".repeat(40));
+        let mut moves = vec![deep.as_str()];
+        moves.extend(std::iter::repeat_n("../..", 40));
+        let places = place_after(&line, &moves);
+        assert_eq!(places.first().map(String::as_str), Some("x*"), "{line}");
+    }
+
+    /// **The arms refuse a read of a secret from a place whose head could be the state folder,
+    /// however the climbs back up to it are grouped** (#8742 round 4).
+    #[test]
+    fn a_read_after_grouped_climbs_below_a_state_glob_is_refused_by_the_arms() {
+        for cmd in [
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; cat vaults/f.json",
+            "cd .p*/a/b/c/d; cd ../..; cd ../..; cat vaults/f.json",
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; cd v*; cat f.json",
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; ln -s . /tmp/w",
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; ln -s v* /tmp/w",
+            "cd .c*/app/tools/steward/guarded/x/y; cd ../..; cd ../..; cd ../..; cat v*/f.json",
+            "cd \"$d\"/a/b/c/d/e/f; cd ../..; cd ../..; cd ../..; cat vaults/f.json",
+            "cd .c*/a/b/c/d/e; cd ../..; cd ../..; cd ..; cat vaults/f.json",
+            "cd .c*/a/b/c/d/e/f/g; cd ../..; cd ../..; cd ../..; cd ..; cat vaults/f.json",
+            "cd .c*/a/b/c/d/e/f; cd ../../..; cd ../..; cd ..; cat vaults/f.json",
+        ] {
+            assert!(
+                read_by_the_arms(cmd, "", Path::new("/nonexistent-plane-state")).is_some(),
+                "{cmd}"
+            );
         }
     }
 }

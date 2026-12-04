@@ -696,14 +696,30 @@ fn moves_back_up_a_long_run_of_moves_land_where_the_shell_does() {
         "cd dev.purlis.app; ".repeat(60),
         "cd ..; ".repeat(60)
     );
+    // Below a glob that may be the state folder, a run of moves climbed back two at a time
+    // (#8742 round 4): short enough that the guard still spells the place out, past the run it
+    // takes out, and through globs. Real zsh and bash print the secret for both.
+    let glob_head_pairs = format!(
+        "cd .c*; {}{}cat v*/f.json",
+        "cd a/b; ".repeat(10),
+        "cd ../..; ".repeat(10)
+    );
+    let glob_head_globs = format!(
+        "cd .c*; {}{}cat v*/f.json",
+        "cd x*/a; ".repeat(30),
+        "cd ../..; ".repeat(30)
+    );
     let passed = not_refused(
         &[
             "cd .charter/workspaces/a/b/c; cd ..; cd ..; cd ..; cd ..; cat vaults/f.json",
             "cd .purlis/workspaces/a/b/c; cd ..; cd ..; cd ..; cd ..; cat v*/f.json",
             "cd .charter/workspaces/a/b/c/d/e; cd ../..; cd ../..; cd ../..; cat vaults/f.json",
+            "cd .p*/a/b/a/b/a/b; cd ../..; cd ../..; cd ../..; cat vaults/f.json",
             &deep_globs,
             &deep_plain,
             &named,
+            &glob_head_pairs,
+            &glob_head_globs,
         ],
         root.path(),
     );
@@ -718,6 +734,50 @@ fn moves_back_up_a_long_run_of_moves_land_where_the_shell_does() {
         passed.is_empty(),
         "not refused from the state folder: {passed:#?}"
     );
+}
+
+/// **A place whose head the shell decides keeps "may be inside the state folder" through any
+/// spelling of climbs** (#8742 round 4). A move into a folder a glob or an expansion names,
+/// deep below it, then climbed back up two at a time (or two at a time and one more), lands
+/// where real zsh and bash land: in the state folder, where a read of its secrets, or a link to
+/// it, is refused, as it is when the climbs are spelt one or three at a time.
+#[test]
+fn a_place_the_shell_decides_keeps_the_state_folder_through_grouped_climbs() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let passed = not_refused(
+        &[
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; cat vaults/f.json",
+            "cd .p*/a/b/c/d; cd ../..; cd ../..; cat vaults/f.json",
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; cd v*; cat f.json",
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; ln -s . /tmp/w",
+            "cd .c*/a/b/c/d; cd ../..; cd ../..; ln -s v* /tmp/w",
+            "cd .c*/app/tools/steward/guarded/x/y; cd ../..; cd ../..; cd ../..; cat v*/f.json",
+            // Below an expansion, climbed back to it: a word that names a secret's entry by its
+            // whole name is read as from the state folder. A glob read from there (`v*/f.json`)
+            // is the ceiling every spelling of the climb shares with `cd "$d"; cat v*/f.json`: a
+            // word the shell completes from a folder it decides is the sandbox's.
+            "cd \"$d\"/a/b/c/d/e/f; cd ../..; cd ../..; cd ../..; cat vaults/f.json",
+            // An odd depth, the last climb on its own.
+            "cd .c*/a/b/c/d/e; cd ../..; cd ../..; cd ..; cat vaults/f.json",
+            "cd .c*/a/b/c/d/e/f/g; cd ../..; cd ../..; cd ../..; cd ..; cat vaults/f.json",
+            "cd .c*/a/b/c/d/e/f/g/h/i; cd ../..; cd ../..; cd ../..; cd ../..; cd ..; cat vaults/f.json",
+            // Climbs of every size mixed in one line.
+            "cd .c*/a/b/c/d/e/f; cd ../../..; cd ../..; cd ..; cat vaults/f.json",
+            "cd .c*/a/b/c/d; cd ../..; cd x; cd ../..; cd ..; cat vaults/f.json",
+        ],
+        root.path(),
+    );
+    assert!(passed.is_empty(), "not refused: {passed:#?}");
+    let refused = refused(
+        &[
+            "cd src*/a/b/c/d; cd ../..; cd ../..; cat README.md",
+            "cd \"$d\"/a/b/c/d/e/f; cd ../..; cd ../..; cd ../..; cat Cargo.toml",
+            "cd .c*/a/b/c/d; cd ../..; cat notes.md",
+        ],
+        root.path(),
+    );
+    assert!(refused.is_empty(), "refused: {refused:#?}");
 }
 
 /// The ordinary lines beside #8742's round 3: long runs of moves up, into folders the shell

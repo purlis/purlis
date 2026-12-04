@@ -484,6 +484,10 @@ on the round's base and on the round. An earlier draft moved two rows' `lr`, a `
 substitution's output from the probe directory that is the state folder; a place that begins
 with an expansion is now not read from the call's own directory, and both rows are back.
 
+Round 4 of #8742 (a place below a glob or an expansion is kept normalised, climbing the plain
+segments after the part the shell decides but never that part) moved no recorded row either:
+the mismatch list is the same on round 3 and on round 4.
+
 ## The session recording
 
 Re-record with:

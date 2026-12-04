@@ -274,6 +274,16 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "moves into a folder holding the state folder's letters, each before a read",
             Box::new(|b| fill("cd dev.purlis.app; cat b; ", b)),
         ),
+        // Below a glob or an expansion, deep, climbed back two at a time: the place stays
+        // normal, so a read does not read the climbs again (#8742 round 4).
+        (
+            "moves deep below a glob and climbs back two at a time, each before a read",
+            Box::new(|b| fill("cd x*/a/b/c/d; cd ../..; cd ../..; cat b; ", b)),
+        ),
+        (
+            "moves deep below an expansion and climbs back two at a time, each before a read",
+            Box::new(|b| fill("cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ", b)),
+        ),
         (
             "a program a default writes, again and again",
             Box::new(|b| fill("${x:-git} status; ", b)),
@@ -1055,6 +1065,15 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         (
             "into the state folder's letters",
             "cd dev.purlis.app; cat b; ",
+        ),
+        // Deep below a glob or an expansion, climbed back two at a time (#8742 round 4).
+        (
+            "below a glob, two climbs at a time",
+            "cd x*/a/b/c/d; cd ../..; cd ../..; cat b; ",
+        ),
+        (
+            "below an expansion, two climbs at a time",
+            "cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ",
         ),
     ] {
         let time = |bytes: usize| {

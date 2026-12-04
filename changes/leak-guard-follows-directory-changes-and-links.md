@@ -10,7 +10,9 @@
   the places known stay where the shell may stand. A call that already stands inside the state
   folder reads its relative paths from there, and `~-`, `$OLDPWD`, `~+` and `$PWD` from where
   the shell stood or stands, not from a wrapper's `-C`. A long run of moves is read in time
-  proportional to the line. Past a few dozen folders, the guard stops spelling out the start of
+  proportional to the line. Moves back up from deep below a folder a glob or an expansion
+  names land where the shell does, however the climbs are grouped, so that folder is still read
+  as one that may be the state folder. Past a few dozen folders, the guard stops spelling out the start of
   the place, and reads a later word as it reads one from a folder it cannot know, or as one from
   the state folder where the folders it stopped spelling might lead there.
 - The known cost of reading a folder that cannot be known: from there, a read whose first
