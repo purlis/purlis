@@ -135,12 +135,14 @@ fn a_chats_doors_carry_at_most_their_cap_of_connections_at_once() {
 
     let held: Vec<_> = (0..most)
         .map(|_| {
-            let gh = UnixStream::connect(&inputs.gh_socket).unwrap();
+            let mut gh = UnixStream::connect(&inputs.gh_socket).unwrap();
+            gh.write_all(b"GET /user HTTP/1.1\r\n\r\n").unwrap();
             let stream = told.recv_timeout(Duration::from_secs(5)).expect("a stream");
             (gh, stream)
         })
         .collect();
-    let over = UnixStream::connect(&inputs.gh_socket).unwrap();
+    let mut over = UnixStream::connect(&inputs.gh_socket).unwrap();
+    let _ = over.write_all(b"GET /user HTTP/1.1\r\n\r\n");
 
     assert!(ended_unix(over), "one over the cap is ended");
     assert!(
