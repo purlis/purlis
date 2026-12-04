@@ -970,11 +970,14 @@ fn a_squash_merged_branch_reads_as_landed_and_its_folder_goes_while_the_branch_s
 }
 
 #[test]
-fn a_task_folder_git_removed_outside_purlis_reads_as_gone_and_its_merged_branch_goes() {
+fn a_task_folder_git_removed_outside_purlis_reads_as_gone_keeps_its_record_and_its_fast_forwarded_branch_goes()
+ {
     purlis_core::unsteered!();
     // #8905: the person removed finished task folders with plain `git worktree remove --force`.
-    // The record still names the folder: it reads as gone, a tidy runs nothing in it and
-    // fails on nothing, and the branch left behind is read and deleted where it merged.
+    // The record still names the folder: it reads as gone, a tidy runs nothing in it, fails on
+    // nothing and keeps the record, and the branch left behind, fast-forwarded into main, is
+    // read as merged and deleted by `delete_left_branch`. A squash merge, and prune's own pass
+    // over such a folder, are not covered here; tidying the record is #8927.
     let f = support::plane_with_clone("api");
     let iso = Isolated::default();
     let id = dispatchrecord::mint();
