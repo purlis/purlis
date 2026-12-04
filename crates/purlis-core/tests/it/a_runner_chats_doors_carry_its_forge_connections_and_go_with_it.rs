@@ -97,17 +97,23 @@ fn a_chats_doors_carry_each_connection_to_the_window_and_go_once_dropped() {
     assert!(TcpStream::connect_timeout(&door, Duration::from_millis(500)).is_err());
 }
 
-/// Whether `stream`'s peer ended it within a few seconds: an end read, not a wait that ran out.
+/// Whether `stream`'s peer ended it within a few seconds: an end or a reset read (a socket
+/// closed with a head still unread in it is reset), not a wait that ran out.
 fn ended_unix(mut stream: UnixStream) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut rest = Vec::new();
-    stream.read_to_end(&mut rest).is_ok()
+    ended(stream.read_to_end(&mut Vec::new()))
 }
 
 fn ended_tcp(mut stream: TcpStream) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut rest = Vec::new();
-    stream.read_to_end(&mut rest).is_ok()
+    ended(stream.read_to_end(&mut Vec::new()))
+}
+
+fn ended(read: std::io::Result<usize>) -> bool {
+    !matches!(
+        read.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+    )
 }
 
 #[test]
