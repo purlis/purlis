@@ -102,6 +102,16 @@ const WORDCHARS: &str = concat!(
     "~-./*?=",
 );
 
+/// Whether `c` is one of [`WORDCHARS`], read without searching the table for an ASCII
+/// character, which is nearly every character the lexer reads (#8790).
+fn is_wordchar(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphanumeric() || matches!(c, '_' | '~' | '-' | '.' | '/' | '*' | '?' | '=')
+    } else {
+        WORDCHARS.contains(c)
+    }
+}
+
 /// How a glued run breaks into the SHELL'S OWN tokens — `_OPERATOR_SPLIT_RE`, in the
 /// alternation's own order, because a regex alternation takes the FIRST alternative that matches
 /// and not the longest.
@@ -415,7 +425,9 @@ struct Lexer {
     cfg: Cfg,
     instream: NewlineKeepingStream,
     state: St,
-    token: Vec<char>,
+    /// The token being read. One buffer for the whole line, cleared at each token's end, so a
+    /// token costs one allocation, its own text, rather than one for each time it grows (#8790).
+    token: String,
     pushback_chars: Vec<char>,
     bare: bool,
     start: isize,
@@ -528,7 +540,7 @@ impl Lexer {
                 i: 0,
             },
             state: St::Space,
-            token: Vec::new(),
+            token: String::new(),
             pushback_chars: Vec::new(),
             bare: true,
             start: -1,
@@ -661,18 +673,21 @@ impl Lexer {
                         escapedstate = St::Word;
                         self.before_esc = (self.bare, self.start);
                         self.set_state(St::Esc(c));
-                    } else if WORDCHARS.contains(c) {
-                        self.token = vec![c];
+                    } else if is_wordchar(c) {
+                        self.token.clear();
+                        self.token.push(c);
                         self.set_state(St::Word);
                     } else if self.cfg.punctuation.contains(c) {
-                        self.token = vec![c];
+                        self.token.clear();
+                        self.token.push(c);
                         self.set_state(St::Punct);
                     } else if QUOTES.contains(c) {
                         self.set_state(St::Quote(c));
                     } else {
                         // `whitespace_split` is true, so this is the arm that catches
                         // everything else, and it is the same assignment `wordchars` makes.
-                        self.token = vec![c];
+                        self.token.clear();
+                        self.token.push(c);
                         self.dollars = usize::from(c == '$');
                         self.set_state(St::Word);
                     }
@@ -728,7 +743,7 @@ impl Lexer {
                     };
                     if c == '\'' {
                         let raw = std::mem::take(&mut self.ansi);
-                        self.token.extend(ansi_c_decode(&raw).chars());
+                        self.token.push_str(&ansi_c_decode(&raw));
                         self.set_state(St::Word);
                     } else if c == ESCAPE {
                         // The escaped character is taken whatever it is, so `\'` does not close.
@@ -777,6 +792,9 @@ impl Lexer {
                         self.braces_read_to = self.braces_read_to.max(self.instream.i);
                         self.instream.i = mark.at;
                         self.pushback_chars = mark.pushed;
+                        // `mark.len` is a byte length taken right after the `{` was pushed, and
+                        // the token never shrinks below it while the mark lives, so this cut is on
+                        // a char boundary. `String::truncate` panics off one: keep that true.
                         self.token.truncate(mark.len);
                         (self.bare, self.start, quoted) = (mark.bare, mark.start, mark.quoted);
                         self.braces = 0;
@@ -913,7 +931,7 @@ impl Lexer {
                         escapedstate = St::Word;
                         self.before_esc = (self.bare, self.start);
                         self.set_state(St::Esc(c));
-                    } else if WORDCHARS.contains(c)
+                    } else if is_wordchar(c)
                         || QUOTES.contains(c)
                         || !self.cfg.punctuation.contains(c)
                     {
@@ -950,7 +968,8 @@ impl Lexer {
             // For [`on_either_reading`]: a word of any reading that holds a `${`.
             SPLIT_IN_BRACES.set(true);
         }
-        let result: String = std::mem::take(&mut self.token).into_iter().collect();
+        let result = self.token.clone();
+        self.token.clear();
         // posix: an empty token that was never quoted is end of input, and `''` is a real token.
         if !quoted && result.is_empty() {
             return Ok(None);
@@ -1186,25 +1205,23 @@ pub fn shell_quote(s: &str) -> String {
 /// is a token whose text reads `$(x)` instead of `` `x` `` inside an argument that is never
 /// split, which is why this is safe to do before quoting is known.
 pub fn unbacktick(cmd: &str) -> String {
-    let chars: Vec<char> = cmd.chars().collect();
-    // `_BACKTICK_RE` is `(?<!\\)` + a backtick, and `re.split` on it yields the pieces between.
-    let mut parts: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '`' && (i == 0 || chars[i - 1] != '\\') {
-            parts.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(c);
-        }
-    }
-    parts.push(cur);
-    if parts.len() == 1 {
+    // `_BACKTICK_RE` is `(?<!\\)` + a backtick, and `re.split` on it yields the pieces between,
+    // joined again with `$(` and `)` in turn: one pass that writes each backtick's replacement
+    // in its place reads the same (#8790).
+    if !cmd.contains('`') {
         return cmd.to_string();
     }
-    let mut out = parts[0].clone();
-    for (i, part) in parts[1..].iter().enumerate() {
-        out.push_str(if i % 2 == 0 { "$(" } else { ")" });
-        out.push_str(part);
+    let mut out = String::with_capacity(cmd.len() + cmd.len() / 8);
+    let mut opens = true;
+    let mut before = None;
+    for c in cmd.chars() {
+        if c == '`' && before != Some('\\') {
+            out.push_str(if opens { "$(" } else { ")" });
+            opens = !opens;
+        } else {
+            out.push(c);
+        }
+        before = Some(c);
     }
     out
 }
@@ -1257,10 +1274,12 @@ fn operator_split(text: &[char]) -> Vec<Vec<char>> {
 /// of its own, which is a false ALLOW (`cat '()' <vault>` printed a vault). The pieces inherit
 /// `bare`, since a run that was unquoted is unquoted character by character.
 pub fn split_punctuation(toks: Vec<Tok>) -> Vec<Tok> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(toks.len());
     for t in toks {
-        let chars: Vec<char> = t.text.chars().collect();
-        if t.bare && chars.len() > 1 && chars.iter().all(|c| PUNCTUATION_CHARS.contains(*c)) {
+        // Every punctuation character is ASCII, so a run of them is as many bytes as characters,
+        // and only a run is read as characters (#8790).
+        if t.bare && t.text.len() > 1 && t.text.chars().all(|c| PUNCTUATION_CHARS.contains(c)) {
+            let chars: Vec<char> = t.text.chars().collect();
             // Each piece starts where it sits inside the run, so a split token's offset stays an
             // offset into the source. The advance is outside the `if` because Python's is, and
             // because the general shape is right; in a run it is also inert, since every
@@ -2185,4 +2204,18 @@ pub fn segments_and_depth(cmd: &str) -> (Vec<Vec<String>>, usize) {
 /// [`segment_argv_parsed`] without the flag.
 pub fn segment_argv(cmd: &str) -> Vec<Vec<String>> {
     segment_argv_parsed(cmd).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_wordchar_answers_what_the_wordchars_table_answers_for_every_character() {
+        let disagree: Vec<char> = (0..=u32::from(char::MAX))
+            .filter_map(char::from_u32)
+            .filter(|&c| is_wordchar(c) != WORDCHARS.contains(c))
+            .collect();
+        assert!(disagree.is_empty(), "{disagree:?}");
+    }
 }
