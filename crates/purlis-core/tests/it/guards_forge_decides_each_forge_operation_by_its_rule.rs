@@ -444,10 +444,10 @@ fn a_request_refused_for_its_second_act_spends_no_grant_of_its_first() {
 
 #[test]
 fn one_act_named_twice_in_a_request_is_judged_once_and_spends_one_grant() {
+    purlis_core::unsteered!();
     // #8755: two `updatePullRequestBranch` on one head are one act. Judged as two, both were
     // foreseen on one Once grant; the first spent it and the second was refused, so the request
     // was refused and its grant lost.
-    purlis_core::unsteered!();
     let objects = || ObjectsWithHeads::default().pull("acme/app", "PR_7", 7, "acme/app", "feature");
     let tip = "1".repeat(40);
     let twice = graphql(
@@ -489,8 +489,8 @@ impl purlis_core::forge::proxy::CredentialSource for BrokenCredential {
 
 #[test]
 fn a_request_refused_for_its_credential_spends_no_grant() {
-    // #8755: the policy spends a request's Once grants only once nothing after it can refuse.
     purlis_core::unsteered!();
+    // #8755: the policy spends a request's Once grants only once nothing after it can refuse.
     let mut known = std::collections::HashMap::new();
     known.insert("I_7".to_owned(), "acme/app".to_owned());
     let grants = Arc::new(OnceGrants {
