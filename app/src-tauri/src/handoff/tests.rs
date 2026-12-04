@@ -8862,8 +8862,9 @@ fn the_asking_chat_is_told_once_that_its_task_waits_on_a_sandbox_block() {
     working(&held, &id, steward, Tell::Start);
     let told = |held: &Held| working(held, &id, steward, Tell::Turn).waiting_on_you;
 
-    // The Notice goes up mid-turn: still running, nothing to tell yet.
+    // The Notice goes up mid-turn, with its ask: still running, nothing to tell yet.
     let turn = held.board().glance(task).turns;
+    held.chats().blocks().heard(task, a_write_block());
     held.chats().blocks().raised(task, turn);
     assert!(told(&held).is_empty(), "its turn has not ended");
 
@@ -8878,6 +8879,70 @@ fn the_asking_chat_is_told_once_that_its_task_waits_on_a_sandbox_block() {
     // A new turn moves it on, and a later end of turn is no block's.
     rests(&held, task);
     assert!(told(&held).is_empty());
+}
+
+/// A block of a write the person may answer, as the app holds its ask.
+fn a_write_block() -> crate::taskblocks::HeldBlock {
+    crate::taskblocks::HeldBlock {
+        operation: "write".to_owned(),
+        kind: "home".to_owned(),
+        what: crate::sandboxing::GrantWhat::Write,
+        target: "/Users/dev/cache".to_owned(),
+    }
+}
+
+/// A pre-tool line of chat `chat`: it runs a command.
+fn runs_a_command(held: &Held, chat: u32) {
+    held.chats().called(&purlis_core::hookwire::ToolCall {
+        chat,
+        tool_hook: "pretooluse".to_owned(),
+        tool: Some("Bash".to_owned()),
+        call: Some("toolu_8904".to_owned()),
+        args: None,
+        decision: purlis_core::hookwire::Decision::Allow,
+        rule: None,
+        arm: None,
+        hook_ms: 0,
+        agent: None,
+        at_ms: 0,
+        skill: None,
+    });
+}
+
+#[test]
+fn a_task_that_keeps_running_commands_is_never_told_as_stopped_on_a_block_without_its_ask() {
+    // #8904: three tasks dispatched after an upgrade were each told to their chat as "waiting
+    // on the person to answer a sandbox block's Notice", with none in the Inbox, while they
+    // kept running commands. The mark stands only while the ask is open, and until the task's
+    // next command.
+    use purlis_core::awareness::Tell;
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    works(&held, task);
+    working(&held, &id, steward, Tell::Start);
+    let told = |held: &Held| working(held, &id, steward, Tell::Turn).waiting_on_you;
+    // Its board has it waiting, as it does for a turn whose prompt it never heard.
+    the_board_hears(&held, task, Event::Stop);
+    let turn = held.board().glance(task).turns;
+
+    // A block no answer names went up at once: no ask, so nothing to wait on.
+    held.chats().blocks().raised(task, turn);
+    assert!(told(&held).is_empty(), "no ask was raised for it");
+
+    // A block with its ask, then the task runs its next command: not stopped.
+    held.chats().blocks().heard(task, a_write_block());
+    held.chats().blocks().raised(task, turn);
+    runs_a_command(&held, task);
+    assert!(told(&held).is_empty(), "it ran a command after the Notice");
+
+    // The ask leaves without an answer (a next turn withdraws it), and the mark of its turn
+    // is left behind: not stopped either.
+    held.chats().blocks().turn_began(task);
+    held.chats().blocks().raised(task, turn);
+    assert!(told(&held).is_empty(), "its ask has gone");
 }
 
 #[test]

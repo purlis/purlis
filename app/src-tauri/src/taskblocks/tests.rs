@@ -1509,3 +1509,66 @@ fn allow_once_on_a_notice_listing_two_tasks_gives_each_of_them_the_grant() {
         chats.close(*chat).ok();
     }
 }
+
+/// #8904: a task is waiting on the person over a block's Notice only while an ask for that
+/// block is open: never for a block no ask was raised for, nor one only read back.
+#[test]
+fn a_chat_waits_on_a_block_s_notice_only_while_its_ask_is_open() {
+    let blocks = Blocks::default();
+    let write = HeldBlock {
+        operation: "write".to_owned(),
+        kind: "home".to_owned(),
+        what: GrantWhat::Write,
+        target: "/Users/dev/a".to_owned(),
+    };
+    // A block no answer names went up at once (a denial, a policy's no): no ask in the Inbox.
+    blocks.raised(4, 1);
+    assert!(
+        !blocks.waits_on_a_notice(4, 1, true),
+        "no ask is open for it"
+    );
+    // Only read back: held quietly, listed by no ask.
+    blocks.heard_quietly(4, write.clone());
+    assert!(
+        !blocks.waits_on_a_notice(4, 1, true),
+        "a quiet line asks nothing"
+    );
+    // Its ask is open now: the chat waits on the person.
+    blocks.heard(4, write.clone());
+    blocks.raised(4, 1);
+    assert!(blocks.waits_on_a_notice(4, 1, true));
+    // Its ask leaves as a block at the next turn: nothing to wait on any more.
+    assert!(blocks.turn_began(4));
+    blocks.raised(4, 1);
+    assert!(
+        !blocks.waits_on_a_notice(4, 1, true),
+        "its ask has gone, whatever the turn count says"
+    );
+}
+
+/// #8904: a chat that runs its next command after a block's Notice went up is not stopped on
+/// it, whatever its board's turn count says; the ask stays in the Inbox for the person.
+#[test]
+fn a_chat_that_runs_its_next_command_no_longer_waits_on_a_block_s_notice() {
+    let blocks = Blocks::default();
+    let block = HeldBlock {
+        operation: "write".to_owned(),
+        kind: "home".to_owned(),
+        what: GrantWhat::Write,
+        target: "/Users/dev/a".to_owned(),
+    };
+    blocks.heard(4, block.clone());
+    blocks.raised(4, 0);
+    assert!(blocks.waits_on_a_notice(4, 0, true));
+
+    blocks.called(&a_call(4, "Bash", "toolu_9"));
+
+    assert!(
+        !blocks.waits_on_a_notice(4, 0, true),
+        "it ran a command after the Notice went up"
+    );
+    assert!(blocks.holds(4, &block), "the ask stays for the person");
+    // A Notice that goes up after it waits again.
+    blocks.raised(4, 0);
+    assert!(blocks.waits_on_a_notice(4, 0, true));
+}
