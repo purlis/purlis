@@ -126,14 +126,10 @@ fn serve(mut client: TcpStream, route: &ForgeRoute, pin: &dyn Pin, idle: Duratio
     };
     let mut line = head.lines().next().unwrap_or_default().split_whitespace();
     let (Some(method), Some(target)) = (line.next(), line.next()) else {
-        return answer(&mut client, "400 Bad Request", "not a request purlis reads");
+        return answer(&mut client, "400 Bad Request", super::NOT_A_REQUEST);
     };
     if !method.eq_ignore_ascii_case("CONNECT") {
-        return answer(
-            &mut client,
-            "405 Method Not Allowed",
-            "this port carries CONNECT to a forge and nothing else",
-        );
+        return answer(&mut client, "405 Method Not Allowed", super::ONLY_CONNECT);
     }
     let Some((host, port)) = target
         .rsplit_once(':')
@@ -150,7 +146,7 @@ fn serve(mut client: TcpStream, route: &ForgeRoute, pin: &dyn Pin, idle: Duratio
         return answer(
             &mut client,
             "403 Forbidden",
-            "purlis carries this connection to a forge of the chat's repos only",
+            super::NOT_A_FORGE_OF_ITS_REPOS,
         );
     }
     let (door, answered) = match open_door(route, &host, port, &[], idle) {

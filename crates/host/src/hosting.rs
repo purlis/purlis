@@ -3979,10 +3979,14 @@ fn forge_opens(
     })
 }
 
+/// How long a runner's host waits for a chat's forge stream to open on its link, and take its
+/// header, before it answers the connection [`purlis_session_protocol::forge::not_carried_answer`].
+const FORGE_STREAM_OPENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// **One forge connection of a chat, carried on a stream of the link** (#8734): the stream
 /// `opened`, sent `header`, then the connection's bytes both ways until either end shuts. A
 /// stream that does not open, or takes no header, is answered
-/// [`purlis_session_protocol::forge::NOT_CARRIED`] at the chat's end.
+/// [`purlis_session_protocol::forge::not_carried_answer`] at the chat's end.
 async fn carry_forge_stream<F, L, E>(
     mut far: F,
     opened: impl std::future::Future<Output = Result<L, E>>,
@@ -3992,17 +3996,23 @@ async fn carry_forge_stream<F, L, E>(
     L: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     use tokio::io::AsyncWriteExt;
-    let link = match opened.await {
-        Ok(mut link) => link.write_all(&header.to_bytes()).await.map(|()| link),
-        Err(_) => Err(std::io::Error::other("no stream")),
+    let opening = async {
+        match opened.await {
+            Ok(mut link) => link.write_all(&header.to_bytes()).await.map(|()| link),
+            Err(_) => Err(std::io::Error::other("no stream")),
+        }
     };
+    // A link that never answers holds no door's place for ever.
+    let link = tokio::time::timeout(FORGE_STREAM_OPENS_WITHIN, opening)
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("no stream in time")));
     match link {
         Ok(mut link) => {
             let _ = tokio::io::copy_bidirectional(&mut far, &mut link).await;
         }
         Err(_) => {
             let _ = far
-                .write_all(purlis_session_protocol::forge::NOT_CARRIED.as_bytes())
+                .write_all(purlis_session_protocol::forge::not_carried_answer().as_bytes())
                 .await;
             let _ = far.shutdown().await;
         }
@@ -5486,6 +5496,21 @@ mod a_forge_stream_carried {
             head.contains(&format!("Content-Length: {}\r\n", body.len())),
             "its length is its body's: {answer:?}"
         );
+    }
+
+    /// **A stream that does not open within its deadline is answered `502`** (#8734): a link that
+    /// never answers holds no door's place for ever.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_whose_stream_never_opens_is_answered_502_at_its_deadline() {
+        let (mut chat, far) = tokio::io::duplex(4096);
+        let header = Header::new(Door::Plain, "01J9RUN0000000000000000000").unwrap();
+        let never = std::future::pending::<Result<tokio::io::DuplexStream, std::io::Error>>();
+
+        carry_forge_stream(far, never, header).await;
+
+        let mut answer = String::new();
+        chat.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 502 "), "{answer:?}");
     }
 
     /// A stream that opens is sent its header, then carries the connection both ways.

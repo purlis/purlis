@@ -30,6 +30,7 @@ use std::time::Duration;
 
 use purlis_session_protocol::forge::{Door, Forwarded, Opens, Repo};
 
+use crate::sandbox::egress;
 use crate::sandbox::egress::handoff::{self, Secret};
 
 /// **The most connections a chat's doors hold at once** (#8734): each is a thread here and a
@@ -43,6 +44,9 @@ const MOST_HEAD: usize = 8 * 1024;
 const HEAD_WITHIN: Duration = Duration::from_secs(10);
 /// How long a door waits before it accepts again after an accept failed.
 const ACCEPT_AGAIN_AFTER: Duration = Duration::from_millis(100);
+/// How often a door with no connection waiting asks again, and so how long its doors take to
+/// stop at most.
+const ACCEPT_POLL: Duration = Duration::from_millis(25);
 /// The name of `gh`'s socket in the doors' folder.
 const SOCKET_NAME: &str = "gh.sock";
 /// The name of the route's certificate authority in the doors' folder.
@@ -105,59 +109,24 @@ impl RunnerDoors {
         let stop = Arc::new(AtomicBool::new(false));
         let slots = Slots::default();
         let plain_thread = {
-            let (stop, slots, opens) = (Arc::clone(&stop), slots.clone(), Arc::clone(&opens));
-            std::thread::Builder::new()
-                .name("forge-runner-plain".into())
-                .spawn(move || {
-                    for client in plain.incoming() {
-                        if stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        let Ok(client) = client else {
-                            // An accept that fails (descriptors spent) is not tried again at once.
-                            std::thread::sleep(ACCEPT_AGAIN_AFTER);
-                            continue;
-                        };
-                        let Some(slot) = slots.take() else {
-                            continue;
-                        };
-                        let opens = Arc::clone(&opens);
-                        let _ = std::thread::Builder::new()
-                            .name("forge-runner-plain-conn".into())
-                            .spawn(move || {
-                                serve_plain(client, &opens, &slot);
-                                drop(slot);
-                            });
-                    }
-                })?
+            let opens = Arc::clone(&opens);
+            accepting(
+                "forge-runner-plain",
+                plain,
+                &stop,
+                &slots,
+                move |client, slot| {
+                    serve_plain(client, &opens, slot);
+                },
+            )?
         };
-        let connect_thread = {
-            let (stop, slots) = (Arc::clone(&stop), slots.clone());
-            std::thread::Builder::new()
-                .name("forge-runner-connect".into())
-                .spawn(move || {
-                    for client in connect.incoming() {
-                        if stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        let Ok(client) = client else {
-                            // An accept that fails (descriptors spent) is not tried again at once.
-                            std::thread::sleep(ACCEPT_AGAIN_AFTER);
-                            continue;
-                        };
-                        let Some(slot) = slots.take() else {
-                            continue;
-                        };
-                        let (served, opens) = (served.clone(), Arc::clone(&opens));
-                        let _ = std::thread::Builder::new()
-                            .name("forge-runner-connect-conn".into())
-                            .spawn(move || {
-                                serve_connect(client, &served, &opens, &slot);
-                                drop(slot);
-                            });
-                    }
-                })?
-        };
+        let connect_thread = accepting(
+            "forge-runner-connect",
+            connect,
+            &stop,
+            &slots,
+            move |client, slot| serve_connect(client, &served, &opens, slot),
+        )?;
         Ok(Self {
             dir,
             socket,
@@ -191,17 +160,87 @@ impl RunnerDoors {
 }
 
 impl Drop for RunnerDoors {
+    /// Every connection they carry ends first, and any accepted as they go is ended as it is
+    /// named; then neither door accepts, and their folder goes.
     fn drop(&mut self) {
+        self.slots.end_all();
         self.stop.store(true, Ordering::SeqCst);
-        // Wake both accepts.
-        let _ = UnixStream::connect(&self.socket);
-        let _ = TcpStream::connect_timeout(&self.door, Duration::from_secs(1));
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
-        self.slots.end_all();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// A listener a door accepts connections from.
+trait Accepts: Send + 'static {
+    type Client: Duplex;
+    fn accept_one(&self) -> io::Result<Self::Client>;
+    fn set_nonblocking(&self, on: bool) -> io::Result<()>;
+}
+
+impl Accepts for UnixListener {
+    type Client = UnixStream;
+    fn accept_one(&self) -> io::Result<UnixStream> {
+        self.accept().map(|(client, _)| client)
+    }
+    fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        UnixListener::set_nonblocking(self, on)
+    }
+}
+
+impl Accepts for TcpListener {
+    type Client = TcpStream;
+    fn accept_one(&self) -> io::Result<TcpStream> {
+        self.accept().map(|(client, _)| client)
+    }
+    fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        TcpListener::set_nonblocking(self, on)
+    }
+}
+
+/// **A door's accepts**, on a thread named `name` until `stop`: each connection is served on a
+/// thread of its own while it holds one of `slots`' places, and one past the cap is ended. The
+/// listener is asked without blocking, every [`ACCEPT_POLL`], so the doors stop without any
+/// connection to wake it.
+fn accepting<L: Accepts>(
+    name: &'static str,
+    listener: L,
+    stop: &Arc<AtomicBool>,
+    slots: &Slots,
+    serve: impl Fn(L::Client, &Slot) + Send + Sync + 'static,
+) -> io::Result<std::thread::JoinHandle<()>> {
+    listener.set_nonblocking(true)?;
+    let (stop, slots, serve) = (Arc::clone(stop), slots.clone(), Arc::new(serve));
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                let client = match listener.accept_one() {
+                    Ok(client) => client,
+                    Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(ACCEPT_POLL);
+                        continue;
+                    }
+                    // An accept that fails (descriptors spent) is not tried again at once.
+                    Err(_) => {
+                        std::thread::sleep(ACCEPT_AGAIN_AFTER);
+                        continue;
+                    }
+                };
+                // Past the cap, or once the doors have gone, it is dropped, which ends it.
+                let Some(slot) = slots.take() else {
+                    continue;
+                };
+                if client.set_nonblocking(false).is_err() {
+                    continue;
+                }
+                let serve = Arc::clone(&serve);
+                let _ = std::thread::Builder::new()
+                    .name(format!("{name}-conn"))
+                    .spawn(move || serve(client, &slot));
+            }
+        })
 }
 
 /// **A chat's doors, and what its sandbox is wired to them from** (#8734): its doors opened in
@@ -266,8 +305,16 @@ pub(crate) struct Slots(Arc<Places>);
 
 #[derive(Default)]
 pub(crate) struct Places {
-    held: std::sync::Mutex<std::collections::HashMap<u64, Vec<Ender>>>,
+    held: std::sync::Mutex<Held>,
     next: AtomicU64,
+}
+
+/// The places held, and whether the doors have gone.
+#[derive(Default)]
+struct Held {
+    places: std::collections::HashMap<u64, Vec<Ender>>,
+    /// The doors have gone: no place is given, and a socket named for one is ended at once.
+    ended: bool,
 }
 
 /// What ends one socket of a connection.
@@ -279,64 +326,62 @@ pub(crate) struct Slot {
     id: u64,
 }
 
-impl Slots {
-    /// A place, or `None` where every one is held.
-    pub(crate) fn take(&self) -> Option<Slot> {
-        let mut held = self
-            .0
-            .held
+impl Places {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if held.len() >= MOST_CONNECTIONS {
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Slots {
+    /// A place, or `None` where every one is held or the doors have gone.
+    pub(crate) fn take(&self) -> Option<Slot> {
+        let mut held = self.0.held();
+        if held.ended || held.places.len() >= MOST_CONNECTIONS {
             return None;
         }
         let id = self.0.next.fetch_add(1, Ordering::SeqCst);
-        held.insert(id, Vec::new());
+        held.places.insert(id, Vec::new());
         Some(Slot {
             places: Arc::clone(&self.0),
             id,
         })
     }
 
-    /// Ends every connection a place is held for: the doors are going.
+    /// Ends every connection a place is held for, and every one named for a place from now on:
+    /// the doors are going.
     pub(crate) fn end_all(&self) {
-        let held = self
-            .0
-            .held
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for end in held.values().flatten() {
+        let mut held = self.0.held();
+        held.ended = true;
+        for end in held.places.values().flatten() {
             end();
         }
     }
 }
 
 impl Slot {
-    /// `socket` is ended with the doors.
+    /// `socket` is ended with the doors, or at once where they have gone.
     fn ends<C: Duplex>(&self, socket: &C) {
-        let Ok(socket) = socket.try_clone() else {
-            return;
-        };
-        let mut held = self
-            .places
-            .held
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(enders) = held.get_mut(&self.id) {
-            enders.push(Box::new(move || {
+        let mut held = self.places.held();
+        let kept = socket.try_clone();
+        let enders = (!held.ended)
+            .then(|| held.places.get_mut(&self.id))
+            .flatten();
+        match (kept, enders) {
+            (Ok(kept), Some(enders)) => enders.push(Box::new(move || {
+                let _ = kept.shutdown(Shutdown::Both);
+            })),
+            _ => {
                 let _ = socket.shutdown(Shutdown::Both);
-            }));
+            }
         }
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.places
-            .held
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.id);
+        self.places.held().places.remove(&self.id);
     }
 }
 
@@ -345,6 +390,7 @@ pub trait Duplex: Read + Write + Send + Sized + 'static {
     fn try_clone(&self) -> io::Result<Self>;
     fn shutdown(&self, how: Shutdown) -> io::Result<()>;
     fn set_read_timeout(&self, within: Option<Duration>) -> io::Result<()>;
+    fn set_nonblocking(&self, on: bool) -> io::Result<()>;
 }
 
 impl Duplex for TcpStream {
@@ -356,6 +402,9 @@ impl Duplex for TcpStream {
     }
     fn set_read_timeout(&self, within: Option<Duration>) -> io::Result<()> {
         TcpStream::set_read_timeout(self, within)
+    }
+    fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        TcpStream::set_nonblocking(self, on)
     }
 }
 
@@ -369,16 +418,33 @@ impl Duplex for UnixStream {
     fn set_read_timeout(&self, within: Option<Duration>) -> io::Result<()> {
         UnixStream::set_read_timeout(self, within)
     }
+    fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        UnixStream::set_nonblocking(self, on)
+    }
 }
 
 /// **One connection to `gh`'s socket**: carried on a plain forge stream, both ways, or answered
 /// `502` where no stream opens.
 pub(crate) fn serve_plain<C: Duplex>(mut client: C, opens: &Opens, slot: &Slot) {
     slot.ends(&client);
+    // Its first head is read under the door's limits before a stream is opened, so a client
+    // that sends nothing holds no stream to the window.
+    let head = match read_head(&mut client) {
+        Ok(head) => head,
+        Err(HeadEnd::Unread) => {
+            return answer(&mut client, "400 Bad Request", egress::NOT_A_REQUEST, None);
+        }
+        Err(HeadEnd::Closed) => {
+            let _ = client.shutdown(Shutdown::Both);
+            return;
+        }
+    };
     match opens(Door::Plain) {
-        Ok(window) => {
+        Ok(mut window) => {
             slot.ends(&window);
-            pipe(client, window);
+            if window.write_all(head.as_bytes()).is_ok() {
+                pipe(client, window);
+            }
         }
         Err(_) => answer(&mut client, "502 Bad Gateway", NO_WINDOW, None),
     }
@@ -387,31 +453,32 @@ pub(crate) fn serve_plain<C: Duplex>(mut client: C, opens: &Opens, slot: &Slot) 
 /// **One connection to the `CONNECT` door**: proved, served and carried, or answered.
 pub(crate) fn serve_connect<C: Duplex>(mut client: C, served: &Served, opens: &Opens, slot: &Slot) {
     slot.ends(&client);
-    let Some(head) = read_head(&mut client) else {
-        let _ = client.shutdown(Shutdown::Both);
-        return;
+    let head = match read_head(&mut client) {
+        Ok(head) => head,
+        Err(HeadEnd::Unread) => {
+            return answer(&mut client, "400 Bad Request", egress::NOT_A_REQUEST, None);
+        }
+        Err(HeadEnd::Closed) => {
+            let _ = client.shutdown(Shutdown::Both);
+            return;
+        }
     };
     let mut line = head.lines().next().unwrap_or_default().split_whitespace();
     let (Some(method), Some(target)) = (line.next(), line.next()) else {
-        return answer(
-            &mut client,
-            "400 Bad Request",
-            "not a request purlis reads",
-            None,
-        );
+        return answer(&mut client, "400 Bad Request", egress::NOT_A_REQUEST, None);
     };
     if !method.eq_ignore_ascii_case("CONNECT") {
         return answer(
             &mut client,
             "405 Method Not Allowed",
-            "this port carries CONNECT to a forge and nothing else",
+            egress::ONLY_CONNECT,
             None,
         );
     }
     // **Only the chat's own egress proxy comes in by this door**: nothing that proves the door is
     // said to a connection that did not prove the run's secret for its target, and a target that
     // is no host and port can be proved by none.
-    let proven = authority(target).and_then(|(host, port)| {
+    let proven = egress::connect_authority(target).and_then(|(host, port)| {
         let said = handoff::header_of(&head, handoff::HEADER)?;
         let nonce = served.handoff.accept(said, &host, port)?;
         Some((host, port, nonce))
@@ -420,7 +487,7 @@ pub(crate) fn serve_connect<C: Duplex>(mut client: C, served: &Served, opens: &O
         return answer(
             &mut client,
             "407 Proxy Authentication Required",
-            "this port takes the chat's own egress proxy and nothing else",
+            egress::NOT_ITS_PROXY,
             None,
         );
     };
@@ -429,7 +496,7 @@ pub(crate) fn serve_connect<C: Duplex>(mut client: C, served: &Served, opens: &O
         return answer(
             &mut client,
             "403 Forbidden",
-            "purlis carries this connection to a forge of the chat's repos only",
+            egress::NOT_A_FORGE_OF_ITS_REPOS,
             Some(&proof),
         );
     }
@@ -441,7 +508,7 @@ pub(crate) fn serve_connect<C: Duplex>(mut client: C, served: &Served, opens: &O
     let answered = window
         .write_all(asked.as_bytes())
         .ok()
-        .and_then(|()| read_head(&mut window));
+        .and_then(|()| read_head(&mut window).ok());
     let Some(answered) = answered else {
         return answer(&mut client, "502 Bad Gateway", NO_WINDOW, Some(&proof));
     };
@@ -454,16 +521,9 @@ pub(crate) fn serve_connect<C: Duplex>(mut client: C, served: &Served, opens: &O
     pipe(client, window);
 }
 
-/// What a connection is told when the window could not be reached.
-const NO_WINDOW: &str = "purlis on this runner could not reach the desktop that routes this \
-                         chat's forge calls";
-
-/// `host` and `port` of a `CONNECT` target, lowercased; `None` where it is not one.
-fn authority(target: &str) -> Option<(String, u16)> {
-    let (host, port) = target.rsplit_once(':')?;
-    let port = port.parse::<u16>().ok()?;
-    (!host.is_empty() && !host.starts_with('[')).then(|| (host.to_ascii_lowercase(), port))
-}
+/// What a connection is told when the window could not be reached: the words a runner's host
+/// answers a stream it could not open with.
+const NO_WINDOW: &str = purlis_session_protocol::forge::NOT_CARRIED;
 
 /// `head` with the door's proof after its status line.
 fn proved(head: &str, proof: &str) -> String {
@@ -471,31 +531,54 @@ fn proved(head: &str, proof: &str) -> String {
     format!("{status}\r\n{}: {proof}\r\n{rest}", handoff::REPLY_HEADER)
 }
 
+/// Why a head was not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeadEnd {
+    /// The sender ended its side first: there is no one to answer.
+    Closed,
+    /// Past [`MOST_HEAD`], past its deadline, or not text: answered `400`, as the desktop's door
+    /// answers it.
+    Unread,
+}
+
 /// A head, read byte by byte so nothing past it is taken, within [`HEAD_WITHIN`] and
 /// [`MOST_HEAD`].
-fn read_head<C: Duplex>(stream: &mut C) -> Option<String> {
+fn read_head<C: Duplex>(stream: &mut C) -> Result<String, HeadEnd> {
     read_head_within(stream, HEAD_WITHIN)
 }
 
 /// A head read whole off `stream` within `within` of its first byte being waited for, however
 /// slowly it comes: one deadline for the whole head, so a sender cannot hold a place by
 /// trickling it.
-fn read_head_within<C: Duplex>(stream: &mut C, within: Duration) -> Option<String> {
+fn read_head_within<C: Duplex>(stream: &mut C, within: Duration) -> Result<String, HeadEnd> {
     let deadline = std::time::Instant::now() + within;
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
         let left = deadline
             .checked_duration_since(std::time::Instant::now())
-            .filter(|left| !left.is_zero())?;
-        let _ = stream.set_read_timeout(Some(left));
-        if head.len() >= MOST_HEAD || stream.read(&mut byte).ok()? == 0 {
-            return None;
+            .filter(|left| !left.is_zero())
+            .ok_or(HeadEnd::Unread)?;
+        if head.len() >= MOST_HEAD {
+            return Err(HeadEnd::Unread);
         }
-        head.push(byte[0]);
+        let _ = stream.set_read_timeout(Some(left));
+        match stream.read(&mut byte) {
+            Ok(0) => return Err(HeadEnd::Closed),
+            Ok(_) => head.push(byte[0]),
+            Err(why)
+                if matches!(
+                    why.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(HeadEnd::Unread);
+            }
+            Err(_) => return Err(HeadEnd::Closed),
+        }
     }
     let _ = stream.set_read_timeout(None);
-    String::from_utf8(head).ok()
+    String::from_utf8(head).map_err(|_| HeadEnd::Unread)
 }
 
 /// Answer `status` with `said`, proving the door where `proof` is given, and end the connection.

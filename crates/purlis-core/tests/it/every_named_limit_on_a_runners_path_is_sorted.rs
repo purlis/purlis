@@ -848,6 +848,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "purlis's own pacing of a door whose accept failed, so it does not spin (#8734)",
     ),
     (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "ACCEPT_POLL",
+        Internal,
+        "purlis's own pacing of a door's accepts, which bounds how long its doors take to stop \
+         (#8734)",
+    ),
+    (
         "crates/session-protocol/src/forge.rs",
         "FORGE",
         Internal,

@@ -66,6 +66,11 @@ fn connected(served: Served, opens: Opens) -> UnixStream {
     client
 }
 
+/// An answer's JSON body saying `said`.
+fn body(said: &str) -> String {
+    format!("{{\"message\":{}}}", serde_json::Value::from(said))
+}
+
 /// A place of doors of its own.
 fn a_place() -> Slot {
     Slots::default().take().expect("a place")
@@ -168,6 +173,10 @@ fn a_connect_without_the_runs_proof_is_refused_407_and_reaches_no_window() {
         let answer = all_of(client);
         assert!(answer.starts_with("HTTP/1.1 407 "), "{answer}");
         assert!(
+            answer.ends_with(&body(crate::sandbox::egress::NOT_ITS_PROXY)),
+            "{answer}"
+        );
+        assert!(
             handoff::header_of(&answer, handoff::REPLY_HEADER).is_none(),
             "{answer}"
         );
@@ -193,6 +202,10 @@ fn a_proven_connect_to_a_host_the_route_does_not_serve_is_refused_403_and_reache
     .unwrap();
     let answer = all_of(client);
     assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    assert!(
+        answer.ends_with(&body(crate::sandbox::egress::NOT_A_FORGE_OF_ITS_REPOS)),
+        "{answer}"
+    );
     let said = handoff::header_of(&answer, handoff::REPLY_HEADER).expect("the door proves itself");
     assert!(handoff.answers(&nonce, said));
     assert!(
@@ -326,7 +339,7 @@ fn a_head_sent_a_byte_at_a_time_is_given_up_on_at_one_deadline_for_the_whole_hea
 
     let head = read_head_within(&mut door, Duration::from_millis(300));
 
-    assert_eq!(head, None);
+    assert_eq!(head, Err(HeadEnd::Unread));
     assert!(
         began.elapsed() < Duration::from_millis(1500),
         "given up at its deadline, not once the sender stopped: {:?}",
@@ -341,6 +354,9 @@ fn doors_that_go_end_the_connections_they_still_carry() {
     let (client, door) = UnixStream::pair().unwrap();
     let slot = slots.take().expect("a place");
     std::thread::spawn(move || serve_plain(door, &opens, &slot));
+    (&client)
+        .write_all(b"GET /user HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
+        .unwrap();
     let (_, far) = told
         .recv_timeout(Duration::from_secs(5))
         .expect("a stream to the window");
@@ -357,4 +373,74 @@ fn ended(mut stream: UnixStream) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut rest = Vec::new();
     stream.read_to_end(&mut rest).is_ok()
+}
+
+#[test]
+fn a_head_past_its_most_is_answered_400_and_reaches_no_window() {
+    let (opens, told) = window();
+    let mut client = connected(served(), opens);
+    let long = format!(
+        "CONNECT github.com:443 HTTP/1.1\r\nX-Pad: {}",
+        "a".repeat(MOST_HEAD)
+    );
+    let _ = client.write_all(long.as_bytes());
+
+    let answer = all_of(client);
+
+    assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
+    assert!(told.try_recv().is_err(), "no stream opened");
+}
+
+#[test]
+fn a_connect_to_port_zero_is_proved_by_nothing_and_refused_407_as_the_desktops_door_refuses_it() {
+    let served = served();
+    let handoff = served.handoff.clone();
+    let (opens, told) = window();
+    let mut client = connected(served, opens);
+    let (proof, _) = handoff.ask("github.com", 0).unwrap();
+    write!(
+        client,
+        "CONNECT github.com:0 HTTP/1.1\r\nHost: github.com:0\r\n{}: {proof}\r\n\r\n",
+        handoff::HEADER
+    )
+    .unwrap();
+
+    let answer = all_of(client);
+
+    assert!(answer.starts_with("HTTP/1.1 407 "), "{answer}");
+    assert!(told.try_recv().is_err(), "no stream opened");
+}
+
+#[test]
+fn a_place_taken_before_the_doors_went_ends_its_connection_as_it_names_it_and_none_is_given_after()
+{
+    let slots = Slots::default();
+    let slot = slots.take().expect("a place");
+
+    slots.end_all();
+
+    let (socket, peer) = UnixStream::pair().unwrap();
+    slot.ends(&socket);
+    assert!(
+        ended(peer),
+        "a connection named after the doors went is ended at once"
+    );
+    assert!(
+        slots.take().is_none(),
+        "the doors give no place once they have gone"
+    );
+}
+
+#[test]
+fn a_head_on_gh_s_socket_past_its_most_is_answered_400_and_reaches_no_window() {
+    let (opens, told) = window();
+    let (mut client, door) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || serve_plain(door, &opens, &a_place()));
+    let long = format!("GET /user HTTP/1.1\r\nX-Pad: {}", "a".repeat(MOST_HEAD));
+    let _ = client.write_all(long.as_bytes());
+
+    let answer = all_of(client);
+
+    assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
+    assert!(told.try_recv().is_err(), "no stream opened");
 }

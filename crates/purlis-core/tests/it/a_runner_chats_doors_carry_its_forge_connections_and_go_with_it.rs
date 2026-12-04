@@ -78,12 +78,75 @@ fn a_chats_doors_carry_each_connection_to_the_window_and_go_once_dropped() {
         handoff::HEADER
     )
     .unwrap();
-    let (door, _far) = told.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (door, connect_far) = told.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(door, Door::Connect);
 
     let (dir, door) = (doors.dir().to_path_buf(), inputs.door);
     drop(doors);
     assert!(!dir.exists(), "the doors' folder goes with them");
+    // Every connection they carried ends before they go, at the chat's side and the window's.
+    for (end, said) in [
+        (ended_unix(gh), "gh's connection"),
+        (ended_unix(far), "its stream"),
+        (ended_tcp(proxy), "the proxy's connection"),
+        (ended_unix(connect_far), "its stream"),
+    ] {
+        assert!(end, "{said} ends with the doors");
+    }
     assert!(UnixStream::connect(&inputs.gh_socket).is_err());
     assert!(TcpStream::connect_timeout(&door, Duration::from_millis(500)).is_err());
+}
+
+/// Whether `stream`'s peer ended it within a few seconds: an end read, not a wait that ran out.
+fn ended_unix(mut stream: UnixStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).is_ok()
+}
+
+fn ended_tcp(mut stream: TcpStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).is_ok()
+}
+
+#[test]
+fn a_chats_doors_are_in_a_folder_only_its_user_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let (opens, _told) = window();
+    let (doors, _) =
+        route_for(&forwarded(), opens, root.path(), "/usr/bin/purlis".into()).expect("open");
+
+    let mode = std::fs::metadata(doors.dir()).unwrap().permissions().mode();
+
+    assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+}
+
+#[test]
+fn a_chats_doors_carry_at_most_their_cap_of_connections_at_once() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let (opens, told) = window();
+    let (doors, inputs) =
+        route_for(&forwarded(), opens, root.path(), "/usr/bin/purlis".into()).expect("open");
+    let most = purlis_core::forge::forwarding::MOST_CONNECTIONS;
+
+    let held: Vec<_> = (0..most)
+        .map(|_| {
+            let gh = UnixStream::connect(&inputs.gh_socket).unwrap();
+            let stream = told.recv_timeout(Duration::from_secs(5)).expect("a stream");
+            (gh, stream)
+        })
+        .collect();
+    let over = UnixStream::connect(&inputs.gh_socket).unwrap();
+
+    assert!(ended_unix(over), "one over the cap is ended");
+    assert!(
+        told.recv_timeout(Duration::from_millis(300)).is_err(),
+        "and carried nowhere"
+    );
+    drop(held);
+    drop(doors);
 }
