@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796401539131,
+  "lastUpdate": 1796403839029,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68796,6 +68796,48 @@ window.BENCHMARK_DATA = {
             "value": 102.70392000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.552, 101.726, 102.704, 102.914, 103.623 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e2702976b637f3a689625923b9f4b5d6f8f451b3",
+          "message": "Prune: a chat the window composed is known by its id, and a hibernated chat's claim still holds (#8926) (#8975)\n\n* Prune: a chat with no id holds only a folder it stands in or a claim could name (#8867, #8905)\n\nAn open chat with no id held every folder, so prune, tidy and the sweep removed nothing while\none was open (195 of 201 folders in the smart-ide workspace). It now keeps a folder only where\nit stands in it, or where a claim names a chat not open by its id, which may be its own.\n\nAlso a test that a task folder removed by plain git worktree remove reads as gone and its\nmerged branch goes, an ADR 0110 amendment, and a changelog fragment.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZY6FEYNZPZY6TFCX8FCVNM\nPurlis-Persona: steward\n\n* Prune: a chat the window composed is known to the sweep by its id, so an ended task's claim holds nothing (#8926)\n\nThe session host names a chat only where its start did, and a start the window composes\nnames none, so nearly every open chat read as one with no id, and every claim of a chat not\nopen by its id kept its folder (#8867). The window now tells its host which chat each one is\n(SessionHost::known_as, after each start and put back), kept on the program it runs under\nthat number, and fills it into the host's answer of who is open. A program the window does\nnot know stays unnamed and still keeps such folders.\n\nNot the chat's id as the start's program: a restart starts the new run before the old one\ncloses, and the host refuses a second program under one id.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M906H69XN83HJH6A6VQJQD05\nPurlis-Persona: steward\n\n* Prune: a hibernated chat's claimed folder is kept, and a program's end forgets its name (#8926)\n\nThe host forgets a program it hibernated, so its answer of who is open names\na hibernated chat nowhere. The sweeper's host-side reading now adds the\nwindow's chats that no program runs for (hibernated, ended with their runner,\nrestoring, waiting to start), so their claims hold and their stand counts.\nUntil the window has put its record's chats back, any claim of a chat not open\nby its id is kept. A program's end clears the id the window told for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90AZMZ3A2J95RRF3VYKRTP8\nPurlis-Persona: steward\n\n* Prune: the window is read before and after the host answers, a refused record leaves its sleepers not known, and #8952's two red checks (#8926)\n\nThe sweeper's host-side reading of who is open read the window's chats\nwithout a program only after the host answered: a chat woken, put back\nor started by a Retry meanwhile was in neither reading. It reads them\nbefore as well, and merges both. A refused record's empty put back no\nlonger says which chats sleep. The R-606 guard's recv_timeout and the\ncosts test's first-8 wait (now seeing the known line) are fixed.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90F8A5VPBZBAJKA1AMM1SY0\nPurlis-Persona: steward\n\n* Prune: name the listed shape in the test of the chats without a program, for clippy\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90F8A5VPBZBAJKA1AMM1SY0\nPurlis-Persona: steward\n\n* Tests: the Pretend host keeps the names a chat is known by apart from what a pane sends (#8926)\n\nPretend::known_as wrote 'known <id> as <chat>' into the same list as every\ninput, resize and view, so the off_the_main_thread::costs tests that read\nthat list saw it: one expected the host asked nothing, and one stopped\nwaiting at two lines before the view's close arrived. Kept in its own\nlist (Pretend::known); the routed-sessions test that checks it reads that,\nand the costs filter #8963 added is gone.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90Q32CXKWVZVMZX93FSR8HB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T16:17:36Z",
+          "tree_id": "cc024b18ef8d8ee3e956eec61b338efa6c0644ea",
+          "url": "https://github.com/purlis/purlis/commit/e2702976b637f3a689625923b9f4b5d6f8f451b3"
+        },
+        "date": 1796403829033,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7136575000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.705, 0.710, 0.714, 0.716, 0.720 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.558375499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.330, 16.382, 16.558, 16.676, 16.774 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.15775399999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.281, 102.099, 102.158, 102.937, 103.361 ms"
           }
         ]
       }
