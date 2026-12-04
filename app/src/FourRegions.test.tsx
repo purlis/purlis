@@ -1187,7 +1187,7 @@ describe("the Panel", () => {
 
     expect(
       await within(screen.getByRole("navigation", { name: "Explorer" })).findByRole("treegrid", {
-        name: "Files of one",
+        name: "Files of one in svc",
       }),
     ).toBeInTheDocument();
     // And where the next chat starts, which is what a pick always was.

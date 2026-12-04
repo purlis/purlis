@@ -9,7 +9,8 @@
 //! What it reads from the environment, per forge (`GITHUB` or `GITLAB`):
 //!
 //! - `FORGE_LIVE_<FORGE>_TOKEN`: the fixture account's token;
-//! - `FORGE_LIVE_<FORGE>_OWNER`: the org or group holding `api` and `web`;
+//! - `FORGE_LIVE_<FORGE>_OWNER`: the org or group holding `api` and `web` (and on GitHub
+//!   `queue`);
 //! - `FORGE_LIVE_<FORGE>_HOST`: the instance, github.com or gitlab.com by default.
 //!
 //! The scene's numbers and commits are read from the forge when the run starts ([`discover`]),
@@ -18,8 +19,9 @@
 
 use std::sync::{Arc, OnceLock};
 
-use purlis_core::forge::backend::workspace_label;
+use purlis_core::forge::backend::{Visibility, workspace_label};
 use purlis_core::forge::http::{ApiRoot, Http, TokenSource};
+use purlis_core::forge::pr::HeadAt;
 use purlis_core::forge::route::{HostScope, Resolver, SignIn};
 use purlis_core::forge::transport::{Call, Field, Method, Transport};
 use purlis_core::forge::{Account, Caller, Forge, ForgeError, Kind};
@@ -112,12 +114,14 @@ pub fn discover(
     owner: &str,
     get: &dyn Fn(&str) -> Result<Value, String>,
 ) -> Result<Scene, String> {
-    let id = |name: &str| -> Result<String, String> {
-        let repo = get(&repo_path(kind, owner, name))?;
+    let id_of = |name: &str, repo: &Value| -> Result<String, String> {
         match &repo["id"] {
             Value::Number(n) => Ok(n.to_string()),
             other => Err(format!("{owner}/{name} answered no numeric id: {other}")),
         }
+    };
+    let id = |name: &str| -> Result<String, String> {
+        id_of(name, &get(&repo_path(kind, owner, name))?)
     };
     let api = repo_path(kind, owner, "api");
     let first = |path: String, what: &str| -> Result<Value, String> {
@@ -140,7 +144,7 @@ pub fn discover(
     };
     let open_what = format!("request open from {SAVE} into main");
     let landed_what = format!("request that landed from {LANDED}");
-    let (open, head, merged, merge) = match kind {
+    let (open, head, open_title, open_author, merged, merge) = match kind {
         Kind::GitHub => {
             let open = first(
                 format!(
@@ -162,6 +166,8 @@ pub fn discover(
             (
                 number(&open, "number", &open_what)?,
                 text(&open["head"], "sha", &open_what)?,
+                text(&open, "title", &open_what)?,
+                text(&open["user"], "login", &open_what)?,
                 number(&landed, "number", &landed_what)?,
                 text(&landed, "merge_commit_sha", &landed_what)?,
             )
@@ -184,13 +190,35 @@ pub fn discover(
             (
                 number(&open, "iid", &open_what)?,
                 text(&open, "sha", &open_what)?,
+                text(&open, "title", &open_what)?,
+                text(&open["author"], "username", &open_what)?,
                 number(&landed, "iid", &landed_what)?,
                 text(&landed, "merge_commit_sha", &landed_what)
                     .map_err(|e| format!("{e} (it landed without a merge commit)"))?,
             )
         }
     };
-    let api_id = id("api")?;
+    let api_repo = get(&api)?;
+    let api_id = id_of("api", &api_repo)?;
+    // Read by a field of each forge's own other than the one the backend's `about` prefers:
+    // GitHub's `private` flag, GitLab's `visibility` word.
+    let api_visibility = match kind {
+        Kind::GitHub => match api_repo["private"].as_bool() {
+            Some(true) => Visibility::Private,
+            Some(false) => Visibility::Public,
+            None => return Err(format!("{owner}/api answered no private flag: {api_repo}")),
+        },
+        Kind::GitLab => api_repo["visibility"]
+            .as_str()
+            .and_then(Visibility::parse)
+            .ok_or_else(|| format!("{owner}/api answered no visibility: {api_repo}"))?,
+    };
+    // GitHub's fixture holds `queue`, with a merge queue (spec §7); GitLab's free tier has no
+    // merge train to give one, so its group holds the two repos alone.
+    let queue_id = match kind {
+        Kind::GitHub => Some(id("queue")?),
+        Kind::GitLab => None,
+    };
     Ok(Scene {
         kind,
         host: host.to_string(),
@@ -198,7 +226,18 @@ pub fn discover(
         tree_id: api_id.clone(),
         api_id,
         web_id: id("web")?,
+        queue_id,
+        api_visibility,
         open,
+        head_at: HeadAt {
+            sha: head.clone(),
+            base: "main".into(),
+            title: open_title,
+            author: open_author,
+            // The fixture's `api` merges by a merge commit (`docs/forges.md`), never only by
+            // squashing.
+            squash: false,
+        },
         head,
         merged,
         merge,
