@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796372674727,
+  "lastUpdate": 1796379886387,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68292,6 +68292,48 @@ window.BENCHMARK_DATA = {
             "value": 102.44198349999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.955, 101.155, 102.442, 102.727, 103.000 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5348595f40f80343ddb9bccc7fecff9b6d2b8852",
+          "message": "Runners: a driverless browser's follower with no link is told as its runner goes, and one shared LinkEnd (#8875, #8885) (#8906)\n\n* A driverless browser's follower that never had a link is told as its runner goes (#8875)\n\nA follower that found no link of its pool open waited with no runner, so\nlinks_to_gone_runners_end never told it, and the browser and its link were\nheld until the window quit. The host now keeps the runner the link it listed\nthe browsers over reached (LeftBrowser::listed_on), and the routing hands it\nto when_a_program_ends, which seeds FollowedEnd::runner from it (D-8875-1).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZXJMWN2S2JWQMV383RC09S\nPurlis-Persona: steward\n\n* One shared LinkEnd for a link's end, and a RunnerName in place of a bare runner string (#8885)\n\nHostLink kept why it ended in five Arcs, which EndsForGood and each chat's\nend copied one by one. It now keeps one Arc<LinkEnd> and hands it out whole\n(HostLink::its_end), so no copy can drift from the link's own, and a runner\nleft behind keeps its home and container together. The runner a follower,\na waiter for a link and a listing name is a RunnerName, made only from what\nHostLink::reached_runner answers, so neither a pool's name nor\n<pool>/<runner> can stand in for it. Nothing changes in behaviour.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZXJMWN2S2JWQMV383RC09S\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T09:09:13Z",
+          "tree_id": "1c90324fd98902b469b489bd6defd3efefd66316",
+          "url": "https://github.com/purlis/purlis/commit/5348595f40f80343ddb9bccc7fecff9b6d2b8852"
+        },
+        "date": 1796379876342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35036900000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.329, 0.344, 0.350, 0.358, 0.359 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.387358,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.240, 16.316, 16.387, 16.734, 16.741 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.47057099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.404, 101.412, 101.471, 102.263, 102.269 ms"
           }
         ]
       }
