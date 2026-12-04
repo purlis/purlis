@@ -496,6 +496,43 @@ fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
     assert!(s.forge_saw_the_real_token());
 }
 
+/// **The real `glab mr view` and `glab ci get` against GitLab mode** (#8832's acceptance): the
+/// sequences `crates/fake-forge/src/gitlab/glab_tests.rs` replays without a listener, here sent by
+/// glab itself. `glab ci view` needs a terminal, so `ci get` reads the same pipeline.
+#[test]
+fn glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
+    if !tool("glab") {
+        return;
+    }
+    let s = setup();
+    git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // The merge request is the test's setup, so it goes to the fake directly, not through glab.
+    let opened = s
+        .forge
+        .send(UpstreamRequest {
+            method: "POST".into(),
+            url: "https://gitlab.com/api/v4/projects/group%2Fproj/merge_requests".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: br#"{"source_branch":"fix","target_branch":"main","title":"Fix it"}"#.to_vec(),
+        })
+        .expect("the fake forge answers");
+    assert_eq!(opened.status, 201, "opening the merge request");
+    s.forge.gitlab_pipeline(
+        "main",
+        &[("build", "success", "built\n"), ("deploy", "manual", "")],
+    );
+
+    let (ok, text) = s.glab(&["mr", "view", "1", "-R", "group/proj"]);
+    assert!(ok && text.contains("Fix it"), "glab mr view: {text}");
+    let (ok, text) = s.glab(&["ci", "get", "-b", "main", "-R", "group/proj"]);
+    assert!(ok && text.contains("build"), "glab ci get: {text}");
+
+    s.assert_clean();
+    assert!(s.forge_saw_the_real_token());
+}
+
 #[test]
 fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route() {
     purlis_core::unsteered!();
@@ -504,19 +541,23 @@ fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route
         return;
     }
     let s = setup();
+    // GitLab mode's pipeline on `main`, whose one job failed (#8832).
+    let pipeline = s.forge.gitlab_pipeline(
+        "main",
+        &[("build", "failed", "Running with the runner\nJOBLOGLINE\n")],
+    );
+    let (job, retry) = (
+        pipeline.jobs[0].to_string(),
+        format!("projects/group%2Fproj/pipelines/{}/retry", pipeline.id),
+    );
     let (ok, text) = s.glab(&["ci", "list", "-R", "group/proj"]);
     assert!(ok, "glab ci list: {text}");
-    let (ok, text) = s.glab(&["ci", "trace", "5", "-R", "group/proj"]);
+    let (ok, text) = s.glab(&["ci", "trace", &job, "-R", "group/proj"]);
     assert!(ok && text.contains("JOBLOGLINE"), "glab ci trace: {text}");
-    let (ok, text) = s.glab(&[
-        "api",
-        "-X",
-        "POST",
-        "projects/group%2Fproj/pipelines/9/retry",
-    ]);
+    let (ok, text) = s.glab(&["api", "-X", "POST", &retry]);
     assert!(ok, "glab api pipeline retry: {text}");
     assert!(
-        s.forge_was_sent("pipelines/9/retry"),
+        s.forge_was_sent(&format!("pipelines/{}/retry", pipeline.id)),
         "the retry did not reach the forge"
     );
     // Nothing a tool sent was refused, and the forge saw the real token only.
@@ -524,10 +565,10 @@ fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route
     assert!(s.forge_saw_the_real_token());
     // A job's retry can start a manual job at once, so it is not carried: `glab ci retry` fails
     // and the forge never hears of it.
-    let (ok, text) = s.glab(&["ci", "retry", "5", "-R", "group/proj"]);
+    let (ok, text) = s.glab(&["ci", "retry", &job, "-R", "group/proj"]);
     assert!(!ok, "glab ci retry of a job succeeded: {text}");
     assert!(
-        !s.forge_was_sent("jobs/5/retry"),
+        !s.forge_was_sent(&format!("jobs/{job}/retry")),
         "a job retry reached the forge"
     );
 }
