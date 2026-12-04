@@ -13,3 +13,11 @@
 # charter's to replace. /dev/null is an excludes file with nothing in it.
 [core]
 	excludesFile = /dev/null
+# And a fixture's own `git commit` starts no maintenance in the background: git 2.56 runs
+# `git maintenance run --auto --detach` after a commit, and the `objects/maintenance.lock` it
+# holds for a moment read as a file the code under test moved, in a test that compares a
+# workspace's tree before and after (#8899, `a_clone_added_after_the_confirmation_was_shown_…`).
+[maintenance]
+	auto = false
+[gc]
+	auto = 0

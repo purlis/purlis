@@ -356,11 +356,13 @@ pub fn anchored_roots() -> Vec<PathBuf> {
     };
     if let Some(dir) = anchored_folder().and_then(|dir| std::fs::read_dir(dir).ok()) {
         for item in dir.flatten() {
-            if let Ok(text) = std::fs::read_to_string(item.path()) {
-                let root = PathBuf::from(text.trim());
-                if root.is_absolute() && !roots.contains(&root) {
-                    roots.push(root);
-                }
+            if let Some(shadow) = std::fs::read_to_string(item.path())
+                .ok()
+                .as_deref()
+                .and_then(rootgit::parse)
+                && !roots.contains(&shadow.root)
+            {
+                roots.push(shadow.root);
             }
         }
     }
@@ -616,6 +618,7 @@ fn register_unlocked(root: &Path) -> io::Result<Registration> {
     let anchor = anchor_key(root);
     let mut changed = seed_device(&mut registry);
     let git = git_identity(root);
+    let first = !registry.planes.iter().any(|plane| plane.anchor == anchor);
     let id = match registry
         .planes
         .iter_mut()
@@ -647,19 +650,9 @@ fn register_unlocked(root: &Path) -> io::Result<Registration> {
         write_registry(&mut registry)?;
     }
     // The shadow a process outside the app reads (F1): on every open, so a registry that
-    // already held the plane gets its marker too.
-    if let Some(folder) = anchored_folder() {
-        let marker = folder.join(anchor_key(root));
-        let real = crate::sandbox::real(root);
-        if std::fs::read_to_string(&marker)
-            .ok()
-            .as_deref()
-            .map(str::trim)
-            != Some(real.to_string_lossy().as_ref())
-        {
-            write_file(&marker, &real.to_string_lossy())?;
-        }
-    }
+    // already held the plane gets its marker too. The record of the root's `.git` (#8761) is
+    // written at the first registration alone, never refilled on an open.
+    rootgit::at_registration(root, first)?;
     Ok(Registration::Registered(id))
 }
 
@@ -2234,7 +2227,16 @@ pub use import::{Import, Imported, NO_LONGER_READ, import_nevers, imported_never
 pub(crate) use import::{Step, nevers_in_step};
 #[path = "answers_move.rs"]
 mod moved;
+#[path = "answers_rootgit.rs"]
+mod rootgit;
 pub use moved::{Moved, follow_move};
+pub use rootgit::{
+    BETWEEN, DIFFERS, GitBefore, GitMade, INSIDE, UNRECORDED, follow_own_git_act, follow_own_init,
+    make_root_git, opened_as_recorded, record_root_git, root_git_as_recorded,
+    root_git_before_own_act,
+};
+#[cfg(test)]
+pub(crate) use rootgit::{listed_for_test, recorded_for_test, seam as rootgit_seam};
 
 #[cfg(test)]
 #[path = "answers_tests.rs"]

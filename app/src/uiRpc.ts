@@ -1765,6 +1765,7 @@ export const commands = {
 	answersShown: __WINDOW_ONLY_RESULT,
 	confirmDeviceId: __WINDOW_ONLY_RESULT,
 	forgetLostOwnerRecords: __WINDOW_ONLY_RESULT,
+	recordRootGit: __WINDOW_ONLY_RESULT,
 	askOffered: __WINDOW_ONLY_RESULT,
 	giveTimedGrant: __WINDOW_ONLY_RESULT,
 	allowedAnswers: __WINDOW_ONLY_RESULT,
@@ -3518,6 +3519,11 @@ export type AnswersShown = {
 	 *  it reads as no one's, and no new owner record is made while it is listed.
 	 */
 	owner_records_lost: boolean,
+	/**
+	 *  Whether the `.git` at the project's folder is not the one purlis recorded, or none is
+	 *  recorded (#8761): the project's committed policy reads strict until the person records it.
+	 */
+	root_git_unrecorded: boolean,
 	/**  The device id. */
 	device: DeviceShown,
 };

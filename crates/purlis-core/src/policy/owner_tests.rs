@@ -712,6 +712,12 @@ fn the_accept_after_the_store_was_put_back_or_taken_away_brings_no_old_owner_bac
             other => panic!("no such cause: {other}"),
         }
         assert!(answers::standing(&root).is_deny(), "{cause}");
+        if cause == "git-swapped" {
+            // A `.git` that is not the one recorded reads strict and raises no press (#8761):
+            // the person records it first, with the Notice's press.
+            assert!(answers::root_git_as_recorded(&root).is_err());
+            answers::record_root_git(&press(), &root).expect("recorded");
+        }
 
         accept_the_press(&root);
 

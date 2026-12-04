@@ -446,11 +446,23 @@ impl Hands for OnThisMachine {
     fn commit(&self, root: &Path, plan: &Plan, author: &Author) -> Result<bool, String> {
         let made = !is_its_own_repo(root);
         if made {
+            let before = crate::secrets::answers::root_git_before_own_act(root);
+            // The `.git` is made here first, where none stands, so the one `git init` fills and
+            // the record follows is the app's own, never one put there before it (#8761).
+            let ours = crate::secrets::answers::make_root_git(root).map_err(|why| {
+                format!(
+                    "purlis could not make the project a repository: a .git appeared at its \
+                     folder, or could not be made ({why}). Look at the folder, then Retry"
+                )
+            })?;
             git_in(
                 root,
                 &["init", "-q", "-b", BRANCH],
                 "make the project a repository",
             )?;
+            // The record of the root's `.git` follows this act of the app's own (#8761).
+            crate::secrets::answers::follow_own_init(root, &before, &ours)
+                .map_err(|why| format!("purlis could not record the repository it made: {why}"))?;
         }
         let stages = crate::planegit::save_stages();
         let stages: Vec<&str> = stages.iter().map(String::as_str).collect();
@@ -543,14 +555,21 @@ impl Hands for OnThisMachine {
         if made_repo {
             // The repository this run started, with the one commit it made: the files stay.
             let dot_git = root.join(".git");
+            let before = crate::secrets::answers::root_git_before_own_act(root);
             return match std::fs::symlink_metadata(&dot_git) {
-                Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&dot_git).map_err(|err| {
-                    format!(
-                        "purlis could not remove the repository it started at {} ({err}). \
-                         Delete that folder yourself.",
-                        dot_git.display()
-                    )
-                }),
+                Ok(meta) if meta.is_dir() => {
+                    std::fs::remove_dir_all(&dot_git).map_err(|err| {
+                        format!(
+                            "purlis could not remove the repository it started at {} ({err}). \
+                             Delete that folder yourself.",
+                            dot_git.display()
+                        )
+                    })?;
+                    // The record follows, back to none (#8761).
+                    crate::secrets::answers::follow_own_git_act(root, &before).map_err(|why| {
+                        format!("purlis could not record that the repository is gone: {why}")
+                    })
+                }
                 _ => Ok(()),
             };
         }

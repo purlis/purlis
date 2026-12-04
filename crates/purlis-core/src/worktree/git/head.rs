@@ -75,6 +75,19 @@ pub(crate) fn open(dir: &Path) -> Option<Head> {
     open_as(dir, std::env::var_os("SUDO_UID").is_some())
 }
 
+/// **The plane root `root`'s own repository, at `HEAD`, opened and then checked** (#8635,
+/// #8761): [`open`], only where [`crate::worktree::link::of_own`] reads the folder's link as the
+/// plane's own, and only where the repository gitoxide opened is one the plane's record holds
+/// ([`crate::secrets::answers::opened_as_recorded`]), which is asked of the repository opened,
+/// after the open: a `.git` that was not there at the check and is at the open is never read.
+/// What decides a plane's committed policy in this process opens it here, and nowhere else.
+pub(crate) fn open_own(root: &Path) -> Option<Head> {
+    link::of_own(root).ok()?;
+    let head = open(root)?;
+    crate::secrets::answers::opened_as_recorded(root, &head.top).ok()?;
+    Some(head)
+}
+
 /// [`open`], where `sudo` says whether `SUDO_UID` is set.
 fn open_as(dir: &Path, sudo: bool) -> Option<Head> {
     if super::isolation().is_some() || sudo {

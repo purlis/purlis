@@ -292,15 +292,21 @@ fn head_commit(root: &Path) -> Tip {
     // In this process where gitoxide opens the repository as git would read it, owned by this
     // user (#8068), as the committed files are read: a host's decision reads it twice at every ask.
     // Only the plane's own repository is read in this process (#8635); git is held to it below.
-    if crate::worktree::link::of_own(root).is_ok()
-        && let Some(head) = crate::worktree::git::head::open(root)
-    {
+    if let Some(head) = crate::worktree::git::head::open_own(root) {
         return Tip::Commit(head.commit().to_hex().to_string());
     }
     // Held to the repository purlis found, as [`crate::enforcement::committed_files`] reads it.
     let Ok(held) = crate::enforcement::held_repository(root) else {
         return Tip::Unread;
     };
+    // No `.git` at or above the plane, as purlis's own walk found it: git is not asked, so it
+    // never finds one put there since (#8761). A folder the walk could not look into was the
+    // error above, unread.
+    #[cfg(test)]
+    crate::secrets::answers::rootgit_seam::at("git");
+    if held.is_none() {
+        return Tip::None;
+    }
     let git_dir = held
         .as_ref()
         .map(|(_, git_dir)| format!("--git-dir={}", git_dir.display()));
@@ -367,9 +373,21 @@ fn folders_at(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
 /// [`folders_at`], as `git ls-tree` lists them.
 fn folders_by_git(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
     let tree = format!("{parent}/");
+    // Held to the plane's own repository, as checked when found (#8761).
+    let (top, git_dir) = crate::enforcement::held_repository(root).ok()??;
+    let git_dir = format!("--git-dir={}", git_dir.display());
+    let work_tree = format!("--work-tree={}", top.display());
     let run = crate::worktree::git::run_as_written(
         root,
-        &["ls-tree", "-d", "--name-only", sha, &tree],
+        &[
+            &git_dir,
+            &work_tree,
+            "ls-tree",
+            "-d",
+            "--name-only",
+            sha,
+            &tree,
+        ],
         GIT_WAIT,
     )
     .ok()?;
@@ -388,7 +406,7 @@ fn folders_by_git(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
 }
 
 /// **[`folders_at`], read in this process** where the plane's own repository opens as git would
-/// read it ([`crate::worktree::git::head::open`], #8068) and `HEAD` is still `sha`, as
+/// read it ([`crate::worktree::git::head::open_own`], #8068) and `HEAD` is still `sha`, as
 /// [`head_commit`] and the committed files are read: a decision read `HEAD` twice by running
 /// `git ls-tree`, most of a commit claim's time. The folders are `parent`'s tree entries that
 /// are trees or gitlinks (a submodule, mode 160000), as `ls-tree -d` lists both. None where git
@@ -397,8 +415,7 @@ fn folders_by_git(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
 /// which its listing then leaves out.
 fn folders_in_process(root: &Path, sha: &str, parent: &str) -> Option<Vec<String>> {
     use gix::bstr::ByteSlice;
-    crate::worktree::link::of_own(root).ok()?;
-    let head = crate::worktree::git::head::open(root)?;
+    let head = crate::worktree::git::head::open_own(root)?;
     if head.commit().to_hex().to_string().as_str() != sha {
         return None;
     }

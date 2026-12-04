@@ -13,6 +13,7 @@ import {
   IMPORTED,
   IMPORT_FAILED,
   OWNER_RECORDS_LOST,
+  ROOT_GIT_UNRECORDED,
   WAITING_FOR_CONFIRM,
 } from "./answersFixture";
 
@@ -212,6 +213,54 @@ describe("the sealed answers' Notices", () => {
     });
     expect(failed).toHaveTextContent("could not forget the lost owner records");
     expect(document.querySelector('[data-cause="answers-owner-records-lost"]')).not.toBeNull();
+  });
+
+  it("a_repository_not_recorded_says_the_project_is_strict_and_recording_it_clears_it", async () => {
+    const sent: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "answers_shown") return ROOT_GIT_UNRECORDED;
+      if (cmd === "record_root_git") {
+        sent.push(args);
+        return HOLDS;
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    const notice = await waitFor(() => {
+      const found = document.querySelector('[data-cause="answers-root-git-unrecorded"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent("the project runs as strict");
+    expect(notice).toHaveTextContent("press Record this repository");
+    expect(notice).toHaveTextContent("A chat may have made it");
+    fireEvent.click(screen.getByRole("button", { name: "Record this repository" }));
+    await waitFor(() =>
+      expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).toBeNull(),
+    );
+    expect(sent).toEqual([{ plane: PLANE }]);
+  });
+
+  it("a_record_that_fails_says_why_and_keeps_the_notice", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "answers_shown") return ROOT_GIT_UNRECORDED;
+      if (cmd === "record_root_git") {
+        throw "purlis could not record the project's .git, so nothing changed: the folder is read-only";
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<AnswersNotices plane={PLANE} />);
+    await waitFor(() =>
+      expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Record this repository" }));
+    const failed = await waitFor(() => {
+      const found = document.querySelector('[data-cause^="answers-root-git-not-recorded"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(failed).toHaveTextContent("could not record the project's .git");
+    expect(document.querySelector('[data-cause="answers-root-git-unrecorded"]')).not.toBeNull();
   });
 
   it("answers_that_hold_say_nothing", async () => {
