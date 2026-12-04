@@ -3881,6 +3881,13 @@ fn commands() -> Builder<tauri::Wry> {
             "POOL_SIGN_IN_NEXT_WITHIN_SECS",
             purlis_core::profilestore::sign_in::driven::NEXT_WITHIN.as_secs(),
         )
+        // What helps a pool whose runner runs an older purlis, where the window can't move it
+        // (#5175, #8650): the core's own words, so the step and the sign-in say it once.
+        .constant(
+            "OLDER_RUNNER_OWN_IMAGE",
+            poolsetuptab::OLDER_RUNNER_OWN_IMAGE,
+        )
+        .constant("OLDER_RUNNER_CLUSTER", poolsetuptab::OLDER_RUNNER_CLUSTER)
         // The one rule for a character a reader does not see (SK-51, #3202): the window marks
         // what it draws itself from the core's own tables, never from a list of its own.
         .constant(unicoderule::UNICODE_RULE, unicoderule::rule())

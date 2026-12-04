@@ -148,18 +148,32 @@ impl Channel {
         }
     }
 
-    /// **The manifest of `version`'s own release** (the person's ruling of 2026-10-30): on the
-    /// stable channel, the one on the `v{version}` release, which stays what that version's
-    /// release says after a newer one comes out. `None` on the dev channel, whose one tag
-    /// moves with every build. `https`, as [`Channel::endpoint`] is.
-    pub fn release_endpoint(self, version: &str) -> Option<String> {
+    /// **The manifest of `version`'s own build, under the name it is published as on its
+    /// release** (#8650): `latest.json` on the stable channel, whose release is its version's own;
+    /// `dev-{version}.json` on the dev channel, whose one release holds every dev build.
+    pub fn release_manifest(self, version: &str) -> String {
         match self {
-            Channel::Stable => Some(format!(
-                "{REPO}/releases/download/v{version}/{}",
-                self.manifest()
-            )),
-            Channel::Dev => None,
+            Channel::Stable => self.manifest().to_owned(),
+            Channel::Dev => format!("{DEV_TAG}-{version}.json"),
         }
+    }
+
+    /// **The manifest of `version`'s own release** (the person's ruling of 2026-10-30), which
+    /// stays what that version's release says after a newer one comes out: on the stable
+    /// channel, the one on the `v{version}` release; on the dev channel, whose one tag moves
+    /// with every build, [`Channel::release_manifest`] on the `dev` release (#8650), which keeps
+    /// the last few builds' (`tools/dev-runner-assets.mjs`). It is read for the runner image it
+    /// names alone: the bundles a dev build's own manifest names are replaced by every later
+    /// build, so nothing installs from it. `https`, as [`Channel::endpoint`] is.
+    pub fn release_endpoint(self, version: &str) -> String {
+        let tag = match self {
+            Channel::Stable => format!("v{version}"),
+            Channel::Dev => DEV_TAG.to_owned(),
+        };
+        format!(
+            "{REPO}/releases/download/{tag}/{}",
+            self.release_manifest(version)
+        )
     }
 }
 
@@ -496,15 +510,28 @@ mod tests {
 
     /// **A stable version's own manifest is read from its own release** (2026-10-30): the
     /// tag the release was cut from, never `latest`, so a machine behind its channel still
-    /// reads what its own version's release says. The dev channel's one tag moves, so it has
-    /// none.
+    /// reads what its own version's release says.
     #[test]
     fn a_stable_versions_own_manifest_is_on_its_own_release() {
         assert_eq!(
-            Channel::Stable.release_endpoint("0.4.2").as_deref(),
-            Some("https://github.com/purlis/purlis/releases/download/v0.4.2/latest.json")
+            Channel::Stable.release_endpoint("0.4.2"),
+            "https://github.com/purlis/purlis/releases/download/v0.4.2/latest.json"
         );
-        assert_eq!(Channel::Dev.release_endpoint("0.4.2-dev.17"), None);
+    }
+
+    /// **A dev build's own manifest is on the `dev` release under a name that carries its
+    /// version** (#8650): `dev.json` moves with every build, so a desktop one build behind would
+    /// otherwise never read its own version's manifest, nor the runner image it names.
+    #[test]
+    fn a_dev_builds_own_manifest_is_named_by_its_version_on_the_dev_release() {
+        assert_eq!(
+            Channel::Dev.release_endpoint("0.4.2-dev.17"),
+            "https://github.com/purlis/purlis/releases/download/dev/dev-0.4.2-dev.17.json"
+        );
+        assert_ne!(
+            Channel::Dev.release_endpoint("0.4.2-dev.17"),
+            Channel::Dev.endpoint()
+        );
     }
 
     /// A real minisign public key file, as `tauri signer generate` writes it, base64'd whole.
