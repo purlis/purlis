@@ -197,7 +197,7 @@ fn one(
         return Ok(Some(Came::Nothing));
     };
     let in_trash = with.trash.and_then(|trash| entry_in_trash(trash, mark));
-    Ok(Some(match row.kind() {
+    let came = match row.kind() {
         StepKind::Marked => marked_row(plane, with, mark, marked, in_trash, now)?,
         StepKind::Released => match (in_trash, with.trash) {
             (Some(place), Some(trash)) => {
@@ -223,7 +223,32 @@ fn one(
         }
         StepKind::Deleted | StepKind::Cleared => Came::Nothing,
         _ => return Ok(None),
-    }))
+    };
+    // A mark that ended `released` or `deleted` leaves no folder of its own in the trash: one a
+    // run made and died before it filled or after it emptied goes (R-514).
+    let ended = records
+        .steps_of(mark.id)?
+        .and_then(|steps| steps.last().map(Step::kind));
+    if let Some(trash) = with.trash
+        && matches!(ended, Some(StepKind::Released | StepKind::Deleted))
+    {
+        empty_mark_folder_gone(trash, mark);
+    }
+    Ok(Some(came))
+}
+
+/// **`trash/<mark>/` taken away in each trash place where it is empty**: `rmdir`, which removes
+/// only an empty folder and never follows a link, so nothing in one is ever touched.
+fn empty_mark_folder_gone(trash: &TrashPath<'_>, mark: &Mark) {
+    for at in [PlaceRoot::State, PlaceRoot::Project] {
+        let place = Place {
+            at,
+            path: format!("{}/{}", trash::DIR, mark.id),
+        };
+        if let Some(folder) = place.in_places(&trash.places) {
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
 }
 
 /// **Where a mark that has no `moved` line may have left its folder in the trash**: the entry
