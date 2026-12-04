@@ -6,7 +6,9 @@
 //! with the chat's sentence naming the folder, which the guard refuses on; a shell tab, the
 //! person's own, is never held. The guard is not a wall: a write it never saw, made before the
 //! removal judges the folder in place, is caught there, and the mark ends `released` with the
-//! folder and its commit where they were (steps 9 and 11 take this over at A3b).
+//! folder and its commit where they were (steps 9 and 11 take this over at A3b). Through the
+//! trash (A3b.2, R-523's later part), a commit it never saw between the judge and the move makes
+//! step 11's M1 differ, and the folder goes back with its commit.
 
 use purlis_core::gitbroker::{self, Asker};
 use purlis_core::hookwire::{self, Answer, ClaimAct, GitAsk, GitWork};
@@ -41,6 +43,7 @@ fn chat_3(harnessed: bool) -> Asker {
         config: None,
         id: Some("01ASKING".to_owned()),
         live: Some(vec![live("01ASKING", 3)]),
+        open: purlis_core::gitbroker::Open::FromAsker,
     }
 }
 
@@ -139,4 +142,37 @@ fn a_write_the_guard_never_saw_before_the_judge_releases_the_mark() {
     );
     let log = git(&path, &["log", "-1", "--format=%s"]);
     assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "unseen");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unseen_commit_between_the_judge_and_the_move_sends_the_folder_back() {
+    use super::super::trash_path::{Bench, Scripted, kinds_of, removed_by_you};
+
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let path = cut(&f, "done");
+    let rename = Scripted::default().before(|at| {
+        std::fs::write(at.join("README.md"), "unseen\n").unwrap();
+        git(at, &["commit", "-q", "-a", "-m", "unseen"]);
+    });
+    let bench = Bench::new(&f, rename);
+    let records = sweep::Memory::new().unwrap();
+
+    let (swept, said) = removed_by_you(&f, "done", &records, &bench);
+
+    assert!(swept.removed.is_empty(), "{said:?} {swept:?}");
+    assert!(swept.failed.is_empty(), "{said:?} {swept:?}");
+    assert_eq!(bench.rename.tried(), (1, 1), "moved, and back: {said:?}");
+    assert_eq!(
+        kinds_of(&records, "done"),
+        [StepKind::Marked, StepKind::Released],
+        "{said:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(path.join("README.md")).unwrap(),
+        "unseen\n"
+    );
+    let subject = git(&path, &["log", "-1", "--format=%s"]);
+    assert_eq!(String::from_utf8_lossy(&subject.stdout).trim(), "unseen");
 }

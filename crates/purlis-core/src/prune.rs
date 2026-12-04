@@ -21,7 +21,6 @@ use jiff::Timestamp;
 
 use crate::counts::counted;
 use crate::finished;
-use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree;
 
@@ -38,6 +37,10 @@ pub struct Asked<'a> {
     pub forge: finished::Forge<'a>,
     /// The intent record and Removed, or why nothing is recorded ([`records_for`]).
     pub records: &'a dyn crate::sweep::Records,
+    /// **Who is open**, read again before each folder's mark and at each check after it: the
+    /// app's reading for a chat's prune it runs ([`crate::gitbroker::Open`]), and what a terminal
+    /// can tell without the app ([`by_a_terminal`]).
+    pub open: &'a (dyn Fn() -> crate::dispatchplace::OpenChats + Sync),
 }
 
 /// **The records a prune writes** (R-061, R-135, B-11, R-107), for the project at `root`, at
@@ -78,8 +81,9 @@ pub fn records_for(
     #[cfg(unix)]
     {
         let state = crate::appstate::made(root)?;
-        let records =
-            crate::sweep::intent::StateRecords::at(&state).with_project(&crate::names::state(root));
+        let records = crate::sweep::intent::StateRecords::at(&state)
+            .with_project(&crate::names::state(root))
+            .with_plane(root);
         let full = |why: &std::io::Error| why.kind() == std::io::ErrorKind::StorageFull;
         match records.ready() {
             Err(why) if !full(&why) => return Err(why.to_string()),
@@ -313,6 +317,17 @@ pub fn refused_for_records(why: &str) -> String {
     )
 }
 
+/// **Who is open as a terminal can tell it, with no app** (R-061, R-156, D28.25), the person's
+/// run and a chat's alike: with no app, no purlis chat stands in a folder through the app, so
+/// none is read as standing in one; and `live` is `None`, so a folder any chat has claimed is
+/// kept, since whose claims are live cannot be told.
+pub fn by_a_terminal() -> crate::dispatchplace::OpenChats {
+    crate::dispatchplace::OpenChats {
+        live: None,
+        ..crate::dispatchplace::OpenChats::nobody()
+    }
+}
+
 /// Who asks, as an open chat's hold on a folder is judged: the sweep's, which prune shares.
 pub use crate::sweep::Asker;
 
@@ -351,14 +366,6 @@ pub fn prune(
         failed.set(failed.get() || matches!(line, Say::Fail(_)));
         say(line);
     };
-    let live = asker.live.map(<[piececlaim::Live]>::to_vec);
-    let open = move || crate::dispatchplace::OpenChats {
-        live: live.clone(),
-        stand_at: Vec::new(),
-        unnamed: false,
-        unknown: false,
-        unknown_why: None,
-    };
     let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
@@ -384,7 +391,7 @@ pub fn prune(
             } else {
                 crate::sweep::BranchPolicy::DeleteReached
             },
-            open: &open,
+            open: asked.open,
             asker: *asker,
             who: asker.who,
             isolation: &isolation,
@@ -393,6 +400,8 @@ pub fn prune(
             limits: &limits,
             trigger: crate::sweep::Trigger::Prune,
             sizes: sizes.as_ref(),
+            mounts: None,
+            trash: None,
         },
         now,
         &mut said,

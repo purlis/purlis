@@ -95,7 +95,7 @@ impl World {
             None,
             None,
             &Who::here(None, None, None),
-            jiff::Timestamp::now(),
+            jiff::Timestamp::from_second(1_764_000_000).unwrap(),
             &mut |_| {},
         );
         assert_eq!(code, 0, "{name} was not cut");
@@ -113,6 +113,7 @@ impl World {
                 persona: None,
                 harnessed: true,
                 unsandboxed: false,
+                open: purlis_core::gitbroker::Open::FromAsker,
                 roots_git_held: false,
                 policy: None,
                 decided_as: purlis_core::policy::decide::ChatFacts {
@@ -139,7 +140,7 @@ impl World {
                 },
             },
             &git::Isolated::identity(Some("Tester"), Some("t@e.invalid")),
-            jiff::Timestamp::now(),
+            jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         );
         let said = match &answer {
             Answer::Said { lines, .. } => lines
@@ -232,7 +233,7 @@ fn a_folder_whose_branch_landed_by_a_squash_merge_is_removed_and_its_branch_kept
         None,
         None,
         &Who::here(None, None, None),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |_| {},
     );
     assert_eq!(code, 0, "the lane was not cut");
@@ -319,7 +320,7 @@ fn a_squashed_branch_whose_folder_changed_since_is_kept() {
         None,
         None,
         &Who::here(None, None, None),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |_| {},
     );
     assert_eq!(code, 0);
@@ -390,7 +391,7 @@ fn cut_from(world: &World, base: &str) -> PathBuf {
         None,
         None,
         &Who::here(None, None, None),
-        jiff::Timestamp::now(),
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         &mut |_| {},
     );
     assert_eq!(code, 0, "the lane was not cut");

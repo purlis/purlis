@@ -247,3 +247,79 @@ export function record(spec: string, results: Record<string, unknown>): void {
   const all = recordCases(join(out, `${arm}-${spec}.json`), { arm, spec }, results);
   console.log(`charter-bench ${arm} ${spec}\n${JSON.stringify(all, null, 2)}`);
 }
+
+/**
+ * **The id on the strip of the tab in front** (#8795): what a `layout switch` presses. Its id and
+ * not its name, since every empty tab is called alike. Read off the tab's cell (`ChatStrip`).
+ */
+export async function tabInFront(): Promise<string> {
+  const id = await browser.execute(
+    () =>
+      document
+        .querySelector('[data-strip="Tabs"] [role="tab"][aria-selected="true"]')
+        ?.closest("[data-drop-tab]")
+        ?.getAttribute("data-drop-tab") ?? null,
+  );
+  if (id === null) throw new Error("no tab of the strip is in front");
+  return id;
+}
+
+/**
+ * Waits until the tab in front holds `what`, laid out in a pane of its own, and answers its id: for
+ * a tab opened by a press, which the window draws a render or more later.
+ */
+export async function tabInFrontHolding(what: string, called: string): Promise<string> {
+  let id: string | null = null;
+  await browser.waitUntil(
+    async () => {
+      id = await browser.execute((inside: string) => {
+        const tab = document
+          .querySelector('[data-strip="Tabs"] [role="tab"][aria-selected="true"]')
+          ?.closest("[data-drop-tab]")
+          ?.getAttribute("data-drop-tab");
+        if (tab == null) return null;
+        const held = document.querySelector(`[data-drop-pane][data-drop-tab="${tab}"] ${inside}`);
+        return held !== null && held.getBoundingClientRect().width > 0 ? tab : null;
+      }, what);
+      return id !== null;
+    },
+    { timeout: 30_000, interval: 100, timeoutMsg: `no tab in front came to hold ${called}` },
+  );
+  return id as unknown as string;
+}
+
+/** Presses the strip's `+`, which opens a tab of one empty pane (#4758), and answers its id. */
+export async function openEmptyTab(): Promise<string> {
+  await browser.execute(() => (window.charterBench as Bench).press("New tab"));
+  return tabInFrontHolding('[data-testid="empty-pane"]', "an empty pane");
+}
+
+/**
+ * Closes the tab whose id on the strip is `id` by its Close (`tab.close`), which ends nothing
+ * (#4756): for a tab with no chat in it, which `closeEverything` ends none of. Nothing, if it is
+ * gone already.
+ */
+export async function closeTab(id: string): Promise<void> {
+  await browser.execute((tab: string) => {
+    document
+      .querySelector<HTMLElement>(
+        `[data-strip="Tabs"] [data-drop-tab="${tab}"]:not([data-drop-pane]) [aria-label^="Close "]`,
+      )
+      ?.click();
+  }, id);
+}
+
+/** The plane the window has open: the bench's copy of the fixture (`wdio.bench.conf.ts`). */
+export async function planeOpen(): Promise<string> {
+  const answer = await browser.executeAsync(
+    (done: (out: { ok?: string[]; trouble?: string }) => void) => {
+      void window.__TAURI__.core
+        .invoke("open_planes", {})
+        .then((ok) => done({ ok: ok as string[] }))
+        .catch((e: unknown) => done({ trouble: String(e) }));
+    },
+  );
+  if (answer.ok?.[0] === undefined)
+    throw new Error(`the window names no plane open: ${answer.trouble ?? "none"}`);
+  return answer.ok[0];
+}

@@ -50,7 +50,7 @@ pub mod workspace;
 /// Where an answer came from: which layer of the Shared/Workspace/Local overlay decided it
 /// (ADR 0048). Every reader of the overlay answers with it: [`crate::extension::project`],
 /// [`crate::planesave`] and the rest (charter-app#309).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Source {

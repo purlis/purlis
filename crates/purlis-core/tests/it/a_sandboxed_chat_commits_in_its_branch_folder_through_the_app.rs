@@ -56,6 +56,7 @@ impl Project {
             persona: Some("steward".to_owned()),
             harnessed: true,
             unsandboxed: false,
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             decided_as: purlis_core::policy::decide::ChatFacts {
@@ -296,6 +297,7 @@ fn the_commit_is_made_as_the_email_chosen_for_its_clones_forge_account() {
             persona: Some("steward".to_owned()),
             harnessed: true,
             unsandboxed: false,
+            open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
             policy: None,
             decided_as: purlis_core::policy::decide::ChatFacts {
@@ -843,6 +845,7 @@ fn a_chat(p: &Project, chat: u32, id: &str, live: &[purlis_core::piececlaim::Liv
         persona: Some("builder".to_owned()),
         harnessed: true,
         unsandboxed: false,
+        open: purlis_core::gitbroker::Open::FromAsker,
         roots_git_held: false,
         policy: None,
         decided_as: purlis_core::policy::decide::ChatFacts {

@@ -84,15 +84,18 @@
                 "settling": null,
                 "busy": null,
                 "words": {
-                  "name": "",
-                  "short": null,
-                  "second": null,
-                  "clamp": 0,
+                  "name": "Held",
+                  "short": "Held by “chat 1”",
+                  "second": "“chat 1” holds it. Close that chat, or mark the branch done.",
+                  "clamp": 2,
                   "trail": null,
                   "act": null,
-                  "tip": []
+                  "tip": [
+                    "held"
+                  ]
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:api/on-base",
@@ -125,15 +128,18 @@
                 "settling": null,
                 "busy": null,
                 "words": {
-                  "name": "",
+                  "name": "On base",
                   "short": null,
                   "second": null,
-                  "clamp": 0,
+                  "clamp": 1,
                   "trail": null,
                   "act": null,
-                  "tip": []
+                  "tip": [
+                    "on-base"
+                  ]
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:api/squashed",
@@ -166,15 +172,18 @@
                 "settling": null,
                 "busy": null,
                 "words": {
-                  "name": "",
+                  "name": "Squashed",
                   "short": null,
                   "second": null,
-                  "clamp": 0,
+                  "clamp": 1,
                   "trail": null,
                   "act": null,
-                  "tip": []
+                  "tip": [
+                    "squashed"
+                  ]
                 },
-                "working": null
+                "working": null,
+                "stale": false
               }
             ]
           },
@@ -223,15 +232,21 @@
                 "settling": null,
                 "busy": null,
                 "words": {
-                  "name": "",
+                  "name": "Dirty",
                   "short": null,
                   "second": null,
-                  "clamp": 0,
+                  "clamp": 1,
                   "trail": null,
                   "act": null,
-                  "tip": []
+                  "tip": [
+                    "dirty"
+                  ]
                 },
-                "working": null
+                "working": {
+                  "kind": "idle",
+                  "dormant_in_days": 7
+                },
+                "stale": false
               },
               {
                 "id": "branch 3:web/slow-1",
@@ -258,15 +273,18 @@
                 "settling": null,
                 "busy": null,
                 "words": {
-                  "name": "",
+                  "name": "Slow 1",
                   "short": null,
                   "second": null,
-                  "clamp": 0,
+                  "clamp": 1,
                   "trail": null,
                   "act": null,
-                  "tip": []
+                  "tip": [
+                    "slow-1"
+                  ]
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:web/slow-2",
@@ -293,15 +311,18 @@
                 "settling": null,
                 "busy": null,
                 "words": {
-                  "name": "",
+                  "name": "Slow 2",
                   "short": null,
                   "second": null,
-                  "clamp": 0,
+                  "clamp": 1,
                   "trail": null,
                   "act": null,
-                  "tip": []
+                  "tip": [
+                    "slow-2"
+                  ]
                 },
-                "working": null
+                "working": null,
+                "stale": false
               },
               {
                 "id": "branch 3:web/slow-3",
@@ -328,15 +349,18 @@
                 "settling": null,
                 "busy": null,
                 "words": {
-                  "name": "",
+                  "name": "Slow 3",
                   "short": null,
                   "second": null,
-                  "clamp": 0,
+                  "clamp": 1,
                   "trail": null,
                   "act": null,
-                  "tip": []
+                  "tip": [
+                    "slow-3"
+                  ]
                 },
-                "working": null
+                "working": null,
+                "stale": false
               }
             ]
           }
@@ -392,15 +416,18 @@
             "settling": null,
             "busy": null,
             "words": {
-              "name": "",
-              "short": null,
-              "second": null,
-              "clamp": 0,
+              "name": "Held",
+              "short": "Held by “chat 1”",
+              "second": "“chat 1” holds it. Close that chat, or mark the branch done.",
+              "clamp": 2,
               "trail": null,
               "act": null,
-              "tip": []
+              "tip": [
+                "held"
+              ]
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -436,15 +463,18 @@
             "settling": null,
             "busy": null,
             "words": {
-              "name": "",
+              "name": "On base",
               "short": null,
               "second": null,
-              "clamp": 0,
+              "clamp": 1,
               "trail": null,
               "act": null,
-              "tip": []
+              "tip": [
+                "on-base"
+              ]
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -480,15 +510,18 @@
             "settling": null,
             "busy": null,
             "words": {
-              "name": "",
+              "name": "Squashed",
               "short": null,
               "second": null,
-              "clamp": 0,
+              "clamp": 1,
               "trail": null,
               "act": null,
-              "tip": []
+              "tip": [
+                "squashed"
+              ]
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -518,15 +551,21 @@
             "settling": null,
             "busy": null,
             "words": {
-              "name": "",
+              "name": "Dirty",
               "short": null,
               "second": null,
-              "clamp": 0,
+              "clamp": 1,
               "trail": null,
               "act": null,
-              "tip": []
+              "tip": [
+                "dirty"
+              ]
             },
-            "working": null
+            "working": {
+              "kind": "idle",
+              "dormant_in_days": 7
+            },
+            "stale": false
           }
         },
         {
@@ -556,15 +595,18 @@
             "settling": null,
             "busy": null,
             "words": {
-              "name": "",
+              "name": "Slow 1",
               "short": null,
               "second": null,
-              "clamp": 0,
+              "clamp": 1,
               "trail": null,
               "act": null,
-              "tip": []
+              "tip": [
+                "slow-1"
+              ]
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -594,15 +636,18 @@
             "settling": null,
             "busy": null,
             "words": {
-              "name": "",
+              "name": "Slow 2",
               "short": null,
               "second": null,
-              "clamp": 0,
+              "clamp": 1,
               "trail": null,
               "act": null,
-              "tip": []
+              "tip": [
+                "slow-2"
+              ]
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         },
         {
@@ -632,15 +677,18 @@
             "settling": null,
             "busy": null,
             "words": {
-              "name": "",
+              "name": "Slow 3",
               "short": null,
               "second": null,
-              "clamp": 0,
+              "clamp": 1,
               "trail": null,
               "act": null,
-              "tip": []
+              "tip": [
+                "slow-3"
+              ]
             },
-            "working": null
+            "working": null,
+            "stale": false
           }
         }
       ],

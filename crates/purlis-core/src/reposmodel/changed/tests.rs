@@ -38,6 +38,7 @@ fn a_row(repo: &str, branch: &str, state: FolderState) -> FolderRow {
         busy: None,
         words: RowWords::default(),
         working: None,
+        stale: false,
     }
 }
 

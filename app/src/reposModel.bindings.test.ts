@@ -10,14 +10,20 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { Busy, FolderRow, FolderState } from "./bindings";
+import type { Busy, FolderRow, FolderState, RowWords } from "./bindings";
 import { EVERY_STATE, at } from "./reposModelStates.testkit";
 
 const SNAPSHOT = join(process.cwd(), "src", "reposModel.rows.json");
 
 const hex8 = (n: number): string => n.toString(16).padStart(8, "0");
 
-/** One branch row, as core's test builds it. */
+/** The words core made for each row of the snapshot, in its order: the window draws them and makes
+ *  none (M1, R-285), so they are read from it, typed, never built here. */
+const WORDS: RowWords[] = (JSON.parse(readFileSync(SNAPSHOT, "utf8")) as { words: RowWords }[]).map(
+  (row) => row.words,
+);
+
+/** One branch row, as core's test builds it, its words still to come from core. */
 function aRow(repo: string, n: number, state: FolderState): FolderRow {
   const branch = `fix-${n}`;
   return {
@@ -40,8 +46,9 @@ function aRow(repo: string, n: number, state: FolderState): FolderRow {
     changed: null,
     settling: null,
     busy: null,
-    words: { name: branch, short: null, second: null, clamp: 1, trail: null, act: null, tip: [] },
+    words: { name: "", short: null, second: null, clamp: 0, trail: null, act: null, tip: [] },
     working: null,
+    stale: false,
   };
 }
 
@@ -94,11 +101,13 @@ const FULL: FolderRow = {
 
 describe("the Repos view's model in bindings.ts", () => {
   it("types every folder state and busy row as core serializes them", () => {
+    // Core made a name for every row it built.
+    expect(WORDS.every((words) => words.name.length > 0)).toBe(true);
     const rows: FolderRow[] = [
       ...EVERY_STATE.map((state, n) => aRow("purlis", n, state)),
       ...EVERY_BUSY.map((busy, n) => ({ ...aRow("web", n, { kind: "unfinished" }), busy })),
-      FULL,
-    ];
+    ].map((row, n) => ({ ...row, words: WORDS[n] }));
+    rows.push(FULL);
     const serialized: unknown = JSON.parse(readFileSync(SNAPSHOT, "utf8"));
     expect(rows).toEqual(serialized);
   });
