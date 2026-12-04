@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796414641393,
+  "lastUpdate": 1796417428468,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68964,6 +68964,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5559505,
             "unit": "ms",
             "extra": "median of 5 runs: 100.505, 100.724, 101.556, 102.032, 102.797 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f1546a7b57654339a5550365e19439ee28921597",
+          "message": "The spawn-count gate asks pool_setup_standing of a config home inside the test fence (#8972) (#8994)\n\n* The spawn-count gate asks pool_setup_standing of a config home inside the test fence (#8972)\n\npool_setup_standing read this machine's config home, which a fenced test\nbuild refuses: the door caught the fence's panic on each of the gate's\nasks and printed it beside whatever else failed. The command now runs\nthrough standing_under, which takes the config home it reads; the\ncommand hands it machine::config_root as before, and the gate hands it a\ntemp directory of its own. A guard test asserts the gate's ask is\nrefused in words for the pool it does not keep, not by the fence.\n\nCloses #8972\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90X9QRJFAGGFKGG93RRQTRH\nPurlis-Persona: steward\n\n* pool_setup_standing calls its door from its own body again (#8972)\n\nThe command-shape guards read a command's source: the door call had moved\ninto standing_under, so every_answer_is_named_for_the_command_it_answers\nrefused it as outside a command, and a_commands_answer_class_is_what_its_source_does\nread the command as Uncounted. The command now calls crate::answer itself,\nwith standing_under(&config_root()?, &pool) as the work, and standing_under\nis the plain read. The spawn-count gate asks the same door with a temp\nconfig home of its own.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9110VGC4J4RR4TTKY66DJK6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T18:47:44Z",
+          "tree_id": "2f2600e8cfb99073a94e4ca0538227f368f91d2a",
+          "url": "https://github.com/purlis/purlis/commit/f1546a7b57654339a5550365e19439ee28921597"
+        },
+        "date": 1796417418391,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.537844,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.517, 0.525, 0.538, 0.546, 0.548 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.373298,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.272, 16.349, 16.373, 16.417, 16.542 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.68995799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.183, 100.252, 102.690, 103.033, 103.641 ms"
           }
         ]
       }
