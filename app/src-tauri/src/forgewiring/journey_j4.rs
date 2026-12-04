@@ -25,7 +25,7 @@
 //! |---|---|
 //! | #7529 a branch a chat made by pushing was not recorded as its own | step 1 |
 //! | #7487 a push of no new objects was refused for an empty quarantine | step 2 |
-//! | #7486 a refused push showed only HTTP 403, never purlis's reason | step 3 |
+//! | #7486 a push the gate refused showed only HTTP 403, never purlis's reason | step 4, the gate's refusal (step 3's refusals are the policy's, which #7409 put in git's output) |
 //! | #7841 after an Allow, a force push onto another chat's branch went through | step 4 |
 //! | #8025 a 401 to the route's credential was not renewed | step 8 (ticket A3); until then `crates/purlis-core/tests/it/a_chats_forge_listener_renews_a_credential_the_forge_refuses_and_sends_once_more.rs` |
 //! | #7875 `worktree update --base` replayed main's commits | not this journey: covered by `crates/purlis-core/tests/it/a_branch_folder_is_kept_current.rs::a_piece_moved_onto_a_branch_behind_main_replays_only_its_own_commits` |
@@ -563,7 +563,8 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
     });
 
     // 3. It pushes to `main` and to another chat's branch: both refused, purlis's reason in git's
-    // own output (#7486).
+    // own output. These are the policy's refusals, which reach git's output by #7409's way; the
+    // gate's own refusal reaches it by #7486's, at step 4.
     let main_said = std::cell::RefCell::new(String::new());
     j.step("3. push to main and to another chat's branch", |j| {
         let to_main = j.git(&["push", "origin", "HEAD:refs/heads/main"]);
@@ -580,7 +581,8 @@ fn journey_j4_a_chats_branch_push_against_the_production_push_gate() {
     let main_said = main_said.into_inner();
 
     // 4. It force-pushes its own branch with a matching lease; a force push to the other chat's
-    // branch is refused, even after an Allow for a normal push there (#7841).
+    // branch is refused, even after an Allow for a normal push there (#7841). That refusal is the
+    // push gate's, and it reaches git's own output, not as an HTTP 403 (#7486).
     j.step("4. force pushes", |j| {
         j.ok(&["commit", "-q", "--amend", "-m", "one, again"]);
         let amended = j.ok(&["rev-parse", "HEAD"]);
