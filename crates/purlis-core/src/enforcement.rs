@@ -2508,6 +2508,14 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
     // (the review of #8700).
     let (record, counter) = crate::sandbox::local::policy_accepted_as_read(root);
     let settings = Settings::read(root);
+    // What is kept is weighed apart from the committed `[sandbox] mode` that holds a machine that
+    // never accepted ([`never_accepted`]): that level is the file's, so it is a tightening to
+    // keep, or taking `mode` out of the file would lower the level with no press.
+    let kept = if record == crate::sandbox::local::PolicyAccepted::Never {
+        Some(accepted_of(root, record.clone(), &Settings::default()))
+    } else {
+        None
+    };
     let accepted = accepted_of(root, record, &settings);
     let resolved = Resolved::accepting(
         &Resolved::of(&settings, &crate::sandbox::policy::Locks::of(root)),
@@ -2515,7 +2523,7 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
     );
     // A `HEAD` git could not read is strict for now and never kept (#7073): a git that timed out
     // once is no tightening the project made, and would need a press to undo.
-    if resolved != accepted
+    if resolved != *kept.as_ref().unwrap_or(&accepted)
         && !settings.unread
         && let Err(why) = crate::sandbox::local::keep_tightening(root, resolved.as_kept(), counter)
     {
