@@ -28,6 +28,7 @@ on:
       - crates/purlis-core/tests/it/main.rs
       - crates/purlis-core/tests/support/**
       - crates/purlis-core/Cargo.toml
+      - crates/fake-forge/**
       - tests/fixtures/one-login-graphql/**
       - .github/workflows/one-login-proxy-listener.yml
   # The merge queue's run, on the paths of the filter above (`workflow-scope`, #7420).
