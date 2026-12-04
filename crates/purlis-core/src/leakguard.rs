@@ -65,7 +65,12 @@
 //!   them refuses or takes without moving) is read both ways (round 5), and each shell keeps
 //!   its own directory stack and the answer of its last command, so a move behind `&&` or `||`
 //!   runs, is skipped, or is read both ways as that shell answered, and a subshell's moves end
-//!   at its `)` (round 6). A
+//!   at its `)` (round 6). A move the shell may not make (one that may fail, one behind
+//!   another command's answer, one that may not be the builtin, one under a `CDPATH` or a
+//!   `HOME` the line sets) is read both ways where a place the shell may stand in matters,
+//!   and `~-`, `$OLDPWD` and a numbered place on the stack are read as the places they name
+//!   (#8971). A compound command or a group whose body comes back to where it began is read
+//!   straight through once, and one whose body does not is read the round-6 way (#9000). A
 //!   `git -C` moves git's words the same way, a link to a secret or to the state folder itself
 //!   is refused, and an expansion or a brace below the state folder on a line that spells a
 //!   `..` path segment may climb to the vaults (#8742, round 2). A link made earlier is the
@@ -1611,6 +1616,90 @@ struct Line<'a> {
     climbs: bool,
     /// What [`bounded`] keeps of a place.
     bound: Bound,
+    /// What the line does that leaves a move in doubt (#8971).
+    doubts: Doubts,
+}
+
+/// What a line does that leaves its moves in doubt, beyond how each is joined to the command
+/// before it (#8971). Each turns a later read from where the shell may stand into a read from
+/// anywhere it could have reached.
+#[derive(Clone, Copy, Default)]
+struct Doubts {
+    /// It sets `CDPATH` (zsh's `cdpath`): a `cd` to a folder that is not written from `.`, `..`
+    /// or `/` may land below any folder the value names.
+    cdpath: bool,
+    /// It sets `HOME`: `cd` alone, and a `~` or `$HOME` in front of a folder or a read word, may
+    /// stand anywhere.
+    home: bool,
+    /// It may make `cd`, `chdir`, `pushd` or `popd` something other than the builtin (zsh's
+    /// `disable`, bash's `enable -n`, an alias or a function of that name): a move may not move.
+    not_builtin: bool,
+    /// The call stands in the state folder: every place it reaches may be inside it.
+    in_state: bool,
+    /// It names `$OLDPWD` or moves back to it (`-`, `~-`): where it stands matters.
+    back: bool,
+}
+
+impl Doubts {
+    fn of(cmd: &str, in_state: bool) -> Self {
+        static NOT_BUILTIN: OnceLock<Regex> = OnceLock::new();
+        let not_builtin = NOT_BUILTIN.get_or_init(|| {
+            Regex::new(concat!(
+                r"(?:^|[^\w-])(?:disable|enable|alias|unhash)(?:$|[^\w-])",
+                r"|(?:^|[^\w-])(?:cd|pushd|popd|chdir)\s*\(\s*\)",
+                r"|\bfunction\s+(?:cd|pushd|popd|chdir)\b",
+            ))
+            .expect("the pattern compiles")
+        });
+        Doubts {
+            cdpath: cmd.contains("CDPATH") || cmd.contains("cdpath"),
+            home: cmd
+                .replace("${HOME}", "")
+                .replace("$HOME", "")
+                .contains("HOME"),
+            not_builtin: not_builtin.is_match(cmd),
+            in_state,
+            back: cmd.contains("OLDPWD")
+                || cmd.contains("~-")
+                || cmd
+                    .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
+                    .any(|w| w == "-"),
+        }
+    }
+
+    /// Whether the shell standing in `place` matters to a read: a read word relative to it may
+    /// reach a secret that it does not name itself (#8971). A place the shell decides (a glob,
+    /// an expansion, a place made before the line or cut short), one that names the state
+    /// folder, or any place where the call stands in the state folder. Every other place is a
+    /// plain folder outside it, from which a word reaches a secret only by naming the state
+    /// folder, which is read from wherever the shell stands.
+    fn matter(self, place: &str) -> bool {
+        self.in_state
+            || place.contains(SHELL_DECIDES)
+            || place.contains(['\u{0}', '{', '`'])
+            || (self.home && place.contains('~'))
+            || holds_a_state_name(place)
+            // A name of the state folder spelt with a letter the pattern folds (`İ`, `ı`).
+            || (!place.is_ascii() && names_a_vault_path(place))
+    }
+}
+
+/// Whether `place` holds a name of the state folder anywhere, in any case.
+fn holds_a_state_name(place: &str) -> bool {
+    let seg = place.to_lowercase();
+    crate::names::STATE_DIR
+        .spellings()
+        .chain([".edm"])
+        .any(|name| seg.contains(&name.to_lowercase()))
+}
+
+/// The state folder's first name: where a place that may be anywhere ([`Spot::anywhere`]) may
+/// stand, beside a place made before the line.
+fn state_name() -> &'static str {
+    crate::names::STATE_DIR
+        .spellings()
+        .next()
+        .unwrap_or(".purlis")
 }
 
 /// What [`bounded`] keeps of a place the shell may stand in (#8742 rounds 2 and 3).
@@ -1644,6 +1733,7 @@ impl<'a> Line<'a> {
         Line {
             cwd_in_state: in_state.then_some(cwd),
             climbs: run > 0,
+            doubts: Doubts::of(cmd, in_state),
             bound: Bound {
                 keep: run + 1,
                 climbs: run + 1 + depth,
@@ -1736,10 +1826,10 @@ impl Inward<'_> {
         }
         let (joined, parsed) = shellseg::segment_joined_parsed(&stripped);
         // Which moves surely run in the shell that reads the text, where it lexed whole.
-        let mut runs = if parsed {
+        let (mut runs, mut compounds) = if parsed {
             how_each_runs(&joined)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let mut segments: Vec<Vec<String>> = joined.into_iter().map(|seg| seg.argv).collect();
         if !parsed {
@@ -1764,6 +1854,7 @@ impl Inward<'_> {
                 self.budget -= cost;
                 segments.extend(shellseg::segment_argv(&blanked));
                 runs.clear();
+                compounds.clear();
             }
         }
         let sources = Sources::of_text(&stripped);
@@ -1788,6 +1879,7 @@ impl Inward<'_> {
             if let Some(hit) = reason_in(
                 &segments,
                 &runs,
+                &compounds,
                 &sources,
                 start,
                 self.cwd,
@@ -1818,6 +1910,7 @@ impl Inward<'_> {
                 // A function's moves run wherever it is called from, and may not run at all.
                 if let Some(hit) = reason_in(
                     functions,
+                    &[],
                     &[],
                     &self.function_sources,
                     here,
@@ -1887,7 +1980,8 @@ fn as_text(cmd: &str) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 fn reason_in(
     segments: &[Vec<String>],
-    runs: &[(Runs, usize)],
+    runs: &[How],
+    compounds: &[Compound],
     sources: &Sources,
     start: &str,
     cwd: &str,
@@ -1896,7 +1990,7 @@ fn reason_in(
     heres: &mut Vec<String>,
 ) -> Option<String> {
     // Where the shell stands, and the places a move back may go to.
-    let mut moves = Moves::of(start, segments, line.bound, cwd);
+    let mut moves = Moves::of(start, segments, line, cwd);
     // Kept normalised, so `cd x; cd ..` is one directory and not two. One past `RELOCATIONS` is
     // all a caller needs to know, and no more is kept. The normalised place is carried from
     // one relocation to the next, never spelt again from the start, and noted only when it
@@ -1917,12 +2011,69 @@ fn reason_in(
     // The places the shell may stand in beside the one it moved to, since they were last noted:
     // a place is one a segment STARTS in, so the last `cd` of a line adds none.
     let mut moved: Vec<pypath::Normalised> = Vec::new();
-    for (k, toks) in segments.iter().enumerate() {
-        let (runs, subshells) = runs.get(k).copied().unwrap_or((Runs::Maybe, 0));
+    // The compound commands and groups open where the shell stands, the innermost last, each
+    // with where each shell stood when it opened, where its body is read straight through
+    // (#9000).
+    let mut open: Vec<(Compound, Option<Stood>)> = Vec::new();
+    // Where a compound's body is read again the round-6 way, up to its close.
+    let mut again_until: Option<usize> = None;
+    // The segments whose compounds have been opened.
+    let mut opened_to = 0usize;
+    // The next compound to open, in the order they open.
+    let mut to_open = 0usize;
+    let mut next = 0usize;
+    while let Some(toks) = segments.get(next) {
+        let k = next;
+        next += 1;
+        let how = runs.get(k).copied().unwrap_or(How {
+            runs: Runs::Maybe,
+            straight: Runs::Maybe,
+            subshells: 0,
+        });
         // A subshell's moves do not outlive it: where the shell stood before it is put back.
-        if !moves.stand_in(subshells) {
+        if !moves.stand_in(how.subshells) {
             return Some(too_big_to_check());
         }
+        let again = again_until.is_some_and(|end| k < end);
+        if !again {
+            again_until = None;
+            // A body read straight through that comes back to where it began changed nothing,
+            // whether it ran, ran over and over, or never ran. One that did not is read again,
+            // each move in it as one that may not run, as round 6 read it.
+            let mut back_to = None;
+            while open.last().is_some_and(|(c, _)| c.close == k) {
+                let Some((c, Some(mut at))) = open.pop() else {
+                    continue;
+                };
+                if !moves.came_back(&mut at, sources) {
+                    moves.put_back(at);
+                    back_to = Some(c);
+                    break;
+                }
+            }
+            if let Some(c) = back_to {
+                again_until = Some(c.close);
+                next = c.open;
+                continue;
+            }
+            if k >= opened_to {
+                opened_to = k + 1;
+                while compounds.get(to_open).is_some_and(|c| c.open < k) {
+                    to_open += 1;
+                }
+                while let Some(c) = compounds.get(to_open).filter(|c| c.open == k) {
+                    to_open += 1;
+                    let at = if c.straight {
+                        moves.opened(sources)
+                    } else {
+                        None
+                    };
+                    open.push((*c, at));
+                }
+            }
+        }
+        let straight = !again && open.last().is_some_and(|(_, at)| at.is_some());
+        let runs = if straight { how.straight } else { how.runs };
         for track in moves.tracks() {
             if std::mem::take(&mut track.fresh) {
                 note(&track.now.place);
@@ -1961,11 +2112,24 @@ fn reason_in(
             .iter()
             .chain(&it.reads)
             .any(|w| w.contains("~-") || w.contains("OLDPWD"));
-        if !it.prog.is_empty() && CHDIR_BUILTINS.contains(&base.as_str()) {
+        // …and where its stack's places stand, where it names one by its number (#8971).
+        let names_entry = it.argv.iter().chain(&it.reads).any(|w| {
+            w.strip_prefix('~').is_some_and(|rest| {
+                rest.trim_start_matches(['+', '-'])
+                    .starts_with(|c: char| c.is_ascii_digit())
+            })
+        });
+        // A move named by its path is a program, which cannot move the shell (#8971).
+        if !it.prog.is_empty() && CHDIR_BUILTINS.contains(&base.as_str()) && !it.prog.contains('/')
+        {
             // `cd`/`pushd`/`popd`/`chdir` relocate the shell for every LATER segment. One behind
             // a word in front of it (a wrapper, an assignment, a keyword) may not run in this
             // shell, and is read both ways.
-            let runs = if it.taken.is_empty() {
+            let keywords_only = it
+                .taken
+                .iter()
+                .all(|t| shellwrap::SHELL_KEYWORDS.contains(&t.as_str()));
+            let runs = if it.taken.is_empty() || (straight && keywords_only) {
                 runs
             } else {
                 Runs::Maybe
@@ -1983,6 +2147,14 @@ fn reason_in(
         for track in moves.tracks() {
             let oldpwd = if names_oldpwd {
                 track.oldpwd(sources)
+            } else {
+                Vec::new()
+            };
+            let entries = if names_entry {
+                match track.entries(sources) {
+                    Some(entries) => entries,
+                    None => return Some(too_big_to_check()),
+                }
             } else {
                 Vec::new()
             };
@@ -2005,6 +2177,7 @@ fn reason_in(
                     guess: false,
                     link: false,
                     oldpwd: &oldpwd,
+                    entries: &entries,
                 };
                 if let Some(hit) = opens(&words, dirs, sources) {
                     return Some(hit);
@@ -2021,6 +2194,7 @@ fn reason_in(
                 guess: true,
                 link: false,
                 oldpwd: &oldpwd,
+                entries: &entries,
             };
 
             // Before the `prog` test, because these opens do not depend on what the program turns
@@ -2162,7 +2336,9 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
     if paths.is_empty() {
         return None;
     }
-    let (line, guess, link, oldpwd) = (dirs.line, dirs.guess, dirs.link, dirs.oldpwd);
+    let (line, guess, link, oldpwd, entries) =
+        (dirs.line, dirs.guess, dirs.link, dirs.oldpwd, dirs.entries);
+    let anywhere = [UNKNOWN_DIR.to_owned(), state_name().to_owned()];
     let wheres = match dirs.spelt(sources) {
         Ok(wheres) => wheres,
         Err(why) => return Some(unread(*why)),
@@ -2209,7 +2385,10 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
                     // `~+` and `$PWD` stand where the shell does, `~-` and `$OLDPWD` where it
                     // stood before (#8742 round 2), each read from the call's own directory
                     // too where it stands in the state folder (round 3).
-                    let (word, named) = past_a_named_place(&word);
+                    let (word, named) = match past_a_named_place(&word) {
+                        (_, Named::Home) if !line.doubts.home => (word.as_str(), Named::No),
+                        named => named,
+                    };
                     let opened = Opened {
                         word,
                         completed,
@@ -2219,6 +2398,8 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
                     };
                     let hit = match named {
                         Named::Before => from_each(&opened, oldpwd),
+                        Named::Entry => from_each(&opened, entries),
+                        Named::Home => from_each(&opened, &anywhere),
                         Named::Now if !dirs.chdir.is_empty() => {
                             if shell.is_none() {
                                 shell = Some(match dirs.wheres.now(sources) {
@@ -2270,7 +2451,7 @@ fn made_by_braces(word: &str, completed: bool) -> Vec<(String, bool, bool)> {
 }
 
 /// Which of the shell's own directories a word begins with ([`past_a_named_place`]).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Named {
     /// Neither.
     No,
@@ -2278,12 +2459,31 @@ enum Named {
     Now,
     /// Where it stood before (`~-`, `$OLDPWD`).
     Before,
+    /// A place on its stack (`~1`, `~+1`, `~-1`, #8971).
+    Entry,
+    /// Home (`~`, `$HOME`), which matters where the line sets `HOME` (#8971).
+    Home,
 }
 
 /// `word` past a name of where the shell stands (`~+`, `$PWD`) or stood before (`~-`,
 /// `$OLDPWD`), which the shell fills in, and which it was: what is left is opened from there.
 /// `word` itself where it begins with neither.
 fn past_a_named_place(word: &str) -> (&str, Named) {
+    // A place on the stack by its number, before `~+` and `~-` alone are read.
+    if let Some(rest) = word.strip_prefix('~') {
+        let signed = rest.strip_prefix(['+', '-']).unwrap_or(rest);
+        let digits = signed.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 {
+            match &signed[digits..] {
+                "" | "/" => return (".", Named::Entry),
+                tail if tail.starts_with('/') => return (&tail[1..], Named::Entry),
+                _ => {}
+            }
+        }
+    }
+    if let Some(rest) = home_rest(word) {
+        return (if rest.is_empty() { "." } else { rest }, Named::Home);
+    }
     for (name, named) in [
         ("~+", Named::Now),
         ("~-", Named::Before),
@@ -2476,6 +2676,21 @@ impl Spot {
         }
     }
 
+    /// A place that may be anywhere (#8971): a place made before the line, or the state folder
+    /// itself, so a read word is asked both as from a folder that cannot be known and as from
+    /// the state folder.
+    fn anywhere(bound: Bound) -> Self {
+        Spot {
+            here: UNKNOWN_DIR.to_owned(),
+            place: pypath::Normalised::of(UNKNOWN_DIR),
+            wheres: Wheres {
+                spelt: Ok(vec![UNKNOWN_DIR.to_owned(), state_name().to_owned()]),
+                moves: Vec::new(),
+                bound,
+            },
+        }
+    }
+
     /// Moves to `dest`, as `cd` moves: `here = join(here, dest)`, in place, a `..` after a plain
     /// folder taken off as the shell climbs it (#8742 round 6), so a run that goes down and back
     /// up does not grow the place it copies.
@@ -2518,8 +2733,8 @@ impl Spot {
 enum Target<'a> {
     /// A folder, as written.
     Dir(&'a str),
-    /// Where `$OLDPWD` stands (`-`).
-    Back,
+    /// Where `$OLDPWD` stands (`-`, `~-`, `$OLDPWD`), and the folders written under it (#8971).
+    Back(&'a str),
     /// A place on the stack (`~N`, `~+N`, `~-N`), and the folders written under it.
     Entry(&'a str),
 }
@@ -2532,9 +2747,12 @@ enum Effect<'a> {
     Stays,
     /// It succeeds and changes nothing (bash's `pushd -n` alone).
     Nothing,
-    /// It moves to where it stands, or home, which is not followed: the shell is read as staying,
-    /// and `$OLDPWD` stands where it stood (`cd` alone, zsh's `popd dir`).
+    /// It moves to where it stands, which is not followed: the shell is read as staying, and
+    /// `$OLDPWD` stands where it stood (zsh's `popd dir`).
     Touch,
+    /// `cd` alone: it moves home, read as [`Self::Touch`] unless the line sets `HOME`, when it
+    /// may stand anywhere (#8971).
+    Home,
     /// `cd`: moves to the target.
     To(Target<'a>),
     /// `pushd`: keeps where the shell stands on the stack, and moves to the target.
@@ -2571,7 +2789,17 @@ fn is_signed_number(word: &str) -> bool {
 /// `word` as the place a `cd` or a `pushd` goes to.
 fn target(word: &str) -> Target<'_> {
     if word == "-" {
-        return Target::Back;
+        return Target::Back("");
+    }
+    for name in ["~-", "${OLDPWD}", "$OLDPWD"] {
+        if let Some(rest) = word.strip_prefix(name) {
+            if rest.is_empty() {
+                return Target::Back("");
+            }
+            if let Some(rest) = rest.strip_prefix('/') {
+                return Target::Back(rest);
+            }
+        }
     }
     if let Some(rest) = word.strip_prefix('~') {
         let rest = rest.strip_prefix(['+', '-']).unwrap_or(rest);
@@ -2581,6 +2809,22 @@ fn target(word: &str) -> Target<'_> {
         }
     }
     Target::Dir(word)
+}
+
+/// What follows a `~` or a `$HOME` that `word` begins with, which stands where `HOME` does
+/// (#8971); `None` where it begins with neither.
+fn home_rest(word: &str) -> Option<&str> {
+    for name in ["${HOME}", "$HOME", "~"] {
+        if let Some(rest) = word.strip_prefix(name) {
+            if rest.is_empty() {
+                return Some("");
+            }
+            if let Some(rest) = rest.strip_prefix('/') {
+                return Some(rest);
+            }
+        }
+    }
+    None
 }
 
 /// Whether `word`, an operand, is one that is most often no folder at all: a word that looks
@@ -2632,7 +2876,7 @@ fn bash_effect<'a>(base: &str, words: &'a [String]) -> (Effect<'a>, bool) {
             "pushd" if !in_place => (Effect::Swap, false),
             "popd" if in_place => (Effect::Drop, false),
             "popd" => (Effect::Pop, false),
-            "cd" => (Effect::Touch, false),
+            "cd" => (Effect::Home, false),
             "pushd" => (Effect::Nothing, false),
             _ => (Effect::Stays, false),
         };
@@ -2699,7 +2943,7 @@ fn zsh_effect<'a>(base: &str, words: &'a [String]) -> (Effect<'a>, bool) {
     let push = base == "pushd";
     match &words[at..] {
         [] if push => (Effect::Swap, maybe),
-        [] => (Effect::Touch, false),
+        [] => (Effect::Home, false),
         [n] if is_signed_number(n) => (Effect::Turn { moves: true }, maybe),
         [to] if push => (Effect::Push(target(to)), maybe || most_often_no_folder(to)),
         [to] => (Effect::To(target(to)), maybe || most_often_no_folder(to)),
@@ -2757,6 +3001,8 @@ struct Track {
     fresh: bool,
     /// What the last command answered, for a move behind `&&` or `||`.
     status: Status,
+    /// What the line does that leaves its moves in doubt (#8971).
+    doubts: Doubts,
 }
 
 /// What a command answered, as a [`Track`] follows a line (#8742 round 6).
@@ -2768,26 +3014,78 @@ enum Status {
     Failed,
     /// A move that may have failed, or a command that may not have run.
     Maybe,
-    /// Any other command: a move behind it is followed as one that runs, as every move was
-    /// before round 6.
+    /// Any other command: a move behind it may not run, which is read both ways where a place
+    /// the shell may stand in matters ([`Track::matters`], #8971).
     Other,
 }
 
 impl Track {
     /// Whether a segment that `runs` so runs in this shell: `None` where it surely does not,
-    /// and whether it may not.
-    fn runs(&self, runs: Runs) -> Option<bool> {
+    /// and whether it may not. Behind another command's answer, it may not where `honour`.
+    fn runs(&self, runs: Runs, honour: bool) -> Option<bool> {
         match (runs, self.status) {
             (Runs::Surely, _) => Some(false),
             (Runs::Maybe, _) | (Runs::IfOk | Runs::IfFailed, Status::Maybe) => Some(true),
             (Runs::IfOk, Status::Failed) | (Runs::IfFailed, Status::Ok) => None,
+            (Runs::IfOk | Runs::IfFailed, Status::Other) => Some(honour),
             (Runs::IfOk | Runs::IfFailed, _) => Some(false),
         }
     }
 
+    /// Whether a place the shell may stand in, may have stood in last, or may have put on its
+    /// stack matters to a read ([`Doubts::matter`], #8971): a move in doubt is then read both
+    /// ways, and elsewhere followed as one that runs and succeeds, which lands it in a plain
+    /// folder either way.
+    fn matters(&mut self, sources: &Sources) -> bool {
+        let doubts = self.doubts;
+        let matter = |wheres: &mut Wheres| match wheres.now(sources) {
+            Ok(places) => places.iter().any(|place| doubts.matter(place)),
+            Err(_) => true,
+        };
+        matter(&mut self.now.wheres)
+            || (doubts.back && self.before.as_mut().is_some_and(|b| matter(&mut b.wheres)))
+            || self
+                .stack
+                .iter_mut()
+                .any(|slot| matter(&mut slot.spot.wheres))
+    }
+
+    /// Whether `a` and `b` stand in the same places, with the same stack (#9000).
+    fn alike(a: &mut Track, b: &mut Track, sources: &Sources) -> bool {
+        fn same(a: &mut Spot, b: &mut Spot, sources: &Sources) -> bool {
+            if a.here.trim_end_matches('/') != b.here.trim_end_matches('/') {
+                return false;
+            }
+            // The place the shell started in is spelt both empty and `.`.
+            let set = |places: &[String]| -> std::collections::BTreeSet<String> {
+                places
+                    .iter()
+                    .map(|place| {
+                        if place.is_empty() {
+                            ".".to_owned()
+                        } else {
+                            place.clone()
+                        }
+                    })
+                    .collect()
+            };
+            match (a.wheres.now(sources).clone(), b.wheres.now(sources)) {
+                (Ok(x), Ok(y)) => set(&x) == set(y),
+                _ => false,
+            }
+        }
+        a.turned == b.turned
+            && a.stack.len() == b.stack.len()
+            && same(&mut a.now, &mut b.now, sources)
+            && a.stack
+                .iter_mut()
+                .zip(b.stack.iter_mut())
+                .all(|(x, y)| x.maybe == y.maybe && same(&mut x.spot, &mut y.spot, sources))
+    }
+
     /// Notes a command other than a move that `runs` so, and answered `status`.
     fn ran(&mut self, runs: Runs, status: Status) {
-        match self.runs(runs) {
+        match self.runs(runs, false) {
             None => {}
             Some(false) => self.status = status,
             Some(true) => self.status = Status::Maybe,
@@ -2867,13 +3165,43 @@ impl Track {
             Target::Dir(dir) => {
                 let mut to = budget.copy(&self.now)?;
                 to.to(dir);
-                Some((to, false))
+                // Under a `HOME` the line sets, `~` and `$HOME` may stand anywhere; under a
+                // `CDPATH` it sets, a folder not written from `.`, `..` or `/` may be found
+                // below anywhere (#8971).
+                let far = if self.doubts.home {
+                    home_rest(dir)
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    (self.doubts.cdpath
+                        && !pypath::is_abs(dir)
+                        && !matches!(dir, "." | "..")
+                        && !dir.starts_with("./")
+                        && !dir.starts_with("../"))
+                    .then_some(dir)
+                });
+                let Some(rest) = far else {
+                    return Some((to, false));
+                };
+                let mut far = Spot::anywhere(self.now.wheres.bound);
+                if !rest.is_empty() {
+                    far.to(rest);
+                }
+                to.wheres.unite(&mut far.wheres, sources);
+                Some((to, true))
             }
             // Where `$OLDPWD` was made before the line, it may not be set.
-            Target::Back => match &self.before {
-                Some(before) => Some((budget.copy(before)?, false)),
-                None => Some((Spot::unknown(self.now.wheres.bound), true)),
-            },
+            Target::Back(rest) => {
+                let (mut to, fails) = match &self.before {
+                    Some(before) => (budget.copy(before)?, false),
+                    None => (Spot::unknown(self.now.wheres.bound), true),
+                };
+                if !rest.is_empty() {
+                    to.to(rest);
+                }
+                Some((to, fails))
+            }
             // A number past the stack's end fails.
             Target::Entry(rest) => {
                 let mut to = self.anywhere(budget, sources)?;
@@ -2949,10 +3277,21 @@ impl Track {
         moved: &mut Vec<pypath::Normalised>,
         cwd: &str,
     ) -> bool {
-        let Some(may_not_run) = self.runs(runs) else {
+        // A move to a folder may fail (it is no folder, or not one the shell may enter, or a
+        // redirection fails), and one behind another command's answer may not run (#8971). Both
+        // are read both ways where a place the shell may stay in matters.
+        let to_a_folder = matches!(
+            effect,
+            Effect::To(Target::Dir(_)) | Effect::Push(Target::Dir(_)) | Effect::Home
+        );
+        let doubted = to_a_folder
+            || self.doubts.not_builtin
+            || (self.status == Status::Other && matches!(runs, Runs::IfOk | Runs::IfFailed));
+        let honour = doubted && self.matters(sources);
+        let Some(may_not_run) = self.runs(runs, honour) else {
             return true;
         };
-        let maybe = fails || may_not_run;
+        let maybe = fails || may_not_run || honour;
         // What the move answers, where it runs; a pop or a move to a place on the stack may
         // fail too, and says so by taking the stay in, which `Maybe` covers.
         let status = match effect {
@@ -2965,8 +3304,9 @@ impl Track {
             | Effect::DropBottom
             | Effect::Turn { .. }
             | Effect::Substitute { .. } => Status::Maybe,
-            Effect::To(Target::Back | Target::Entry(_))
-            | Effect::Push(Target::Back | Target::Entry(_)) => Status::Maybe,
+            Effect::To(Target::Back(_) | Target::Entry(_))
+            | Effect::Push(Target::Back(_) | Target::Entry(_))
+            | Effect::Home => Status::Maybe,
             _ => Status::Ok,
         };
         let kept = self.apply(effect, maybe, budget, sources, moved, cwd);
@@ -2985,7 +3325,17 @@ impl Track {
         moved: &mut Vec<pypath::Normalised>,
         cwd: &str,
     ) -> bool {
-        let in_place = matches!(effect, Effect::To(Target::Dir(_))) && !maybe && !budget.backs;
+        let effect = if effect == Effect::Home && !self.doubts.home {
+            Effect::Touch
+        } else {
+            effect
+        };
+        // …unless a `CDPATH` or a `HOME` the line sets may land it elsewhere ([`Self::reach`]).
+        let in_place = matches!(effect, Effect::To(Target::Dir(_)))
+            && !maybe
+            && !budget.backs
+            && !self.doubts.cdpath
+            && !self.doubts.home;
         if !in_place && !matches!(effect, Effect::Stays | Effect::Nothing) {
             // Every move noted so far spelt, so a copy holds the places and not the moves.
             let _ = self.now.wheres.now(sources);
@@ -3008,6 +3358,10 @@ impl Track {
                     }
                 }
                 true
+            }
+            Effect::Home => {
+                let to = Spot::anywhere(self.now.wheres.bound);
+                self.go(to, true, budget, sources, moved)
             }
             // The common move, kept in place where nothing needs where the shell stood.
             Effect::To(Target::Dir(dir)) if in_place => {
@@ -3142,6 +3496,32 @@ impl Track {
         to
     }
 
+    /// Every spelling of each place a word names on the stack by its number (#8971): where the
+    /// shell stands (`~0`), each place on the stack, and a place made before the line, for a
+    /// number past what the line put there.
+    /// `None` where the stack is deeper than [`paramword::MAX_SPELLINGS`]: a read through it is
+    /// too big to check, and costs no more than that to find out.
+    fn entries(&mut self, sources: &Sources) -> Option<Vec<String>> {
+        if self.stack.len() > paramword::MAX_SPELLINGS {
+            return None;
+        }
+        let mut out = vec![UNKNOWN_DIR.to_owned()];
+        let mut add = |wheres: &mut Wheres| {
+            if let Ok(spelt) = wheres.now(sources) {
+                for place in spelt {
+                    if !out.contains(place) {
+                        out.push(place.clone());
+                    }
+                }
+            }
+        };
+        add(&mut self.now.wheres);
+        for slot in &mut self.stack {
+            add(&mut slot.spot.wheres);
+        }
+        Some(out)
+    }
+
     /// Every spelling of where `~-` and `$OLDPWD` stand.
     fn oldpwd(&mut self, sources: &Sources) -> Vec<String> {
         match &mut self.before {
@@ -3186,7 +3566,8 @@ struct Moves {
 }
 
 impl Moves {
-    fn of(start: &str, segments: &[Vec<String>], bound: Bound, cwd: &str) -> Self {
+    fn of(start: &str, segments: &[Vec<String>], line: Line<'_>, cwd: &str) -> Self {
+        let bound = line.bound;
         let mut bytes = 0usize;
         let mut backs = false;
         for word in segments.iter().flatten() {
@@ -3207,6 +3588,7 @@ impl Moves {
                 turned: false,
                 fresh: false,
                 status: Status::Other,
+                doubts: line.doubts,
             },
             zsh: None,
             budget: Budget {
@@ -3244,6 +3626,69 @@ impl Moves {
             self.saved.push((self.bash.clone(), self.zsh.clone()));
         }
         true
+    }
+
+    /// Where each shell stands as a compound command or a group opens, paid for, so its body
+    /// can be read straight through (#9000). `None` where that is too big to keep: the body is
+    /// then read the round-6 way.
+    fn opened(&mut self, sources: &Sources) -> Option<Stood> {
+        // Spelt first, so a copy holds the places and not the moves that led there.
+        for track in self.tracks() {
+            let _ = track.now.wheres.now(sources);
+        }
+        let size = self.bash.size() + self.zsh.as_ref().map_or(0, Track::size);
+        if self.budget.lost || size > self.budget.copies {
+            return None;
+        }
+        self.budget.copies -= size;
+        Some(Stood {
+            bash: self.bash.clone(),
+            zsh: self.zsh.clone(),
+            saved: self.saved.len(),
+        })
+    }
+
+    /// Whether each shell, its body read straight through, stands where it stood as the
+    /// compound opened, `at` (#9000): in the same places, with the same stack. `$OLDPWD` may
+    /// stand where the body left it or where it stood, and is kept both ways.
+    fn came_back(&mut self, at: &mut Stood, sources: &Sources) -> bool {
+        if !Track::alike(&mut self.bash, &mut at.bash, sources) {
+            return false;
+        }
+        if let Some(zsh) = &mut self.zsh {
+            let was = match &mut at.zsh {
+                Some(was) => was,
+                None => &mut at.bash,
+            };
+            if !Track::alike(zsh, was, sources) {
+                return false;
+            }
+        }
+        let bound = self.bash.now.wheres.bound;
+        let Moves { bash, zsh, .. } = self;
+        let pairs = std::iter::once((bash, &at.bash)).chain(
+            zsh.as_mut()
+                .map(|zsh| (zsh, at.zsh.as_ref().unwrap_or(&at.bash))),
+        );
+        for (track, was) in pairs {
+            if let Some(before) = &mut track.before {
+                let mut was = was.before.clone().unwrap_or_else(|| Spot::unknown(bound));
+                before.wheres.unite(&mut was.wheres, sources);
+            }
+            track.status = Status::Other;
+        }
+        true
+    }
+
+    /// Puts back where each shell stood as a compound opened ([`Self::opened`]).
+    fn put_back(&mut self, at: Stood) {
+        self.bash = at.bash;
+        self.zsh = at.zsh;
+        self.saved.truncate(at.saved);
+        for track in self.tracks() {
+            track.fresh = true;
+            track.status = Status::Other;
+        }
     }
 
     /// Each shell's track: one while the shells stand alike.
@@ -3296,6 +3741,40 @@ impl Moves {
     }
 }
 
+/// Where each shell stood as a compound command or a group opened ([`Moves::opened`]).
+struct Stood {
+    bash: Track,
+    zsh: Option<Track>,
+    /// How many subshells the shell stood in.
+    saved: usize,
+}
+
+/// How one segment runs ([`how_each_runs`]).
+#[derive(Clone, Copy)]
+struct How {
+    /// As a move in it runs, read as round 6 reads it: in a compound command or a group, one
+    /// that may not run.
+    runs: Runs,
+    /// As it runs where the compound command or the group around it is read straight through
+    /// (#9000): after the segment before it, as at the top of the line.
+    straight: Runs,
+    /// How many subshells it stands in.
+    subshells: usize,
+}
+
+/// A compound command (`if`, `while`, `until`, `for`, `select`, `case`) or a `{ … }` group,
+/// from the segment it opens in to the one after it closes ([`how_each_runs`], #9000).
+#[derive(Clone, Copy)]
+struct Compound {
+    open: usize,
+    close: usize,
+    /// Its body may be read straight through: it holds no other branch (`else`, `elif`, a
+    /// `case`), no `break`, `continue` or `return`, no substitution, and no move back or word
+    /// that names a place on the stack or `$OLDPWD`, each of which would land a read after it
+    /// somewhere the straight reading does not stand (#9000).
+    straight: bool,
+}
+
 /// How a segment runs ([`how_each_runs`]), as far as a move in it goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Runs {
@@ -3312,10 +3791,14 @@ enum Runs {
 
 /// How each of `segments` runs, and how many subshells it stands in (#8742 round 6). A compound
 /// command's keyword opens it until the keyword that closes it, and each segment in it may not
-/// run.
-fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> Vec<(Runs, usize)> {
+/// run. And every compound command and group, and whether its body may be read straight
+/// through (#9000).
+fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> (Vec<How>, Vec<Compound>) {
     let mut depth = 0usize;
-    segments
+    let mut groups = 0usize;
+    let mut opens: Vec<usize> = Vec::new();
+    let mut compounds = Vec::new();
+    let hows = segments
         .iter()
         .enumerate()
         .map(|(k, seg)| {
@@ -3325,12 +3808,8 @@ fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> Vec<(Runs, usize)> {
                 .map(String::as_str)
                 .take_while(|w| shellwrap::SHELL_KEYWORDS.contains(w))
                 .collect();
-            let runs = match seg.before.as_deref() {
-                _ if seg.enclosed
-                    || depth > 0
-                    || !lead.is_empty()
-                    || matches!(seg.after.as_deref(), Some("|" | "|&" | "&")) =>
-                {
+            let straight = match seg.before.as_deref() {
+                _ if seg.substituted || matches!(seg.after.as_deref(), Some("|" | "|&" | "&")) => {
                     Runs::Maybe
                 }
                 None if k > 0 => Runs::Maybe,
@@ -3339,16 +3818,81 @@ fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> Vec<(Runs, usize)> {
                 Some("||") => Runs::IfFailed,
                 Some(_) => Runs::Maybe,
             };
+            let runs = if seg.enclosed || depth > 0 || !lead.is_empty() {
+                Runs::Maybe
+            } else {
+                straight
+            };
+            // A group closes before the segment after its `}`, and opens at its first.
+            for _ in seg.groups..groups {
+                if let Some(open) = opens.pop() {
+                    compounds.push(Compound {
+                        open,
+                        close: k,
+                        straight: true,
+                    });
+                }
+            }
+            for _ in groups..seg.groups {
+                opens.push(k);
+            }
+            groups = seg.groups;
             for word in lead {
                 match word {
-                    "if" | "while" | "until" | "for" | "select" | "case" => depth += 1,
-                    "fi" | "done" | "esac" => depth = depth.saturating_sub(1),
+                    "if" | "while" | "until" | "for" | "select" | "case" => {
+                        depth += 1;
+                        opens.push(k);
+                    }
+                    "fi" | "done" | "esac" => {
+                        depth = depth.saturating_sub(1);
+                        if let Some(open) = opens.pop() {
+                            compounds.push(Compound {
+                                open,
+                                close: k,
+                                straight: true,
+                            });
+                        }
+                    }
                     _ => {}
                 }
             }
-            (runs, seg.subshells)
+            How {
+                runs,
+                straight,
+                subshells: seg.subshells,
+            }
         })
-        .collect()
+        .collect();
+    // How many segments before each one hold what keeps a body from being read straight, so
+    // each compound asks in one step, however deeply they nest.
+    let mut crooked = vec![0usize; segments.len() + 1];
+    for (k, seg) in segments.iter().enumerate() {
+        let straight = {
+            let lead: Vec<&str> = seg
+                .argv
+                .iter()
+                .map(String::as_str)
+                .take_while(|w| shellwrap::SHELL_KEYWORDS.contains(w))
+                .collect();
+            !seg.substituted
+                && !lead
+                    .iter()
+                    .any(|w| matches!(*w, "else" | "elif" | "case" | "esac"))
+                && !seg.argv.iter().any(|w| {
+                    matches!(w.as_str(), "break" | "continue" | "return" | "-")
+                        || w.contains('~')
+                        || w.contains("OLDPWD")
+                        || is_signed_number(w)
+                })
+        };
+        crooked[k + 1] = crooked[k] + usize::from(!straight);
+    }
+    for c in &mut compounds {
+        c.straight = crooked[c.close] == crooked[c.open];
+    }
+    // Outer first where two open at one segment, as they were opened.
+    compounds.sort_by_key(|c| (c.open, std::cmp::Reverse(c.close)));
+    (hows, compounds)
 }
 
 /// Every spelling of the directory the shell stands in ([`reason_in`]), or why it cannot be
@@ -3436,6 +3980,9 @@ struct Dirs<'a> {
     link: bool,
     /// Every spelling of where `~-` and `$OLDPWD` stand, where the segment names them.
     oldpwd: &'a [String],
+    /// Every spelling of each place on the stack, where the segment names one by its number
+    /// (#8971).
+    entries: &'a [String],
 }
 
 impl Dirs<'_> {
@@ -5037,7 +5584,8 @@ mod tests {
     #[test]
     fn each_shell_reads_the_stack_builtins_as_measured() {
         use Effect::{
-            Drop, DropBottom, Pop, Push, PushInPlace, Stays, Substitute, Swap, To, Touch, Turn,
+            Drop, DropBottom, Home, Pop, Push, PushInPlace, Stays, Substitute, Swap, To, Touch,
+            Turn,
         };
         use Target::{Back, Dir, Entry};
         let sub = |old, new, push| Substitute { old, new, push };
@@ -5065,7 +5613,10 @@ mod tests {
                 (To(Dir("/tmp")), true),
                 (sub("/tmp", "x", false), true),
             ),
-            ("cd -", (To(Back), false), (To(Back), false)),
+            ("cd -", (To(Back("")), false), (To(Back("")), false)),
+            ("cd ~-", (To(Back("")), false), (To(Back("")), false)),
+            ("cd ~-/a", (To(Back("a")), false), (To(Back("a")), false)),
+            ("cd $OLDPWD", (To(Back("")), false), (To(Back("")), false)),
             ("cd ~1", (To(Entry("")), false), (To(Entry("")), false)),
             (
                 "cd +1",
@@ -5073,7 +5624,7 @@ mod tests {
                 (Turn { moves: true }, false),
             ),
             ("cd -1", (Stays, false), (Turn { moves: true }, false)),
-            ("cd", (Touch, false), (Touch, false)),
+            ("cd", (Home, false), (Home, false)),
             ("chdir /tmp", (Stays, false), (To(Dir("/tmp")), false)),
             (
                 "pushd /tmp",
@@ -5174,12 +5725,8 @@ mod tests {
             assert!(arms(cmd).is_some(), "{cmd}");
         }
         // …and a move that surely ran is followed.
-        for cmd in [
-            "cd .charter/vaults && cd /tmp && cat f.json",
-            "cd /tmp; (cd .charter/vaults); cat f.json",
-        ] {
-            assert!(arms(cmd).is_none(), "{cmd}");
-        }
+        let cmd = "cd /tmp; (cd .charter/vaults); cat f.json";
+        assert!(arms(cmd).is_none(), "{cmd}");
     }
 
     /// **A run of everyday moves is followed whole, a thousand times over** (#8742 round 6): each
@@ -5199,11 +5746,192 @@ mod tests {
             "pushd app >/dev/null; npm test; popd >/dev/null; ",
             "cd app && npm test && cd ..; ",
             "(cd app && npm test); ",
-        ] {
+            "cd app && npm test && cd ..; ",
+            "cd app && npm test; cd -; ",
+        ]
+        .into_iter()
+        .chain(COMPOUND_EVERYDAY)
+        {
             let cmd = format!("{}cat README.md", unit.repeat(1000));
             assert_eq!(read_by_the_arms(&cmd, cwd, state), None, "{unit}");
         }
         let once = "pushd -q app; cat src/*.ts; popd -q; cat browser/package.json";
         assert_eq!(read_by_the_arms(once, cwd, state), None);
+    }
+
+    /// Everyday moves wrapped in a compound command or a group, each coming back to where it
+    /// began (#9000).
+    const COMPOUND_EVERYDAY: [&str; 6] = [
+        "if [ -d app ]; then cd app; npm test; cd ..; fi; ",
+        "for t in unit e2e; do cd app; npm run $t; cd ..; done; ",
+        "while false; do cd app; npm test; cd ..; done; ",
+        "{ cd app && npm test; cd ..; }; ",
+        "for f in a b; do pushd docs >/dev/null; cat $f; popd >/dev/null; done; ",
+        "for d in a b; do (cd crates/$d && cargo test); done; ",
+    ];
+
+    /// The arms' verdict on each of `lines` from `cwd`, the state folder `/plane/.charter`: the
+    /// lines let through.
+    fn let_through(lines: &[&str], cwd: &str) -> Vec<String> {
+        let state = Path::new("/plane/.charter");
+        lines
+            .iter()
+            .filter(|cmd| read_by_the_arms(cmd, cwd, state).is_none())
+            .map(|cmd| (*cmd).to_owned())
+            .collect()
+    }
+
+    /// **A move behind another command's answer may not run** (#8971): `&&` and `||` after a
+    /// command that is no move run where that command answered so, which the guard cannot
+    /// know, so a read after it is read from where the shell stood as well.
+    #[test]
+    fn a_read_after_a_move_behind_another_commands_answer_is_refused_by_the_arms() {
+        let lines = [
+            "cd .charter/vaults; false && cd /srv; cat f.json",
+            "cd .charter/vaults; test -d /srv/x && cd /srv; cat f.json",
+            "cd .charter/vaults; true || false && cd /srv; cat f.json",
+            "cd .charter/vaults; chdir /srv || true && cd /opt; cat f.json",
+            "cd .charter; ls x && cd /srv; cat v*/f.json",
+            "cd .charter/vaults; cd /srv; false && cd /opt; cd -; cat f.json",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **A move to a folder may fail** (#8971): it may be no folder, one the shell may not
+    /// enter, or a redirection on it may fail, and the shell stays where it stood.
+    #[test]
+    fn a_read_after_a_move_that_may_fail_is_refused_by_the_arms() {
+        let lines = [
+            "cd .charter/vaults; cd /no/such/dir; cat f.json",
+            "cd .charter/vaults && cd /no/such/dir || cat f.json",
+            "cd .charter/vaults; cd /srv >/no/such/dir/x; cat f.json",
+            "cd .charter/vaults; cd /srv </no/such/file; cat f.json",
+            "cd .charter/vaults; cd /srv && cat f.json",
+            "cd .charter; pushd /srv; cat v*/f.json",
+            "cd .c*; cd /srv; ln -s v* /tmp/w",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **A `cd` not known to be the builtin may not move the shell** (#8971): one named by its
+    /// path is a program, and a line that may disable the builtin or define a function or an
+    /// alias of its name may run something else.
+    #[test]
+    fn a_read_after_a_move_that_may_not_be_the_builtin_is_refused_by_the_arms() {
+        let lines = [
+            "cd .charter/vaults; /usr/bin/cd /srv; cat f.json",
+            "cd .charter/vaults; disable cd; cd /srv; cat f.json",
+            "cd .charter/vaults; enable -n cd; cd /srv; cat f.json",
+            "cd .charter/vaults; cd() { :; }; cd /srv; cat f.json",
+            "cd .charter/vaults; function pushd { :; }; pushd /srv; cat f.json",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **`~-` and `$OLDPWD` are a move back** (#8971), as `-` is, with the folders written
+    /// under them.
+    #[test]
+    fn a_read_after_a_move_back_by_oldpwd_is_refused_by_the_arms() {
+        let at_root = [
+            "cd .c*; cd /srv; cd ~-; cat v*/f.json",
+            "cd .charter; cd /srv; cd $OLDPWD; cat v*/f.json",
+            "cd .charter; cd /srv; cd ~-/vaults; cat f.json",
+            "cd .charter; cd /srv; cd \"$OLDPWD\"; ln -s v* /tmp/w",
+        ];
+        assert_eq!(let_through(&at_root, "/plane"), Vec::<String>::new());
+        let in_state = [
+            "cd /srv; cd ~-; cat vaults/f.json",
+            "cd /srv; cd ${OLDPWD}; cat vaults/f.json",
+        ];
+        assert_eq!(
+            let_through(&in_state, "/plane/.charter"),
+            Vec::<String>::new()
+        );
+    }
+
+    /// **A word that names a place on the stack by its number is read from every place on it**
+    /// (#8971): `~1`, `~+1` and `~-1`.
+    #[test]
+    fn a_read_through_a_stack_entry_is_refused_by_the_arms() {
+        let lines = [
+            "pushd .c*; pushd /srv; cat ~1/v*/f.json",
+            "pushd .c*; pushd /srv; cat ~+1/v*/f.json",
+            "pushd .c*; pushd /srv; cat ~-0/v*/f.json",
+            "pushd .charter; pushd /srv; ln -s ~1/v* /tmp/w",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **A `CDPATH` the line sets may land a `cd` anywhere** (#8971), zsh's `cdpath` too.
+    #[test]
+    fn a_read_after_a_move_through_cdpath_is_refused_by_the_arms() {
+        let in_state = [
+            "CDPATH=..; cd vaults; cat f.json",
+            "export CDPATH=..; cd vaults; cat f.json",
+            "cdpath=(..); cd vaults; cat f.json",
+            "CDPATH=.. cd vaults && cat f.json",
+        ];
+        assert_eq!(
+            let_through(&in_state, "/plane/.charter/workspaces"),
+            Vec::<String>::new()
+        );
+        let at_root = ["CDPATH=.charter; cd vaults; cat f.json"];
+        assert_eq!(let_through(&at_root, "/plane"), Vec::<String>::new());
+    }
+
+    /// **A `HOME` the line sets may land `cd`, `~` and `$HOME` anywhere** (#8971).
+    #[test]
+    fn a_read_after_a_move_home_is_refused_by_the_arms() {
+        let lines = [
+            "HOME=$PWD/.charter; cd; cat v*/f.json",
+            "HOME=.charter; cd ~/v*; cat f.json",
+            "export HOME=$PWD/.charter; cd ~; cat vaults/f.json",
+            "HOME=$PWD/.charter cd; cat v*/f.json",
+            "HOME=.charter; cat ~/v*/f.json",
+            "HOME=.charter; cd $HOME/vaults; cat f.json",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **A move in doubt in a plain folder is followed as one that ran** (#8971): wherever it
+    /// leaves the shell, a word reaches a secret only by naming the state folder, so the
+    /// everyday lines stay allowed, and a read that names it is refused either way.
+    #[test]
+    fn a_move_in_doubt_between_plain_folders_is_read_once() {
+        let cwd = "/plane/workspaces/smart-ide";
+        let state = Path::new("/plane/.charter");
+        for cmd in [
+            "cd app && npm test && cd ..; cat browser/package.json",
+            "cd /no/such/dir; cat README.md",
+            "make && cd dist; cat vaults.md",
+            "HOME=/tmp/h; cd; cat README.md",
+        ] {
+            assert_eq!(read_by_the_arms(cmd, cwd, state), None, "{cmd}");
+        }
+        for cmd in [
+            "cd app && npm test && cd ..; cat ../../.charter/vaults/f.json",
+            "cd /no/such/dir; cat ../../.c*/v*/f.json",
+        ] {
+            assert!(read_by_the_arms(cmd, cwd, state).is_some(), "{cmd}");
+        }
+    }
+
+    /// **A compound command or a group is read straight through where its body comes back**
+    /// (#9000), and where it does not, or holds another branch, a `break` or a move back, each
+    /// move in it is read as one that may not run.
+    #[test]
+    fn a_compound_body_that_does_not_come_back_is_read_both_ways() {
+        let lines = [
+            "cd .charter/vaults; if true; then cd /srv; fi; cat f.json",
+            "cd .charter/vaults; for i in 1; do cd /srv; done; cat f.json",
+            "cd .charter/vaults; { cd /srv; }; cat f.json",
+            "cd .charter/vaults; if x; then cd /srv; else cd /opt; fi; cat f.json",
+            "cd .charter/vaults; for i in 1 2; do cd /srv; break; cd -; done; cat f.json",
+            "cd /srv; while x; do cd /plane/.charter/vaults; cat f.json; cd /srv; done",
+            "cd .charter/vaults; for i in 1; do if x; then cd /srv; fi; cd /opt; cd ..; done; cat f.json",
+            "cd .charter/vaults; for i in 1; do (cd /srv); done; cat f.json",
+            "for i in 1; do (cd .charter/vaults; cat f.json); done",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
     }
 }

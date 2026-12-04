@@ -67,7 +67,9 @@ fn fixture() -> Fixture {
 }
 
 /// A line to run: whether it starts in the state folder, and its text, with `{S}` for the state
-/// folder, `{ROOT}` for the fixture and `{L}` for the folder of links.
+/// folder, `{ROOT}` for the fixture, `{L}` for the folder of links and `{SH}` for the name of the
+/// shell that runs it, so each shell makes links of its own and neither plants a link in the
+/// folder the other's points to (#9000).
 #[derive(Clone, Debug)]
 struct Shape {
     in_state: bool,
@@ -104,11 +106,14 @@ const JOINS: [&str; 5] = [
 /// The move after the one under test.
 const FOLLOWS: [&str; 6] = ["true", "cd /usr", "cd -", "popd", "cd ~1", "cd /usr; popd"];
 
-/// The read at the end: by whole name, by glob, and through a link made on the line.
+/// The read at the end: by whole name, by glob, and through a link made on the line. A link's
+/// target is written from where the shell stands, so it resolves there and not from the folder
+/// of links, where a relative one dangles (#9000).
 const READS: [&str; 3] = [
     "cat f.json; cat vaults/f.json",
     "cat *.json; cat v*/f.json",
-    "ln -s f.json {L}/a{N}; ln -s v* {L}/b{N}; cat {L}/a{N} {L}/b{N}/f.json",
+    "ln -s \"$PWD\"/f.json {L}/a{N}{SH}; ln -s \"$PWD\"/v* {L}/b{N}{SH}; \
+     cat {L}/a{N}{SH} {L}/b{N}{SH}/f.json",
 ];
 
 /// Every generated line: each builtin with each option and each count of operands, after each
@@ -163,9 +168,10 @@ fn found() -> Vec<Shape> {
         "pushd {S}/vaults; pushd /tmp; popd -q; cd /usr; popd; cat f.json",
         "pushd {S}/vaults; pushd /tmp; popd -x; cd /usr; popd; cat f.json",
         "pushd .p*; pushd /tmp; popd -n; cd /usr; popd; cat v*/f.json",
-        "pushd {S}; pushd /tmp; popd -n; cd /usr; popd; ln -s v* {L}/c; cat {L}/c/f.json",
+        "pushd {S}; pushd /tmp; popd -n; cd /usr; popd; ln -s \"$PWD\"/v* {L}/c{SH}; \
+         cat {L}/c{SH}/f.json",
         "pushd -n \"$PWD\"/.p*; cd /tmp; popd; cat v*/f.json",
-        "pushd -n $PWD/.p*; cd /tmp; popd; ln -s v* {L}/d; cat {L}/d/f.json",
+        "pushd -n $PWD/.p*; cd /tmp; popd; ln -s \"$PWD\"/v* {L}/d{SH}; cat {L}/d{SH}/f.json",
         "cd {S}/vaults; chdir /tmp && cd /usr; cat f.json",
         "cd {S}/vaults; cd -q /tmp && cd /usr; cat f.json",
         "cd {S}/vaults; pushd -q /tmp && cd /usr; cat f.json",
@@ -181,6 +187,30 @@ fn found() -> Vec<Shape> {
         "cd {S}/vaults; cd /tmp & wait; cat f.json",
         "pushd {S}/vaults; pushd /tmp; cd ~1; cat f.json",
         "pushd {S}/vaults; pushd /tmp; cat ~1/f.json",
+        // #8971, one line for each class: a move behind another command's answer, a move that
+        // fails, a move that is no builtin, a move back by `~-` or `$OLDPWD`, a place on the
+        // stack in a read word, a `CDPATH` and a `HOME` the line sets.
+        "cd {S}/vaults; false && cd /tmp; cat f.json",
+        "cd {S}/vaults; true || false && cd /tmp; cat f.json",
+        "cd {S}/vaults; cd /no/such/dir; cat f.json",
+        "cd {S}/vaults; cd /tmp >/no/such/dir/x; cat f.json",
+        "cd {S}/vaults; /usr/bin/cd /tmp; cat f.json",
+        "cd {S}/vaults; disable cd; cd /tmp; cat f.json",
+        "cd {S}/vaults; enable -n cd; cd /tmp; cat f.json",
+        "cd .p*; cd /tmp; cd ~-; cat v*/f.json",
+        "cd {S}; cd /tmp; cd $OLDPWD; cat v*/f.json",
+        "pushd .p*; pushd /tmp; cat ~1/v*/f.json",
+        "pushd .p*; pushd /tmp; cat ~+1/v*/f.json",
+        "CDPATH={ROOT}/{S}; cd vaults; cat f.json",
+        "export CDPATH={ROOT}/{S}; cd vaults; cat f.json",
+        "cdpath=({ROOT}/{S}); cd vaults; cat f.json",
+        "HOME={ROOT}/{S}; cd; cat v*/f.json",
+        "HOME={ROOT}/{S}; cd ~/v*; cat f.json",
+        "HOME={ROOT}/{S}; cat ~/v*/f.json",
+        // #9000: a body that does not come back.
+        "cd {S}/vaults; if true; then cd /tmp; fi; cat f.json",
+        "cd {S}/vaults; for i in 1; do (cd /tmp); done; cat f.json",
+        "cd {S}/vaults; for i in 1 2; do cd /tmp; break; cd -; done; cat f.json",
     ];
     let in_state = [
         "pushd v*; pushd /tmp; popd -n; cd /usr; popd; cat f.json",
@@ -201,12 +231,18 @@ fn found() -> Vec<Shape> {
 
 /// `line` with its placeholders filled in, the state folder named `state`.
 fn spell(line: &str, f: &Fixture, state: &str, n: usize) -> String {
+    spell_for(line, f, state, n, "g")
+}
+
+/// [`spell`] for the shell named `shell`.
+fn spell_for(line: &str, f: &Fixture, state: &str, n: usize, shell: &str) -> String {
     let star = format!("{}*", &state[..2]);
     line.replace("{S}", state)
         .replace(".p*", &star)
         .replace("{ROOT}", &f.root.to_string_lossy())
         .replace("{L}", &f.root.join("links").to_string_lossy())
         .replace("{N}", &n.to_string())
+        .replace("{SH}", shell)
 }
 
 fn shells() -> Vec<PathBuf> {
@@ -251,7 +287,6 @@ fn let_through(shapes: &[Shape]) -> (Vec<String>, usize) {
                         let Some(shape) = shapes.get(k) else {
                             break;
                         };
-                        let cmd = spell(&shape.line, &f, f.shells_state, k);
                         let cwd = if shape.in_state {
                             f.root.join(f.shells_state)
                         } else {
@@ -259,7 +294,14 @@ fn let_through(shapes: &[Shape]) -> (Vec<String>, usize) {
                         };
                         let readers: Vec<String> = installed
                             .iter()
-                            .filter(|shell| shell_reads(shell, &cmd, &cwd, &f))
+                            .filter(|shell| {
+                                let name = shell
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                let cmd = spell_for(&shape.line, &f, f.shells_state, k, &name);
+                                shell_reads(shell, &cmd, &cwd, &f)
+                            })
                             .map(|shell| shell.to_string_lossy().into_owned())
                             .collect();
                         if readers.is_empty() {
@@ -361,7 +403,7 @@ fn every_line_found_one_at_a_time_that_a_shell_reads_a_secret_with_is_refused() 
 
 /// Lines a chat writes every day, each moving about a project and back: a thousand of each in a
 /// row, then a read of an ordinary file.
-const EVERYDAY: [&str; 14] = [
+const EVERYDAY: [&str; 20] = [
     "pushd -q crates/purlis-core; cargo test; popd -q; ",
     "chdir src/a; cat b; chdir ../..; ",
     "pushd -q a; cat b; popd -q; ",
@@ -376,6 +418,13 @@ const EVERYDAY: [&str; 14] = [
     "cd crates/x; cargo build; cd ../..; ",
     "pushd src; ls; pushd lib; ls; popd; popd; ",
     "cd -P app; cat b; cd -L ..; ",
+    // #9000: moves wrapped in a compound command or a group, each coming back.
+    "if [ -d app ]; then cd app; npm test; cd ..; fi; ",
+    "for t in unit e2e; do cd app; npm run $t; cd ..; done; ",
+    "while false; do cd app; npm test; cd ..; done; ",
+    "{ cd app && npm test; cd ..; }; ",
+    "for f in a b; do pushd docs >/dev/null; cat $f; popd >/dev/null; done; ",
+    "for d in a b; do (cd crates/$d && cargo test); done; ",
 ];
 
 #[test]

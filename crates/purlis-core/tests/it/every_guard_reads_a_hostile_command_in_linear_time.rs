@@ -1101,6 +1101,40 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         ("a move behind &&", "cd a && cat b && cd ..; "),
         ("a move that may fail behind &&", "chdir a && cd b; cat c; "),
         ("a move in a subshell", "(cd a && cat b); "),
+        // Moves in doubt where a place matters, read both ways (#8971).
+        (
+            "a move in doubt below a glob",
+            "cd x*; false && cd a; cat b; ",
+        ),
+        (
+            "a move that may fail below a glob",
+            "cd x*/a; cd b; cat c; ",
+        ),
+        (
+            "a move under a HOME the line sets",
+            "HOME=h; cd ~/a; cat b; ",
+        ),
+        (
+            "a move under a CDPATH the line sets",
+            "CDPATH=p; cd a; cat b; ",
+        ),
+        (
+            "a read through a place on the stack",
+            "pushd x*; cat ~1/b; ",
+        ),
+        // Compound bodies read straight through, and read again (#9000).
+        (
+            "a body that comes back",
+            "if true; then cd a; cat b; cd ..; fi; ",
+        ),
+        (
+            "a body that does not come back",
+            "for i in 1; do cd a; cat b; done; ",
+        ),
+        (
+            "a group that does not come back below a glob",
+            "{ cd x*; cat b; }; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));
