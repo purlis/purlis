@@ -16,12 +16,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fake_forge::FakeForge;
 use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
-use purlis_core::forge::proxy::{EndpointKind, Verdict};
+use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
+use purlis_core::forge::proxy::{EndpointKind, Kind, ObjectRepo, Verdict};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 
@@ -126,9 +127,53 @@ fn app_relay(door: std::net::SocketAddr, world: &World, pin: Arc<dyn Pin>) -> Do
     .expect("the app's relay")
 }
 
-/// [`setup`], its listeners checking every push with `gate`.
+/// [`setup`], its listeners checking every push with `gate`. The proxy places a GraphQL node id
+/// by asking the fake forge, as the app's proxy asks the forge ([`AsksTheForge`]).
 fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
-    setup_in(gate, World::new())
+    let forge = Arc::new(OnceLock::new());
+    let s = setup_in(
+        gate,
+        World::with_objects(Box::new(AsksTheForge(Arc::clone(&forge)))),
+    );
+    assert!(forge.set(Arc::clone(&s.forge)).is_ok(), "set once");
+    s
+}
+
+/// **Which repo a GraphQL node id is in, asked of the fake forge** with the query the app's own
+/// lookup sends (`app/src-tauri/src/forgeroute/objects.rs`, `QUERY`), its answer read as that
+/// lookup reads it: a lower-case `owner/name`. Without it the proxy can place no node id, and
+/// `gh pr checks` (gh 2.106 reads the checks by `node(id:)`) was refused as another repo's
+/// (`GraphqlOtherRepo`), which the app's proxy does not do (#9040).
+struct AsksTheForge(Arc<OnceLock<Arc<FakeForge>>>);
+
+impl ObjectRepo for AsksTheForge {
+    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<String> {
+        const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
+            ... on PullRequest { repository { nameWithOwner } } \
+            ... on Issue { repository { nameWithOwner } } \
+            ... on Milestone { repository { nameWithOwner } } } }";
+        if kind != Kind::GitHub {
+            return None;
+        }
+        let body = serde_json::json!({ "query": QUERY, "variables": { "id": node_id } });
+        let answer = self
+            .0
+            .get()?
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/graphql".to_owned(),
+                headers: vec![("Authorization".to_owned(), format!("bearer {REAL}"))],
+                body: serde_json::to_vec(&body).ok()?,
+            })
+            .ok()?;
+        let mut text = Vec::new();
+        let mut reader = answer.body;
+        std::io::Read::read_to_end(&mut reader, &mut text).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        json["data"]["node"]["repository"]["nameWithOwner"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+    }
 }
 
 /// [`setup_with`], on `world`.
@@ -416,7 +461,6 @@ impl Setup {
 /// fake's own side as earlier work would have left them, never through the listener: the fake
 /// answers only what its model holds (#9036). Answers #1's head.
 fn seed_a_pull_request_and_an_issue(forge: &FakeForge) -> String {
-    use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
     let bare = forge.bare();
     let out = purlis_core::forklock::output(
         Command::new("git")
