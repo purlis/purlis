@@ -3386,8 +3386,9 @@ fn wait_raw_watched(
     let (mut out, mut err): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
     // Only the deadline can end a call that has no stall limit and cannot be called off, so it
     // waits on its pipes, which close when git ends, rather than waking to look: a poll's sleep
-    // was most of a short call's time (the commit claim's judge).
-    let blocking = stall.is_none() && called_off.is_none();
+    // was most of a short call's time (the commit claim's judge). A test's clock inside a mark
+    // is asked at each look, so under one the wait keeps looking.
+    let blocking = stall.is_none() && called_off.is_none() && !mark::clocked();
     let code = loop {
         if let Some(status) = child.try_wait()? {
             break status.code();
@@ -3565,6 +3566,24 @@ pub(crate) mod mark {
         #[cfg(not(test))]
         {
             let _ = pid;
+            false
+        }
+    }
+
+    /// Whether a test's clock, not time, says when this thread's calls are up ([`up`]), so a
+    /// wait must keep asking it rather than block on git's pipes until the deadline.
+    pub(super) fn clocked() -> bool {
+        #[cfg(test)]
+        {
+            SCOPE.with(|held| {
+                matches!(
+                    held.borrow().as_ref().map(|s| &s.within),
+                    Some(Within::When(_))
+                )
+            })
+        }
+        #[cfg(not(test))]
+        {
             false
         }
     }
