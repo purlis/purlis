@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796348113938,
+  "lastUpdate": 1796357073686,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68040,6 +68040,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5389625,
             "unit": "ms",
             "extra": "median of 5 runs: 101.258, 101.289, 101.539, 101.783, 102.575 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5c0457693f9c5cb75a3bc4e0f04065d14b767472",
+          "message": "Guards: lex and place a segment with fewer allocations (#8790) (#8891)\n\n* Guards: lex and place a segment with fewer allocations (#8790)\n\nThe lexer keeps one token buffer as a String instead of growing and\nre-collecting a Vec<char> per token, and reads its inert WORDCHARS\ntable without a scan for an ASCII character. split_punctuation reads a\ntoken as characters only when it is a punctuation run, unbacktick is one\npass, and shellwrap::place borrows the front word instead of cloning it\nand asks the redirection patterns only of a word holding < or >.\n\nNo verdict moves: the shell-oracle, golden-rule, handoff and leak-guard\ncorpora and the toolgate lib tests answer as on base.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8Z94B7W9R1J9QXWV3GB0T3B\nPurlis-Persona: steward\n\n* shellseg: say why the brace mark's byte cut stays on a char boundary (#8891 review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T03:14:01Z",
+          "tree_id": "40b7cc88d1f82691da37678ab92e1ae73d782243",
+          "url": "https://github.com/purlis/purlis/commit/5c0457693f9c5cb75a3bc4e0f04065d14b767472"
+        },
+        "date": 1796357063532,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5607614999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.549, 0.557, 0.561, 0.572, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3606435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.243, 16.284, 16.361, 16.392, 16.469 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.786203,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.119, 101.465, 101.786, 102.148, 102.433 ms"
           }
         ]
       }
