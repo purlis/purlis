@@ -14,10 +14,10 @@
 //!   it): a project moved away names none, and one replaced at the same path names none **only
 //!   where it holds a stored `[project] id`**; with none stored, `id_to_hold_by` is a hash of the
 //!   path, which a replacement at that path shares. A known limit, the same as
-//!   `FreshOf::is_of`'s. A pool's own runner serves any project's chats, so no pairing names one: its chat's route
-//!   takes the project this desktop started the chat in instead ([`pool_runner_of`],
-//!   `ForgeRoutes::guard_pool_runner`, #8734 C), never one the runner names. A fresh runner's row with no checkout (written before it) is
-//!   refused the same way.
+//!   `FreshOf::is_of`'s. A fresh runner's row with no checkout (written before it) names none,
+//!   and is refused. A pool's own runner serves any project's chats, so no pairing names one:
+//!   its chat's route takes the project this desktop started the chat in instead
+//!   ([`pool_runner_of`], `ForgeRoutes::guard_pool_runner`, #8734 C), never one the runner names.
 //! - **The chat is the pairing's too.** A fresh runner is its one chat's, so it is served for
 //!   that chat alone; where several rows match a device and key and disagree on project or chat,
 //!   none is served.

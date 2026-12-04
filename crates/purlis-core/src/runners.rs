@@ -667,13 +667,17 @@ impl Kept {
     /// `<pool>/<runner>` with the link key it was pinned with, as a cluster's runner reports
     /// ([`ClusterKept::reached`]): a link is bound to the key it was proved with.
     pub fn reached(&self) -> String {
-        format!(
-            "{pool}/{runner}@{key}",
-            pool = self.pool(),
-            runner = self.name(),
-            key = crate::runnerlink::hex_of(self.pinned.key.as_bytes())
-        )
+        reached_name(self.pool(), self.name(), &self.pinned)
     }
+}
+
+/// `<pool>/<runner>@<key>`: what a link to a runner reports, with the key it was pinned with
+/// ([`Kept::reached`], [`ClusterKept::reached`]).
+fn reached_name(pool: &str, runner: &str, pinned: &Pinned) -> String {
+    format!(
+        "{pool}/{runner}@{key}",
+        key = crate::runnerlink::hex_of(pinned.key.as_bytes())
+    )
 }
 
 /// What the file holds: the pools, then the runners, each in the order they were kept.
@@ -3121,12 +3125,7 @@ impl ClusterKept {
     /// with the link key it was pinned with, so a link made to a runner since forgotten never
     /// reads as the one kept under its name now.
     pub fn reached(&self) -> String {
-        format!(
-            "{name}/{runner}@{key}",
-            name = self.name,
-            runner = self.runner_name(),
-            key = crate::runnerlink::hex_of(self.pinned.key.as_bytes())
-        )
+        reached_name(&self.name, &self.runner_name(), &self.pinned)
     }
 }
 

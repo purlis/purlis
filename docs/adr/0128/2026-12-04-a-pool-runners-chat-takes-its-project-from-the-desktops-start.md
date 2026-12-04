@@ -21,10 +21,12 @@ request C of #8734, and settles that issue's item 5. Decided in implementation b
 2. **The route is made for the pool's runner as a link to the pool reaches it now
    (D-8734-14).** `pairings::pool_runner_of` reads the runner store as the window's host does
    when it relays a link to the pool: a cluster pool's runner, or the Docker pool's runner where
-   new chats start. A forge stream is carried only into the route of its own run, and only for
-   the runner that route was made for. Where the link reaches another runner than the start
-   read (the pool's runner drained in between), that chat's streams are refused, not carried; it
-   is started again to get a route.
+   new chats start. **A chat put back** takes the runner its own link reached, as that runner's
+   host named it (`runner_reached_by`): a draining runner it was left on, never the pool's
+   runner now. A forge stream is carried only into the route of its own run, and only for the
+   runner that route was made for. Where a starting chat's link reaches another runner than the
+   start read (the pool's runner drained in between), that chat's streams are refused, not
+   carried; it is started again to get a route.
 3. **A pool runner's link is bound to the key it was proved with (D-8734-15).** A Docker pool's
    runner is named in the host's answer to `relay_to` as a cluster's runner is,
    `<pool>/<runner>@<key>`. Everything that read the runner's name before reads it without the

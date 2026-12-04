@@ -677,6 +677,43 @@ fn a_browser_left_on_a_draining_runner_reaches_the_put_back_named_by_its_runner(
     );
 }
 
+/// **A chat put back from a draining runner names the runner its link reached** (#8734, C): the
+/// draining one it runs on, never the pool's runner now, so the forge route made for it is for
+/// the runner its forge streams come from. A chat this window holds no link for names none.
+#[test]
+fn a_chat_put_back_from_a_draining_runner_names_the_runner_its_link_reached() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let their_shell = Opening {
+        size: SIZE,
+        ..Opening::default()
+    };
+    let started = routed_as_the_app(&pool.connection, &root);
+    let stayed = started
+        .open(None, &their_shell, &|_| {})
+        .expect("it starts on the runner");
+    assert_eq!(
+        started.runner_reached_by(stayed).as_deref(),
+        Some("builds/builds")
+    );
+    drop(started);
+    pool.follows();
+
+    let window = pool.window_restarts(&runtime);
+    let sessions = restarted(&pool, &window, &root);
+    until("the draining runner gives its chat back", || {
+        sessions.left_running_in(stayed, None)
+    });
+    sessions.reattach(stayed, &|_| {}).expect("taken back");
+
+    assert_eq!(
+        sessions.runner_reached_by(stayed).as_deref(),
+        Some(format!("{OLD}/{OLD}").as_str())
+    );
+    assert_eq!(sessions.runner_reached_by(stayed + 1000), None);
+}
+
 /// **A browser left on a draining runner that nothing takes back is ended there** (#8484), over
 /// that runner's own link, whether a chat came back there or none did (#8485): none runs on with
 /// no row or tab.

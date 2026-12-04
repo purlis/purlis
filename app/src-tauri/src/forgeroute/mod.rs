@@ -1496,11 +1496,6 @@ impl ForgeRoutes {
         if !self.seams.runner_link.paired(peer) {
             return Err(NotServed::Refused);
         }
-        let of = if std::hint::black_box(true) {
-            ProjectOf::ThePairing
-        } else {
-            of
-        };
         let project = match of {
             ProjectOf::ThePairing => self
                 .seams
