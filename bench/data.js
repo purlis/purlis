@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796385854259,
+  "lastUpdate": 1796388972133,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68502,6 +68502,48 @@ window.BENCHMARK_DATA = {
             "value": 101.717704,
             "unit": "ms",
             "extra": "median of 5 runs: 101.218, 101.451, 101.718, 102.048, 102.328 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "222283713878f730a0512c30ab4094381b123ee9",
+          "message": "Runners: a follower whose listed runner already went is told at once, and the #8906 review's nits (#8939)\n\n* A driverless browser's follower that never had a link is told as its runner goes (#8875)\n\nA follower that found no link of its pool open waited with no runner, so\nlinks_to_gone_runners_end never told it, and the browser and its link were\nheld until the window quit. The host now keeps the runner the link it listed\nthe browsers over reached (LeftBrowser::listed_on), and the routing hands it\nto when_a_program_ends, which seeds FollowedEnd::runner from it (D-8875-1).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZXJMWN2S2JWQMV383RC09S\nPurlis-Persona: steward\n\n* One shared LinkEnd for a link's end, and a RunnerName in place of a bare runner string (#8885)\n\nHostLink kept why it ended in five Arcs, which EndsForGood and each chat's\nend copied one by one. It now keeps one Arc<LinkEnd> and hands it out whole\n(HostLink::its_end), so no copy can drift from the link's own, and a runner\nleft behind keeps its home and container together. The runner a follower,\na waiter for a link and a listing name is a RunnerName, made only from what\nHostLink::reached_runner answers, so neither a pool's name nor\n<pool>/<runner> can stand in for it. Nothing changes in behaviour.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZXJMWN2S2JWQMV383RC09S\nPurlis-Persona: steward\n\n* A follower whose listed runner has already gone is told at once, and the #8906 review's nits\n\nShould-fix: Connection::once_linked reads the roster, under the waiters'\nlock the sweep tells them under, before a follower naming a runner waits:\none gone already, or left behind, is told at once, where it waited for a\nsweep that never came again for it (D-8875-2).\n\nNits: D-8875-1 says the runner its listing's link reached. LeftBrowser's\nrunner is a DrainingRunner (<pool>/<runner>) beside listed_on's RunnerName.\nThe sweeps and LostChat keep RunnerName and LeftBehind typed, with no\nround trip through strings. RunnerName is pub(crate). HostLink's end field\nis how_it_ended, apart from its end() method.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZXJMWN2S2JWQMV383RC09S\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T11:51:06Z",
+          "tree_id": "edec6c23ee7739289f45adf6612e4c067baacae0",
+          "url": "https://github.com/purlis/purlis/commit/222283713878f730a0512c30ab4094381b123ee9"
+        },
+        "date": 1796388964333,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.703004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.696, 0.703, 0.703, 0.725, 0.744 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5042445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.321, 16.481, 16.504, 16.671, 16.787 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.79148950000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.706, 101.708, 101.791, 102.377, 102.762 ms"
           }
         ]
       }
