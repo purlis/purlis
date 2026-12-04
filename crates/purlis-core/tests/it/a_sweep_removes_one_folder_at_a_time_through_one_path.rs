@@ -146,6 +146,16 @@ fn swept_heard(
     mode: Mode,
     records: &dyn sweep::Records,
 ) -> (Swept, Vec<String>, Vec<Heard>) {
+    swept_through(f, mode, records, None)
+}
+
+/// [`swept_heard`], removing through `trash` where one is given.
+fn swept_through(
+    f: &support::Fixture,
+    mode: Mode,
+    records: &dyn sweep::Records,
+    trash: Option<&sweep::TrashPath<'_>>,
+) -> (Swept, Vec<String>, Vec<Heard>) {
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
     let limits = Limits::default();
@@ -186,7 +196,7 @@ fn swept_heard(
             trigger,
             sizes: None,
             mounts: None,
-            trash: None,
+            trash,
         },
         at(),
         &mut |line: Say| said.push(spoken(&line)),
@@ -435,7 +445,16 @@ fn prune_prints_what_the_sweep_returned() {
     for dry_run in [true, false] {
         let (by_sweep, by_prune) = (a_plane_to_prune(), a_plane_to_prune());
 
-        let (answered, said) = swept(&by_sweep, prune(dry_run), &sweep::Memory::new().unwrap());
+        // Through this machine's trash, as a prune that removes is since A4.2's switch.
+        let (answered, said, _) = sweep::here::with_trash(&by_sweep.plane, None, |trash| {
+            let trash = trash.filter(|_| !dry_run);
+            swept_through(
+                &by_sweep,
+                prune(dry_run),
+                &sweep::Memory::new().unwrap(),
+                trash,
+            )
+        });
         let (code, printed) = pruned(&by_prune, dry_run);
 
         let summary = if dry_run {
@@ -462,7 +481,22 @@ fn prune_prints_what_the_sweep_returned() {
         let mut expected = vec![format!("workspace: {}", by_prune.ws)];
         expected.extend(said);
         expected.push(summary);
-        assert_eq!(printed, expected, "dry run: {dry_run}");
+        // Each run mints its own marks: their ids are not compared.
+        let masked = |lines: &[String]| -> Vec<String> {
+            lines
+                .iter()
+                .map(|line| match line.split_once("refs/purlis/removed/") {
+                    Some((head, tail)) => {
+                        format!(
+                            "{head}refs/purlis/removed/<id>{}",
+                            tail.get(26..).unwrap_or("")
+                        )
+                    }
+                    None => line.clone(),
+                })
+                .collect()
+        };
+        assert_eq!(masked(&printed), masked(&expected), "dry run: {dry_run}");
         assert_eq!(code, 0, "{printed:?}");
     }
 }

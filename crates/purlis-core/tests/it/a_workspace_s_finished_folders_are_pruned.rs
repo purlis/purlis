@@ -1269,9 +1269,12 @@ fn an_on_base_branch_outside_the_clone_s_head_is_deleted() {
     assert!(!lane.exists(), "{said}");
     assert!(!has_branch(&f.clone, "lane"), "{said}");
     // By the removal itself, not left for the pass over branches whose folder is gone.
-    assert!(
-        said.contains("Removed api · lane\nDeleted branch lane\n"),
-        "{said}"
-    );
+    let removed = if purlis_core::sweep::removes_through_the_trash() {
+        // Through the trash: the branch first, then the removal in design §3.6's words.
+        "Deleted branch lane\nRemoved api · lane. Its branch was deleted."
+    } else {
+        "Removed api · lane\nDeleted branch lane\n"
+    };
+    assert!(said.contains(removed), "{said}");
     assert!(!said.contains("Kept branch lane"), "{said}");
 }

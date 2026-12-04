@@ -132,15 +132,25 @@ fn the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch() {
     );
     let marks = marks_of(&f, "done");
     assert_eq!(marks.len(), 1, "one mark: {marks:?}");
-    assert_eq!(
-        kinds(&marks[0]),
-        [
+    // Through the trash where removals go through it here (A4.2's switch, R-622).
+    let want: &[StepKind] = if purlis_core::sweep::removes_through_the_trash() {
+        &[
+            StepKind::Marked,
+            StepKind::Moved,
+            StepKind::Branch,
+            StepKind::Removed,
+            StepKind::Deleting,
+            StepKind::Deleted,
+        ]
+    } else {
+        &[
             StepKind::Marked,
             StepKind::GitRemoving,
             StepKind::Branch,
-            StepKind::Removed
+            StepKind::Removed,
         ]
-    );
+    };
+    assert_eq!(kinds(&marks[0]), want);
     let Some(Step::Marked(marked)) = marks[0].first() else {
         unreachable!()
     };
