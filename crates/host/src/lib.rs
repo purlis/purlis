@@ -109,9 +109,9 @@ pub use connector::{
 pub use hearing::{Channel, HandOn, Hear, HearsNothing, TurnToUndo};
 #[cfg(unix)]
 pub use hosting::{
-    ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldToForget, Hosting,
-    Looked, Older, Poke, ReachOf, Run, Running, Save, SavesNothing, Saving, Terminals, ToCompose,
-    ToSave, Working,
+    ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
+    HeldToForget, Hosting, Looked, Older, Poke, ReachOf, Run, Running, Save, SavesNothing, Saving,
+    Terminals, ToCompose, ToSave, Working,
 };
 #[cfg(unix)]
 pub use hostrecord::{HOST_RECORD, READ_AT_MOST, Started, this_boot};

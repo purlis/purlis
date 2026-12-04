@@ -160,7 +160,24 @@ pub trait Beside {
     fn not_there(&self, not: session::SkillsNotThere) {
         let _ = not;
     }
+    /// **What opens forge streams for the program being composed** (1.107, #8734): given where
+    /// its start carried a forge route ([`StartProgram::forge`]) and came on a link that may
+    /// compose a start. Each stream reaches that link under the program's run.
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        None
+    }
+    /// **Keeps `held` for as long as the program's confinement** (#8734): a chat's doors on a
+    /// runner, which go when its confinement ends, by any of its ends. Held before the
+    /// confinement is started ([`Self::confine`]); one held with none started goes with the
+    /// start.
+    fn hold(&self, held: HeldForIt) {
+        drop(held);
+    }
 }
+
+/// What a start's composition holds for its program ([`Beside::hold`]).
+pub type HeldForIt = Box<dyn std::any::Any + Send + Sync>;
 
 /// What a confinement's board holds now, read each time it is asked ([`Beside::reach_of`]).
 /// The same type as the core's `hostedchats::Live`, which keeps it with a chat's record.
@@ -2542,6 +2559,17 @@ impl Hosting {
             let at = at.clone();
             let program = program.clone();
             let prompt_key = prompt_key.clone();
+            // A start that carried a forge route, from a link that may compose one: its streams
+            // go back on that link, under its run (#8734).
+            #[cfg(unix)]
+            let forge = match (&start.forge, &start.run) {
+                (Some(_), Some(run)) if answers_a_launch => Some(forge_opens(
+                    peer.opener().clone(),
+                    run.clone(),
+                    tokio::runtime::Handle::current(),
+                )),
+                _ => None,
+            };
             tokio::task::spawn_blocking(move || {
                 let beside = ForTheProgram {
                     hosting: hosting.clone(),
@@ -2555,6 +2583,9 @@ impl Hosting {
                     })),
                     armed: Mutex::default(),
                     not_there: Mutex::default(),
+                    #[cfg(unix)]
+                    forge,
+                    held: Mutex::default(),
                 };
                 let composed = hosting.inner.compose.compose(&ToCompose {
                     project: &at.project,
@@ -3889,6 +3920,103 @@ struct ForTheProgram {
     armed: Mutex<Option<Vec<session::ArmedSkill>>>,
     /// The skills its composition said it starts without here (#2977), where some are.
     not_there: Mutex<Option<session::SkillsNotThere>>,
+    /// What opens its forge streams, where its start carried a forge route (#8734).
+    #[cfg(unix)]
+    forge: Option<purlis_session_protocol::forge::Opens>,
+    /// What its composition holds for it, taken into its confinement as that starts (#8734).
+    held: Mutex<Vec<HeldForIt>>,
+}
+
+/// **A confinement and what its program's composition held for it** (#8734): both end together,
+/// the confinement first, so its proxy hands nothing more to what goes after it.
+struct HoldingToo {
+    confining: Box<dyn Confining>,
+    /// Kept to be dropped after it.
+    _held: Vec<HeldForIt>,
+}
+
+impl Confining for HoldingToo {
+    fn confined(&self) -> session::Confined {
+        self.confining.confined()
+    }
+    fn change(&self, change: &session::ReachChange) -> Result<Vec<String>, String> {
+        self.confining.change(change)
+    }
+    fn now(&self) -> session::ReachNow {
+        self.confining.now()
+    }
+    fn give_back(&self, port: u16) -> Result<(), String> {
+        self.confining.give_back(port)
+    }
+}
+
+/// What a forge stream of `run` is opened with on the link `opener` is of, as a local stream the
+/// host joins to it on `runtime` (#8734): the stream's header first, then its bytes both ways.
+#[cfg(unix)]
+fn forge_opens(
+    opener: purlis_session_protocol::link::Opener,
+    run: String,
+    runtime: tokio::runtime::Handle,
+) -> purlis_session_protocol::forge::Opens {
+    use purlis_session_protocol::forge::Header;
+    Arc::new(move |door| {
+        let header = Header::new(door, &run).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the chat's run is not one",
+            )
+        })?;
+        let (near, far) = std::os::unix::net::UnixStream::pair()?;
+        far.set_nonblocking(true)?;
+        let opener = opener.clone();
+        runtime.spawn(async move {
+            let Ok(far) = tokio::net::UnixStream::from_std(far) else {
+                return;
+            };
+            carry_forge_stream(far, async move { opener.open().await }, header).await;
+        });
+        Ok(near)
+    })
+}
+
+/// How long a runner's host waits for a chat's forge stream to open on its link, and take its
+/// header, before it answers the connection [`purlis_session_protocol::forge::not_carried_answer`].
+const FORGE_STREAM_OPENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// **One forge connection of a chat, carried on a stream of the link** (#8734): the stream
+/// `opened`, sent `header`, then the connection's bytes both ways until either end shuts. A
+/// stream that does not open, or takes no header, is answered
+/// [`purlis_session_protocol::forge::not_carried_answer`] at the chat's end.
+async fn carry_forge_stream<F, L, E>(
+    mut far: F,
+    opened: impl std::future::Future<Output = Result<L, E>>,
+    header: purlis_session_protocol::forge::Header,
+) where
+    F: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    L: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+    let opening = async {
+        match opened.await {
+            Ok(mut link) => link.write_all(&header.to_bytes()).await.map(|()| link),
+            Err(_) => Err(std::io::Error::other("no stream")),
+        }
+    };
+    // A link that never answers holds no door's place for ever.
+    let link = tokio::time::timeout(FORGE_STREAM_OPENS_WITHIN, opening)
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("no stream in time")));
+    match link {
+        Ok(mut link) => {
+            let _ = tokio::io::copy_bidirectional(&mut far, &mut link).await;
+        }
+        Err(_) => {
+            let _ = far
+                .write_all(purlis_session_protocol::forge::not_carried_answer().as_bytes())
+                .await;
+            let _ = far.shutdown().await;
+        }
+    }
 }
 
 /// The id a start gave the confinement composed for it, the link it is named to (#2407), the
@@ -3901,6 +4029,18 @@ struct NamedTo {
 }
 
 impl Beside for ForTheProgram {
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        self.forge.clone()
+    }
+
+    fn hold(&self, held: HeldForIt) {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(held);
+    }
+
     fn armed(&self, skills: Vec<session::ArmedSkill>) {
         *self
             .armed
@@ -3955,7 +4095,20 @@ impl Beside for ForTheProgram {
             tell,
             askable,
         )?;
-        let confining: Arc<dyn Confining> = Arc::from(confining);
+        let held = std::mem::take(
+            &mut *self
+                .held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let confining: Arc<dyn Confining> = if held.is_empty() {
+            Arc::from(confining)
+        } else {
+            Arc::new(HoldingToo {
+                confining,
+                _held: held,
+            })
+        };
         let mut confined = confining.confined();
         confined.confinement = id.clone();
         {
@@ -5314,5 +5467,74 @@ mod a_browsers_folders {
         };
         assert_eq!(folder_named(&save), Some("/p"));
         assert_eq!(folder_named(&Act::Pages), None);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod a_forge_stream_carried {
+    use super::carry_forge_stream;
+    use purlis_session_protocol::forge::{Door, Header};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// **A chat's forge connection the link cannot carry is answered `502`** (#8734), in HTTP,
+    /// as both doors start with a request: never ended with no answer at all.
+    #[tokio::test]
+    async fn a_connection_the_link_cannot_carry_is_answered_502() {
+        let (mut chat, far) = tokio::io::duplex(4096);
+        let header = Header::new(Door::Plain, "01J9RUN0000000000000000000").unwrap();
+        let failed = async {
+            Err::<tokio::io::DuplexStream, _>(std::io::Error::other("the link has ended"))
+        };
+
+        carry_forge_stream(far, failed, header).await;
+
+        let mut answer = String::new();
+        chat.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 502 "), "{answer:?}");
+        let (head, body) = answer.split_once("\r\n\r\n").expect("a head and a body");
+        assert!(
+            head.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "its length is its body's: {answer:?}"
+        );
+    }
+
+    /// **A stream that does not open within its deadline is answered `502`** (#8734): a link that
+    /// never answers holds no door's place for ever.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_whose_stream_never_opens_is_answered_502_at_its_deadline() {
+        let (mut chat, far) = tokio::io::duplex(4096);
+        let header = Header::new(Door::Plain, "01J9RUN0000000000000000000").unwrap();
+        let never = std::future::pending::<Result<tokio::io::DuplexStream, std::io::Error>>();
+
+        carry_forge_stream(far, never, header).await;
+
+        let mut answer = String::new();
+        chat.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 502 "), "{answer:?}");
+    }
+
+    /// A stream that opens is sent its header, then carries the connection both ways.
+    #[tokio::test]
+    async fn a_connection_the_link_carries_reaches_it_after_its_header() {
+        let (mut chat, far) = tokio::io::duplex(4096);
+        let (link, mut window) = tokio::io::duplex(4096);
+        let header = Header::new(Door::Plain, "01J9RUN0000000000000000000").unwrap();
+        let carried = tokio::spawn(carry_forge_stream(
+            far,
+            async { Ok::<_, std::io::Error>(link) },
+            header.clone(),
+        ));
+
+        chat.write_all(b"ping").await.unwrap();
+        let mut sent = vec![0u8; header.to_bytes().len() + 4];
+        window.read_exact(&mut sent).await.unwrap();
+        assert_eq!(&sent[..header.to_bytes().len()], &header.to_bytes()[..]);
+        assert_eq!(&sent[header.to_bytes().len()..], b"ping");
+        window.write_all(b"pong").await.unwrap();
+        let mut back = [0u8; 4];
+        chat.read_exact(&mut back).await.unwrap();
+        assert_eq!(&back, b"pong");
+        drop((chat, window));
+        carried.await.unwrap();
     }
 }
