@@ -245,7 +245,10 @@ pub(super) fn through_the_trash(
             super::say_kept_branch(r.asked, r.one, r.marked, say);
             // The folder is removed: a delete that waits is the next run's roll-forward's, and
             // counted there.
-            if let Some(Rolled::Stopped(stopped)) =
+            if let Some(queue) = r.trash.queue {
+                // The core lets go of the mark's lock; the deleting child takes it (D28.34).
+                queue.later(r.mark.id);
+            } else if let Some(Rolled::Stopped(stopped)) =
                 delete_entry(r.asked, r.trash, r.mark, r.now, false)
             {
                 tracing::warn!(
@@ -420,7 +423,20 @@ fn set_aside(
     places: &trash::Places<'_>,
     say: &mut dyn FnMut(Say),
 ) -> Went {
-    if let Err(not) = asked.records.step(
+    set_aside_in(asked.records, mark, now, place, why, places, say)
+}
+
+/// [`set_aside`], in `records`: what the deleting child sets aside with, which has no run.
+fn set_aside_in(
+    records: &dyn super::super::Records,
+    mark: &Mark,
+    now: jiff::Timestamp,
+    place: &Place,
+    why: SetAsideWhy,
+    places: &trash::Places<'_>,
+    say: &mut dyn FnMut(Say),
+) -> Went {
+    if let Err(not) = records.step(
         mark,
         Step::SetAside {
             ts: now.to_string(),
@@ -627,7 +643,15 @@ fn roll_forward(
         _ => None,
     });
     if there.in_place && emptied.is_none() {
-        match delete(asked, trash, mark, &there, has(StepKind::Deleting), now) {
+        match delete(
+            records,
+            asked.limits.manifest_depth,
+            trash,
+            mark,
+            &there,
+            has(StepKind::Deleting),
+            now,
+        ) {
             Ok(bytes) => {
                 if let Err(why) = records.step(
                     mark,
@@ -668,16 +692,22 @@ fn roll_forward(
     };
     match emptied {
         Some(bytes) => {
-            if !has(StepKind::Deleted)
-                && let Err(why) = records.step(
+            if !has(StepKind::Deleted) {
+                if let Err(why) = records.step(
                     mark,
                     Step::Deleted {
                         ts: now.to_string(),
                         bytes,
                     },
-                )
-            {
-                return Rolled::Stopped(read(StepKind::Deleted)(why));
+                ) {
+                    return Rolled::Stopped(read(StepKind::Deleted)(why));
+                }
+                // What it freed, where it is known: 0 is a folder found gone (R-162).
+                if bytes > 0
+                    && let Err(why) = records.freed(mark, bytes, now)
+                {
+                    tracing::warn!("purlis: what an in-place delete freed was not recorded: {why}");
+                }
             }
             if let Err(why) = records.settle_marker(mark) {
                 tracing::warn!("purlis: an in-place removal's marker was not settled: {why}");
@@ -685,7 +715,16 @@ fn roll_forward(
         }
         None => {
             // A delete that waits stops the roll-forward, so it is counted (R-119).
-            if let Some(rolled) = delete_entry(asked, trash, mark, now, finishing) {
+            // The person's Finish removing deletes here, in-process, under the core's lock: the
+            // person waits on its answer, and the child never deletes what is set aside.
+            if let Some(queue) = trash.queue
+                && !finishing
+            {
+                // The core lets go of the mark's lock; the deleting child takes it (D28.34).
+                if !has(StepKind::Deleted) && !set_aside_now(&steps) {
+                    queue.later(mark.id);
+                }
+            } else if let Some(rolled) = delete_entry(asked, trash, mark, now, finishing) {
                 return rolled;
             }
         }
@@ -706,32 +745,26 @@ enum Deleted {
 /// `deleting` appended before the first unlink. With `remainder` an earlier deleter began. A
 /// folder at neither place is done, its bytes counted as 0.
 fn delete(
-    asked: &Asked<'_>,
+    records: &dyn super::super::Records,
+    depth: usize,
     trash: &TrashPath<'_>,
     mark: &Mark,
     there: &Deletable,
     remainder: bool,
     now: jiff::Timestamp,
 ) -> Result<u64, Deleted> {
-    let records = asked.records;
     // A delete that began and whose folder is gone ended before the run died: nothing is left
     // to delete, and the bytes it freed are not known again.
     // An `in_place` folder is reached as its place below the project's root, by a held walk:
     // a link on the way, or a path that is not plain, sets it aside, never followed (the
     // `repos` ruling on instruction 269). A trash entry is below a place purlis made private.
-    let found = if there.in_place {
-        there
-            .place
-            .open_held(trash.places.plane)
-            .map(|_| ())
-            .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why))
-    } else {
-        there
-            .path
-            .symlink_metadata()
-            .map(|_| ())
-            .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why))
-    };
+    // Each is reached by a held walk from its own root, so a link on the way never makes an
+    // entry read as gone.
+    let found = there
+        .place
+        .open_held(there.place.root_in(&trash.places))
+        .map(|_| ())
+        .map_err(|why| (why.kind() == io::ErrorKind::NotFound, why));
     match found {
         Ok(()) => {}
         // A folder at neither place is gone, whether a delete began or not: nothing is left to
@@ -750,10 +783,12 @@ fn delete(
         .map_err(|why| Deleted::Later(Stopped::records(StepKind::Deleting)(why)))?;
     let entry = Entry {
         path: &there.path,
+        place: &there.place,
+        places: &trash.places,
         dev: there.dev,
         ino: there.ino,
         kept: &kept,
-        depth: asked.limits.manifest_depth,
+        depth,
         remainder,
     };
     let mut deleting = || {
@@ -800,7 +835,28 @@ fn delete_entry(
     now: jiff::Timestamp,
     finishing: bool,
 ) -> Option<Rolled> {
-    let records = asked.records;
+    delete_entry_in(
+        asked.records,
+        asked.limits.manifest_depth,
+        trash,
+        mark,
+        now,
+        finishing,
+    )
+}
+
+/// [`delete_entry`], in `records`, no folder walked deeper than `depth`: what the deleting child
+/// runs under the lock it took (A4.1). `deleted` is followed by the `freed_for` line with the
+/// same bytes, the deleter's own count (R-162), and the empty `<trash>/<mark>/` is taken away
+/// through a held walk (R-169).
+fn delete_entry_in(
+    records: &dyn super::super::Records,
+    depth: usize,
+    trash: &TrashPath<'_>,
+    mark: &Mark,
+    now: jiff::Timestamp,
+    finishing: bool,
+) -> Option<Rolled> {
     let steps = match records.steps_of(mark.id) {
         Ok(Some(steps)) => steps,
         Ok(None) => return None,
@@ -820,7 +876,15 @@ fn delete_entry(
     if there.in_place {
         return None;
     }
-    match delete(asked, trash, mark, &there, has(StepKind::Deleting), now) {
+    match delete(
+        records,
+        depth,
+        trash,
+        mark,
+        &there,
+        has(StepKind::Deleting),
+        now,
+    ) {
         Ok(bytes) => {
             if let Err(why) = records.step(
                 mark,
@@ -830,17 +894,20 @@ fn delete_entry(
                 },
             ) {
                 tracing::warn!("purlis: a deleted entry's end was not recorded: {why}");
-            }
-            // An empty `<trash>/<mark>/` goes with its entry.
-            if let Some(folder) = there.path.parent()
-                && let Err(why) = std::fs::remove_dir(folder)
+            } else if bytes > 0
+                && let Err(why) = records.freed(mark, bytes, now)
             {
+                // 0 is an entry found gone: what it freed is not known, so no line says 0.
+                tracing::warn!("purlis: what a deleted entry freed was not recorded: {why}");
+            }
+            // An empty `<trash>/<mark>/` goes with its entry, reached by a held walk.
+            if let Err(why) = mark_folder_away(&there.place, &trash.places) {
                 tracing::warn!("purlis: an empty mark folder stays: {why}");
             }
             None
         }
-        Err(Deleted::Aside(why)) => Some(Rolled::Aside(set_aside(
-            asked,
+        Err(Deleted::Aside(why)) => Some(Rolled::Aside(set_aside_in(
+            records,
             mark,
             now,
             &there.place,
@@ -850,6 +917,338 @@ fn delete_entry(
         ))),
         Err(Deleted::Later(stopped)) => Some(Rolled::Stopped(stopped)),
     }
+}
+
+/// **What the deleting child's work on one mark came to** (A4.1): the line it wrote is its
+/// outcome (R-052's later part), and this says which.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// The entry is gone: `deleted` written with these bytes, or, for an `in_place` folder,
+    /// `emptied`, its steps 12 to 15 the app's next pass's.
+    Deleted(u64),
+    /// The entry is set aside, for this why: a `set_aside` line written.
+    SetAside(SetAsideWhy),
+    /// Nothing more was deleted, and it is tried again at the next run, for this why.
+    Later(String),
+    /// Nothing of this mark's is the child's to delete, for this why: nothing written.
+    Nothing(String),
+}
+
+/// **The deleting child's one act on `mark`**, under the lock the child took (A4.1, R-141,
+/// D28.34), on the state its record holds as read now, never on what it was spawned for:
+///
+/// - a mark with `removed`, no `deleted`, not set aside, whose folder was `moved` into the trash:
+///   its entry deleted through `trash.deleter` ([`delete_entry_in`]), then `deleted` and the
+///   `freed_for` line;
+/// - an `in_place` mark with no `emptied`: its folder deleted where it stands, then `emptied`;
+/// - a `cleared` mark: each entry of its mark folder that a `clearing_entry` line names by its
+///   device and inode, with no comparison, since what is in it is disposable; then `deleted`.
+///
+/// Anything else is left alone, nothing written: a mark set aside, released, already deleted,
+/// asked to be deleted by the person (**Delete it…** is its own path), not yet `removed`, or one
+/// whose record cannot be read.
+pub fn by_the_child(
+    records: &dyn super::super::Records,
+    limits: &super::super::Limits,
+    trash: &TrashPath<'_>,
+    mark: &Mark,
+    now: jiff::Timestamp,
+) -> Ended {
+    let depth = limits.manifest_depth;
+    let nothing = |why: &str| Ended::Nothing(why.to_owned());
+    let steps = match records.steps_of(mark.id) {
+        Ok(Some(steps)) => steps,
+        Ok(None) => return nothing("there is no record of it"),
+        Err(why) => return Ended::Nothing(format!("its record cannot be read: {why}")),
+    };
+    let has = |kind: StepKind| steps.iter().any(|step| step.kind() == kind);
+    if has(StepKind::Deleted) {
+        return nothing("it is deleted already");
+    }
+    if set_aside_now(&steps) {
+        return nothing("it is set aside");
+    }
+    if has(StepKind::DeleteAsked) {
+        return nothing("the person's Delete it… deletes it");
+    }
+    if has(StepKind::Released) {
+        return nothing("its mark was released");
+    }
+    match steps.first() {
+        Some(Step::Clearing { .. }) => {
+            return if has(StepKind::Cleared) {
+                cleared_by_the_child(records, limits, trash, mark, &steps, now)
+            } else {
+                nothing("its clearing has not ended")
+            };
+        }
+        Some(Step::Marked(_)) => {}
+        _ => return nothing("its record does not begin with its mark"),
+    }
+    let Some(Step::Marked(marked)) = steps.first() else {
+        return nothing("its record does not begin with its mark");
+    };
+    let Some(there) = deletable(trash.places.plane, marked, &steps, &trash.places) else {
+        return nothing("its record names no trash entry and no folder in place");
+    };
+    if there.in_place {
+        if has(StepKind::Emptied) {
+            return nothing("its folder is gone: the rest is the app's");
+        }
+        return match delete(
+            records,
+            depth,
+            trash,
+            mark,
+            &there,
+            has(StepKind::Deleting),
+            now,
+        ) {
+            Ok(bytes) => match records.step(
+                mark,
+                Step::Emptied {
+                    ts: now.to_string(),
+                    bytes,
+                },
+            ) {
+                Ok(()) => Ended::Deleted(bytes),
+                Err(why) => Ended::Later(format!("its end could not be recorded: {why}")),
+            },
+            Err(Deleted::Aside(why)) => aside_by_the_child(records, mark, now, &there.place, why),
+            Err(Deleted::Later(stopped)) => Ended::Later(stopped.said),
+        };
+    }
+    if !has(StepKind::Removed) {
+        return nothing("it is not removed yet");
+    }
+    match delete_entry_in(records, depth, trash, mark, now, false) {
+        Some(Rolled::Aside(_)) => match records.steps_of(mark.id) {
+            Ok(Some(steps)) => steps
+                .iter()
+                .rev()
+                .find_map(|step| match step {
+                    Step::SetAside { why, .. } => Some(Ended::SetAside(why.clone())),
+                    _ => None,
+                })
+                .unwrap_or_else(|| Ended::Later("its set-aside line was not written".to_owned())),
+            _ => Ended::Later("its record could not be read again".to_owned()),
+        },
+        Some(Rolled::Stopped(stopped)) => Ended::Later(stopped.said),
+        Some(Rolled::Removed(_)) => Ended::Later("it was not deleted".to_owned()),
+        None => match records.steps_of(mark.id) {
+            Ok(Some(steps)) => steps
+                .iter()
+                .find_map(|step| match step {
+                    Step::Deleted { bytes, .. } => Some(Ended::Deleted(*bytes)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| Ended::Later("its end could not be recorded".to_owned())),
+            _ => Ended::Later("its record could not be read again".to_owned()),
+        },
+    }
+}
+
+/// **The child's `set_aside` of `mark`'s entry at `place`, for `why`**: [`Ended::SetAside`]
+/// only once the line is written; one that could not be written is tried again (`LATER`), since
+/// nothing records that the entry was set aside (the first #8881 review's nit 4).
+fn aside_by_the_child(
+    records: &dyn super::super::Records,
+    mark: &Mark,
+    now: jiff::Timestamp,
+    place: &Place,
+    why: SetAsideWhy,
+) -> Ended {
+    match records.step(
+        mark,
+        Step::SetAside {
+            ts: now.to_string(),
+            at: place.clone(),
+            why: why.clone(),
+        },
+    ) {
+        Ok(()) => Ended::SetAside(why),
+        Err(not) => Ended::Later(format!(
+            "it was to be set aside ({why:?}), and that was not recorded: {not}"
+        )),
+    }
+}
+
+/// **Whether an entry of a cleared mark's folder is one of its `clearing_entry` lines**, from
+/// what reading it answered: its identity where it is a folder a line names, none where it is
+/// gone or not named, and the error where it could not be read, since an entry that cannot be
+/// read may be one a line names and is never passed over (R-141).
+fn cleared_names(
+    read: io::Result<purlis_same_user::Stat>,
+    named: &[(u64, u64)],
+) -> io::Result<Option<(u64, u64)>> {
+    let read = match read {
+        Ok(read) => read,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(why),
+    };
+    let id = (read.dev, read.ino);
+    Ok((read.kind == purlis_same_user::EntryKind::Folder && named.contains(&id)).then_some(id))
+}
+
+/// **A `cleared` mark's entries, deleted by identity** (R-141): in its mark folder in either
+/// trash place, reached through the `trash/` checked this user's alone, each entry whose
+/// device and inode a `clearing_entry` line names, read through a held walk,
+/// `AT_SYMLINK_NOFOLLOW`; every other entry stays. Then each folder is listed again, and only
+/// where no named entry is still there and none appeared is `deleted` written, with the bytes:
+/// an entry renamed within the folder while it went is never counted deleted.
+fn cleared_by_the_child(
+    records: &dyn super::super::Records,
+    limits: &super::super::Limits,
+    trash: &TrashPath<'_>,
+    mark: &Mark,
+    steps: &[Step],
+    now: jiff::Timestamp,
+) -> Ended {
+    let depth = limits.manifest_depth;
+    // Nothing of it is `deleted` while an entry could not be read or deleted: a full disk waits
+    // for the next run; anything else is a `forward_failed`, and at `Limits::set_aside_after` of
+    // them the mark is set aside as `CouldNotDelete` (R-145), so it is never retried for ever.
+    let failed = |at: PlaceRoot, what: String, why: io::Error| -> Ended {
+        let fail = FailWhy::of_io(&why);
+        let said = format!("{what}: {why}");
+        if fail == FailWhy::DiskFull {
+            return Ended::Later(said);
+        }
+        if let Err(not) = records.step(
+            mark,
+            Step::ForwardFailed {
+                ts: now.to_string(),
+                why: fail.clone(),
+            },
+        ) {
+            return Ended::Later(format!("{said}, and its failure was not recorded: {not}"));
+        }
+        if failures(steps) + 1 < limits.set_aside_after {
+            return Ended::Later(said);
+        }
+        let place = Place {
+            at,
+            path: format!("{}/{}", trash::DIR, mark.id),
+        };
+        aside_by_the_child(
+            records,
+            mark,
+            now,
+            &place,
+            SetAsideWhy::CouldNotDelete(fail),
+        )
+    };
+    let named: Vec<(u64, u64)> = steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::ClearingEntry { dev, ino, .. } => Some((*dev, *ino)),
+            _ => None,
+        })
+        .collect();
+    let mut bytes: u64 = 0;
+    let folder_of = |at: PlaceRoot| Place {
+        at,
+        path: format!("{}/{}", trash::DIR, mark.id),
+    };
+    // What each folder held that stays: the names it listed, less those it deleted.
+    let mut stays: Vec<(PlaceRoot, Vec<String>)> = Vec::new();
+    for at in [PlaceRoot::State, PlaceRoot::Project] {
+        let root = folder_of(at).root_in(&trash.places);
+        let held = match trash::held_in(root, &mark.id.to_string()) {
+            Ok(held) => held,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            Err(why) => return failed(at, "its trash could not be reached".to_owned(), why),
+        };
+        let mut names = match held.names() {
+            Ok(names) => names,
+            Err(why) => return failed(at, "its trash could not be listed".to_owned(), why),
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        trash.deleter.listed();
+        let mut went = Vec::new();
+        for name in &names {
+            let id = match cleared_names(held.stat(name), &named) {
+                Ok(Some(id)) => id,
+                Ok(None) => continue,
+                Err(why) => return failed(at, format!("{name} could not be read"), why),
+            };
+            match super::super::deleter::output_away(&held, name, id, depth) {
+                Ok(freed) => {
+                    bytes = bytes.saturating_add(freed);
+                    went.push(name.clone());
+                }
+                Err(why) => return failed(at, format!("{name} could not be deleted"), why),
+            }
+        }
+        names.retain(|name| !went.contains(name));
+        stays.push((at, names));
+    }
+    // Listed again: a named entry still there, or any entry that appeared, keeps it open.
+    for (at, stayed) in &stays {
+        let root = folder_of(*at).root_in(&trash.places);
+        let again = trash::held_in(root, &mark.id.to_string()).and_then(|held| {
+            let names = held.names()?;
+            Ok((held, names))
+        });
+        let (held, names) = match again {
+            Ok(listed) => listed,
+            Err(why) => return failed(*at, "its trash could not be listed again".to_owned(), why),
+        };
+        for name in names {
+            let still = match cleared_names(held.stat(&name), &named) {
+                Ok(named) => named.is_some(),
+                Err(why) => return failed(*at, format!("{name} could not be read again"), why),
+            };
+            if still || !stayed.contains(&name) {
+                return failed(
+                    *at,
+                    format!("{name} is there still"),
+                    io::Error::other("an entry was there after its folder was cleared"),
+                );
+            }
+        }
+    }
+    if let Err(why) = records.step(
+        mark,
+        Step::Deleted {
+            ts: now.to_string(),
+            bytes,
+        },
+    ) {
+        return Ended::Later(format!("its end could not be recorded: {why}"));
+    }
+    // Each empty `trash/<mark>/` goes with them (R-169); one that still holds anything stays.
+    for at in [PlaceRoot::State, PlaceRoot::Project] {
+        let folder = Place {
+            at,
+            path: format!("{}/{}", trash::DIR, mark.id),
+        };
+        match folder
+            .open_held_parent(folder.root_in(&trash.places))
+            .and_then(|(trash, name)| trash.remove_dir(&name))
+        {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!("purlis: a cleared mark's folder stays: {why}");
+            }
+            _ => {}
+        }
+    }
+    Ended::Deleted(bytes)
+}
+
+/// **The empty mark folder of the trash entry `place` taken away** (R-169): `trash/<mark>`,
+/// opened below the place's root by a held walk, removed with `rmdir`, which refuses one that
+/// still holds anything.
+fn mark_folder_away(place: &Place, places: &trash::Places<'_>) -> io::Result<()> {
+    let Some((folder, _)) = place.path.rsplit_once('/') else {
+        return Err(io::Error::other("a trash entry is in no mark folder"));
+    };
+    let folder = Place {
+        at: place.at,
+        path: folder.to_owned(),
+    };
+    let (trash, mark) = folder.open_held_parent(folder.root_in(places))?;
+    trash.remove_dir(&mark)
 }
 
 /// Whether a mark's `steps` stand set aside now: its last step, a `forward_failed` aside, is

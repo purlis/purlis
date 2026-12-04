@@ -125,6 +125,12 @@ pub enum Reading {
 /// Read `.charter/cache/glstate.json`. A plane nothing has refreshed has an empty cache,
 /// which is an answer and not a refusal.
 pub fn read(plane: &Path) -> Result<Cache, NotRead> {
+    read_at(plane, now())
+}
+
+/// [`read`], its entries aged against `now`, in seconds since the epoch: for a reader that
+/// keeps time on a clock of its own, as the Repos view's sweeper does (M2, R-606).
+pub fn read_at(plane: &Path, now: u64) -> Result<Cache, NotRead> {
     let path = cache(plane);
     let named = path.display().to_string();
     // `.charter/` is not one of the plane's data directories, so `contain::readable` is the
@@ -178,7 +184,7 @@ pub fn read(plane: &Path) -> Result<Cache, NotRead> {
     Ok(Cache {
         entries,
         resolved: std::cell::OnceCell::new(),
-        now: now(),
+        now,
     })
 }
 
@@ -246,6 +252,18 @@ impl Cache {
             sigil: sigil_of(entry.get("sigil")),
             seconds_ago,
         }
+    }
+
+    /// **When the entry for `tree` was written**, as its `ts` says: what a recorded failure is
+    /// dated by (M2, R-287). `None` where nothing has fetched it, or its time cannot be read.
+    pub fn written_at(&self, tree: &Path) -> Option<jiff::Timestamp> {
+        let ts = self
+            .entry_for(tree)?
+            .get("ts")
+            .and_then(Value::as_f64)
+            .filter(|ts| ts.is_finite() && *ts >= 0.0)?;
+        // `as` saturates, and a time out of range is refused here.
+        jiff::Timestamp::from_millisecond((ts * 1000.0).round() as i64).ok()
     }
 
     /// The entry for one checkout, by the path it is keyed under **or by where that path
