@@ -897,7 +897,18 @@ pub fn dont_merge_held_request(
         .holds
         .dont_merge(session, &key, the_window()?)
     {
-        return Err(mergehold::NotMerged::NotHeld.to_string());
+        // A press with the forge keeps its ask (#9023): it is being put through, not gone.
+        let performing = held
+            .merge_holds()
+            .every()
+            .iter()
+            .any(|one| one.session == session && one.key == key && one.performing);
+        return Err(if performing {
+            mergehold::NotMerged::BeingPerformed
+        } else {
+            mergehold::NotMerged::NotHeld
+        }
+        .to_string());
     }
     answered(&*held, session, false);
     held.merge_holds().prune();

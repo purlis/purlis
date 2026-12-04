@@ -1630,6 +1630,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         asked: false,
         look: purlis_core::mergehold::Look::NotViewed { since: None },
         pushed_here: false,
+        performing: false,
     }
 }
 

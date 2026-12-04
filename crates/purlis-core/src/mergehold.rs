@@ -777,6 +777,16 @@ pub fn handed_said(request: &Request) -> String {
     )
 }
 
+/// **How a chat has `guards.merge = "log"` carry its merge or enqueue** (#9023): `log` carries
+/// only one pinned to its head, so the chat that sent it unpinned is told to send the same request
+/// with `field` set to the head's full commit id.
+pub fn pinned_is_carried(field: &str) -> String {
+    format!(
+        "Under guards.merge = \"log\", the same request goes through without an ask when it pins \
+         the head: send it again with {field} set to the head's full commit id."
+    )
+}
+
 /// How the app finds a held request and reads it from the forge: its key and what its ask shows,
 /// or why nobody is asked.
 pub type Resolve<'a> = dyn Fn(&Request) -> Result<(MergeKey, Facts), String> + 'a;
@@ -1142,6 +1152,10 @@ pub struct Waits {
     /// Whether purlis recorded the asking chat pushing its head (R-124): said by
     /// [`Holds::every`] as it lists it. A head it did not is flagged.
     pub pushed_here: bool,
+    /// **A press of this ask is with the forge** (#9023): the ask stays listed while it is, so a
+    /// second press and a re-read find it, and a second press is told so
+    /// ([`NotMerged::BeingPerformed`]) instead of that nothing waits.
+    pub performing: bool,
 }
 
 impl Facts {
@@ -1244,6 +1258,13 @@ pub enum NotMerged {
     /// No such ask waits: answered already, put away, or its chat gone.
     #[error("this merge is not waiting any more, so nothing was merged")]
     NotHeld,
+    /// An earlier press of the same ask is still with the forge (#9023): this press did nothing.
+    /// The ask stays listed; the first press's answer, or its refusal, is the one to read.
+    #[error(
+        "this request is already being put through: the forge is still answering the first \
+         press, so this press did nothing. Wait for its answer"
+    )]
+    BeingPerformed,
     /// The forge refused it, in its words. The ask still waits.
     #[error("the forge did not merge it: {0}")]
     Forge(String),
@@ -1352,6 +1373,7 @@ impl Holds {
             asked: false,
             look: Look::NotViewed { since: None },
             pushed_here: false,
+            performing: false,
         });
         Raised::New
     }
@@ -1412,6 +1434,7 @@ impl Holds {
             asked: false,
             look: Look::NotViewed { since: None },
             pushed_here: false,
+            performing: false,
         });
         Ok(Refreshed::Moved)
     }
@@ -1587,14 +1610,15 @@ impl Holds {
             .map(|one| one.key.clone())
     }
 
-    /// **The person's press**: chat `session`'s ask for `key` is taken out, so a second press
-    /// merges nothing, the forge is read again, and asked to merge exactly `key` by the repo's
-    /// own method, only while it still merges into `key.base` (Q239). `seen` is the ruleset
-    /// state the person's row showed: unless it is the one the ask holds, nothing is merged and
-    /// the ask waits, showing what purlis read (R-150). Where the base moved or the forge
-    /// refuses, the ask waits again, as it was, unless the chat's try again raised a newer ask
-    /// for the request meanwhile: then one row stands for it, the newer. `by` is the human who
-    /// pressed, which no chat can be.
+    /// **The person's press**: chat `session`'s ask for `key` is marked as being performed, so a
+    /// second press merges nothing and is told so ([`NotMerged::BeingPerformed`]) while the ask
+    /// stays listed (#9023); the forge is read again, and asked to merge exactly `key` by the
+    /// repo's own method, only while it still merges into `key.base` (Q239). `seen` is the
+    /// ruleset state the person's row showed: unless it is the one the ask holds, nothing is
+    /// merged and the ask waits, showing what purlis read (R-150). A merge made answers the ask.
+    /// Where the base moved or the forge refuses, the ask waits again, as it was, unless the
+    /// chat's try again raised a newer ask for the request meanwhile: then one row stands for it,
+    /// the newer. `by` is the human who pressed, which no chat can be.
     pub fn press(
         &self,
         session: u32,
@@ -1603,22 +1627,26 @@ impl Holds {
         by: Answerer,
         forge: &dyn MergeForge,
     ) -> Result<(HumanScope, Merged), NotMerged> {
-        let mut taken = {
+        let (shown, act) = {
             let mut held = self.lock();
-            let at = held
-                .iter()
-                .position(|one| one.session == session && one.key == *key)
+            let one = held
+                .iter_mut()
+                .find(|one| one.session == session && one.key == *key)
                 .ok_or(NotMerged::NotHeld)?;
-            if !held[at].asked {
+            if one.performing {
+                return Err(NotMerged::BeingPerformed);
+            }
+            if !one.asked {
                 return Err(NotMerged::NotAsked);
             }
-            if held[at].facts.ruleset.seen() != seen {
+            if one.facts.ruleset.seen() != seen {
                 return Err(NotMerged::RulesetChanged);
             }
-            held.remove(at)
+            one.performing = true;
+            (one.facts.squash, one.act)
         };
-        let shown = taken.facts.squash;
-        let act = taken.act;
+        // The method the forge reads now, where it is not the one the row showed.
+        let mut method_now = None;
         let merged = forge
             .at(key)
             .map_err(NotMerged::Forge)
@@ -1637,8 +1665,7 @@ impl Holds {
                 if at.squash == shown {
                     Ok(at)
                 } else {
-                    taken.facts.squash = at.squash;
-                    taken.asked = false;
+                    method_now = Some(at.squash);
                     Err(NotMerged::MethodMoved {
                         was: method_word(shown),
                         now: method_word(at.squash),
@@ -1654,15 +1681,27 @@ impl Holds {
                 }
                 .map_err(NotMerged::Forge)
             });
+        let mut held = self.lock();
+        // The ask the press marked, unless a moved head retired it for a newer one meanwhile,
+        // or its chat closed: then nothing of it is put back.
+        let at = held
+            .iter()
+            .position(|one| one.session == session && one.key == *key);
         match merged {
-            Ok(merged) => Ok((by.scope(), merged)),
+            Ok(merged) => {
+                if let Some(at) = at {
+                    held.remove(at);
+                }
+                Ok((by.scope(), merged))
+            }
             Err(why) => {
-                let mut held = self.lock();
-                if !held
-                    .iter()
-                    .any(|one| one.session == session && one.key.same_request(key))
-                {
-                    held.push(taken);
+                if let Some(at) = at {
+                    let one = &mut held[at];
+                    one.performing = false;
+                    if let Some(squash) = method_now {
+                        one.facts.squash = squash;
+                        one.asked = false;
+                    }
                 }
                 Err(why)
             }
@@ -1674,7 +1713,8 @@ impl Holds {
     pub fn dont_merge(&self, session: u32, key: &MergeKey, _by: Answerer) -> bool {
         let mut held = self.lock();
         let before = held.len();
-        held.retain(|one| !(one.session == session && one.key == *key));
+        // A press with the forge is not withdrawn under it (#9023): the forge may still merge it.
+        held.retain(|one| !(one.session == session && one.key == *key && !one.performing));
         held.len() != before
     }
 

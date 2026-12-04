@@ -483,3 +483,40 @@ fn under_log_land_directs_enqueue_and_a_rest_merge_by_its_sha_alone_are_carried(
     assert_eq!(lines.lock().unwrap().len(), 2, "one line for each");
     assert!(asked.0.lock().unwrap().is_empty(), "nobody is asked");
 }
+
+fn said_of(out: &Outcome) -> &str {
+    match out {
+        Outcome::Held(held) => &held.said,
+        other => panic!("held, not {other:?}"),
+    }
+}
+
+/// #9023: under `log`, an unpinned merge or enqueue is held, and the chat is told the way to have
+/// it carried: the same request with `expectedHeadOid` set to the head's full commit id. Under
+/// `enforce` a pin changes nothing, so the sentence does not say so.
+#[test]
+fn under_log_a_held_unpinned_merge_or_enqueue_tells_the_chat_to_pin_expected_head_oid() {
+    purlis_core::unsteered!();
+    let (s, _, asked) = scene(Mode::Log, true);
+    for out in [
+        enqueue(&s, None),
+        gh_pr_merge(&s, "PR_kwDO_7", "MERGE", None),
+    ] {
+        let said = said_of(&out);
+        assert!(said.contains("It has asked the person"), "{said}");
+        assert!(
+            said.contains("expectedHeadOid") && said.contains("full commit id"),
+            "{said}"
+        );
+        assert!(said.contains("without an ask"), "{said}");
+    }
+    assert_eq!(asked.0.lock().unwrap().len(), 2, "each was asked once");
+
+    let (s, _, _) = scene(Mode::Enforce, true);
+    for out in [
+        enqueue(&s, None),
+        gh_pr_merge(&s, "PR_kwDO_7", "MERGE", None),
+    ] {
+        assert!(!said_of(&out).contains("expectedHeadOid"), "{out:?}");
+    }
+}

@@ -751,3 +751,97 @@ fn a_write_or_a_merge_inside_a_substitution_is_held() {
         assert!(held(cmd).is_some(), "{cmd}");
     }
 }
+
+/// A forge whose enqueue says it has begun, waits for the test to let it answer, then refuses.
+struct SlowQueue {
+    began: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
+    answer: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl MergeForge for SlowQueue {
+    fn at(&self, _: &MergeKey) -> Result<At, String> {
+        Ok(At {
+            base: "main".try_into().unwrap(),
+            squash: false,
+        })
+    }
+
+    fn merge_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        Err("a merge was not asked".to_owned())
+    }
+
+    fn enqueue_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        self.began.lock().unwrap().send(()).unwrap();
+        self.answer.lock().unwrap().recv().unwrap();
+        Err("the queue refused it".to_owned())
+    }
+}
+
+/// #9023: a press that is with the forge keeps its ask listed. A second press, made meanwhile,
+/// says the first is being performed, and does not read as "not waiting any more"; once the
+/// forge refuses, exactly one ask waits and the refusal is the first press's answer.
+#[test]
+fn a_press_with_the_forge_keeps_its_ask_and_a_second_press_is_told_so() {
+    let key = MergeKey {
+        repo: "o/r".try_into().unwrap(),
+        number: 7,
+        head: "0123456789abcdef0123456789abcdef01234567"
+            .try_into()
+            .unwrap(),
+        base: "main".try_into().unwrap(),
+    };
+    let facts = Facts {
+        title: "Add the parser".to_owned(),
+        author: "octo".to_owned(),
+        checks: crate::forge::checks::Checks {
+            total: Some(1),
+            ci: crate::forge::checks::Ci::Passed,
+            why: None,
+            failed: Vec::new(),
+        },
+        ruleset: Ruleset::None,
+        approved_by: None,
+        squash: false,
+        read_at: 40,
+    };
+    let holds = Holds::default();
+    assert_eq!(
+        holds.raise_as(4, key.clone(), facts.clone(), LandAs::Enqueue, 1_000),
+        Raised::New
+    );
+    holds
+        .refresh(4, &key, key.clone(), facts, Reread::AsksOnceMore)
+        .unwrap();
+    let (began_tx, began) = std::sync::mpsc::channel();
+    let (answer, answer_rx) = std::sync::mpsc::channel();
+    let forge = SlowQueue {
+        began: std::sync::Mutex::new(began_tx),
+        answer: std::sync::Mutex::new(answer_rx),
+    };
+    let the_window =
+        || Answerer::admitted(crate::harness::asks::Admitted::LocalUi).expect("the window answers");
+    let press = || holds.press(4, &key, Seen::None, the_window(), &forge);
+    // What a second press, a listing and a Don't merge find while the first is with the forge,
+    // taken before the forge is let answer, so a red run fails and never hangs.
+    let (second, listed, withdrawn, first) = std::thread::scope(|scope| {
+        let first = scope.spawn(press);
+        began.recv().unwrap();
+        let second = press();
+        let listed = holds.every();
+        let withdrawn = holds.dont_merge(4, &key, the_window());
+        answer.send(()).unwrap();
+        (second, listed, withdrawn, first.join().unwrap())
+    });
+    assert_eq!(second, Err(NotMerged::BeingPerformed));
+    assert_eq!(listed.len(), 1, "the ask is still listed");
+    assert!(listed[0].performing);
+    assert!(!withdrawn, "a press with the forge cannot be withdrawn");
+    assert_eq!(
+        first,
+        Err(NotMerged::Forge("the queue refused it".to_owned()))
+    );
+    let every = holds.every();
+    assert_eq!(every.len(), 1, "exactly one ask is held");
+    assert!(!every[0].performing, "and it can be pressed again");
+    assert!(every[0].asked);
+}
