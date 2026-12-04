@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796403839029,
+  "lastUpdate": 1796412062251,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68838,6 +68838,48 @@ window.BENCHMARK_DATA = {
             "value": 102.15775399999998,
             "unit": "ms",
             "extra": "median of 5 runs: 101.281, 102.099, 102.158, 102.937, 103.361 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6c4863b3624b9f2460a0dd72df34b85041577600",
+          "message": "A2a: fake forge, GitHub REST for pull requests and issues, with mergeable null until computed (#8829) (#8987)\n\n* Fake forge: GitHub REST for pull requests and issues, with mergeable null until computed (#8829)\n\nThe fake answers pulls (create, read, list, patch, files, commits, update-branch) and issues\n(create, read, list, patch, comments, labels, the timeline, sub_issues, dependencies/blocked_by),\nrepo labels and milestones, over one number sequence. mergeable is null on the first read after\na head or base move and git merge-tree's answer once the fake's clock has moved past it. Lists\npage with GitHub's Link header (repositories/41/...), every API GET carries an ETag and answers\n304 to a matching If-None-Match, and the merge queue is a static empty one until A2e.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90XYG72ZSDHX4HTQQBGZF97\nPurlis-Persona: steward\n\n* A2a round 2: the fake forge's GitHub REST, fidelity fixes from the Fable review (#8829)\n\n- POST issues records a labeled event per label and milestoned, through set_labels.\n- A query key or value the fake does not model is a 404 naming it and an unknown row;\n  since (on updated_at), sort=comments for issues and sort/direction for pulls are modelled.\n- pulls?head=<branch> without an owner ignores the filter, as GitHub does (unverified, A7c).\n- Removing a label matches it case aside.\n- PATCH pulls checks the whole patch before moving the base, and ignores labels, a milestone\n  and a state reason.\n- state_reason is validated (422) and changes while an issue stays closed.\n- update-branch: GitHub's documented url and head-mismatch message (unverified, A7c).\n- mergeable: the first read after any move is null, even a tick after it; the answer comes a\n  tick after that read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90Z2RGRE33XJ83GZX8VWB3K\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T17:58:16Z",
+          "tree_id": "2bf9de8e985241a604a0bc46fa9c541565947ecf",
+          "url": "https://github.com/purlis/purlis/commit/6c4863b3624b9f2460a0dd72df34b85041577600"
+        },
+        "date": 1796412051718,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5579970000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.554, 0.558, 0.562, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.352763,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.218, 16.340, 16.353, 16.377, 16.431 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.200636,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.767, 100.852, 101.201, 101.244, 103.685 ms"
           }
         ]
       }
