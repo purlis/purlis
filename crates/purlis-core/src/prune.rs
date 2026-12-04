@@ -400,6 +400,8 @@ pub fn prune(
                         // Only the app that sweeps restores (R-545): a prune leaves a restore
                         // cut short to it.
                         restore: &|_, _| {},
+                        // The prune's run rolls them forward, once (R-119).
+                        rolls_forward: false,
                     },
                     now,
                 );
@@ -407,13 +409,15 @@ pub fn prune(
             pruned(plane, asked, asker, &isolation, &limits, sizes.as_ref(), trash, now, &mut said)
         });
         let left = if asked.no_wait {
-            0
+            foreground.waiting()
         } else {
             foreground.finish(&mut said)
         };
         (swept, left)
     });
-    let _ = left;
+    if left > 0 {
+        said(Say::Info(left_in_the_trash(left, asked.no_wait).into()));
+    }
     said(Say::Info(
         if asked.dry_run {
             format!(
@@ -431,6 +435,25 @@ pub fn prune(
         .into(),
     ));
     u8::from(failed.get() || !swept.failed.is_empty())
+}
+
+/// **What the terminal says of `n` removed folders it left in the trash** (R-157): handed to the
+/// next app by `--no-wait`, or still held by another purlis after the lock's retries.
+pub fn left_in_the_trash(n: usize, no_wait: bool) -> String {
+    let folders = counted(n, "removed folder", "removed folders");
+    let them = crate::counts::plural(n, "it", "them");
+    if no_wait {
+        format!(
+            "Left {folders} in purlis's trash; the purlis app deletes {them} when it next opens \
+             this project."
+        )
+    } else {
+        let is = crate::counts::plural(n, "is", "are");
+        format!(
+            "{folders} {is} still in purlis's trash: another purlis holds {them}. The purlis app \
+             deletes {them} when it next opens this project."
+        )
+    }
 }
 
 /// **The prune's run**: [`crate::sweep::run`] in `Mode::Prune`, through `trash` where it removes

@@ -67,6 +67,19 @@ pub fn with_trash<T>(
     through(plane, &state, queue, then)
 }
 
+/// [`with_trash`], its app state `state`: the one the caller's records are kept in.
+pub fn with_trash_at<T>(
+    plane: &Path,
+    state: &Path,
+    queue: Option<&dyn Later>,
+    then: impl FnOnce(Option<&TrashPath<'_>>) -> T,
+) -> T {
+    if !removes_through_the_trash() {
+        return then(None);
+    }
+    through(plane, state, queue, then)
+}
+
 #[cfg(unix)]
 fn through<T>(
     plane: &Path,
@@ -204,6 +217,15 @@ impl Foreground<'_> {
         }
     }
 
+    /// How many entries handed on wait to be deleted.
+    pub fn waiting(&self) -> usize {
+        #[cfg(unix)]
+        if let Some(queue) = &self.queue {
+            return queue.waiting().len();
+        }
+        0
+    }
+
     /// **Waits for every entry handed on to be deleted**, a pass at a time, saying how many are
     /// left before each; a mark whose lock another holds is tried again after its wait, up to
     /// [`Limits::deleter_lock_retry_most`] in all, then left for the app. How many were left.
@@ -215,6 +237,15 @@ impl Foreground<'_> {
         let _ = say;
         0
     }
+}
+
+/// **The terminal's progress line before each pass** (R-157): how many removed folders are
+/// left to delete.
+pub fn deleting_said(n: usize) -> String {
+    format!(
+        "Deleting {}…",
+        crate::counts::counted(n, "removed folder", "removed folders")
+    )
 }
 
 #[cfg(unix)]
@@ -229,13 +260,7 @@ fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize 
         if waiting == 0 {
             return 0;
         }
-        say(crate::repocmd::Say::Info(
-            format!(
-                "Deleting {}…",
-                crate::counts::counted(waiting, "removed folder", "removed folders")
-            )
-            .into(),
-        ));
+        say(crate::repocmd::Say::Info(deleting_said(waiting).into()));
         let passed = queue.pass();
         if passed.later.is_empty() {
             return queue.waiting().len();

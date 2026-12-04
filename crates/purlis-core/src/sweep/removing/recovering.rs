@@ -108,6 +108,9 @@ fn recover_ws(
     if rolled.is_empty() {
         return;
     }
+    if !with.rolls_forward {
+        return;
+    }
     let who = crate::pieces::Who::here(None, None, None);
     let open = crate::dispatchplace::OpenChats::nobody;
     let asked = Asked {

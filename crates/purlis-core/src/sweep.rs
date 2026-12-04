@@ -436,6 +436,10 @@ pub struct Recovering<'a> {
     pub limits: &'a Limits,
     pub isolation: &'a git::Isolated,
     pub restore: &'a (dyn Fn(&str, ulid::Ulid) + Sync),
+    /// **Whether it rolls forward the marks whose row is a roll-forward's**: false where a run
+    /// that settles them comes right after it (a prune, the sweeper's run), so a failed
+    /// roll-forward is tried, and counted, once a run (R-119).
+    pub rolls_forward: bool,
 }
 
 /// **Recovery** (A4.2, R-147, R-148, R-149, R-629, design §3.5's table): every mark of
@@ -1689,6 +1693,36 @@ pub mod said {
     /// sentence, said by both.
     pub const DISK_FULL: &str =
         "The disk is too full for purlis to record a removal. Free about 1 MB, then try again.";
+
+    /// **The terminal's line for a removal it recorded** (R-157, design §3.6 *The person's
+    /// terminal prune*): `named` as prune names the folder, `bytes` its checkout's size (none
+    /// said where it is 0), its branch, what became of it, and the mark that kept its tip.
+    pub fn removed(
+        named: &str,
+        bytes: u64,
+        branch: &str,
+        fate: super::BranchFate,
+        mark: ulid::Ulid,
+    ) -> String {
+        let sized = if bytes == 0 {
+            String::new()
+        } else {
+            format!(" · {}", crate::browserfiles::bytes_said(bytes))
+        };
+        let back = match fate {
+            _ if branch.is_empty() => "You can restore it from Repos for 30 days.".to_owned(),
+            super::BranchFate::Kept => format!(
+                "You can restore it from Repos for 30 days, or cut it again with `purlis \
+                 worktree add` on `{branch}`."
+            ),
+            // Gone before step 13 or deleted by it: its tip is kept by the hidden ref alone.
+            super::BranchFate::Deleted | super::BranchFate::Gone => format!(
+                "Its branch was deleted. To bring its commits back: `git branch {branch} \
+                 refs/purlis/removed/{mark}`."
+            ),
+        };
+        format!("Removed {named}{sized}. {back}")
+    }
 
     /// [`super::Removal::OtherDisk`] (R-138, design §3.5 *Where* 3): a folder on neither trash
     /// place's disk, which the sweep leaves for the person.

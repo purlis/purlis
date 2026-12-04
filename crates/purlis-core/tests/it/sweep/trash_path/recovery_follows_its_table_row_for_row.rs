@@ -41,6 +41,7 @@ fn recover_with(
     records: &dyn Records,
     bench: &Bench,
     restored: &(dyn Fn(&str, ulid::Ulid) + Sync),
+    rolls_forward: bool,
 ) -> Recovered {
     let path = bench.path();
     sweep::recover(
@@ -52,13 +53,20 @@ fn recover_with(
             limits: &Limits::default(),
             isolation: &Isolated::default(),
             restore: restored,
+            rolls_forward,
         },
         at(bench),
     )
 }
 
 pub fn recover(f: &Fixture, records: &dyn Records, bench: &Bench) -> Recovered {
-    recover_with(f, records, bench, &|_, _| {})
+    recover_with(f, records, bench, &|_, _| {}, true)
+}
+
+/// **Recovery as production runs it, before a run that settles**: the roll-forward's rows are
+/// left to that run.
+pub fn recover_before_a_run(f: &Fixture, records: &dyn Records, bench: &Bench) -> Recovered {
+    recover_with(f, records, bench, &|_, _| {}, false)
 }
 
 /// `f`'s folder `done` removed by the person through a rename whose hook panics, as a process
@@ -437,9 +445,13 @@ fn recovery_follows_its_table_row_for_row() {
         let mark = mark_of(&records, "done");
         records.begin_restore(mark.id);
         let told = Mutex::new(Vec::new());
-        recover_with(&f, &records, &bench, &|ws, id| {
-            told.lock().unwrap().push((ws.to_owned(), id))
-        });
+        recover_with(
+            &f,
+            &records,
+            &bench,
+            &|ws, id| told.lock().unwrap().push((ws.to_owned(), id)),
+            true,
+        );
         assert_eq!(*told.lock().unwrap(), [(f.ws.clone(), mark.id)]);
     }
 

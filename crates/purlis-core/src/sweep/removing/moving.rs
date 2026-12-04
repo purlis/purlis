@@ -226,8 +226,7 @@ pub(super) fn through_the_trash(
         return Went::Failed(r.failure(StepKind::Moved, not_recorded(&why)));
     }
 
-    // From `moved` on, the removal only rolls forward.
-    say(Say::Done(format!("Removed {named}").into()));
+    // From `moved` on, the removal only rolls forward; it is said once its line is written.
     let finished = finish_checked(
         r.plane,
         r.asked,
@@ -242,6 +241,16 @@ pub(super) fn through_the_trash(
     piececlaim::let_go(r.plane, r.at, r.asked.asker.who, took, true, r.now);
     match finished {
         Ok(line) => {
+            say(Say::Done(
+                super::super::said::removed(
+                    &named,
+                    line.checkout_bytes,
+                    &line.branch_name,
+                    line.branch,
+                    line.id,
+                )
+                .into(),
+            ));
             super::say_kept_branch(r.asked, r.one, r.marked, say);
             // The folder is removed: a delete that waits is the next run's roll-forward's, and
             // counted there.
@@ -1320,12 +1329,6 @@ pub(super) fn roll_forward_counted(
     say: &mut dyn FnMut(Say),
 ) {
     if set_aside_now(steps) {
-        return;
-    }
-    // Once a run (R-119): recovery and the run it comes before share the run's time, and a
-    // mark whose roll-forward already failed at it is not tried, or counted, twice.
-    let ts = now.to_string();
-    if matches!(steps.last(), Some(Step::ForwardFailed { ts: at, .. }) if *at == ts) {
         return;
     }
     let own = super::purlis_s_own(asked.who);

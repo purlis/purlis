@@ -435,7 +435,7 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
 /// is given, each mark of the run's workspaces that went through the trash is rolled forward
 /// first, once this run, its failures counted ([`super::failures`]); and the run's time is
 /// `trash`'s clock. Until B5 no timer run starts (D24.1, D25.2), so this is once per run of any
-/// trigger. No production caller gives a trash path until A4.2's switch: the sweeper calls
+/// trigger. The sweeper's real steps give this machine's (A4.2's switch); a test gives its own:
 /// [`run_once_heard`], which gives none.
 pub fn run_once_through(
     pending: &Pending,
@@ -645,20 +645,27 @@ impl Steps for Real {
             readers: places.count(),
             ..Limits::default()
         };
-        run_once_heard(
-            pending,
-            &Run {
-                plane: &self.plane,
-                open: &*self.open,
-                records: &StateRecords::at(&self.state),
-                isolation: &self.isolation,
-                limits: &limits,
-                stopped,
-                cache: &self.cache,
-                ask: &*self.ask,
-            },
-            heard,
-        )
+        // Through this machine's trash (A4.2's switch, R-622): what it removes moves first, and
+        // the marks its workspaces left in the trash are rolled forward, once a run (R-119).
+        let records = self.records();
+        let queue = self.deleting.as_deref().map(|queue| queue as &dyn super::Later);
+        super::here::with_trash_at(&self.plane, &self.state, queue, |trash| {
+            run_once_through(
+                pending,
+                &Run {
+                    plane: &self.plane,
+                    open: &*self.open,
+                    records: &records,
+                    isolation: &self.isolation,
+                    limits: &limits,
+                    stopped,
+                    cache: &self.cache,
+                    ask: &*self.ask,
+                },
+                heard,
+                trash,
+            )
+        })
     }
 
     fn measure(&self, pending: &Pending, swept: &Swept, _: &Limiter) {
@@ -674,11 +681,20 @@ impl Steps for Real {
 }
 
 impl Real {
-    #[cfg(unix)]
-    fn recover_marks(&self) {
-        let records = super::intent::StateRecords::at(&self.state)
+    /// Its records: on unix with the project's own state and the plane, so a mark that went
+    /// through the trash can be read where its entry is.
+    fn records(&self) -> StateRecords {
+        let records = StateRecords::at(&self.state);
+        #[cfg(unix)]
+        let records = records
             .with_project(&crate::names::state(&self.plane))
             .with_plane(&self.plane);
+        records
+    }
+
+    #[cfg(unix)]
+    fn recover_marks(&self) {
+        let records = self.records();
         let workspaces: Vec<String> = every_folder(&self.plane)
             .workspaces()
             .into_iter()
@@ -704,7 +720,7 @@ impl Real {
             }
         };
         let queue = self.deleting.as_deref().map(|queue| queue as &dyn super::Later);
-        let recovered = super::here::with_trash(&self.plane, queue, |trash| {
+        let recovered = super::here::with_trash_at(&self.plane, &self.state, queue, |trash| {
             super::recover(
                 &self.plane,
                 &workspaces,
@@ -714,6 +730,8 @@ impl Real {
                     limits: &limits,
                     isolation: &self.isolation,
                     restore: &restore,
+                    // The run that follows on this thread rolls them forward, once (R-119).
+                    rolls_forward: false,
                 },
                 now,
             )
