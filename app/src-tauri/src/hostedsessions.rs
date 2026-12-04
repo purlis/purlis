@@ -153,8 +153,9 @@ const HOST_LINK: &str = "the session host's link";
 const HOST_ANSWER: &str = "the session host's answer";
 
 /// **Who is open, as the host answered it** (H1.1): each chat it runs that has not ended, by its
-/// own id, holds what it claimed, and one whose id the host minted holds what no claim names, so
-/// every folder is kept; every chat, ended or not, stands in its folder until its tab closes.
+/// own id, holds what it claimed, and one whose id the host minted may have made any claim whose
+/// chat is not open by its id, so each folder such a claim names is kept (#8867); every chat,
+/// ended or not, stands in its folder until its tab closes.
 fn who_is_open_in(chats: Vec<session::OpenChat>) -> OpenChats {
     let running = || chats.iter().filter(|chat| !chat.ended);
     OpenChats {
