@@ -483,7 +483,8 @@ const GUARD_STACK: usize = 256 * 1024 * 1024;
 /// and far more than an ordinary command takes. The caps in front of the guards
 /// ([`purlis_core::guardcaps`]) bound how slow a command inside them can be, and purlis-core's
 /// `the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget` holds
-/// the slowest shapes known under this; the budget is the backstop for one nobody has found.
+/// the slowest shapes known under this each night, in an optimised build, and names those still
+/// over it; the budget is the backstop for one nobody has found.
 ///
 /// It starts in `hook`, not when the process does: the time to start the process is outside it
 /// (`docs/hooks.md` → When a hook runs out of time).
