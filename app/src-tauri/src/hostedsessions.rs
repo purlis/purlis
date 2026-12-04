@@ -554,6 +554,15 @@ pub struct Connection {
     ending_browsers: Mutex<Option<EndingBrowsers>>,
 }
 
+/// **Whether a start's forge route goes unread by a host of `version`** (#8734): one before
+/// [`session::CARRIES_FORGE_ROUTE`] ignores it, and the route made for it serves nothing.
+fn ignores_its_forge_route(
+    version: purlis_session_protocol::version::Version,
+    carried: bool,
+) -> bool {
+    carried && version < session::CARRIES_FORGE_ROUTE
+}
+
 /// **Whether a host lists every program it holds for the window on a link** (`ProgramsOf`,
 /// #8805): one of `version` 1.39 or later (#2025), to a link not `relayed`, or `named` to it.
 /// A host lists no browser to an older link and nothing to an unnamed relayed one.
@@ -6618,6 +6627,7 @@ impl SessionHost for HostedSessions {
                 link.unhear(confinement);
             }
         };
+        let forge_ignored = ignores_its_forge_route(link.version(), named.forge.is_some());
         // How the host applied the sandbox to the run it composed, by its own record (#2692).
         let Begun {
             id,
@@ -6647,6 +6657,7 @@ impl SessionHost for HostedSessions {
                 armed_skills,
                 skills_not_there,
                 runner,
+                forge_ignored,
             });
         };
         let held = HeldInTheHost::new(confinement, Arc::clone(&link), true);
@@ -6670,6 +6681,7 @@ impl SessionHost for HostedSessions {
             armed_skills,
             skills_not_there,
             runner,
+            forge_ignored,
         })
     }
 

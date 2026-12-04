@@ -5745,6 +5745,20 @@ impl Chats {
                 self.started_afresh(id);
             }
         }
+        // A person's own opt-out of a chat the runner composes (#2446).
+        let runner_without_sandbox = unsandboxed.is_some_and(|lifted| {
+            matches!(
+                lifted.by,
+                purlis_core::sandbox::By::Person | purlis_core::sandbox::By::YourLevel(_)
+            )
+        });
+        // Only a chat its runner composes in the sandbox is wired to its doors (#8734).
+        #[cfg(feature = "forge-wiring")]
+        let runner_sandbox = if runner_without_sandbox {
+            crate::forgeroute::RunnerSandbox::Off
+        } else {
+            crate::forgeroute::RunnerSandbox::On
+        };
         // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
         let route = purlis_core::opening::phase("route", || {
@@ -5761,7 +5775,12 @@ impl Chats {
                     .zip(self.pools_in.as_ref())
                     .and_then(|((chat_id, run), config)| {
                         let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
-                        crate::forgeroute::guard_runner_reattached(&peer, chat_id, run)
+                        crate::forgeroute::guard_runner_reattached(
+                            &peer,
+                            chat_id,
+                            run,
+                            runner_sandbox,
+                        )
                     }));
             }
             if on_the_runner {
@@ -5839,29 +5858,23 @@ impl Chats {
             }
             _ => None,
         };
-        // A person's own opt-out of a chat the runner composes (#2446).
-        let runner_without_sandbox = unsandboxed.is_some_and(|lifted| {
-            matches!(
-                lifted.by,
-                purlis_core::sandbox::By::Person | purlis_core::sandbox::By::YourLevel(_)
-            )
-        });
         // **Its route on this desktop, made for the runner it starts on** (#8734; ADR 0128 D9 as
         // amended 2026-12-03): only a chat's fresh runner names the project and the chat it serves
         // ([`crate::forgeroute::pairings`]), and its pairing names this checkout, written at its
         // making, so only one started there gets one. Its start carries it to the runner, which
         // opens doors for its chat from it. A pool's own runner, a chat the runner runs without
         // its sandbox (nothing there is wired to a route), or a route that cannot be made, leaves
-        // the chat the token connections it had; a project whose every repo is pinned is refused.
+        // the chat the token connections it had; a project whose every repo is pinned is refused,
+        // with or without the sandbox.
         #[cfg(feature = "forge-wiring")]
         let route = match (route, own_runner.as_ref(), &self.pools_in) {
-            (None, Some(_), Some(config)) if !runner_without_sandbox => identity
+            (None, Some(_), Some(config)) => identity
                 .id
                 .as_deref()
                 .zip(identity.run.as_deref())
                 .and_then(|(chat_id, run)| {
                     let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
-                    crate::forgeroute::guard_runner(&peer, chat_id, run).transpose()
+                    crate::forgeroute::guard_runner(&peer, chat_id, run, runner_sandbox).transpose()
                 })
                 .transpose()?,
             (route, ..) => route,
@@ -6813,26 +6826,30 @@ impl Chats {
                     .filter(|_| !runner_without_sandbox),
             );
         }
-        // What its start carries of its runner's route (#8734): read here, as the chat starts.
+        // What its start carries of its runner's route (#8734): read here, as the chat starts. A
+        // route that cannot be read is let go of here, so it holds no place of its runner's.
         #[cfg(feature = "forge-wiring")]
-        let forge = route
-            .as_ref()
-            .filter(|_| on_the_runner)
-            .and_then(|route| route.params())
-            .and_then(
-                |params| match crate::forgeroute::forwarded::start_of(params) {
-                    Ok(forge) => Some(forge),
-                    Err(why) => {
+        let (route, forge) = match route {
+            Some(route) if on_the_runner && route.params().is_some() => {
+                match route.params().map(crate::forgeroute::forwarded::start_of) {
+                    Some(Ok(forge)) => (Some(route), Some(forge)),
+                    Some(Err(why)) => {
                         tracing::warn!(
                             "purlis: a runner chat's forge route could not be read ({why}); it \
                              keeps its token connections"
                         );
-                        None
+                        (None, None)
                     }
-                },
-            );
+                    None => (Some(route), None),
+                }
+            }
+            route => (route, None),
+        };
         #[cfg(not(feature = "forge-wiring"))]
         let forge = None;
+        // Its host read none of it (#8734): the route serves nothing, and is let go of below.
+        #[cfg_attr(not(feature = "forge-wiring"), allow(unused_assignments))]
+        let mut forge_ignored = false;
         let opened = match (reattaching, chat.number) {
             (true, Some(number)) => self.sessions.reattach(number, &announce),
             _ if on_the_runner => self
@@ -6891,6 +6908,7 @@ impl Chats {
                     confinement = composed.confinement;
                     prompt_key = composed.prompt_key;
                     armed_skills = composed.armed_skills;
+                    forge_ignored = composed.forge_ignored;
                     // What its persona names that its runner lacks, by that runner's own
                     // reading of its harness (#2977), named as its link reached it, or by its
                     // pool where the link names no runner.
@@ -7168,8 +7186,9 @@ impl Chats {
             let _ = self.close(session);
             return Err(LETTING_GO.to_owned());
         }
+        // A route its runner's host did not read is let go of: it holds a place of its runner's.
         #[cfg(feature = "forge-wiring")]
-        if let Some(route) = route {
+        if let Some(route) = route.filter(|_| !forge_ignored) {
             // **A chat put back whose program holds the old app's sentinel** (#7962; ADR 0128,
             // amended 2026-11-27): its own git and gh are refused until a start hands it a route,
             // so it is owed a restart on its conversation, which the window takes at its next

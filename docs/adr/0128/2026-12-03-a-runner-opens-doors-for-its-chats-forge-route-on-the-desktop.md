@@ -20,7 +20,10 @@ its link", which this is pull request B of (#8734). Decided in implementation by
    runs there without the sandbox gets none: nothing on the runner would be wired to it.
    **A project whose every repo is on a forge the administrator pinned (D3g) is refused**: the
    chat is not started, since on the runner it would reach those forges with the runner's own
-   tokens.
+   tokens. That holds with or without the sandbox: one run without it is refused as well. A
+   project with some repos pinned gets a route serving the others, as a desktop chat's does.
+   A route the window cannot read into the start, or one whose runner's host is before 1.107 and
+   ignores it, is let go of at once, so it holds no place of the runner's routes.
 2. **A runner chat put back is held to its runner's route (D-8734-12).** A window that takes back
    a chat still running on its runner keeps the route it holds for the run, or, where the app
    that started the chat took its route with it, makes one anew for that runner and hands it to
@@ -34,14 +37,19 @@ its link", which this is pull request B of (#8734). Decided in implementation by
    the start it was before.
 4. **The runner opens doors of its own for the chat, in the shape of the desktop's (D-8734-9).**
    A `gh` socket and a loopback `CONNECT` door with a hand-off secret the runner mints, in a
-   private folder under the runner's forge route folder, with the certificate beside them. The
+   private folder (`0700`) under the runner's forge route folder, with the certificate beside
+   them. Both doors read a head within its limits before a stream is opened, and answer as the
+   desktop's door does, in the same words: `400` to a head past its limit or its deadline, and,
+   at the `CONNECT` door, `405`, `407`, and `403` to a host the route does not serve. The
    chat's sandbox is wired to them exactly as a desktop chat's is wired to the desktop's
    (`with_forge_route`). Each connection to a door is carried to the window on a forge stream of
    the link its start came on, under its run; a connection the link cannot carry is answered
-   `502`. The `CONNECT` door checks the run's hand-off and
+   `502`, in the same words whichever door it came in by, and a stream that does not open
+   within its deadline is answered the same. The `CONNECT` door checks the run's hand-off and
    refuses a host the route does not serve before any stream is opened, and passes the window's
    answer back with the door's proof. The doors are held with the chat's confinement and go
-   with it, ending every connection they still carry.
+   with it: they end every connection they still carry before they stop accepting, and one
+   accepted as they go is ended as it is named, so none outlives their folder.
 5. **A runner holds at most 64 forge connections per chat at once (D-8734-10).**
    `MOST_CONNECTIONS`, a security limit beside the head limits (`MOST_HEAD`, and `HEAD_WITHIN`,
    one deadline for a whole head however slowly it comes): a connection past it is ended, and
@@ -71,8 +79,10 @@ tier.
   carries a route, and holds the doors with the confinement.
 - The core's composition wires a sandboxed start that carries a route to doors held with it, and
   leaves one whose host opens no streams as it was.
-- The desktop holds a runner route until the session takes it, makes none for an unpaired runner
-  or a run with no project, refuses a project whose every repo is pinned, holds a chat put back
+- The desktop holds a runner route until the session takes it, makes none for an unpaired runner,
+  a run with no project or a chat run without the sandbox (started or put back), refuses a
+  project whose every repo is pinned with or without the sandbox, serves only the unpinned hosts
+  of one with some pinned, gives a put-back chat's restart a route of its own, holds a chat put back
   to its runner's route and owes it a restart where the route was made anew, and builds the
   start's route from the route's own sentinel, certificate, hosts and repos; a link's runner is
   looked up once.

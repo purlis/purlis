@@ -254,6 +254,9 @@ pub struct Composed {
     /// The runner it started on, as `<pool>/<runner>` where its link names the runner, or its
     /// pool alone: `None` where the link reaches no pool's runner.
     pub runner: Option<String>,
+    /// Its start carried a forge route its host is too old to read (#8734): the route on this
+    /// desktop serves nothing, and is let go of.
+    pub forge_ignored: bool,
 }
 
 /// **A chat that moves between this machine and a runner** (#2048): where it works, the profile
@@ -2044,6 +2047,7 @@ pub(crate) mod pretend {
                 armed_skills: lock(&self.seen.composed_armed).clone(),
                 skills_not_there,
                 runner,
+                forge_ignored: false,
             })
         }
         fn move_ahead(&self, pool: &str, workspace: &str) -> Result<(), String> {

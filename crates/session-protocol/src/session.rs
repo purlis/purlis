@@ -710,6 +710,13 @@ pub const VERSION: Version = Version {
     minor: 107,
 };
 
+/// The version whose host reads a start's forge route ([`StartProgram::forge`], #8734): a host
+/// before ignores it.
+pub const CARRIES_FORGE_ROUTE: Version = Version {
+    major: 1,
+    minor: 107,
+};
+
 /// **The variable a chat's launch carries its start policy in** (`purlis_core::enforcement::ENV`,
 /// #7729): the host keeps its last value in the launch as the chat's start policy
 /// ([`HeldProgram::start_policy`]).
