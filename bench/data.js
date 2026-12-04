@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796423041312,
+  "lastUpdate": 1796423089921,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69216,6 +69216,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0533925,
             "unit": "ms",
             "extra": "median of 5 runs: 100.712, 101.034, 101.053, 101.801, 102.295 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7695dd00240873e5f303399978f7045d1b6c9043",
+          "message": "Guard: a heredoc's layout reads each close of the header's substitutions (#8941) (#8956)\n\nThe layout reads each close of the header's substitutions, up to the\noutermost, where it falls on its line, whatever the line opens after it.\nA reading of the lines after one header is kept for the next, by line\nand what is open there, so a substitution that spans many heredocs is\nread to its close once rather than once for each: the layout stays in\ntime proportional to the command's length (an outer substitution around\nmany heredocs went from 8 s to 0.16 s at 32 KB in a debug build).\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90D1J0X1B96ETP42FRQ4RPR\nPurlis-Persona: steward\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M8F8ERHJ5H621P165N21TC71\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T20:37:59Z",
+          "tree_id": "36b4b239e9ffdb4a2325db22f1fa918589ea15f6",
+          "url": "https://github.com/purlis/purlis/commit/7695dd00240873e5f303399978f7045d1b6c9043"
+        },
+        "date": 1796423080386,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3656935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.333, 0.335, 0.366, 0.372, 0.374 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3166595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.263, 16.295, 16.317, 16.317, 16.588 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.992399,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.646, 100.950, 100.992, 101.288, 101.806 ms"
           }
         ]
       }
