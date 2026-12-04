@@ -424,6 +424,33 @@ impl StateRecords {
             .collect())
     }
 
+    /// **Tells whoever holds the project `ws`'s open marks** (#8803, [`crate::marksmoved`]),
+    /// where a line of `kind` starts or ends one, or sets its folder aside: the lines between
+    /// change nothing the view reads. Nothing is read where these records know no project root
+    /// or nobody holds it. Marks that cannot be read tell nothing: the row stays as it was
+    /// drawn, and the sweeper's next run reads them again.
+    fn tell_marks(&self, ws: &str, kind: StepKind) {
+        if !matches!(
+            kind,
+            StepKind::Marked
+                | StepKind::Released
+                | StepKind::Removed
+                | StepKind::Deleted
+                | StepKind::SetAside
+        ) {
+            return;
+        }
+        let Some(told) = self.plane.as_deref().and_then(crate::marksmoved::told_of) else {
+            return;
+        };
+        match self.view_marks(ws) {
+            Ok(marks) => told(ws, &marks),
+            Err(why) => {
+                tracing::warn!(%why, "purlis: the open removal marks were not read for the Repos view");
+            }
+        }
+    }
+
     /// One mark's lines as the view reads them; `None` where it is no open removal.
     fn view_mark(&self, lines: &[IntentLine]) -> Option<(Folder, crate::reposmodel::Marked)> {
         let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
@@ -654,7 +681,8 @@ impl Records for StateRecords {
     /// is taken on a disk with no room for it (R-134). Then its open marker is made or removed
     /// as its lines now say (R-106).
     fn step(&self, mark: &Mark, step: Step) -> io::Result<()> {
-        let first = matches!(step.kind(), StepKind::Marked | StepKind::Clearing);
+        let kind = step.kind();
+        let first = matches!(kind, StepKind::Marked | StepKind::Clearing);
         if first {
             self.ready()?;
         }
@@ -664,6 +692,9 @@ impl Records for StateRecords {
             step,
         };
         self.spending_reserve(|| self.append(&line))?;
+        // Written: whoever holds the project hears its open marks, where this line starts or
+        // ends one (#8803), whatever its marker comes to below.
+        self.tell_marks(&mark.folder.ws, kind);
         match self.read(mark.id)? {
             Some(MarkFile::Lines(lines)) => self.mark_as(mark.id, &lines),
             // The line is written, and a torn tail before it now reads as a whole line that

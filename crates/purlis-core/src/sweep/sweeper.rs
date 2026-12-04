@@ -659,6 +659,9 @@ pub struct Seen {
     /// Each workspace's repo heads, by repo, from the last round while the view was open
     /// ([`Status::heads`], R-299); none while it is closed.
     pub heads: Heads,
+    /// Each folder's open removal mark, as each workspace's last [`Heard::Marks`] said
+    /// (#8803, R-033): the Repos view reads such a folder as Removing, or set aside.
+    pub marks: BTreeMap<Folder, crate::reposmodel::Marked>,
 }
 
 /// **A workspace's listing, as the sweeper heard it** (V2.4).
@@ -711,6 +714,10 @@ impl Seen {
                         },
                     );
                 }
+            }
+            Heard::Marks { ws, marks } => {
+                self.marks.retain(|folder, _| folder.ws != ws);
+                self.marks.extend(marks);
             }
         }
     }
@@ -881,6 +888,14 @@ impl Sweeper {
     /// these.
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// **Keeps `heard`, told outside a run** (#8803): a workspace's open marks
+    /// ([`Heard::Marks`]), as a removal on another thread wrote a mark's start or end. Kept at
+    /// the wall of its clock, as a run's are; answered at once, and the thread is not woken.
+    pub fn heard(&self, heard: Heard) {
+        let at = wall(&*self.time);
+        lock(&self.shared.seen).heard(heard, at);
     }
 
     /// What it has seen so far.
@@ -1183,7 +1198,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 let at = wall(time);
                 let ws = match &one {
                     Heard::Listed { ws, .. } => Some(ws.clone()),
-                    Heard::Read { .. } => None,
+                    Heard::Read { .. } | Heard::Marks { .. } => None,
                 };
                 let mut seen = lock(&shared.seen);
                 seen.heard(one, at);

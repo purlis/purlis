@@ -507,6 +507,9 @@ pub struct Held {
     repos_events: Mutex<Option<Arc<crate::reposevents::Emitter>>>,
     /// Its telling of the folders a cut or a claim moved (D28.15), while it has a sweeper.
     folders_told: Mutex<Option<purlis_core::foldermoved::Telling>>,
+    /// Its telling of the open removal marks a mark's start or end moved (#8803), while it
+    /// has a sweeper.
+    marks_told: Mutex<Option<purlis_core::marksmoved::Telling>>,
     /// Its Repos view's count of events, the registry's for this project (R-304).
     repos_generation: Arc<std::sync::atomic::AtomicU64>,
     /// How many folders a cut or a claim had its sweeper read again: for a test to see the
@@ -3007,6 +3010,13 @@ impl Held {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+        // Nor are its marks heard.
+        drop(
+            self.marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         // Its Repos view's events stop: nothing assembles the model past here. Its thread is
         // joined by whoever lets go of the emitter last.
         let events = self
@@ -3221,6 +3231,35 @@ impl Held {
             #[cfg(test)]
             self.read_again
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// **`ws`'s open removal marks moved: a mark started or ended** (#8803, R-033): its
+    /// sweeper keeps them as heard, and the Repos view's event follows (R-301). Told on the
+    /// thread that wrote the mark, never the sweeper's: its runs' records tell no one, so the
+    /// sweeper's lock here never waits on its own thread.
+    fn marks_moved(
+        &self,
+        ws: &str,
+        marks: &[(purlis_core::sweep::Folder, purlis_core::reposmodel::Marked)],
+    ) {
+        let kept = match self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            Some(sweeper) => {
+                sweeper.heard(purlis_core::sweep::Heard::Marks {
+                    ws: ws.to_owned(),
+                    marks: marks.to_vec(),
+                });
+                true
+            }
+            None => false,
+        };
+        if kept {
+            self.repos_model_moved();
         }
     }
 
@@ -4758,6 +4797,20 @@ impl Planes {
                     Arc::new(move |folder| {
                         if let Some(held) = told.upgrade() {
                             held.read_folder_again(folder);
+                        }
+                    }),
+                ));
+            // A mark's start or end reaches the Repos view's model as it is written (#8803).
+            let told = Arc::downgrade(&held);
+            *held
+                .marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some(purlis_core::marksmoved::tell_when_marks_move(
+                    held.root(),
+                    Arc::new(move |ws, marks| {
+                        if let Some(held) = told.upgrade() {
+                            held.marks_moved(ws, marks);
                         }
                     }),
                 ));
@@ -7086,6 +7139,7 @@ impl Planes {
             app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
+            marks_told: Mutex::new(None),
             repos_generation,
             #[cfg(test)]
             read_again: std::sync::atomic::AtomicUsize::new(0),

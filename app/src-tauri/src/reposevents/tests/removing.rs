@@ -18,7 +18,7 @@ use crate::planes::Planes;
 use crate::reposevents::Emitter;
 
 /// `alpha`'s totals and counts, as `(bytes, finished_can_go, finished)`.
-fn tallied(model: &ReposModel) -> (Option<f64>, usize, usize) {
+fn tallied(model: &ReposModel) -> (Option<f64>, u32, u32) {
     let alpha = model
         .workspaces
         .iter()
@@ -125,7 +125,11 @@ fn a_mark_reads_removing_with_its_bytes_out_and_its_release_reads_as_before() {
         Some(proposed.clone()),
         "it reads as it did before the mark"
     );
-    assert_eq!(tallied(&after), (Some(8192.0), 2, 2), "and its bytes are back");
+    assert_eq!(
+        tallied(&after),
+        (Some(8192.0), 2, 2),
+        "and its bytes are back"
+    );
     let sent_now = sent.of(&plane);
     assert_eq!(sent_now.len(), events + 2, "one event: {sent_now:#?}");
     assert_eq!(

@@ -1791,6 +1791,14 @@ pub enum Heard {
         ws: String,
         answers: Vec<(Folder, Result<Removal, Kept>)>,
     },
+    /// A workspace's open removal marks, as the intent record reads them now (F1.2's
+    /// `view_marks`; #8803, R-033): each folder a removal has marked, and how the Repos view
+    /// reads its mark. Heard when a mark starts or ends ([`crate::marksmoved`]), and as a
+    /// sweeper's run begins and ends. A folder it does not name has no open mark.
+    Marks {
+        ws: String,
+        marks: Vec<(Folder, crate::reposmodel::Marked)>,
+    },
 }
 
 /// **One folder of a workspace's listing** (V2.4): what a row is keyed and drawn by before
