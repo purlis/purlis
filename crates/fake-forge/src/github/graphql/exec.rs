@@ -76,8 +76,10 @@ pub(crate) const MAX_DEPTH: usize = 64;
 /// How many fields one execution resolves before it answers one error and stops. Depth does not
 /// bound work: aliases spreading acyclic fragments double it at each level, so a document well
 /// inside [`MAX_DEPTH`] can ask for billions of fields. GitHub's own documents resolve a few
-/// thousand at most.
-pub(crate) const MAX_FIELDS: usize = 100_000;
+/// thousand at most; graphql-js's full `IntrospectionQuery` resolves about 120,000 against the
+/// vendored schema, so the budget sits well above that. Introspection is counted like any other
+/// field, not exempt: aliased `ofType` spreads fan out as well as any other field does.
+pub(crate) const MAX_FIELDS: usize = 1_000_000;
 
 /// GitHub's error types for a connection's paging. Unverified: the types wait for a capture
 /// (A7c); the messages are GitHub's as its documentation and clients show them.
@@ -397,10 +399,9 @@ impl<'q> Cx<'q> {
         if resolved > MAX_FIELDS {
             if resolved == MAX_FIELDS + 1 {
                 // Unverified: the fake's own words, as GitHub limits a document by its cost
-                // before it runs (A7c).
-                self.record(
-                    None,
-                    format!("the fake forge stops executing after {MAX_FIELDS} fields"),
+                // before it runs (A7c). Not modelled, so an unknown row names it.
+                self.not_modelled(
+                    &format!("a document that resolves more than {MAX_FIELDS} fields"),
                     path,
                     f.position,
                 );

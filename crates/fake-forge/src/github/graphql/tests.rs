@@ -997,16 +997,89 @@ fn a_document_that_fans_out_past_the_field_budget_is_one_error_and_stops() {
     let body = fx.graphql(&query, &json!({}));
 
     let errors = body["errors"].as_array().expect("errors");
-    let spent: Vec<&Value> = errors
-        .iter()
-        .filter(|e| e["message"] == "the fake forge stops executing after 100000 fields")
-        .collect();
     assert_eq!(
-        spent.len(),
+        errors.len(),
         1,
         "one error, and execution stopped: {errors:#?}"
     );
-    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0]["type"], "NOT_MODELLED", "{errors:#?}");
+    assert_eq!(
+        errors[0]["message"],
+        "the fake forge does not model a document that resolves more than 1000000 fields"
+    );
+    assert_eq!(
+        fx.forge.unknown(),
+        ["POST api.github.com/graphql a document that resolves more than 1000000 fields"]
+    );
+}
+
+/// graphql-js's `getIntrospectionQuery()` (v16, its defaults), which codegen tools and GraphiQL
+/// send: the whole schema, each type reference nine levels deep.
+const INTROSPECTION_QUERY: &str = "
+query IntrospectionQuery {
+  __schema {
+    queryType { name }
+    mutationType { name }
+    subscriptionType { name }
+    types { ...FullType }
+    directives { name description locations args { ...InputValue } }
+  }
+}
+fragment FullType on __Type {
+  kind name description
+  fields(includeDeprecated: true) {
+    name description args { ...InputValue } type { ...TypeRef } isDeprecated deprecationReason
+  }
+  inputFields { ...InputValue }
+  interfaces { ...TypeRef }
+  enumValues(includeDeprecated: true) { name description isDeprecated deprecationReason }
+  possibleTypes { ...TypeRef }
+}
+fragment InputValue on __InputValue { name description type { ...TypeRef } defaultValue }
+fragment TypeRef on __Type {
+  kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name
+  ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } }
+}
+";
+
+#[test]
+fn a_full_introspection_query_answers_the_whole_schema_within_the_field_budget() {
+    let fx = Fx::new();
+
+    let data = fx.data(INTROSPECTION_QUERY, &json!({}));
+
+    let schema = &data["__schema"];
+    assert_eq!(schema["queryType"]["name"], "Query");
+    assert_eq!(schema["mutationType"]["name"], "Mutation");
+    let types = schema["types"].as_array().expect("types");
+    assert!(types.len() > 1_000, "{}", types.len());
+    let pull = types
+        .iter()
+        .find(|t| t["name"] == "PullRequest")
+        .expect("PullRequest");
+    assert_eq!(pull["kind"], "OBJECT");
+    let directives: Vec<&str> = schema["directives"]
+        .as_array()
+        .expect("directives")
+        .iter()
+        .filter_map(|d| d["name"].as_str())
+        .collect();
+    for name in ["include", "skip", "deprecated", "requiredCapabilities"] {
+        assert!(directives.contains(&name), "{directives:?}");
+    }
+    let skip = schema["directives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == "skip")
+        .unwrap();
+    assert_eq!(
+        skip["locations"],
+        json!(["FIELD", "FRAGMENT_SPREAD", "INLINE_FRAGMENT"])
+    );
+    assert_eq!(skip["args"][0]["name"], "if");
+    assert_eq!(skip["args"][0]["type"]["kind"], "NON_NULL");
+    fx.no_unknown();
 }
 
 #[test]

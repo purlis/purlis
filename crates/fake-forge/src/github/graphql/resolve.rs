@@ -24,7 +24,7 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use super::exec::{Args, Cx, Fail, Out, Page, cursor, page};
-use super::schema::{ArgDef, EnumDef, FieldDef, Kind, TypeRef, deprecation};
+use super::schema::{ArgDef, DirectiveDef, EnumDef, FieldDef, Kind, TypeRef, deprecation};
 use super::validate::shown;
 use crate::github::ci::rollup::{self, Node};
 use crate::github::git;
@@ -80,6 +80,8 @@ pub(crate) enum Obj {
     Input(&'static ArgDef),
     /// `__EnumValue`.
     Enum(&'static EnumDef),
+    /// `__Directive`.
+    Directive(&'static DirectiveDef),
     /// A CI object: a rollup, a check run, a status, a suite, a workflow run or a workflow.
     Ci(Node),
 }
@@ -114,6 +116,7 @@ pub(crate) fn typename(obj: &Obj, declared: &'static str) -> &'static str {
         Obj::Field(_) => "__Field",
         Obj::Input(_) => "__InputValue",
         Obj::Enum(_) => "__EnumValue",
+        Obj::Directive(_) => "__Directive",
         Obj::Ci(node) => rollup::typename(node),
         Obj::Page(_) | Obj::Edge(..) | Obj::PageInfo(_) | Obj::Map(_) => declared,
     }
@@ -222,6 +225,28 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
             "description" => Ok(Out::maybe(def.description.clone())),
             "isDeprecated" => Ok(Out::leaf(deprecation(&def.directives).is_some())),
             "deprecationReason" => Ok(Out::maybe(deprecation(&def.directives))),
+            _ => Err(Fail::NoResolver),
+        },
+        Obj::Directive(def) => match name {
+            "name" => Ok(Out::leaf(def.name)),
+            "description" => Ok(Out::maybe(def.description.clone())),
+            "isRepeatable" => Ok(Out::leaf(def.repeatable)),
+            "locations" => Ok(Out::List(
+                def.locations
+                    .iter()
+                    .map(|l| Out::leaf(l.as_str()))
+                    .collect(),
+            )),
+            "args" => {
+                let all = args.bool("includeDeprecated").unwrap_or(false);
+                Ok(Out::List(
+                    def.arguments
+                        .iter()
+                        .filter(|a| all || deprecation(&a.directives).is_none())
+                        .map(|a| Out::Obj(Obj::Input(a)))
+                        .collect(),
+                ))
+            }
             _ => Err(Fail::NoResolver),
         },
     }
@@ -1197,6 +1222,13 @@ fn schema_field(cx: &Cx<'_>, name: &str) -> Result<Out, Fail> {
         "description" | "subscriptionType" => Ok(Out::Null),
         "queryType" => Ok(Out::Obj(Obj::Type(Ty::Name("Query")))),
         "mutationType" => Ok(Out::Obj(Obj::Type(Ty::Name("Mutation")))),
+        "directives" => Ok(Out::List(
+            cx.schema
+                .directives()
+                .iter()
+                .map(|d| Out::Obj(Obj::Directive(d)))
+                .collect(),
+        )),
         "types" => Ok(Out::List(
             cx.schema
                 .names()

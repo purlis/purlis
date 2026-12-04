@@ -80,7 +80,8 @@ impl State {
 }
 
 impl View<'_> {
-    /// The contexts of `sha` now: its latest check runs, oldest first, then its statuses.
+    /// The contexts of `sha` now: its latest check runs, oldest first, then the latest status of
+    /// each context.
     fn contexts(&self, sha: &str) -> Vec<Context> {
         let mut checks: Vec<Context> = self
             .check_runs(sha, false)
@@ -89,7 +90,7 @@ impl View<'_> {
             .map(|(_, j)| Context::Check(j.id))
             .collect();
         checks.extend(
-            self.statuses(sha)
+            self.latest_statuses(sha)
                 .into_iter()
                 .rev()
                 .map(|(r, n)| Context::Status(r.statuses[n])),
@@ -146,7 +147,9 @@ fn rollup_state(checks: &[Value], statuses: &[Value]) -> &'static str {
     "SUCCESS"
 }
 
-/// `statusCheckRollup` of the commit `sha`: `null` while it has no context.
+/// `statusCheckRollup` of the commit `sha`: `null` while it has no context. A held head (a bot's
+/// commit) has none either, so it is `null` too; whether GitHub answers its suite's
+/// `ACTION_REQUIRED` there is unverified (A7c, [`super`]'s capture list).
 pub(crate) fn rollup(cx: &Cx<'_>, sha: &str) -> Out {
     let any = cx.forge.view(|v| !v.contexts(sha).is_empty());
     if any {
@@ -307,7 +310,7 @@ fn rollup_field(cx: &Cx<'_>, sha: &str, name: &str, args: &Args) -> Result<Out, 
 
 fn status_field(cx: &Cx<'_>, sha: &str, name: &str, args: &Args) -> Result<Out, Fail> {
     let statuses: Vec<(u64, Value)> = cx.forge.view(|v| {
-        v.statuses(sha)
+        v.latest_statuses(sha)
             .into_iter()
             .map(|(r, n)| (r.statuses[n], v.status_json(r, n)))
             .collect()
@@ -457,7 +460,7 @@ fn context_field(cx: &Cx<'_>, id: u64, name: &str, args: &Args) -> Result<Out, F
 }
 
 fn suite_field(cx: &Cx<'_>, id: u64, name: &str, args: &Args) -> Result<Out, Fail> {
-    let (json, run_id, branch, jobs) = cx
+    let (json, run_id, branch, jobs, pulls) = cx
         .forge
         .view(|v| {
             let run = v.ci.by_suite(id)?;
@@ -473,7 +476,13 @@ fn suite_field(cx: &Cx<'_>, id: u64, name: &str, args: &Args) -> Result<Out, Fai
                     (j.id, v.check_run_json(run, j), latest)
                 })
                 .collect();
-            Some((v.suite_json(run), run.id, run.branch.clone(), jobs))
+            Some((
+                v.suite_json(run),
+                run.id,
+                run.branch.clone(),
+                jobs,
+                v.pulls_of(run),
+            ))
         })
         .ok_or(Fail::NoResolver)?;
     match name {
@@ -506,7 +515,10 @@ fn suite_field(cx: &Cx<'_>, id: u64, name: &str, args: &Args) -> Result<Out, Fai
             Out::Null
         }),
         "repository" => Ok(Out::Obj(Obj::Repo)),
-        "matchingPullRequests" => conn(Vec::new(), args),
+        "matchingPullRequests" => conn(
+            pulls.into_iter().map(|n| Out::Obj(Obj::Pull(n))).collect(),
+            args,
+        ),
         "checkRuns" => {
             let filter = args.object("filterBy");
             let all = match filter.str("checkType") {

@@ -428,6 +428,15 @@ impl FakeForge {
                 self.git("git-upload-pack", false, &request.body)
             }
             ("POST", "github.com/acme/app.git/git-receive-pack") => self.receive(&request.body),
+            ("GET", p)
+                if p.starts_with(LOG_HOST)
+                    && request
+                        .headers
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case("authorization")) =>
+            {
+                self.ci_blob_with_a_credential(p)
+            }
             ("GET", p) if p.starts_with(LOG_HOST) => self
                 .ci_blob(p[LOG_HOST.len()..].trim_start_matches('/'))
                 .unwrap_or_else(|| self.unknown_path("GET", p)),

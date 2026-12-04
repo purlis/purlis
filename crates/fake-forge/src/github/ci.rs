@@ -16,7 +16,9 @@
 //! run per job (with the job's id, as on GitHub), one check suite per run, commit statuses a plan
 //! names, annotations, logs as bytes and artifacts as zips. Logs and artifacts are a `302` to
 //! [`LOG_HOST`], a real host name, which serves the bytes with no credential, as GitHub's blob
-//! store does. A zip is stored, not deflated (`zip`, the crate and version purlis-core takes).
+//! store does, and refuses a request that carries `Authorization` (a `400` with an XML body,
+//! and an unknown row). The `Location` has no signature query, where GitHub's names a SAS. A
+//! zip is stored, not deflated (`zip`, the crate and version purlis-core takes).
 //!
 //! **Reruns.** `rerun` starts a new attempt of every job, and `rerun-failed-jobs` of each job
 //! that failed, was cancelled or timed out, the others carried over as they finished. A job's
@@ -33,6 +35,13 @@
 //! `StatusContext`, with their counts by state), a commit's `status` and `checkSuites`, and a
 //! suite's `workflowRun`, `workflow` and `checkRuns`.
 //!
+//! **Unverified until A7c captures them**: the words and status of each rerun refusal (a run
+//! still going, one with no failed job, a held one); a held head's `statusCheckRollup`, `null`
+//! as for a head with no context (GitHub may answer the held suite's `ACTION_REQUIRED`); a
+//! run's conclusion where jobs ended differently, taken here as `failure` before `timed_out`
+//! before `cancelled`, then `skipped` where every job skipped, else `success`; the blob host's
+//! refusal of `Authorization`; and a job's logs while it runs (a `404` here).
+//!
 //! What it leaves out: workflow dispatch and cancel, a job's own rerun, run attempts' own paths
 //! (`runs/{id}/attempts/{n}`), the repo-wide `actions/artifacts` list, deployments, pending
 //! deployments and environments, and a status history (a rerun sets a status back to `pending`
@@ -44,7 +53,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::model::{API, HTML, REPO_ID, stamp, user};
+use super::model::{API, HTML, REPO_ID, Repo, State as ItemState, stamp, user};
 use super::{Req, answer, error, git, not_found};
 use crate::{Change, FakeForge, RefEvent, Reply, receive};
 
@@ -391,6 +400,16 @@ impl Run {
         }
     }
 
+    /// When job `j` started, as its job and its check run both say: the moment it left the
+    /// queue, or its scheduling while it is still queued.
+    fn started(&self, j: &JobRun, now: Duration) -> Duration {
+        if self.phase(j, now) == Phase::Queued {
+            j.at
+        } else {
+            j.at + self.plan.queued
+        }
+    }
+
     /// The run's `status` and `conclusion` now.
     fn state(&self, now: Duration) -> (&'static str, Option<&'static str>) {
         if self.held {
@@ -622,6 +641,8 @@ fn zip_of(files: &Files) -> Vec<u8> {
 /// Renders the model as GitHub's REST does, at one time on the clock.
 pub(crate) struct View<'a> {
     pub(crate) ci: &'a State,
+    /// The pull requests, which a run, its check runs and its suite name where they match it.
+    pub(crate) github: &'a Repo,
     pub(crate) now: Duration,
 }
 
@@ -661,6 +682,43 @@ impl View<'_> {
         })
     }
 
+    /// The numbers of the open pull requests in `acme/app` whose head is `run`'s branch at
+    /// `run`'s sha, as GitHub fills a run's, a check run's and a suite's `pull_requests`: a
+    /// pull request whose head has moved on no longer names the run.
+    pub(crate) fn pulls_of(&self, run: &Run) -> Vec<u64> {
+        self.github
+            .items
+            .values()
+            .filter(|i| i.state == ItemState::Open)
+            .filter(|i| {
+                i.pull
+                    .as_ref()
+                    .is_some_and(|p| p.head == run.branch && p.head_sha == run.sha)
+            })
+            .map(|i| i.number)
+            .collect()
+    }
+
+    /// `pull_requests` of `run`, in GitHub's short form: each one's number, and its head and
+    /// base as `ref`, `sha` and `repo`. The base's sha is its tip when the pull request was
+    /// last noted (at each push).
+    fn pull_requests(&self, run: &Run) -> Vec<Value> {
+        let repo = json!({"id": REPO_ID, "url": API, "name": "app"});
+        self.pulls_of(run)
+            .into_iter()
+            .filter_map(|n| {
+                let pull = self.github.items.get(&n)?.pull.as_ref()?;
+                Some(json!({
+                    "url": format!("{API}/pulls/{n}"),
+                    "id": 8_000 + n,
+                    "number": n,
+                    "head": {"ref": pull.head, "sha": pull.head_sha, "repo": repo},
+                    "base": {"ref": pull.base, "sha": pull.mergeable.pair.0, "repo": repo},
+                }))
+            })
+            .collect()
+    }
+
     pub(crate) fn run_json(&self, run: &Run) -> Value {
         let (status, conclusion) = run.state(self.now);
         let id = run.id;
@@ -689,11 +747,11 @@ impl View<'_> {
             "check_suite_node_id": format!("CS_{}", run.suite),
             "url": runs,
             "html_url": format!("{HTML}/actions/runs/{id}"),
-            "pull_requests": [],
+            "pull_requests": self.pull_requests(run),
             "created_at": stamp(run.created),
             "updated_at": stamp(run.updated(self.now)),
-            "actor": user(),
-            "triggering_actor": user(),
+            "actor": actor(run),
+            "triggering_actor": actor(run),
             "run_attempt": run.attempts.len(),
             "run_started_at": stamp(run.latest().at),
             "jobs_url": format!("{runs}/jobs"),
@@ -778,7 +836,7 @@ impl View<'_> {
             "status": status,
             "conclusion": conclusion,
             "created_at": stamp(j.at),
-            "started_at": stamp(if phase == Phase::Queued { j.at } else { j.at + run.plan.queued }),
+            "started_at": stamp(run.started(j, self.now)),
             "completed_at": matches!(phase, Phase::Done(_))
                 .then(|| stamp(j.at + run.plan.queued + job.takes)),
             "name": job.name,
@@ -813,7 +871,7 @@ impl View<'_> {
             "details_url": format!("{HTML}/actions/runs/{}/job/{id}", run.id),
             "status": status,
             "conclusion": conclusion,
-            "started_at": stamp(j.at),
+            "started_at": stamp(run.started(j, self.now)),
             "completed_at": done.then(|| stamp(j.at + run.plan.queued + job.takes)),
             "output": {
                 "title": done.then(|| job.name.clone()),
@@ -825,7 +883,7 @@ impl View<'_> {
             "name": job.name,
             "check_suite": {"id": run.suite},
             "app": Self::app(),
-            "pull_requests": [],
+            "pull_requests": self.pull_requests(run),
         })
     }
 
@@ -863,7 +921,7 @@ impl View<'_> {
             "url": format!("{API}/check-suites/{}", run.suite),
             "before": Value::Null,
             "after": run.sha,
-            "pull_requests": [],
+            "pull_requests": self.pull_requests(run),
             "app": Self::app(),
             "created_at": stamp(run.created),
             "updated_at": stamp(run.updated(self.now)),
@@ -955,6 +1013,22 @@ impl View<'_> {
             .collect();
         out.reverse();
         out
+    }
+
+    /// The latest status of each context seen on `sha`, as the combined status and the rollup
+    /// count them: the one last updated, the later posted where two were updated at once. In
+    /// the order [`Self::statuses`] lists them.
+    pub(crate) fn latest_statuses(&self, sha: &str) -> Vec<(&Run, usize)> {
+        let all = self.statuses(sha);
+        let key = |(r, n): &(&Run, usize)| (r.updated(self.now), r.statuses[*n]);
+        all.iter()
+            .filter(|s| {
+                let context = &s.0.plan.statuses[s.1];
+                !all.iter()
+                    .any(|o| o.0.plan.statuses[o.1] == *context && key(o) > key(s))
+            })
+            .copied()
+            .collect()
     }
 
     pub(crate) fn suites(&self, sha: &str) -> Vec<&Run> {
@@ -1098,7 +1172,11 @@ impl FakeForge {
     fn view<T>(&self, f: impl FnOnce(&View) -> T) -> T {
         let now = self.clock.now();
         let model = self.model();
-        f(&View { ci: &model.ci, now })
+        f(&View {
+            ci: &model.ci,
+            github: &model.github,
+            now,
+        })
     }
 
     fn runs(&self, req: &Req) -> Reply {
@@ -1119,8 +1197,11 @@ impl FakeForge {
                 "action_required",
             ],
         );
-        // It leaves out `pull_requests`, which are always empty here.
-        let _ = req.query.get("exclude_pull_requests");
+        let exclude = req
+            .query
+            .one_of("exclude_pull_requests", &["true", "false"])
+            .as_deref()
+            == Some("true");
         let runs: Vec<Value> = self.view(|v| {
             v.ci.runs
                 .iter()
@@ -1135,7 +1216,13 @@ impl FakeForge {
                         s == st || Some(s.as_str()) == c
                     })
                 })
-                .map(|r| v.run_json(r))
+                .map(|r| {
+                    let mut json = v.run_json(r);
+                    if exclude {
+                        json["pull_requests"] = json!([]);
+                    }
+                    json
+                })
                 .collect()
         });
         listed(req, "workflow_runs", runs)
@@ -1399,8 +1486,9 @@ impl FakeForge {
                 req.page(list)
             }
             _ => {
+                // The latest of each context, as GitHub combines them; `statuses` lists all.
                 let statuses: Vec<Value> = self.view(|v| {
-                    v.statuses(&sha)
+                    v.latest_statuses(&sha)
                         .into_iter()
                         .map(|(r, n)| v.status_json(r, n))
                         .collect()
@@ -1444,7 +1532,7 @@ impl FakeForge {
                 let id = id(".zip")?;
                 let zip = self.view(|v| {
                     let run = v.ci.run(id)?;
-                    run.completed(v.now).then(|| zip_of(&run_log_files(run)))
+                    (!run.held && run.completed(v.now)).then(|| zip_of(&run_log_files(run)))
                 })?;
                 Some(Reply::new(200, "application/zip", zip))
             }
@@ -1455,6 +1543,22 @@ impl FakeForge {
             }
             _ => None,
         }
+    }
+
+    /// **A request to [`LOG_HOST`] that carries `Authorization`**: refused, as Azure refuses a
+    /// credential it cannot read beside the URL's own signature, with an XML error body and no
+    /// bytes, and an unknown row, since a client should drop the header on the `302`.
+    /// Unverified: the status, code and words wait for a capture (A7c).
+    pub(crate) fn ci_blob_with_a_credential(&self, path: &str) -> Reply {
+        self.unknown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(format!("GET {path} with Authorization"));
+        let body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error>\
+            <Code>InvalidAuthenticationInfo</Code>\
+            <Message>Authentication information is not given in the correct format. \
+            Check the value of Authorization header.</Message></Error>";
+        Reply::new(400, "application/xml", body.as_bytes().to_vec())
     }
 }
 
@@ -1514,7 +1618,26 @@ fn workflow_json(ci: &State, n: usize) -> Value {
     })
 }
 
-/// GitHub's `302` to a blob on [`LOG_HOST`].
+/// Who a run's `actor` and `triggering_actor` are: `github-actions[bot]` for a run its own
+/// commit triggered (held), else the user who pushed.
+fn actor(run: &Run) -> Value {
+    if run.held {
+        json!({
+            "login": BOT,
+            "id": 41_898_282,
+            "node_id": "MDM6Qm90NDE4OTgyODI=",
+            "type": "Bot",
+            "site_admin": false,
+            "url": "https://api.github.com/users/github-actions%5Bbot%5D",
+            "html_url": "https://github.com/apps/github-actions",
+        })
+    } else {
+        user()
+    }
+}
+
+/// GitHub's `302` to a blob on [`LOG_HOST`]. Its `Location` carries no signature query: GitHub's
+/// names a SAS (`?sv=…&sig=…`), which the fake's blob host neither needs nor reads.
 fn found(path: &str) -> Reply {
     Reply::new(302, "text/html; charset=utf-8", Vec::new())
         .with_header("Location", &format!("https://{LOG_HOST}/{BLOBS}{path}"))

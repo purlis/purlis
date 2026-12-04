@@ -998,3 +998,166 @@ fn a_filter_by_key_the_ci_does_not_model_is_an_error_naming_it_and_an_unknown_ro
     assert!(message.contains("conclusions"), "{:#}", answer.body);
     assert_eq!(fx.forge.unknown().len(), 1, "{:?}", fx.forge.unknown());
 }
+
+// ---- review round 2 (#9008) ----
+
+#[test]
+fn a_runs_check_runs_and_suites_pull_requests_are_the_open_pulls_whose_head_it_ran_on() {
+    let fx = Fx::new();
+    fx.forge.ci().on_push("fix", plan());
+    let first = fx.push("fix", "fix.txt", "fixed\n");
+    let pr = fx.open_pull("fix");
+    let head = fx.push("fix", "fix.txt", "fixed again\n");
+    fx.advance(1);
+
+    let run = fx.run_on(&head);
+
+    let main = fx.forge.tip("main").unwrap();
+    assert_eq!(
+        run["pull_requests"],
+        json!([{
+            "url": format!("{API}pulls/{pr}"),
+            "id": 8_000 + pr,
+            "number": pr,
+            "head": {"ref": "fix", "sha": head, "repo": {"id": 41, "url": "https://api.github.com/repos/acme/app", "name": "app"}},
+            "base": {"ref": "main", "sha": main, "repo": {"id": 41, "url": "https://api.github.com/repos/acme/app", "name": "app"}},
+        }]),
+        "{run:#}"
+    );
+    let check_run = &fx.get(&format!("commits/{head}/check-runs")).body["check_runs"][0];
+    assert_eq!(check_run["pull_requests"], run["pull_requests"]);
+    let suite = &fx.get(&format!("commits/{head}/check-suites")).body["check_suites"][0];
+    assert_eq!(suite["pull_requests"], run["pull_requests"]);
+    // The run on the head before has no pull request: its head has moved on.
+    assert_eq!(fx.run_on(&first)["pull_requests"], json!([]));
+    // `exclude_pull_requests` leaves them out.
+    let excluded = fx
+        .get(&format!(
+            "actions/runs?head_sha={head}&exclude_pull_requests=true"
+        ))
+        .body;
+    assert_eq!(excluded["workflow_runs"][0]["pull_requests"], json!([]));
+    // GraphQL's `matchingPullRequests` names the same.
+    let query = "{ repository(owner: \"acme\", name: \"app\") { ref(qualifiedName: \"refs/heads/fix\") { target { ... on Commit { checkSuites(first: 10) { nodes { matchingPullRequests(first: 10) { nodes { number } } } } } } } } }";
+    let data = fx.graphql_data(query, &json!({}));
+    assert_eq!(
+        data["repository"]["ref"]["target"]["checkSuites"]["nodes"][0]["matchingPullRequests"]["nodes"],
+        json!([{"number": pr}])
+    );
+    // A closed pull request names no run.
+    let closed = fx.call("PATCH", &format!("pulls/{pr}"), &json!({"state": "closed"}));
+    assert_eq!(closed.status, 200, "{}", closed.body);
+    assert_eq!(fx.run_on(&head)["pull_requests"], json!([]));
+    fx.no_unknown();
+}
+
+#[test]
+fn a_held_runs_actor_is_the_bot_and_its_pull_request_is_named_and_it_has_no_log_blob() {
+    let fx = Fx::new();
+    fx.forge.ci().on_push("fix", plan());
+    fx.push("fix", "fix.txt", "fixed\n");
+    let pr = fx.open_pull("fix");
+    let sha = fx.forge.bot_commit(pr, &[("a.png", b"PNG")]);
+    fx.advance(1);
+
+    let run = fx.run_on(&sha);
+
+    assert_eq!(run["actor"]["login"], "github-actions[bot]");
+    assert_eq!(run["actor"]["type"], "Bot");
+    assert_eq!(run["triggering_actor"]["login"], "github-actions[bot]");
+    assert_eq!(run["pull_requests"][0]["number"], pr, "{run:#}");
+    assert_eq!(run["pull_requests"][0]["head"]["sha"], sha);
+    // The blob host holds no log zip for a held run, as `logs` gives no `302` to one.
+    let id = run["id"].as_u64().unwrap();
+    let blob = format!("https://{LOG_HOST}/actions-results/run-logs/{id}.zip");
+    assert_eq!(fx.send("GET", &blob, vec![], b"").status, 404);
+    assert_eq!(
+        fx.forge.unknown(),
+        [format!("GET {LOG_HOST}/actions-results/run-logs/{id}.zip")]
+    );
+}
+
+#[test]
+fn the_blob_host_refuses_a_request_that_carries_authorization_with_an_xml_error() {
+    let fx = Fx::new();
+    fx.forge.ci().on_push("task/*", plan());
+    let sha = fx.push("task/x", "a.txt", "a");
+    fx.advance(200);
+    let id = fx.run_on(&sha)["id"].as_u64().unwrap();
+    let found = fx.send("GET", &format!("{API}actions/runs/{id}/logs"), vec![], b"");
+    let location = found.header("Location").unwrap().to_owned();
+    assert!(!location.contains('?'), "no signature query: {location}");
+
+    let refused = fx.send(
+        "GET",
+        &location,
+        vec![("Authorization".into(), "token gho_x".into())],
+        b"",
+    );
+
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.header("Content-Type"), Some("application/xml"));
+    let body = refused.body.as_str().unwrap_or_default();
+    assert!(
+        body.contains("<Code>InvalidAuthenticationInfo</Code>"),
+        "{body}"
+    );
+    let path = location.trim_start_matches("https://");
+    assert_eq!(
+        fx.forge.unknown(),
+        [format!("GET {path} with Authorization")]
+    );
+}
+
+#[test]
+fn the_combined_status_and_the_rollup_keep_the_latest_status_of_each_context() {
+    let fx = Fx::new();
+    fx.forge.ci().on_push(
+        "fix",
+        Plan::new("Fast")
+            .job(Job::new("fast", Conclusion::Failure))
+            .status("ci/x"),
+    );
+    fx.forge.ci().on_push(
+        "fix",
+        Plan::new("Slow")
+            .job(Job::new("slow", Conclusion::Success).takes(secs(120)))
+            .status("ci/x"),
+    );
+    let sha = fx.push("fix", "fix.txt", "fixed\n");
+    fx.advance(200);
+
+    let combined = fx.get(&format!("commits/{sha}/status")).body;
+
+    assert_eq!(combined["state"], "success", "{combined:#}");
+    assert_eq!(combined["total_count"], 1);
+    assert_eq!(combined["statuses"][0]["state"], "success");
+    let all = fx.get(&format!("commits/{sha}/statuses")).body;
+    assert_eq!(all.as_array().unwrap().len(), 2, "{all:#}");
+    let query = "{ repository(owner: \"acme\", name: \"app\") { ref(qualifiedName: \"refs/heads/fix\") { target { ... on Commit { status { state contexts { state } } statusCheckRollup { contexts(first: 10) { statusContextCount } } } } } } }";
+    let commit = &fx.graphql_data(query, &json!({}))["repository"]["ref"]["target"];
+    assert_eq!(commit["status"]["state"], "SUCCESS");
+    assert_eq!(commit["status"]["contexts"], json!([{"state": "SUCCESS"}]));
+    assert_eq!(
+        commit["statusCheckRollup"]["contexts"]["statusContextCount"],
+        1
+    );
+    fx.no_unknown();
+}
+
+#[test]
+fn a_check_run_and_its_job_start_at_the_same_moment() {
+    let fx = Fx::new();
+    fx.forge.ci().on_push("task/*", plan());
+    let sha = fx.push("task/x", "a.txt", "a");
+    fx.advance(11);
+    let id = fx.run_on(&sha)["id"].as_u64().unwrap();
+
+    let job = &fx.get(&format!("actions/runs/{id}/jobs")).body["jobs"][0];
+    let check = fx.get(&format!("check-runs/{}", job["id"])).body;
+
+    assert_eq!(job["status"], "in_progress");
+    assert_eq!(job["started_at"], "2026-01-01T00:00:10Z");
+    assert_eq!(check["started_at"], job["started_at"]);
+    fx.no_unknown();
+}
