@@ -198,6 +198,32 @@ fn node_and_nodes_work_only_for_ids_tied_to_the_chats_repos_and_the_types_the_ta
     assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
 }
 
+/// What `gh pr checks` (gh 2.106) sends once `PullRequestByNumber` has answered the pull
+/// request's node id, captured on the listener's CI runner (#9040): it reads the checks by
+/// `node(id:)`, no longer by `repository(...)`.
+const GH_PR_CHECKS: &str = "\n\tquery PullRequestStatusChecks($id: ID!, $endCursor: String) {\n\t\tnode(id: $id) {\n\t\t\t...on PullRequest {\n\t\t\t\tstatusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100,after:$endCursor) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description,isRequired(pullRequestId: $id)},...on CheckRun {name,checkSuite{workflowRun{event,workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl,isRequired(pullRequestId: $id)}},pageInfo{hasNextPage,endCursor}}}}}}\n\t\t\t}\n\t\t}\n\t}";
+
+#[test]
+fn gh_pr_checks_reads_the_checks_of_a_pull_request_it_names_by_node_id() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let checks = |id: &str| {
+        s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(GH_PR_CHECKS, serde_json::json!({"id": id})),
+        )
+    };
+    let out = checks("PR_kwDO_1");
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    // An id placed in another repo, or one the proxy cannot place, is another repo's.
+    for id in ["PR_kwDO_other", "PR_1"] {
+        let out = checks(id);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{id}: {out:?}");
+    }
+}
+
 #[test]
 fn a_gitlab_document_is_read_against_gitlabs_tables() {
     purlis_core::unsteered!();
@@ -435,6 +461,10 @@ fn the_schemas_own_description_is_read_only_metadata_and_is_answered() {
         "query{ A: __type(name:\"Issue\"){ fields{ name type{ name kind ofType{ name } } } } B: __type(name:\"Repository\"){ fields{ name } } }",
         "query{ __schema{ queryType{ name } types{ name kind } } }",
         "query{ __type(name:\"CreateIssueInput\"){ inputFields{ name } } }",
+        // What gh 2.106's `pr status` and `pr checks` send to learn what the forge supports
+        // (#9040): aliased, with an argument, naming no repo.
+        "query PullRequest_fields{PullRequest: __type(name: \"PullRequest\"){fields(includeDeprecated: true){name}},StatusCheckRollupContextConnection: __type(name: \"StatusCheckRollupContextConnection\"){fields(includeDeprecated: true){name}}}",
+        "query PullRequest_fields2{WorkflowRun: __type(name: \"WorkflowRun\"){fields(includeDeprecated: true){name}}}",
     ] {
         assert!(matches!(gh(&s, q), Outcome::Forward(_)), "{q}");
     }

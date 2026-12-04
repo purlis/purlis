@@ -16,12 +16,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fake_forge::FakeForge;
 use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
-use purlis_core::forge::proxy::{EndpointKind, Verdict};
+use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
+use purlis_core::forge::proxy::{EndpointKind, Kind, ObjectRepo, Verdict};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 
@@ -126,9 +127,53 @@ fn app_relay(door: std::net::SocketAddr, world: &World, pin: Arc<dyn Pin>) -> Do
     .expect("the app's relay")
 }
 
-/// [`setup`], its listeners checking every push with `gate`.
+/// [`setup`], its listeners checking every push with `gate`. The proxy places a GraphQL node id
+/// by asking the fake forge, as the app's proxy asks the forge ([`AsksTheForge`]).
 fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
-    setup_in(gate, World::new())
+    let forge = Arc::new(OnceLock::new());
+    let s = setup_in(
+        gate,
+        World::with_objects(Box::new(AsksTheForge(Arc::clone(&forge)))),
+    );
+    assert!(forge.set(Arc::clone(&s.forge)).is_ok(), "set once");
+    s
+}
+
+/// **Which repo a GraphQL node id is in, asked of the fake forge** with the query the app's own
+/// lookup sends (`app/src-tauri/src/forgeroute/objects.rs`, `QUERY`), its answer read as that
+/// lookup reads it: a lower-case `owner/name`. Without it the proxy can place no node id, and
+/// `gh pr checks` (gh 2.106 reads the checks by `node(id:)`) was refused as another repo's
+/// (`GraphqlOtherRepo`), which the app's proxy does not do (#9040).
+struct AsksTheForge(Arc<OnceLock<Arc<FakeForge>>>);
+
+impl ObjectRepo for AsksTheForge {
+    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<String> {
+        const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
+            ... on PullRequest { repository { nameWithOwner } } \
+            ... on Issue { repository { nameWithOwner } } \
+            ... on Milestone { repository { nameWithOwner } } } }";
+        if kind != Kind::GitHub {
+            return None;
+        }
+        let body = serde_json::json!({ "query": QUERY, "variables": { "id": node_id } });
+        let answer = self
+            .0
+            .get()?
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/graphql".to_owned(),
+                headers: vec![("Authorization".to_owned(), format!("bearer {REAL}"))],
+                body: serde_json::to_vec(&body).ok()?,
+            })
+            .ok()?;
+        let mut text = Vec::new();
+        let mut reader = answer.body;
+        std::io::Read::read_to_end(&mut reader, &mut text).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        json["data"]["node"]["repository"]["nameWithOwner"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+    }
 }
 
 /// [`setup_with`], on `world`.
@@ -333,7 +378,15 @@ impl Setup {
 
     /// Nothing the tools sent was refused, and the forge saw the real token and never the sentinel.
     fn assert_clean(&self) {
-        self.assert_clean_but(false);
+        self.assert_clean_but(false, 0);
+    }
+
+    /// [`Self::assert_clean`] once `gh pr status` has been refused on purpose: exactly
+    /// `pr_status_refusals` refusals of a field the proxy does not carry are that command's,
+    /// which stays refused until #9041 is ruled on. Any further refusal, of that kind or another,
+    /// still fails.
+    fn assert_clean_after_pr_status(&self, pr_status_refusals: usize) {
+        self.assert_clean_but(false, pr_status_refusals);
     }
 
     /// [`Self::assert_clean`] for `git`, which sends its first request with no credential and is
@@ -341,11 +394,12 @@ impl Setup {
     /// `Refused(NoSentinel)` and is how git is meant to be answered, so it is not a refusal here.
     /// A wrong credential, or any other refusal, still is.
     fn assert_clean_after_git_challenges(&self) {
-        self.assert_clean_but(true);
+        self.assert_clean_but(true, 0);
     }
 
-    fn assert_clean_but(&self, challenges_are_fine: bool) {
+    fn assert_clean_but(&self, challenges_are_fine: bool, pr_status_refusals: usize) {
         use purlis_core::forge::proxy::Refusal;
+        let mut expected_field_refusals = pr_status_refusals;
         let refused: Vec<_> = self
             .world
             .proxy
@@ -353,10 +407,20 @@ impl Setup {
             .into_iter()
             .filter(|r| match r.verdict {
                 Verdict::Refused(Refusal::NoSentinel) => !challenges_are_fine,
+                Verdict::Refused(Refusal::GraphqlFieldNotCarried)
+                    if expected_field_refusals > 0 =>
+                {
+                    expected_field_refusals -= 1;
+                    false
+                }
                 Verdict::Refused(_) => true,
                 _ => false,
             })
             .collect();
+        assert_eq!(
+            expected_field_refusals, 0,
+            "fewer refusals of an uncarried field than gh pr status made"
+        );
         assert!(
             refused.is_empty(),
             "the proxy refused what a tool sent: {refused:?}"
@@ -416,7 +480,6 @@ impl Setup {
 /// fake's own side as earlier work would have left them, never through the listener: the fake
 /// answers only what its model holds (#9036). Answers #1's head.
 fn seed_a_pull_request_and_an_issue(forge: &FakeForge) -> String {
-    use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
     let bare = forge.bare();
     let out = purlis_core::forklock::output(
         Command::new("git")
@@ -465,11 +528,13 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     // `gh pr status` asks whether its base's protection rule requires strict status checks
     // (`baseRef { branchProtectionRule { requiresStrictStatusChecks } }`, gh 2.106), and a
     // protection rule is the repo's administration, which a chat is not given (ADR 0128 D3e,
-    // `forge/proxy/schema.rs`): it is refused before it reaches the forge.
+    // `forge/proxy/schema.rs`): it is refused before it reaches the forge, until #9041 is ruled
+    // on. Its refusals are counted here so the closing `assert_clean` lets through those alone.
     let before = s.refusals();
     let (ok, text) = s.gh(&["pr", "status", "-R", "github.localhost/acme/app"]);
+    let pr_status_refusals = s.refusals() - before;
     assert!(
-        !ok && text.contains("GraphqlFieldNotCarried") && s.refusals() > before,
+        !ok && text.contains("GraphqlFieldNotCarried") && pr_status_refusals > 0,
         "gh pr status: {text}"
     );
     assert!(
@@ -519,7 +584,7 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
             outcomes.join("\n")
         );
     }
-    s.assert_clean();
+    s.assert_clean_after_pr_status(pr_status_refusals);
     assert!(s.forge_saw_the_real_token(), "{outcomes:#?}");
     // The calls that cannot depend on a fake's fidelity must have worked.
     for wanted in [

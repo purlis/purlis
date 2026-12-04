@@ -18,7 +18,7 @@ use purlis_core::forge::proxy::listener::{
 };
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, ForgeRepoId, Kind, NoObjects, Sentinel, TokenKind,
+    ForgeProxy, ForgeRepoId, Kind, NoObjects, ObjectRepo, Sentinel, TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
 
@@ -261,11 +261,27 @@ impl World {
         )
     }
 
+    /// [`Self::new`]'s repos, the proxy asking `objects` which repo a GraphQL node id is in, as
+    /// the app asks the forge (`forgeroute/objects.rs`): a `node(id:)` is carried only for an id
+    /// placed in one of the chat's repos.
+    #[allow(dead_code)]
+    pub fn with_objects(objects: Box<dyn ObjectRepo>) -> Self {
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), objects),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
     /// [`Self::new`]'s repos, the proxy asking `credentials` for the person's credential.
     #[allow(dead_code)]
     pub fn with_credentials(credentials: Box<dyn CredentialSource>) -> Self {
         Self::build_with(
-            credentials,
+            ForgeProxy::new(credentials, Box::new(NoObjects)),
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             None,
@@ -284,7 +300,7 @@ impl World {
         asking: Option<std::path::PathBuf>,
     ) -> Self {
         Self::build_with(
-            Box::new(Creds),
+            ForgeProxy::new(Box::new(Creds), Box::new(NoObjects)),
             repos,
             pin,
             stance,
@@ -295,7 +311,7 @@ impl World {
     }
 
     fn build_with(
-        credentials: Box<dyn CredentialSource>,
+        proxy: ForgeProxy,
         repos: Vec<AllowedRepo>,
         pin: Arc<dyn purlis_core::forge::pin::Pin>,
         stance: Option<Arc<dyn purlis_core::forge::mergestance::MergeStance>>,
@@ -303,7 +319,7 @@ impl World {
         dispatches: Option<std::path::PathBuf>,
         asking: Option<std::path::PathBuf>,
     ) -> Self {
-        let mut proxy = ForgeProxy::new(credentials, Box::new(NoObjects)).with_pin(pin);
+        let mut proxy = proxy.with_pin(pin);
         if let Some(stance) = stance {
             proxy = proxy.with_merge_stance(stance);
         }
