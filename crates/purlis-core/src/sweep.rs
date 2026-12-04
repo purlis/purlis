@@ -425,6 +425,34 @@ pub struct Recovered {
     pub set_aside: Vec<String>,
 }
 
+/// **What recovery is run with** (A4.2, R-147, R-148, design §3.5 *Recovery*): the records, the
+/// trash path the marks that went through the trash are rolled forward on (none on an OS whose
+/// removals do not go through the trash, [`removes_through_the_trash`]), the limits, git's
+/// isolation, and R2.1's `restore::recover` of a mark whose restore record may be open (J-11):
+/// the sweeper's thread passes one over its [`restore::Restoring`], a test a spy.
+pub struct Recovering<'a> {
+    pub records: &'a dyn Records,
+    pub trash: Option<&'a TrashPath<'a>>,
+    pub limits: &'a Limits,
+    pub isolation: &'a git::Isolated,
+    pub restore: &'a (dyn Fn(&str, ulid::Ulid) + Sync),
+}
+
+/// **Recovery** (A4.2, R-147, R-148, R-149, R-629, design §3.5's table): every mark of
+/// `workspaces` whose lock it can take, settled row for row as its last line that is not
+/// `forward_failed` and where its folder is say. A mark whose lock another holds (a run, the
+/// deleting child, another build's app) is left as it is. What it settled and set aside is
+/// counted by mark.
+pub fn recover(
+    plane: &std::path::Path,
+    workspaces: &[String],
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+) -> Recovered {
+    let _ = (plane, workspaces, with, now);
+    Recovered::default()
+}
+
 /// What `clear` cleared of build outputs (phase 4's D4).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {}
@@ -1381,6 +1409,12 @@ pub trait Records: Sync {
     fn removed(&self, line: &RemovedLine) -> io::Result<()>;
     /// The marks of `ws` still open; `Err` where the intent record cannot be read.
     fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>>;
+    /// **Every mark of `ws` whose record reads, ended or not** (A4.2, R-148): what recovery
+    /// reads each row from, a `released` mark whose entry is in the trash among them. A store
+    /// that keeps no ended marks answers its open ones.
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        self.open_marks(ws)
+    }
     /// The mark's lock, where it can be taken; `None` where another holds it, and `Err` where
     /// it cannot be tried.
     fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>>;

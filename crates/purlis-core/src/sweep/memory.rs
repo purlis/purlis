@@ -308,6 +308,17 @@ impl Records for Memory {
         Ok(open)
     }
 
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        let kept = self.read()?;
+        let mut every: Vec<Mark> = Vec::new();
+        for (mark, _) in kept.steps.iter().filter(|(m, _)| m.folder.ws == ws) {
+            if !every.contains(mark) {
+                every.push(mark.clone());
+            }
+        }
+        Ok(every)
+    }
+
     fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>> {
         let file = std::fs::OpenOptions::new()
             .read(true)

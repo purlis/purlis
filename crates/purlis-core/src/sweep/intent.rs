@@ -786,6 +786,19 @@ impl Records for StateRecords {
         Ok(open)
     }
 
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        let mut every = Vec::new();
+        for (id, read) in self.marks()? {
+            let MarkFile::Lines(lines) = read else {
+                continue;
+            };
+            if let Some(folder) = folder_of(&lines).filter(|folder| folder.ws == ws) {
+                every.push(Mark { id, folder });
+            }
+        }
+        Ok(every)
+    }
+
     fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>> {
         Ok(self
             .marks()?
