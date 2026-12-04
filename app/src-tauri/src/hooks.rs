@@ -2813,7 +2813,9 @@ impl Hooks {
                     // A tool its own run began while the board has its turn ended: the turn's
                     // prompt was missed, and the turn begins now, before its line is drawn
                     // (#8904). Never recorded, so nothing is left to write.
-                    let _ = (&told_of, a_prompt_it_missed(&board, &said));
+                    if let Some(missed) = a_prompt_it_missed(&board, &said) {
+                        told_of(&missed, false).ok();
+                    }
                     // Activity of the chat's own run, for a task's quiet stretch (#1981).
                     if said.agent.is_none()
                         && held_board(&board).spoken_by(said.chat, &said.speaker)
@@ -3748,7 +3750,13 @@ impl Hooks {
     /// through.
     #[cfg(test)]
     pub(crate) fn blocked_as_the_socket_does(&self, line: purlis_core::hookwire::SandboxBlocked) {
-        self.heard_from_a_hook(line.into());
+        heard_block(
+            &self.throttle,
+            &self.blocked,
+            &self.repeated,
+            line.into(),
+            std::time::Instant::now(),
+        );
     }
 
     /// What hears a sandbox block from outside a chat's own hook (#1663): purlis's own proxy
