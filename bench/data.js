@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796379886387,
+  "lastUpdate": 1796381493962,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68334,6 +68334,48 @@ window.BENCHMARK_DATA = {
             "value": 101.47057099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.404, 101.412, 101.471, 102.263, 102.269 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b7f5726df76dd7f53d9ebb1a5c389215689cc329",
+          "message": "Prune: a chat with no id holds only a folder it stands in or a claim could name (#8867, #8905) (#8923)\n\nAn open chat with no id held every folder, so prune, tidy and the sweep removed nothing while\none was open (195 of 201 folders in the smart-ide workspace). It now keeps a folder only where\nit stands in it, or where a claim names a chat not open by its id, which may be its own.\n\nAlso a test that a task folder removed by plain git worktree remove reads as gone and its\nmerged branch goes, an ADR 0110 amendment, and a changelog fragment.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZY6FEYNZPZY6TFCX8FCVNM\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T09:15:26Z",
+          "tree_id": "b25096961e2e9c1fcbf0027fd8c79f40c4c737f1",
+          "url": "https://github.com/purlis/purlis/commit/b7f5726df76dd7f53d9ebb1a5c389215689cc329"
+        },
+        "date": 1796381483210,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.558015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.554, 0.558, 0.568, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.193633999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.121, 16.142, 16.194, 16.220, 16.352 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.290674,
+            "unit": "ms",
+            "extra": "median of 5 runs: 98.770, 99.734, 100.291, 100.525, 101.956 ms"
           }
         ]
       }
