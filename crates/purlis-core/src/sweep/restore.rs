@@ -555,8 +555,8 @@ fn ref_at(clone: &Path, full: &str) -> Result<Option<String>, RestoreStop> {
 
 /// Every folder git lists for the clone, its own checkout included.
 fn listing(clone: &Path) -> Result<Vec<porcelain::Row>, RestoreStop> {
-    let listed =
-        git::run(clone, &["worktree", "list", "--porcelain"], git::READ).map_err(unreadable)?;
+    let listed = worktree::walk::run(clone, &["worktree", "list", "--porcelain"], git::READ)
+        .map_err(unreadable)?;
     if !listed.ok() {
         return Err(unreadable(listed.err.trim()));
     }

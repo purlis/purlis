@@ -162,6 +162,10 @@ pub struct Named {
     pub size: Size,
     /// Marked as its program is asked to run there (#4781), shared with whoever started it.
     pub asked_to_run: AskedToRun,
+    /// Its forge route on this desktop, made for its runner, where it has one (1.107, #8734): the
+    /// runner opens doors for its chat from it, and carries each of its forge connections back
+    /// to the route on a forge stream.
+    pub forge: Option<purlis_session_protocol::forge::Forwarded>,
 }
 
 /// **What a chat's start on a runner names of its profile's settings** (1.99, #7863, ADR 0078 as
@@ -250,6 +254,9 @@ pub struct Composed {
     /// The runner it started on, as `<pool>/<runner>` where its link names the runner, or its
     /// pool alone: `None` where the link reaches no pool's runner.
     pub runner: Option<String>,
+    /// Its start carried a forge route its host is too old to read (#8734): the route on this
+    /// desktop serves nothing, and is let go of.
+    pub forge_ignored: bool,
 }
 
 /// **A chat that moves between this machine and a runner** (#2048): where it works, the profile
@@ -622,6 +629,15 @@ pub trait SessionHost: Send + Sync {
     /// project's. One that runs no chats in a host has no link to ask over.
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
         said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
+    }
+
+    /// **Chat `id` is the window's chat `chat`, by its stable id** (ADR 0066, #8926): told once
+    /// the chat has started or been put back under `id`. A host that runs it under an id of its
+    /// own, as for a start the window composed, which names none, answers it to
+    /// [`SessionHost::ask_who_is_open`] by this one, so its claims are matched to it and no
+    /// other chat's are taken for its own. Nothing to keep here, by default.
+    fn known_as(&self, id: u32, chat: &str) {
+        let _ = (id, chat);
     }
 
     /// Sends what a pane typed to the program: bytes, written to its pty as they are. Text is
@@ -1474,6 +1490,9 @@ pub(crate) mod pretend {
         /// Every input, resize and view of a terminal, in the order it reached the host
         /// ([`Pretend::terminal`], #4734).
         terminal: Mutex<Vec<String>>,
+        /// Each name the window told the host a chat by ([`Pretend::known`], #8926): kept apart
+        /// from [`Pretend::terminal`], as it is no input, resize or view of a pane's.
+        known: Mutex<Vec<String>>,
         /// How long each input, resize and view takes ([`Pretend::terminal_takes`]).
         terminal_taking: Mutex<Duration>,
         /// Wakes every input, resize and view still taking its time ([`Pretend::terminal_answers`]).
@@ -1936,6 +1955,11 @@ pub(crate) mod pretend {
             lock(&self.seen.terminal).clone()
         }
 
+        /// Each name the window told the host a chat by, as `known <id> as <chat>` (#8926).
+        pub fn known(&self) -> Vec<String> {
+            lock(&self.seen.known).clone()
+        }
+
         /// Each input, resize and view takes `long` from now on, as a host far away does.
         pub fn terminal_takes(&self, long: Duration) {
             *lock(&self.seen.terminal_taking) = long;
@@ -2072,6 +2096,7 @@ pub(crate) mod pretend {
                 armed_skills: lock(&self.seen.composed_armed).clone(),
                 skills_not_there,
                 runner,
+                forge_ignored: false,
             })
         }
         fn move_ahead(&self, pool: &str, workspace: &str) -> Result<(), String> {
@@ -2257,6 +2282,9 @@ pub(crate) mod pretend {
         }
         fn note_strays(&self, id: u32) {
             lock(&self.seen.terminal).push(format!("noted strays {id}"));
+        }
+        fn known_as(&self, id: u32, chat: &str) {
+            lock(&self.seen.known).push(format!("known {id} as {chat}"));
         }
         fn hold(&self, id: u32, still: bool) {
             let said = if still { "held" } else { "let go" };
