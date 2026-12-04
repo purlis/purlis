@@ -501,8 +501,8 @@ fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
 /// glab itself. `glab ci view` needs a terminal, so `ci get` reads the same pipeline.
 #[test]
 fn glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row() {
-    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
     purlis_core::unsteered!();
+    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
     if !tool("glab") {
         return;
     }
