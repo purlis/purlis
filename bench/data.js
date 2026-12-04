@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796390392756,
+  "lastUpdate": 1796391946494,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -68586,6 +68586,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2090565,
             "unit": "ms",
             "extra": "median of 5 runs: 101.095, 101.692, 102.209, 102.673, 102.942 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a44a4cd465817b19d93a90395d3b03772ba65902",
+          "message": "A task is stopped on a block only while its ask is open, and a missed prompt begins its turn (#8904) (#8940)\n\n* Dispatch: a task is stopped on a sandbox block's Notice only while its ask is open (#8904)\n\nA task was told to its dispatching chat as waiting on a block's Notice while\nno ask was in the Inbox and it kept running commands: the mark asked only for\nthe turn count and a Waiting board. It now needs an open (not quiet) ask, and\nthe task's next pre-tool line clears it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZY166G2DX72YSSZG5JZMZN\nPurlis-Persona: steward\n\n* Keep a task stopped on a block while its ask is open; a missed prompt begins its turn (#8904)\n\nRound 2 of #8928. The pre-tool clear in Blocks::called hid real open asks\n(a retried, throttled command; any later call in the turn; a helper's call),\nso it is gone. The real cause, a board left at Waiting because the task's\nUserPromptSubmit was missed after a slow start, is fixed where it happens:\na tool of the chat's own, from the run it adopted, while its turn has ended\nis heard as that prompt, through the listener's own report path (not\nrecorded). A block that raised no ask no longer writes \"an ask raised\" or\nsets the mark at the writer.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M904EP2WBCPY2KHYGG938KEC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T12:17:18Z",
+          "tree_id": "8d7cee524bbedfee08c590e02eb7d88af5505be7",
+          "url": "https://github.com/purlis/purlis/commit/a44a4cd465817b19d93a90395d3b03772ba65902"
+        },
+        "date": 1796391935089,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7166129999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.713, 0.714, 0.717, 0.722, 0.732 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.420873,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.370, 16.417, 16.421, 16.543, 16.584 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.217706,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.373, 102.095, 102.218, 102.411, 102.550 ms"
           }
         ]
       }
