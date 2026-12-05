@@ -910,6 +910,7 @@ fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() 
                 (folder("alpha", "one"), removing.clone()),
                 (folder("alpha", "two"), removing.clone()),
             ],
+            set_aside: Vec::new(),
         },
         at,
     );
@@ -917,6 +918,7 @@ fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() 
         Heard::Marks {
             ws: "beta".to_owned(),
             marks: vec![(folder("beta", "three"), removing.clone())],
+            set_aside: Vec::new(),
         },
         at,
     );
@@ -924,6 +926,7 @@ fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() 
         Heard::Marks {
             ws: "alpha".to_owned(),
             marks: vec![(folder("alpha", "two"), removing.clone())],
+            set_aside: Vec::new(),
         },
         at,
     );
@@ -970,14 +973,14 @@ fn a_read_of_the_open_marks_begun_earlier_never_undoes_a_later_one() {
                     || {
                         scanning.send(()).unwrap();
                         gone.recv().unwrap();
-                        Ok(before)
+                        Ok(before.into())
                     },
                     at,
                 )
             });
             scanned.recv().unwrap();
             assert!(
-                reads.read(seen, &alpha, || Ok(after), at),
+                reads.read(seen, &alpha, || Ok(after.into()), at),
                 "the later read keeps its own"
             );
             go.send(()).unwrap();

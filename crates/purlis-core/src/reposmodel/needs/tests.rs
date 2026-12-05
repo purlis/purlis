@@ -541,6 +541,7 @@ fn the_badge_counts_needs_you_and_failed_clones_in_one_place() {
         merge_watch: crate::reposmodel::MergeWatchState::NotYet,
         generation: 1,
         view_is_mounted: false,
+        set_aside_notices: Vec::new(),
         badge: 0,
     };
     assert_eq!(badge_of(&model), 8);

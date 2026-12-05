@@ -458,8 +458,26 @@ pub fn prune_with(
         };
         (swept, left)
     };
+    let ended = foreground.ended();
+    #[cfg(unix)]
+    if !ended.done.is_empty()
+        && let Some(state) = crate::appstate::dir(plane)
+    {
+        // A child that found its entry changed set it aside, and ended done (R-628).
+        let records = crate::sweep::intent::StateRecords::reading(&state, plane);
+        for mark in &ended.done {
+            if let Some(line) = records.set_aside_said(*mark) {
+                said(Say::Warn(line.into()));
+            }
+        }
+    }
+    // A refused mark is not among those left waiting: no app's child deletes it, so it is said
+    // apart (#9065's item 3).
     if left > 0 {
         said(Say::Info(left_in_the_trash(left, asked.no_wait).into()));
+    }
+    if !ended.refused.is_empty() {
+        said(Say::Warn(refused_in_the_trash(ended.refused.len()).into()));
     }
     said(Say::Info(
         if asked.dry_run {
@@ -505,6 +523,18 @@ pub fn left_in_the_trash(n: usize, no_wait: bool) -> String {
              opens this project."
         )
     }
+}
+
+/// **What the terminal says of `n` removed folders whose deleting child refused them** (#9065's
+/// item 3, R-501): they stay in the trash, no app deletes them, and `purlis doctor` lists them.
+pub fn refused_in_the_trash(n: usize) -> String {
+    let folders = counted(n, "removed folder", "removed folders");
+    let is = crate::counts::plural(n, "is", "are");
+    let them = crate::counts::plural(n, "it", "them");
+    format!(
+        "{folders} {is} still in purlis's trash: purlis cannot delete {them}. `purlis doctor` \
+         lists {them}."
+    )
 }
 
 /// **The prune's run**: [`crate::sweep::run`] in `Mode::Prune`, through `trash` where it removes

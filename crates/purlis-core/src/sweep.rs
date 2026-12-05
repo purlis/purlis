@@ -1122,7 +1122,7 @@ impl Place {
     }
 
     /// This place's path below `root`, where it is a plain relative one.
-    fn below(&self, root: &std::path::Path) -> Option<std::path::PathBuf> {
+    pub(crate) fn below(&self, root: &std::path::Path) -> Option<std::path::PathBuf> {
         let below = std::path::Path::new(&self.path);
         let plain = below.components().next().is_some()
             && below
@@ -1986,6 +1986,8 @@ pub enum Heard {
     Marks {
         ws: String,
         marks: Vec<(Folder, crate::reposmodel::Marked)>,
+        /// Its standing set-aside marks, read in the same scan (R-628).
+        set_aside: Vec<crate::reposmodel::SetAsideNotice>,
     },
 }
 

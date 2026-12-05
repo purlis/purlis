@@ -145,6 +145,7 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: purlis_core::sweep::view_is_mounted(),
+        set_aside_notices: seen.map_or_else(Vec::new, set_aside_notices),
         badge: 0,
     };
     // The one count (R-293): every reader takes it from here.
@@ -152,6 +153,14 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
         badge: reposmodel::badge_of(&model),
         ..model
     }
+}
+
+/// **Every standing set-aside mark's notice** (R-628), each workspace's as its marks' last read
+/// said, in the order the marks were made.
+fn set_aside_notices(seen: &Seen) -> Vec<purlis_core::reposmodel::SetAsideNotice> {
+    let mut notices: Vec<_> = seen.set_aside.values().flatten().cloned().collect();
+    notices.sort_by(|a, b| a.mark.cmp(&b.mark));
+    notices
 }
 
 /// One workspace, as its last listing and the answers heard since say.

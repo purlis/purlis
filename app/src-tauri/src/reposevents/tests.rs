@@ -28,6 +28,7 @@ use crate::reposmodel::tests as model;
 use crate::windows::{MAIN, REPOS_GLANCE, REPOS_MODEL_CHANGED};
 
 mod removing;
+mod set_aside;
 mod tracer;
 
 /// Each event sent, by plane, in the order sent.
@@ -119,6 +120,7 @@ fn a_model(folders: usize, odd: Option<usize>) -> ReposModel {
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: false,
+        set_aside_notices: Vec::new(),
         badge: 0,
     }
 }
