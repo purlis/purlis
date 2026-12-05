@@ -56,6 +56,8 @@ A test fails when a cache-saving job is in neither list.
 - **A push run goes from about 600 runner minutes to about 200.** The research measured 153 at the
   median. On 2026-12-05 parity alone took 39 minutes, so the push run sits nearer 200.
   - It no longer runs on macOS except for one app build.
+  - Keeping the outcome bars' Linux leg on the push adds one Linux scenario build to it (27
+    minutes cold), the price of a check the queue does not wait for.
   - The research's replay of 2026-12-02 to 12-04 halves the mean wait for a job, and brings a ci
     run's p90 from about 91 minutes to about 56.
 - **A flake that would show only on the push run goes unseen until the nightly.** Before, it turned
