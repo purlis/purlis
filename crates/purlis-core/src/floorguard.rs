@@ -1593,6 +1593,21 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
             merge::UNREADABLE
         ));
     }
+    // A body fed to a shell is a script of its own, whatever the line around it closes: one
+    // whose quoting does not close is a script the floor cannot read.
+    let unlexed = |script: &String| {
+        crate::shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(script)).is_none()
+    };
+    if crate::heredoc::scripts_fed_to_a_shell(cmd)
+        .iter()
+        .any(unlexed)
+    {
+        return Some(format!(
+            "{fix}{} A shell here runs a script from a heredoc, which purlis can't read. Run \
+             the commands themselves instead.",
+            merge::UNREADABLE
+        ));
+    }
     None
 }
 
@@ -4248,6 +4263,33 @@ mod tests {
                 !said.contains("can't tell where it ends"),
                 "{merge_line}: {said}"
             );
+        }
+    }
+
+    /// A heredoc body fed to a shell is a script of its own: one whose quoting does not close is
+    /// one the floor cannot read, wherever the line around it closes the quote.
+    #[test]
+    fn a_script_a_heredoc_feeds_a_shell_that_does_not_lex_is_unread() {
+        for cmd in [
+            "x=$(cat <<'E'\na \" b\nE\ncat <<'F'\n\"\nF\n) |\nbash",
+            "x=$(cat <<'E'\na \" b\nE\ncat <<F\n`\nF\n) |\nbash",
+            "bash <<'E'\necho \"\nE",
+        ] {
+            let said = release_floor_reason(cmd, true).unwrap_or_default();
+            assert!(said.contains(merge::UNREADABLE), "{cmd:?}: {said}");
+        }
+        for cmd in [
+            "bash <<'E'\necho \"it's\"\n# don't\nE",
+            "bash <<'E'\ncat > f <<'X'\nit's\nX\nE",
+            "python3 - <<'E'\n# don't\nE",
+            "git commit -m \"$(cat <<'EOF'\nit's done\n\nand it's (still) \"fine\"\nEOF\n)\"",
+            "git commit -m \"$(cat <<EOF\nit's done\nEOF\n)\"",
+            "git commit -m \"it's done\"",
+            "echo \"$(cat <<E\na \" b\nE\n)\"",
+            "x=$(cat <<'EOF'\nit's\nEOF\n)",
+            "gh pr create --title t --body \"$(cat <<'EOF'\n## Why\nit's (now) fixed\nEOF\n)\"",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
         }
     }
 }

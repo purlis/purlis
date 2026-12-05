@@ -1769,6 +1769,9 @@ struct SubstitutionContext {
     /// Whether a `#` that begins a word begins a comment, whose brackets open and close
     /// nothing. The layout keeps one context each way.
     comments: bool,
+    /// Whether a `'…'` still open at the end of a line is held open into the next
+    /// ([`Frame::SingleQuoted`]), as a reading of the lines after a heredoc's body holds it.
+    carry_quotes: bool,
     /// Each open frame, innermost last, with the id a substitution frame is known by.
     stack: Vec<(Frame, usize)>,
     next_id: usize,
@@ -1780,6 +1783,8 @@ enum Frame {
     Tick,
     Paren,
     DoubleQuoted,
+    /// A `'…'` still open where its line ends, closed on a later line.
+    SingleQuoted,
 }
 
 impl SubstitutionContext {
@@ -1790,7 +1795,8 @@ impl SubstitutionContext {
         self.read_closing(line, at).0
     }
 
-    /// [`Self::read`], and where on the line each substitution it closed closes, by its id.
+    /// [`Self::read`], and where on the line each frame it closed closes, by its id: a
+    /// substitution, a bracket, or a quote opened on an earlier line.
     fn read_closing(
         &mut self,
         line: &Line,
@@ -1826,6 +1832,18 @@ impl SubstitutionContext {
         let mut i = 0usize;
         while i < n {
             note(i, &self.stack, &mut open_at, &mut quoted_alone);
+            if let Some(&(Frame::SingleQuoted, id)) = self.stack.last() {
+                // Literal to the next `'`, which may be on a later line still.
+                match (i..n).find(|&k| chars[k] == '\'') {
+                    Some(k) => {
+                        self.stack.pop();
+                        closed_at.insert(id, k);
+                        i = k + 1;
+                    }
+                    None => i = n,
+                }
+                continue;
+            }
             let c = chars[i];
             let in_dq = self
                 .stack
@@ -1858,14 +1876,19 @@ impl SubstitutionContext {
                     self.push(Frame::Tick);
                 }
             } else if in_dq {
-                if c == '"' {
-                    self.stack.pop();
+                if c == '"'
+                    && let Some((_, id)) = self.stack.pop()
+                {
+                    closed_at.insert(id, i);
                 }
             } else if c == '\'' {
-                // Literal to the next `'`.
+                // Literal to the next `'`, held open past the line's end where it has none.
                 let mut k = i + 1;
                 while k < n && chars[k] != '\'' {
                     k += 1;
+                }
+                if k >= n && self.carry_quotes {
+                    self.push(Frame::SingleQuoted);
                 }
                 i = k;
             } else if self.comments && c == '#' && (i == 0 || BEFORE_COMMENT.contains(chars[i - 1]))
@@ -1882,10 +1905,10 @@ impl SubstitutionContext {
                 self.push(Frame::Paren);
             } else if c == ')' {
                 match self.stack.pop() {
-                    Some((Frame::Sub, id)) => {
+                    Some((Frame::Sub | Frame::Paren, id)) => {
                         closed_at.insert(id, i);
                     }
-                    Some((Frame::Paren, _)) | None => {}
+                    None => {}
                     Some(other) => self.stack.push(other), // a `)` inside a backtick is a word
                 }
             }
@@ -1927,9 +1950,11 @@ impl SubstitutionContext {
     fn reads_past(&mut self, body: &[&str]) -> bool {
         let (depth, innermost, next_id) =
             (self.stack.len(), self.stack.last().copied(), self.next_id);
+        let carry_quotes = std::mem::replace(&mut self.carry_quotes, false);
         for line in body {
             self.read(&Line::of(line), &[]);
         }
+        self.carry_quotes = carry_quotes;
         let past = self.stack.len() == depth && self.stack.last().copied() == innermost;
         if past {
             self.next_id = next_id;
@@ -1971,6 +1996,10 @@ impl SubstitutionContext {
 /// header began it, and `readings` keeps it for the next (#8970). Where GNU bash 3.2.57, reading
 /// a later body for its brackets, parts from the other shells, the lines from there are read as
 /// it reads them, spending [`Readings::budget`].
+///
+/// Each context is read twice: with a quote a line leaves open ended at that line's end, and
+/// held open into the next, and the close's line is read again from where what the lines
+/// between opened has closed ([`closed_between`]).
 fn runs_after_its_close(
     header: &str,
     start: usize,
@@ -1980,7 +2009,7 @@ fn runs_after_its_close(
     contexts: &[SubstitutionContext],
     readings: &mut Readings,
 ) -> bool {
-    let Readings { memo, budget } = readings;
+    let Readings { memos, budget } = readings;
     // The close leaves a quote or a bracket of the header's open in this line alone, so
     // whether its pipeline goes on is read off its end as written.
     let goes_on = |text: &str| {
@@ -1990,9 +2019,19 @@ fn runs_after_its_close(
             || (text.ends_with('|') && !text.ends_with("||"))
     };
     // Whether the pipeline that a close on `after[k]`, at each of `closes`, goes on into runs
-    // the body.
-    let runs = |k: usize, closes: &[usize]| {
-        let mut tail = after[k].to_string();
+    // the body. The line is read from `cut` on, an empty word in place of what came before:
+    // what the lines between the body and the close left open (a quote, a bracket) has closed
+    // there, and joined to the header as written it would open again.
+    let runs = |k: usize, closes: &[usize], cut: usize| {
+        let mut tail = if cut == 0 {
+            after[k].to_string()
+        } else {
+            format!("''{}", after[k].chars().skip(cut).collect::<String>())
+        };
+        let closes: Vec<usize> = closes
+            .iter()
+            .map(|&at| if cut == 0 { at } else { at + 2 - cut })
+            .collect();
         let mut j = k;
         while j + 1 < after.len()
             && (goes_on(&tail)
@@ -2023,35 +2062,50 @@ fn runs_after_its_close(
     // where it falls, until the last of them closes: the reading every line had before #8970.
     // It is kept by no one, so each such reading spends the layout's `budget`, and one that
     // would spend past it is refused as a command too big to check.
-    let parted =
-        |mut ctx: SubstitutionContext, open: &[usize], mut k: usize, budget: &mut usize| {
-            while k < after.len() {
-                let Some(left) = budget.checked_sub(after[k].len() + 1) else {
-                    shellseg::met_a_string_too_deep();
+    let parted = |mut ctx: SubstitutionContext,
+                  open: &[usize],
+                  header_frames: &HashSet<usize>,
+                  mut k: usize,
+                  budget: &mut usize| {
+        while k < after.len() {
+            let Some(left) = budget.checked_sub(after[k].len() + 1) else {
+                shellseg::met_a_string_too_deep();
+                return true;
+            };
+            *budget = left;
+            let fresh = ctx.next_id;
+            let (_, closed) = ctx.read_closing(&Line::of(after[k]), &[]);
+            let here: Vec<usize> = open
+                .iter()
+                .filter_map(|id| closed.get(id).copied())
+                .collect();
+            if !here.is_empty() {
+                let cut = closed_between(&closed, header_frames, fresh);
+                if runs(k, &here, 0) || (cut > 0 && runs(k, &here, cut)) {
                     return true;
-                };
-                *budget = left;
-                let (_, closed) = ctx.read_closing(&Line::of(after[k]), &[]);
-                let here: Vec<usize> = open
-                    .iter()
-                    .filter_map(|id| closed.get(id).copied())
-                    .collect();
-                if !here.is_empty() {
-                    if runs(k, &here) {
-                        return true;
-                    }
-                    if open
-                        .iter()
-                        .all(|id| !ctx.stack.iter().any(|&(_, held)| held == *id))
-                    {
-                        return false;
-                    }
                 }
-                k += 1;
+                if open
+                    .iter()
+                    .all(|id| !ctx.stack.iter().any(|&(_, held)| held == *id))
+                {
+                    return false;
+                }
             }
-            false
-        };
-    contexts.iter().any(|ctx| {
+            k += 1;
+        }
+        false
+    };
+    // Each context is read two ways, the second adding to the first: a quote left open at the
+    // end of a line ended there, and held open into the next (as a line between the body and
+    // the close may hold one), each way with its own memo.
+    let mut ways = contexts.iter().flat_map(|ctx| {
+        [false, true].map(|carry_quotes| SubstitutionContext {
+            carry_quotes,
+            ..ctx.clone()
+        })
+    });
+    ways.any(|mut ctx| {
+        let memo = &mut memos[usize::from(ctx.carry_quotes)];
         // The substitutions open at the end of the header's line, by the id each is known by: a
         // line that closes one and opens another leaves as many open, but not the same ones.
         let open: Vec<usize> = ctx
@@ -2063,7 +2117,9 @@ fn runs_after_its_close(
         if open.is_empty() {
             return false;
         }
-        let mut ctx = ctx.clone();
+        // Every frame open at the end of the header's line: one opened after it is the lines
+        // between's own.
+        let header_frames: HashSet<usize> = ctx.stack.iter().map(|&(_, id)| id).collect();
         // How many of them are still open: they close innermost first, so the open ones are the
         // first this many.
         let mut still_open = open.len();
@@ -2081,7 +2137,8 @@ fn runs_after_its_close(
                 // Later heredocs' bodies, which the layout steps past and so does this reading:
                 // every shell but GNU bash 3.2.57 reads them as text. It reads them for their
                 // brackets, as reading them as command text does. Where that leaves open what
-                // was open, the two readings go on alike; where it does not, they part.
+                // was open, the two readings go on alike; where it does not, they part, and
+                // each is read: bash 3.2's from here, and the other shells' past the body.
                 let end = (k..after.len())
                     .find(|&j| !bodies[base + j])
                     .unwrap_or(after.len());
@@ -2092,26 +2149,30 @@ fn runs_after_its_close(
                         at: before.clone(),
                     };
                     settle(&mut waiting, memo, &next);
-                    return parted(before, &open, k, budget);
+                    if parted(before.clone(), &open, &header_frames, k, budget) {
+                        return true;
+                    }
+                    ctx = before;
                 }
                 k = end;
                 continue;
             }
             let target = open[still_open - 1];
             let key: CloseKey = (base + k, ctx.comments, ctx.stack.clone(), target);
-            let closed = match memo.get(&key) {
+            let (closed, fresh) = match memo.get(&key) {
                 // Read before, from this same point: nothing of the header's closes before that
                 // line.
                 Some(NextClose::Closes {
                     line,
                     closed,
+                    fresh,
                     after,
                 }) => {
                     k = line - base;
                     let next_id = ctx.next_id.max(after.next_id);
                     ctx = after.clone();
                     ctx.next_id = next_id;
-                    closed.clone()
+                    (closed.clone(), *fresh)
                 }
                 Some(next @ NextClose::Never) => {
                     let next = next.clone();
@@ -2122,17 +2183,29 @@ fn runs_after_its_close(
                     let (from, at) = (line - base, at.clone());
                     let next = next.clone();
                     settle(&mut waiting, memo, &next);
-                    return parted(at, &open, from, budget);
+                    if parted(at.clone(), &open, &header_frames, from, budget) {
+                        return true;
+                    }
+                    // The other shells step past that body, and the reading goes on from there.
+                    let next_id = ctx.next_id.max(at.next_id);
+                    ctx = at;
+                    ctx.next_id = next_id;
+                    k = (from..after.len())
+                        .find(|&j| !bodies[base + j])
+                        .unwrap_or(after.len());
+                    continue;
                 }
                 None => {
                     waiting.push(key);
-                    ctx.read_closing(&Line::of(after[k]), &[]).1
+                    let fresh = ctx.next_id;
+                    (ctx.read_closing(&Line::of(after[k]), &[]).1, fresh)
                 }
             };
             if closed.contains_key(&target) {
                 let next = NextClose::Closes {
                     line: base + k,
                     closed: closed.clone(),
+                    fresh,
                     after: ctx.clone(),
                 };
                 settle(&mut waiting, memo, &next);
@@ -2144,7 +2217,8 @@ fn runs_after_its_close(
                 .filter_map(|id| closed.get(id).copied())
                 .collect();
             if !here.is_empty() {
-                if runs(k, &here) {
+                let cut = closed_between(&closed, &header_frames, fresh);
+                if runs(k, &here, 0) || (cut > 0 && runs(k, &here, cut)) {
                     return true;
                 }
                 still_open = open
@@ -2162,6 +2236,24 @@ fn runs_after_its_close(
     })
 }
 
+/// Where on a close's line what the lines between the body and the close left open has closed
+/// (a quote, a bracket), just past it, or 0 where nothing they opened closes there: of the
+/// frames `closed` names, those opened before the line (`fresh` is the first id the line deals
+/// out) and not open at the end of the header's line. Joined to the header as written, what
+/// stood before would open it again, so the close's line is read from here too.
+fn closed_between(
+    closed: &HashMap<usize, usize>,
+    header_frames: &HashSet<usize>,
+    fresh: usize,
+) -> usize {
+    closed
+        .iter()
+        .filter(|&(id, _)| *id < fresh && !header_frames.contains(id))
+        .map(|(_, &at)| at + 1)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Where a reading of the lines after a header stands: the line it is about to read, whether
 /// it reads a comment as one, what it holds open, and the substitution it waits on, the
 /// innermost of the header's still open.
@@ -2175,12 +2267,15 @@ enum NextClose {
     Closes {
         line: usize,
         closed: HashMap<usize, usize>,
+        /// The first id that line dealt out: a frame with a lower one was open before it.
+        fresh: usize,
         after: SubstitutionContext,
     },
     /// The end of the text, the substitution still open.
     Never,
     /// A later heredoc's body, on `line`, that GNU bash 3.2.57 reads otherwise than the other
-    /// shells ([`SubstitutionContext::reads_past`]), and what is open where it begins.
+    /// shells ([`SubstitutionContext::reads_past`]), and what is open where it begins: bash
+    /// 3.2's reading is taken from there, and the other shells' goes on past the body.
     Parts {
         line: usize,
         at: SubstitutionContext,
@@ -2197,8 +2292,11 @@ type CloseMemo = HashMap<CloseKey, NextClose>;
 /// What every header's reading of the lines after it shares in one layout
 /// ([`runs_after_its_close`]).
 struct Readings {
-    /// Each reading, kept by where it stood.
-    memo: CloseMemo,
+    /// Each reading, kept by where it stood: one memo for the reading that ends a quote at the
+    /// end of its line, one for the reading that holds it open. A lookup costs the length of
+    /// what is held open, which one reading may let grow where the other does not, and an empty
+    /// map is asked nothing.
+    memos: [CloseMemo; 2],
     /// What the readings may still spend, in characters, past a later body that GNU bash 3.2.57
     /// reads otherwise than the other shells: a few times the command, so that a layout stays
     /// in time proportional to its length.
@@ -2436,7 +2534,7 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
         SubstitutionContext::new(false),
     ];
     let mut readings = Readings {
-        memo: CloseMemo::new(),
+        memos: [CloseMemo::new(), CloseMemo::new()],
         budget: PARTED_READINGS * cmd.len() + PARTED_FLOOR,
     };
     // Once a body the shells read differently has been met, the lines after it have two
@@ -2684,6 +2782,29 @@ pub fn lines_a_shell_runs(cmd: &str) -> String {
 /// on every reading of the text.
 pub fn lines_a_shell_runs_without_the_hedge(cmd: &str) -> String {
     shell_runs(cmd, false, false)
+}
+
+/// Each run of body lines a heredoc whose delimiter is quoted feeds a shell, and not only an
+/// interpreter of another language ([`LayoutLine::fed`], [`LayoutLine::expands`],
+/// [`LayoutLine::foreign`]), as one text: the scripts the shells on the line are handed, each as
+/// it is written.
+pub fn scripts_fed_to_a_shell(cmd: &str) -> Vec<String> {
+    if !cmd.contains("<<") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut run: Vec<String> = Vec::new();
+    for line in heredoc_layout(cmd) {
+        if line.body && line.fed && !line.expands && !line.foreign {
+            run.push(line.text);
+        } else if !run.is_empty() {
+            out.push(std::mem::take(&mut run).join("\n"));
+        }
+    }
+    if !run.is_empty() {
+        out.push(run.join("\n"));
+    }
+    out
 }
 
 /// The body lines read as commands only as a hedge ([`lines_a_shell_runs_without_the_hedge`]),
