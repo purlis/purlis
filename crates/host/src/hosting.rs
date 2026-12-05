@@ -4567,7 +4567,9 @@ impl session::Host for Hosting {
                     self.code().program_starting(&projects)?;
                 }
                 match start.kind {
-                    ProgramKind::Harness | ProgramKind::Shell => self.start(*start, peer).await,
+                    ProgramKind::Harness | ProgramKind::Shell | ProgramKind::Probe => {
+                        self.start(*start, peer).await
+                    }
                     ProgramKind::Browser => self.start_browser(*start, peer).await,
                 }
             }
