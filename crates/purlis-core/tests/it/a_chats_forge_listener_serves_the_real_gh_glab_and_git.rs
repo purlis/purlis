@@ -1404,6 +1404,7 @@ fn gh_pr_merge_where_the_base_has_a_merge_queue_is_refused_naming_the_enqueue_th
                         purlis_core::mergehold::Repo::try_from("acme/app").unwrap(),
                         1,
                         purlis_core::mergehold::LandAs::Enqueue,
+                        purlis_core::mergehold::HeadSha::try_from(head.as_str()).unwrap(),
                     )],
                     "enforce: the person was not asked to enqueue #1: {text}"
                 );
