@@ -478,3 +478,56 @@ fn gh_pr_merge_with_its_input_as_one_variable_raises_one_ask_that_names_it() {
     assert!(held.said.contains("Ask 41"), "{}", held.said);
     assert_eq!(*asked.0.lock().unwrap(), [seven()], "one ask");
 }
+
+/// What `gh pr merge` sends where the base lands through a merge queue (#8678): auto-merge, its
+/// input as one `$input` variable, whatever strategy it was given. Auto-merge is never held or
+/// carried (#8766), in `enforce` or `log`, so the chat is told the route that does reach the
+/// person: an `enqueuePullRequest` pinned to the head, held as an Ask under `enforce` and carried
+/// under `log`. It used to hear only "ask to enqueue it", with no request named.
+#[test]
+fn gh_pr_merge_on_a_merge_queue_is_refused_naming_the_pinned_enqueue_and_nobody_is_asked() {
+    use purlis_core::enforcement::Mode;
+    use purlis_core::forge::mergestance::PolicyMergeStance;
+    purlis_core::unsteered!();
+    for mode in [Mode::Enforce, Mode::Log] {
+        let asked = Arc::new(Asked::default());
+        let sink = Arc::clone(&asked);
+        let s = Scene::tuned(Pulls, move |proxy| {
+            proxy
+                .with_held(Box::new(Sink(sink)))
+                .with_merge_stance(Arc::new(PolicyMergeStance::reading(
+                    move || mode,
+                    |_, _| {},
+                )))
+        });
+        let out = s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(
+                "mutation PullRequestAutoMerge($input:EnablePullRequestAutoMergeInput!)\
+                 {enablePullRequestAutoMerge(input: $input){clientMutationId}}",
+                serde_json::json!({
+                    "input": { "pullRequestId": "PR_kwDO_1", "mergeMethod": "MERGE" }
+                }),
+            ),
+        );
+        let Outcome::Held(held) = &out else {
+            panic!("{mode:?}: not refused with a reason: {out:?}");
+        };
+        assert_eq!(held.refusal, Refusal::Merge, "{mode:?}");
+        assert!(
+            held.said.contains("Nobody was asked"),
+            "{mode:?}: {}",
+            held.said
+        );
+        for named in ["enqueuePullRequest", "expectedHeadOid", "gh api graphql"] {
+            assert!(
+                held.said.contains(named),
+                "{mode:?}: the refusal does not name {named}: {}",
+                held.said
+            );
+        }
+        assert!(asked.0.lock().unwrap().is_empty(), "{mode:?}: asked");
+    }
+}
