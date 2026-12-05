@@ -277,6 +277,12 @@ pub struct Spy {
     pub refuse_lowered: std::sync::atomic::AtomicBool,
     /// Plain starts refused.
     pub refuse_plain: std::sync::atomic::AtomicBool,
+    /// This many next starts refused, of either kind.
+    pub refuse_next: std::sync::atomic::AtomicUsize,
+    /// Every start asked for, refused ones too.
+    pub tried: std::sync::atomic::AtomicUsize,
+    /// Set by a test that finds its work spinning: the next start panics, ending the work.
+    pub poisoned: std::sync::atomic::AtomicBool,
 }
 
 impl Spy {
@@ -337,6 +343,18 @@ impl purlis_core::sweep::queue::Spawner for Spy {
         _said_most: usize,
     ) -> std::io::Result<Box<dyn purlis_core::sweep::queue::Running>> {
         use std::sync::atomic::Ordering;
+        let tried = self.tried.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(
+            !self.poisoned.load(Ordering::SeqCst),
+            "the work spun: {tried} starts asked for with the clock standing still"
+        );
+        if self
+            .refuse_next
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+        }
         let words = purlis_core::sweep::queue::words(&command);
         let wrapped = std::env::current_exe()
             .map(|exe| words.first() != Some(&exe.into_os_string()))
