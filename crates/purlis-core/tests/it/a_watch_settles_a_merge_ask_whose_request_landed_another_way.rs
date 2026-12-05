@@ -352,6 +352,10 @@ fn a_merge_request_merged_into_another_target_on_gitlab_is_asked_again_there() {
         })]
     );
     let left: Vec<MergeKey> = holds.every().into_iter().map(|one| one.key).collect();
-    assert_eq!(left, [moved], "asked again into the new target, not settled");
+    assert_eq!(
+        left,
+        [moved],
+        "asked again into the new target, not settled"
+    );
     assert_eq!(unspent, Vec::<String>::new());
 }
