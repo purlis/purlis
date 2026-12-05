@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796471840686,
+  "lastUpdate": 1796490742422,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69972,6 +69972,48 @@ window.BENCHMARK_DATA = {
             "value": 102.00245799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.173, 101.788, 102.002, 102.326, 102.345 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ec174986759efd7004929869583f91fdcc788b78",
+          "message": "Forge proxy: carry requiresStrictStatusChecks and the rollup's context counts, so gh pr status works (#9041) (#9080)\n\nThe person ruled on 2026-12-05 to carry one field of a branch protection rule:\na chat's GraphQL may read Ref.branchProtectionRule { requiresStrictStatusChecks }\non a ref of its own repo (never on a pull request's head, which may be a fork's),\nplus checkRunCount, checkRunCountsByState, statusContextCount and\nstatusContextCountsByState on a status rollup's contexts. Every other field of a\nprotection rule stays refused as GraphqlFieldNotCarried.\n\nThe listener test now requires gh pr status to succeed and lets no refusal\nthrough. The fake forge answers branchProtectionRule as null (it keeps no rule)\nand models the review-requested: search qualifier gh pr status sends.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92HW61D09ZWFRH80G5QWTBR\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T16:26:18Z",
+          "tree_id": "4f6db2573c3932be6f6a8deab31462d3e141f8d3",
+          "url": "https://github.com/purlis/purlis/commit/ec174986759efd7004929869583f91fdcc788b78"
+        },
+        "date": 1796490732978,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5621055,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.562, 0.562, 0.571, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.371198500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.338, 16.353, 16.371, 16.406, 16.419 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.091934,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.843, 101.262, 102.092, 102.111, 102.271 ms"
           }
         ]
       }
