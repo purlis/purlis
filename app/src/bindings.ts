@@ -8670,7 +8670,8 @@ at: string | null; cause: string; protection: StartProtection | null } |
 { kind: "ask_raised"; at: string | null; ask: string } | 
 /**
  *  The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
- *  settled, `already_queued` or `already_merged`; and by whom: `window`, `inbox` or `forge`.
+ *  settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
+ *  `inbox` or `forge`.
  */
 { kind: "ask_answered"; at: string | null; ask: string; answer: string; by: string } | 
 /**
