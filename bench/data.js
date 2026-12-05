@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796441356130,
+  "lastUpdate": 1796443983632,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69552,6 +69552,48 @@ window.BENCHMARK_DATA = {
             "value": 103.1712655,
             "unit": "ms",
             "extra": "median of 5 runs: 100.219, 102.342, 103.171, 103.383, 103.936 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3f782474e62570265d0e457df43e1267246c5ed8",
+          "message": "CI: the apt wrapper repairs a dpkg left interrupted and tries again, and names dpkg, not the mirror (#8999) (#9004)\n\nAn install cut off by its limit left dpkg mid-unpack; the repair after it found the\ncut-off dpkg still holding the lock, and the second attempt's update refused with\n\"dpkg was interrupted\". The step then blamed the mirrors, which had answered in 4 s\n(job 145213642048). Now an attempt apt-get refuses so runs dpkg --configure -a once\nand runs again, while the step has time for it; when dpkg stays interrupted the\nerror says so and does not blame the mirror. Real mirror failures keep the fallback.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M915BJYNTBQC9C6TAPFNDMND\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T03:35:07Z",
+          "tree_id": "6d9cc06d548bc0ec90850df9d864f047ff8569b3",
+          "url": "https://github.com/purlis/purlis/commit/3f782474e62570265d0e457df43e1267246c5ed8"
+        },
+        "date": 1796443972843,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6891985,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.661, 0.670, 0.689, 0.693, 0.697 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6095075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.347, 16.465, 16.610, 16.679, 16.754 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.51165,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.271, 101.433, 101.512, 101.571, 101.821 ms"
           }
         ]
       }
