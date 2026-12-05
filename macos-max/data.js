@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796466420541,
+  "lastUpdate": 1796468201210,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -10866,6 +10866,126 @@ window.BENCHMARK_DATA = {
             "value": 136,
             "unit": "ms",
             "extra": "median of 10 switches: 146, 124, 136, 129, 141, 144, 122, 126, 141, 136 ms; worst 146 ms; commit 84787ed0e99f1db620c0ce38f75e0a06323abe8b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ab8a4088cc727d51824f990e2c1a7cf7adedbf42",
+          "message": "Repos view M2b: the carriers, their commands, and a change's branch never merged alone (#8168) (#8964)\n\n* Repos view M2b: red tests for the carriers and the three-carrier refusal (#8168)\n\neach_act_calls_its_carrier (vitest over actions.ts' act table), push_never_creates_a_commit,\na_change_s_branch_offers_land_the_change_and_refuses_merge_alone, the check's page, Wire again\nand Pull N commits, over stubs that do nothing yet.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the carriers, their commands, and a change's branch never merged alone (#8168)\n\nactions.ts: REPOS_ACTS, one table from each Repos act (the core's NeedsAct verbs and the menu's)\nto its Does; six verbs, pushCommits, pullCommits, wireAgain, openCheck, mergeWhenChecksPass and\nlandChange, each carried by a command of its own (reposacts.rs, window-only); the acts whose\ncommands are not built are mapped in REPOS_ACTS_NOT_YET and offered on no row.\n\nR-611: provenance::merge_alone_refused, read by worktree::merge_at (mergeWorktree and the task's\nmerge) and before Merge when checks pass asks the forge, with spec.md's words.\n\nPush N commits is purlis worktree push and never commits.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the self-review's fixes (#8168)\n\n- Wire again confines the folder to the workspace before writing (a link out is refused).\n- Pull N commits puts the clone back when its rebase stops: the window has no Continue/Abort.\n- Merge when checks pass runs in the repo's turn and is pinned to the folder's own commit.\n- The refusal fails closed on a change store that cannot be listed, and a member that landed\n  with its change is no change's any more (the row and the refusal both).\n- onePerPiece's doc back on it; two refusals say what to do; the changelog names the carriers.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the delta review's fixes (#8168)\n\n- Core tests for the R-611 refusal: provenance's words and None elsewhere, and an it test\n  where worktree::merge and merge_at both refuse a member's folder and leave main unmoved.\n- Merge when checks pass behind a forge seam (AutoMergeForge), tested with a fake: pinned to\n  the commit the row showed (passed from the window), only an open request, each answer's words.\n- Wire again confines the folder per guest::wire's contract (worktree::confined).\n- No contraction in See check's refusal; doc nits on checks_page, merge_piece, request: u32.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: bindings regenerated, the not-yet acts cite #7990 (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the second delta review's fixes (#8168)\n\n- Pull refuses a clone already stopped before the press, and puts back only its own update.\n- A change record the store refuses fails the merge closed, naming the file.\n- worktree::confined has core tests, and the git dir the folder's .git names (gitdir, then\n  commondir) must be the workspace clone's own .git; wire writes only inside it.\n- Merge when checks pass reads the forge with the repo's turn free and holds it only for the\n  ask; a differing head is said for both directions.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: confined answers the exclude file it checked, and the wire writes there (#8168)\n\n- worktree::confined: the gitdir the folder's .git names is within the workspace; its\n  commondir equals the clone's own .git as written, never resolved; the clone's\n  info/exclude is checked down to the file and answered (Confined { folder, exclude }).\n- guest::wire_to writes the exclude block only to the file it is handed; Wire again uses it.\n- Tests: a commondir through a link, a linked .git/info, a gitdir outside leading back,\n  and the handed file is the one written.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the gitdir and commondir are held to what the filesystem resolves (#8168)\n\n- worktree::confined: each of the gitdir and commondir must resolve on disk to the path it\n  folds to (rebased onto the plane as given), so the directory checked is the one git uses;\n  git's own relative pointers pass.\n- guest::wire_to hands the checked exclude file to each exclude write of the wire\n  (register_excludes, settle_block) explicitly; the thread-local pin is gone.\n- Tests: a gitdir and a commondir with a link before a '..', and git's relative pointers.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: confined reads the .git file and commondir as git does (#8168)\n\n- The literal 'gitdir: ' prefix; only trailing \\n and \\r stripped; a pointer with white space at\n  either end, or another line, is refused rather than trimmed.\n- A commondir that cannot be read or is not UTF-8 is refused, not taken as none.\n- Tests: a .git pointer ending in a space, a commondir ending in or starting with a space, and a\n  non-UTF-8 commondir, each red against the trimming reading.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: confined's doc wrapped as the lines around it (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T09:41:30Z",
+          "tree_id": "d71447b1d52b08198eda2c59871646b5b7ed10ee",
+          "url": "https://github.com/purlis/purlis/commit/ab8a4088cc727d51824f990e2c1a7cf7adedbf42"
+        },
+        "date": 1796468190530,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 41, 43, 43, 43, 39, 37, 37, 40 ms; worst 47 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 43, 42, 40, 44, 46, 43, 42, 45, 44 ms; worst 57 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 53, 52, 49, 51, 50, 51, 47, 52, 46 ms; worst 55 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 46, 51, 48, 49, 53, 49, 51, 48, 52 ms; worst 53 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 41, 38, 53, 36, 37, 36, 41, 36, 45 ms; worst 60 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 308.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 306, 306, 303, 324, 308, 312, 309, 299, 313, 309 ms; worst 324 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 50, 45, 51, 40, 45, 40, 51, 43, 46 ms; worst 51 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 122, 131, 117, 141, 136, 129, 126, 129, 128 ms; worst 141 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 44, 40, 43, 39, 43, 44, 43, 37, 54 ms; worst 54 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 38, 39, 37, 37, 38, 40, 38, 40, 37 ms; worst 40 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 43, 43, 43, 44, 42, 45, 43, 43 ms; worst 46 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 37, 40, 43, 39, 43, 40, 43, 40, 42 ms; worst 58 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 38, 42, 48, 47, 44, 50, 41, 49, 49 ms; worst 50 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 261.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 263, 262, 255, 256, 258, 266, 259, 275, 261, 262 ms; worst 275 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 38, 50, 48, 41, 38, 50, 41, 51, 49 ms; worst 51 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 135.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 127, 129, 144, 128, 142, 147, 152, 126, 144, 119 ms; worst 152 ms; commit ab8a4088cc727d51824f990e2c1a7cf7adedbf42, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
