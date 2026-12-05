@@ -4,12 +4,13 @@
 //! **GitHub's issue search query, as the fake models it** (spec-verified-forge §3.3): the one
 //! matcher REST's `search/issues` and GraphQL's `search(type: ISSUE)` (A2b) both read a `q` with.
 //!
-//! It models `repo:`, `is:issue`, `is:pr` (`is:pull-request`), `is:open`, `is:closed`, `state:`,
-//! `label:` (a comma is either label, two qualifiers are both) and `author:` (`@me` too), each
-//! qualifier joined by AND, and a quoted value (`label:"good first issue"`). Anything else (a free
-//! word, `in:`, a negated `-qualifier`, `is:merged`, a query naming no `repo:`) is a term it does
-//! not model, which the caller answers with the unknown-path rule, never with a list GitHub would
-//! not send.
+//! It models `repo:`, `is:issue`, `is:pr` (`is:pull-request`), `type:issue`, `type:pr`, `is:open`,
+//! `is:closed`, `state:`, `label:` (a comma is either label, two qualifiers are both) and `author:`
+//! (`@me` too), each qualifier joined by AND, a quoted value (`label:"good first issue"`), and a
+//! group (`( is:open ) repo:acme/app`, as gh 2.106 sends `gh issue list --search`), which with no
+//! operator is only more AND. Anything else (a free word, `in:`, a negated `-qualifier`,
+//! `is:merged`, a query naming no `repo:`) is a term it does not model, which the caller answers
+//! with the unknown-path rule, never with a list GitHub would not send.
 
 use super::model::{Item, State};
 
@@ -51,6 +52,11 @@ impl Search {
         let mut unsearchable = false;
         let mut repo = false;
         for term in &terms {
+            // A group's parenthesis, as a term of its own: no operator is modelled, so a group
+            // joins its terms by AND as the rest of the query does.
+            if term == "(" || term == ")" {
+                continue;
+            }
             let Some((key, value)) = term.split_once(':').filter(|_| !term.starts_with('-')) else {
                 unmodelled.push(term.clone());
                 continue;
@@ -61,8 +67,8 @@ impl Search {
                     repo = true;
                     unsearchable |= !v.eq_ignore_ascii_case(REPO);
                 }
-                ("is", "issue") => search.pulls.push(false),
-                ("is", "pr" | "pull-request") => search.pulls.push(true),
+                ("is" | "type", "issue") => search.pulls.push(false),
+                ("is", "pr" | "pull-request") | ("type", "pr") => search.pulls.push(true),
                 ("is" | "state", "open") => search.states.push(State::Open),
                 ("is" | "state", "closed") => search.states.push(State::Closed),
                 ("label", v) if !v.is_empty() => search.labels.push(
@@ -138,6 +144,18 @@ mod tests {
         assert_eq!(
             search.labels,
             [vec!["good first issue".to_owned(), "bug".to_owned()]]
+        );
+    }
+
+    #[test]
+    fn gh_2_106s_group_and_type_qualifier_are_read_as_and() {
+        assert_eq!(
+            Search::parse("( is:open ) repo:acme/app state:open type:issue"),
+            Ok(Search {
+                pulls: vec![false],
+                states: vec![State::Open, State::Open],
+                ..Search::default()
+            })
         );
     }
 

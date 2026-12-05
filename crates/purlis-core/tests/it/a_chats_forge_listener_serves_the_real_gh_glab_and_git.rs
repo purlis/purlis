@@ -679,7 +679,7 @@ fn gh_searches_the_chats_own_issues_through_the_socket() {
     }
     let s = setup();
     seed_a_pull_request_and_an_issue(&s.forge);
-    let mut refused = Vec::new();
+    let mut unanswered = Vec::new();
     for args in [
         vec!["search", "issues", "--repo", "acme/app", "--state", "open"],
         vec![
@@ -691,15 +691,15 @@ fn gh_searches_the_chats_own_issues_through_the_socket() {
             "is:open",
         ],
     ] {
-        let (_, text) = s.gh(&args);
-        if text.contains("purlis refused") {
-            refused.push(format!("gh {}: {}", args.join(" "), text.trim()));
+        let (ok, text) = s.gh(&args);
+        if !ok || !text.contains("An issue") {
+            unanswered.push(format!("gh {}: {}", args.join(" "), text.trim()));
         }
     }
     assert!(
-        refused.is_empty(),
-        "the proxy refused a search of the chat's own repo:\n{}\n--- seen:\n{}",
-        refused.join("\n"),
+        unanswered.is_empty(),
+        "a search of the chat's own repo did not answer its issue:\n{}\n--- seen:\n{}",
+        unanswered.join("\n"),
         requests_seen(&s)
     );
     s.assert_clean();
@@ -719,9 +719,10 @@ fn gh_search_code_is_refused_even_on_the_chats_own_repo() {
         vec!["search", "code", "--repo", "acme/app", "fix"],
         vec!["api", "search/code?q=fix+repo:acme/app"],
     ] {
+        let before = s.refusals();
         let (ok, text) = s.gh(&args);
         assert!(
-            !ok && text.contains("purlis refused"),
+            !ok && s.refusals() > before && text.contains("doesn't carry this request"),
             "gh {}: {text}\n--- seen:\n{}",
             args.join(" "),
             requests_seen(&s)

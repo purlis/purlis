@@ -143,6 +143,75 @@ fn an_issue_or_commit_search_not_scoped_to_the_chats_repo_alone_is_refused() {
     }
 }
 
+/// What gh 2.106's `gh issue list -R acme/app --search is:open` sends (#8081), as the listener
+/// test saw it: the person's words in a group of their own.
+const GH_2_106_ISSUE_SEARCH: &str = "fragment issue on Issue {number,title,url,state,updatedAt,labels(first:100){nodes{id,name,description,color},totalCount},stateReason}query IssueSearch($repo: String!, $owner: String!, $type: SearchType!, $limit: Int, $after: String, $query: String!) {\n\t\t\trepository(name: $repo, owner: $owner) {\n\t\t\t\thasIssuesEnabled\n\t\t\t}\n\t\t\tsearch(type: $type, last: $limit, after: $after, query: $query) {\n\t\t\t\tissueCount\n\t\t\t\tnodes { ...issue }\n\t\t\t\tpageInfo {\n\t\t\t\t\thasNextPage\n\t\t\t\t\tendCursor\n\t\t\t\t}\n\t\t\t}\n\t\t}";
+
+fn issue_search(s: &Scene, q: &str) -> Outcome {
+    s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            GH_2_106_ISSUE_SEARCH,
+            serde_json::json!({"limit": 30, "owner": "acme", "query": q, "repo": "app", "type": "ISSUE"}),
+        ),
+    )
+}
+
+#[test]
+fn gh_2_106s_grouped_issue_search_of_the_chats_repo_is_carried() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        "( is:open ) repo:acme/app state:open type:issue",
+        "( flaky story label:\"needs review\" ) repo:acme/app type:issue",
+        "repo:acme/app ( ( is:open ) )",
+    ] {
+        let out = issue_search(&s, q);
+        assert!(forwarded(&out), "{q}: {out:?}");
+        let target = format!("/search/issues?q={}", q.replace(' ', "+"));
+        let out = get(&s, &target);
+        assert!(forwarded(&out), "{target}: {out:?}");
+    }
+}
+
+#[test]
+fn a_group_that_holds_the_repo_or_could_widen_the_search_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        // The repo inside a group, or no repo outside one.
+        "( repo:acme/app ) is:open",
+        "( is:open )",
+        // A parenthesis joined to a word, or inside a quote.
+        "(is:open) repo:acme/app",
+        "( is:open) repo:acme/app",
+        "-( is:open ) repo:acme/app",
+        "\"(x\" repo:acme/app",
+        "label:\"a)\" repo:acme/app",
+        // Unbalanced.
+        "( is:open repo:acme/app",
+        "is:open ) repo:acme/app",
+        ") is:open ( repo:acme/app",
+        // An operator or a qualifier that names other repos, in a group as anywhere.
+        "( is:open OR is:closed ) repo:acme/app",
+        "( a or b ) repo:acme/app",
+        "( org:acme ) repo:acme/app",
+        "( -repo:acme/app ) repo:acme/app",
+        "( repo:acme/other ) repo:acme/app",
+    ] {
+        let out = issue_search(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        let target = format!(
+            "/search/issues?q={}",
+            q.replace(' ', "+").replace('"', "%22")
+        );
+        let out = get(&s, &target);
+        assert!(is_refused(&out, Refusal::OtherRepo), "{target}: {out:?}");
+    }
+}
+
 /// #8399: a chat lists its own repo's issues with the filters GitHub documents for
 /// `GET /repos/{owner}/{repo}/issues`, each of which only narrows the list.
 #[test]
