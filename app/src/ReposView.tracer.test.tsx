@@ -124,6 +124,8 @@ function typed(): { model: ReposModel; event: ReposModelChanged } {
     // A reason of every kind on each row (F2.1), one with its act: each row the app sends is
     // read against the typed row it is least unlike, whatever its state.
     reasons: EVERY_REASON,
+    // The commit its listing read (#8995): a row on no branch is sent none.
+    last_commit: { sha: "9f31e19d", subject: "Retry once", at: "2026-11-28T18:00:00Z" },
   }));
   const model = aModel([
     aWorkspace([aRepo("api", rows)], { kind: "reading", done: 4, of: 7 }),

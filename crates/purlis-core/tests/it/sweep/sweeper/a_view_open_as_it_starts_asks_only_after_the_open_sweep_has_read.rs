@@ -56,6 +56,7 @@ fn a_view_open_as_it_starts_asks_only_after_the_open_sweep_has_read() {
             branch: Some("fix".to_owned()),
             path: plane.path().join("workspaces/alpha/.worktrees/api/fix"),
             gone: false,
+            last_commit: None,
         }],
     );
     kept.save(data.path(), plane.path()).unwrap();

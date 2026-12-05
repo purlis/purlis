@@ -276,7 +276,12 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         },
         untouched_since: None,
         owner: None,
-        last_commit: None,
+        // As the sweep's listing read it from the clone's files (#8995), shown only where it is
+        // the tip the needs pass judged its checks at, so the commit a row shows, and Merge
+        // when checks pass is pinned to, is the one its checks are about.
+        last_commit: listed.last_commit.clone().filter(|commit| {
+            seen.needs.get(folder).and_then(|read| read.tip.as_deref()) == Some(commit.sha.as_str())
+        }),
         request: None,
         ahead: None,
         behind: None,
@@ -360,9 +365,11 @@ fn needs_of(
 ///
 /// **The tip** is the commit the folder's listed branch is at in the repo's clone, the one its
 /// listing came from, read from git's own files ([`purlis_core::glrefresh::tip_of`]), never
-/// through the folder's own `.git`: the recorded CI stands for an open request's checks only
-/// where it is about that commit (#8855). A clone reached through a link out of its workspace
-/// gives none, as the listing reads none from it (#9071).
+/// through the folder's own `.git`, and read again at each pass, so a listing kept from earlier
+/// never stands for it: the recorded CI stands for an open request's checks only where it is
+/// about that commit (#8855), and a row shows its listed commit only where it is this one
+/// (#8995, [`row`]). A clone reached through a link out of its workspace gives none, as the
+/// listing reads none from it (#9071).
 ///
 /// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
 /// document, and each mirrored root as one, never a fact per file, named without reading any
