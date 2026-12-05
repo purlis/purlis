@@ -42,24 +42,37 @@ fn every_channel_uploads_its_weekly_manifest_with_its_manifest_after_its_assets(
     }
 }
 
-/// **A dev publish uploads the build's own manifest with `dev.json`, after its assets** (#8650):
-/// the name `Channel::release_endpoint` reads on the `dev` release, so a desktop the channel
-/// has moved past still finds its own version's runner image.
+/// **A dev publish uploads the build's own manifest after its assets and before `dev.json`**
+/// (#8650, #8711): the name `Channel::release_endpoint` reads on the `dev` release, so a desktop
+/// the channel has moved past still finds its own version's runner image. It goes up on its own
+/// first, so a run that dies between the uploads never leaves `dev.json` naming a build whose
+/// own manifest is missing.
 #[test]
-fn a_dev_publish_uploads_its_own_manifest_with_the_channels() {
+fn a_dev_publish_uploads_its_own_manifest_after_its_assets_and_before_the_channels() {
     let workflow = release_yml();
-    let manifests = format!(
-        "tools/replace-release-assets.sh {DEV_TAG} dist/{} dist/{} dist/{}",
-        Channel::Dev.manifest(),
-        Channel::Dev.weekly_manifest(),
+    let own = format!(
+        "tools/replace-release-assets.sh {DEV_TAG} dist/{}\n",
         Channel::Dev.release_manifest("$VERSION"),
     );
-    let at = workflow
-        .find(&manifests)
-        .unwrap_or_else(|| panic!("release.yml has no `{manifests}`"));
+    let channels = format!(
+        "tools/replace-release-assets.sh {DEV_TAG} dist/{} dist/{}",
+        Channel::Dev.manifest(),
+        Channel::Dev.weekly_manifest(),
+    );
     let assets = format!("tools/replace-release-assets.sh {DEV_TAG} \"${{assets[@]}}\"");
+    let own_at = workflow
+        .find(&own)
+        .unwrap_or_else(|| panic!("release.yml has no `{}` on a line of its own", own.trim_end()));
+    let channels_at = workflow
+        .find(&channels)
+        .unwrap_or_else(|| panic!("release.yml has no `{channels}`"));
     assert!(
-        workflow[..at].rfind(&assets).is_some(),
+        workflow[..own_at].rfind(&assets).is_some(),
         "the dev build's own manifest is uploaded before the assets it names"
+    );
+    assert!(
+        own_at < channels_at,
+        "the dev build's own manifest is uploaded after `dev.json`, so a run that dies between \
+         them leaves the channel naming a build whose own manifest is missing"
     );
 }
