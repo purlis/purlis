@@ -107,6 +107,15 @@ fn repository_administration_is_refused_to_read_and_to_write() {
         ("GET", "api.github.com", "/repos/acme/app/hooks"),
         ("POST", "api.github.com", "/repos/acme/app/keys"),
         ("GET", "api.github.com", "/repos/acme/app/actions/secrets"),
+        // A repo's Actions variables, read too (#8078): their values are the repo's settings,
+        // which GitHub gives only to its Variables permission. Carrying a read of one waits for
+        // the person's ruling.
+        ("GET", "api.github.com", "/repos/acme/app/actions/variables"),
+        (
+            "GET",
+            "api.github.com",
+            "/repos/acme/app/actions/variables/BUDGET_RUN_RUNNER",
+        ),
         (
             "PUT",
             "api.github.com",

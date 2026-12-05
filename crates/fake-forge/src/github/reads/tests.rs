@@ -172,6 +172,34 @@ fn a_label_list_with_a_comma_matches_either_and_two_label_qualifiers_both() {
 }
 
 #[test]
+fn a_milestone_qualifier_matches_by_the_milestones_quoted_title() {
+    // What `gh issue list --milestone "M66 · UI system"` searches for (#8084).
+    let fx = Fx::new();
+    fx.call("POST", "milestones", &json!({"title": "M66 · UI system"}));
+    fx.call("POST", "milestones", &json!({"title": "M12"}));
+    fx.call("POST", "issues", &json!({"title": "a", "milestone": 1}));
+    fx.call("POST", "issues", &json!({"title": "b", "milestone": 2}));
+    fx.call("POST", "issues", &json!({"title": "c"}));
+
+    assert_eq!(
+        numbers(
+            &fx.search("repo:acme/app+milestone:%22M66+%C2%B7+UI+system%22")
+                .body["items"]
+        ),
+        [1]
+    );
+    assert_eq!(
+        numbers(&fx.search("repo:acme/app+milestone:m12+type:issue").body["items"]),
+        [2]
+    );
+    assert_eq!(
+        numbers(&fx.search("repo:acme/app+milestone:M13").body["items"]),
+        Vec::<u64>::new()
+    );
+    fx.no_unknown();
+}
+
+#[test]
 fn search_issues_sorts_orders_and_pages_with_a_link_on_search() {
     let fx = Fx::new();
     fx.open_issue("a");
