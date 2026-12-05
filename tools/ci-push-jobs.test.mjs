@@ -13,11 +13,17 @@ import { fileURLToPath } from "node:url";
 
 import {
   LISTED,
+  MERGE_GROUP,
+  NIGHTLY_CACHES,
+  ON_PUSH,
+  PULL_REQUEST,
   REQUIRED_CHECKS,
   REQUIRED_ELSEWHERE,
   evaluate,
   jobsOf,
   onPush,
+  queueChecks,
+  queueVerdict,
   requiredDrift,
   sortJobs,
 } from "./ci-push-jobs.mjs";
@@ -279,16 +285,16 @@ test("ci.yml's standings are the ones this ticket read", () => {
   const ids = (list) => list.map((job) => job.id).sort();
   assert.deepEqual(ids(sorted.listed), Object.keys(LISTED).sort());
   // The macOS leg runs in `outcome-bars.yml` since 2026-11-26, so `ci`'s run (which `release.yml`
-  // and `tools/land.mjs` read) no longer holds it; the Linux leg is required through its carrier
-  // since #5277.
+  // and `tools/land.mjs` read) no longer holds it. Since #9069 a push runs neither the Linux leg
+  // nor Pool setup's run nor the Rust parts: the merge group's run of the same commit passed them,
+  // and `queue-verdict` carries that into the push's run.
   assert.ok(!ids([...sorted.evidence, ...sorted.reached, ...sorted.required]).includes("outcome-bars"));
-  assert.ok(ids(sorted.reached).includes("outcome-bars-linux"));
-  assert.ok(ids(sorted.required).includes("outcome-bars-linux-checks"));
-  // Pool setup's run on Docker is required through its carrier since #5176.
-  assert.ok(ids(sorted.reached).includes("pool-setup-scenario"));
-  assert.ok(ids(sorted.required).includes("pool-setup-scenario-checks"));
-  assert.ok(ids(sorted.reached).includes("rust"));
+  for (const id of ["outcome-bars-linux", "outcome-bars-linux-checks", "pool-setup-scenario", "pool-setup-scenario-checks", "rust", "rust-checks"]) {
+    assert.ok(ids(sorted.absent).includes(id), `${id} is skipped on a push`);
+  }
+  assert.ok(ids(sorted.reached).includes("rust-build"));
   assert.ok(ids(sorted.required).includes("parity"));
+  assert.ok(ids(sorted.required).includes("remote-parity"));
   assert.ok(!("parity" in LISTED));
   assert.ok(ids(sorted.absent).includes("fedora"));
 });
@@ -297,5 +303,106 @@ test("the tools' tests, this one among them, run in a job a required check reads
   const jobs = jobsOf(readFileSync(CI, "utf8"));
   const web = jobs.find((job) => job.id === "web");
   assert.ok(web.text.includes('node --test "../tools/*.test.mjs"'));
-  assert.ok(sortJobs(readFileSync(CI, "utf8"), { required: REQUIRED_CHECKS, listed: LISTED }).reached.some(({ id }) => id === "web"));
+  // A pull request's and a merge group's run read it; a push leaves it to the queue (#9069).
+  const checks = jobs.find((job) => job.id === "web-checks");
+  assert.ok(REQUIRED_CHECKS.includes(checks.name));
+  assert.ok(checks.reads.includes("web"));
+  assert.ok(queueChecks(readFileSync(CI, "utf8")).includes(checks.name));
+});
+
+// **A push to main runs only what the merge queue did not (#9069, ADR 0127 as amended
+// 2026-12-05).** The push is the merge group's own commit, already run by the queue, so it runs
+// the jobs named in `ON_PUSH` and no other: a new job starts out skipped on a push, and one that
+// stops running on it has to leave the list. Each is there for a reason the list says.
+test("the jobs of ci.yml that run on a push to main are exactly ON_PUSH", () => {
+  const jobs = jobsOf(readFileSync(CI, "utf8"));
+  assert.deepEqual(
+    jobs.filter(onPush).map((job) => job.id).sort(),
+    Object.keys(ON_PUSH).sort(),
+  );
+  for (const [id, reason] of Object.entries(ON_PUSH)) assert.ok(reason.length >= 40, `${id}: say why it runs on a push`);
+});
+
+test("a pull request's and a merge group's run are what they were: only a push is slimmed", () => {
+  for (const job of jobsOf(readFileSync(CI, "utf8"))) {
+    if (job.if === undefined) continue;
+    // The clause that slims the push is the only part of an `if:` that names a push.
+    const without = job.if.replace(/github\.event_name != 'push' && /, "");
+    for (const facts of [PULL_REQUEST, MERGE_GROUP]) {
+      assert.equal(evaluate(job.if, facts), evaluate(without, facts), `${job.id} on ${facts["github.event_name"]}`);
+    }
+  }
+});
+
+/**
+ * The jobs that save a Rust cache on main: rust-cache's `save-if` names `refs/heads/main`, in the
+ * job's own steps or in the steps it takes by anchor (`steps: *scenario-steps`).
+ */
+const mainSavers = (text) => {
+  const jobs = jobsOf(text);
+  const anchored = new Map();
+  for (const job of jobs) {
+    const at = /^ {4}steps: &([\w-]+)$/m.exec(job.text);
+    if (at) anchored.set(at[1], job.text.slice(at.index));
+  }
+  const saves = (steps) => /save-if: \$\{\{ github\.ref == 'refs\/heads\/main'/.test(steps);
+  return jobs
+    .filter((job) => saves(job.text) || saves(anchored.get(/^ {4}steps: \*([\w-]+)$/m.exec(job.text)?.[1]) ?? ""))
+    .map((job) => job.id);
+};
+
+test("every job that saves a Rust cache on main saves it on the push, or is listed as the nightly's", () => {
+  const text = readFileSync(CI, "utf8");
+  const jobs = new Map(jobsOf(text).map((job) => [job.id, job]));
+  for (const id of mainSavers(text)) {
+    const onTheNight = id in NIGHTLY_CACHES;
+    assert.notEqual(onPush(jobs.get(id)), onTheNight, `${id}: save on the push, or list it in NIGHTLY_CACHES (not both)`);
+  }
+  for (const [id, reason] of Object.entries(NIGHTLY_CACHES)) {
+    assert.ok(mainSavers(text).includes(id), `${id} is in NIGHTLY_CACHES but saves no cache on main`);
+    assert.ok(reason.length >= 40, `${id}: say why the nightly's save is enough`);
+  }
+});
+
+test("the queue's verdict names the checks the push leaves to the merge group's run", () => {
+  const leftToQueue = queueChecks(readFileSync(CI, "utf8"));
+  // What the push runs itself it need not read from the queue: the parity checks (the queue's
+  // run of them is often cut short by `stale-group`), the app builds and the licences.
+  assert.deepEqual(leftToQueue, [
+    "outcome bars (ubuntu-24.04)",
+    "recorded behaviour",
+    "rust (fmt, clippy, test)",
+    "scenario tests (macos-latest)",
+    "scenario tests (ubuntu-24.04)",
+    "scenario tests (ubuntu-24.04, Pool setup on Docker)",
+    "web (types, lint, format, test)",
+  ]);
+});
+
+test("the queue's verdict is green only when every check it reads passed in a merge group's run", () => {
+  const want = ["web", "rust"];
+  assert.deepEqual(queueVerdict([], want), { green: false, why: "no merge group ran this commit" });
+  assert.deepEqual(
+    queueVerdict([[{ name: "web", conclusion: "success" }, { name: "rust", conclusion: "success" }, { name: "parity", conclusion: "cancelled" }]], want),
+    { green: true, why: "" },
+  );
+  assert.deepEqual(queueVerdict([[{ name: "web", conclusion: "success" }, { name: "rust", conclusion: "failure" }]], want), {
+    green: false,
+    why: "not green in the merge queue: rust (failure)",
+  });
+  assert.deepEqual(queueVerdict([[{ name: "web", conclusion: "success" }]], want), {
+    green: false,
+    why: "not green in the merge queue: rust (never ran)",
+  });
+  // A check that passed in any of the commit's merge group runs (a re-run, say) passed.
+  assert.deepEqual(
+    queueVerdict(
+      [
+        [{ name: "web", conclusion: "success" }, { name: "rust", conclusion: "failure" }],
+        [{ name: "rust", conclusion: "success" }],
+      ],
+      want,
+    ),
+    { green: true, why: "" },
+  );
 });

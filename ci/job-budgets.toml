@@ -34,6 +34,10 @@ id = "stale-group"
 p50 = 42  # waits for the group it guards; 4 runs
 
 [[job]]
+id = "queue-verdict"
+p50 = 1  # two API reads on a push to main (#9069); not measured yet
+
+[[job]]
 id = "rust-build"
 p50 = 9  # an estimate, not yet measured: everything but the app, which ended its compile four minutes in, plus the probes and the archive
 

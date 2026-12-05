@@ -31,8 +31,7 @@ on:
 #
 #     if: github.event_name == 'schedule'
 #
-# so a pull request queues only what can block it, and a merge's run on `main` is the same jobs
-# its pull request ran. They ran on every push to `main` until 2026-10-09: `fedora` alone took
+# so a pull request queues only what can block it, and a merge's run on `main` runs none of them. They ran on every push to `main` until 2026-10-09: `fedora` alone took
 # 20 minutes, so `main` was 28 minutes behind a merge whose gating jobs were done in 18, and each
 # merge held four more runners. What that buys is paid for in lateness: a break on one of these
 # platforms is reported the next night, by a run that covers every merge of that day. A job skipped
@@ -93,6 +92,26 @@ on:
 # is the macOS-only failures above: found in the queue, each fails its group. Measured for a day
 # after this lands; walking it back is this `if:` and `scenario-checks`'s `want`.
 
+# **A push to main runs only what the merge queue did not (2026-12-05, #9069, ADR 0127 as
+# amended that day).** The queue merges by fast-forward, so a push to main is the commit its merge
+# group's run just passed, and running ci.yml on it again repeated about 527 runner minutes a
+# merge: at the pool's 180-job ceiling, push runs held a fifth of it. So a push runs the jobs
+# `ON_PUSH` in `tools/ci-push-jobs.mjs` names, and every other job's `if:` starts
+# `github.event_name != 'push' &&`:
+#
+# - `changes`, which the rest need;
+# - `queue-verdict`, which fails unless every required check the push skips passed in a merge
+#   group run of this SHA, so this run's green still means the whole commit is;
+# - the builds that save main's Rust caches, which pull requests and merge groups restore
+#   (`rust-build`, `rust-build-app`, `rust-build-app-e2e`, `lint`, `app`, `parity`, `bench`), and
+#   `deny`, which saves cargo-deny's;
+# - both parity checks, whose queue runs `stale-group` cancels once the group merges;
+# - `bench-record`, main's latency point.
+#
+# The scenario jobs' caches are saved by the nightly, which runs on main (`NIGHTLY_CACHES`).
+# `ci-push-jobs.test.mjs` fails when the jobs a push can run and `ON_PUSH` part, and when a job that
+# saves a cache on main is in neither list. A pull request's and a merge group's run are as before.
+
 concurrency:
   # The nightly run keeps a group of its own, so it never displaces a merge's run on main.
   # A push to `main` is grouped by its commit, not its ref: a group holds one running run and ONE
@@ -103,11 +122,13 @@ concurrency:
   # (`refs/heads/gh-readonly-queue/main/pr-<n>-<sha>`), and a pull request keeps its branch's.
   group: ci-${{ github.event_name == 'schedule' && 'nightly' || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   # Superseding a PR's run is right: only the newest push is a claim about that branch.
-  # Superseding a run on `main` is NOT: every merge's run is the record for that commit, and
-  # `main` is protected by nine required checks. Cancelling it leaves the commit with no
-  # verified result at all — measured on 2026-09-20, three merges in a row cancelled the
-  # previous merge's run, so three commits on a protected branch were never checked. (The group
-  # key above is what keeps it from being cancelled by a later pending run, too.)
+  # Superseding a run on `main` is NOT: a merge's push run is what `release.yml` and
+  # `tools/land.mjs` read for that commit. Since #9069 the suites themselves are the merge group's
+  # run of the same SHA, and the push run carries their verdict (`queue-verdict`) beside the jobs
+  # only it runs; cancelling it still leaves the commit with no dev build and no benchmark point.
+  # Measured on 2026-09-20, three merges in a row cancelled the previous merge's run, so three
+  # commits on a protected branch were never checked. (The group key above is what keeps it from
+  # being cancelled by a later pending run, too.)
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -198,6 +219,32 @@ jobs:
               | awk '{s += $1} END {print (NR ? s : -1)}')
             [ "$left" = 0 ] && exit 0
           done
+
+  # **The push's run reads the queue's (#9069).** A push to main skips the suites its merge group's
+  # run already passed on this same commit (`ON_PUSH` in `tools/ci-push-jobs.mjs`), so this job is
+  # what keeps the push's run green only when the whole commit is: it fails unless every required
+  # check the push no longer runs passed in a merge group run of this SHA. `release.yml`'s gate
+  # and `tools/land.mjs` read this run's conclusion, so they still wait on the whole verdict. A
+  # commit that reached main without the queue has no such run, and this run is then red.
+  queue-verdict:
+    name: the merge queue passed this commit
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            .github/workflows
+      - name: Every check this push skips passed in the merge group's run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ci-push-jobs.mjs queue-verdict "$GITHUB_SHA"
 
   # The Rust suite is compiled once and run in parts (spec #7324), from **two archives built side
   # by side**. `rust-build` runs `cargo nextest archive` for every package but `purlis-app`, and
@@ -454,7 +501,7 @@ jobs:
     needs: [changes, rust-build]
     # Skipped whole when nothing Rust reads has changed, and when the build did not finish:
     # `rust-checks` says so either way.
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' && needs.rust-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -697,7 +744,7 @@ jobs:
   rust-app:
     name: rust tests (part ${{ matrix.part }} of 2, app)
     needs: [changes, rust-build-app]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build-app.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' && needs.rust-build-app.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -883,7 +930,7 @@ jobs:
   rust-app-e2e-parts:
     name: rust tests (part ${{ matrix.part }} of 2, app, e2e feature)
     needs: [changes, rust-build-app-e2e]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build-app-e2e.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' && needs.rust-build-app-e2e.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -952,7 +999,7 @@ jobs:
   rust-app-e2e:
     name: rust tests (app, e2e feature)
     needs: [changes, rust-build-app-e2e, rust-app-e2e-parts]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -972,7 +1019,7 @@ jobs:
   git-lfs:
     name: real git-lfs (a clone's large files)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     env:
       # `rust-build`'s, which this job restores the cache of: see the comment above that job.
@@ -1081,7 +1128,7 @@ jobs:
   rust-doctests:
     name: rust doctests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1113,7 +1160,7 @@ jobs:
   forgeroute:
     name: forge route tests (ubuntu-24.04)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -1164,7 +1211,7 @@ jobs:
   rust-checks:
     name: rust (fmt, clippy, test)
     needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: The lint, the build, every part, the app under e2e, the doctests, real git-lfs and the forge route's tests passed
@@ -1831,7 +1878,7 @@ jobs:
   web:
     name: web (part ${{ matrix.part }} of 4)
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1889,7 +1936,7 @@ jobs:
   web-checks:
     name: web (types, lint, format, test)
     needs: web
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Every part passed
@@ -2709,7 +2756,7 @@ jobs:
   recorded:
     name: recorded behaviour
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     env:
       # `rust-build`'s: this job restores that cache, which is keyed on `RUSTFLAGS`.
@@ -2824,7 +2871,7 @@ jobs:
   scenario:
     name: scenario tests (${{ matrix.os }}, ${{ matrix.specs && format('part {0} of {1}', matrix.shard, matrix.shards) || matrix.sandbox && 'the sandbox runs' || 'the single-app runs' }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.scenario != 'false' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.scenario != 'false' && github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -3366,7 +3413,7 @@ jobs:
   scenario-checks:
     name: scenario tests (macos-latest)
     needs: [changes, scenario]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Every leg passed
@@ -3387,7 +3434,7 @@ jobs:
   scenario-linux:
     name: scenario tests (${{ matrix.os }}, part ${{ matrix.shard }} of ${{ matrix.shards }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.scenario != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.scenario != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -3429,7 +3476,7 @@ jobs:
     needs: changes
     # `outcome-bars.yml`'s bound, for the same build: cold, it took 27 minutes here.
     timeout-minutes: 75
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.outcome-bars != 'false') && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.changes.outputs.outcome-bars != 'false') && !github.event.pull_request.draft }}
     env:
       CHARTER_TARGET_DIR: ${{ github.workspace }}/target/dev-release
     strategy:
@@ -3451,7 +3498,7 @@ jobs:
   outcome-bars-linux-checks:
     name: outcome bars (ubuntu-24.04)
     needs: [changes, outcome-bars-linux]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: The Linux leg passed
@@ -3483,7 +3530,7 @@ jobs:
   pool-setup-scenario:
     name: Pool setup on Docker run (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.pool-setup != 'false') }}
+    if: ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.changes.outputs.pool-setup != 'false') }}
     timeout-minutes: 60
     strategy:
       matrix:
@@ -3504,7 +3551,7 @@ jobs:
   pool-setup-scenario-checks:
     name: scenario tests (ubuntu-24.04, Pool setup on Docker)
     needs: [changes, pool-setup-scenario]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Pool setup's run passed
@@ -3522,7 +3569,7 @@ jobs:
   scenario-linux-checks:
     name: scenario tests (ubuntu-24.04)
     needs: [changes, scenario-linux]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Every leg passed
