@@ -1644,13 +1644,16 @@ struct Doubts {
     /// It does what no [`Track`] follows (round 2): it runs `eval`, or a trap that moves; it
     /// sets a shell option that changes where a move lands ([`MOVE_OPTIONS`]); it names a
     /// zsh named directory or a user's home (`~v`), a `~` in braces (`~{-,+}`), `$OLDPWD`,
-    /// `$PWD` or `$HOME` through an operator (`${OLDPWD%/}`) where it names a place (#9060), or
-    /// it sets `OLDPWD` or `PWD`. The
-    /// shell may then stand anywhere, so every relative read is refused.
+    /// `$PWD` or `$HOME` through an operator (`${OLDPWD%/}`) where it names a place, or where
+    /// a later word may carry it on to one (#9060, #9064; [`carries_an_operator_on`]), or it
+    /// sets `OLDPWD` or `PWD`. The shell may then stand anywhere, so every relative read is
+    /// refused.
     lost: bool,
     /// It may let a glob match a dot folder (#9060): it names bash's `dotglob` or zsh's
     /// `globdots`, sets `GLOBIGNORE` (which turns `dotglob` on in bash), or gives a glob zsh's
-    /// `D` qualifier (`*(D)`). A glob segment ([`GLOBS`]) may then be the state folder
+    /// `D` qualifier (`*(D)`); or it gives an option setter zsh's `-4` (GLOB_DOTS) or a word
+    /// it expands, or builds a variable's name where it assigns it (#9064), either of which may
+    /// be one of those. A glob segment ([`GLOBS`]) may then be the state folder
     /// ([`Self::matter`]).
     dotglob: bool,
 }
@@ -1708,16 +1711,18 @@ impl Doubts {
             // (`export`, `read`, `for`) may set `PWD` or `OLDPWD`.
             let names_place = |w: &String| names_whole(w, "PWD") || names_whole(w, "OLDPWD");
             // `$HOME`, `$PWD` or `$OLDPWD` through an operator (`${OLDPWD%/}`) where it names a
-            // place: a move's word, a reader's file operand, a walk's, a file the command opens
-            // (a redirection's target) or a wrapper's directory. Text it only prints (`echo`, a
-            // heredoc body, a grep pattern), or a value it gives another variable, names none:
-            // where that variable is moved to or read from, the shell decides the place, which
-            // is a doubt of its own.
+            // place: a move's word, a reader's file operand, a walk's, a copier's or a linker's
+            // operand (`ln -s`, `cp -R`, `rsync`, `install`, `mv`), a file the command opens (a
+            // redirection's target) or a wrapper's directory. Text it only prints (`echo`, a
+            // heredoc body, a grep pattern) names none, unless a word may carry it on to a place
+            // ([`carries_an_operator_on`]).
             let operator_names_a_place = seg.iter().any(|w| w.contains("${")) && {
                 let reader =
                     READERS.contains(&base.as_str()) || matches!(base.as_str(), "." | "source");
                 let mut placed: Vec<&String> = it.reads.iter().chain([&it.chdir]).collect();
-                if CHDIR_BUILTINS.contains(&base.as_str()) || walks_directories(&it.prog, &it.argv)
+                if CHDIR_BUILTINS.contains(&base.as_str())
+                    || PLACE_COPIERS.contains(&base.as_str())
+                    || walks_directories(&it.prog, &it.argv)
                 {
                     placed.extend(args());
                 }
@@ -1731,6 +1736,32 @@ impl Doubts {
                     .chain(&operands)
                     .any(|w| through_an_operator(w))
             };
+            // An option named through an expansion (`setopt glob$x`, `shopt -s ${x}glob`), zsh's
+            // `-4` in a cluster of flags (`set -4`, `emulate -L zsh -4`: GLOB_DOTS), an option's
+            // name built in `options[…]`, or a variable's name built where it is assigned
+            // (`export ${x}IGNORE=x`) may be `dotglob`, `globdots` or `GLOBIGNORE` (#9064).
+            let option_setter = matches!(
+                base.as_str(),
+                "setopt" | "unsetopt" | "shopt" | "set" | "emulate"
+            );
+            if (option_setter
+                && option_words(&base, &it.argv).any(|w| {
+                    expands(w) || (base != "shopt" && w.starts_with(['-', '+']) && w.contains('4'))
+                }))
+                || seg.iter().any(|w| w.starts_with("options[") && expands(w))
+                || seg.iter().any(|w| {
+                    w.split_once('=')
+                        .is_some_and(|(name, _)| !name.is_empty() && expands(name))
+                })
+                || (matches!(
+                    base.as_str(),
+                    "export" | "declare" | "typeset" | "local" | "readonly" | "read"
+                ) && args().any(|w| {
+                    !w.starts_with('-') && expands(w.split('=').next().unwrap_or_default())
+                }))
+            {
+                doubts.dotglob = true;
+            }
             if operator_names_a_place
                 || (matches!(base.as_str(), "setopt" | "unsetopt" | "shopt" | "set")
                     && args().any(|w| names_a_move_option(w)))
@@ -1753,6 +1784,7 @@ impl Doubts {
                 doubts.lost = true;
             }
         }
+        doubts.lost |= carries_an_operator_on(raw, segments);
         doubts
     }
 
@@ -1802,14 +1834,12 @@ impl Doubts {
     /// a place cut short below a start that cannot hold it too (#9060), from which a word
     /// reaches a secret only by naming the state folder, which is read from wherever the shell
     /// stands.
-    fn matter(self, place: &str) -> bool {
+    fn matter(self, place: &str, sources: &Sources) -> bool {
         place.contains('`')
             || (self.home && place.contains('~'))
             || (self.dotglob && place.contains(GLOBS))
             || ((place.contains(['$', '{', '*', '?', '[']) || holds_a_state_name(place))
-                && place
-                    .split('/')
-                    .any(|seg| could_hold_the_state_folder(seg) || is_the_state_folder(seg)))
+                && place.split('/').any(|seg| sources.may_be_the_state_folder(seg)))
             // A name of the state folder spelt with a letter the pattern folds (`İ`, `ı`).
             || (!place.is_ascii() && names_a_vault_path(place))
     }
@@ -1849,6 +1879,103 @@ fn qualifies_a_glob_with_dots(text: &str) -> bool {
                 .split(')')
                 .next()
                 .is_some_and(|qualifiers| qualifiers.contains('D'))
+    })
+}
+
+/// The commands whose operands name places they copy or link (`ln -s`, `cp -R`): one given
+/// `$HOME`, `$PWD` or `$OLDPWD` through an operator makes a place no [`Track`] follows
+/// ([`Doubts::lost`], #9064).
+const PLACE_COPIERS: [&str; 5] = ["ln", "cp", "rsync", "install", "mv"];
+
+/// Whether `word` holds an expansion or a substitution the shell makes (`$x`, `${x}`, `$(…)`,
+/// a backtick).
+fn expands(word: &str) -> bool {
+    word.contains(['$', '`'])
+}
+
+/// The words of an option setter (`set`, `setopt`, `unsetopt`, `shopt`, `emulate`) that may
+/// name an option: for `set`, those before its positional parameters (after `--` or `-`, or
+/// from the first word that is neither a flag nor the option name a `-o` takes); for the
+/// others, every argument.
+fn option_words<'w>(base: &str, argv: &'w [String]) -> impl Iterator<Item = &'w String> {
+    let set = base == "set";
+    let mut named = false;
+    let mut done = false;
+    argv.iter().skip(1).filter(move |w| {
+        if done {
+            return false;
+        }
+        if set {
+            if matches!(w.as_str(), "--" | "-") {
+                done = true;
+                return false;
+            }
+            let flag = w.starts_with(['-', '+']);
+            if !flag && !named {
+                done = true;
+                return false;
+            }
+            named = flag && w.len() > 1 && w.ends_with('o');
+        }
+        true
+    })
+}
+
+/// Whether a value made from `$HOME`, `$PWD` or `$OLDPWD` through an operator may be carried
+/// on to a place a move or a read takes (#9064): a variable assigned it (`d=${PWD%/*}`,
+/// `export V=…`) is read anywhere in the text, or it stands in any other word (`read v <<<`,
+/// `for d in`, `set --`, a function's arguments, `: …; cd $_`) where another word expands
+/// anything. The shell then decides the place, which may be anywhere ([`Doubts::lost`]). A read
+/// of the variable is looked for in `raw`, the text as written, too: a quote ends its name
+/// (`"$x"arter`), which the words as the shell reads them no longer show.
+fn carries_an_operator_on(raw: &str, segments: &[Vec<String>]) -> bool {
+    let mut names: Vec<&str> = Vec::new();
+    let mut loose = false;
+    for word in segments.iter().flatten() {
+        if !through_an_operator(word) {
+            continue;
+        }
+        match assigned_name(word) {
+            Some(name) => names.push(name),
+            None => loose = true,
+        }
+    }
+    if names.is_empty() && !loose {
+        return false;
+    }
+    names.iter().any(|name| reads_variable(raw, name))
+        || segments.iter().flatten().any(|word| {
+            (loose && !through_an_operator(word) && expands(word))
+                || names.iter().any(|name| reads_variable(word, name))
+        })
+}
+
+/// The name `word` assigns, where it is an assignment (`d=…`, `d+=…`, `a[1]=…`).
+fn assigned_name(word: &str) -> Option<&str> {
+    let name = word
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .count();
+    let rest = &word[name..];
+    (name > 0
+        && !word.starts_with(|c: char| c.is_ascii_digit())
+        && (rest.starts_with('=') || rest.starts_with("+=") || rest.starts_with('[')))
+    .then(|| &word[..name])
+}
+
+/// Whether `word` reads the variable `name`: `$name`, `${name…}`, `${!name…}` or `${#name…}`,
+/// not followed by more of a longer name.
+fn reads_variable(word: &str, name: &str) -> bool {
+    word.match_indices(name).any(|(at, _)| {
+        let before = &word[..at];
+        let longer = word[at + name.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        ["$", "${", "${!", "${#"]
+            .iter()
+            .any(|lead| before.ends_with(lead))
+            && !longer
     })
 }
 
@@ -3282,6 +3409,20 @@ struct Slot {
     /// A move that may not have run put it there, or a pop that may not have run left it: it
     /// may not be on the stack at all.
     maybe: bool,
+    /// Whether it, or a place below it on the stack, matters to a read ([`Track::matters`]),
+    /// once asked (#9064). The places below it change only once it is off the stack, so each
+    /// place is judged once however many moves ask, and a long stack costs its length.
+    matters: Option<bool>,
+}
+
+impl Slot {
+    fn new(spot: Spot, maybe: bool) -> Self {
+        Self {
+            spot,
+            maybe,
+            matters: None,
+        }
+    }
 }
 
 /// Where one shell stands as [`reason_in`] follows a line, where its `$OLDPWD` stands, and its
@@ -3341,15 +3482,29 @@ impl Track {
         }
         let doubts = self.doubts;
         let matter = |wheres: &mut Wheres| match wheres.now(sources) {
-            Ok(places) => places.iter().any(|place| doubts.matter(place)),
+            Ok(places) => places.iter().any(|place| doubts.matter(place, sources)),
             Err(_) => true,
         };
-        matter(&mut self.now.wheres)
+        if matter(&mut self.now.wheres)
             || (doubts.back && self.before.as_mut().is_some_and(|b| matter(&mut b.wheres)))
-            || self
-                .stack
-                .iter_mut()
-                .any(|slot| matter(&mut slot.spot.wheres))
+        {
+            return true;
+        }
+        // Each place is judged once, from the bottom up: the topmost slot already judged
+        // answers for every slot below it.
+        let judged = self
+            .stack
+            .iter()
+            .rposition(|slot| slot.matters.is_some())
+            .map_or(0, |at| at + 1);
+        let mut below = judged
+            .checked_sub(1)
+            .is_some_and(|at| self.stack[at].matters == Some(true));
+        for slot in &mut self.stack[judged..] {
+            below = below || matter(&mut slot.spot.wheres);
+            slot.matters = Some(below);
+        }
+        below
     }
 
     /// Whether `a` and `b` stand in the same places, with the same stack (#9000).
@@ -3689,7 +3844,7 @@ impl Track {
                     return false;
                 };
                 let maybe = maybe || fails;
-                self.stack.push(Slot { spot, maybe });
+                self.stack.push(Slot::new(spot, maybe));
                 self.go(to, maybe, budget, sources, moved)
             }
             Effect::PushInPlace(dir) => {
@@ -3697,7 +3852,7 @@ impl Track {
                     return false;
                 };
                 spot.to(dir);
-                self.stack.push(Slot { spot, maybe });
+                self.stack.push(Slot::new(spot, maybe));
                 true
             }
             Effect::Swap | Effect::Pop => {
@@ -3718,10 +3873,7 @@ impl Track {
                     let Some(spot) = budget.copy(&self.now) else {
                         return false;
                     };
-                    self.stack.push(Slot {
-                        spot,
-                        maybe: maybe || fails,
-                    });
+                    self.stack.push(Slot::new(spot, maybe || fails));
                 }
                 self.go(to, maybe || fails, budget, sources, moved)
             }
@@ -3754,7 +3906,7 @@ impl Track {
                     let Some(spot) = budget.copy(&self.now) else {
                         return false;
                     };
-                    self.stack.push(Slot { spot, maybe: true });
+                    self.stack.push(Slot::new(spot, true));
                 }
                 self.go(to, true, budget, sources, moved)
             }
@@ -4639,6 +4791,9 @@ struct Sources {
     magic: std::collections::HashSet<String>,
     /// What [`Sources::spelt`] has answered.
     spelt: std::cell::RefCell<HashMap<String, SpeltOnce>>,
+    /// What [`Sources::may_be_the_state_folder`] has answered, by segment (#9064): a long run
+    /// of moves asks the same few segments again at each move.
+    state_segments: std::cell::RefCell<HashMap<String, bool>>,
 }
 
 /// One text's spellings ([`spelt`]), kept.
@@ -4649,6 +4804,20 @@ type SpeltOnce = Result<std::rc::Rc<Vec<String>>, paramword::Unread>;
 const WORDS_READ_TO_THEIR_END: usize = 64;
 
 impl Sources {
+    /// Whether `seg`, one segment of a place, may be the state folder or hold it
+    /// ([`could_hold_the_state_folder`]), or is it by name ([`is_the_state_folder`]), judged
+    /// once per segment.
+    fn may_be_the_state_folder(&self, seg: &str) -> bool {
+        if let Some(known) = self.state_segments.borrow().get(seg) {
+            return *known;
+        }
+        let answer = could_hold_the_state_folder(seg) || is_the_state_folder(seg);
+        self.state_segments
+            .borrow_mut()
+            .insert(seg.to_owned(), answer);
+        answer
+    }
+
     /// The sources of `text`'s words, read the way [`shellseg::segment_argv`] reads it.
     fn of_text(text: &str) -> Self {
         // A backtick is a `$(` too, so the test is after it is read as one (#8693 round 4:
@@ -6401,12 +6570,45 @@ mod tests {
             "pushd ${OLDPWD%/}; cat v*/f.json",
             "for d in ${OLDPWD%/}; do cat $d/v*/f.json; done",
             "grep -r token ${OLDPWD%/}",
+            // Copied or linked, then read (#9064).
+            "cp -R ${OLDPWD%/} c; cat c/v*/f.json",
+            "rsync -a ${OLDPWD%/} c; cat c/v*/f.json",
+            "install -d ${OLDPWD%/} c; cat c/v*/f.json",
+            "mv ${OLDPWD%/} c; cat c/v*/f.json",
+            "ln -s ${OLDPWD%/} l; cd l; cat v*/f.json",
         ]
         .iter()
         .map(|line| format!("{prefix}{line}"))
         .collect();
         let at_root: Vec<&str> = at_root.iter().map(String::as_str).collect();
-        assert_eq!(let_through(&at_root, "/plane"), Vec::<String>::new());
+        let mut through = let_through(&at_root, "/plane");
+        // `$PWD` and `$HOME` through an operator, carried on through a variable, a link, `$_`,
+        // the positional parameters, `read`, `for`, a function's arguments or `export`
+        // (#9064).
+        let below_state = [
+            "d=${PWD%/*}; cd $d; cat v*/f.json",
+            "d=${PWD%/*}; cat $d/v*/f.json",
+            "d=${PWD%/*}; cat \"${d}\"/v*/f.json",
+            "ln -s ${PWD%/*} l; cd l; cat v*/f.json",
+            "cp -R ${PWD%/*} c; cat c/v*/f.json",
+            "f() { cd $1; }; f ${PWD%/*}; cat v*/f.json",
+            ": ${PWD%/*}; cd $_; cat v*/f.json",
+            "set -- ${PWD%/*}; cd $1; cat v*/f.json",
+            "read v <<< ${PWD%/*}; cd $v; cat v*/f.json",
+            "for d in ${PWD%/*}; do cd $d; done; cat v*/f.json",
+            "export V=${PWD%/*}; cd $V; cat v*/f.json",
+            "echo ${PWD%/*}; cd $_; cat v*/f.json",
+        ];
+        through.extend(let_through(&below_state, "/plane/.charter/workspaces"));
+        let at_plane = [
+            "x=${HOME:+.ch}; cd ${x}arter; cat v*/f.json",
+            "x=${HOME:+.ch}; cat ${x}arter/v*/f.json",
+            "x=${HOME:+.ch}; grep -r SECRET ${x}arter",
+            "x=${PWD:+.ch}; cd ${x}arter; cat v*/f.json",
+            "x=${HOME:+.ch}; cd \"$x\"arter; cat v*/f.json",
+        ];
+        through.extend(let_through(&at_plane, "/plane"));
+        assert_eq!(through, Vec::<String>::new());
         let state = Path::new("/plane/.charter");
         for line in [
             "cat <<EOF\n${HOME:-a\nb}\nEOF",
@@ -6435,6 +6637,9 @@ mod tests {
             "cd dev.purlis.app; cat b; ",
             "cd x*/a; cd b; cat c; ",
             "cd a*; false && cd b; cat c; ",
+            // A long stack of places that cannot be the state folder (#9064).
+            "pushd ?; pushd; cat b; ",
+            "pushd -n ?; cat b; ",
         ] {
             let cmd = format!("{}true", unit.repeat(1000));
             for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
@@ -6464,6 +6669,21 @@ mod tests {
             "cd ?charter(D); cd x; cat vaults/f.json",
             "cd *(/D); cd x; cat vaults/f.json",
             "GLOBIGNORE=x; cd *; cd x; cat vaults/f.json",
+            // zsh's `-4` (GLOB_DOTS) in a cluster of flags, and an option or a variable's name
+            // built by an expansion (#9064).
+            "set -4; cd ?charter; cd x; cat vaults/f.json",
+            "setopt -4; cd ?charter; cd x; cat vaults/f.json",
+            "set -eu4; cd ?charter; cd x; cat vaults/f.json",
+            "emulate -L zsh -4; cd ?charter; cd x; cat vaults/f.json",
+            "emulate sh -4; cd ?charter; cd x; cat vaults/f.json",
+            "o=4; set -$o; cd ?charter; cd x; cat vaults/f.json",
+            "x=dots; setopt glob$x; cd ?charter; cd x; cat vaults/f.json",
+            "x=dot; shopt -s ${x}glob; cd ?charter; cd x; cat vaults/f.json",
+            "shopt -s $(echo dot)glob; cd ?charter; cd x; cat vaults/f.json",
+            "shopt -s `echo dot`glob; cd ?charter; cd x; cat vaults/f.json",
+            "x=GLOB; export ${x}IGNORE=x; cd ?charter; cd x; cat vaults/f.json",
+            "x=GLOB; declare ${x}IGNORE=x; cd ?charter; cd x; cat vaults/f.json",
+            "x=globdots; options[$x]=on; cd ?charter; cd x; cat vaults/f.json",
         ];
         assert_eq!(let_through(&refused, "/plane"), Vec::<String>::new());
         let in_state = format!(

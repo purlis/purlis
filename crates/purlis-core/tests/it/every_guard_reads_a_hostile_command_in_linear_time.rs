@@ -1452,6 +1452,20 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "a group that does not come back below a glob",
             "{ cd x*; cat b; }; ",
         ),
+        // A long stack of places that cannot be the state folder, each judged once (#9064).
+        ("a stack of globs, each swapped", "pushd ?; pushd; "),
+        ("a stack of globs, none moved to", "pushd -n ?; "),
+        (
+            "a stack of globs, popped now and then",
+            "pushd ?; pushd ?; popd; ",
+        ),
+        ("a stack of globs", "pushd ?; "),
+        ("a stack of globs of every name", "pushd *; "),
+        ("a stack of globs of a letter", "pushd a*; "),
+        (
+            "a stack of the state folder's letters",
+            "pushd dev.purlis.app; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));
